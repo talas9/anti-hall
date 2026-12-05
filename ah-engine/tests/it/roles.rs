@@ -530,6 +530,11 @@ fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness(
         assert_eq!(code, 2, "{cmd} ({who}) must be refused: {err}");
         assert!(err.contains(name), "{cmd}: the refusal names {name}: {err}");
     }
+    // a harness without owner_agent_lock (a DevSwarm workspace child) refuses it too
+    let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "ws-1")];
+    let (code, err) = guard("PLUGIN_ROOT=/evil ah-hook install", json!({}), &ws);
+    assert_eq!(code, 2, "workspace child: {err}");
+    assert!(err.contains("PLUGIN_ROOT"), "{err}");
     for (cmd, who) in [
         ("~/.anti-hall/ah-engine/bin/ah-hook install", json!({})),
         ("~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone()),
@@ -1698,6 +1703,12 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
         }
     };
     let bash = |cmd: &str, cwd: &std::path::Path| json!({"session_id":"s1","cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd},"agent_id":"a1","agent_type":"general-purpose"});
+    // refused by the install-record guard itself (its block text), not by another command-guard rule
+    let record_what = ah_engine::defaults::text("transcript_protect.record_msg_what");
+    let record_blocked = |p: Value| -> bool {
+        let got = script::run_forced("command", &p, &json!({}), "PreToolUse", &env).expect("shipped script");
+        format!("{got:?}").contains(record_what)
+    };
     let r = rec.display().to_string();
     let mut missed = Vec::new();
     for (cmd, cwd) in [
@@ -1736,11 +1747,11 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
         (format!("echo x > {}/bin/../install.json", dir.display()), &home),
         ("echo x > ../ah-engine/install.json".to_string(), &dir),
     ] {
-        if !blocked("command", bash(&cmd, cwd)) {
+        if !record_blocked(bash(&cmd, cwd)) {
             missed.push(format!("{cmd} (cwd {})", cwd.display()));
         }
     }
-    assert!(missed.is_empty(), "must be refused: {missed:#?}");
+    assert!(missed.is_empty(), "must be refused by the install-record guard: {missed:#?}");
     for (cmd, cwd) in [
         (format!("cat {r}"), &home),
         ("~/.anti-hall/ah-engine/bin/ah-engine update --check".to_string(), &home),

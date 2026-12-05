@@ -232,4 +232,20 @@ fn install_records_no_root_an_override_names() {
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(tmp.path().join(".codex").join(ah_engine::defaults::text("codex_install.hooks_file")).is_file(), "the install ran");
     assert!(!rec(tmp.path()).exists(), "an override root is never recorded");
+    // the host's own variable naming that copy makes it the host's root: recorded (the documented way to record a Codex-only install)
+    let out = crate::common::engine_command(BIN)
+        .args(["install-codex", "--root"])
+        .arg(&copy)
+        .arg("--global")
+        .env("HOME", tmp.path())
+        .env("CODEX_HOME", tmp.path().join(".codex"))
+        .env("AH_ENGINE_DIR", tmp.path().join("eng"))
+        .env("PLUGIN_ROOT", &copy)
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rec(tmp.path())).unwrap()).unwrap();
+    let got = v[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().unwrap();
+    assert_eq!(std::fs::canonicalize(got).unwrap(), std::fs::canonicalize(&copy).unwrap(), "{v}");
 }
