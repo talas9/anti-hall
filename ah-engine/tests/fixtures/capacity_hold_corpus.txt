@@ -838,6 +838,10 @@ H git -c remote.origin.fetch='+refs/heads/*:refs/other/*' fetch
 H git fetch --forc origin
 H git fetch --fo origin
 H git fetch --prune-t origin
+H git fetch --prune- origin
+H git fetch --prune- && git status
+H git ls-remote --upl='git push' origin
+H git fetch --upload-p='git push' origin
 H git fetch --refm=+refs/heads/main:refs/heads/loc origin main
 H git fetch --refm +refs/heads/main:refs/heads/loc origin main
 H git fetch --refmap=+refs/heads/*:refs/remotes/origin/* origin

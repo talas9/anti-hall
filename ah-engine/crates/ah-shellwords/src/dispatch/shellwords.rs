@@ -1491,7 +1491,8 @@ fn git_config_commands(
     }
     for (_, _, raw) in argv {
         if let Some((name, value)) = raw.split_once('=')
-            && cfg.git_shell_values.iter().any(|k| name == k)
+            // git accepts any unambiguous prefix of a long option, so `--upl=cmd` runs `cmd` like `--upload-pack=cmd`
+            && cfg.git_shell_values.iter().any(|k| name == k || (name.len() > 2 && name.starts_with("--") && k.starts_with(name)))
         {
             nested.push(value.to_owned());
         }

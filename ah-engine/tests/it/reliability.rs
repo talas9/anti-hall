@@ -3120,6 +3120,42 @@ fn a_queue_that_outlasts_queue_hold_max_ms_stops_holding_risky_calls() {
     }
 }
 
+/// #1257: a `queued` beat counts as queue depth only while it is fresh. One older than `client.heartbeat_stale_ms` (a stopped or
+/// wedged daemon that stopped rewriting it) says nothing about the queue, so a call whose whole window passes unanswered is
+/// `Exch::Slow` (the load cap, which marks the daemon down), never `Exch::QueueIdle` (the longer queue cap that holds risky calls).
+/// `exchange` gives the window the deadline's length, so the window ends on the first read timeout and the stale-beat check in
+/// `window_expired` is what decides the class; the control run with a fresh beat must still be `QueueIdle`.
+#[test]
+fn a_stale_queued_heartbeat_is_slow_not_queue_idle() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("stalequeued", &[("AH_ENGINE_NOSPAWN", "1")]);
+    let stale = ah_engine::defaults::num("client.heartbeat_stale_ms");
+    assert!(stale != 0 && stale < 60_000, "the fixture beat (60 s old) must be older than client.heartbeat_stale_ms ({stale} ms)");
+    let old_dir = std::env::var_os("AH_ENGINE_DIR");
+    // SAFETY: serialised by the reliability env lock; restored below, and the daemon-facing calls here read the variable per call.
+    unsafe { std::env::set_var("AH_ENGINE_DIR", e.eng()) };
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    fake_heartbeat_line(&e, stand_in.id(), false, "qqqqqqqqqq\n"); // queued marker, mtime 60 s old, never rewritten
+    fake_server(&e, || None); // accepts, never answers
+    let sock = e.eng().join("e.sock");
+    let stale_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
+    // control: the same beat made fresh is queue depth
+    let hb = e.eng().join("daemon.heartbeat");
+    std::fs::File::options().write(true).open(&hb).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    let fresh_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
+    // SAFETY: as above (the same lock is still held)
+    unsafe {
+        match old_dir {
+            Some(d) => std::env::set_var("AH_ENGINE_DIR", d),
+            None => std::env::remove_var("AH_ENGINE_DIR"),
+        }
+    }
+    ah_engine::discard::harmless(stand_in.kill());
+    ah_engine::discard::harmless(stand_in.wait());
+    assert!(matches!(stale_class, ah_engine::client::Exch::Slow(_)), "a stale queued beat is not queue depth: {stale_class:?}");
+    assert!(matches!(fresh_class, ah_engine::client::Exch::QueueIdle(_)), "a fresh queued beat is queue depth: {fresh_class:?}");
+}
+
 /// #684 (review of #690, P1-1): an idle beat written BEFORE a worker picked the request up must not fail the call open. The beat is
 /// fresh and idle when the call is sent, a worker takes the request at once and serves it for 600 ms, and the watchdog's next beat
 /// (now busy) comes 700 ms after the idle one, late as under load. The call waits for the real reply: one idle beat is not progress
