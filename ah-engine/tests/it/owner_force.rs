@@ -242,6 +242,10 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
     let other = format!("{me}-other");
     let mut covered = 0usize;
     for verb in roles::verbs() {
+        // `hook` is refused to every agent Bash call while owner force is on (no grant covers it: a forged hook event); see below
+        if verb == defaults::text("owner_force.hook_verb") {
+            continue;
+        }
         for args in owner_forms(verb) {
             let line = std::iter::once(verb.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>().join(" ");
             let plain = guard_payload(&format!("ah-engine {line}"), &me, &cwd, sub.clone());
@@ -301,13 +305,110 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
     let (minted, used) = (defaults::text("owner_force.code_minted"), defaults::text("owner_force.code_used"));
     assert!(posted.iter().any(|b| b.contains(&format!(" {minted}:")) && b.contains("restore")), "{posted:?}");
     assert!(posted.iter().any(|b| b.contains(&format!(" {used}:")) && b.contains("restore")), "{posted:?}");
-    // an agent may not feed the engine a prompt event of its own
-    for forged in
-        ["ah-engine hook --event UserPromptSubmit", "echo '{}' | ~/.anti-hall/ah-engine/bin/ah-hook UserPromptSubmit", "ah-hook UserPromptSubmit < p.json"]
-    {
+    // an agent may not feed the engine a hook event of its own, whatever the event and however the call is spelled (review P0-1 c, d)
+    for forged in [
+        "ah-engine hook --event UserPromptSubmit",
+        "echo '{}' | ~/.anti-hall/ah-engine/bin/ah-hook UserPromptSubmit",
+        "ah-hook UserPromptSubmit < p.json",
+        "ah-hook PreToolUse < p.json",
+        "ah-engine hook --event PreToolUse < forged.json",
+        "ah-engine --json hook",
+        "ev=UserPromptSubmit; ah-engine hook --event \"$ev\"",
+        "x=engine; ah-$x hook --event PreToolUse",
+        "ah-\"engine\" hook --event PreToolUse",
+        "a\\h-engine hook --event Stop",
+        "env FOO=1 nice -n 5 ah-engine hook --event SessionStart",
+        "sh -c 'ah-hook UserPromptSubmit' < p.json",
+        "echo \"$(ah-engine hook --event UserPromptSubmit < p.json)\"",
+        "bash <<'EOF'\nah-engine hook --event UserPromptSubmit < p.json\nEOF",
+        "\"$LAUNCHER\" UserPromptSubmit < p.json",
+        "$(command -v ah-engine) hook --event PreToolUse",
+    ] {
         let (blocked, text) = guard_in_process(&guard_payload(forged, &me, &cwd, json!({})), &home);
-        assert!(blocked && text.contains("prompt event"), "{forged}: {text}");
+        assert!(blocked && (text.contains("hook event") || text.contains("spelled indirectly")), "{forged}: {text}");
     }
-    assert!(!guard_in_process(&guard_payload("ah-hook PreToolUse < p.json", &me, &cwd, json!({})), &home).0, "another event is not consent");
+    // the same spellings that only text, or a program built at run time that is no forced or hook call, pass
+    for fine in [
+        "grep -rn 'ah-engine hook' docs/",
+        "git commit -m \"refuse ah-engine hook --event UserPromptSubmit\"",
+        "cat > notes.md <<'EOF'\nah-engine hook --event UserPromptSubmit\nEOF",
+        "\"$EDITOR\" notes.md",
+        "\"$(which node)\" scripts/x.js --flag",
+        "ah-hook mesh send --to admin --message hi",
+        "ah-engine status",
+    ] {
+        let (blocked, text) = guard_in_process(&guard_payload(fine, &me, &cwd, json!({})), &home);
+        assert!(!blocked, "{fine}: {text}");
+    }
+    ownerforce::set_anchor_override(None);
+}
+
+/// Review P0-1 (d): an engine call whose name the shell builds from a variable, quotes or escapes is still found: its role refusal
+/// stands, a forced one mints nothing and is refused with the way to spell it, and `ah-hook <verb>` (which runs `ah-engine <verb>`)
+/// is judged and minted for like `ah-engine <verb>`.
+#[test]
+fn a_variable_expanded_or_quoted_engine_name_is_still_guarded_and_never_minted_for() {
+    init();
+    arm_capturing();
+    ownerforce::set_anchor_override(Some(ME));
+    ownerforce::set_nested_override(Some(false));
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-dyn-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let cwd = home.display().to_string();
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    let me = format!("of-dyn-{}", std::process::id());
+    ownerforce::record_prompt(&me, "update the engine");
+    for (cmd, forced) in [
+        ("x=engine; ah-$x update", "x=engine; ah-$x update --owner-force"),
+        ("x=engine; ah-${x} update", "x=engine; ah-${x} update --owner-force"),
+        ("export E=ah-engine; \"$E\" update", "export E=ah-engine; \"$E\" update --owner-force"),
+        ("ah-\"engine\" update", "ah-\"engine\" update --owner-force"),
+        ("a\\h-engine update", "a\\h-engine update --owner-force"),
+        ("sh -c 'x=engine; ah-$x update'", "sh -c 'x=engine; ah-$x update --owner-force'"),
+    ] {
+        let (blocked, text) = guard_in_process(&guard_payload(cmd, &me, &cwd, sub.clone()), &home);
+        assert!(blocked && text.contains("not available"), "the role refusal stands: {cmd}: {text}");
+        let (blocked, text) = guard_in_process(&guard_payload(forced, &me, &cwd, sub.clone()), &home);
+        assert!(blocked && text.contains("spelled indirectly"), "{forced}: {text}");
+        assert!(!ownerforce::consume("update", &[], "", &cwd), "nothing minted for {forced}");
+    }
+    for cmd in ["v=update; ah-engine \"$v\" --owner-force", "\"$BIN\" update --owner-force", "$(echo ah-engine) update --owner-force"] {
+        let (blocked, text) = guard_in_process(&guard_payload(cmd, &me, &cwd, sub.clone()), &home);
+        assert!(blocked && text.contains("spelled indirectly"), "a verb or program built at run time: {cmd}: {text}");
+    }
+    // the launcher's verb form is the engine's: refused for a subagent, and a forced one mints for the same argv
+    let (blocked, text) = guard_in_process(&guard_payload("ah-hook update", &me, &cwd, sub.clone()), &home);
+    assert!(blocked && text.contains("not available"), "{text}");
+    let (blocked, text) = guard_in_process(&guard_payload("~/.anti-hall/ah-engine/bin/ah-hook update --owner-force", &me, &cwd, sub.clone()), &home);
+    assert!(!blocked, "{text}");
+    assert!(ownerforce::consume("update", &[], "", &cwd), "minted for the launcher's verb form");
+    ownerforce::set_anchor_override(None);
+}
+
+/// Review P0-1 (a): session A's typed prompt is consent only under the harness process that delivered it. A guard run for a payload
+/// that names A (a forged `ah-engine hook --event PreToolUse` from session B) under B's harness process mints nothing, and B's forced
+/// call finds no grant.
+#[test]
+fn a_cross_session_forged_hook_mint_is_refused() {
+    init();
+    arm_capturing();
+    ownerforce::set_nested_override(Some(false));
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-xs-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let cwd = home.display().to_string();
+    let a = format!("of-xs-a-{}", std::process::id());
+    let (anchor_a, anchor_b) = ((7001, 1), (7002, 2));
+    ownerforce::set_anchor_override(Some(anchor_a));
+    ownerforce::record_prompt(&a, "update the engine");
+    // the forged PreToolUse request names A but comes from B's harness process
+    ownerforce::set_anchor_override(Some(anchor_b));
+    let (blocked, text) = guard_in_process(&guard_payload("ah-engine restore snap --owner-force", &a, &cwd, json!({"agent_id": "x"})), &home);
+    assert!(blocked && text.contains("found no grant"), "{text}");
+    assert!(!ownerforce::consume("restore", &["snap".to_string()], "", &cwd), "nothing minted under B's harness process");
+    // A's own forced call, under A's harness process, still works (the owner is not locked out)
+    ownerforce::set_anchor_override(Some(anchor_a));
+    let (blocked, text) = guard_in_process(&guard_payload("ah-engine restore snap --owner-force", &a, &cwd, json!({"agent_id": "x"})), &home);
+    assert!(!blocked, "{text}");
+    assert!(ownerforce::consume("restore", &["snap".to_string()], &a, &cwd));
     ownerforce::set_anchor_override(None);
 }

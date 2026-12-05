@@ -1,25 +1,43 @@
-// check = "engine-role-guard" (PreToolUse on Bash; engine-only, no Node twin). Refuses an `ah-engine` command that the caller's
-// role may not run, per roles.matrix: a subagent from the payload, a workspace child from the environment. The command line
-// enforces the same matrix for what the environment alone proves. Texts, the matrix and the switch: roles.toml.
+// check = "engine-role-guard" (PreToolUse on Bash; engine-only, no Node twin). Refuses an engine command that the caller's role may
+// not run, per roles.matrix: a subagent from the payload, a workspace child from the environment. The command line enforces the same
+// matrix for what the environment alone proves. Engine calls are found after shell normalisation (roles.engineCalls: quotes, escapes,
+// variables the command assigns, wrappers, `sh -c`, `eval`, `$(...)`), never on literal text. Texts, the matrix and the switch: roles.toml.
 'use strict';
 
 function decide(p, opts) {
   if (!ah.settings.bool('roles.sw_guard') || ah.settings.skipped(ah.cfg('roles.guard_name'))) return 'allow';
   var cmd = p && p.tool_input && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
-  // owner force: an agent may not run the hook launcher with a prompt event (a forged typed prompt would be forged owner consent)
-  if (ah.settings.bool('owner_force.sw_main') && ah.re.test(ah.cfg('owner_force.launcher_prompt_re'), 'r', cmd)) {
-    return { exact: { code: 2, out: text.blockJson(ah.cfg('owner_force.msg_hook_refused')), err: '' } };
-  }
-  if (cmd.indexOf(ah.cfg('roles.engine_bin')) < 0) return 'allow';
-  var role = roles.detect(p, opts && opts.host);
-  var calls = roles.invocations(cmd);
+  if (cmd.trim() === '') return 'allow';
+  var calls = roles.invocations(cmd), norm = roles.engineCalls(cmd);
+  if (calls.length === 0 && norm.length === 0) return 'allow';
   var block = function (why) { return { exact: { code: 2, out: text.blockJson(why), err: '' } }; };
-  // owner force: an agent may not feed the engine a prompt event of its own (a forged typed prompt would be forged owner consent)
-  var promptEvents = ah.cfg('owner_force.prompt_events');
-  for (var k = 0; k < calls.length; k++) {
-    if (calls[k].verb === ah.cfg('owner_force.hook_verb') && calls[k].args.some(function (a) { return promptEvents.some(function (e) { return a === e || a.indexOf('=' + e) > 0; }); })) {
-      return block(ah.cfg('owner_force.msg_hook_refused'));
+  var force = ah.settings.bool('owner_force.sw_main');
+  if (force) {
+    // owner force: an agent's Bash call never feeds the engine a hook event, whatever the event (the real hook launcher never runs as a
+    // Bash tool call; a forged typed prompt would be forged owner consent)
+    for (var h = 0; h < norm.length; h++) if (norm[h].hook) return block(ah.cfg('owner_force.msg_hook_refused'));
+    // a call the shell builds at run time (its program or verb a variable or a substitution) that is a forced or hook call: the
+    // guard cannot read what it would mint for or feed, so it refuses it
+    for (var d = 0; d < norm.length; d++) {
+      var n = norm[d];
+      if (n.dynamic && (n.verb === null ? roles.forceRelevant(n.args) : true)) return block(ah.cfg('owner_force.msg_dynamic'));
     }
+  }
+  var role = roles.detect(p, opts && opts.host);
+  var child = role === ah.cfg('owner_force.child_role');
+  var tail = function (forced) { return roles.forceText(child ? 'owner_force.msg_child' : forced ? 'owner_force.msg_no_grant' : 'owner_force.msg_hint'); };
+  // an engine call only normalisation finds (quotes or escapes in the program, a variable it assigns): judged like any other, but
+  // never minted for (its words need not be the command line's argv), so a forced one is refused with the way to spell it
+  var literal = {};
+  for (var c = 0; c < calls.length; c++) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
+  for (var m = 0; m < norm.length; m++) {
+    var x = norm[m];
+    if (x.verb === null || x.dynamic) continue;
+    if (literal[x.verb] > 0) { literal[x.verb]--; continue; }
+    var xForced = x.args.indexOf(roles.forceFlag()) >= 0;
+    if (force && xForced) return block(ah.cfg('owner_force.msg_dynamic'));
+    var xWhy = roles.refusal(role, x.verb, roles.forceStrip(x.args));
+    if (xWhy !== null) return block(xWhy + ' ' + tail(xForced));
   }
   // every refusal first, the flag removed before anything is judged (`mesh --owner-force dump` is the owner-level dump)
   var refusals = [], forced = 0;
@@ -34,20 +52,21 @@ function decide(p, opts) {
   var envUsed = hh !== null && hh.ownerAgentLock === true ? roles.guardedEnvUse(cmd) : null;
   var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed }) : null;
   // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window),
-  // minted once per call; the variable refusal comes first and stands aside only when every engine call is a granted forced one
+  // minted once per call; never for a child (it asks its Primary); the variable refusal comes first and stands aside only when every
+  // engine call is a granted forced one
   var grants = [];
   var granted = function (j) {
-    if (grants[j] === undefined) grants[j] = refusals[j].forced && roles.forceMint(p, refusals[j].verb, refusals[j].args);
+    if (grants[j] === undefined) grants[j] = !child && refusals[j].forced && roles.forceMint(p, refusals[j].verb, refusals[j].args);
     return grants[j];
   };
   if (envWhy !== null) {
     var all = refusals.length > 0;
     for (var e = 0; e < refusals.length && all; e++) all = granted(e);
-    if (!all) return block(envWhy + ' ' + roles.forceText(forced > 0 ? 'owner_force.msg_no_grant' : 'owner_force.msg_hint'));
+    if (!all) return block(envWhy + ' ' + tail(forced > 0));
   }
   for (var j = 0; j < refusals.length; j++) {
     var r = refusals[j];
-    if (r.why !== null && !granted(j)) return block(r.why + ' ' + roles.forceText(r.forced ? 'owner_force.msg_no_grant' : 'owner_force.msg_hint'));
+    if (r.why !== null && !granted(j)) return block(r.why + ' ' + tail(r.forced));
     // a forced call this hook lets through still gets its grant: the command line resolves its caller on its own (process
     // environment, real directory, its own lookup) and may refuse what the hook allowed; the grant still needs a typed prompt
     if (r.forced) granted(j);

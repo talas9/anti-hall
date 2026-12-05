@@ -67,6 +67,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "static ANCHOR_OVERRIDE",
         "a test's stand-in for the request's harness process, empty at start: test plumbing, not a tunable",
     ),
+    (
+        "crates/ah-scan/src/ownerforce.rs",
+        "static NESTED_OVERRIDE",
+        "a test's stand-in for whether the request's harness process runs under another agent harness, empty at start: test plumbing, not a tunable",
+    ),
     ("src/discard.rs", "static CAPTURED", "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable"),
     (
         "src/meshw/stages.rs",

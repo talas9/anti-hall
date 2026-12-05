@@ -3373,6 +3373,30 @@ mod tests {
         assert_eq!(cache_counts(), (3, 1));
     }
 
+    /// Owner force (review P0-1): a forged or obfuscated hook call reaches engine-role-guard through the daemon's real dispatch path
+    /// (no read-only prefilter skips it) and is refused there; an ordinary read passes.
+    #[test]
+    fn the_dispatch_path_runs_engine_role_guard_on_a_forged_hook_call() {
+        defaults::init().unwrap();
+        let root = defaults::root().unwrap();
+        let home = crate::testtmp::path("of-dispatch-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let sh = shared();
+        let send = |cmd: &str| {
+            let meta = serde_json::json!({"host": "claude", "event": "PreToolUse", "root": root, "env": {"HOME": home, "PATH": "/usr/bin:/bin"}, "only": ["engine-role-guard"]});
+            let payload = serde_json::json!({"cwd": home, "session_id": "of-dispatch", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
+            match dispatch(&format!("{meta}\n{payload}"), &sh, &Config::from_env()) {
+                Reply::Ok(s) => s,
+                o => panic!("not OK: {o:?}"),
+            }
+        };
+        let refused = defaults::text("owner_force.msg_hook_refused");
+        for forged in ["ah-engine hook --event UserPromptSubmit < p.json", "x=engine; ah-$x hook --event PreToolUse < p.json", "cat p.json | ah-hook Stop"] {
+            assert!(send(forged).contains(refused), "{forged}");
+        }
+        assert!(!send("grep -n 'ah-engine hook' notes.md").contains(refused));
+    }
+
     /// A rules edit that lands while `Shared::reload` reads the files is not stamped as seen: the next check differs and reloads it.
     /// (The stamp used to be taken after the read, so such an edit was marked seen and never loaded.)
     #[test]

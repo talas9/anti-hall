@@ -6398,23 +6398,30 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `owner_force.assign_words` | `export, declare, typeset, local, readonly` |  |  | Builtins whose NAME=value arguments assign a shell variable the rest of the command can read (`export x=engine; ah-$x ...`): engine-role-guard resolves such variables in later words. |
+| `owner_force.child_role` | `workspace` |  |  | The role name (roles.names) engine-role-guard gives a workspace or harness child: owner force never mints for it, it asks its Primary. |
 | `owner_force.code_minted` | `minted` |  |  | The engine-log code (and mailbox notice word) of a grant minted. |
 | `owner_force.code_notice_failed` | `notice_failed` |  |  | The engine-log code when the mailbox notice could not be written. |
 | `owner_force.code_used` | `used` |  |  | The engine-log code (and mailbox notice word) of a grant used. |
 | `owner_force.ctl_verb` | `owner-force` |  |  | The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`). |
+| `owner_force.dynamic_markers` | `--event` |  |  | Arguments that make a command whose program or engine verb the shell builds at run time (an unresolved variable, a substitution) an owner-force or hook call: refused while owner force is on, since the guard cannot read the call it would mint for or the event it would feed. Besides these, the force flag (owner_force.flag), the hook verb (owner_force.hook_verb) and every hook event name (owner_force.hook_events). |
+| `owner_force.engine_programs` | `ah-engine, ah-hook` |  |  | The engine's program names as a command word (a path to one counts by its last component): engine-role-guard reads every one of them after shell normalisation (quotes and backslashes removed, variables the command assigns resolved, wrappers and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies read as commands). `ah-hook <verb>` runs `ah-engine <verb>`. |
 | `owner_force.event_field` | `hook_event_name` |  |  | The hook payload field that names its event; a prompt event's payload must name the event it was delivered for to count as consent. |
 | `owner_force.flag` | `--owner-force` |  |  | The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run. |
 | `owner_force.grant_ttl_ms` | `60000` |  |  | How long a minted grant waits for the command line to use it (ms); it is used once. |
-| `owner_force.hook_verb` | `hook` |  |  | The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event). |
-| `owner_force.launcher_prompt_re` | `(?:^\|[\s/;&\|(`"\x27])ah-hook\b[^;&\|\n]*\bUserPromptSubmit\b` |  |  | A Bash command that runs the hook launcher (the `ah-hook` thin client hooks.json calls) with a prompt event: refused by engine-role-guard, since it would feed the daemon a forged typed prompt. Rust regex syntax. |
+| `owner_force.hook_events` | `27 items` |  |  | Hook event names (Claude Code and Codex): a command the shell builds at run time that names one is refused while owner force is on (a hook event fed by hand). |
+| `owner_force.hook_verb` | `hook` |  |  | The engine verb that feeds a hook event to the engine: refused from an agent's Bash call for every event while owner force is on (the real hook launcher never runs as a Bash tool call). |
+| `owner_force.launcher_program` | `ah-hook` |  |  | The hook launcher program: with a first word that is not an engine verb (owner_force.launcher_verb_re) it delivers a hook event, which an agent's Bash call may never do. |
+| `owner_force.launcher_verb_re` | `\A[a-z]` |  |  | A first argument of the hook launcher that is an engine verb (the launcher's own rule, launcher.cli_lowercase_verbs: a verb starts lowercase); any other first argument, or none, is a hook event. Rust regex syntax. |
 | `owner_force.log_kind` | `owner_force` |  |  | The engine-log kind of every owner-force line. |
 | `owner_force.max_grants` | `64` |  |  | Unused grants the daemon holds at once (the oldest leaves first). |
 | `owner_force.max_sessions` | `256` |  |  | Sessions whose consent the daemon holds at once (the oldest leaves first). |
 | `owner_force.ms_per_minute` | `60000` |  |  | Milliseconds in a minute (the window shown in the hint). |
 | `owner_force.msg_child` | `A workspace or harness child cannot use {flag}: ask your Primary over the mes...` |  |  | Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_dirs` | `{here} <- {minted}` |  |  | The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}. |
+| `owner_force.msg_dynamic` | `This engine call is spelled indirectly (a variable, a substitution, quotes or...` |  |  | The refusal of an engine call engine-role-guard can only find after shell normalisation (a variable or substitution in the program or the verb, a quoted or escaped program name) that carries the force flag or feeds a hook event: no grant is minted for a call the guard cannot read the way the command line will. |
 | `owner_force.msg_hint` | `If the owner asked for this in chat, re-run the same command with {flag} afte...` |  |  | Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}. |
-| `owner_force.msg_hook_refused` | `An agent may not feed the engine a prompt event: owner consent comes only fro...` |  |  | The refusal of an agent's `ah-engine hook` call that names a prompt event (it would forge the owner's consent). |
+| `owner_force.msg_hook_refused` | `An agent may not feed the engine a hook event (ah-engine hook, or ah-hook wit...` |  |  | The refusal of an agent's Bash call that runs `ah-engine hook` or the hook launcher with an event (any event): hook events come only from the harness, and a typed prompt is the owner's consent. |
 | `owner_force.msg_log` | `{call} in {cwd} (session {session})` |  |  | Engine-log detail of an owner-force line. Placeholders: {call} (the verb and arguments as a JSON list), {cwd}, {session}. |
 | `owner_force.msg_no_grant` | `{flag} found no grant: it needs a message the owner typed in this session wit...` |  |  | Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_notice` | `owner force {what}: {call} in {cwd} (session {session})` |  |  | The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}. |
@@ -6423,7 +6430,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.notice_no_project` | `no mesh project for the directory` |  |  | Why the mailbox notice was not written: the directory belongs to no mesh project. |
 | `owner_force.notice_to` | `admin` |  |  | The mailbox identity (mesh_identity.identities) every grant minted and used is posted to. |
 | `owner_force.notice_urgency` | `normal` |  |  | The urgency of the mailbox notice. |
-| `owner_force.prompt_events` | `UserPromptSubmit` |  |  | The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not); the PreToolUse guard also refuses an agent's `ah-engine hook` call naming one (forged consent). |
+| `owner_force.prompt_events` | `UserPromptSubmit` |  |  | The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not). |
 | `owner_force.prompt_keep_chars` | `4000` |  |  | How much of a typed prompt the daemon keeps for strict mode (characters). |
 | `owner_force.prompt_window_ms` | `600000` |  |  | How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms). |
 | `owner_force.reason_child` | `child` |  |  | Refusal label: the prompt came from a workspace child or a harness child; a child never gives or gets owner force (it asks its Primary). |
@@ -6452,7 +6459,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?ah-engine(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words). |
+| `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?(?:ah-engine\|ah-hook)(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words). |
 | `roles.branch_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable that is non-empty in a DevSwarm workspace child (and empty in a Primary). |
 | `roles.builder_env` | `DEVSWARM_BUILDER_ID` |  |  | Environment variable holding the caller's own workspace id: what a workspace child may act on. |
 | `roles.cli_cmd` | `ah-engine {verb}` |  |  | How a verb is typed, for the skills. |
@@ -6460,7 +6467,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.describe` | `4 entries` |  |  | What each role is, in one line (shown in the role note and the engine skill). |
 | `roles.describe_short` | `1 entries` |  |  | What a role is, in a few words, for the one-line role note. Only the roles listed here get the one-line note (the others keep the full note). |
 | `roles.digest_budget` | `1400` |  | bytes | Size limit of the rule digest in bytes (the essentials injected at session start and after compaction). A test fails when the generated digest is over it. |
-| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
 | `roles.event_emitted_full` | `emitted_full` |  |  | Counter event: the full role note (with the verb list) was sent. |
 | `roles.event_emitted_short` | `emitted_short` |  |  | Counter event: the one-line role note was sent. |
 | `roles.groups` | `16 entries` |  |  | The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`). |
@@ -16467,6 +16473,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
 | `harness_ops.ops` | `23 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+
+### roles.toml / roles
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
 
 ## Messages
 

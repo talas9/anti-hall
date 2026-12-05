@@ -72,13 +72,9 @@ value = "DEVSWARM_BUILDER_ID"
 doc = "Command-line flags whose value names a workspace; a workspace child may only name itself there."
 value = ["--id", "--workspace", "--builder"]
 
-[roles.engine_bin]
-doc = "The engine's executable name, as an agent types it in a Bash command."
-value = "ah-engine"
-
 [roles.bash_re]
-doc = "Finds an engine invocation in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words)."
-value = "(?:^|[\\s;&|(\"'`])(?:\\S*/)?ah-engine(?:[\\s\"'`)]|$)"
+doc = "Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words)."
+value = "(?:^|[\\s;&|(\"'`])(?:\\S*/)?(?:ah-engine|ah-hook)(?:[\\s\"'`)]|$)"
 
 [roles.script_words]
 doc = "Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text."
@@ -217,15 +213,43 @@ doc = "The owner_force.verbs entry that means every verb."
 value = "*"
 
 [owner_force.prompt_events]
-doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not); the PreToolUse guard also refuses an agent's `ah-engine hook` call naming one (forged consent)."
+doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not)."
 value = ["UserPromptSubmit"]
 
-[owner_force.launcher_prompt_re]
-doc = "A Bash command that runs the hook launcher (the `ah-hook` thin client hooks.json calls) with a prompt event: refused by engine-role-guard, since it would feed the daemon a forged typed prompt. Rust regex syntax."
-value = '(?:^|[\s/;&|(`"\x27])ah-hook\b[^;&|\n]*\bUserPromptSubmit\b'
+[owner_force.engine_programs]
+doc = "The engine's program names as a command word (a path to one counts by its last component): engine-role-guard reads every one of them after shell normalisation (quotes and backslashes removed, variables the command assigns resolved, wrappers and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies read as commands). `ah-hook <verb>` runs `ah-engine <verb>`."
+value = ["ah-engine", "ah-hook"]
+
+[owner_force.launcher_program]
+doc = "The hook launcher program: with a first word that is not an engine verb (owner_force.launcher_verb_re) it delivers a hook event, which an agent's Bash call may never do."
+value = "ah-hook"
+
+[owner_force.launcher_verb_re]
+doc = "A first argument of the hook launcher that is an engine verb (the launcher's own rule, launcher.cli_lowercase_verbs: a verb starts lowercase); any other first argument, or none, is a hook event. Rust regex syntax."
+value = '\A[a-z]'
+
+[owner_force.assign_words]
+doc = "Builtins whose NAME=value arguments assign a shell variable the rest of the command can read (`export x=engine; ah-$x ...`): engine-role-guard resolves such variables in later words."
+value = ["export", "declare", "typeset", "local", "readonly"]
+
+[owner_force.dynamic_markers]
+doc = "Arguments that make a command whose program or engine verb the shell builds at run time (an unresolved variable, a substitution) an owner-force or hook call: refused while owner force is on, since the guard cannot read the call it would mint for or the event it would feed. Besides these, the force flag (owner_force.flag), the hook verb (owner_force.hook_verb) and every hook event name (owner_force.hook_events)."
+value = ["--event"]
+
+[owner_force.hook_events]
+doc = "Hook event names (Claude Code and Codex): a command the shell builds at run time that names one is refused while owner force is on (a hook event fed by hand)."
+value = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "Notification", "TaskCreated", "TaskCompleted", "PermissionRequest", "PermissionDenied", "TeammateIdle", "ConfigChange", "CwdChanged", "FileChanged", "InstructionsLoaded", "Elicitation", "ElicitationResult", "WorktreeCreate", "WorktreeRemove", "Setup"]
+
+[owner_force.child_role]
+doc = "The role name (roles.names) engine-role-guard gives a workspace or harness child: owner force never mints for it, it asks its Primary."
+value = "workspace"
+
+[owner_force.msg_dynamic]
+doc = "The refusal of an engine call engine-role-guard can only find after shell normalisation (a variable or substitution in the program or the verb, a quoted or escaped program name) that carries the force flag or feeds a hook event: no grant is minted for a call the guard cannot read the way the command line will."
+value = "This engine call is spelled indirectly (a variable, a substitution, quotes or escapes in the program name or the verb). Owner force and hook calls must be spelled out literally: write `ah-engine <verb> ...` as plain words and run it again."
 
 [owner_force.hook_verb]
-doc = "The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event)."
+doc = "The engine verb that feeds a hook event to the engine: refused from an agent's Bash call for every event while owner force is on (the real hook launcher never runs as a Bash tool call)."
 value = "hook"
 
 [owner_force.prompt_keep_chars]
@@ -387,8 +411,8 @@ doc = "Appended to a refusal of a forced call that found no grant. Placeholders:
 value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min, the exact same command (no variables), and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
 
 [owner_force.msg_hook_refused]
-doc = "The refusal of an agent's `ah-engine hook` call that names a prompt event (it would forge the owner's consent)."
-value = "An agent may not feed the engine a prompt event: owner consent comes only from a message the owner types in chat."
+doc = "The refusal of an agent's Bash call that runs `ah-engine hook` or the hook launcher with an event (any event): hook events come only from the harness, and a typed prompt is the owner's consent."
+value = "An agent may not feed the engine a hook event (ah-engine hook, or ah-hook with an event): hook events come only from the harness, and owner consent only from a message the owner types in chat."
 
 [metric.owner_force_minted]
 doc = "Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window)."
