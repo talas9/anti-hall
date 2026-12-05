@@ -205,7 +205,7 @@ min = 1
 max = 64
 
 [owner_force.primary_reuse_ms]
-doc = "The role-lookup fallback (ms): when the host's role lookup for a prompt fails or times out (the Orca CLI slow or down), the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. A fresh child answer is never overridden, and another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary."
+doc = "The role-lookup fallback (ms): when the serving harness's role lookup for a prompt gives no answer, the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. \"No answer\" is what the engine can tell: the host CLI failed, timed out or could not run (the Orca CLI slow or down), or the harness file's trust gate held the lookup op (the engine does not tell these apart). A detection tie (owner_force.reason_tie) and an incomplete request environment are never reused; a child or narrower-role answer is never overridden and forgets the remembered Primary (owner_force.forget_primary_on); another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary."
 value = 86400000
 min = 0
 max = 604800000
@@ -376,8 +376,12 @@ value = "event_mismatch"
 doc = "Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers)."
 value = "subagent"
 
+[owner_force.reason_tie]
+doc = "Refusal label: more than one harness matched the sender equally and no setting names one (a detection tie), and a tied harness requires resolved role evidence. Never reused by the role-lookup fallback (owner_force.primary_reuse_ms)."
+value = "tie"
+
 [owner_force.reason_unresolved]
-doc = "Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary (an incomplete request environment, or a harness that could not prove the role)."
+doc = "Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary: an incomplete request environment, or the serving harness's role lookup gave no answer (the host CLI failed, timed out or could not run, or the harness file's trust gate held the lookup op). With a complete request environment the role-lookup fallback (owner_force.primary_reuse_ms) may still record it."
 value = "unresolved"
 
 [owner_force.reason_child]
@@ -453,7 +457,7 @@ doc = "Owner-force grants minted (the PreToolUse guard, a typed prompt of the se
 value = { kind = "counter", unit = "grants", labels = [] }
 
 [metric.owner_force_primary_reused]
-doc = "Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the host lookup failed or timed out and the same session under the same harness process was resolved as the Primary before."
+doc = "Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the role lookup gave no answer (the host CLI failed, timed out or could not run, or the trust gate held the lookup op; not told apart) and the same session under the same harness process was resolved as the Primary before."
 value = { kind = "counter", unit = "prompts", labels = [] }
 
 [metric.owner_force_used]

@@ -5,9 +5,10 @@
 //!    dispatch path; a notice turn such as a wake, a task notification or a teammate message is not the owner typing and records
 //!    nothing). Daemon memory only: a file the account can write is no proof, so a daemon restart forgets consent (the owner asks again).
 //!    Consent is held per (session, harness process): a prompt recorded under one harness process never replaces the consent of
-//!    another. A Primary whose role lookup fails or times out (the host CLI is slow or down) is not locked out: when the same
-//!    session under the same harness process was resolved as the Primary within `owner_force.primary_reuse_ms`, that resolution is
-//!    reused; a fresh child answer is never overridden.
+//!    another. A Primary whose role lookup gives no answer (the host CLI failed, timed out or could not run, or the trust gate held
+//!    the lookup op: the engine cannot tell these apart) is not locked out: when the same session under the same harness process was
+//!    resolved as the Primary within `owner_force.primary_reuse_ms`, that resolution is reused. A detection tie is never reused; a
+//!    fresh child answer is never overridden and forgets the remembered Primary.
 //! 2. Grant: the PreToolUse `engine-role-guard` check, about to refuse an engine call that carries the force flag, asks the daemon
 //!    to mint a ONE-SHOT grant for that exact call ([`mint`]). It is minted only when the hook payload's session (never one from the
 //!    environment) has a recorded prompt within `owner_force.prompt_window_ms`, for the exact argument list (the flag removed) and
@@ -450,8 +451,8 @@ enum Proof {
     Given,
     /// The role resolver resolved it as the Primary just now: remembered for the lookup fallback.
     Resolved,
-    /// The role lookup could not answer (failed or timed out): recorded only when the same session under the same harness process
-    /// was resolved as the Primary within `owner_force.primary_reuse_ms`.
+    /// The role lookup gave no answer (failed, timed out, could not run, or held by the trust gate; not told apart): recorded only
+    /// when the same session under the same harness process was resolved as the Primary within `owner_force.primary_reuse_ms`.
     Reused,
 }
 
@@ -508,7 +509,8 @@ pub fn record_consent(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_js
 }
 
 /// [`record_consent`] with the harness resolution given. A caller resolved as the Primary is remembered per (session, harness
-/// process); an unresolved role (the host lookup failed or timed out, with a complete request environment) is recorded only when
+/// process); an unresolved role (the host lookup gave no answer, with a complete request environment; a detection tie has its own
+/// label and is never reused) is recorded only when
 /// that same pair was resolved as the Primary within `owner_force.primary_reuse_ms`, so a slow or failing host CLI does not lock
 /// the owner out. Every other refusal (a child, a narrower role, a forged event, a subagent) stands, and a role answer that is not
 /// the Primary (a child, a narrower role) also forgets the remembered Primary of that pair, so a failing lookup after it never

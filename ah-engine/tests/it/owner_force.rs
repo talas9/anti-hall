@@ -678,6 +678,37 @@ fn an_orca_primary_whose_role_lookup_fails_or_times_out_reuses_its_last_primary_
     ownerforce::set_nested_override(None);
 }
 
+/// Review 3 P3-2: the role-lookup fallback covers a lookup that gave no answer, never a detection tie (several harnesses matched,
+/// none named): a tie has its own label and records nothing, even right after the same pair was resolved as the Primary.
+#[test]
+fn a_detection_tie_is_never_reused_by_the_role_lookup_fallback() {
+    let stub = OrcaStub::new("tie");
+    arm_capturing();
+    ownerforce::set_nested_override(Some(false));
+    ownerforce::set_anchor_override(Some((8181, 3)));
+    let env = orca_primary_env();
+    let session = format!("of-orca-tie-{}", std::process::id());
+    let payload = json!({"session_id": session, "cwd": "/", "hook_event_name": "UserPromptSubmit", "prompt": "update"});
+    let tie = |_: &ah_engine::harness::detect::EnvMap, _: Option<&str>| {
+        let mut h = RequestHarness::default();
+        h.tie = vec!["orca".to_string(), "other".to_string()];
+        h.role_unresolved = true;
+        h.require_resolved_lookup = true;
+        h
+    };
+    let forced = || ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/") && ownerforce::consume("update", &[], &session, "/");
+    ownerforce::record_consent_with("UserPromptSubmit", &env, &payload, &session, "update", &stub.resolve());
+    assert!(forced(), "resolved as the Primary");
+    assert_eq!(ownerforce::consent_refusal_with("UserPromptSubmit", &env, &payload, &tie), Some("owner_force.reason_tie"));
+    ownerforce::record_consent_with("UserPromptSubmit", &env, &payload, &session, "update", &tie);
+    assert!(!forced(), "a tie is never reused");
+    stub.answer("fail");
+    ownerforce::record_consent_with("UserPromptSubmit", &env, &payload, &session, "update", &stub.resolve());
+    assert!(forced(), "a lookup with no answer still is (the tie forgot nothing)");
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
+}
+
 /// Review 2 P3: the test stand-ins (`ownerforce::set_anchor_override` / `set_nested_override`, and every other `test-hooks` item) never
 /// reach a shipped build. `test-hooks` is enabled by dev-dependencies only: no normal or target dependency names it and no feature
 /// turns it on, in this workspace or in the thin client's, so `cargo build --release` of the binaries never compiles them in (and

@@ -105,7 +105,15 @@ pub fn consent_refusal_with(
 
 /// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
 pub fn consent_refusal_for(env: &RequestEnv, h: &RequestHarness) -> Option<&'static str> {
-    if env.is_incomplete() || h.role_unresolved {
+    if env.is_incomplete() {
+        return Some("owner_force.reason_unresolved");
+    }
+    // a detection tie (several harnesses matched, none named) is no failed lookup: its own label, which the role-lookup fallback
+    // never reuses (owner_force.primary_reuse_ms covers a lookup that gave no answer, not an ambiguous harness)
+    if h.role_unresolved && h.name.is_none() && !h.tie.is_empty() {
+        return Some("owner_force.reason_tie");
+    }
+    if h.role_unresolved {
         return Some("owner_force.reason_unresolved");
     }
     if h.is_child || in_workspace(env, h) {
