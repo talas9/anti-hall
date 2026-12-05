@@ -548,3 +548,173 @@ fn failed_workspace_list_records_bounded_stderr_or_runner_error() {
         assert_eq!(sink.0.lock().unwrap()[0]["error"], expected);
     }
 }
+
+#[test]
+fn orca_poke_resolves_one_chat_session_and_refuses_incomplete_or_ambiguous_reads() {
+    let (mut h, env) = setup("orca-poke", true);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    let mut file = read_text("orca", &std::fs::read_to_string(root).unwrap()).unwrap();
+    file.harness.bin = h.file.harness.bin.clone();
+    h.file = file;
+    struct PokeRunner {
+        doc: Value,
+        seen: Mutex<Vec<RunSpec>>,
+    }
+    impl Runner for PokeRunner {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.seen.lock().unwrap().push(spec.clone());
+            let doc = if spec.args.get(1).map(String::as_str) == Some("list") {
+                self.doc.clone()
+            } else {
+                json!({"ok":true,"result":{"receipt":{"requestId":"r1"}}})
+            };
+            RunResult { ok: true, status: Some(0), stdout: doc.to_string(), ..RunResult::default() }
+        }
+    }
+    let chat = json!({"orcaSessionId":"orca_session_id:chat-1","kind":"chat","worktreeId":"repo::/w"});
+    for (agents, truncated, allowed) in [
+        (json!([chat.clone()]), false, true),
+        (json!([]), false, false),
+        (json!([chat.clone(), chat.clone()]), false, false),
+        (json!([{"orcaSessionId":"term","kind":"terminal","worktreeId":"repo::/w"}]), false, false),
+        (json!([{"orcaSessionId":"other","kind":"chat","worktreeId":"other"}]), false, false),
+        (json!([chat]), true, false),
+        (json!([{"kind":"chat","worktreeId":"repo::/w"}]), false, false),
+        (json!([{"orcaSessionId":" ","kind":"chat","worktreeId":"repo::/w"}]), false, false),
+    ] {
+        let runner = PokeRunner { doc: json!({"ok":true,"result":{"agents":agents,"truncated":truncated}}), seen: Mutex::new(Vec::new()) };
+        let out = run(
+            &h,
+            &Table::current(),
+            &req("workspace.poke", &[("id", "repo::/w"), ("prompt", "hello"), ("session_id", "forged")], Caller::Owner, &env),
+            &runner,
+            &MemSink::default(),
+        );
+        assert_eq!(out.ok, allowed, "{out:?}");
+        let seen = runner.seen.lock().unwrap();
+        assert_eq!(seen[0].args, ["agent", "list", "--worktree", "repo::/w", "--json"]);
+        assert_eq!(seen.len(), if allowed { 2 } else { 1 });
+        if allowed {
+            assert_eq!(seen[1].args, ["agent", "send", "orca_session_id:chat-1", "hello", "--json"]);
+        }
+    }
+    h.file.ops.get_mut("workspace.poke").unwrap().argv.push("--now".into());
+    let runner = PokeRunner {
+        doc: json!({"ok":true,"result":{"agents":[{"orcaSessionId":"chat","kind":"chat","worktreeId":"repo::/w"}]}}),
+        seen: Mutex::new(Vec::new()),
+    };
+    let out = run(&h, &Table::current(), &req("workspace.poke", &[("id", "repo::/w"), ("prompt", "hello")], Caller::Owner, &env), &runner, &MemSink::default());
+    assert!(!out.ok);
+    assert_eq!(runner.seen.lock().unwrap().len(), 1, "--now is refused before sending even in an edited adapter");
+}
+
+#[test]
+fn orca_retirement_requires_finished_clean_pushed_child_and_keeps_instance_audit() {
+    let (mut h, mut env) = setup("orca-retire", true);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    let mut file = read_text("orca", &std::fs::read_to_string(root).unwrap()).unwrap();
+    file.harness.bin = h.file.harness.bin.clone();
+    h.name = "orca".into();
+    h.file = file;
+    let home = crate::testtmp::path(format!("retire-home-{}", std::process::id()));
+    env.insert("HOME".into(), home.display().to_string());
+    struct RetireRunner {
+        row: Value,
+        failure: Option<&'static str>,
+        seen: Mutex<Vec<RunSpec>>,
+    }
+    impl Runner for RetireRunner {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.seen.lock().unwrap().push(spec.clone());
+            let git = spec.bin.as_deref() == Some("git");
+            let key = spec.args.join(" ");
+            let fail = self.failure.is_some_and(|part| key.contains(part));
+            let stdout = if !git {
+                if spec.args.get(1).map(String::as_str) == Some("show") {
+                    json!({"ok":true,"result":{"worktree":self.row}}).to_string()
+                } else {
+                    json!({"ok":true}).to_string()
+                }
+            } else if key.contains("--show-toplevel") {
+                if self.failure == Some("wrong-root") { "/work/other\n".into() } else { "/work/child\n".into() }
+            } else if key.contains("--symbolic-full-name") {
+                if self.failure == Some("local-upstream") { "refs/heads/local\n".into() } else { "refs/remotes/origin/child\n".into() }
+            } else if key.contains("symbolic-ref") {
+                "refs/heads/child\n".into()
+            } else if key.contains("for-each-ref") {
+                if self.failure == Some("missing-remote") { String::new() } else { "origin refs/heads/child\n".into() }
+            } else if key.contains("ls-remote") {
+                if self.failure == Some("stale-remote") { "different refs/heads/child\n".into() } else { "abc123 refs/heads/child\n".into() }
+            } else if key.contains("submodule") && self.failure == Some("dirty-submodule") {
+                "ignored.local\n".into()
+            } else if key.contains("ls-files") && self.failure == Some("ignored") {
+                "nested/ignored.local\n".into()
+            } else if key.contains("--verify") {
+                if self.failure == Some("empty-head") { String::new() } else { "abc123\n".into() }
+            } else if key.contains("status") && self.failure == Some("dirty") {
+                "?? untracked\n".into()
+            } else {
+                String::new()
+            };
+            RunResult { ok: !fail, status: Some(if fail { 1 } else { 0 }), stdout, truncated: self.failure == Some("truncated"), ..RunResult::default() }
+        }
+    }
+    let row = json!({"id":"repo::/work/child","path":"/work/child","identity":{"key":"wt2:local:one"},"workspaceStatus":"completed","isMainWorktree":false});
+    let table = Table::current();
+    for field in ["isMainWorktree", "workspaceStatus", "identity", "path"] {
+        let mut malformed = row.clone();
+        malformed.as_object_mut().unwrap().remove(field);
+        let runner = RetireRunner { row: malformed, failure: None, seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert!(!out.ok, "{field}: {out:?}");
+        assert!(!runner.seen.lock().unwrap().iter().any(|s| s.args.get(1).map(String::as_str) == Some("rm")));
+    }
+    for failure in [
+        Some("status"),
+        Some("@{upstream}"),
+        Some("merge-base"),
+        Some("--verify"),
+        Some("dirty"),
+        Some("local-upstream"),
+        Some("wrong-root"),
+        Some("empty-head"),
+        Some("truncated"),
+        Some("ignored"),
+        Some("dirty-submodule"),
+        Some("missing-remote"),
+        Some("stale-remote"),
+        Some("ls-remote"),
+        None,
+    ] {
+        let runner = RetireRunner { row: row.clone(), failure, seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert_eq!(out.ok, failure.is_none(), "{failure:?}: {out:?}");
+        if out.ok {
+            assert_eq!(out.argv, ["worktree", "rm", "--worktree", "identity:wt2:local:one", "--json"]);
+        }
+    }
+    let file = home.join(".anti-hall/orca/archives").join(format!("{}.jsonl", crate::harness::load::sha256_hex(b"wt2:local:one")));
+    let marker = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(marker.lines().count(), 2);
+    assert!(marker.contains("pending") && marker.contains("removed"));
+    let mut recreated = row.clone();
+    recreated["identity"]["key"] = json!("wt2:local:two");
+    let runner = RetireRunner { row: recreated, failure: None, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+    assert!(out.ok);
+    let second = home.join(".anti-hall/orca/archives").join(format!("{}.jsonl", crate::harness::load::sha256_hex(b"wt2:local:two")));
+    assert_eq!(std::fs::read_to_string(second).unwrap().lines().count(), 2);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), marker, "a reused path never reuses the old instance's marker");
+    let blocked = home.join("blocked-marker-directory");
+    std::fs::write(&blocked, "existing data").unwrap();
+    h.file.ops.get_mut("workspace.archive").unwrap().retire.as_mut().unwrap().marker_dir = blocked.display().to_string();
+    let runner = RetireRunner { row: row.clone(), failure: None, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+    assert!(!out.ok);
+    assert!(!runner.seen.lock().unwrap().iter().any(|s| s.args.get(1).map(String::as_str) == Some("rm")));
+    assert_eq!(std::fs::read_to_string(blocked).unwrap(), "existing data");
+    let auto = RetireRunner { row, failure: None, seen: Mutex::new(Vec::new()) };
+    let out =
+        run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Automatic("auto-archive".into()), &env), &auto, &MemSink::default());
+    assert!(!out.ok && auto.seen.lock().unwrap().is_empty());
+}

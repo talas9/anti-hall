@@ -8522,6 +8522,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.ingest_owner_engine` | `engine` |  |  | The owner word of that file when the engine owns the ingest. |
 | `mesh_write.ingest_owner_file` | `ingest-owner.json` |  |  | The file under the DevSwarm state directory that says which process owns the ingest of the projects. |
 | `mesh_write.ingest_owner_name` | `engine` |  |  | The `owner` word of that marker while the engine drains ingest. |
+| `mesh_write.instance_destination_sql` | `SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM me...` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_from_field` | `migratedFrom` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_id_field` | `id` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_identity` | `workspace_instance` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_key_field` | `workspaceInstance` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_legacy_identity` | `legacy_mesh_workspace_id` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_migration_busy` | `instance identity migration is busy or could not persist its alias; retry reg...` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_owner_field` | `ownerKey` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_protected_status` | `instance-protected` |  |  | An automatic archived-orphan forward is held because path equality does not prove the same Orca instance. |
+| `mesh_write.instance_rekey_sql` | `11 items` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_source_sql` | `SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM me...` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_to_field` | `migratedTo` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.io_errors` | `7 entries` |  |  | Node's error code and description of each filesystem failure a receipt write can report: [code, description]. |
 | `mesh_write.jev_answered_type` | `answered` |  |  | The `type` of the Jev triage log row written when a labeled message is answered. |
 | `mesh_write.jev_cache_file` | `jev-triage.json` |  |  | Jev triage's label cache file under anti-hall's cache directory. |
@@ -16366,6 +16378,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_resolve` | `refused: {op} could not resolve {arg} from exactly one matching host row` |  |  | A write argument could not be resolved uniquely by a complete read-only lookup. |
+| `harness.err_retire_eligibility` | `refused: retirement requires a finished child checkout, exact instance identi...` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.err_retire_marker` | `retirement marker could not be persisted: {detail}` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
 | `harness.err_script_args` | `op {op}: arguments must be an object of text values` |  |  | A check script's op arguments were not an object of text values. Placeholder: {op}. |
@@ -16441,6 +16456,28 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
 | `harness.record_role_key` | `is_primary` |  |  | The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides. |
+| `harness.retire_branch_prefix` | `refs/heads/` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_advertised` | `ls-remote, --exit-code, {remote}, {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_bin` | `git` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_cached` | `rev-parse, --verify, @{upstream}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_cap_bytes` | `65536` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_head` | `rev-parse, --verify, HEAD` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_head_ref` | `symbolic-ref, --quiet, HEAD` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_ignored` | `ls-files, --others, --ignored, --exclude-standard` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_pushed` | `merge-base, --is-ancestor, HEAD, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_remote` | `for-each-ref, --format=%(upstream:remotename) %(upstream:remoteref), {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_root` | `rev-parse, --show-toplevel` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_status` | `status, --porcelain=v1, --untracked-files=all, --ignore-submodules=none` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_submodules` | `submodule, foreach, --quiet, --recursive, git status --porcelain=v1 --untrack...` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_timeout_ms` | `5000` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_upstream` | `rev-parse, --symbolic-full-name, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_id_arg` | `id` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_in_doubt` | `in_doubt` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_local_remote` | `.` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_marker_suffix` | `.jsonl` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_pending` | `pending` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_remote_prefix` | `refs/remotes/` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_removed` | `removed` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |
@@ -16493,7 +16530,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
+| `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
 | `harness_ops.ops` | `23 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
