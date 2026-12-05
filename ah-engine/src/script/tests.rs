@@ -4069,6 +4069,82 @@ mod claim_evidence_guard {
         assert_eq!(run("ce-nowf-7", &ci, &[("git push", "ok"), ("gh run list", "")]), ALLOW);
     }
 
+    /// Review of #1279: the repo is the one the push names, the status must be a plain call of the same repo on the same branch, and
+    /// anything unresolvable keeps the strict check.
+    #[test]
+    fn a_no_ci_status_look_must_be_plain_in_the_same_repo_and_on_the_pushed_branch() {
+        let reply = "Done, it is all in.";
+        // each call is (command, output, errored)
+        let mk = |calls: &[(&str, &str, bool)]| {
+            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
+            for (i, (c, out, err)) in calls.iter().enumerate() {
+                v.push(assistant(&format!("a{i}"), "", &[c]));
+                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "is_error": err, "content": out}]}}));
+            }
+            v.push(assistant("z", reply, &[]));
+            v
+        };
+        let repo = |tag: &str, workflow: bool| {
+            let r = home(tag);
+            std::fs::create_dir_all(format!("{r}/.git")).unwrap();
+            if workflow {
+                std::fs::create_dir_all(format!("{r}/.github/workflows")).unwrap();
+                std::fs::write(format!("{r}/.github/workflows/ci.yml"), "on: push\n").unwrap();
+            }
+            r
+        };
+        let nowf = repo("ce-nc-nowf", false);
+        let ci = repo("ce-nc-ci", true);
+        let other = repo("ce-nc-other", false);
+        let ok_main = "On branch main\nYour branch is up to date with 'origin/main'.\n";
+        let held = |tag: &str, cwd: &str, calls: &[(&str, &str, bool)]| blocked(&stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0).is_some();
+        let pass = |tag: &str, cwd: &str, calls: &[(&str, &str, bool)]| stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0 == ALLOW;
+        // the pushed repo decides, not the session cwd
+        assert!(
+            held("ce-nc-1", &nowf, &[(&format!("git -C {ci} push origin main"), "ok", false), ("git status", ok_main, false)]),
+            "pushed to a CI repo from a no-CI cwd"
+        );
+        assert!(held("ce-nc-2", &nowf, &[(&format!("cd {ci} && git push"), "ok", false), ("git status", ok_main, false)]), "cd into a CI repo");
+        assert!(
+            pass("ce-nc-3", &ci, &[(&format!("git -C {nowf} push origin main"), "ok", false), (&format!("git -C {nowf} status"), ok_main, false)]),
+            "cwd has CI, the pushed repo has none"
+        );
+        // the status must be of the pushed repo
+        assert!(
+            held("ce-nc-4", &nowf, &[("git push origin main", "ok", false), (&format!("git -C {other} status"), ok_main, false)]),
+            "status of another repo"
+        );
+        // one call: push && status
+        assert!(pass("ce-nc-5", &nowf, &[("git push origin main && git status", &format!("ok\n{ok_main}"), false)]), "push && status in one call");
+        assert!(held("ce-nc-5b", &nowf, &[("git status && git push origin main", &format!("{ok_main}ok"), false)]), "status before the push in one call");
+        // an echo, a pipe or a semicolon can fake the output
+        for (n, cmd) in
+            ["echo 'Your branch is up to date with x'; git status", "git status | cat", "echo hi && git status", "printf x && git status"].iter().enumerate()
+        {
+            assert!(held(&format!("ce-nc-6{n}"), &nowf, &[("git push origin main", "ok", false), (cmd, ok_main, false)]), "{cmd}");
+        }
+        assert!(
+            held("ce-nc-7", &nowf, &[("git push origin main", "ok", false), ("echo Your branch is up to date with origin/main", ok_main, false)]),
+            "echo spoof"
+        );
+        // the branch of the status is the branch of the push
+        let ok_feat = "On branch feat\nYour branch is up to date with 'origin/feat'.\n";
+        assert!(held("ce-nc-8", &nowf, &[("git push origin feat", "ok", false), ("git status", ok_main, false)]), "status of main after pushing feat");
+        assert!(pass("ce-nc-9", &nowf, &[("git push origin feat", "ok", false), ("git status", ok_feat, false)]));
+        assert!(pass("ce-nc-9b", &nowf, &[("git push origin HEAD:feat", "ok", false), ("git status -sb", "## feat...origin/feat\n", false)]));
+        assert!(held("ce-nc-9c", &nowf, &[("git push origin feat", "ok", false), ("git status -sb", "## main...origin/main\n", false)]));
+        // an errored status proves nothing; `git -C dir status` of the same repo does
+        assert!(held("ce-nc-10", &nowf, &[("git push", "ok", false), ("git status", ok_main, true)]), "errored status");
+        assert!(pass("ce-nc-11", &nowf, &[("git push", "ok", false), (&format!("git -C {nowf} status"), ok_main, false)]), "git -C dir status");
+        // a workflows path that exists but is no readable directory is no proof of "no CI"
+        let odd = repo("ce-nc-odd", false);
+        std::fs::create_dir_all(format!("{odd}/.github")).unwrap();
+        std::fs::write(format!("{odd}/.github/workflows"), "x").unwrap();
+        assert!(held("ce-nc-12", &odd, &[("git push", "ok", false), ("git status", ok_main, false)]), "workflows is a file: strict");
+        // no repo above the cwd: strict
+        assert!(held("ce-nc-13", "/nonexistent-dir-for-ce", &[("git push", "ok", false), ("git status", ok_main, false)]));
+    }
+
     /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
     #[test]
     fn a_gcloud_describe_of_this_turn_backs_a_deployed_claim_and_an_unrelated_command_does_not() {
@@ -4088,6 +4164,9 @@ mod claim_evidence_guard {
             ALLOW
         );
         assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(stop("ce-gcloud-4", &mk("gcloud functions describe fn --region r"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(stop("ce-gcloud-5", &mk("gcloud app versions describe v1 --service default"), reply, &[], json!({})).0, ALLOW);
+        assert!(blocked(&stop("ce-gcloud-6", &mk("gcloud run services list"), reply, &[], json!({})).0).is_some(), "a listing names no revision: held");
         let live = "The Cloud Run service is now live.";
         let lines = vec![
             json!({"type": "user", "message": {"role": "user", "content": "go"}}),

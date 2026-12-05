@@ -437,33 +437,99 @@ function ceAnyCmd(list, cmds) {
   return false;
 }
 
-// A repo with no CI workflow (GH #1276): from the session cwd up to the first directory holding .git, claim_evidence.workflows_dir has no
-// claim_evidence.workflow_file_re file. 'gh run list' is empty there, so rule 2 also takes claim_evidence.state_res_no_ci as the look.
-// Unknown cwd or no repo found: false (the strict list stays).
-function ceNoCi(cwd) {
-  if (typeof cwd !== 'string' || cwd === '') return false;
-  var dir = cwd.replace(/\/+$/, ''), depth = ah.cfgNum('claim_evidence.workflow_root_depth');
-  for (var d = 0; d <= depth && dir !== ''; d++) {
-    if (ah.fs.kind(dir + '/.git') !== null) {
-      var names = ah.fs.listDir(dir + '/' + ah.cfg('claim_evidence.workflows_dir'));
-      var re = ah.cfg('claim_evidence.workflow_file_re');
-      return names === null || !names.some(function (n) { return ah.re.test(re, 'i', n); });
-    }
-    var cut = dir.lastIndexOf('/');
-    if (cut < 0) break;
-    dir = dir.slice(0, cut);
+// ---- rule 2 in a repo with no CI workflow (GH #1276) -----------------------------------------------------------------------------
+// "No CI" means no GitHub Actions workflow file (claim_evidence.workflows_dir holds no claim_evidence.workflow_file_re file): 'gh run list'
+// is empty there, so the look at the push is an in-sync status of the SAME repo (claim_evidence.state_res_no_ci). The repo is the one the
+// push command names (claim_evidence.dir_res: `git -C <dir>`, a leading `cd <dir> &&`), else the session cwd. Anything unresolvable keeps
+// the strict check (claim_evidence.state_res).
+
+// The directory a command names through one claim_evidence.dir_res row ({re, token}), else `cwd`; null when it cannot be resolved (two
+// named directories, a variable, `~`, a `..` step, a relative name with no cwd).
+function ceDirOf(cmd, cwd) {
+  var rows = ah.cfg('claim_evidence.dir_res'), bad = ah.cfg('claim_evidence.dir_unresolved_chars'), quotes = ah.cfg('claim_evidence.dir_quote_chars'), found = null, i;
+  for (i = 0; i < rows.length; i++) {
+    var hit = ceAny([rows[i].re], cmd);
+    if (hit === null) continue;
+    if (found !== null) return null;
+    var tok = cmd.slice(hit[0], hit[1]).trim().split(/\s+/)[rows[i].token];
+    while (tok && quotes.indexOf(tok.charAt(0)) >= 0) tok = tok.slice(1);
+    while (tok && quotes.indexOf(tok.charAt(tok.length - 1)) >= 0) tok = tok.slice(0, -1);
+    found = tok || null;
+    if (found === null) return null;
   }
-  return false;
+  var sep = ah.cfg('claim_evidence.path_sep');
+  if (found === null) return typeof cwd === 'string' && cwd !== '' ? cwd : null;
+  if (found.split('').some(function (c) { return bad.indexOf(c) >= 0; }) || found.split(sep).indexOf('..') >= 0) return null;
+  if (found.charAt(0) === sep) return found;
+  return typeof cwd === 'string' && cwd !== '' ? cwd.replace(new RegExp(sep + '+$'), '') + sep + found : null;
 }
 
-// Rule 2 for a no-CI repo: after the last push of `calls` ([cmd, output, ...] of the turn), a status look whose own output shows the
-// branch in sync with its upstream (claim_evidence.in_sync_res, none of claim_evidence.not_in_sync_res).
-function ceSyncedAfterPush(calls) {
-  var push = ah.cfg('claim_evidence.push_res'), last = -1, i;
-  for (i = 0; i < calls.length; i++) if (calls[i][0] !== '' && ceAny(push, calls[i][0]) !== null) last = i;
-  for (i = last + 1; last >= 0 && i < calls.length; i++) {
-    if (calls[i][0] === '' || calls[i][3] === true || ceAny(ah.cfg('claim_evidence.state_res_no_ci'), calls[i][0]) === null) continue;
-    if (ceAny(ah.cfg('claim_evidence.in_sync_res'), calls[i][1], 'im') !== null && ceAny(ah.cfg('claim_evidence.not_in_sync_res'), calls[i][1]) === null) return true;
+// The repo root above `dir` (the first directory holding claim_evidence.repo_marker, at most claim_evidence.workflow_root_depth up), or null.
+function ceRepoRoot(dir) {
+  if (typeof dir !== 'string' || dir === '') return null;
+  var sep = ah.cfg('claim_evidence.path_sep'), d = dir.replace(new RegExp(sep + '+$'), ''), depth = ah.cfgNum('claim_evidence.workflow_root_depth');
+  for (var n = 0; n <= depth && d !== ''; n++) {
+    if (ah.fs.kind(d + sep + ah.cfg('claim_evidence.repo_marker')) !== null) return d;
+    var cut = d.lastIndexOf(sep);
+    if (cut < 0) break;
+    d = d.slice(0, cut);
+  }
+  return null;
+}
+
+// True only when the repo at `root` provably has no workflow file: an ABSENT workflows directory, or a readable one with no match. A
+// directory that exists but cannot be listed (or is no directory) is not proof: strict.
+function ceRootHasNoCi(root) {
+  var path = root + ah.cfg('claim_evidence.path_sep') + ah.cfg('claim_evidence.workflows_dir'), kind = ah.fs.kind(path);
+  if (kind === null) return true;
+  if (kind !== 'dir') return false;
+  var names = ah.fs.listDir(path), re = ah.cfg('claim_evidence.workflow_file_re');
+  return names !== null && !names.some(function (n) { return ah.re.test(re, 'i', n); });
+}
+
+// The branch a push names: the destination of its last non-flag word after the remote ('feat', 'HEAD:feat', 'a:b'), or null when it names
+// none (a bare `git push` / `git push origin`) or only HEAD.
+function cePushBranch(cmd, hit) {
+  var words = cmd.slice(hit[1]).split(new RegExp(ah.cfg('claim_evidence.push_end_re')))[0].trim().split(/\s+/).filter(function (w) { return w !== '' && w.charAt(0) !== '-'; });
+  if (words.length < 2) return null;
+  var ref = words[words.length - 1], colon = ref.lastIndexOf(':');
+  if (colon >= 0) ref = ref.slice(colon + 1);
+  ref = ref.replace(/^\+/, '');
+  return ref === '' || ref === 'HEAD' ? null : ref;
+}
+
+// The branch a status output names (claim_evidence.status_branch_res rows {re, strip}), or null.
+function ceStatusBranch(out) {
+  var rows = ah.cfg('claim_evidence.status_branch_res');
+  for (var i = 0; i < rows.length; i++) {
+    var hit = ah.re.find(rows[i].re, 'im', out);
+    if (hit) return out.slice(hit[0], hit[1]).replace(new RegExp(rows[i].strip, 'g'), '');
+  }
+  return null;
+}
+
+// After the last push of `calls` ([cmd, output, name, errored, ...] of the turn): a status call of the SAME repo whose own output shows the
+// branch in sync with its upstream (claim_evidence.in_sync_res, none of claim_evidence.not_in_sync_res), on the branch the push named.
+// The call must be one plain status command (no echo, printf, `;` or `|`, claim_evidence.no_ci_reject_res) so its output is git's own.
+function ceSyncedAfterPush(calls, cwd) {
+  var push = ah.cfg('claim_evidence.push_res'), last = -1, hit = null, i;
+  for (i = 0; i < calls.length; i++) {
+    var h = calls[i][0] !== '' ? ceAny(push, calls[i][0]) : null;
+    if (h !== null) { last = i; hit = h; }
+  }
+  if (last < 0) return false;
+  var root = ceRepoRoot(ceDirOf(calls[last][0], cwd));
+  if (root === null || !ceRootHasNoCi(root)) return false;
+  var want = cePushBranch(calls[last][0], hit);
+  for (i = last; i < calls.length; i++) {
+    var cmd = calls[i][0], out = calls[i][1];
+    if (cmd === '' || calls[i][3] === true || ceAny(ah.cfg('claim_evidence.no_ci_reject_res'), cmd) !== null) continue;
+    var st = ceAny(ah.cfg('claim_evidence.state_res_no_ci'), cmd);
+    if (st === null || (i === last && st[0] < hit[1])) continue;
+    if (ceRepoRoot(ceDirOf(cmd, cwd)) !== root) continue;
+    if (ceAny(ah.cfg('claim_evidence.in_sync_res'), out, ah.cfg('claim_evidence.in_sync_flags')) === null || ceAny(ah.cfg('claim_evidence.not_in_sync_res'), out) !== null) continue;
+    if (want !== null && ceStatusBranch(out) !== want) continue;
+    return true;
   }
   return false;
 }
@@ -475,9 +541,8 @@ function cePushedUnchecked(cmds, cwd, tp, tools) {
   for (i = 0; i < cmds.length; i++) if (cmds[i] !== '' && ceAny(push, cmds[i]) !== null) last = i;
   if (last < 0) return false;
   if (ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1))) return false;
-  if (!ceNoCi(cwd)) return true;
   var calls = ceTurnCalls(tp, tools);
-  return calls === null || !ceSyncedAfterPush(calls);
+  return calls === null || !ceSyncedAfterPush(calls, cwd);
 }
 
 // The cells of one markdown table row (the outer pipes dropped).
