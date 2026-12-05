@@ -653,6 +653,17 @@ fn an_orca_primary_whose_role_lookup_fails_or_times_out_reuses_its_last_primary_
     stub.answer(ORCA_CHILD);
     prompt(&session, "update please");
     assert!(!ownerforce::mint(&session, "update", &[], "/"), "a child answer stays refused, fallback or not");
+    // review 3 P3-1: the child answer also forgot the remembered Primary, so the CLI failing right after it brings nothing back
+    stub.answer("fail");
+    prompt(&session, "update please");
+    assert!(!ownerforce::mint(&session, "update", &[], "/"), "resolved Primary -> child answer -> lookup fails: refused");
+    // a fresh Primary answer restores it (and its fallback)
+    stub.answer(ORCA_PRIMARY);
+    prompt(&session, "update please");
+    assert!(forced(&session), "resolved as the Primary again");
+    stub.answer("fail");
+    prompt(&session, "update please");
+    assert!(forced(&session), "the fallback holds again after a fresh Primary answer");
     // another harness process with a failing lookup inherits nothing
     stub.answer("fail");
     ownerforce::set_anchor_override(Some((7171, 92)));

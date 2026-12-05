@@ -210,6 +210,10 @@ value = 86400000
 min = 0
 max = 604800000
 
+[owner_force.forget_primary_on]
+doc = "Consent refusal labels (owner_force.reason_*) that are a role answer saying the sender is not the Primary: each forgets the remembered Primary of that (session, harness process), so a failing lookup after it never brings the old Primary answer back (owner_force.primary_reuse_ms). A forged event or a subagent payload says nothing about the role and is not listed."
+value = ["child", "not_primary"]
+
 [owner_force.grant_ttl_ms]
 doc = "How long a minted grant waits for the command line to use it (ms); it is used once."
 value = 60000

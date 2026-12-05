@@ -187,6 +187,12 @@ impl Book {
         bounded_insert(&mut self.primaries, (session.to_string(), anchor), now, |at| *at);
     }
 
+    /// Forget that `session` under the harness process `anchor` was resolved as the Primary: a later role answer said it is not
+    /// (a child or a narrower role), so a failing lookup after it must not bring the old Primary answer back.
+    pub fn forget_primary(&mut self, session: &str, anchor: Anchor) {
+        self.primaries.remove(&(session.to_string(), anchor));
+    }
+
     /// Whether `session` under the harness process `anchor` was resolved as the Primary within `owner_force.primary_reuse_ms`.
     pub fn primary_recently(&mut self, session: &str, anchor: Anchor, now: u64) -> bool {
         self.prune(now);
@@ -504,12 +510,30 @@ pub fn record_consent(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_js
 /// [`record_consent`] with the harness resolution given. A caller resolved as the Primary is remembered per (session, harness
 /// process); an unresolved role (the host lookup failed or timed out, with a complete request environment) is recorded only when
 /// that same pair was resolved as the Primary within `owner_force.primary_reuse_ms`, so a slow or failing host CLI does not lock
-/// the owner out. Every other refusal (a child, a narrower role, a forged event, a subagent) stands.
+/// the owner out. Every other refusal (a child, a narrower role, a forged event, a subagent) stands, and a role answer that is not
+/// the Primary (a child, a narrower role) also forgets the remembered Primary of that pair, so a failing lookup after it never
+/// brings the old answer back. A forged event or a subagent payload says nothing about the role and forgets nothing (a subagent's
+/// payload carries its parent's session under the parent's harness process).
 pub fn record_consent_with(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, session: &str, prompt: &str, resolve: Resolve<'_>) {
     match consent_refusal_with(event, env, p, resolve) {
         None => record_as(session, prompt, Proof::Resolved),
         Some(why) if why == "owner_force.reason_unresolved" && !env.is_incomplete() => record_as(session, prompt, Proof::Reused),
-        Some(why) => refused(why),
+        Some(why) => {
+            if defaults::list("owner_force.forget_primary_on").contains(&defaults::text(why)) {
+                forget_primary(session);
+            }
+            refused(why)
+        }
+    }
+}
+
+/// Forget the remembered Primary of `session` under the request's harness process (the armed daemon only).
+fn forget_primary(session: &str) {
+    if !armed() {
+        return;
+    }
+    if let Some(anchor) = request_anchor() {
+        book().forget_primary(session, anchor);
     }
 }
 
