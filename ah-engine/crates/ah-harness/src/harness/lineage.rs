@@ -347,11 +347,14 @@ pub enum ChainHarness {
     Unknown(String),
 }
 
-/// [`ChainHarness`] of `start` over `reg`. `NotHosted` when no harness has an active proof.
+/// [`ChainHarness`] of `start` over `reg`. `NotHosted` when no harness has an active proof. Each harness's switch and proof keys are
+/// the guarded ones ([`super::safety::guarded_role`]).
 pub fn harness_of_chain(reg: &super::Registry, view: &dyn View, start: u32) -> ChainHarness {
     let mut unknown = None;
-    for h in reg.harnesses.iter().filter(|h| h.file.harness.active) {
-        let (Some(chain), Some(ppid)) = (active(&h.file.role), h.file.role.proof_host_ppid) else { continue };
+    // an untrusted file's switch and proof keys are its pristine twin's: an unreviewed edit never takes the chain check off
+    for h in reg.harnesses.iter().filter(|h| super::safety::guarded_active(h)) {
+        let role = super::safety::guarded_role(h);
+        let (Some(chain), Some(ppid)) = (active(&role), role.proof_host_ppid) else { continue };
         match hosted_by(view, start, chain, ppid) {
             Hosting::Hosted => return ChainHarness::Hosted(h.name.clone()),
             Hosting::Unknown => unknown = unknown.or_else(|| Some(h.name.clone())),

@@ -130,6 +130,49 @@ pub fn trusted(h: &Harness) -> bool {
     h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
 }
 
+/// The `[role]` of `h` the owner lock and the lineage Primary proof may act on. A trusted file's own role; for an untrusted one (an
+/// edit nobody reviewed, which any agent running as the owner's account can write) the guarded keys come from its verified pristine
+/// twin ([`guard_keys`]), so such an edit can neither switch the process proof or the chain check off nor lift the owner lock.
+pub fn guarded_role(h: &Harness) -> std::borrow::Cow<'_, super::schema::Role> {
+    if trusted(h) {
+        return std::borrow::Cow::Borrowed(&h.file.role);
+    }
+    let twin = super::load::pristine_twin_cached(&h.name);
+    std::borrow::Cow::Owned(guard_keys(&h.file.role, twin.as_ref().map(|f| &f.role)))
+}
+
+/// Whether the lineage chain check runs for `h` (`[harness] active`): a trusted file's own switch, an untrusted one's pristine twin's
+/// (no twin: off, so an untrusted file with no shipped twin never names the harness a chain runs under).
+pub fn guarded_active(h: &Harness) -> bool {
+    if trusted(h) {
+        return h.file.harness.active;
+    }
+    super::load::pristine_twin_cached(&h.name).is_some_and(|f| f.harness.active)
+}
+
+/// `file` with its guarded keys (the proof keys `primary_proof`, `proof`, `proof_*`, `proven_primary_verbs`, and the owner lock
+/// `owner_agent_lock`, `agent_owner_allow`, `require_resolved_lookup`) taken from `pristine`; with no pristine twin the proof is off
+/// and the lock holds (fail closed). Every other key stays the file's.
+pub fn guard_keys(file: &super::schema::Role, pristine: Option<&super::schema::Role>) -> super::schema::Role {
+    let closed = super::schema::Role { owner_agent_lock: true, require_resolved_lookup: true, ..super::schema::Role::default() };
+    let p = pristine.unwrap_or(&closed);
+    super::schema::Role {
+        primary_proof: p.primary_proof,
+        proof: p.proof.clone(),
+        proof_chain: p.proof_chain.clone(),
+        proof_host_ppid: p.proof_host_ppid,
+        proof_unique_sid: p.proof_unique_sid,
+        proof_sid_env: p.proof_sid_env.clone(),
+        proven_primary_verbs: p.proven_primary_verbs.clone(),
+        proof_root: p.proof_root.clone(),
+        proof_host_pid: p.proof_host_pid.clone(),
+        owner_agent_lock: p.owner_agent_lock,
+        agent_owner_allow: p.agent_owner_allow.clone(),
+        require_resolved_lookup: p.require_resolved_lookup,
+        ..file.clone()
+    }
+}
+
 /// Why `harness trust` must not record `h`, given the editable file's bytes on disk now (`None`: it may). Trust names what the
 /// owner reviewed: the edited file. When another layer answered (a broken edit fell back to a last-known-good copy) or the file
 /// changed since it loaded, recording the loaded hash would trust bytes the owner did not choose, so it is refused, saying why.

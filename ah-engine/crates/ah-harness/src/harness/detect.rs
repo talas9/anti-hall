@@ -454,22 +454,24 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
     let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else {
         // a detection tie never clears the role evidence to the Primary: when any tied harness requires resolved role evidence the role stays unresolved
         let unresolved = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.require_resolved_lookup));
-        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
+        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| super::safety::guarded_role(t).owner_agent_lock));
         return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
     };
     static_of(h, tie)
 }
 
 fn static_of(h: &super::Harness, tie: Vec<String>) -> RequestHarness {
+    // the lock and proof keys of an untrusted file are its pristine twin's (an unreviewed edit never lifts the lock)
+    let role = super::safety::guarded_role(h);
     RequestHarness {
         name: Some(h.name.clone()),
         tie,
         role_unresolved: h.file.role.require_resolved_lookup,
-        require_resolved_lookup: h.file.role.require_resolved_lookup,
-        owner_agent_lock: h.file.role.owner_agent_lock,
-        agent_owner_allow: h.file.role.agent_owner_allow.clone(),
-        proof_active: super::lineage::active(&h.file.role).is_some(),
-        proven_primary_verbs: h.file.role.proven_primary_verbs.clone(),
+        require_resolved_lookup: role.require_resolved_lookup,
+        owner_agent_lock: role.owner_agent_lock,
+        agent_owner_allow: role.agent_owner_allow.clone(),
+        proof_active: super::lineage::active(&role).is_some(),
+        proven_primary_verbs: role.proven_primary_verbs.clone(),
         guards: h.file.guards.clone(),
         paths: h.file.paths.clone(),
         ..RequestHarness::default()

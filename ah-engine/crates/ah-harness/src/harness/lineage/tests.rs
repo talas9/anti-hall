@@ -538,3 +538,72 @@ fn the_host_is_one_the_app_reports() {
     let text = |_: &str, _: Option<&str>| Some(vec![serde_json::json!({ "pid": "2116" })]);
     assert!(!host_bound(&cfg, 2116, &text), "a non-numeric pid");
 }
+
+/// P1-2: an unreviewed edit of a shipped harness file (any agent running as the owner's account can write it) never switches the
+/// lineage proof or the chain check off and never lifts the owner lock: those keys come from the verified pristine twin until the
+/// owner trusts the edit. An untrusted file with no shipped twin never names a chain's harness and keeps the lock.
+#[test]
+fn an_untrusted_harness_edit_never_switches_the_proof_or_the_lock_off() {
+    use crate::harness::{detect, load, safety};
+    init();
+    let shipped = crate::repo::root().join("../plugins/anti-hall");
+    let scratch = crate::testtmp::path(format!("untrusted-orca-{}", std::process::id()));
+    std::fs::remove_dir_all(&scratch).ok();
+    std::fs::create_dir_all(&scratch).unwrap();
+    assert!(std::process::Command::new("cp").arg("-R").arg(format!("{}/.", shipped.display())).arg(&scratch).status().unwrap().success());
+    let file = load::dirs(&scratch).0.join("orca.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut weak = text.clone();
+    for (from, to) in [
+        ("\nactive = true\n", "\nactive = false\n"),
+        ("\nowner_agent_lock = true\n", "\nowner_agent_lock = false\n"),
+        ("\nprimary_proof = \"lineage\"\n", "\nprimary_proof = \"none\"\n"),
+        ("\nagent_owner_allow = [", "\nagent_owner_allow = [\"mesh dump\", "),
+        ("\nproven_primary_verbs = [", "\nproven_primary_verbs = [\"mesh dump\", "),
+    ] {
+        assert!(weak.contains(from), "{from}");
+        weak = weak.replacen(from, to, 1);
+    }
+    // unique bytes per run: the trust record written at the end lives in the test state directory and must not trust the next run
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    std::fs::write(&file, format!("{weak}\n# run {} {nonce}\n", std::process::id())).unwrap();
+    let reg = load::load_from(&scratch, None);
+    let h = reg.get("orca").unwrap();
+    assert!(!h.file.harness.active && !h.file.role.owner_agent_lock && h.rejected.is_none(), "the weakened edit loaded");
+    assert!(!safety::trusted(h), "nobody reviewed it");
+    let twin = load::pristine_twin("orca").expect("the shipped twin");
+    let g = safety::guarded_role(h);
+    assert!(g.owner_agent_lock);
+    assert_eq!(g.primary_proof, PrimaryProof::Lineage);
+    assert_eq!((&g.proof_chain, &g.proof_root, &g.proof_host_pid), (&twin.role.proof_chain, &twin.role.proof_root, &twin.role.proof_host_pid));
+    assert_eq!((&g.agent_owner_allow, &g.proven_primary_verbs), (&twin.role.agent_owner_allow, &twin.role.proven_primary_verbs));
+    assert_eq!(g.child_when_any, h.file.role.child_when_any, "every other key stays the file's");
+    assert!(safety::guarded_active(h), "the chain check stays on");
+    struct Fails;
+    impl crate::harness::runner::Runner for Fails {
+        fn run(&self, _: &crate::harness::runner::RunSpec) -> crate::harness::runner::RunResult {
+            crate::harness::runner::RunResult::default()
+        }
+    }
+    let sink = crate::harness::tele::MemSink::default();
+    let named = detect::for_named_with_ancestry(&reg, "orca", &Default::default(), None, &Fails, &sink, &|| true).unwrap();
+    assert!(named.owner_agent_lock, "the request harness keeps the lock (also what the hook's harness info reads)");
+    assert_eq!(named.agent_owner_allow, twin.role.agent_owner_allow);
+    assert_eq!(named.proven_primary_verbs, twin.role.proven_primary_verbs);
+    assert_eq!(named.proof_active, cfg!(target_os = "macos"));
+    // an untrusted harness file with no shipped twin carrying a matching chain: never the chain's harness, and locked
+    let mut stray = reg.get("orca").unwrap().clone();
+    stray.name = "aaa-stray".into();
+    stray.file.harness.active = true;
+    stray.file.role = role();
+    let strays = crate::harness::Registry { harnesses: vec![stray.clone()], ..crate::harness::Registry::default() };
+    assert_eq!(harness_of_chain(&strays, &primary(), 70000), ChainHarness::NotHosted);
+    assert!(safety::guarded_role(&stray).owner_agent_lock && active(&safety::guarded_role(&stray)).is_none());
+    stray.pristine_identical = true;
+    let trusted = crate::harness::Registry { harnesses: vec![stray], ..crate::harness::Registry::default() };
+    assert_eq!(harness_of_chain(&trusted, &primary(), 70000), ChainHarness::Hosted("aaa-stray".into()), "the same file trusted");
+    // the owner reviews the edit (`harness trust`): it applies as written
+    safety::trust(h).unwrap();
+    assert!(!safety::guarded_role(h).owner_agent_lock && !safety::guarded_active(h));
+    std::fs::remove_dir_all(&scratch).ok();
+}
