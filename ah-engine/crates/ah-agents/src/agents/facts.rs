@@ -1068,3 +1068,18 @@ fn count_outcome(kind: &str) {
 pub fn meta_path(transcript: &str) -> String {
     transcript.trim_end_matches(pth("transcript_ext")).to_string() + pth("meta_ext")
 }
+
+#[cfg(test)]
+mod owner_skip_tests {
+    /// #1259: Orca mail in a chat is not the owner talking; a typed line that merely starts with "From:" is.
+    #[test]
+    fn agent_owner_skip_matches_orca_mail_and_not_a_typed_line() {
+        crate::defaults::init().unwrap();
+        let r = super::pat("owner_skip").expect("owner_skip compiles");
+        assert!(r.is_match("──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x"));
+        assert!(r.is_match("──── From: STRUCTWORKER_A (structworker_a) (status) ────\nSubject: x"));
+        assert!(r.is_match("<task-notification>\n<task-id>b1</task-id>"));
+        assert!(!r.is_match("From: me, please merge it"));
+        assert!(!r.is_match("fix the build"));
+    }
+}

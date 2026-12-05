@@ -1238,16 +1238,64 @@ fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
     if session.is_empty() {
         return;
     }
-    if crate::dispatch::notice::kind_of(&meta.event, p).is_some() {
-        crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_notice_turn"))]);
-        return;
-    }
-    // #1259: under Orca an agent's `agent send` text has no header; Orca's own store says whether a person admitted it (fails open)
-    if crate::promptorigin::agent_turn(&meta.env, crate::health::now_ms()) {
-        crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_agent_turn"))]);
+    if let Some(why) = not_typed(&meta.event, &meta.env, p, crate::health::now_ms()) {
+        crate::metrics::bump("owner_force_refused", &[("reason", defaults::text(why))]);
         return;
     }
     crate::ownerforce::record_consent(&meta.event, &meta.env, p, session, prompt);
+}
+
+/// Why a prompt event is not the owner typing (the `owner_force.reason_*` key), `None` when it may be: a notice turn
+/// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person admitted (#1259: `agent send`
+/// text has no header; the store check fails open, `promptorigin`).
+fn not_typed(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, now_ms: u64) -> Option<&'static str> {
+    if crate::dispatch::notice::kind_of(event, p).is_some() {
+        return Some("owner_force.reason_notice_turn");
+    }
+    if crate::promptorigin::agent_turn(env, now_ms) {
+        return Some("owner_force.reason_agent_turn");
+    }
+    None
+}
+
+#[cfg(test)]
+mod not_typed_tests {
+    use super::not_typed;
+    use serde_json::json;
+
+    /// #1259 wiring: Orca mail is a notice turn, and an Orca chat whose store says no person admitted the prompt is refused; a typed
+    /// prompt (store row 1) and a prompt outside Orca stay consent.
+    #[test]
+    fn owner_consent_refuses_orca_mail_and_an_agent_admitted_prompt() {
+        crate::defaults::init().unwrap();
+        let ev = "UserPromptSubmit";
+        let now: u64 = 1_796_390_378_004;
+        let dir = crate::testtmp::path(format!("ah-not-typed-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER);")
+            .unwrap();
+        c.execute("INSERT INTO journal_submission_attempts VALUES ('chat-a', 1, ?1, 0), ('chat-b', 1, ?1, 1)", [now as i64 - 30]).unwrap();
+        drop(c);
+        let env = |chat: &str| {
+            crate::reqenv::RequestEnv::from_pairs([
+                (crate::defaults::text("owner_force.origin_db_session_env"), chat),
+                (crate::defaults::text("owner_force.origin_db_dir_env"), dir.to_str().unwrap()),
+                ("HOME", "/nonexistent-home"),
+            ])
+        };
+        let typed = json!({"prompt": "please update the engine"});
+        let forwarded = env("chat-a");
+        assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some(), "the request environment forwards the store directory");
+        assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "agent send: the store says 0");
+        assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed: the store says 1");
+        let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
+        assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
+        let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
+        assert_eq!(not_typed(ev, &plain, &typed, now), None, "outside Orca nothing changes");
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup of a scratch directory
+    }
 }
 
 /// Owner force: log why the mailbox notice of a grant could not be posted (the engine log line of the grant is already written).
