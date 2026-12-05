@@ -156,6 +156,17 @@ cargo run -q --locked --features diag -- diag heap "$HOME/payloads.jsonl"
 
 `diagnostics.allocator` is the configured daemon allocator value (`jemalloc` by default, or `system`). The runtime switch is `AH_ENGINE_ALLOCATOR`: the engine reads that variable once with `getenv` before the first allocation; exactly `system` selects the system allocator, and unset or any other value selects jemalloc. The client passes the key through at daemon spawn: if `AH_ENGINE_ALLOCATOR` is not already set it reads `diagnostics.allocator` and sets the variable on the daemon (an invalid value is logged as `alloc_invalid` and falls back to jemalloc); set `AH_ENGINE_ALLOCATOR=system` directly to override for profiler runs. On macOS run the scratch daemon with `MallocStackLogging=1`, reproduce the hook, then inspect it with `malloc_history <pid> <address>`; on Linux run the same workload under `heaptrack -- ah-engine serve` (or start a scratch daemon through `heaptrack`) and open the resulting trace with `heaptrack_gui`. Under `system`, `status --memory` still reports the active allocator and counted Rust heap, while jemalloc stats are shown as `n/a`.
 
+**Heap profiling.** To see what the daemon holds, not just how much, which is the part `diag mem` reports as `other`, build with the opt-in `jemalloc-prof` feature. It is never a default feature and never part of a release build. Run a scratch daemon (own `HOME` and `AH_ENGINE_DIR`) with jemalloc's sampling profiler switched on. The engine's jemalloc is prefixed, so the variable is `_RJEM_MALLOC_CONF`, not `MALLOC_CONF`. With `lg_prof_interval` set it writes a dump every 2^N allocated bytes, and `prof_final` writes one more when the daemon exits on SIGTERM, after it goes idle. Compare two dumps with `jeprof --base`. Do not attach a debugger to call `prof.dump`: attaching stops the daemon.
+
+<!-- doc-check: long -->
+```sh
+cd ah-engine
+cargo build --locked --profile profiling --features jemalloc-prof --bin ah-engine
+_RJEM_MALLOC_CONF=prof:true,lg_prof_sample:19,lg_prof_interval:30,prof_final:true,prof_prefix:/tmp/ahprof/jeprof \
+  HOME=/tmp/ahprof/home AH_ENGINE_DIR=/tmp/ahprof/state target/profiling/ah-engine hook --event SessionStart < payload.json
+jeprof --text --base /tmp/ahprof/jeprof.<pid>.0.i0.heap target/profiling/ah-engine /tmp/ahprof/jeprof.<pid>.9.i9.heap
+```
+
 After you change a command, setting, metric, impact kind or check, regenerate the reference. A test fails when `REFERENCE.md` differs from the generated text.
 
 ```sh
