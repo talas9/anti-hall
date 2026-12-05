@@ -143,11 +143,12 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
     // the proof runs only while this daemon's settings ARE the installed plugin's (#1282): a hook request's plugin-root variable can
     // move the daemon to another root (`cfgstore` offer_root), and that root's harness files, manifest and pristine twins would then
     // choose the proof. No install record, or another root: refused
-    let Some(installed) = crate::bootstrap::owner_installed_root().filter(|i| defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, i))) else {
+    if !crate::roles::daemon_on_installed_root() {
         crate::metrics::bump("primary_proof_refused", &[("reason", "not_installed_root")]);
         return defaults::text("primary_proof.reply_no");
-    };
-    let reg = ah_harness::harness::load::current_readonly_for(&installed, crate::bootstrap::owner_lkg_dir().as_deref());
+    }
+    // the running plugin's registry IS the installed plugin's here (the same root, so the same cached registry)
+    let reg = ah_harness::harness::load::current_readonly();
     let table = safety::Table::current();
     let runner = ah_harness::harness::runner::System::configured();
     // each host call is bounded by its op's timeout; a beat before and after each keeps the watchdog (daemon.stuck_ms) from taking the

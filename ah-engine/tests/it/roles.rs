@@ -1538,3 +1538,30 @@ fn with_no_install_record_the_role_gate_holds_the_served_harness_lock() {
     let none = roles::fail_closed(RequestHarness::default());
     assert!(!none.owner_agent_lock, "a call no harness serves keeps its answer");
 }
+
+/// #1282, daemon side: owner-force consent resolves the sender by the INSTALLED plugin's harness files whenever the daemon's
+/// settings run on another root (a hook request's plugin-root variable can move them), and by the running plugin's when they are
+/// the installed ones or no install record exists. The installed copy here detects DevSwarm by a variable nobody sets, so the same
+/// request resolves differently by which files judged it.
+#[test]
+fn owner_force_consent_resolves_by_the_installed_plugin_when_the_daemon_runs_on_another_root() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = crate::common::testtmp::path(format!("roles-consent-installed-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let installed = dir.join("installed");
+    assert!(Command::new("cp").arg("-R").arg(plugin()).arg(&installed).status().unwrap().success());
+    let file = ah_engine::harness::load::dirs(&installed).0.join("devswarm.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let detect = r#"env_nonblank = ["DEVSWARM_REPO_ID", "DEVSWARM_BUILDER_ID", "DEVSWARM_SOURCE_BRANCH"]"#;
+    assert!(text.contains(detect));
+    std::fs::write(&file, text.replace(detect, r#"env_nonblank = ["ROLES_CONSENT_TEST_NEVER_SET"]"#)).unwrap();
+    let e = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "p"), ("HOME", "/nonexistent-home")]);
+    let map = e.to_map();
+    let running = roles::consent_resolve_in(None, &map, None);
+    assert_eq!(running.name.as_deref(), Some("devswarm"), "no install record: the running plugin's files");
+    assert_eq!(roles::consent_resolve_in(Some(&plugin()), &map, None).name.as_deref(), Some("devswarm"), "the daemon runs on the installed root");
+    let moved = roles::consent_resolve_in(Some(&installed), &map, None);
+    assert_ne!(moved.name.as_deref(), Some("devswarm"), "the daemon moved to another root: the installed files judge the sender");
+}

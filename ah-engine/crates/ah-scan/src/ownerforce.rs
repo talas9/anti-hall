@@ -497,7 +497,7 @@ fn record_as(session: &str, prompt: &str, proof: Proof) {
 /// proves to be the main session or a harness's Primary. A workspace child, a harness child, an unresolved caller or a narrower
 /// declared role never gives consent: a child asks its Primary.
 pub fn consent_refusal(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value) -> Option<&'static str> {
-    consent_refusal_with(event, env, p, &|map, cwd| ah_harness::harness::detect::for_request_current_in(map, cwd))
+    consent_refusal_with(event, env, p, &crate::roles::consent_resolve)
 }
 
 /// The harness resolution [`consent_refusal`] runs (`resolve(request environment map, session directory)`).
@@ -516,7 +516,7 @@ pub fn consent_refusal_with(event: &str, env: &crate::reqenv::RequestEnv, p: &se
 
 /// The daemon's consent path for one prompt event: refused with its counted reason, or recorded ([`record_prompt`]).
 pub fn record_consent(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, session: &str, prompt: &str) {
-    record_consent_with(event, env, p, session, prompt, &|map, cwd| ah_harness::harness::detect::for_request_current_in(map, cwd));
+    record_consent_with(event, env, p, session, prompt, &crate::roles::consent_resolve);
 }
 
 /// [`record_consent`] with the harness resolution given. A caller resolved as the Primary is remembered per (session, harness

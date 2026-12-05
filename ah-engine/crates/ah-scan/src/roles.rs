@@ -86,7 +86,40 @@ fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
 /// session's). A workspace child, a harness child, an unresolved caller, an incomplete environment and a declared role narrower than
 /// an owner role never give consent.
 pub fn consent_refusal(env: &RequestEnv, cwd: Option<&str>) -> Option<&'static str> {
-    consent_refusal_with(env, cwd, &|map, cwd| for_request_current_in(map, cwd))
+    consent_refusal_with(env, cwd, &consent_resolve)
+}
+
+/// Whether this process's settings ARE the installed plugin's (#1282): an install record names a root and the active snapshot was
+/// read from it. The daemon asks this: a hook request's plugin-root variable can move its settings to another root (`cfgstore`
+/// offer_root, then the watcher's reload).
+pub fn daemon_on_installed_root() -> bool {
+    crate::bootstrap::owner_installed_root().is_some_and(|i| defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, &i)))
+}
+
+/// The harness resolution of owner-force consent, daemon side (#1282): the INSTALLED plugin's harness files whenever the daemon's
+/// settings were moved to another root, so a copy a hook request named cannot make a child's prompt count as the Primary's. The
+/// running plugin's files when they are the installed ones (one cached registry), and when no install record exists (owner force
+/// is the way past the fail-closed owner lock, so it is not failed closed itself: a residual, see #1282).
+pub fn consent_resolve(map: &ah_harness::harness::detect::EnvMap, cwd: Option<&str>) -> RequestHarness {
+    consent_resolve_in(crate::bootstrap::owner_installed_root().as_deref(), map, cwd)
+}
+
+/// [`consent_resolve`] with the installed root given (`None`: no install record).
+pub fn consent_resolve_in(installed: Option<&std::path::Path>, map: &ah_harness::harness::detect::EnvMap, cwd: Option<&str>) -> RequestHarness {
+    match installed {
+        Some(root) if !defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, root)) => {
+            crate::metrics::bump("owner_force_installed_root", &[]);
+            let reg = ah_harness::harness::load::current_readonly_for(root, crate::bootstrap::owner_lkg_dir().as_deref());
+            ah_harness::harness::detect::for_request_with_cwd(
+                &reg,
+                map,
+                cwd,
+                &ah_harness::harness::runner::System::configured(),
+                &ah_harness::harness::tele::FileSink,
+            )
+        }
+        _ => for_request_current_in(map, cwd),
+    }
 }
 
 /// [`consent_refusal`] with the harness resolution given (`resolve(request environment map, session directory)`): the daemon passes
