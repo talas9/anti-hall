@@ -166,6 +166,44 @@ fn installed_root() -> Option<PathBuf> {
     (!root.as_os_str().is_empty() && has_index(&root)).then_some(root)
 }
 
+/// The account's OWN engine state directory, chosen by nothing the caller's environment says (#1282): the home directory of the
+/// process's real user from the user database (never `HOME`), then `.anti-hall/ah-engine` (never `AH_ENGINE_DIR`). The same
+/// directory [`crate::paths::owner_socket`] reaches the daemon in. A test build (the `test-hooks` feature, which `scripts/build.sh`
+/// refuses in a shipped binary) uses the isolated [`state_dir`] instead, so a test points it at a scratch install record and never
+/// reads the real home.
+pub fn owner_state_dir() -> Option<PathBuf> {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return state_dir();
+    }
+    let home = crate::limits::passwd_home().filter(|h| !h.is_empty())?;
+    Some(STATE_REL.iter().fold(PathBuf::from(home), |p, s| p.join(s)))
+}
+
+/// The last-known-good base of [`owner_state_dir`].
+pub fn owner_lkg_dir() -> Option<PathBuf> {
+    owner_state_dir().map(|d| d.join(LKG_DIR))
+}
+
+/// The INSTALLED plugin root (#1282): the one the engine's own install record ([`INSTALL_FILE`], written by `ah-engine update`)
+/// names inside [`owner_state_dir`], canonical, when it holds a defaults index. No flag, no plugin-root variable and no state
+/// directory override chooses it, so the role gate and the Primary proof read their harness files and settings from here. `None`
+/// (no record, unreadable, no index) makes those readers fail closed.
+pub fn owner_installed_root() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(owner_state_dir()?.join(INSTALL_FILE)).ok()?;
+    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let root = PathBuf::from(record.get(INSTALL_ROOT_FIELD)?.as_str()?);
+    if root.as_os_str().is_empty() || !has_index(&root) {
+        return None;
+    }
+    std::fs::canonicalize(&root).ok()
+}
+
+/// Whether `a` and `b` name the same directory (canonical paths; an unreadable one is compared as given).
+pub fn same_root(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(a) == canon(b)
+}
+
 fn dev_checkout() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     exe.ancestors().skip(1).take(8).map(|a| a.join("plugins").join("anti-hall")).find(|r| has_index(r))

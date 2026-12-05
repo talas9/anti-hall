@@ -40,6 +40,7 @@ fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
         let record_file = state.join(ah_engine::defaults::text("harness.trust_file"));
         std::fs::create_dir_all(record_file.parent().unwrap()).unwrap();
         std::fs::write(record_file, serde_json::json!({ "orca": orca.sha256 }).to_string()).unwrap();
+        install_record(&state, &root);
         (root, state)
     })
 }
@@ -48,6 +49,14 @@ fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
 fn orca_owner_env() -> [(&'static str, String); 2] {
     let (root, state) = orca_activated_by_owner();
     [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string())]
+}
+
+/// The engine's install record in the state directory `state`, naming `root` as the installed plugin (#1282: the role gate reads the
+/// installed plugin, whatever root a flag or variable picks; a test build takes the isolated state directory for the account's own).
+fn install_record(state: &std::path::Path, root: &std::path::Path) {
+    std::fs::create_dir_all(state).unwrap();
+    let record = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: root.display().to_string() });
+    std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
 }
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -343,6 +352,7 @@ fn an_orca_child_self_only_guard_uses_its_mapped_mesh_digest() {
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
+    install_record(&dir.join("state"), &plugin());
     let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
@@ -1108,6 +1118,7 @@ esac
     let trust = state.join(ah_engine::defaults::text("harness.trust_file"));
     std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
     std::fs::write(trust, json!({"orca": orca.sha256}).to_string()).unwrap();
+    install_record(&state, &root); // the owner installed this (edited, trusted) plugin: the role gate reads it
     let env = [
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
@@ -1363,4 +1374,114 @@ fn a_chain_deeper_than_the_walk_stays_locked_and_tells_the_owner_how_to_run_it()
     assert_eq!(roles::depth_hint("mesh", refused.clone(), deep, true), refused, "an agent environment marker: no hint");
     assert_eq!(roles::depth_hint("mesh", refused.clone(), Classification::Unknown(UnknownReason::Unreadable), false), refused);
     assert_eq!(roles::depth_hint("mesh", Ok(()), deep, false), Ok(()), "an allowed call is untouched");
+}
+
+/// #1282: the command line's role gate judges a call by the INSTALLED plugin (the engine's install record in the account's state
+/// directory), never by the plugin a `--plugin-root` flag or a plugin-root variable chose. An attacker copy whose Orca harness file
+/// drops the owner lock (`owner_agent_lock = false`, made to read as shipped by the copy's own manifest) is ignored: the agent's owner verb
+/// is refused by the installed Orca file, whichever way the copy is named. The control run shows the copy WOULD lift the lock had
+/// the owner installed it, so the refusals come from the root choice alone.
+#[cfg(unix)]
+#[test]
+fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_names() {
+    use std::os::unix::fs::PermissionsExt;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = crate::common::testtmp::path(format!("roles-installed-root-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    // the role lookup answers from a stub (never the real host app): the caller is the Primary of a main checkout
+    let stub = dir.join("orca");
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\ncase \"$1 $2\" in\n\"worktree current\") echo '{\"ok\":true,\"result\":{\"worktree\":{\"id\":\"caller\",\"isMainWorktree\":true,\"parentWorktreeId\":null}}}';;\n*) exit 2;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let copy = |name: &str, edit: &dyn Fn(String) -> String| {
+        let root = dir.join(name);
+        assert!(Command::new("cp").arg("-R").arg(plugin()).arg(&root).status().unwrap().success());
+        let file = ah_engine::harness::load::dirs(&root).0.join("orca.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let known = text.lines().find(|l| l.starts_with("known_locations =")).unwrap().to_string();
+        let bytes = edit(text.replace(&known, &format!("known_locations = [{}]", json!(stub))));
+        std::fs::write(&file, &bytes).unwrap();
+        // the copy carries its own manifest (#1174): its line for the file is rewritten, so the edited file reads as the shipped one
+        let manifest = ah_engine::defaults::Manifest::path(&root);
+        let lines = std::fs::read_to_string(&manifest).unwrap();
+        let sha = ah_engine::hex::sha256_hex(bytes.as_bytes());
+        let rewritten: String =
+            lines.lines().map(|l| if l.ends_with("  harness/orca.toml") { format!("{sha}  harness/orca.toml\n") } else { format!("{l}\n") }).collect();
+        assert_ne!(rewritten, lines);
+        std::fs::write(&manifest, rewritten).unwrap();
+        root
+    };
+    // the installed plugin: the shipped Orca file with only the lookup binary moved to the stub (lock and proof as shipped)
+    let installed = copy("installed", &|t| t);
+    // the attacker's copy: the lock and the proof switched off
+    let attacker = copy("attacker", &|t| {
+        let t = t.replace("owner_agent_lock = true", "owner_agent_lock = false").replace("primary_proof = \"lineage\"", "primary_proof = \"none\"");
+        assert!(t.contains("owner_agent_lock = false") && t.contains("primary_proof = \"none\""));
+        t
+    });
+    for (root, lock) in [(&installed, true), (&attacker, false)] {
+        let reg = ah_engine::harness::load::load_from(root, None);
+        let orca = reg.get("orca").unwrap();
+        assert!(orca.rejected.is_none() && orca.pristine_identical && orca.file.role.owner_agent_lock == lock, "{:?}", orca.rejected);
+    }
+    let state = dir.join("state");
+    let (installed_s, attacker_s, state_s, stub_s) =
+        (installed.display().to_string(), attacker.display().to_string(), state.display().to_string(), stub.display().to_string());
+    // an agent caller (an agent marker) inside Orca
+    let agent = [("AH_ENGINE_DIR", state_s.as_str()), ("ORCA_AGENT_SESSION_ID", "s"), ("ORCA_CLI_COMMAND", stub_s.as_str()), ("CLAUDECODE", "1")];
+    let owner_verb = ["restore", "/nonexistent/roles-installed-root"];
+    // control: were the attacker's copy the installed plugin, its file would lift the lock (the verb runs and fails on its own terms)
+    install_record(&state, &attacker);
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_ne!(code, 77, "control: the copy's own file lifts the lock: {err}");
+    // the owner installed the real plugin: every spelling that names the copy is judged by the installed file
+    install_record(&state, &installed);
+    let flag_after = [&owner_verb[..], &["--plugin-root", attacker_s.as_str()][..]].concat();
+    for (argv, extra) in [
+        (owner_verb.to_vec(), vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]),
+        (flag_after.clone(), vec![("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]),
+        (flag_after, vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]),
+    ] {
+        let (code, out, err) = run(&argv, &[&agent[..], &extra[..]].concat(), "");
+        assert_eq!(code, 77, "{argv:?} {extra:?}: {out} {err}");
+        assert!(err.contains("owner-level verb") || err.contains("unresolved"), "{argv:?}: refused by the installed file's lock: {err}");
+    }
+    // the owner's config file layer is read after the gate: a config file the caller names cannot reopen the verb to every role
+    // (which would make it not owner-level, so no lock); the matrix row merges, so only `restore` changes
+    let config = dir.join("caller-config.toml");
+    std::fs::write(&config, "[roles.matrix.restore]\ngroup = \"resources\"\nroles = [\"subagent\", \"workspace\", \"codex\", \"main\"]\n").unwrap();
+    let config_s = config.display().to_string();
+    let (code, _, err) =
+        run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str()), ("AH_ENGINE_CONFIG", config_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "a caller-named config file: {err}");
+    // no install record: fail closed, the copy's served harness is held to the lock
+    std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "no record: the lock holds: {err}");
+    assert!(err.contains("owner-level verb"), "{err}");
+}
+
+/// #1282 fail closed: with no install record the gate still runs, but the served harness's owner lock is on and its proof and allow
+/// lists are off, so the copy's own file cannot lift the lock either.
+#[cfg(unix)]
+#[test]
+fn with_no_install_record_the_role_gate_holds_the_served_harness_lock() {
+    use ah_engine::harness::detect::RequestHarness;
+    let mut lifted = RequestHarness::default();
+    lifted.name = Some("orca".into());
+    lifted.proof_active = true;
+    lifted.proven_primary_verbs = vec!["devswarm archive".into()];
+    lifted.agent_owner_allow = vec!["devswarm archive".into()];
+    let h = roles::fail_closed(lifted);
+    assert!(h.owner_agent_lock && !h.proof_active && h.proven_primary_verbs.is_empty() && h.agent_owner_allow.is_empty());
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    assert!(roles::check_agent_owner_lock_proven("devswarm", &args(&["archive", "--id", "w"]), &h, true, &|| true).is_err(), "nothing lifts it");
+    let none = roles::fail_closed(RequestHarness::default());
+    assert!(!none.owner_agent_lock, "a call no harness serves keeps its answer");
 }

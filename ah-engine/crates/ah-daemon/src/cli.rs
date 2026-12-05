@@ -222,9 +222,6 @@ pub fn run(args: &[String]) -> i32 {
     }
     // debug mode for this process (the environment variable or the flag); the daemon also follows the config setting
     crate::debug::init(&p.rest);
-    // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
-    // config store takes this over with its own snapshots, see `cfgstore::ConfigStore::load`)
-    crate::cfgstore::install_process_overlay();
     let infos = commands();
     let Some(info) = infos.iter().find(|c| c.name == p.command) else {
         let names: Vec<String> = infos.iter().map(|c| c.name.clone()).collect();
@@ -286,6 +283,11 @@ pub fn run(args: &[String]) -> i32 {
         p.raw = crate::ownerforce::strip_flag(&p.raw);
         p.rest = crate::ownerforce::strip_flag(&p.rest);
     }
+    // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
+    // config store takes this over with its own snapshots, see `cfgstore::ConfigStore::load`). Installed only AFTER the role gate
+    // (#1282): those files' paths come from the environment (the config variable, HOME, the state directory override), and their
+    // user layer can set any key that is not locked, the role matrix included, so the gate judges on the installed plugin alone
+    crate::cfgstore::install_process_overlay();
     // a read-only command (or form) writes nothing, not even the telemetry its in-process checks would leave in the state directory
     if read_only_form(info, &p.rest) {
         crate::telemetry::emit::set_read_only();

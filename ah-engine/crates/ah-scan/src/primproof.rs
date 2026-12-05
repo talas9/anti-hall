@@ -8,8 +8,9 @@
 //! restart forgets the bindings; the next proof binds again (and the one-provider-per-session check still holds). Every binding
 //! change is logged. The proof runs only on the shipped harness file ([`safety::proof_harness`]: the loaded one when byte-identical
 //! to its manifest SHA, otherwise its SHA-verified pristine twin); an edited file, even with a matching trust record, never chooses
-//! its ops, known locations or proof keys. It still reads files the account can write: the plugin root's pristine copy and its
-//! manifest (#1174), and the host CLI it runs.
+//! its ops, known locations or proof keys. It runs only while the daemon's settings are the INSTALLED plugin's (the engine's own
+//! install record, #1282): a root a request's plugin-root variable moved the daemon to never chooses the proof. It still reads files
+//! the account can write: the install record, the installed plugin's pristine copy and its manifest (#1174), and the host CLI it runs.
 use crate::defaults;
 use ah_harness::harness::lineage::{self, Generation, Refusal, RootFail, View};
 use ah_harness::harness::{Registry, safety};
@@ -139,7 +140,14 @@ pub fn answer_with(
 pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
     let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
     let harness = v.get("harness").and_then(serde_json::Value::as_str).unwrap_or_default();
-    let reg = ah_harness::harness::load::current_readonly();
+    // the proof runs only while this daemon's settings ARE the installed plugin's (#1282): a hook request's plugin-root variable can
+    // move the daemon to another root (`cfgstore` offer_root), and that root's harness files, manifest and pristine twins would then
+    // choose the proof. No install record, or another root: refused
+    let Some(installed) = crate::bootstrap::owner_installed_root().filter(|i| defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, i))) else {
+        crate::metrics::bump("primary_proof_refused", &[("reason", "not_installed_root")]);
+        return defaults::text("primary_proof.reply_no");
+    };
+    let reg = ah_harness::harness::load::current_readonly_for(&installed, crate::bootstrap::owner_lkg_dir().as_deref());
     let table = safety::Table::current();
     let runner = ah_harness::harness::runner::System::configured();
     // each host call is bounded by its op's timeout; a beat before and after each keeps the watchdog (daemon.stuck_ms) from taking the
@@ -405,5 +413,15 @@ mod tests {
         let ended = |g: Generation| g == (20, 2);
         assert_eq!(b.bind("orca", "s", (20, 2), &ended), Ok(Bind::Rebound), "the bound provider ended: rebind");
         assert_eq!(b.bind("orca", "t", (30, 3), &|_| true), Ok(Bind::Bound), "another session binds on its own");
+    }
+
+    #[test]
+    fn the_daemon_proves_nothing_off_the_installed_plugin() {
+        // #1282: the isolated test state directory holds no install record, so this daemon's settings are not the installed plugin's
+        crate::testkit::isolate();
+        let record = crate::bootstrap::owner_state_dir().unwrap().join(crate::bootstrap::INSTALL_FILE);
+        assert!(!record.exists(), "the isolated state directory holds no install record: {}", record.display());
+        let me = (std::process::id(), crate::procid::start(std::process::id()).unwrap_or(1));
+        assert_eq!(ctl_answer(r#"{"harness":"orca"}"#, Some(me)), defaults::text("primary_proof.reply_no"));
     }
 }

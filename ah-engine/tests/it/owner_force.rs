@@ -144,6 +144,10 @@ fn a_workspace_childs_self_only_refusal_never_stands_aside_it_asks_its_primary()
 fn run(argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
+    // the engine's install record naming the plugin under test (#1282: the role gate reads the installed plugin)
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    let record = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: plugin().display().to_string() });
+    std::fs::write(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()

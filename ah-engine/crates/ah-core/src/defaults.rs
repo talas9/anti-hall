@@ -515,6 +515,37 @@ pub fn root() -> Option<PathBuf> {
     }
 }
 
+/// True when the active snapshot is the thin client's cache view (read from the snapshot cache file, not the plugin's files).
+pub fn is_cache_snapshot() -> bool {
+    matches!(current().as_deref(), Some(Backend::Lazy(_)))
+}
+
+/// Run `f` with the plugin at `root` as the active snapshot, then put the previous snapshot back (#1282: the command line's role
+/// gate judges a call by the INSTALLED plugin's files while the verb itself still runs on the root its flag or variable chose).
+/// `lkg_base` is the last-known-good base to read (`None`: none). Nothing is written: no snapshot cache, no last-known-good copy, no
+/// heal. [`generation`] moves on both swaps, so every derived cache (the harness registry, compiled tables) rebuilds for each one.
+/// The previous snapshot is restored even when `f` panics. On a load error nothing changes and the error is returned.
+pub fn with_root<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
+    struct Restore(Option<Arc<Backend>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _w = CUR_W.lock().unwrap_or_else(|e| e.into_inner());
+            CUR.store(self.0.take());
+            GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let data = load::load_from(root, lkg_base, None)?;
+    let restore = {
+        let _w = CUR_W.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = CUR.swap(Some(Arc::new(Backend::Full(data))));
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        Restore(prev)
+    };
+    let out = f();
+    drop(restore);
+    Ok(out)
+}
+
 /// What the active (full) snapshot's load did besides producing values: the fallbacks it took and the settings it could heal.
 /// `None` for the thin client's cache snapshot, which keeps no report.
 pub fn load_report() -> Option<Report> {
