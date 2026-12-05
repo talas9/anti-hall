@@ -1943,6 +1943,16 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
         }
     }
     assert!(missed.is_empty(), "must be refused by the record guard: {missed:#?}");
+    // the Codex folder as a whole (removed, moved away, or replaced by a planted one): it also holds the Codex session transcripts, so
+    // the transcript guard (same parser, checked first) refuses it before the record guard is asked; either block keeps the plant out
+    let transcript_what = ah_engine::defaults::text("transcript_protect.msg_what");
+    for cmd in ["rm -rf ~/.codex", "mv ~/.codex /tmp/old-codex", "mv /tmp/evil ~/.codex"] {
+        let got = verdict(cmd);
+        if !(got.contains(record_what) || got.contains(transcript_what)) {
+            missed.push(cmd.to_string());
+        }
+    }
+    assert!(missed.is_empty(), "the Codex folder must be refused: {missed:#?}");
     for cmd in [
         "cat ~/.codex/hooks.json",
         "/usr/bin/grep install.sh ~/.codex/hooks.json",
