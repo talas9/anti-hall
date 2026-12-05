@@ -212,6 +212,14 @@ fn go(p: &Parsed) -> Result<(), String> {
     // Everything that can fail on its content (hooks JSON, config markers, duplicate tables) has been checked by now: write last.
     let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
+    // the install record (#1282): the plugin root these hooks run from, when the record names no usable root yet (an install made by
+    // `update` or `ah-hook install` keeps its own root; the record is account-wide, a project-scoped Codex install never replaces it)
+    if !dry_run {
+        let state = crate::paths::dir();
+        if let Err(e) = ah_installrec::ensure_root(&state, &root, &crate::bootstrap::has_index) {
+            warn(&defaults::render("routine.msg_record_failed", &[("why", &e)]));
+        }
+    }
 
     let scope = t(if global { "codex_install.scope_global" } else { "codex_install.scope_project" });
     let status = t(if dry_run { "codex_install.status_dry" } else { "codex_install.status_done" });

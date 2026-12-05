@@ -18,6 +18,7 @@ workspace = true
 ah-shellwords = { path = "../ah-shellwords" }
 ah-loadscale = { path = "../ah-loadscale" }
 ah-core = { path = "../ah-core" }
+ah-installrec = { path = "../ah-installrec" }
 ah-store = { path = "../ah-store" }
 ah-scan = { path = "../ah-scan" }
 ah-ipc = { path = "../ah-ipc" }

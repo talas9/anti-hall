@@ -1,0 +1,13 @@
+[package]
+name = "ah-installrec"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# the record is JSON; the engine and the thin client both already carry serde_json
+serde_json = { workspace = true }

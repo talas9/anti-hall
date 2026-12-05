@@ -64,12 +64,12 @@ pub const CACHE_FILE: &str = "defaults.cache";
 /// The last-resort error note inside the state directory (written when no defaults could be loaded, so no log path exists).
 pub const ERROR_FILE: &str = "defaults.error";
 /// The install record, needed before defaults can be read (matches `routine.state_file`).
-pub const INSTALL_FILE: &str = "install.json";
+pub const INSTALL_FILE: &str = ah_installrec::FILE;
 /// The install record field shared by the bootstrap reader and install writer.
-pub const INSTALL_ROOT_FIELD: &str = "plugin_root";
+pub const INSTALL_ROOT_FIELD: &str = ah_installrec::ROOT_FIELD;
 /// The temporary-file suffix of an atomic write made before any defaults are loaded (the same as the shipped
 /// `atomic.tmp_suffix`; a test keeps them equal).
-pub const TMP_SUFFIX: &str = ".tmp";
+pub const TMP_SUFFIX: &str = ah_installrec::TMP_SUFFIX;
 /// The exit code that tells the reliability wrapper "the engine cannot answer, run the Node hooks" (the wrapper's protocol; it equals
 /// the shipped `dispatch.defer_exit`, which a test keeps true). It is used when no defaults can be loaded, i.e. exactly when no
 /// shipped setting can be read.
@@ -184,15 +184,13 @@ pub fn owner_lkg_dir() -> Option<PathBuf> {
     owner_state_dir().map(|d| d.join(LKG_DIR))
 }
 
-/// The INSTALLED plugin root (#1282): the one the engine's own install record ([`INSTALL_FILE`], written by `ah-engine update`)
+/// The INSTALLED plugin root (#1282): the one the engine's own install record ([`INSTALL_FILE`], written by every install path through `ah_installrec`)
 /// names inside [`owner_state_dir`], canonical, when it holds a defaults index. No flag, no plugin-root variable and no state
 /// directory override chooses it, so the role gate and the Primary proof read their harness files and settings from here. `None`
 /// (no record, unreadable, no index) makes those readers fail closed.
 pub fn owner_installed_root() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(owner_state_dir()?.join(INSTALL_FILE)).ok()?;
-    let record: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let root = PathBuf::from(record.get(INSTALL_ROOT_FIELD)?.as_str()?);
-    if root.as_os_str().is_empty() || !has_index(&root) {
+    let root = ah_installrec::root(&owner_state_dir()?)?;
+    if !has_index(&root) {
         return None;
     }
     std::fs::canonicalize(&root).ok()
@@ -216,6 +214,12 @@ mod tests {
     #[test]
     fn defaults_error_writer_matches_the_diagnostic_reader() {
         assert_eq!(crate::defaults::text("install.file_defaults_error"), ERROR_FILE);
+    }
+
+    #[test]
+    fn the_install_record_names_match_the_shipped_settings() {
+        assert_eq!(crate::defaults::text("routine.state_file"), INSTALL_FILE);
+        assert_eq!(crate::defaults::text("updater.install_record_file"), INSTALL_FILE);
     }
 
     #[test]
