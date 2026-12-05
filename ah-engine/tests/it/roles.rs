@@ -1165,3 +1165,40 @@ fn workspace_reads_are_open_and_writes_require_main() {
         }
     }
 }
+
+/// #1289 item 6: text naming an engine verb inside a quoted argument of ANOTHER program (`gh issue create --body "..."`) is text, not
+/// an engine call, whatever the text looks like.
+#[test]
+fn quoted_arguments_of_another_program_never_make_an_engine_call() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "gh issue create --title t --body \"run ah-hook update --force; then ah-engine update\"",
+        "gh issue create --body \"The fix: ah-hook update --channel stable\nand ah-engine update --force\"",
+        "gh issue create --body 'when you run `ah-engine update` it says (ah-hook update) fails'",
+        "gh issue create --body \"see ah-engine update --help; ah-engine engine-update\" --label x",
+        "gh issue comment 1 --body \"x; ah-engine update\"",
+        "echo \"ah-engine update\" | gh issue create --body-file -",
+        "gh issue create --body \"a\" --title \"ah-hook update\"",
+        "gh issue create --body \"it's broken: ah-hook update --force doesn't reinstall\"",
+        "gh issue create --body \"she said \\\"ah-engine update\\\" and it's odd\" --title t",
+        "gh issue create --body 'it'\\''s ah-engine update' --title t",
+        "gh issue create --title \"x\" --body \"1. ah-engine update --help\n2. ah-hook update\n\nit's (ah-engine update)\"",
+        "gh issue create --body \"x\" && gh issue comment 1 --body \"don't ah-hook update\"",
+        "gh issue create --title \"the sh wrapper\" --body \"run ah-hook update --force\"",
+        "gh issue create --label eval --body \"run ah-hook update\"",
+        "gh issue create --title \"fix; bash\" --body \"run ah-engine update\"",
+        "gh issue create --title \"a | b\" --body \"run ah-engine update\" --label bash",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+    // a quote that IS a shell's or eval's script still runs: behind wrappers, after another quoted argument, after a separator
+    for cmd in [
+        "nice -n 5 sh -c \"ah-engine migrate\"",
+        "env X=1 bash -c 'ah-engine migrate'",
+        "echo \"a; b\" && sh -c \"ah-engine migrate\"",
+        "cd \"my dir\" && eval \"ah-engine migrate\"",
+        "sh -c \"echo it's\" ; sh -c \"ah-engine migrate\"",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+}

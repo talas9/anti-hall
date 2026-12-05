@@ -977,14 +977,36 @@ var roles = {
     }
     return n;
   },
+  // The text of `cmd` before span `q` with every quoted span that closed before it replaced by one placeholder word: quoted text is
+  // one word, never a shell name or a separator of the simple command (`gh issue create --title "the sh wrapper" --body "..."`, #1289).
+  blankClosed: function (cmd, q) {
+    var spans = roles.quotedSpans(cmd).filter(function (x) { return x.e <= q.s; }).sort(function (a, b) { return a.s - b.s; });
+    var out = '', pos = 0;
+    for (var i = 0; i < spans.length; i++) {
+      if (spans[i].s < pos) continue; // nested in a span already blanked
+      out += cmd.slice(pos, spans[i].s) + 'Q';
+      pos = spans[i].e;
+    }
+    return out + cmd.slice(pos, q.s);
+  },
   // Whether the engine name at `at` inside quoted span `q` runs: a `$(` or backtick before it in a double-quoted span (a command
   // substitution), or a span that is the script of a shell or of one of roles.script_words in the same simple command
   // (`sh -c '...'`, `eval "..."`). Anything else in quotes is text, such as a commit message that names a verb.
   quotedRuns: function (cmd, q, at) {
     if ((q.kind === '"' || (q.kind === 'h' && !q.quoted)) && /\$\(|`/.test(cmd.slice(q.s + 1, at))) return true;
-    var head = cmd.slice(0, q.s), cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
-    var words = head.slice(cut + 1).split(/\s+/), shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
-    return words.some(function (w) { var b = shellScan.basename(w.replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; });
+    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
+    var isScript = function (w) { var b = shellScan.basename(String(w).replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; };
+    var head = roles.blankClosed(cmd, q);
+    // inside another quote (a substitution in a double-quoted span) the text before is a fragment: any shell word in it counts
+    if (roles.quotedSpans(cmd).some(function (x) { return x.s < q.s && q.s < x.e; })) {
+      var cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
+      return head.slice(cut + 1).split(/\s+/).some(isScript);
+    }
+    // else only the command the quote is an argument of counts, and only as its program (after the wrappers in front of it): a shell
+    // name given as another command's option value (`gh issue create --label eval --body "..."`) is text
+    var segs = laneWaste.split(head), last = segs[segs.length - 1];
+    if (!last) return false;
+    return laneWaste.commandAt(last.words, last.raws).cands.some(function (c) { return c.idx < last.words.length && isScript(last.words[c.idx]); });
   },
   // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
