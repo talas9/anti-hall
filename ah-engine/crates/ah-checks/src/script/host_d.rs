@@ -14,6 +14,7 @@
 //! | `projectRoot(cwd)` | the project root of a working directory as the handover finder resolves it, or `null`: see [`project_root`] |
 //! | `repoRoot(cwd)` | the git work tree around an absolute directory (the directory itself when there is none), or `null`: see [`repo_root`] |
 //! | `dateParse(text)` | what V8's `Date.parse` makes of a text under the request's time zone: `{ms}`, `{nan}` or `{unsure}`: see [`date_parse`] |
+//! | `newestFile(path, prefix, suffix, depth)` | newest regular file by mtime in a depth-bounded tree, skipping directory links |
 //! | `readEnd(path, bytes)` | the last `bytes` bytes of a file as text, no line handling: see [`read_end`] |
 //! | `isExecutable(path)` | a regular file this process may execute |
 //! | `uid()` | the process's user id (`process.getuid()`) |
@@ -451,6 +452,42 @@ fn read_end(path: &str, bytes: f64) -> Option<String> {
     Some(crate::checks::guardkit::text::lossy_owned(buf))
 }
 
+/// Newest regular file by modification time in a depth-bounded tree. Directory links are skipped so the search stays in its root.
+fn newest_file(path: &str, prefix: &str, suffix: &str, depth: f64) -> Option<String> {
+    fn visit(
+        dir: &std::path::Path,
+        prefix: &str,
+        suffix: &str,
+        depth: usize,
+        newest: &mut Option<(std::time::SystemTime, std::path::PathBuf)>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() && depth > 0 {
+                visit(&entry.path(), prefix, suffix, depth - 1, newest)?;
+            } else if kind.is_file() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(prefix) && name.ends_with(suffix) {
+                    let candidate = (entry.metadata()?.modified()?, entry.path());
+                    if newest.as_ref().is_none_or(|current| candidate > *current) {
+                        *newest = Some(candidate);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    if !std::path::Path::new(path).is_absolute() || !depth.is_finite() || depth < 0.0 {
+        return None;
+    }
+    let mut newest = None;
+    // Any unreadable directory makes the newest candidate unknown, so the caller preserves its cached state.
+    visit(std::path::Path::new(path), prefix, suffix, depth as usize, &mut newest).ok()?;
+    newest.map(|(_, path)| path.to_string_lossy().into_owned())
+}
+
 /// Add the batch-6 functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
     h.set("transcriptTasks", Function::new(c.clone(), |p: String, v: String, w: f64, wide: f64| super::host::unless_cut(transcript_tasks(&p, &v, w, wide)))?)?;
@@ -497,6 +534,7 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
     h.set("repoRoot", Function::new(c.clone(), |cwd: String| repo_root(&cwd))?)?;
     h.set("dateParse", Function::new(c.clone(), |text: String| date_parse(&text))?)?;
     h.set("readEnd", Function::new(c.clone(), |path: String, bytes: f64| read_end(&path, bytes))?)?;
+    h.set("newestFile", Function::new(c.clone(), |path: String, prefix: String, suffix: String, depth: f64| newest_file(&path, &prefix, &suffix, depth))?)?;
     h.set(
         "isExecutable",
         Function::new(c.clone(), |path: String| crate::checks::jsport::fsx::is_file(&path) && crate::checks::jsport::fsx::is_executable(&path))?,
