@@ -17,7 +17,7 @@ checks_rc=0
 sh tests/plugin-dir-limits.sh || checks_rc=1
 # Lint gate: clippy with the `[lints]` table of Cargo.toml (unwrap/expect, discarded results, unsafe comments, dbg/todo) and
 # every warning an error. --release shares its build products with the test run below.
-cargo clippy --release --all-targets -- -D warnings || exit 1
+cargo clippy --workspace --release --all-targets -- -D warnings || exit 1
 if cargo nextest --version >/dev/null 2>&1; then
   # CI (GitHub Actions sets CI=true) runs the `ci` profile of .config/nextest.toml; anywhere else the default one
   profile=default
@@ -69,7 +69,7 @@ if cargo nextest --version >/dev/null 2>&1; then
     [ "$profile" = ci ] || cargo nextest run --release --profile "$profile" -j 1 --no-tests=pass --test it -E 'test(/^task_stop_cost::/)' --run-ignored only "$@" || rc=1
   fi
   if [ "$rc" -eq 0 ]; then
-    cargo test --release --doc
+    cargo test --release --workspace --doc
     rc=$?
   fi
 else

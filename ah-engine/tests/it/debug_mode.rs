@@ -29,7 +29,7 @@ fn put(path: &Path, text: &str) {
 }
 
 fn cmd(root: &Path, extra_env: &[(&str, &str)]) -> Command {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.env("HOME", root.join("home")).env("AH_ENGINE_DIR", root.join("eng")).env("AH_ENGINE_NOSPAWN", "1");
     c.env("AH_ENGINE_CONFIG_WATCH_MS", "50").env("AH_ENGINE_CONFIG_DEBOUNCE_MS", "100").env("AH_ENGINE_WATCHDOG_TICK_MS", "50");
     c.env_remove("AH_ENGINE_DEBUG");

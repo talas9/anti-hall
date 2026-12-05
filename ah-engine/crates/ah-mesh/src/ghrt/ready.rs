@@ -121,7 +121,7 @@ fn workspace_owns(cfg: &Cfg, branch: &str, root: &str) -> bool {
     use crate::devswarm_rt::sources::read_app;
     let over = cfg.txt_value("github_rt.ready_app_db");
     let db = if over.is_empty() {
-        let env: crate::meshw::ident::Env = std::env::vars().collect();
+        let env: crate::meshw::ident::Env = ah_core::envsnap::process_vars().collect();
         let home = env.get(crate::defaults::env_name("home")).map(PathBuf::from).unwrap_or_default();
         crate::meshw::ident::app_db_path(&home, &env).map(PathBuf::from)
     } else {

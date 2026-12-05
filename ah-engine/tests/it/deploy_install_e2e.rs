@@ -132,7 +132,7 @@ impl Lab {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(BIN);
+        let mut cmd = crate::common::engine_command(BIN);
         cmd.current_dir(&self.top)
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", &self.state)
@@ -287,7 +287,7 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
         "#!/bin/sh\nkit=$(dirname \"$0\")\nbin=$HOME/.anti-hall/ah-engine/bin/ah-engine\ncp \"$kit/bundle/ah-engine\" \"$bin.restored\" && chmod +x \"$bin.restored\" && mv \"$bin.restored\" \"$bin\"\n",
     ).unwrap();
     let environment = lab.command();
-    let mut command = Command::new("sh");
+    let mut command = crate::common::engine_command("sh");
     command
         .envs(environment.get_envs().filter_map(|(key, value)| value.map(|value| (key, value))))
         .env_remove("AH_DEPLOY_ROOTS")
@@ -369,7 +369,7 @@ fn legacy_live_rollback_preserves_the_real_old_operator_bundle() {
         kit.join("go-live.sh"),
         "#!/bin/sh\nkit=$(dirname \"$0\")\nbin=$HOME/.anti-hall/ah-engine/bin/ah-engine\ncp \"$kit/bundle/ah-engine\" \"$bin.restored\" && chmod +x \"$bin.restored\" && mv \"$bin.restored\" \"$bin\"\n",
     ).unwrap();
-    let output = Command::new("sh")
+    let output = crate::common::engine_command("sh")
         .arg(repo.join("plugins/anti-hall-node/legacy-sh/ah-update.sh"))
         .arg("--config")
         .arg(repo.join("plugins/anti-hall-node/legacy-sh/ah-update.toml"))

@@ -614,8 +614,9 @@ impl Run<'_> {
 pub fn run(rest: &[String]) -> i32 {
     // SAFETY: getppid(2) takes no arguments and cannot fail.
     let start_ppid = unsafe { libc::getppid() };
-    // `vars_os` + UTF-8 filter: a non-UTF-8 entry is skipped, never a panic
-    let env: crate::meshw::ident::Env = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+    // `process_vars`: UTF-8 only (a non-UTF-8 entry is skipped, never a panic) and without the daemon's peer-pid stamp, so the
+    // caller of this command cannot choose the ancestry walk by setting it
+    let env: crate::meshw::ident::Env = ah_core::envsnap::process_vars().collect();
     // the settings chain reads the whole environment (the Monitor's, not an allowlisted copy)
     let home = env.get(defaults::env_name("home")).or_else(|| env.get(defaults::env_name("home_alt"))).cloned().unwrap_or_default();
     let st = Settings { home, env: env.clone() };

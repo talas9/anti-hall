@@ -4980,7 +4980,7 @@ fn rt_steps_climb_extend_moves_on_and_block_gates_the_stop() {
     assert_eq!(rt_texts(&h).len(), 1, "an extended step does not repeat, even past its refire time");
     at(&mut st, 92);
     assert_eq!(rt_fired("order"), 1, "step 2 fires on its own threshold, not reset by the extension");
-    assert!(rt_texts(&h).last().is_some_and(|t| t.contains("Do now: message it for a status, or stop it")), "{:?}", rt_texts(&h));
+    assert!(rt_texts(&h).last().is_some_and(|t| t.contains("Do now: message it for a status, or request stop")), "{:?}", rt_texts(&h));
     assert!(
         std::fs::read_to_string(h.join(".anti-hall/agent-tracker/runtime-escalations.json")).map_or(true, |b| !b.contains("abc")),
         "no block before step 3"
@@ -4989,7 +4989,7 @@ fn rt_steps_climb_extend_moves_on_and_block_gates_the_stop() {
     assert!(rt_escalation_rows(&block_env).iter().any(|r| r["child"] == "abc" && r["last_sent"] == block_env.now_ms));
     assert_eq!(rt_fired("block"), 1, "step 3 fires at 120 minutes");
     let last = rt_texts(&h).last().cloned().unwrap_or_default();
-    assert!(last.starts_with("⛔") && last.contains("Do now: stop it, or extend it with a stated reason"), "{last}");
+    assert!(last.starts_with("⛔") && last.contains("Do now: request stop: ") && last.contains("or extend it with a stated reason"), "{last}");
     let first = rt_stop(&h);
     assert!(first.contains("\"decision\":\"block\""), "step 3 blocks the coordinator's Stop: {first}");
     grant_progress(&mut st, "abc");
@@ -7545,6 +7545,8 @@ fn n862_a_snooze_without_progress_is_refused_with_a_commit_it_stands() {
     answer_snooze_reason(&e, 30, "still working on it");
     rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
     assert!(rt_texts(&h).iter().any(|text| text.contains("request stop") && !text.contains("stop ends it")), "the nudge describes a host stop request");
+    // the refusal itself reached the parent's session queue (the assertion above also passes on the nudge's own text)
+    assert!(queue(&h, "parent").iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains("snooze refused"))), "the refusal reminder is in the queue");
     assert_eq!(wake_rows(&h, "parent"), before, "a refused answer must not wake the coordinator");
     let nd = st.nudges.get("abc").expect("still open");
     assert_eq!((nd.snoozes, nd.snooze_until), (0, 0), "no progress since the nudge: the snooze is refused");
@@ -7713,6 +7715,96 @@ fn n862_a_snooze_stands_while_the_agent_is_inside_a_build_but_not_otherwise() {
     let nd = st.nudges.get("abc").expect("still open");
     assert_eq!(nd.snoozes, 1, "a build in flight is work: the snooze stands");
     assert!(nd.snooze_until > n + 51 * MIN);
+}
+
+// ---- #1235: snooze refusals are visible, owner notices line up, dropped answers are told -------------------------------------
+
+/// The answers ledger rows.
+fn ledger_rows(e: &Env) -> Vec<Value> {
+    let p = e.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"));
+    std::fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// #1235 P2-4: a snooze the verb recorded and the engine then refused is noted in the ledger the Stop check reads (`refused_at` = the
+/// refused row's ts), and the engine does not read that note back as an answer.
+#[test]
+fn n1235_a_refused_snooze_leaves_a_refused_note_in_the_ledger() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1235-ledger");
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    answer_snooze_reason(&e, 30, "still working on it");
+    rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
+    assert_eq!(st.nudges.get("abc").expect("open").snoozes, 0, "no progress: refused");
+    let rows = ledger_rows(&e);
+    assert!(rows.iter().any(|r| r["refused_at"] == e.now_ms && r["child"] == "abc"), "the refusal is in the ledger: {rows:?}");
+    let lines = st.nudge_answer_lines;
+    rt_tick(&h, &child, &mut st, n + 49 * MIN, 5);
+    assert_eq!(st.nudges.get("abc").expect("open").snoozes, 0, "the note is never taken as an answer");
+    assert!(st.nudge_answer_lines >= lines);
+}
+
+/// #1235 P3: past the hard token budget the engine refuses a snooze from any source (here the verb row the tick reads), with the hard
+/// text, and counts it (`why = hard`), instead of counting a snooze the CLI alone refused.
+#[test]
+fn n1235_a_snooze_past_the_hard_token_budget_is_refused_by_the_engine_too() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1235-hard");
+    drained();
+    let hard = defaults::raw("agent_nudge.budget").get("token_hard").and_then(V::as_integer).unwrap() as u64;
+    let (commit, _) = spend_cycle(&child, 7, n + 47 * MIN);
+    append(&child, &commit); // progress, so only the hard budget refuses
+    append(&child, &[asst(n + 48 * MIN, "big", hard + 1, 10, json!([{"type": "text", "text": "reading"}]), None)]);
+    let e = rt_tick(&h, &child, &mut st, n + 50 * MIN, 8);
+    answer_snooze_reason(&e, 30, "one more");
+    rt_tick(&h, &child, &mut st, n + 51 * MIN, 9);
+    assert_eq!(st.nudges.get("abc").expect("open").snoozes, 0, "past the hard budget no snooze stands");
+    assert_eq!(crate::metrics::bumped_on_this_thread("agent_nudge_snooze_refused", &[("why", "hard")]), 1);
+    assert!(queue(&h, "parent").iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains("hard token budget"))));
+}
+
+/// #1235 P3: an answer row for a nudge the child no longer has is counted and the session that answered is told it was not applied.
+#[test]
+fn n1235_an_answer_for_a_replaced_nudge_is_counted_and_the_parent_is_told() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1235-dropped");
+    drained();
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    let sent_at = st.nudges.get("abc").expect("open").sent_at;
+    let path = e.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"));
+    let row = json!({"ts": e.now_ms, "child": "abc", "answer": "stop", "text": "", "min": 0, "session": "parent", "nudge_at": sent_at + 1});
+    sinks::append(&path, &row).unwrap();
+    rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
+    assert_eq!(crate::metrics::bumped_on_this_thread("agent_nudge_answer_dropped", &[]), 1, "the dropped answer is counted");
+    assert!(queue(&h, "parent").iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains("was not applied"))), "the parent is told");
+    assert!(st.nudges.get("abc").expect("open").answer_class.is_empty(), "nothing was applied");
+}
+
+/// #1235 P2-1: the owner notice after the last allowed snooze can fire: the shipped `snoozes_escalate` is not above `snooze_max`, and
+/// with no cap at all (`snooze_max` 0) two snoozes whose hold ran out still tell the owner's channel.
+#[test]
+fn n1235_the_snooze_owner_notice_fires_when_the_second_hold_runs_out() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let budget = defaults::raw("agent_nudge.budget").get("snooze_max").and_then(V::as_integer).unwrap() as u64;
+    assert!(lim_n("snoozes_escalate") <= budget, "the notice must be reachable under the shipped cap");
+    let (h, n, child, mut st) = rt_open_nudge("n1235-escalate");
+    let mut t = n + 46 * MIN;
+    let mut e = rt_tick(&h, &child, &mut st, t, 10);
+    for i in 0..lim_n("snoozes_escalate") {
+        let (commit, _) = spend_cycle(&child, 1 + i, t + MIN);
+        append(&child, &commit);
+        t += 2 * MIN;
+        rt_tick(&h, &child, &mut st, t, 11 + i * 3);
+        e = rt_tick(&h, &child, &mut st, t + MIN, 12 + i * 3);
+        answer_snooze_reason(&e, 10, "progress made, continuing");
+        t += 2 * MIN;
+        rt_tick(&h, &child, &mut st, t, 13 + i * 3);
+        assert_eq!(st.nudges.get("abc").map(|x| x.snoozes), Some(i + 1));
+        assert_eq!(st.nudges.get("abc").map(|x| x.escalated_at), Some(0), "not before the hold runs out");
+        t += 11 * MIN;
+    }
+    rt_tick(&h, &child, &mut st, t, 60);
+    assert!(st.nudges.get("abc").is_some_and(|x| x.escalated_at > 0), "the owner's channel was told when the last hold ran out");
+    drop(e);
 }
 
 // ---- slice B8: the hand-off of a wait to the lead is one signal (false_claim), and it stands down while the job runs ------------

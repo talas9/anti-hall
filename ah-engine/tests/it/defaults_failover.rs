@@ -233,7 +233,7 @@ fn config_heal_writes_missing_settings_into_a_checkout_the_automatic_heal_leaves
     assert_eq!(code, 0, "the pristine copy answers the missing setting: {err}");
     assert_eq!(std::fs::read_to_string(&p).unwrap(), cut, "an automatic heal never writes into a checkout");
     assert!(e.events().contains("ah-engine config heal"), "the warning names the command: {}", e.events());
-    let o = Command::new(BIN)
+    let o = crate::common::engine_command(BIN)
         .args(["config", "heal"])
         .env("HOME", e.dir.join("home"))
         .env("AH_ENGINE_DIR", e.state())
@@ -260,7 +260,7 @@ fn a_daemon_that_cannot_load_defaults_logs_a_crash_event() {
     for c in std::fs::read_dir(e.state().join("defaults.lkg")).unwrap().flatten() {
         e.corrupt(&c.path().join("engine.toml"));
     }
-    let o = Command::new(BIN)
+    let o = crate::common::engine_command(BIN)
         .arg("serve")
         .env("HOME", e.dir.join("home"))
         .env("AH_ENGINE_DIR", e.state())

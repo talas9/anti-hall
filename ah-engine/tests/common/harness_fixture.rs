@@ -37,7 +37,7 @@ fn scratch_root(workspace_lookup: bool) -> &'static std::path::PathBuf {
                 &bin,
                 r#"#!/bin/sh
 [ "$*" = "worktree current --json" ] && [ -z "${ORCA_WORKTREE_ID+x}" ] || exit 1
-printf '{"ok":true,"result":{"worktree":{"id":"repo::%s","parentWorktreeId":"parent"}}}\n' "$(pwd -P)"
+printf '{"ok":true,"result":{"worktree":{"id":"repo::%s","isMainWorktree":false,"parentWorktreeId":"parent"}}}\n' "$(pwd -P)"
 "#,
             )
             .unwrap();

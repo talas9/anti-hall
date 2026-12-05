@@ -281,7 +281,8 @@ fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) ->
 }
 
 /// Whether the owner-verb lock would refuse this call and `[role] agent_owner_allow` alone lifts it (the PreToolUse guard's twin is
-/// `roles.judge(...).viaAllow`). Such a forced call gets a one-shot grant at the hook ([`crate::ownerforce`]): the command line
+/// `roles.judge(...).viaAllow`, the same condition: a resolved Primary proven by `require_resolved_lookup`). This function has no runtime
+/// caller (the hook is a script and decides in JS); it is the tested twin that pins the condition the script mirrors. Such a forced call gets a one-shot grant at the hook ([`crate::ownerforce`]): the command line
 /// re-judges it and refuses it when the role lookup fails (`require_resolved_lookup`, a timeout under load), and the grant lets it run.
 pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
     lock_applies(verb, args, h, agent).is_some_and(|r| agent_owner_allowed(&r, verb, args, h))

@@ -315,7 +315,7 @@ function snRuntimeEvidence(p, home, budget, rows) {
   var answers = ah.fs.tailLines(answerPath, answerBytes, false);
   var parsed = jx.parse(raw === null ? '' : raw);
   var state = !parsed.invalid && !parsed.unsure && parsed.v || {};
-  var answersByChild = {};
+  var answersByChild = {}, history = {}, refused = {};
   var words = ah.cfgLive('agent_nudge.answers'), nudges = state.nudges || {};
   if (answers !== null) answers.forEach(function (line) {
     var a; try { a = JSON.parse(line); } catch (e) { return; }
@@ -338,7 +338,15 @@ function snRuntimeEvidence(p, home, budget, rows) {
     var n = nudges[key], agent = state.agents && state.agents[key];
     var owner = n && n.parent || a.session || agent && agent.parent;
     if (owner && owner !== p.session_id) return;
-    if (!answersByChild[key] || a.ts >= answersByChild[key].ts) answersByChild[key] = a;
+    // the engine's note that it refused a snooze the verb had recorded (`refused_at` = that row's ts): the refused row holds nothing
+    if (snNum(a.refused_at)) { (refused[key] = refused[key] || {})[a.refused_at] = true; return; }
+    (history[key] = history[key] || []).push(a);
+  });
+  Object.keys(history).forEach(function (key) {
+    history[key].forEach(function (a) {
+      if (refused[key] && refused[key][a.ts] === true) return;
+      if (!answersByChild[key] || a.ts >= answersByChild[key].ts) answersByChild[key] = a;
+    });
   });
   return { state: state, answers: answersByChild, now: ah.clock.now(), live: typeof p.session_id === 'string' ? ah.transcript.trackedAgents(p) : [] };
 }

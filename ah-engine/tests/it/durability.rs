@@ -17,7 +17,7 @@ use ah_engine::client::{Exch, exchange};
 use ah_engine::frame::Kind;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -31,7 +31,7 @@ const KEYS: usize = 4;
 
 fn spawn(dir: &Path) -> crate::common::Daemon {
     crate::common::Daemon::new(
-        Command::new(BIN)
+        crate::common::engine_command(BIN)
             .arg("serve")
             .env("HOME", dir.join("home"))
             .env("AH_ENGINE_DIR", dir.join("eng"))

@@ -143,6 +143,10 @@ const ALLOW: &[(&str, &str)] = &[
         "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_OVERLOAD_T16_SECS`, the run length of the sustained-load test; no request is ever answered from it",
     ),
     (
+        "src/cli.rs",
+        "the owner-force consume in the `ah-engine` command-line process (not a hook, no request): it names the caller's own session from its own environment, and the daemon only honours a grant minted for that session",
+    ),
+    (
         "src/dswire/cli.rs",
         "the `ah-engine devswarm` command-line process (and its one-shot state read): its own environment IS the caller's (the daemon is not involved, D76)",
     ),
@@ -161,6 +165,34 @@ fn reads_env(l: &str) -> bool {
         && l.split("env::{")
             .nth(1)
             .is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "var" | "var_os" | "vars" | "vars_os")))))
+}
+
+/// The files that may list the whole process environment: `envsnap.rs` (the one door, which drops the daemon's peer-pid stamp)
+/// and the three that only REMOVE variables or whose allowlist drops the key. Everything else goes through `envsnap::process_vars`.
+const LISTING_ALLOW: &[&str] = &["src/envsnap.rs", "src/daemonenv.rs", "src/harness/runner.rs", "src/reqenv.rs"];
+
+/// Whether a line lists the whole environment (`env::vars(`, `env::vars_os(`, a bare path, or a grouped import).
+fn lists_env(l: &str) -> bool {
+    ["env::vars_os", "env::vars"]
+        .iter()
+        .any(|n| l.match_indices(n).any(|(i, _)| !l[i + n.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')))
+        || (l.contains("env::{")
+            && l.split("env::{").nth(1).is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "vars" | "vars_os")))))
+}
+
+#[test]
+fn listing_the_environment_is_confined() {
+    assert!(lists_env("std::env::vars_os().filter_map(f)") && lists_env("std::env::vars().any(f)") && lists_env("use std::env::{args, vars};"));
+    assert!(!lists_env("std::env::var(\"A\")") && !lists_env("env::var_os(\"A\")") && !lists_env("env::VarsOs"));
+    let mut bad = Vec::new();
+    for (rel, f) in crate::common::srcroots::rs_files() {
+        let text = fs::read_to_string(&f).unwrap();
+        let code = text.split("#[cfg(test)]").next().unwrap_or("");
+        if code.lines().filter(|l| !l.trim_start().starts_with("//")).any(lists_env) && !LISTING_ALLOW.iter().any(|s| rel.ends_with(s)) {
+            bad.push(rel);
+        }
+    }
+    assert!(bad.is_empty(), "these files list the process environment directly; use `ah_core::envsnap::process_vars()` (it drops the peer-pid stamp): {bad:?}");
 }
 
 #[test]

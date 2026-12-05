@@ -42,7 +42,7 @@ fn nanos() -> u128 {
 }
 
 fn base_cmd(root: &Path, state: &Path) -> Command {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.env("HOME", root.join("home")).env("AH_ENGINE_DIR", state).env("AH_ENGINE_PLUGIN_ROOT", plugin_root()).env("AH_ENGINE_NOSPAWN", "1");
     c
 }

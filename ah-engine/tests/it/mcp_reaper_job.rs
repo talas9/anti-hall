@@ -146,6 +146,6 @@ fn no_orphan_logs_one_scan_line_and_a_bad_command_line_is_a_usage_error() {
     let v = w.run(&["run"], &[("ANTIHALL_MCP_REAPER_JOB", "on")]);
     assert!(v["orphans"].as_array().unwrap().is_empty(), "{v}");
     assert!(w.log().ends_with(" scan: no orphans\n"), "{}", w.log());
-    let o = Command::new(BIN).args(["mcp-reaper", "sweep"]).env("AH_ENGINE_PLUGIN_ROOT", plugin()).env("HOME", w.home()).output().unwrap();
+    let o = crate::common::engine_command(BIN).args(["mcp-reaper", "sweep"]).env("AH_ENGINE_PLUGIN_ROOT", plugin()).env("HOME", w.home()).output().unwrap();
     assert_eq!(o.status.code(), Some(64));
 }

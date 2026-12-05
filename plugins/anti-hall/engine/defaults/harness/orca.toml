@@ -61,8 +61,7 @@ agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchi
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
-  { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
-  { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
+  { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
   # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
   # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, any terminal-handle caller with an agent ancestor is a child (fail closed).
   { env = "ORCA_TERMINAL_HANDLE", nonblank = true, agent_ancestor = true },
@@ -86,17 +85,15 @@ branch    = "branch"             # "refs/heads/<name>": the derive script strips
 title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
-# (parentWorktreeId, or lineage.parentWorktreeId), and [role] child_when_any reads the same two fields (its second condition falls back
-# from a null lineage to parentWorktreeId, so a main caller stays resolved): record and role agree on lineage. isMainWorktree with no
-# parent gives is_primary true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved
-# (never a Primary).
+# The derive script reads the configured main-worktree boolean as the protected workspace role.
+# Parent metadata is independent of whether this checkout can be archived.
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
 # lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"
 
 [record_words]
+main_worktree = "isMainWorktree"
 archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
 branch_prefix   = "refs/heads/"
 
@@ -108,18 +105,18 @@ branch_prefix   = "refs/heads/"
 argv = ["worktree", "current", "--json"]
 timeout_ms = 5000
 # no map: [identity] / [role] read the HOST's own fields here (projectId, repoId, parentWorktreeId), which the uniform record omits
-parse = { format = "json", ok_when = "ok", rows = "result.worktree" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
 
 [ops."workspace.list"]
 argv = ["worktree", "list", "--repo", "{repo?}", "--limit", "{limit?}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
 
 [ops."workspace.info"]
 target = "{id}"
 argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }
 # LIVE (1.4.287): --worktree accepts the bare full id returned by create/list.
 
 [ops."workspace.create"]
@@ -127,26 +124,27 @@ argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent"
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
 # Orca documents --retry-request for replay and --retry-launch for retrying the launch; the adapter never retries a write.
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
 
 [ops."workspace.set_title"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--display-name", "{title}", "--json"]
 timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
 defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
 
 [ops."workspace.unarchive"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
 defaults = { status = "in-progress" }    # LIVE (orca 1.4.x `worktree set --help`): --workspace-status takes a board status id (todo, in-progress, in-review, completed); archive sets completed, this sets it back to in-progress.
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -154,6 +152,7 @@ argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
 # Deletes the checkout and keeps the branch by default (LIVE). Safety class + deny-list (--force, --delete-branch,
 # --allow-failed-archive-hook, --run-hooks?) live in harness_ops.toml.
 timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.merge_check"]
 unavailable = true
@@ -163,19 +162,19 @@ unavailable = true
 
 [ops."workspace.ps"]
 argv = ["worktree", "ps", "--json"]
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = { id = "worktreeId", agents = "agents" }, truncated = "result.truncated" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = { id = "worktreeId", agents = "agents" }, truncated = "result.truncated" }
 
 [ops."workspace.poke"]
 target = "{id}"
 argv = ["agent", "send", "{id}", "{prompt}", "--json"]
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."agent.wait"]
 target = "{request_id}"
 argv = ["agent", "wait", "{request_id}", "--timeout", "{timeout}", "--json"]
 defaults = { timeout = 60 }
 wait = { arg = "timeout", unit_ms = 1000 }
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result" }
 
 [ops."workspace.wake"]
 unavailable = true
@@ -183,7 +182,7 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -198,13 +197,13 @@ parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.ag
 [ops."msg.inbox"]
 target = "{mailbox}"
 argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
 
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
 
 [ops."msg.count"]
 derive = { op = "msg.peek", count_rows = true }
@@ -215,20 +214,21 @@ argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_
 defaults = { timeout_ms = 120000 }
 wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
 # Orca emits _keepalive on stderr every 15 s; only stdout carries the result.
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
 [ops."msg.take"]
 # UNVERIFIED: msg.take has not been verified live; Orca has no per-message selector.
 # The consuming check. Only the agent itself may run it (safety class destructive_read in harness_ops.toml).
 argv = ["orchestration", "check", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."msg.send"]
 argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--type", "{type?}", "--priority", "{priority?}", "--thread-id", "{thread?}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
 # Orca supports replay by --retry-request; the adapter does not retry sends.
-parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
 
@@ -236,11 +236,11 @@ parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_wa
 argv = ["orchestration", "reply", "--id", "{msg_id}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
 
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
-parse = { format = "json", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
+parse = { format = "json", error_text = "error.message|error.code", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
 
 # ---------------- errors ----------------
 [[errors]]
