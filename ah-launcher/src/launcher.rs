@@ -2030,6 +2030,20 @@ pub fn run() -> i32 {
         rotate_min_s: s.num("launcher.log_rotate_min_s"),
     };
     let _ = LOG.set(log);
+    // #1282: an install made before the install record existed records the plugin it runs from, once (the record names no usable
+    // root yet). The candidate is the host's own plugin (its plugin-root variable, or the plugin this binary sits in), never one a
+    // caller names (`--plugin-root`, the engine's plugin-root override). Never overwrites a usable root, deletes nothing, and a
+    // failure never fails the launch.
+    if env_nonempty(boot_plugin_env).is_none() {
+        let host_root = if args.iter().any(|a| a == "--plugin-root") {
+            plugin_root(&[], &root_envs)
+        } else {
+            root.clone()
+        };
+        if let Some(r) = host_root {
+            crate::install::migrate_install_record(&s, &state_dir, &r);
+        }
+    }
     if !s.bad_files.is_empty() {
         limits::bump(Ctr::ConfigFallback);
         if let Some(l) = LOG.get() {

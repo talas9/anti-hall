@@ -367,6 +367,60 @@ fn ah_hook_install_records_the_plugin_root_after_a_successful_install() {
 }
 
 #[test]
+fn the_launcher_start_records_the_host_plugin_once_and_never_a_named_one() {
+    let start = |e: &Env, host: bool, flag: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &e.home)
+            .env("AH_WRAPPER_TEST", "1");
+        if host {
+            c.env("CLAUDE_PLUGIN_ROOT", &e.root);
+        }
+        c.arg("install").arg("--print-target");
+        if flag {
+            c.arg("--plugin-root").arg(&e.root);
+        }
+        let o = c.output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    // missing record, the host's plugin: written
+    let e = Env::new("mig-missing");
+    start(&e, true, false);
+    assert!(
+        same(
+            record(&e)["plugin_root"].as_str().unwrap_or_default(),
+            &e.root
+        ),
+        "{}",
+        record(&e)
+    );
+    // a plugin only a caller named (`--plugin-root`): nothing written
+    let e = Env::new("mig-named");
+    start(&e, false, true);
+    assert!(!e.state.join("install.json").exists());
+    // an existing usable root: untouched, byte for byte
+    let e = Env::new("mig-existing");
+    let other = Env::new("mig-other");
+    std::fs::create_dir_all(&e.state).unwrap();
+    let text = format!(
+        r#"{{"plugin_root":"{}","source":"release"}}"#,
+        other.root.display()
+    );
+    std::fs::write(e.state.join("install.json"), &text).unwrap();
+    start(&e, true, false);
+    assert_eq!(
+        std::fs::read_to_string(e.state.join("install.json")).unwrap(),
+        text
+    );
+}
+
+#[test]
 fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
     let (e, _engine, _hook, _real) = setup("uh-auto-off");
     let run = |extra: &[&str]| {

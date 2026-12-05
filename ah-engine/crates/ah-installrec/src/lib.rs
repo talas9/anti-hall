@@ -89,9 +89,12 @@ pub fn write_root(state: &Path, n: &Names, root: &Path) -> std::io::Result<()> {
 
 /// The migration of an install made before the record (#1282): record `root` (the plugin root this install runs from) only when the
 /// record names no usable root (`usable` says whether a root is one: it holds the plugin's defaults). A record that names a usable
-/// root is never changed here, and an unusable candidate is never recorded. `Ok(true)` when it wrote.
+/// root is never changed here, an unusable candidate is never recorded, and a record file that is there but cannot be read as one is
+/// left as it is (the migration replaces nothing it cannot read). `Ok(true)` when it wrote.
 pub fn ensure_root(state: &Path, n: &Names, root: &Path, usable: &dyn Fn(&Path) -> bool) -> std::io::Result<bool> {
-    if self::root(state, n).is_some_and(|r| usable(&r)) || !usable(root) {
+    n.check()?;
+    let unreadable = path(state, n).exists() && read(state, n).is_none();
+    if unreadable || self::root(state, n).is_some_and(|r| usable(&r)) || !usable(root) {
         return Ok(false);
     }
     write_root(state, n, root).map(|()| true)
@@ -136,6 +139,10 @@ mod tests {
         std::fs::remove_file(path(&state, &N)).unwrap();
         assert!(!ensure_root(&state, &N, &state.join("gone"), &usable).unwrap());
         assert!(read(&state, &N).is_none());
+        // a record file that cannot be read is never replaced
+        std::fs::write(path(&state, &N), "not json").unwrap();
+        assert!(!ensure_root(&state, &N, &a, &usable).unwrap());
+        assert_eq!(std::fs::read_to_string(path(&state, &N)).unwrap(), "not json");
         // no temporary file is left behind
         assert_eq!(std::fs::read_dir(&state).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(N.tmp_suffix)).count(), 0);
         let _ = std::fs::remove_dir_all(&state);

@@ -616,6 +616,19 @@ pub(crate) fn record_installed_root(
     with_record_names(s, |n| ah_installrec::write_root(state, n, root))
 }
 
+/// The migration of an install made before the record (#1282): record `root` only when the record in `state` names no usable root.
+/// Never overwrites a usable root, never deletes anything, and every error is swallowed (a launch never fails on it). True when it
+/// wrote.
+pub(crate) fn migrate_install_record(s: &Settings, state: &Path, root: &Path) -> bool {
+    if state.as_os_str().is_empty() {
+        return false;
+    }
+    with_record_names(s, |n| {
+        ah_installrec::ensure_root(state, n, root, &has_defaults_index)
+    })
+    .unwrap_or(false)
+}
+
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on
 /// stderr and exits `install.explicit_fail_exit` when it did not install (anything but "already current").
 pub fn run(
@@ -1218,6 +1231,53 @@ mod tests {
             ah_core::bootstrap::INSTALL_ROOT_FIELD
         );
         assert_eq!(s.text("atomic.tmp_suffix"), ah_core::bootstrap::TMP_SUFFIX);
+    }
+
+    #[test]
+    fn the_migration_writes_only_when_no_usable_root_is_recorded() {
+        let dir = std::env::temp_dir().join(format!("ah-migrate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let s = Settings::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults"),
+        );
+        let (state, a, b) = (dir.join("state"), dir.join("a"), dir.join("b"));
+        for r in [&a, &b] {
+            fs::create_dir_all(r.join(crate::builtin::CFG_REL_DIR)).unwrap();
+            fs::write(
+                r.join(crate::builtin::CFG_REL_DIR)
+                    .join(crate::builtin::CFG_MARKER_FILE),
+                "",
+            )
+            .unwrap();
+        }
+        let rec = state.join(crate::builtin::INSTALL_RECORD_FILE);
+        let root_of = || -> serde_json::Value {
+            serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&rec).unwrap_or_default())
+                .unwrap_or_default()[crate::builtin::INSTALL_RECORD_ROOT_FIELD]
+                .clone()
+        };
+        // no state directory: nothing
+        assert!(!migrate_install_record(&s, Path::new(""), &a));
+        // missing record: written
+        assert!(migrate_install_record(&s, &state, &a));
+        assert_eq!(root_of(), a.display().to_string());
+        // an existing usable root: untouched (the other fields too)
+        fs::write(
+            &rec,
+            format!(r#"{{"plugin_root":"{}","source":"release"}}"#, a.display()),
+        )
+        .unwrap();
+        let before = fs::read(&rec).unwrap();
+        assert!(!migrate_install_record(&s, &state, &b));
+        assert_eq!(fs::read(&rec).unwrap(), before);
+        // a broken record is never replaced or deleted, and an unusable candidate is never recorded
+        fs::write(&rec, "not json").unwrap();
+        assert!(!migrate_install_record(&s, &state, &b));
+        assert_eq!(fs::read_to_string(&rec).unwrap(), "not json");
+        fs::remove_file(&rec).unwrap();
+        assert!(!migrate_install_record(&s, &state, &dir.join("gone")));
+        assert!(!rec.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
