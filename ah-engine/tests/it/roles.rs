@@ -1523,15 +1523,31 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
         assert_eq!(o.status.code(), Some(77), "{line}: {err}");
         assert!(err.contains("owner-level verb"), "{line}: the installed file's lock: {err}");
     }
-    // no install record (an install made before the record): the gate runs on the named plugin as it did before the proof. The
-    // shipped Orca file keeps its own lock (its proof and allow lists off); a copy that switched its own lock off is judged by
-    // that file, the pre-#1141 behaviour (the thin client's start and every installer write the record, which closes it)
+    // no install record (deleted, or an install made before the record): a root a flag or the plugin-root variable names is not the
+    // host's own, so the served harness fails closed whatever that root's file says; the attacker's copy cannot lift the lock
     std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
-    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]].concat(), "");
-    assert_eq!(code, 77, "no record: Orca's own lock holds: {err}");
-    assert!(err.contains("owner-level verb"), "{err}");
+    let flag_only = [&owner_verb[..], &["--plugin-root", attacker_s.as_str()][..]].concat();
+    for (argv, extra) in [
+        (owner_verb.to_vec(), vec![("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]),
+        (owner_verb.to_vec(), vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]),
+        (flag_only.clone(), vec![("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]),
+    ] {
+        let (code, out, err) = run(&argv, &[&agent[..], &extra[..]].concat(), "");
+        assert_eq!(code, 77, "no record, {argv:?} {extra:?}: stays locked: {out} {err}");
+        assert!(err.contains("owner-level verb"), "{argv:?}: {err}");
+    }
+    // a broken record counts as none, and is warned about on every read
+    std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), "{not json").unwrap();
     let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
-    assert_ne!(code, 77, "no record: the named file's own (off) lock, as before the proof: {err}");
+    assert_eq!(code, 77, "broken record + override root: stays locked: {err}");
+    let warning = ah_engine::defaults::render("primary_proof.msg_record_broken", &[("path", &state.join(ah_engine::bootstrap::INSTALL_FILE).display())]);
+    assert!(err.contains(&warning), "the broken record is warned about: {err}");
+    std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
+    // control: the host's OWN root (its own plugin-root variable names it) keeps the pre-proof gate with no record, so the named
+    // file's own (off) lock answers, as before the proof (the thin client's start and every installer write the record, which closes it)
+    let (code, _, err) =
+        run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str()), ("CLAUDE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_ne!(code, 77, "no record, the host's own root: the pre-proof gate: {err}");
 }
 
 /// #1282 fail closed: when the install record names a plugin that cannot be loaded, the gate still runs, but the served harness's

@@ -198,6 +198,21 @@ pub fn owner_installed_root() -> Option<PathBuf> {
     std::fs::canonicalize(&root).ok()
 }
 
+/// Whether the account's own install record ([`owner_state_dir`]) is there but broken (not a JSON object): the role gate warns about
+/// it on every read, and the next installer or migration replaces it (#1282).
+pub fn owner_record_unparseable() -> bool {
+    owner_state_dir().is_some_and(|d| ah_installrec::load(&d, &INSTALL_NAMES) == ah_installrec::Record::Unparseable)
+}
+
+/// Whether `root` is the host's OWN plugin root (#1282): the root the host's own variables name (`ROOT_ENVS[1..]`, with a defaults
+/// index) or the checkout this binary was built in. A `--plugin-root` flag, `AH_ENGINE_PLUGIN_ROOT` and the snapshot cache (which
+/// records whatever root a previous call chose, an override's included) never make a root the host's own; the thin client passes
+/// the host's root on in `AH_ENGINE_PLUGIN_ROOT`, and that root still counts, because the host's own variable names it too.
+pub fn is_host_root(root: &Path) -> bool {
+    let host = ROOT_ENVS[1..].iter().filter_map(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from).filter(|r| has_index(r));
+    host.chain(dev_checkout()).any(|h| same_root(&h, root))
+}
+
 /// Whether `a` and `b` name the same directory (canonical paths; an unreadable one is compared as given).
 pub fn same_root(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

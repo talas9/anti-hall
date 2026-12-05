@@ -76,3 +76,11 @@ value = 8000
 unit = "ms"
 min = 500
 max = 60000
+
+[primary_proof.code_record_broken]
+doc = "Engine log code (#1282): the account's install record is there but is not a JSON object. The command line's role gate logs it (with primary_proof.msg_record_broken on stderr) on every read until the next installer or the thin client's start replaces the record; until then the gate runs as with no record."
+value = "install_record_broken"
+
+[primary_proof.msg_record_broken]
+doc = "The warning (engine log detail and stderr) of a broken install record; {path} is the record."
+value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-hook install` or the next session start replaces it."

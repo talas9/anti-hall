@@ -378,12 +378,22 @@ pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHar
 /// engine's own install record in the account's state directory, [`crate::bootstrap::owner_installed_root`]), never on the root a
 /// `--plugin-root` flag, a plugin-root variable or a state directory override chose; the verb itself still runs on that root
 /// afterwards. The harness files, the matrix, the lock and proof keys, the owner-force and proof reply texts and the pristine twins
-/// are all read from it. With no usable install record the gate runs on the active snapshot as it did before the proof existed
-/// ([`without_record`]: only a lineage proof is switched off, with its allow lists; every harness keeps its own lock, so DevSwarm is
-/// unchanged). An install record whose plugin cannot be loaded fails closed ([`fail_closed`]: the served harness's lock on, its proof
-/// off).
+/// are all read from it. With no usable install record (missing or broken; a broken one is warned about on every read) the gate runs
+/// on the active snapshot as it did before the proof existed ONLY when that snapshot is the host's own plugin
+/// ([`crate::bootstrap::is_host_root`]; [`without_record`]: only a lineage proof is switched off, with its allow lists; every harness
+/// keeps its own lock, so DevSwarm is unchanged); a root a flag, a plugin-root variable or the cache chose fails closed. An install
+/// record whose plugin cannot be loaded fails closed too ([`fail_closed`]: the served harness's lock on, its proof off).
 pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
     let Some(root) = crate::bootstrap::owner_installed_root() else {
+        if crate::bootstrap::owner_record_unparseable() {
+            warn_record_broken();
+        }
+        // no record names the installed plugin: only the host's own root keeps the pre-proof gate; a root a flag, a plugin-root
+        // variable or a cache chose could carry any lock switch, so the served harness fails closed
+        if !defaults::root().is_some_and(|r| crate::bootstrap::is_host_root(&r)) {
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record_override")]);
+            return gate_on(verb, args, consume, proven, Trust::Untrusted);
+        }
         crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record")]);
         return gate_on(verb, args, consume, proven, Trust::NoRecord);
     };
@@ -400,6 +410,15 @@ pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bo
             gate_on(verb, args, consume, proven, Trust::Untrusted)
         }
     }
+}
+
+/// The loud warning of a broken install record (#1282): the engine log (its code from the settings) and stderr, on every gate read.
+fn warn_record_broken() {
+    crate::metrics::bump("role_gate_installed_root", &[("outcome", "record_broken")]);
+    let path = crate::bootstrap::owner_state_dir().map(|d| d.join(crate::bootstrap::INSTALL_FILE)).unwrap_or_default();
+    let msg = defaults::render("primary_proof.msg_record_broken", &[("path", &path.display())]);
+    crate::health::log_event(defaults::text("primary_proof.log_kind"), defaults::text("primary_proof.code_record_broken"), &msg);
+    eprintln!("{msg}");
 }
 
 /// Whether the active snapshot already IS the installed plugin's: read from the installed root's own files, or (the thin client's
