@@ -625,9 +625,10 @@ fn an_untrusted_harness_edit_never_switches_the_proof_or_the_lock_off() {
     stray.pristine_identical = true;
     let trusted = crate::harness::Registry { harnesses: vec![stray], ..crate::harness::Registry::default() };
     assert_eq!(harness_of_chain(&trusted, &primary(), 70000), ChainHarness::Hosted("aaa-stray".into()), "the same file trusted");
-    // the owner reviews the edit (`harness trust`): it applies as written
-    safety::trust(h).unwrap();
-    assert!(!safety::guarded_role(h).owner_agent_lock && !safety::guarded_active(h));
+    // a trusted file (here: the trusted branch, without writing a trust record other tests share) applies as written
+    let mut reviewed = h.clone();
+    reviewed.pristine_identical = true;
+    assert!(!safety::guarded_role(&reviewed).owner_agent_lock && !safety::guarded_active(&reviewed));
     std::fs::remove_dir_all(&scratch).ok();
 }
 

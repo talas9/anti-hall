@@ -1246,7 +1246,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-primary_proof.toml	3757	731552e37a8ce79590588da12cca2073b0a5a4cd11012bcda62ac117d906a897
+primary_proof.toml	3941	af0e50e248ebf03bbafaaca759d636805bf5067295775773410584a6df4044bd
 # Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
 # session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
 # Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
@@ -1314,7 +1314,7 @@ doc = "The primary_proof.chain_detect value that applies the chain harness in ev
 value = "on"
 
 [primary_proof.ctl_timeout_ms]
-doc = "How long the command line waits for the daemon's Primary proof answer (the daemon scans the process table and runs two read-only host CLI calls, about 0.7 s on an idle machine, Orca 1.4.291). A late answer is not proven: the owner lock stands and owner force still works."
+doc = "How long the command line waits for the daemon's Primary proof answer (the daemon scans the process table and runs read-only host CLI calls: agent list, worktree show and terminal-daemon status for a chat under the headless agent host, plus status for one under the app; measured 0.7 to 1.5 s each on a loaded machine, about 3.4 s and 4.2 s in all, Orca 1.4.291, 2026-12-05). A late answer is not proven: the owner lock stands and owner force still works."
 value = 8000
 unit = "ms"
 min = 500

@@ -831,7 +831,8 @@ pub fn phases_json(t: &crate::telemetry::Telemetry) -> serde_json::Value {
 thread_local! {
     /// The socket peer of the request this thread is serving ([`serve_conn`] sets it, the request parse takes it).
     static REQUEST_PEER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
-    /// The start time of [`REQUEST_PEER`], read when the request was accepted (a later read of a reused pid names another process).
+    /// The start time of [`REQUEST_PEER`], read as [`serve_conn`] took up the connection, before the request was read (a later
+    /// owner of a reused pid has another start time).
     static REQUEST_PEER_START: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// #969: this worker's slot of [`Shared::busy_peer`] (set by [`worker`]).
     static PEER_SLOT: std::cell::RefCell<Option<Arc<AtomicU64>>> = const { std::cell::RefCell::new(None) };
@@ -1752,6 +1753,9 @@ pub static REPLY_WRITE_ERRORS: AtomicU64 = AtomicU64::new(0);
 fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) -> After {
     s.set_nonblocking(false).ok_logged("daemon_socket_blocking");
     let started = Instant::now();
+    // the sender's start time as the connection is taken up, before its request is read: the socket names the sender's pid for the
+    // connection's life, and a process holding that pid later (pid reuse) has another start time
+    let accepted_start = crate::limits::peer_pid(&s).and_then(crate::procid::start);
     crate::load::take_scan();
     crate::load::take_request();
     let cfg = sh.cfg();
@@ -1819,7 +1823,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     let acked_at = Instant::now();
     let peer = crate::limits::peer_pid(&s);
     REQUEST_PEER.with(|c| c.set(peer));
-    REQUEST_PEER_START.with(|c| c.set(peer.and_then(crate::procid::start)));
+    REQUEST_PEER_START.with(|c| c.set(peer.and(accepted_start)));
     PEER_SLOT.with(|p| {
         if let Some(slot) = p.borrow().as_ref() {
             slot.store(u64::from(peer.unwrap_or(0)), SeqCst);
