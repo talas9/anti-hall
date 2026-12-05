@@ -71,8 +71,7 @@ pub const INSTALL_ROOT_FIELD: &str = "plugin_root";
 /// `atomic.tmp_suffix`; a test keeps them equal).
 pub const TMP_SUFFIX: &str = ".tmp";
 /// The install record's names as the one shared writer takes them (#1282): every engine reader and writer passes these.
-pub const INSTALL_NAMES: ah_installrec::Names<'static> =
-    ah_installrec::Names { file: INSTALL_FILE, root_field: INSTALL_ROOT_FIELD, tmp_suffix: TMP_SUFFIX };
+pub const INSTALL_NAMES: ah_installrec::Names<'static> = ah_installrec::Names { file: INSTALL_FILE, root_field: INSTALL_ROOT_FIELD, tmp_suffix: TMP_SUFFIX };
 /// The exit code that tells the reliability wrapper "the engine cannot answer, run the Node hooks" (the wrapper's protocol; it equals
 /// the shipped `dispatch.defer_exit`, which a test keeps true). It is used when no defaults can be loaded, i.e. exactly when no
 /// shipped setting can be read.
@@ -190,7 +189,7 @@ pub fn owner_lkg_dir() -> Option<PathBuf> {
 /// The INSTALLED plugin root (#1282): the one the engine's own install record ([`INSTALL_FILE`], written by every install path through `ah_installrec`)
 /// names inside [`owner_state_dir`], canonical, when it holds a defaults index. No flag, no plugin-root variable and no state
 /// directory override chooses it, so the role gate and the Primary proof read their harness files and settings from here. `None`
-/// (no record, unreadable, no index) makes those readers fail closed.
+/// (no record, unreadable, no index) switches the lineage Primary proof off (the role gate then runs as it did before the proof).
 pub fn owner_installed_root() -> Option<PathBuf> {
     let root = ah_installrec::root(&owner_state_dir()?, &INSTALL_NAMES)?;
     if !has_index(&root) {

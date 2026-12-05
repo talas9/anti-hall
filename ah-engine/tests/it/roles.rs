@@ -350,9 +350,20 @@ fn an_orca_child_self_only_guard_uses_its_mapped_mesh_digest() {
 
 /// Run the built binary with a clean environment.
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));
+    run_recorded(true, argv, extra, stdin)
+}
+
+/// [`run`] with (`record`) or without the engine's install record in the isolated state directory (#1282: an install made before
+/// the record existed).
+fn run_recorded(record: bool, argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
+    let tag = if record { "roles" } else { "roles-norecord" };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{tag}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
-    install_record(&dir.join("state"), &plugin());
+    if record {
+        install_record(&dir.join("state"), &plugin());
+    } else {
+        std::fs::remove_file(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE)).ok();
+    }
     let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
@@ -1512,18 +1523,22 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
         assert_eq!(o.status.code(), Some(77), "{line}: {err}");
         assert!(err.contains("owner-level verb"), "{line}: the installed file's lock: {err}");
     }
-    // no install record: fail closed, the copy's served harness is held to the lock
+    // no install record (an install made before the record): the gate runs on the named plugin as it did before the proof. The
+    // shipped Orca file keeps its own lock (its proof and allow lists off); a copy that switched its own lock off is judged by
+    // that file, the pre-#1141 behaviour (the thin client's start and every installer write the record, which closes it)
     std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
-    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
-    assert_eq!(code, 77, "no record: the lock holds: {err}");
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "no record: Orca's own lock holds: {err}");
     assert!(err.contains("owner-level verb"), "{err}");
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_ne!(code, 77, "no record: the named file's own (off) lock, as before the proof: {err}");
 }
 
-/// #1282 fail closed: with no install record the gate still runs, but the served harness's owner lock is on and its proof and allow
-/// lists are off, so the copy's own file cannot lift the lock either.
+/// #1282 fail closed: when the install record names a plugin that cannot be loaded, the gate still runs, but the served harness's
+/// owner lock is on and its proof and allow lists are off, so the copy's own file cannot lift the lock either.
 #[cfg(unix)]
 #[test]
-fn with_no_install_record_the_role_gate_holds_the_served_harness_lock() {
+fn with_an_unloadable_installed_plugin_the_role_gate_holds_the_served_harness_lock() {
     use ah_engine::harness::detect::RequestHarness;
     let mut lifted = RequestHarness::default();
     lifted.name = Some("orca".into());
@@ -1537,6 +1552,46 @@ fn with_no_install_record_the_role_gate_holds_the_served_harness_lock() {
     assert!(roles::check_agent_owner_lock_proven("devswarm", &args(&["archive", "--id", "w"]), &h, true, &|| true).is_err(), "nothing lifts it");
     let none = roles::fail_closed(RequestHarness::default());
     assert!(!none.owner_agent_lock, "a call no harness serves keeps its answer");
+}
+
+/// #1282 with NO install record: only the lineage proof is switched off. A harness whose proof was active drops it and its allow
+/// lists and keeps its own lock; a harness with no proof (DevSwarm) keeps its lock setting and its allow list, exactly as before.
+#[test]
+fn with_no_install_record_only_the_proof_is_off_and_each_harness_keeps_its_own_lock() {
+    use ah_engine::harness::detect::RequestHarness;
+    let mut orca = RequestHarness::default();
+    orca.name = Some("orca".into());
+    orca.owner_agent_lock = true;
+    orca.proof_active = true;
+    orca.proven_primary_verbs = vec!["devswarm archive".into()];
+    orca.agent_owner_allow = vec!["devswarm archive".into()];
+    let h = roles::without_record(orca);
+    assert!(h.owner_agent_lock && !h.proof_active && h.proven_primary_verbs.is_empty() && h.agent_owner_allow.is_empty());
+    let mut devswarm = RequestHarness::default();
+    devswarm.name = Some("devswarm".into());
+    devswarm.agent_owner_allow = vec!["workspace archive".into()];
+    let h = roles::without_record(devswarm);
+    assert!(!h.owner_agent_lock && !h.proof_active && h.agent_owner_allow == ["workspace archive"], "DevSwarm unchanged");
+    let mut locked = RequestHarness::default();
+    locked.name = Some("devswarm".into());
+    locked.owner_agent_lock = true;
+    assert!(roles::without_record(locked).owner_agent_lock, "a harness's own lock is never lifted");
+}
+
+/// #1282, end to end: a DevSwarm Primary agent with no install record runs an owner-level verb exactly as before the proof existed
+/// (the gate does not force DevSwarm's lock on).
+#[test]
+fn a_devswarm_primary_agent_with_no_install_record_behaves_as_before() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-norecord-db-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("primary.db");
+    drop(ah_engine::meshw::store::MeshStore::open(&db).unwrap());
+    let primary = [("DEVSWARM_BUILDER_ID", "primary"), ("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_SOURCE_BRANCH", ""), ("CLAUDECODE", "1")];
+    for record in [true, false] {
+        let (code, output, message) = run_recorded(record, &["mesh", "dump", "--db", db.to_str().unwrap()], &primary, "");
+        assert_eq!(code, 0, "record={record}: DevSwarm Primary agent dump: {message}");
+        assert!(output.contains("\"k\":\"registry\""), "record={record}: {output}");
+    }
 }
 
 /// #1282, daemon side: owner-force consent resolves the sender by the INSTALLED plugin's harness files whenever the daemon's

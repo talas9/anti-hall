@@ -378,24 +378,26 @@ pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHar
 /// engine's own install record in the account's state directory, [`crate::bootstrap::owner_installed_root`]), never on the root a
 /// `--plugin-root` flag, a plugin-root variable or a state directory override chose; the verb itself still runs on that root
 /// afterwards. The harness files, the matrix, the lock and proof keys, the owner-force and proof reply texts and the pristine twins
-/// are all read from it. With no usable install record the gate fails closed ([`fail_closed`]: the served harness's lock on, its
-/// proof off).
+/// are all read from it. With no usable install record the gate runs on the active snapshot as it did before the proof existed
+/// ([`without_record`]: only a lineage proof is switched off, with its allow lists; every harness keeps its own lock, so DevSwarm is
+/// unchanged). An install record whose plugin cannot be loaded fails closed ([`fail_closed`]: the served harness's lock on, its proof
+/// off).
 pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
     let Some(root) = crate::bootstrap::owner_installed_root() else {
         crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record")]);
-        return gate_on(verb, args, consume, proven, true);
+        return gate_on(verb, args, consume, proven, Trust::NoRecord);
     };
     if on_installed_root(&root) {
-        return gate_on(verb, args, consume, proven, false);
+        return gate_on(verb, args, consume, proven, Trust::Installed);
     }
-    match defaults::with_root(&root, crate::bootstrap::owner_lkg_dir().as_deref(), || gate_on(verb, args, consume, proven, false)) {
+    match defaults::with_root(&root, crate::bootstrap::owner_lkg_dir().as_deref(), || gate_on(verb, args, consume, proven, Trust::Installed)) {
         Ok(judged) => {
             crate::metrics::bump("role_gate_installed_root", &[("outcome", "swapped")]);
             judged
         }
         Err(_) => {
             crate::metrics::bump("role_gate_installed_root", &[("outcome", "load_failed")]);
-            gate_on(verb, args, consume, proven, true)
+            gate_on(verb, args, consume, proven, Trust::Untrusted)
         }
     }
 }
@@ -424,14 +426,32 @@ pub fn fail_closed(mut h: RequestHarness) -> RequestHarness {
     h
 }
 
-/// [`gate`] on the active snapshot; `untrusted` when that is not the installed plugin's (see [`fail_closed`]).
-fn gate_on(
-    verb: &str,
-    args: &[String],
-    consume: &dyn Fn(&str, &[String]) -> bool,
-    proven: &dyn Fn(&str) -> bool,
-    untrusted: bool,
-) -> Result<(), (i32, String)> {
+/// The served harness of a gate with NO install record (#1282: an install made before the record, until the thin client's start or
+/// an installer writes it): the gate as it was before the lineage proof. A harness whose proof was active loses the proof and its
+/// allow lists (no proof can be trusted without the installed files, and no role lookup replaces it); every harness keeps its own
+/// owner lock, and a harness with no proof (DevSwarm) keeps its allow list, so it behaves exactly as before.
+pub fn without_record(mut h: RequestHarness) -> RequestHarness {
+    if h.proof_active {
+        h.proof_active = false;
+        h.proven_primary_verbs.clear();
+        h.agent_owner_allow.clear();
+    }
+    h
+}
+
+/// Which files [`gate`] judges a call with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    /// The installed plugin's.
+    Installed,
+    /// No install record names a plugin ([`without_record`]).
+    NoRecord,
+    /// A record names a plugin that could not be loaded ([`fail_closed`]).
+    Untrusted,
+}
+
+/// [`gate`] on the active snapshot, judged as `trust` says.
+fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool, trust: Trust) -> Result<(), (i32, String)> {
     let forced = crate::ownerforce::has_flag(args);
     let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
@@ -451,7 +471,11 @@ fn gate_on(
         },
         &|name| ah_harness::harness::detect::for_named_current_cli(name, &env.to_map()),
     );
-    let h = if untrusted { fail_closed(h) } else { h };
+    let h = match trust {
+        Trust::Installed => h,
+        Trust::NoRecord => without_record(h),
+        Trust::Untrusted => fail_closed(h),
+    };
     let agent = h.owner_agent_lock && walked;
     let name = h.name.clone().unwrap_or_default();
     // one daemon round trip at most per call (the switch path and the lock both ask)
