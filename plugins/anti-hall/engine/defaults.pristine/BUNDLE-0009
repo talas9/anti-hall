@@ -906,7 +906,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	23390	f619100fc6bf863a4e914d9555c00bd9fb92f75e1780546c6c17dbfd6f4189eb
+harness/orca.toml	23735	aa426444990e732406f81f5941f57777e64720e276a29ebcb53f597e5f81b5db
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1021,14 +1021,17 @@ host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]
 # residual); the daemon's binding to the host pid Orca reports (proof_host_pid) is what a fake host launched beside it never passes.
 [[role.proof_chain.host_argv]]
 exec = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+argv0 = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
 options = ['--max-semi-space-size=[0-9]+']
 script = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/Resources/daemon/out/main/daemon-entry\.js'
 script_like = '\.(?:[cm]?js|node)$'
 flag_values = { "--entry-path" = '/Applications/Orca\.app/Contents/Resources/app\.asar\.unpacked/out/main/daemon-entry\.js' }
 
-# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it.
+# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it. argv[0] is pinned
+# to the exec path in both shapes: an empty argv[0] reads like padding and would shift every argument (Opus P1-A).
 [[role.proof_chain.host_argv]]
 exec = '/Applications/Orca\.app/Contents/MacOS/Orca'
+argv0 = '/Applications/Orca\.app/Contents/MacOS/Orca'
 
 [paths]
 workspace_root_regex = ['^/Users/[^/]+/orca/workspaces/[^/]+/']   # UNVERIFIED: the root is configurable in Orca; prefer `self.workspace` path

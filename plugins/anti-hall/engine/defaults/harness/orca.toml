@@ -112,14 +112,17 @@ host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]
 # residual); the daemon's binding to the host pid Orca reports (proof_host_pid) is what a fake host launched beside it never passes.
 [[role.proof_chain.host_argv]]
 exec = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+argv0 = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
 options = ['--max-semi-space-size=[0-9]+']
 script = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/Resources/daemon/out/main/daemon-entry\.js'
 script_like = '\.(?:[cm]?js|node)$'
 flag_values = { "--entry-path" = '/Applications/Orca\.app/Contents/Resources/app\.asar\.unpacked/out/main/daemon-entry\.js' }
 
-# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it.
+# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it. argv[0] is pinned
+# to the exec path in both shapes: an empty argv[0] reads like padding and would shift every argument (Opus P1-A).
 [[role.proof_chain.host_argv]]
 exec = '/Applications/Orca\.app/Contents/MacOS/Orca'
+argv0 = '/Applications/Orca\.app/Contents/MacOS/Orca'
 
 [paths]
 workspace_root_regex = ['^/Users/[^/]+/orca/workspaces/[^/]+/']   # UNVERIFIED: the root is configurable in Orca; prefer `self.workspace` path

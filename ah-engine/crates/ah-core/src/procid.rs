@@ -311,11 +311,14 @@ fn parse_launch(buf: &[u8], env_names: &[String]) -> Option<Launch> {
         return None;
     }
     let mut env_present = Vec::new();
-    // everything after the arguments (the environment and the kernel's own strings past it): a padding gap never hides a name, and
-    // an extra match only refuses
-    for e in parts.filter(|e| !e.is_empty()) {
+    // the arguments AND everything after them (the environment and the kernel's own strings past it): an empty argv[0] reads like
+    // exec-path padding and shifts the parse by one, so the first environment entry would be taken for an argument; scanning the
+    // arguments too keeps a shifted entry visible (a real argument shaped `NAME=value` with a denied name only refuses)
+    for e in argv.iter().map(String::as_bytes).chain(parts.filter(|e| !e.is_empty())) {
         if let Some(n) = env_names.iter().find(|n| env_name_matches(n, e)) {
-            env_present.push(n.clone());
+            if !env_present.contains(n) {
+                env_present.push(n.clone());
+            }
         }
     }
     Some(Launch { exec, argv, env_present })
@@ -691,7 +694,14 @@ mod tests {
         let l = parse_launch(&buf, &names).unwrap();
         assert_eq!(l.exec, "/bin/exec");
         assert_eq!(l.argv, ["prog", "", "NODE_OPTIONS=x", "script.js"]);
-        assert_eq!(l.env_present, ["ELECTRON_RUN_AS_NODE"], "an argument is not the environment; a longer name is not the name");
+        assert_eq!(l.env_present, ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"], "an argument shaped NAME=value refuses too; a longer name is not the name");
+        // Opus P1-A: an EMPTY argv[0] reads as padding, so the parse shifts by one and the first environment entry lands in argv; the
+        // denied name in it is still found (and the shifted argv[0] is no longer the exec path, which the host shape pins)
+        let mut shifted = 2i32.to_ne_bytes().to_vec();
+        shifted.extend_from_slice(b"/bin/exec\0\0\0\0script.js\0ELECTRON_RUN_AS_NODE=1\0PATH=/bin\0\0");
+        let l = parse_launch(&shifted, &names).unwrap();
+        assert_eq!(l.argv, ["script.js", "ELECTRON_RUN_AS_NODE=1"], "the shifted parse");
+        assert_eq!(l.env_present, ["ELECTRON_RUN_AS_NODE"], "the hidden variable is still denied");
         // a `*` entry matches by prefix (the dyld family), presence only
         let mut dyld = 1i32.to_ne_bytes().to_vec();
         dyld.extend_from_slice(b"/bin/exec\0prog\0PATH=/bin\0DYLD_INSERT_LIBRARIES=/tmp/x.dylib\0\0");

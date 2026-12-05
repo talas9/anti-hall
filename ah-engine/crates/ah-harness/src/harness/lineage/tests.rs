@@ -109,12 +109,13 @@ fn role() -> Role {
             host_argv: vec![
                 HostArgv {
                     exec: regex::escape(AGENTS),
+                    argv0: Some(regex::escape(AGENTS)),
                     options: vec!["--max-semi-space-size=[0-9]+".into()],
                     script: Some(regex::escape(ENTRY)),
                     script_like: Some(r"\.[cm]?js$".into()),
                     flag_values: [("--entry-path".to_string(), regex::escape(APP_ENTRY))].into(),
                 },
-                HostArgv { exec: regex::escape(APP), ..HostArgv::default() },
+                HostArgv { exec: regex::escape(APP), argv0: Some(regex::escape(APP)), ..HostArgv::default() },
             ],
             host_deny_env: vec!["NODE_OPTIONS".into(), "ELECTRON_RUN_AS_NODE".into(), "DYLD_*".into()],
         }),
@@ -540,6 +541,23 @@ fn a_host_launched_with_another_script_or_a_code_loading_option_never_proves() {
         app.procs.get_mut(&1320).unwrap().argv = vec![APP.into(), extra.into()];
         assert_eq!(prove(&app, 70000, &r), Err(Refusal::HostArgv), "{extra}");
     }
+    // Opus P1-A: argv[0] must be the exec path; an empty one (read as padding, shifting the parse) or another name refuses, and no
+    // configured argv0 refuses too
+    let mut shifted = host_argv(&[], ENTRY, &[]);
+    shifted.remove(0);
+    shifted.push("ELECTRON_RUN_AS_NODE=1".into());
+    assert_eq!(prove(&with(shifted, vec![]), 70000, &r), Err(Refusal::HostArgv), "argv[0] shifted away");
+    let mut renamed = host_argv(&[], ENTRY, &[]);
+    renamed[0] = "node".into();
+    assert_eq!(prove(&with(renamed, vec![]), 70000, &r), Err(Refusal::HostArgv), "another argv[0]");
+    let mut empty0 = host_argv(&[], ENTRY, &[]);
+    empty0[0] = String::new();
+    assert_eq!(prove(&with(empty0, vec![]), 70000, &r), Err(Refusal::HostArgv), "an empty argv[0]");
+    let mut no_argv0 = role();
+    for shape in &mut no_argv0.proof_chain.as_mut().unwrap().host_argv {
+        shape.argv0 = None;
+    }
+    assert_eq!(prove(&primary(), 70000, &no_argv0), Err(Refusal::HostArgv), "no argv0 configured");
     // no shape configured, or an unreadable launch block: never proven
     let mut none = role();
     none.proof_chain.as_mut().unwrap().host_argv.clear();

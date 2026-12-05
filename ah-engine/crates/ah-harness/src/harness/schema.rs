@@ -292,6 +292,10 @@ pub struct ProofChain {
 pub struct HostArgv {
     /// The exec path the kernel recorded.
     pub exec: String,
+    /// `argv[0]` (the host app passes its exec path). Required: none configured, or an empty `argv[0]` (which reads like exec-path
+    /// padding and shifts every argument), refuses.
+    #[serde(default)]
+    pub argv0: Option<String>,
     /// The arguments allowed before the script (the runtime's own options): every one must match one of these.
     #[serde(default)]
     pub options: Vec<String>,

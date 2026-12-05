@@ -218,46 +218,48 @@ fn host_launch(view: &dyn View, pid: u32, chain: &ProofChain) -> Result<(), Refu
     if chain.host_argv.iter().any(|shape| launched_as(&l, shape)) { Ok(()) } else { Err(Refusal::HostArgv) }
 }
 
-/// Whether `pattern` matches all of `text` (an invalid pattern matches nothing).
-fn whole(pattern: &str, text: &str) -> bool {
-    regex::Regex::new(&format!("^(?:{pattern})$")).is_ok_and(|re| re.is_match(text))
+/// `pattern` compiled to match a WHOLE string (`None`: invalid, matches nothing).
+fn whole(pattern: &str) -> Option<regex::Regex> {
+    regex::Regex::new(&format!("^(?:{pattern})$")).ok()
 }
 
-/// Whether launch `l` has the shape `s`: the exec path, then only allowed options, then the script (or nothing at all), then no
-/// other script except a pinned flag value.
+/// Whether launch `l` has the shape `s`: the exec path and `argv[0]`, then only allowed options, then the script (or nothing at all),
+/// then no other script except a pinned flag value. Every pattern is compiled once per check; an invalid one fails it.
 fn launched_as(l: &Launch, s: &HostArgv) -> bool {
-    if !whole(&s.exec, &l.exec) {
+    let matches = |re: &Option<regex::Regex>, text: &str| re.as_ref().is_some_and(|re| re.is_match(text));
+    let (Some(argv0), Some(first)) = (s.argv0.as_deref(), l.argv.first()) else { return false };
+    if first.is_empty() || !matches(&whole(&s.exec), &l.exec) || !matches(&whole(argv0), first) {
         return false;
     }
+    let options: Vec<Option<regex::Regex>> = s.options.iter().map(|o| whole(o)).collect();
     let args = l.argv.get(1..).unwrap_or_default();
-    let opts = args.iter().take_while(|a| s.options.iter().any(|o| whole(o, a))).count();
+    let opts = args.iter().take_while(|a| options.iter().any(|o| matches(o, a))).count();
     let rest = &args[opts..];
     let Some(script) = &s.script else { return rest.is_empty() };
     let Some((first, tail)) = rest.split_first() else { return false };
-    if !whole(script, first) {
+    if !matches(&whole(script), first) {
         return false;
     }
-    let script_like = s.script_like.as_deref().map(regex::Regex::new);
+    let script_like = match s.script_like.as_deref().map(regex::Regex::new) {
+        Some(Ok(re)) => Some(re),
+        Some(Err(_)) => return false,
+        None => None,
+    };
+    let flags: Vec<(&str, Option<regex::Regex>)> = s.flag_values.iter().map(|(f, re)| (f.as_str(), whole(re))).collect();
     let mut i = 0;
     while let Some(a) = tail.get(i) {
-        let flag = s.flag_values.iter().find_map(|(f, re)| {
+        let flag = flags.iter().find_map(|(f, re)| {
             if a == f {
                 Some((re, tail.get(i + 1).map(String::as_str), 2))
             } else {
-                a.strip_prefix(f.as_str()).and_then(|r| r.strip_prefix('=')).map(|v| (re, Some(v), 1))
+                a.strip_prefix(f).and_then(|r| r.strip_prefix('=')).map(|v| (re, Some(v), 1))
             }
         });
         match flag {
-            Some((re, Some(v), step)) if whole(re, v) => i += step,
+            Some((re, Some(v), step)) if matches(re, v) => i += step,
             Some(_) => return false,
-            None => {
-                match &script_like {
-                    Some(Ok(re)) if re.is_match(a) => return false,
-                    Some(Err(_)) => return false,
-                    _ => {}
-                }
-                i += 1;
-            }
+            None if script_like.as_ref().is_some_and(|re| re.is_match(a)) => return false,
+            None => i += 1,
         }
     }
     true
