@@ -390,6 +390,10 @@ pub struct Cfg {
     /// #971: the commands that never assign a shell variable (`echo`, `grep`, `git`, `sleep`): after a pipeline every command of
     /// which is one of these, the variables of [`local_spans`]' reading stay known; after any other they are unknown.
     pub ro_inert: Vec<String>,
+    /// #1305: the characters an argument of a plain read may hold only as data (`(`, `|`, `>` inside a quoted grep pattern): each
+    /// is read as `ro_placeholder` in [`Part::Read`]'s `text`, so the read pattern judges the command, its flags and its words, never
+    /// a pattern's punctuation. Empty = none is replaced (the read pattern then sees them as written).
+    pub ro_data_chars: String,
 }
 
 impl Cfg {
@@ -403,8 +407,17 @@ impl Cfg {
 /// What the parsed read exemption ([`read_only_parts`]) made of one pipeline of a command list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Part {
-    /// A pipeline as text, its expansions resolved: the caller's read pattern must match all of it.
-    Read(String),
+    /// A pipeline of plain reads, its expansions resolved (#1305).
+    Read {
+        /// Each element of the pipeline as text, which the caller's read pattern must match whole: every `ro_data_chars`
+        /// character of an argument reads as `ro_placeholder`.
+        texts: Vec<String>,
+        /// Each element of the pipeline as read, punctuation kept, for the caller's deny patterns.
+        elems: Vec<String>,
+        /// The redirections of every element (operator and target joined, the target's variables resolved), which the caller's
+        /// redirection pattern must match.
+        redirs: Vec<String>,
+    },
     /// An engine verb of `ro_verbs`, the rest of its pipeline (`head -5 | grep x`, empty = none), which the caller's read
     /// pattern must match, and its redirections (`2>&1`, `>/dev/null`, `>>/tmp/x`: operator and target joined, the target's
     /// variables resolved), which the caller's redirection pattern must match.
@@ -635,12 +648,14 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
     // each list item: its pipeline elements (words with how they expand), the separators before and after it, and its char range
     struct Item {
         pipe: Vec<Vec<(String, Exp)>>,
+        /// #1305: each word's value as the shell passes it on (nothing blanked), element by element as `pipe`
+        vals: Vec<Vec<String>>,
         before: &'static str,
         after: &'static str,
         span: Option<Span>,
         meta: bool,
     }
-    let fresh = |before: &'static str| Item { pipe: vec![Vec::new()], before, after: "", span: None, meta: false };
+    let fresh = |before: &'static str| Item { pipe: vec![Vec::new()], vals: vec![Vec::new()], before, after: "", span: None, meta: false };
     let chars: Vec<char> = cmd.chars().collect();
     let mut lists: Vec<Item> = vec![fresh("")];
     let (toks, spans) = split_at(cmd, cfg)?;
@@ -652,9 +667,13 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
                 lists.last_mut()?.after = s;
                 lists.push(fresh(s));
             }
-            Tok::Sep("|") => lists.last_mut()?.pipe.push(Vec::new()),
+            Tok::Sep("|") => {
+                let item = lists.last_mut()?;
+                item.pipe.push(Vec::new());
+                item.vals.push(Vec::new());
+            }
             Tok::Sep(_) => return None,
-            Tok::Word(w, _, _, exp) => {
+            Tok::Word(w, _, value, exp) => {
                 let (a, b) = spans.next()?;
                 let item = lists.last_mut()?;
                 item.span = Some(item.span.map_or((a, b), |(a0, _)| (a0, b)));
@@ -664,6 +683,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
                 let skip = if raw.iter().copied().take(op.chars().count()).eq(op.chars()) { op.chars().count() } else { 0 };
                 item.meta |= bare_meta(raw, skip);
                 item.pipe.last_mut()?.push((w, exp));
+                item.vals.last_mut()?.push(value);
             }
         }
     }
@@ -675,7 +695,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
     let mut vars: Vec<Var> = Vec::new();
     let mut parts = Vec::new();
     let mut tainted = false;
-    for Item { pipe, before, after, span, meta } in lists {
+    for Item { pipe, vals, before, after, span, meta } in lists {
         if pipe.len() == 1 && pipe[0].is_empty() {
             continue;
         }
@@ -768,9 +788,9 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
         // (`ro_inert`, an allow list: zsh's `print -v`, `integer` assign too) keeps the variables known; any other pipeline is kept for
         // the rules and leaves every variable unknown
         let inert = || pipe.iter().all(|el| cfg.ro_inert.iter().any(|x| *x == base(&el[0].0)));
-        match ro_pipeline(&pipe, &vars, cfg, home) {
-            Some(Part::Read(_)) if lenient && inert() => {}
-            Some(Part::Read(_)) if lenient => vars.clear(),
+        match ro_pipeline(&pipe, &vals, &vars, cfg, home) {
+            Some(Part::Read { .. }) if lenient && inert() => {}
+            Some(Part::Read { .. }) if lenient => vars.clear(),
             Some(part) => parts.push((span, part)),
             None if lenient => vars.clear(),
             None => return None,
@@ -783,7 +803,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
 /// ([`Part::Local`]: its pipe tail and redirections; the value of a `ro_text_opts` option read as data when nothing in it runs or is
 /// split), or any other command as text with its expansions resolved ([`Part::Read`]; a reader spelled by a `ro_bin_dirs` path reads
 /// as its name). `None` when a word can not be resolved or the engine verb is not a local one.
-fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Option<&std::ffi::OsStr>) -> Option<Part> {
+fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vals: &[Vec<String>], vars: &[Var], cfg: &Cfg, home: Option<&std::ffi::OsStr>) -> Option<Part> {
     let bin = |w: String| -> String {
         let short = cfg.ro_bin_dirs.iter().find_map(|d| w.strip_prefix(d.as_str()).filter(|r| !r.is_empty() && !r.contains('/')));
         short.map_or(w.clone(), str::to_string)
@@ -791,6 +811,9 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Optio
     let first = pipe.first()?;
     let (w0, e0) = first.first()?;
     let prog = ro_expand(w0, *e0, vars, cfg, home, At::Command)?;
+    if !cfg.ro_programs.contains(&prog) {
+        return ro_read(pipe, vals, vars, cfg, home, &bin);
+    }
     let mut tail = Vec::new();
     for el in pipe.iter().skip(1) {
         let words = el.iter().map(|(w, exp)| ro_expand(w, *exp, vars, cfg, home, At::Arg)).collect::<Option<Vec<_>>>()?;
@@ -799,11 +822,6 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Optio
         tail.push(std::iter::once(head).chain(words).collect::<Vec<_>>().join(" "));
     }
     let tail = tail.join(" | ");
-    if !cfg.ro_programs.contains(&prog) {
-        let args = first.iter().skip(1).map(|(w, exp)| ro_expand(w, *exp, vars, cfg, home, At::Arg)).collect::<Option<Vec<_>>>()?;
-        let head = std::iter::once(bin(prog)).chain(args).collect::<Vec<_>>().join(" ");
-        return Some(Part::Read(if tail.is_empty() { head } else { format!("{head} | {tail}") }));
-    }
     let (mut args, mut redirs) = (Vec::new(), Vec::new());
     let mut k = 1;
     while k < first.len() {
@@ -839,6 +857,55 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Optio
         k += 1;
     }
     ro_verb(&args, &cfg.ro_verbs).then_some(Part::Local(tail, redirs))
+}
+
+/// #1305: a pipeline of plain reads ([`Part::Read`]): each element's command word (a reader spelled by a `ro_bin_dirs` path read as
+/// its name by `bin`) and its arguments with their expansions resolved; a redirection (`2>/dev/null`, `> f`) is taken out of the
+/// words into `redirs` for the caller's redirection pattern; in `texts`, every `ro_data_chars` character of an argument reads as
+/// `ro_placeholder` (an argument here holds no live expansion, substitution or unquoted operator: those exempt nothing before
+/// this), so a quoted `(` or `|` in a grep pattern is data the read pattern never sees as syntax. `None` when a word can not be
+/// resolved or a redirection has no target. `vals` holds each word's value as passed on (nothing blanked), read into `elems`.
+fn ro_read(
+    pipe: &[Vec<(String, Exp)>],
+    vals: &[Vec<String>],
+    vars: &[Var],
+    cfg: &Cfg,
+    home: Option<&std::ffi::OsStr>,
+    bin: &dyn Fn(String) -> String,
+) -> Option<Part> {
+    let mask = |w: &str| -> String { w.chars().map(|c| if cfg.ro_data_chars.contains(c) { cfg.ro_placeholder.clone() } else { c.to_string() }).collect() };
+    let (mut texts, mut elems, mut redirs) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, el) in pipe.iter().enumerate() {
+        let (w0, e0) = el.first()?;
+        let head = bin(ro_expand(w0, *e0, vars, cfg, home, if n == 0 { At::Command } else { At::Arg })?);
+        let (mut text, mut raw) = (vec![head.clone()], vec![head]);
+        let mut k = 1;
+        while k < el.len() {
+            let (w, exp) = el.get(k)?;
+            if is_redir(w) {
+                let (op, target) = redir_split(w);
+                let target = if target.is_empty() {
+                    k += 1;
+                    let (t, texp) = el.get(k)?;
+                    ro_expand(t, *texp, vars, cfg, home, At::Target)?
+                } else {
+                    ro_expand(target, *exp, vars, cfg, home, At::Target)?
+                };
+                redirs.push(format!("{op}{target}"));
+            } else {
+                // the read pattern sees the resolved word, masked; the deny patterns the resolved word too, or, when the reading
+                // blanked a quoted separator in it, its value as passed on (a quoted `|` kept)
+                let word = ro_expand(w, *exp, vars, cfg, home, At::Arg)?;
+                let value = vals.get(n)?.get(k)?;
+                text.push(mask(&word));
+                raw.push(if value == w { word } else { value.clone() });
+            }
+            k += 1;
+        }
+        texts.push(text.join(" "));
+        elems.push(raw.join(" "));
+    }
+    Some(Part::Read { texts, elems, redirs })
 }
 
 /// A command read the shell's way.
@@ -1621,6 +1688,12 @@ fn unknown_sub(group: &[(String, bool, String)], cmd: &str, known: &[String], op
 }
 
 /// A redirection word (`>out`, `2>&1`, `<in`, `&>out`), not a process substitution (`<(..)`).
+/// #1305: whether `cmd` is a program spelled with a system directory of `ro_bin_dirs` (`/usr/bin/grep`, `/bin/ls`): the system's own
+/// binary, run as its bare name is, never a script the session wrote (only a path outside those directories is read as one).
+fn in_bin_dir(cmd: &str, cfg: &Cfg) -> bool {
+    cfg.ro_bin_dirs.iter().any(|d| cmd.strip_prefix(d.as_str()).is_some_and(|b| !b.is_empty() && !b.contains('/')))
+}
+
 fn is_redir(word: &str) -> bool {
     let w = word.trim_start_matches(|c: char| c.is_ascii_digit());
     let w = w.strip_prefix('&').filter(|r| r.starts_with('>')).unwrap_or(w);
@@ -2784,7 +2857,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                         merge(&mut more.scripts, vec![sc.to_string()]);
                         more.script_reads.push(seg.iter().skip(at).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
                     }
-                } else if cmd.contains('/') && !cmd.ends_with('/') {
+                } else if cmd.contains('/') && !cmd.ends_with('/') && !in_bin_dir(cmd, cfg) {
                     merge(&mut more.scripts, vec![cmd.to_string()]);
                     more.script_reads.push(seg.iter().skip(at).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
                 }
@@ -2980,6 +3053,7 @@ mod tests {
             ro_skip: v(&["cd", "pushd"]),
             ro_vars: v(&["HOME", "TMPDIR"]),
             ro_placeholder: "_".into(),
+            ro_data_chars: ";&|`$()<>\r\n".into(),
             ro_home: "HOME".into(),
             ro_programs: v(&["ah-engine", "~/.anti-hall/ah-engine/bin/ah-engine"]),
             ro_verbs: v(&["mesh send", "status", "config set --check", "agents nudge * msg", "--version", "doctor !--repair !--fix"]),
@@ -2994,7 +3068,8 @@ mod tests {
         let c = ro_cfg();
         let home = Some(std::ffi::OsStr::new("/Users/me"));
         let parts = |cmd: &str| read_only_parts(cmd, &c, home);
-        let read = |t: &str| Part::Read(t.to_string());
+        let read =
+            |t: &str| Part::Read { texts: t.split(" | ").map(String::from).collect(), elems: t.split(" | ").map(String::from).collect(), redirs: Vec::new() };
         let local = |t: &str| Part::Local(t.to_string(), Vec::new());
         assert_eq!(parts("cd \"$HOME/x\" && grep -rn memo . | head -15"), Some(vec![read("grep -rn memo . | head -15")]));
         assert_eq!(parts("grep x \"${TMPDIR}/y\" $HOME"), Some(vec![read("grep x _/y _")]));
@@ -3006,7 +3081,15 @@ mod tests {
         assert_eq!(parts("ah-engine doctor"), Some(vec![local("")]), "the read-only form of a verb that can also write");
         assert_eq!(parts("ah-engine doctor --json --quiet"), Some(vec![local("")]));
         assert_eq!(parts("cd x; ls -la"), Some(vec![read("ls -la")]), "the caller's read pattern judges what is left");
-        assert_eq!(parts("cd /tmp > f && ls"), Some(vec![read("cd /tmp > f"), read("ls")]), "a cd with a redirection is not dropped");
+        let cd_redir = Part::Read { texts: vec!["cd /tmp".into()], elems: vec!["cd /tmp".into()], redirs: vec![">f".into()] };
+        assert_eq!(
+            parts("cd /tmp > f && ls"),
+            Some(vec![cd_redir, read("ls")]),
+            "a cd with a redirection is not dropped: its redirection is kept for the caller"
+        );
+        // #1305: a quoted ( | > in a reader's argument reads as the placeholder for the read pattern and stays in the element as read
+        let data = Part::Read { texts: vec!["grep a_b c f".into()], elems: vec!["grep a(b|c f".into()], redirs: vec!["2>/dev/null".into()] };
+        assert_eq!(parts("grep \"a(b|c\" f 2>/dev/null"), Some(vec![data]));
         assert_eq!(parts("cd -P /tmp && ls"), Some(vec![read("cd -P /tmp"), read("ls")]), "only a bare cd <dir> is dropped");
         assert_eq!(parts("A=1 grep x"), Some(vec![read("A=1 grep x")]), "an assignment in front of a command is left for the read pattern to refuse");
         for (cmd, why) in [
@@ -3053,7 +3136,8 @@ mod tests {
         let home = Some(std::ffi::OsStr::new("/Users/me"));
         let parts = |cmd: &str| read_only_parts(cmd, &c, home);
         let local = |t: &str, r: &[&str]| Part::Local(t.to_string(), r.iter().map(|x| x.to_string()).collect());
-        let read = |t: &str| Part::Read(t.to_string());
+        let read =
+            |t: &str| Part::Read { texts: t.split(" | ").map(String::from).collect(), elems: t.split(" | ").map(String::from).collect(), redirs: Vec::new() };
         assert_eq!(parts("ah-engine status 2>&1 | head -3"), Some(vec![local("head -3", &["2>&1"])]));
         assert_eq!(parts("ah-engine status > /dev/null 2>/dev/null"), Some(vec![local("", &[">/dev/null", "2>/dev/null"])]));
         assert_eq!(parts("ah-engine status &>>/tmp/x 1>&2"), Some(vec![local("", &["&>>/tmp/x", "1>&2"])]));
@@ -3148,7 +3232,13 @@ mod tests {
             assert_eq!(parts(cmd), None, "{cmd}");
         }
         // a pipeline that starts with an assignment is no assignment: the whole pipe is left for the read pattern
-        assert_eq!(parts("X=1 | git push; ls"), Some(vec![Part::Read("X=1 | git push".into()), Part::Read("ls".into())]));
+        assert_eq!(
+            parts("X=1 | git push; ls"),
+            Some(vec![
+                Part::Read { texts: vec!["X=1".into(), "git push".into()], elems: vec!["X=1".into(), "git push".into()], redirs: Vec::new() },
+                Part::Read { texts: vec!["ls".into()], elems: vec!["ls".into()], redirs: Vec::new() },
+            ])
+        );
         // what stays data: a quoted ( > or $NAME, a positional, a redirection's own operator
         let local = |r: &[&str]| Some(vec![Part::Local(String::new(), r.iter().map(|x| x.to_string()).collect())]);
         assert_eq!(parts("ah-engine mesh send --to a --message \"fix (#1): a > b, $HOME ${USER} $5\""), local(&[]));

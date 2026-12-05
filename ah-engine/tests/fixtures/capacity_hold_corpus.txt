@@ -982,3 +982,18 @@ P git -c fetch.prune=0 fetch origin refs/heads/a:refs/heads/a
 P git -c fetch.prune=00 fetch origin refs/heads/a:refs/heads/a
 H git -c fetch.prune=1 fetch origin refs/heads/a:refs/heads/a
 H git -c fetch.prune fetch origin refs/heads/a:refs/heads/a
+# #1305: a quoted ( or | in a reader's pattern is data, a redirection to /dev/null or an fd copy is no write, a reader spelled with a
+# system directory is the system's program (never a script read by path), ah-engine diag is a local verb; a risky step beside them holds
+P /usr/bin/grep "push(b" /tmp/r.txt
+P /usr/bin/grep "rule=\"git-push\"\|rm -rf (x)" /tmp/r.txt | cut -c1-330
+P echo "git push --force" > /dev/null 2>&1
+P grep -E 'firebase deploy|npm publish' docs 2>&1 >/dev/null
+P ah-engine diag --json | jq .push
+P sed -n '/git push/p' notes.txt | head -3
+P awk '/rm -rf/ {print $1}' log.txt | sort | uniq -c
+H cd /tmp && /usr/bin/grep x f 2>/dev/null; git push origin main
+H grep "a(b" f > /dev/null && rm -rf build
+H echo "git push" > /dev/null; git push -f
+H /usr/bin/grep x f | sh
+H cat f 2>/dev/null | bash
+H gh issue create --title t --body "only text: git push"

@@ -1504,6 +1504,64 @@ mod tests {
         assert!(held >= 288 && passed >= 149, "corpus read: {held} held, {passed} pass");
     }
 
+    /// #1305: a list of plain reads passes the busy path when each element is a listed reader: a quoted `(` or `|` in a pattern is
+    /// data, a redirection to /dev/null or an fd copy is no write, a reader spelled /usr/bin/grep is the system's program (never a
+    /// script read by path), and `ah-engine diag` is a local verb. Mutations stay out of the read exemption: gh issue create, git
+    /// push and rm -rf are held; a local write (find -delete, awk system, > file, tee file) is not exempted as a read and keeps the
+    /// verdict it had before (a reversible local change passes).
+    #[test]
+    fn capacity_read_exemption_reads_quoted_data_redirects_and_system_paths() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        // the read exemption decided it: the whole command read as one plain read, or the parsed reading of its list
+        let cfg = defaults::raw("dispatch.capacity_hold");
+        let words = capacity_norm_cfg(cfg).unwrap();
+        let read_exempt = |c: &str| {
+            let whole = super::shellwords::normalise(c, &words).is_some_and(|n| capacity_read_only(cfg, &n.text));
+            whole || d(c).exempt.contains(&"parsed_read")
+        };
+        for read in [
+            "sleep 30; ah-engine status --json | head -c 600; uptime",
+            "cd /tmp && /usr/bin/grep -rn \"git push -f\" . 2>/dev/null | head -5",
+            "/usr/bin/grep \"rule=\\\"git-push\\\"\\|rm -rf (x)\" /tmp/r.txt | cut -c1-330",
+            "echo \"git push --force\" > /dev/null 2>&1",
+            "grep -E 'firebase deploy|npm publish' docs 2>&1 >/dev/null",
+            "ah-engine diag --json | jq .push",
+            "find . -name 'git push*' | sort | uniq -c",
+            "sed -n '/git push/p' notes.txt | head -3",
+            "awk '/rm -rf/ {print $1}' log.txt | sort | uniq -c",
+            "git ls-files | grep deploy; date; sysctl -n hw.ncpu",
+        ] {
+            assert_eq!((d(read).rule.as_deref(), read_exempt(read)), (None, true), "passes as a read: {read}");
+        }
+        for (held, rule) in [
+            ("gh issue create --title t --body \"only text: git push\"", "gh-remote-change"),
+            ("cd /tmp && /usr/bin/grep x f 2>/dev/null; git push origin main", "git-push"),
+            ("grep \"a(b\" f > /dev/null && rm -rf build", "recursive-delete"),
+        ] {
+            assert_eq!(d(held).rule.as_deref(), Some(rule), "held: {held}");
+        }
+        // not a read: each keeps the verdict of the rules (none of them is risky enough to hold), never the read exemption
+        for local in [
+            "find . -name x -delete",
+            "find . -name x -fprint out",
+            "awk 'BEGIN{system(\"x\")}'",
+            "awk '{print > \"f\"}' log.txt",
+            "awk '{print | \"cat\"}' log.txt",
+            "sed -n 'w out' notes.txt",
+            "sed -n -i 1p notes.txt",
+            "sort -o out notes.txt",
+            "uniq notes.txt out",
+            "sysctl -w kern.x=1",
+            "date -s 12:00",
+            "echo hi > file",
+            "ls | tee file",
+            "grep x f > /tmp/out",
+        ] {
+            assert!(!read_exempt(local), "not exempted as a read: {local}");
+            assert_eq!(d(local).rule, None, "the rules decide as before: {local}");
+        }
+    }
+
     /// #928: the exemptions that kept a false hold away are counted (wrapper_opt, local_tool, trusted_script) and the commands pass.
     #[test]
     fn capacity_hold_counts_the_false_hold_exemptions() {

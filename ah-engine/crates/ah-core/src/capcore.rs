@@ -177,6 +177,7 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
         ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
         ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
         ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+        ro_data_chars: one(cfg.get("parsed").and_then(|p| p.get("data_chars"))),
     }
     .without_keyword_wrappers()
 }
@@ -681,6 +682,23 @@ pub fn capacity_read_only(cfg: &defaults::V, command: &str) -> bool {
     }
 }
 
+/// #1305: whether one element of a plain read, as read (its punctuation kept), matches `read_only_unless` or `read_only_unless_elem` (a flag or program text that
+/// writes or runs something: `find -delete`, `awk '{system(..)}'`, `sed -n 'w f'`). Fails closed: an uncompilable one denies.
+pub fn capacity_read_denied(cfg: &defaults::V, elem: &str) -> bool {
+    ["read_only_unless", "read_only_unless_elem"].iter().any(|key| {
+        let Some(pat) = cfg.get(key).and_then(|v| v.as_str()).filter(|p| !p.is_empty()) else { return false };
+        regex::RegexBuilder::new(pat).case_insensitive(true).build().map_or(true, |re| re.is_match(elem))
+    })
+}
+
+/// #1305: whether one element of a plain read (its data characters masked) is a reader only the parsed reading may pass
+/// (`read_only_parsed`: awk, whose `|` and `>` the whole-command reading blanks) and matches no `read_only_unless`. Empty or
+/// uncompilable = none.
+pub fn capacity_read_parsed(cfg: &defaults::V, text: &str) -> bool {
+    let Some(pat) = cfg.get("read_only_parsed").and_then(|v| v.as_str()).filter(|p| !p.is_empty()) else { return false };
+    regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(text)) && !capacity_read_denied(cfg, text)
+}
+
 /// The parsed read exemption (`dispatch.capacity_hold` `parsed`): `command` read as a list of pipelines ([`shellwords::read_only_parts`])
 /// each of which is a plain read the whole of which matches the read pattern, or an engine-local verb whose pipe tail does or is a
 /// `parsed.tail_ok` filter (`| jq ..`) and each of whose redirections matches `parsed.redirs` and not `parsed.redirs_unless` (#971).
@@ -697,7 +715,7 @@ pub fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shellwords:
     writers == 0
         || writers == 1
             && parts.iter().filter(|p| !capacity_writes(cfg, p)).all(|p| match p {
-                shellwords::Part::Read(t) => capacity_parsed_regex(cfg, "after_write", t),
+                shellwords::Part::Read { texts, redirs, .. } => redirs.is_empty() && texts.iter().all(|t| capacity_parsed_regex(cfg, "after_write", t)),
                 shellwords::Part::Local(..) => true,
             })
 }
@@ -719,7 +737,13 @@ pub fn capacity_redir_writes(cfg: &defaults::V, redir: &str) -> bool {
 /// verb whose pipe tail does or is a `parsed.tail_ok` filter and whose redirections are harmless ([`capacity_redir_ok`]).
 pub fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bool {
     match part {
-        shellwords::Part::Read(t) => capacity_read_only(cfg, t),
+        // #1305: each element on its own: a listed reader (or one only the parsed reading may pass, `read_only_parsed`, whose
+        // punctuation the whole-command reading can not see) that no deny pattern matches as read
+        shellwords::Part::Read { texts, elems, redirs } => {
+            texts.len() == elems.len()
+                && texts.iter().zip(elems).all(|(t, e)| (capacity_read_only(cfg, t) || capacity_read_parsed(cfg, t)) && !capacity_read_denied(cfg, e))
+                && redirs.iter().all(|r| capacity_parsed_regex(cfg, "redirs_inert", r) && capacity_redir_ok(cfg, r))
+        }
         shellwords::Part::Local(tail, redirs) => {
             (tail.is_empty() || capacity_read_only(cfg, tail) || capacity_tail_ok(cfg, tail)) && redirs.iter().all(|r| capacity_redir_ok(cfg, r))
         }
