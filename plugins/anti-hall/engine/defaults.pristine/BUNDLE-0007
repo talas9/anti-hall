@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	162306	d585754c7c053a36d9443032677bca3612a0ff4fd47c858eaffa3d31766455fc
+engine.toml	162997	98bb35bc9215f7b2add52cf265eebcd24bf7fdeddcf722579cf0dfff519f404a
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -2162,7 +2162,7 @@ doc = "Name, inside the updater's scratch directory, of the staging directory ha
 value = "stage"
 
 [updater.install_record_file]
-doc = "The install record the routine writes in the state directory ({version, sha, source, ...}); the automatic updater reads its `source`."
+doc = "The install record the routine writes in the state directory ({version, sha, source, ...}); the automatic updater reads its `source`. Its plugin root is only ever the host's OWN (a host plugin-root variable or the checkout the binary was built in, never `AH_ENGINE_PLUGIN_ROOT`, `--plugin-root`, `--root` or `AH_DEPLOY_*`); a run with no host root keeps the recorded one. Known gap (#1282): a Codex hook names the plugin to the thin client in no host variable when the Codex host sets no `PLUGIN_ROOT`, so neither the thin client's start nor `install-codex` (run from a plain terminal) records a root there; the record then names none and the lineage Primary proof stays off (fail safe: the role gate runs as before the proof). The owner records it by running `install-codex` with the host's `PLUGIN_ROOT` naming the plugin."
 value = "install.json"
 
 [updater.routine_feature]

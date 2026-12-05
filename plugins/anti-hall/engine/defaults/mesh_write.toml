@@ -3221,8 +3221,8 @@ doc = "Engine command-line flags an engine call may not carry under a harness wi
 value = ["--plugin-root"]
 
 [mesh_write.roles_installer_verbs]
-doc = "Verbs that write the engine's install record from the plugin root their caller names (`ah-hook install`, `ah-engine update`; `ah-hook <verb>` counts as `ah-engine <verb>`). An agent's Bash call to one is refused when it assigns or unsets a `roles_guarded_env` variable or carries a `roles_guarded_flags` flag under EVERY harness, not only one with `owner_agent_lock`, so no agent plants its own root in the record (#1282). A plain installer call stays allowed. The same defence in depth: a text check on the command."
-value = ["install", "update"]
+doc = "Verbs that write the engine's install record from the plugin root their caller names (`ah-hook install`, `ah-engine update`, `ah-engine install-codex`; `ah-hook <verb>` counts as `ah-engine <verb>`). An agent's Bash call to one is refused when it assigns or unsets a `roles_guarded_env` variable or carries a `roles_guarded_flags` flag under EVERY harness, not only one with `owner_agent_lock`, so no agent plants its own root in the record (#1282). A plain installer call stays allowed. The same defence in depth: a text check on the command."
+value = ["install", "update", "install-codex"]
 
 [mesh_write.roles_msg_flag_refused]
 doc = "The refusal of an engine call that carries a guarded flag (`roles_guarded_flags`); {name} is the flag."

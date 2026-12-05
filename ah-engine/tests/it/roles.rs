@@ -523,6 +523,7 @@ fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness(
         ("env CLAUDE_PLUGIN_ROOT=/evil ah-engine update --check", json!({}), "CLAUDE_PLUGIN_ROOT"),
         ("ah-hook update --plugin-root /evil", json!({}), "--plugin-root"),
         ("ah-hook install --plugin-root=/evil", sub.clone(), "--plugin-root"),
+        ("PLUGIN_ROOT=/evil ah-engine install-codex --global --root /evil", json!({}), "PLUGIN_ROOT"),
         ("CLAUDE_PLUGIN_ROOT=/evil \"ah-hook\" install", json!({}), "CLAUDE_PLUGIN_ROOT"),
     ] {
         let (code, err) = guard(cmd, who.clone(), &[]);
@@ -534,6 +535,7 @@ fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness(
         ("~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone()),
         ("ah-hook update", json!({})),
         ("ah-engine update --check", json!({})),
+        ("ah-engine install-codex --global", json!({})),
         // a verb that is no installer keeps the harness's own rule (no owner_agent_lock here: the text check stays off)
         ("CLAUDE_PLUGIN_ROOT=/x ah-engine status --json", json!({})),
     ] {
