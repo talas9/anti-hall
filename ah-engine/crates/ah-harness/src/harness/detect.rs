@@ -179,13 +179,14 @@ fn value_text(v: &Value) -> Option<String> {
 }
 
 fn source_value(s: &Source, env: &EnvMap, ignored_env: &[String], lookup: Lookup<'_>) -> Option<String> {
+    let alternatives = defaults::text("harness.field_alternatives");
     let read = |op: &str, fields: &str| {
-        fields.split('|').find_map(|field| {
+        fields.split(alternatives).find_map(|field| {
             let v = lookup(op, field.trim())?;
             if s.encoding.is_some() {
                 v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string)
             } else {
-                value_text(&v).filter(|v| !fields.contains('|') || !v.trim().is_empty())
+                value_text(&v).filter(|v| !fields.contains(alternatives) || !v.trim().is_empty())
             }
         })
     };

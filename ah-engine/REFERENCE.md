@@ -16477,6 +16477,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.events_max_bytes` | `1048576` |  |  | Size past which the harness events file is rotated before an event is appended. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
+| `harness.field_alternatives` | `\|` |  |  | The separator of alternative field paths in a harness file (`identity.key\|instanceId`, `error.message\|error.code`): tried in order, the first that yields a value wins. |
 | `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
 | `harness.field_session_id` | `session_id` |  |  | The caller's session identity field used to check a session-addressed mailbox. |
 | `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |

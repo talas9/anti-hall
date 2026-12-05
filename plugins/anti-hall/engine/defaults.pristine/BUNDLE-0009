@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	39789	2029e3743dd52a1fabc3e27eb8a990ae87bc9f37909fd754cf3df812ffd58c15
+harness.toml	40007	3746b8bd5d5fecae81ad447c90939a10b3e142e270218a6f00840ea8ef00ec34
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -738,6 +738,10 @@ value = "refused: could not confirm {id} is a child workspace: {detail}"
 [harness.err_resolve]
 doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
 value = "refused: {op} could not resolve {arg} from exactly one matching host row"
+
+[harness.field_alternatives]
+doc = "The separator of alternative field paths in a harness file (`identity.key|instanceId`, `error.message|error.code`): tried in order, the first that yields a value wins."
+value = "|"
 
 [harness.retire_id_arg]
 doc = "Destructive retirement configuration and audit vocabulary."

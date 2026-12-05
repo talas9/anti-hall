@@ -735,6 +735,10 @@ value = "refused: could not confirm {id} is a child workspace: {detail}"
 doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
 value = "refused: {op} could not resolve {arg} from exactly one matching host row"
 
+[harness.field_alternatives]
+doc = "The separator of alternative field paths in a harness file (`identity.key|instanceId`, `error.message|error.code`): tried in order, the first that yields a value wins."
+value = "|"
+
 [harness.retire_id_arg]
 doc = "Destructive retirement configuration and audit vocabulary."
 value = "id"
