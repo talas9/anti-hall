@@ -132,8 +132,8 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
     })
 }
 
-#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
 mod tests {
     use super::*;
 

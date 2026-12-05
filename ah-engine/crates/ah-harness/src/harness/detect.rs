@@ -886,8 +886,8 @@ field = "id""#,
     }
 }
 
-#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
 mod instance_tests {
     use super::*;
     #[test]

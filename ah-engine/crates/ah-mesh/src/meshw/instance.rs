@@ -129,8 +129,8 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
     result
 }
 
-#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::harness::detect::RequestHarness;

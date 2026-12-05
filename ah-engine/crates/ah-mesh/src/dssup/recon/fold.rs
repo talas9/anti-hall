@@ -690,8 +690,8 @@ pub fn archived_marker_rel(id: &str) -> String {
     archived_rel(id)
 }
 
-#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
 mod instance_tests {
     use super::*;
     use crate::meshw::store::{MeshStore, RegistryRow};
