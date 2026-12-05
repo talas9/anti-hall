@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	141185	d5c6f151c26b816cbe8562c3e9cd8967991c187f7d418be4102332c861f05606
+task_guards.toml	141617	542ecde9f39e80055a3bba2622b8958f86c9c687b33833f8f82a01a994d892a2
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2399,6 +2399,10 @@ unit = "tasks"
 [task_window.pair_boost_setting]
 doc = "Switch guards.taskWindowPairBoost (default on): a TaskCreate that is a pair task (GH #1277) enters the window ahead of pending unowned work and displaces the lowest of it to the backlog (kept, recoverable with /anti-hall:tasks-reconcile). A create is a pair task when an agent the task pair guard counts as owning no task (the same pairing, backlog rows included) is NAMED by the create (its owner, subject or description) and no pair task of that agent is already held; an unrelated create never takes the boost. Without it a full window parks the very create the task pair guard orders, the owner update finds no task, and the guard fires again. Owned, in-progress and other sessions' tasks are never displaced. The overflow is bounded: when every window slot is protected the pair task still enters (the window is then one over for at most task_window.pair_hold_ms per unpaired agent) because refusing it would bring the loop back. Off: the pair create ranks like any other."
 value = { section = "guards", key = "taskWindowPairBoost", env = "ANTIHALL_TASK_WINDOW_PAIR_BOOST", aliases = [], default = true }
+
+[task_window.pair_token_chars]
+doc = "Regex source (compiled with the u flag) of one character that continues an agent name: a name in a task subject counts as named (task_window.pair_boost_setting) only when the character before and the character after it are NOT in this class, so `worker-1` is not found in `worker-10` and `ui` not in `build`. Letters and digits of any script, `_` and `-` by default."
+value = '[\p{L}\p{N}_-]'
 
 [task_window.pair_hold_ms]
 doc = "How long a pair task (task_window.pair_boost_setting) keeps its place ahead of pending unowned work while it has no owner, in ms (default 10 min). After it the task ranks by priority like any other, so a pair task that was never owned cannot hold a slot for good."

@@ -232,10 +232,10 @@ function twPairHeld(it, now) {
   return typeof it.pairAt === 'number' && !it.owner && now - it.pairAt < ah.cfgNum('task_window.pair_hold_ms');
 }
 
-// True when `name` (lower case) stands in `subject` (lower case) as a whole token: not preceded or followed by a letter, digit, `_` or `-`
-// (so `worker-1` is not in `worker-10`, nor `ui` in `build`).
+// True when `name` (lower case) stands in `subject` (lower case) as a whole token: not preceded or followed by a character of
+// task_window.pair_token_chars (so `worker-1` is not in `worker-10`, nor `ui` in `build`).
 function twNamedIn(subject, name) {
-  var word = /[a-z0-9_-]/, at = subject.indexOf(name);
+  var word = jx.re('task_window.pair_token_chars', 'u'), at = subject.indexOf(name);
   while (at >= 0) {
     var before = at === 0 ? '' : subject.charAt(at - 1), after = subject.charAt(at + name.length);
     if (!word.test(before) && !word.test(after)) return true;
@@ -251,20 +251,24 @@ function twNamedIn(subject, name) {
 function twPairNeed(st, open, p, inp, now) {
   if (!ah.settings.bool('task_window.pair_boost_setting') || typeof inp.subject !== 'string') return null;
   var rows = null;
-  try { rows = tk.pairRows(p); } catch (e) { rows = null; }
+  try { rows = tk.pairRows(p); } catch (e) { ah.unable('task-window:pair_rows'); rows = null; }
   if (rows === null) return null;
   var tasks = tk.pairAdopt(open.concat(tk.pairStoreRows(st, p.session_id)), rows.filter(function (r) { return r.live === true; }));
   var facts = tk.pairFacts(tasks, rows);
   if (facts.f2.length === 0) return null;
-  var subject = tk.pairLc(inp.subject), S = twStates(), best = null;
-  facts.f2.forEach(function (a) {
-    var key = tk.pairLc(a.name);
-    if (key === '' || !twNamedIn(subject, key) || (best !== null && best.key.length >= key.length)) return;
-    best = { key: key, n: a.n };
+  // The winner is the longest whole-token name among ALL live named agents (paired or not), so `lane` never takes a create that names
+  // `lane.b`; it boosts only when it is itself unpaired.
+  var subject = tk.pairLc(inp.subject), S = twStates(), win = '';
+  rows.forEach(function (r) {
+    var key = r.live === true ? tk.pairLc(r.name) : '';
+    if (key !== '' && key.length > win.length && twNamedIn(subject, key)) win = key;
   });
-  if (best === null) return null;
-  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === best.key && twPairHeld(it, now); }).length;
-  return held < best.n ? best.key : null;
+  if (win === '') return null;
+  var mine = null;
+  facts.f2.forEach(function (a) { if (mine === null && tk.pairLc(a.name) === win) mine = a; });
+  if (mine === null) return null;
+  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === win && twPairHeld(it, now); }).length;
+  return held < mine.n ? win : null;
 }
 
 function twProtected(it, open, session) {

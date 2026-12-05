@@ -1641,3 +1641,30 @@ fn an_agent_adopted_by_task_id_takes_no_boost() {
     let out = pre_create(&s, "T-6 [P3] Pair lane-a", "d");
     assert!(out.contains("saved to backlog as T-6"), "{out}");
 }
+
+/// Both `worker-1` and `worker-10` unpaired: "Pair worker-10" boosts worker-10 only, and a later "Pair worker-1" still gets its own boost.
+#[test]
+fn two_unpaired_agents_with_a_shared_prefix_each_keep_their_own_boost() {
+    let s = Scratch::new("pairprefix");
+    pending_five(&s);
+    s.launch(&["worker-1", "worker-10"]);
+    s.track(&["worker-1", "worker-10"]);
+    assert!(!pre_create(&s, "T-6 [P3] Pair worker-10", "d").contains("saved to backlog as T-6"));
+    assert_eq!(item(&s.store(), 6)["pairFor"], "worker-10", "{}", s.store());
+    let out = pre_create(&s, "T-7 [P3] Pair worker-1", "d");
+    assert!(!out.contains("saved to backlog as T-7"), "worker-1 still gets its boost: {out}");
+    assert_eq!(item(&s.store(), 7)["pairFor"], "worker-1", "{}", s.store());
+}
+
+/// `lane` (unpaired) must not take a create that names `lane.b` (paired): the longest whole-token name among all live agents wins.
+#[test]
+fn a_shorter_unpaired_name_never_steals_a_create_naming_a_longer_paired_one() {
+    let s = Scratch::new("pairlane");
+    pending_five(&s);
+    s.foreign_live(&[("9", "T-9 [P1] Owned by lane.b", "in_progress", "lane.b")]);
+    s.claim_live();
+    s.launch(&["lane", "lane.b"]);
+    s.track(&["lane", "lane.b"]);
+    let out = pre_create(&s, "T-6 [P3] Pair lane.b", "d");
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
