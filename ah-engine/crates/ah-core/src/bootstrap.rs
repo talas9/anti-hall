@@ -210,7 +210,7 @@ pub const LIVE_HOOKS: ah_installrec::LiveHooks<'static> = ah_installrec::LiveHoo
 /// The account's home directory, chosen by nothing the caller's environment says: the real user's home from the user database
 /// (never `HOME`). A test build (the `test-hooks` feature) reads the isolated `HOME` instead, so a test points it at fake host
 /// settings and never reads the real home.
-fn owner_home() -> Option<PathBuf> {
+pub fn owner_home() -> Option<PathBuf> {
     if cfg!(any(test, feature = "test-hooks")) {
         return std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
     }

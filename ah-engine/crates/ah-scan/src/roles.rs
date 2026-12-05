@@ -364,6 +364,28 @@ pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHar
     }
 }
 
+/// Whether `verb` with `args` is an owner-only form for every agent caller under every harness (`roles.agent_owner_forms`, #1282
+/// R7): one of the verb's listed arguments is present (`--flag` or `--flag=value`), or the verb is listed in
+/// `roles.agent_owner_home_verbs` and `at_home` (asked only then) says the working directory is the account's home.
+pub fn agent_owner_form(verb: &str, args: &[String], at_home: &dyn Fn() -> bool) -> bool {
+    let Some(listed) = defaults::raw("roles.agent_owner_forms").get(verb).and_then(V::as_array) else { return false };
+    let flags: Vec<&str> = listed.iter().filter_map(V::as_str).collect();
+    let named = args.iter().any(|a| flags.iter().any(|f| a == f || a.strip_prefix(f).is_some_and(|rest| rest.starts_with('='))));
+    named || (defaults::list("roles.agent_owner_home_verbs").contains(&verb) && at_home())
+}
+
+/// Refuses an [`agent_owner_form`] call to an agent caller (`agent`: the ancestry walk or an agent marker, whatever the harness); a
+/// human operator keeps it. The refusal goes through owner force like every other ([`forced_gate`]).
+pub fn check_agent_owner_form(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn() -> bool) -> Result<(), String> {
+    if agent && agent_owner_form(verb, args, at_home) { Err(defaults::render("roles.msg_agent_owner_form", &[("verb", &verb)])) } else { Ok(()) }
+}
+
+/// Whether the process's working directory is the account's home ([`crate::bootstrap::owner_home`]).
+fn cwd_is_owner_home() -> bool {
+    let cwd = std::env::current_dir().ok();
+    cwd.zip(crate::bootstrap::owner_home()).is_some_and(|(c, h)| crate::bootstrap::same_root(&c, &h))
+}
+
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
 /// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
 /// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
@@ -511,7 +533,11 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // one daemon round trip at most per call (the switch path and the lock both ask)
     let asked = std::cell::OnceCell::new();
     let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
-    let judged = depth_hint(verb, gate_for_proven(verb, &args, &env, &h, agent, &proven), ancestry, marked);
+    // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
+    // after the role guard's switch, which never lifts them
+    let judged = gate_for_proven(verb, &args, &env, &h, agent, &proven)
+        .and_then(|()| check_agent_owner_form(verb, &args, walked, &cwd_is_owner_home).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m)));
+    let judged = depth_hint(verb, judged, ancestry, marked);
     forced_gate(verb, &args, forced, child_caller(&env, &h), judged, consume)
 }
 

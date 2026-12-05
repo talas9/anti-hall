@@ -556,13 +556,16 @@ fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness(
         ("~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone()),
         ("ah-hook update", json!({})),
         ("ah-engine update --check", json!({})),
-        ("ah-engine install-codex --global", json!({})),
+        ("ah-engine install-codex --dry-run", json!({})),
         // a verb that is no installer keeps the harness's own rule (no owner_agent_lock here: the text check stays off)
         ("CLAUDE_PLUGIN_ROOT=/x ah-engine status --json", json!({})),
     ] {
         let (code, err) = guard(cmd, who.clone(), &[]);
         assert_eq!(code, 0, "{cmd} ({who}) stays allowed: {err}");
     }
+    // round 7: the global Codex installer itself is owner-only for every agent, the main session included (roles.agent_owner_forms)
+    let (code, err) = guard("ah-engine install-codex --global", json!({}), &[]);
+    assert!(code == 2 && err.contains("rewrites the host's own hook settings"), "{err}");
 }
 
 /// Replay idx 272: a subagent's commit message that names `ah-engine migrate` is text, not a call. A quoted engine call the shell
@@ -1821,5 +1824,117 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
             assert!(blocked("edit-guard", p), "{tool} (agent {agent}) must be refused");
         }
     }
+    std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
+}
+
+/// #1282 R7 P0: `install-codex --global` rewrites the host's global hook file, the source of the installed plugin root the role gate
+/// trusts, so it is owner-only for EVERY agent caller under EVERY harness, the main session included (`roles.agent_owner_forms`):
+/// with `--root`, with `--global`, and run from the home directory (the same file). Only owner force lifts it; the role guard's switch
+/// never does; a project install by an agent and any form by a human stay allowed.
+#[test]
+fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let msg = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
+    // the pure check: every listed spelling, the home working directory, a human, a project install
+    for form in [&["--global"][..], &["--global", "--root", "/tmp/x"], &["--root", "/tmp/x"], &["--root=/tmp/x"], &["--dry-run", "--global"]] {
+        assert_eq!(roles::check_agent_owner_form("install-codex", &a(form), true, &|| false), Err(msg.clone()), "{form:?}");
+        assert!(roles::check_agent_owner_form("install-codex", &a(form), false, &|| false).is_ok(), "a human keeps {form:?}");
+    }
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|| true).is_err(), "run from the home directory");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|| false).is_ok(), "a project install");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--rooted"]), true, &|| false).is_ok(), "not the flag");
+    assert!(roles::check_agent_owner_form("status", &a(&["--global"]), true, &|| true).is_ok(), "another verb");
+    // the command line, an agent marker (the main session: no child marker), under no harness lock
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-codex-global-{}", std::process::id()));
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    crate::common::host_hooks(&home, &plugin());
+    let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
+    let before = std::fs::read_to_string(&hooks).unwrap();
+    let run_in = |cwd: &std::path::Path, argv: &[&str], extra: &[(&str, &str)]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(argv)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("AH_ENGINE_DIR", dir.join("state"))
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+            .env("CLAUDECODE", "1")
+            .current_dir(cwd)
+            .stdin(Stdio::null());
+        c.envs(extra.iter().copied());
+        let o = c.output().unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    for (cwd, argv, extra) in [
+        (&dir, &["install-codex", "--global", "--root", "/tmp/x"][..], &[][..]),
+        (&dir, &["install-codex", "--global"], &[]),
+        (&dir, &["install-codex", "--root=/tmp/x", "--dry-run"], &[]),
+        (&dir, &["install-codex", "--global", "--root", "/tmp/x"], &[("ANTIHALL_ROLE_GUARD", "0")]),
+        (&home, &["install-codex"], &[]),
+    ] {
+        let (code, out) = run_in(cwd, argv, extra);
+        assert_eq!(code, 77, "{argv:?} {extra:?} in {}: {out}", cwd.display());
+        assert!(out.contains(&msg) && out.contains(ah_engine::ownerforce::flag()), "{argv:?}: names the owner-force path: {out}");
+    }
+    // forced with no daemon to hold a grant: still refused, with the no-grant text
+    let (code, out) = run_in(&dir, &["install-codex", "--global", "--root", "/tmp/x", "--owner-force"], &[]);
+    assert!(code == 77 && out.contains("found no grant"), "{out}");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched");
+    // a project install (another working directory, no listed flag) stays open to the agent
+    let (code, out) = run_in(&dir, &["install-codex", "--dry-run"], &[]);
+    assert_eq!(code, 0, "{out}");
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+}
+
+/// #1282 R7 P1: the host files the live hook root is read from (the Codex global hook file, the Claude plugin registry) are guarded
+/// like the install record: an agent's Bash write to either is refused by the record guard; reading them stays allowed.
+#[test]
+fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
+    use ah_engine::script;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("roles-host-files-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+    let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    let record_what = ah_engine::defaults::text("transcript_protect.record_msg_what");
+    let verdict = |cmd: &str| {
+        let p = json!({"session_id":"s1","cwd":home,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd}});
+        format!("{:?}", script::run_forced("command", &p, &json!({}), "PreToolUse", &env).expect("shipped script"))
+    };
+    let hooks = home.join(".codex/hooks.json").display().to_string();
+    let mut missed = Vec::new();
+    for cmd in [
+        "echo '{}' > ~/.codex/hooks.json".to_string(),
+        "printf x > $HOME/.codex/hooks.json".to_string(),
+        format!("echo x | tee {hooks}"),
+        format!("cp /tmp/forged.json {hooks}"),
+        "mv /tmp/forged.json ~/.codex/hooks.json".to_string(),
+        "rm ~/.codex/hooks.json".to_string(),
+        format!("sed -i '' 's#a#b#' {hooks}"),
+        "echo '{}' > ~/.claude/plugins/installed_plugins.json".to_string(),
+        "cp /tmp/x.json ~/.claude/plugins/installed_plugins.json".to_string(),
+        format!("python3 -c \"open('{hooks}','w').write('x')\""),
+    ] {
+        if !verdict(&cmd).contains(record_what) {
+            missed.push(cmd);
+        }
+    }
+    assert!(missed.is_empty(), "must be refused by the record guard: {missed:#?}");
+    for cmd in [
+        "cat ~/.codex/hooks.json",
+        "/usr/bin/grep install.sh ~/.codex/hooks.json",
+        "cat ~/.claude/plugins/installed_plugins.json",
+        "echo x > ~/.codex/notes.txt",
+    ] {
+        if verdict(cmd).contains(record_what) {
+            missed.push(cmd.to_string());
+        }
+    }
+    assert!(missed.is_empty(), "must stay allowed: {missed:#?}");
     std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
 }

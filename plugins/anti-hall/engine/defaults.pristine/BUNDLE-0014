@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-routine.toml	31496	0713dd973b3083d8e1704c340c70433850f8625a9e7eac344ebe434ad7726973
+routine.toml	32131	9195a6ebbc0b494bb3b56eaacbb8fd34a5b77ec1719feb2e91700f7c8cd20dd6
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -121,7 +121,7 @@ doc = "More plugin roots to keep in step (used when they exist)."
 value = ["{home}/.anti-hall/ah-engine-live/state/marketplace/plugins/anti-hall"]
 
 [routine.state_file]
-doc = "The install record in the state directory: {version, sha, source, time, built_at, previous, plugin_root}. The Updates page and `update --check --json` read it."
+doc = "The install record in the state directory: {version, sha, source, time, built_at, previous, plugin_root}. The Updates page and `update --check --json` read it. Its plugin_root is the host's live hook root (`bootstrap::LIVE_HOOKS`: the Codex global hook file first, then the enabled Claude plugin registry entry), whichever host serves the call. Known limit (#1282 R7): the account has ONE record root, so when the Codex hook file and the Claude registry name different plugin roots, both hosts resolve the Codex one (the hook file wins), and a per-host root would need one record root per host (follow-up). The plant is closed instead: agents may not write either host file (transcript_protect.record_globs), and `install-codex --global` is owner-only for every agent (roles.agent_owner_forms)."
 value = "install.json"
 
 [routine.deploys_dir]

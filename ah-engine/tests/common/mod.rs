@@ -348,3 +348,44 @@ impl Drop for Daemon {
         }
     }
 }
+
+/// Run `cmd` as a human at a plain terminal would (#1282 R7): detached from this test's own process chain, so the engine's ancestry
+/// walk never meets the agent harness that may be running the test suite (an owner-only form for every agent,
+/// `roles.agent_owner_forms`, is refused under one). A shell starts the command in an orphaned background subshell and exits, so the
+/// command's chain ends at init; its output and status come back through files. Only the program, arguments, environment changes
+/// and working directory of `cmd` are carried over.
+#[allow(dead_code)] // not every test binary that includes this module runs a command as a human
+pub fn human_output(cmd: &std::process::Command) -> std::process::Output {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("human-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (out, err, code) = (dir.join("out"), dir.join("err"), dir.join("code"));
+    let script =
+        "o=$1; e=$2; c=$3; shift 3; ( sleep 0.3; \"$@\" >\"$o\" 2>\"$e\"; echo $? >\"$c.part\"; mv \"$c.part\" \"$c\" ) </dev/null >/dev/null 2>&1 & exit 0";
+    let mut sh = std::process::Command::new("sh");
+    sh.arg("-c").arg(script).arg("sh").arg(&out).arg(&err).arg(&code).arg(cmd.get_program()).args(cmd.get_args());
+    for (k, v) in cmd.get_envs() {
+        match v {
+            Some(v) => sh.env(k, v),
+            None => sh.env_remove(k),
+        };
+    }
+    if let Some(d) = cmd.get_current_dir() {
+        sh.current_dir(d);
+    }
+    assert!(sh.status().unwrap().success());
+    let start = Instant::now();
+    while !code.exists() {
+        assert!(start.elapsed() < Duration::from_secs(120), "the detached command never finished");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status: i32 = std::fs::read_to_string(&code).unwrap().trim().parse().unwrap();
+    let output = std::process::Output {
+        status: std::os::unix::process::ExitStatusExt::from_raw(status << 8),
+        stdout: std::fs::read(&out).unwrap_or_default(),
+        stderr: std::fs::read(&err).unwrap_or_default(),
+    };
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+    output
+}

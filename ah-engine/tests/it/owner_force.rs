@@ -963,3 +963,37 @@ fn the_build_check_fails_a_build_carrying_test_hooks_and_passes_a_clean_one() {
     assert_eq!(code, Some(1), "an unreadable message file fails");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// #1282 R7 P0: `install-codex --global --root <dir>` is refused to every agent at the hook, the main session included (no harness
+/// lock needed), and the owner's forced call runs: a typed prompt mints a grant for the exact call, the command line's gate refuses it
+/// (an agent caller, whatever the harness) and stands aside for that grant once.
+#[test]
+fn the_global_codex_installer_is_owner_only_for_the_main_agent_and_runs_owner_forced() {
+    init();
+    arm_capturing();
+    ownerforce::set_anchor_override(Some(ME));
+    ownerforce::set_nested_override(Some(false));
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-codex-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let cwd = home.display().to_string();
+    let me = format!("of-codex-{}", std::process::id());
+    let args: Vec<String> = ["--global", "--root", "/tmp/x"].iter().map(|s| s.to_string()).collect();
+    let line = format!("ah-engine install-codex {}", args.join(" "));
+    for extra in [json!({}), json!({"agent_id": "a1", "agent_type": "general-purpose"})] {
+        let (blocked, text) = guard_in_process(&guard_payload(&line, &me, &cwd, extra.clone()), &home);
+        assert!(blocked && text.contains("rewrites the host's own hook settings") && text.contains(ownerforce::flag()), "{extra}: {text}");
+        // the owner asked: one grant for the exact call, used once by the command line
+        ownerforce::record_prompt(&me, "reinstall the codex hooks");
+        let (blocked, text) = guard_in_process(&guard_payload(&format!("{line} --owner-force"), &me, &cwd, extra.clone()), &home);
+        assert!(!blocked, "{extra}: {text}");
+        let consume = |verb: &str, a: &[String]| ownerforce::consume(verb, a, "", &cwd);
+        let judged = roles::check_agent_owner_form("install-codex", &args, true, &|| false).map_err(|m| (77, m));
+        assert!(judged.is_err());
+        assert_eq!(roles::forced_gate("install-codex", &args, true, false, judged.clone(), &consume), Ok(()), "{extra}");
+        assert!(roles::forced_gate("install-codex", &args, true, false, judged, &consume).is_err(), "{extra}: one shot");
+    }
+    // a project install by the main agent is not refused at the hook
+    let (blocked, text) = guard_in_process(&guard_payload(&line.replace("--global --root /tmp/x", "--dry-run"), &me, &cwd, json!({})), &home);
+    assert!(!blocked, "{text}");
+    ownerforce::set_anchor_override(None);
+}

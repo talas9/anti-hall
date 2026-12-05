@@ -10,16 +10,16 @@ const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 const SAMPLE: &str = "# my notes\nmodel = \"x\"\n\n[agents]\nmax_threads = 3\n\n[agents.reviewer]\ndescription = \"mine\"\nconfig_file = \"agents/reviewer.toml\"\n\n[projects.\"/a b\"]\ntrust_level = \"trusted\"\n";
 
 fn run(home: &Path, args: &[&str]) -> String {
-    let out = crate::common::engine_command(BIN)
-        .args(["install-codex", "--root"])
+    let mut c = crate::common::engine_command(BIN);
+    c.args(["install-codex", "--root"])
         .arg(common::plugin_root())
         .args(args)
         .env("HOME", home)
         .env("CODEX_HOME", home.join(".codex"))
         .env("AH_ENGINE_DIR", home.join("eng"))
-        .current_dir(home)
-        .output()
-        .unwrap();
+        .current_dir(home);
+    // the owner's terminal run: `--root` and the home working directory are owner-only forms for an agent (roles.agent_owner_forms)
+    let out = crate::common::human_output(&c);
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
@@ -100,15 +100,9 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
 }
 
 fn run_raw(home: &Path, args: &[&str]) -> std::process::Output {
-    crate::common::engine_command(BIN)
-        .args(["install-codex", "--root"])
-        .arg(common::plugin_root())
-        .args(args)
-        .env("HOME", home)
-        .env("AH_ENGINE_DIR", home.join("eng"))
-        .current_dir(home)
-        .output()
-        .unwrap()
+    let mut c = crate::common::engine_command(BIN);
+    c.args(["install-codex", "--root"]).arg(common::plugin_root()).args(args).env("HOME", home).env("AH_ENGINE_DIR", home.join("eng")).current_dir(home);
+    crate::common::human_output(&c)
 }
 
 fn setup(tag: &str, config: &[u8]) -> (common::TempDir, std::path::PathBuf) {

@@ -848,6 +848,10 @@ var roles = {
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   judge: function (role, verb, args) {
+    // an owner-only form for every agent under every harness (roles.agent_owner_forms, #1282 R7): every hook caller is an agent, so
+    // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
+    // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
+    if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
     var r = roles.row(verb);
     if (r === null) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
@@ -899,6 +903,13 @@ var roles = {
       }
     }
     return { why: null, viaAllow: lifted };
+  },
+  // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
+  agentOwnerForm: function (verb, args) {
+    var forms = ah.cfg('roles.agent_owner_forms');
+    if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
+    var flags = forms[verb];
+    return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
   },
   // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
   bareWords: function (args) {
