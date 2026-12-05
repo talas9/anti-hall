@@ -259,6 +259,56 @@ pub fn spawn_env(pid: u32, name: &str) -> Option<String> {
     parse_procargs2_env(&procargs2(pid)?, name)
 }
 
+/// How a process was launched, read from ONE `KERN_PROCARGS2` block: the exec path the kernel recorded, EVERY argument (`argv[0]`
+/// first, an empty argument kept), and which of the asked environment names were present at spawn (presence only, even with an empty
+/// value; no value is kept). What a process later wrote over its own argument memory is what is read: a check on it hardens, it
+/// does not prove.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Launch {
+    /// The exec path.
+    pub exec: String,
+    /// Every argument, `argv[0]` first.
+    pub argv: Vec<String>,
+    /// The asked environment names present in the spawn environment.
+    pub env_present: Vec<String>,
+}
+
+/// [`Launch`] of `pid`, checking the spawn environment for `env_names`; `None` when the block cannot be read or parsed in full.
+#[cfg(target_os = "macos")]
+pub fn launch(pid: u32, env_names: &[String]) -> Option<Launch> {
+    parse_launch(&procargs2(pid)?, env_names)
+}
+
+/// No launch block outside macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn launch(_pid: u32, _env_names: &[String]) -> Option<Launch> {
+    None
+}
+
+/// `KERN_PROCARGS2`: argc, the exec path, NUL padding, exactly `argc` arguments (empty ones kept), then the environment. A block
+/// with fewer than `argc` arguments is `None` (never a shorter argv).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_launch(buf: &[u8], env_names: &[String]) -> Option<Launch> {
+    let (argc, rest) = buf.split_first_chunk::<4>()?;
+    let argc = usize::try_from(i32::from_ne_bytes(*argc)).ok()?;
+    let mut parts = rest.split(|b| *b == 0);
+    let exec = String::from_utf8_lossy(parts.by_ref().find(|a| !a.is_empty())?).into_owned();
+    let mut parts = parts.skip_while(|a| a.is_empty());
+    let argv: Vec<String> = parts.by_ref().take(argc).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    if argv.len() != argc {
+        return None;
+    }
+    let mut env_present = Vec::new();
+    // everything after the arguments (the environment and the kernel's own strings past it): a padding gap never hides a name, and
+    // an extra match only refuses
+    for e in parts.filter(|e| !e.is_empty()) {
+        if let Some(n) = env_names.iter().find(|n| e.strip_prefix(n.as_bytes()).is_some_and(|r| r.first() == Some(&b'='))) {
+            env_present.push(n.clone());
+        }
+    }
+    Some(Launch { exec, argv, env_present })
+}
+
 /// No spawn environment outside macOS (the Primary proof falls back to role resolution there).
 #[cfg(not(target_os = "macos"))]
 pub fn spawn_env(_pid: u32, _name: &str) -> Option<String> {
@@ -595,6 +645,23 @@ mod tests {
         assert_eq!(parse_procargs2_env(&buf, "SI"), None, "a prefix of a name is not the name");
         assert_eq!(parse_procargs2_env(&buf, "MISSING"), None);
         assert_eq!(parse_procargs2_env(&buf[..2], "SID"), None, "a truncated block");
+    }
+
+    /// The full launch block: every argument (an empty one kept, an `X=y` argument never taken for the environment), presence of the
+    /// asked names only (an empty value counts), a truncated block is unreadable.
+    #[test]
+    fn the_launch_block_keeps_every_argument_and_only_the_presence_of_asked_names() {
+        let names = vec!["NODE_OPTIONS".to_string(), "ELECTRON_RUN_AS_NODE".to_string(), "NODE".to_string()];
+        let mut buf = 4i32.to_ne_bytes().to_vec();
+        buf.extend_from_slice(b"/bin/exec\0\0\0prog\0\0NODE_OPTIONS=x\0script.js\0PATH=/bin\0ELECTRON_RUN_AS_NODE=\0NODE_OPTIONSX=1\0\0\0");
+        let l = parse_launch(&buf, &names).unwrap();
+        assert_eq!(l.exec, "/bin/exec");
+        assert_eq!(l.argv, ["prog", "", "NODE_OPTIONS=x", "script.js"]);
+        assert_eq!(l.env_present, ["ELECTRON_RUN_AS_NODE"], "an argument is not the environment; a longer name is not the name");
+        let mut short = 9i32.to_ne_bytes().to_vec();
+        short.extend_from_slice(b"/bin/exec\0prog\0a\0");
+        assert_eq!(parse_launch(&short, &names), None, "fewer arguments than argc");
+        assert_eq!(parse_launch(&buf[..2], &names), None);
     }
 
     fn at(path: &str) -> Probe {

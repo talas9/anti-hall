@@ -2,6 +2,7 @@
 //! the live identities in `the_shipped_orca_chain_names_the_live_signatures`.
 use super::*;
 use crate::harness::schema::{PrimaryProof, ProofRoot};
+use ah_core::procid::Launch;
 use std::collections::HashMap;
 
 const AGENT: (&str, &str) = ("AGT", "agent.cli");
@@ -17,6 +18,8 @@ struct Proc {
     sig: Option<(&'static str, &'static str)>,
     valid: bool,
     env: Vec<(&'static str, &'static str)>,
+    /// Every argument, argv[0] first (empty: just the path).
+    argv: Vec<String>,
 }
 
 #[derive(Default)]
@@ -29,7 +32,7 @@ struct Table {
 
 impl Table {
     fn add(&mut self, pid: u32, ppid: u32, start: u64, path: &str, sig: Option<(&'static str, &'static str)>) -> &mut Proc {
-        self.procs.insert(pid, Proc { ppid, start, path: path.into(), sig, valid: sig.is_some(), env: Vec::new() });
+        self.procs.insert(pid, Proc { ppid, start, path: path.into(), sig, valid: sig.is_some(), env: Vec::new(), argv: Vec::new() });
         self.procs.get_mut(&pid).unwrap()
     }
 }
@@ -67,6 +70,14 @@ impl View for Table {
         v.sort_unstable();
         Some(v)
     }
+    fn launch(&self, pid: u32, env_names: &[String]) -> Option<Launch> {
+        let p = self.procs.get(&pid)?;
+        Some(Launch {
+            exec: p.path.clone(),
+            argv: if p.argv.is_empty() { vec![p.path.clone()] } else { p.argv.clone() },
+            env_present: env_names.iter().filter(|n| p.env.iter().any(|(k, _)| k == n)).cloned().collect(),
+        })
+    }
 }
 
 fn sig(s: (&str, &str)) -> ProofSignature {
@@ -76,7 +87,23 @@ fn sig(s: (&str, &str)) -> ProofSignature {
 fn role() -> Role {
     Role {
         primary_proof: PrimaryProof::Lineage,
-        proof_chain: Some(ProofChain { os: vec![std::env::consts::OS.into()], agent: vec![sig(AGENT)], provider: vec![sig(PROVIDER)], host: vec![sig(HOST)] }),
+        proof_chain: Some(ProofChain {
+            os: vec![std::env::consts::OS.into()],
+            agent: vec![sig(AGENT)],
+            provider: vec![sig(PROVIDER)],
+            host: vec![sig(HOST)],
+            host_argv: vec![
+                HostArgv {
+                    exec: regex::escape(AGENTS),
+                    options: vec!["--max-semi-space-size=[0-9]+".into()],
+                    script: Some(regex::escape(ENTRY)),
+                    script_like: Some(r"\.[cm]?js$".into()),
+                    flag_values: [("--entry-path".to_string(), regex::escape(APP_ENTRY))].into(),
+                },
+                HostArgv { exec: regex::escape(APP), ..HostArgv::default() },
+            ],
+            host_deny_env: vec!["NODE_OPTIONS".into(), "ELECTRON_RUN_AS_NODE".into()],
+        }),
         proof_host_ppid: Some(1),
         proof_unique_sid: true,
         proof_sid_env: Some("SID".into()),
@@ -85,13 +112,27 @@ fn role() -> Role {
 }
 
 const CLAUDE: &str = "/Users/u/.local/share/claude/versions/2.1.336";
+const AGENTS: &str = "/Users/u/Library/Application Support/orca/daemon-host/x/Orca Agents.app/Contents/MacOS/Orca Agents";
+const ENTRY: &str = "/Users/u/Library/Application Support/orca/daemon-host/x/Orca Agents.app/Contents/Resources/daemon/out/main/daemon-entry.js";
+const APP_ENTRY: &str = "/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/main/daemon-entry.js";
+const APP: &str = "/Applications/Orca.app/Contents/MacOS/Orca";
+
+/// The live host argv (Orca 1.4.291, `ps -ww -p 2116`, trimmed): the runtime option, its own script, then the script's flags.
+fn host_argv(extra_before: &[&str], script: &str, tail: &[&str]) -> Vec<String> {
+    let mut v = vec![AGENTS.to_string(), "--max-semi-space-size=4".into()];
+    v.extend(extra_before.iter().map(|s| s.to_string()));
+    v.push(script.into());
+    v.extend(["--socket", "/Users/u/Library/Application Support/orca/daemon/daemon-v68.sock", "--entry-path", APP_ENTRY].map(String::from));
+    v.extend(tail.iter().map(|s| s.to_string()));
+    v
+}
 
 /// The live shape (Orca 1.4.291, 2026-12-05): the headless agent host (ppid 1) -> provider (spawn env SID) -> claude -> its helper
 /// provider child (same SID) and the agent's shell -> the engine.
 fn primary() -> Table {
     let mut t = Table::default();
     t.add(1, 0, 1, "/sbin/launchd", None);
-    t.add(2116, 1, 100, "/Users/u/Library/Application Support/orca/daemon-host/x/Orca Agents.app/Contents/MacOS/Orca Agents", Some(HOST));
+    t.add(2116, 1, 100, AGENTS, Some(HOST)).argv = host_argv(&[], ENTRY, &[]);
     t.add(8654, 2116, 200, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", S), ("TOKEN", "secret")];
     t.add(8655, 8654, 201, CLAUDE, Some(AGENT));
     t.add(8656, 8655, 202, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", S)];
@@ -120,7 +161,7 @@ fn the_primary_chain_proves_whatever_the_callers_environment_says() {
 fn the_app_hosted_chain_proves_as_the_headless_host_chain_does() {
     init();
     let mut t = primary();
-    t.add(1320, 1, 90, "/Applications/Orca.app/Contents/MacOS/Orca", Some(HOST));
+    t.add(1320, 1, 90, APP, Some(HOST));
     t.procs.remove(&2116);
     t.procs.get_mut(&8654).unwrap().ppid = 1320;
     assert_eq!(prove(&t, 70000, &role()).unwrap().chain.host, (1320, 90));
@@ -359,6 +400,40 @@ fn the_shipped_orca_chain_names_the_live_signatures() {
     assert_eq!(c.host, [sig(("6CX3WHS9HZ", "com.stablyai.orca"))]);
     assert_eq!((r.proof_host_ppid, r.proof_unique_sid, r.proof_sid_env.as_deref()), (Some(1), true, Some("ORCA_AGENT_SESSION_ID")));
     assert_eq!(r.proven_primary_verbs, ["devswarm archive", "workspace archive", "workspace unarchive"], "reversible forms only");
+    // P1-1(b): the live launches (Orca 1.4.291, `ps -ww`, 2026-12-05; account name replaced) match a shipped shape, a script swap
+    // does not, and the code-loading variables are denied
+    assert_eq!(c.host_deny_env, ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]);
+    let dir = "/Users/u/Library/Application Support/orca/daemon-host/macos/terminal-host-75917d74a4facea1b02e223b1db5a640331b3d84/app.noindex/Orca Agents.app";
+    let data = "/Users/u/Library/Application Support/orca";
+    let live: Vec<String> = [
+        format!("{dir}/Contents/MacOS/Orca Agents"),
+        "--max-semi-space-size=4".into(),
+        format!("{dir}/Contents/Resources/daemon/out/main/daemon-entry.js"),
+        "--socket".into(), format!("{data}/daemon/daemon-v68.sock"),
+        "--token".into(), format!("{data}/daemon/daemon-v68.token"),
+        "--pid-record".into(), format!("{data}/daemon/daemon-v68.pid"),
+        "--launch-nonce".into(), "d8f6d4c4-3b04-4142-a223-f3a4e135a2ea".into(),
+        "--entry-path".into(), "/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/main/daemon-entry.js".into(),
+        "--app-version".into(), "1.4.291".into(),
+        "--spawner-exec-path".into(), format!("{dir}/Contents/MacOS/Orca Agents"),
+        "--login-session-watch".into(),
+        "--spawn-admission".into(), "enforce".into(),
+        "--log-file".into(), format!("{data}/logs/daemon.log"),
+    ]
+    .into();
+    let agents = Launch { exec: live[0].clone(), argv: live.clone(), env_present: Vec::new() };
+    assert!(c.host_argv.iter().any(|s| launched_as(&agents, s)), "the live headless host");
+    let app = Launch { exec: "/Applications/Orca.app/Contents/MacOS/Orca".into(), argv: vec!["/Applications/Orca.app/Contents/MacOS/Orca".into()], env_present: Vec::new() };
+    assert!(c.host_argv.iter().any(|s| launched_as(&app, s)), "the live app");
+    let mut swapped = agents.clone();
+    swapped.argv[2] = "/Users/u/evil.js".into();
+    assert!(!c.host_argv.iter().any(|s| launched_as(&swapped, s)), "another script");
+    let mut sibling = agents.clone();
+    sibling.argv[2] = sibling.argv[2].replace("terminal-host-75917d74a4facea1b02e223b1db5a640331b3d84", "terminal-host-evil");
+    assert!(!c.host_argv.iter().any(|s| launched_as(&sibling, s)), "a script in a directory Orca never names");
+    let mut extra = agents;
+    extra.argv.push("/Users/u/evil.js".into());
+    assert!(!c.host_argv.iter().any(|s| launched_as(&extra, s)), "an extra script");
 }
 
 /// The live, read-only check (opt in: `AH_LIVE_PRIMARY_PROOF=1 cargo test ... -- --ignored`): run from a Bash tool of an Orca-hosted
@@ -390,4 +465,57 @@ fn live_this_process_proves_under_the_shipped_orca_chain() {
     {
         eprintln!("other pid {pid}: {:?}", prove(&Live, pid, &file.role).map(|p| p.session));
     }
+}
+
+/// P1-1(b): the signed host runs any script it is given, so the chain needs the host's own launch: a fake host (`"Orca Agents"
+/// evil.js`, an extra script, a code-loading option or environment, the app binary with arguments) never proves, while the lock
+/// side (`hosted_by`, signatures only) still treats such a chain as hosted, so a fake host never loosens the lock either.
+#[test]
+fn a_host_launched_with_another_script_or_a_code_loading_option_never_proves() {
+    init();
+    let r = role();
+    assert!(prove(&primary(), 70000, &r).is_ok(), "the live launch");
+    let with = |argv: Vec<String>, env: Vec<(&'static str, &'static str)>| {
+        let mut t = primary();
+        let h = t.procs.get_mut(&2116).unwrap();
+        h.argv = argv;
+        h.env = env;
+        t
+    };
+    let evil = "/tmp/evil.js";
+    let cases: Vec<(&str, Table, Refusal)> = vec![
+        ("another script", with(host_argv(&[], evil, &[]), vec![]), Refusal::HostArgv),
+        ("an extra script before its own", with(host_argv(&[evil], ENTRY, &[]), vec![]), Refusal::HostArgv),
+        ("--require before the script", with(host_argv(&["--require", evil], ENTRY, &[]), vec![]), Refusal::HostArgv),
+        ("-r= form", with(host_argv(&["-r=/tmp/evil.js"], ENTRY, &[]), vec![]), Refusal::HostArgv),
+        ("an extra script after its own", with(host_argv(&[], ENTRY, &[evil]), vec![]), Refusal::HostArgv),
+        ("a pinned flag with another value", with(host_argv(&[], ENTRY, &["--entry-path", evil]), vec![]), Refusal::HostArgv),
+        ("a pinned flag = another value", with(host_argv(&[], ENTRY, &["--entry-path=/tmp/evil.js"]), vec![]), Refusal::HostArgv),
+        ("a pinned flag with no value", with(host_argv(&[], ENTRY, &["--entry-path"]), vec![]), Refusal::HostArgv),
+        ("no script", with(vec![AGENTS.into(), "--max-semi-space-size=4".into()], vec![]), Refusal::HostArgv),
+        ("NODE_OPTIONS", with(host_argv(&[], ENTRY, &[]), vec![("NODE_OPTIONS", "--require /tmp/evil.js")]), Refusal::HostEnv),
+        ("ELECTRON_RUN_AS_NODE, even empty", with(host_argv(&[], ENTRY, &[]), vec![("ELECTRON_RUN_AS_NODE", "")]), Refusal::HostEnv),
+    ];
+    for (why, t, want) in cases {
+        assert_eq!(prove(&t, 70000, &r), Err(want), "{why}");
+        assert_eq!(hosted_by(&t, 70000, r.proof_chain.as_ref().unwrap(), 1), Hosting::Hosted, "{why}: the lock side still sees a host");
+    }
+    let eq_form = format!("--entry-path={APP_ENTRY}");
+    assert!(prove(&with(host_argv(&[], ENTRY, &[eq_form.as_str()]), vec![]), 70000, &r).is_ok(), "the pinned value in = form");
+    // the app binary is the host only with no argument at all (Electron's own main, never a script or an inspector flag)
+    let mut app = primary();
+    app.add(1320, 1, 90, APP, Some(HOST));
+    app.procs.get_mut(&8654).unwrap().ppid = 1320;
+    assert!(prove(&app, 70000, &r).is_ok());
+    for extra in [evil, "--inspect=9229"] {
+        app.procs.get_mut(&1320).unwrap().argv = vec![APP.into(), extra.into()];
+        assert_eq!(prove(&app, 70000, &r), Err(Refusal::HostArgv), "{extra}");
+    }
+    // no shape configured, or an unreadable launch block: never proven
+    let mut none = role();
+    none.proof_chain.as_mut().unwrap().host_argv.clear();
+    assert_eq!(prove(&primary(), 70000, &none), Err(Refusal::HostArgv));
+    let mut bad = role();
+    bad.proof_chain.as_mut().unwrap().host_argv[0].script_like = Some("(".into());
+    assert_eq!(prove(&primary(), 70000, &bad), Err(Refusal::HostArgv), "an invalid pattern matches nothing");
 }

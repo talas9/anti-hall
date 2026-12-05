@@ -906,7 +906,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	20407	1b2c6a4488dce977418db86740552af34a15ccadba46001b3b669df4b75ae602
+harness/orca.toml	22256	31d51770fa8acf11c194914c389c76fa88a3c6b7c59535ee43c29103085fafcf
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -978,7 +978,7 @@ agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchi
 # Every claude also runs a helper orca-provider-exec child carrying the same session: not host-spawned, so not a second holder.
 # UNVERIFIED: Codex under Orca (no codex agent entry: a Codex agent never proves and stays locked).
 primary_proof = "lineage"
-proof_chain = { os = ["macos"], agent = [{ team = "Q6L2SF6YDW", identifier = "com.anthropic.claude-code" }], provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }], host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }] }
+# proof_chain: the [role.proof_chain] table below.
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
@@ -998,6 +998,32 @@ child_when_any = [
   # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, any terminal-handle caller with an agent ancestor is a child (fail closed).
   { env = "ORCA_TERMINAL_HANDLE", nonblank = true, agent_ancestor = true },
 ]
+
+[role.proof_chain]
+# The signed chain of the lineage Primary proof (see [role] above). LIVE 2026-12-05 (Orca 1.4.291).
+os = ["macos"]
+agent = [{ team = "Q6L2SF6YDW", identifier = "com.anthropic.claude-code" }]
+provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }]
+host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }]
+# The signed host is a Node / Electron binary that runs any script it is given (Orca.app has the RunAsNode and NODE_OPTIONS fuses
+# on), so the host must also be LAUNCHED as Orca launches it: its own script, no other script, no code-loading option (P1-1b).
+# Presence (even empty) of one of these in the host's spawn environment refuses it.
+host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]
+
+# The headless agent host (`ps -ww`, 1.4.291): `Orca Agents --max-semi-space-size=4 <its daemon-entry.js> --socket ... --entry-path
+# <the app's daemon-entry.js> ...`. Whole-string patterns; the terminal-host directory is the 40-hex one Orca creates. The copy is in
+# a directory the account can write: editing that daemon-entry.js takes over the real host after its next restart (documented
+# residual); the daemon's binding to the host pid Orca reports (proof_host_pid) is what a fake host launched beside it never passes.
+[[role.proof_chain.host_argv]]
+exec = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+options = ['--max-semi-space-size=[0-9]+']
+script = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/Resources/daemon/out/main/daemon-entry\.js'
+script_like = '\.(?:[cm]?js|node)$'
+flag_values = { "--entry-path" = '/Applications/Orca\.app/Contents/Resources/app\.asar\.unpacked/out/main/daemon-entry\.js' }
+
+# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it.
+[[role.proof_chain.host_argv]]
+exec = '/Applications/Orca\.app/Contents/MacOS/Orca'
 
 [paths]
 workspace_root_regex = ['^/Users/[^/]+/orca/workspaces/[^/]+/']   # UNVERIFIED: the root is configurable in Orca; prefer `self.workspace` path

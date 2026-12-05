@@ -271,6 +271,35 @@ pub struct ProofChain {
     /// The host process, the provider's parent (the app or its headless daemon).
     #[serde(default)]
     pub host: Vec<ProofSignature>,
+    /// How the host must have been launched (its exec path and full argument list, one shape must match; empty = no host proves).
+    /// A signed host that runs any script it is given (a Node or Electron binary) is the host only with its own script.
+    #[serde(default)]
+    pub host_argv: Vec<HostArgv>,
+    /// Environment names whose PRESENCE in the host's spawn environment (even empty) refuses it: they make the signed binary run
+    /// other code (`NODE_OPTIONS=--require`, `ELECTRON_RUN_AS_NODE`).
+    #[serde(default)]
+    pub host_deny_env: Vec<String>,
+}
+
+/// One allowed launch shape of a proof host. Every pattern is a regular expression matched against the WHOLE string, except
+/// `script_like`, which is searched.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct HostArgv {
+    /// The exec path the kernel recorded.
+    pub exec: String,
+    /// The arguments allowed before the script (the runtime's own options): every one must match one of these.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The script, the first argument that is not an allowed option. Absent: no script and no argument besides the options.
+    #[serde(default)]
+    pub script: Option<String>,
+    /// After the script: an argument this finds something in (another script) refuses, unless it is the value of a `flag_values` flag.
+    #[serde(default)]
+    pub script_like: Option<String>,
+    /// After the script: a flag (`--flag value` or `--flag=value`) whose value must match its pattern.
+    #[serde(default)]
+    pub flag_values: std::collections::BTreeMap<String, String>,
 }
 
 /// The daemon's session -> checkout check of a `lineage` proof: `session_op` (a read op) lists sessions, the row whose `session_field`

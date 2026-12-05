@@ -188,6 +188,17 @@ mod tests {
         fn pids(&self) -> Option<Vec<u32>> {
             Some(self.0.keys().copied().collect())
         }
+        /// The host (10) as Orca 1.4.291 launches it; every other process is its path alone.
+        fn launch(&self, pid: u32, _: &[String]) -> Option<ah_harness::harness::lineage::Launch> {
+            self.0.get(&pid)?;
+            let dir = "/Users/u/Library/Application Support/orca/daemon-host/macos/terminal-host-75917d74a4facea1b02e223b1db5a640331b3d84/app.noindex/Orca Agents.app";
+            let argv = if pid == 10 {
+                vec![format!("{dir}/Contents/MacOS/Orca Agents"), "--max-semi-space-size=4".into(), format!("{dir}/Contents/Resources/daemon/out/main/daemon-entry.js")]
+            } else {
+                vec![format!("/p/{pid}")]
+            };
+            Some(ah_harness::harness::lineage::Launch { exec: argv[0].clone(), argv, env_present: Vec::new() })
+        }
     }
 
     /// The live shape: host (ppid 1) -> provider (session "main") -> claude -> shell -> engine (90); a child chat's provider

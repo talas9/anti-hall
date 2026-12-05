@@ -16,7 +16,9 @@
 //! cannot be read fails the proof: unknown means not proven. The daemon then binds `{session, P pid+start}` ([`crate`] users:
 //! ah-scan `primproof`) and checks the session's checkout is the main one ([`root_holds`]).
 use super::schema::{ProofChain, ProofSignature, Role};
+use super::schema::HostArgv;
 use ah_core::procid::{Classification, Hop, Probe};
+pub use ah_core::procid::Launch;
 
 /// What the proof reads of the process table; the live one asks the kernel, a test injects a table.
 pub trait View {
@@ -28,6 +30,8 @@ pub trait View {
     fn spawn_env(&self, pid: u32, name: &str) -> Option<String>;
     /// Every live pid.
     fn pids(&self) -> Option<Vec<u32>>;
+    /// How `pid` was launched (exec path, every argument, which of `env_names` its spawn environment holds), from one read.
+    fn launch(&self, pid: u32, env_names: &[String]) -> Option<Launch>;
 }
 
 /// The kernel's process table.
@@ -45,6 +49,9 @@ impl View for Live {
     }
     fn pids(&self) -> Option<Vec<u32>> {
         ah_core::procid::all_pids()
+    }
+    fn launch(&self, pid: u32, env_names: &[String]) -> Option<Launch> {
+        ah_core::procid::launch(pid, env_names)
     }
 }
 
@@ -90,6 +97,10 @@ pub enum Refusal {
     NotHost,
     /// The host's parent is not `proof_host_ppid`.
     HostParent,
+    /// The host was not launched as one of `proof_chain.host_argv` (another script, an extra script or a code-loading option).
+    HostArgv,
+    /// The host's spawn environment holds a `proof_chain.host_deny_env` name.
+    HostEnv,
     /// The provider's spawn environment names no session.
     NoSession,
     /// Another host-spawned provider carries the same session, or the process list could not be read.
@@ -108,6 +119,8 @@ impl Refusal {
             Refusal::NotProvider => "not_provider",
             Refusal::NotHost => "not_host",
             Refusal::HostParent => "host_parent",
+            Refusal::HostArgv => "host_argv",
+            Refusal::HostEnv => "host_env",
             Refusal::NoSession => "no_session",
             Refusal::SessionShared => "session_shared",
         }
@@ -178,7 +191,65 @@ pub fn chain_of(view: &dyn View, start: u32, chain: &ProofChain, host_ppid: u32)
     if h_hop.ppid != host_ppid {
         return Err(Refusal::HostParent);
     }
+    host_launch(view, p_hop.ppid, chain)?;
     Ok(Chain { agent: (a, a_hop.start), provider: (a_hop.ppid, p_hop.start), host: (p_hop.ppid, h_hop.start) })
+}
+
+/// The host `pid` was launched as one of `chain.host_argv` with no `chain.host_deny_env` name in its spawn environment. A signed Node
+/// or Electron host runs whatever script it is given, so the signature alone does not make it the host. Unreadable fails. This
+/// hardens the proof; it does not make it unforgeable: a host already running other code can rewrite its own argument memory (the
+/// daemon's binding to the host pid the host app reports is the check that does not rest on it).
+fn host_launch(view: &dyn View, pid: u32, chain: &ProofChain) -> Result<(), Refusal> {
+    let l = view.launch(pid, &chain.host_deny_env).ok_or(Refusal::Unknown)?;
+    if !l.env_present.is_empty() {
+        return Err(Refusal::HostEnv);
+    }
+    if chain.host_argv.iter().any(|shape| launched_as(&l, shape)) { Ok(()) } else { Err(Refusal::HostArgv) }
+}
+
+/// Whether `pattern` matches all of `text` (an invalid pattern matches nothing).
+fn whole(pattern: &str, text: &str) -> bool {
+    regex::Regex::new(&format!("^(?:{pattern})$")).is_ok_and(|re| re.is_match(text))
+}
+
+/// Whether launch `l` has the shape `s`: the exec path, then only allowed options, then the script (or nothing at all), then no
+/// other script except a pinned flag value.
+fn launched_as(l: &Launch, s: &HostArgv) -> bool {
+    if !whole(&s.exec, &l.exec) {
+        return false;
+    }
+    let args = l.argv.get(1..).unwrap_or_default();
+    let opts = args.iter().take_while(|a| s.options.iter().any(|o| whole(o, a))).count();
+    let rest = &args[opts..];
+    let Some(script) = &s.script else { return rest.is_empty() };
+    let Some((first, tail)) = rest.split_first() else { return false };
+    if !whole(script, first) {
+        return false;
+    }
+    let script_like = s.script_like.as_deref().map(regex::Regex::new);
+    let mut i = 0;
+    while let Some(a) = tail.get(i) {
+        let flag = s.flag_values.iter().find_map(|(f, re)| {
+            if a == f {
+                Some((re, tail.get(i + 1).map(String::as_str), 2))
+            } else {
+                a.strip_prefix(f.as_str()).and_then(|r| r.strip_prefix('=')).map(|v| (re, Some(v), 1))
+            }
+        });
+        match flag {
+            Some((re, Some(v), step)) if whole(re, v) => i += step,
+            Some(_) => return false,
+            None => {
+                match &script_like {
+                    Some(Ok(re)) if re.is_match(a) => return false,
+                    Some(Err(_)) => return false,
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+    }
+    true
 }
 
 /// Whether `start` runs anywhere under a host's session: some ancestor is a signed provider whose parent is the signed host with
