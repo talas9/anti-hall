@@ -22,18 +22,6 @@ fn a_scratch_dir_is_gone_once_its_guard_drops_even_after_a_panic() {
     assert!(!q.exists(), "{} outlived a panicking test", q.display());
 }
 
-/// Every `.rs` file under `dir`, recursively.
-fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    for e in std::fs::read_dir(dir).unwrap().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-}
-
 /// Count of scratch paths built from the bare temp dir in `text`: `temp_dir().join(..)`, and a `let x[: T] = ..temp_dir();` binding
 /// (typed, multiline, or on the same line as its join) whose name is later joined (`x.join(..)`) before the next `fn `. A bare
 /// `temp_dir()` that is only read or passed along is not a scratch dir and is fine.
@@ -98,10 +86,10 @@ fn no_test_builds_a_scratch_path_from_the_bare_temp_dir() {
     // package's tests/ and every member crate's tests/
     let mut files = crate::common::srcroots::rs_files();
     let mut tests = Vec::new();
-    rs_files(&root.join("tests"), &mut tests);
+    crate::common::srcroots::collect_rs_files(&root.join("tests"), &mut tests);
     for c in std::fs::read_dir(root.join("crates")).into_iter().flatten().flatten() {
         if c.path().join("tests").is_dir() {
-            rs_files(&c.path().join("tests"), &mut tests);
+            crate::common::srcroots::collect_rs_files(&c.path().join("tests"), &mut tests);
         }
     }
     files.extend(tests.into_iter().map(|p| (p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), p)));

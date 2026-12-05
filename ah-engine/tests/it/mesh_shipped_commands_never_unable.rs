@@ -157,7 +157,7 @@ fn no_command_the_shipped_texts_name_exits_unable_without_node() {
     .unwrap();
     Command::new("chmod").arg("755").arg(&stub).status().unwrap();
     let run = |argv: &[String]| {
-        Command::new(BIN)
+        crate::common::engine_command(BIN)
             .arg("mesh")
             .args(argv)
             .current_dir(&repo)

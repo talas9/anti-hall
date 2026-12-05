@@ -11,7 +11,7 @@ use crate::common;
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Env {
     dir: PathBuf,
@@ -48,7 +48,7 @@ impl Env {
     }
 
     fn run(&self, args: &[&str], in_process: bool, payload: &str, home: &PathBuf, extra: &[(&str, &str)]) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(args)
             .env_clear()
             // External CARGO_TARGET_DIR builds cannot discover the checkout by walking up from the executable.

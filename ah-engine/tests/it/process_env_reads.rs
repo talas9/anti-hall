@@ -171,24 +171,55 @@ fn reads_env(l: &str) -> bool {
 /// and the three that only REMOVE variables or whose allowlist drops the key. Everything else goes through `envsnap::process_vars`.
 const LISTING_ALLOW: &[&str] = &["src/envsnap.rs", "src/daemonenv.rs", "src/harness/runner.rs", "src/reqenv.rs"];
 
-/// Whether a line lists the whole environment (`env::vars(`, `env::vars_os(`, a bare path, or a grouped import).
-fn lists_env(l: &str) -> bool {
-    ["env::vars_os", "env::vars"]
-        .iter()
-        .any(|n| l.match_indices(n).any(|(i, _)| !l[i + n.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')))
-        || (l.contains("env::{")
-            && l.split("env::{").nth(1).is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "vars" | "vars_os")))))
+/// Scan whole import statements, including module aliases and multiline use trees.
+fn lists_env(code: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static DIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*(?:vars(?:_os)?\b|\*|\{[^}]*?(?:\bvars(?:_os)?\b|\*))").unwrap());
+    static ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s+as\s+(\w+)").unwrap());
+    // `use std::env::{self as e}` (the alias hides inside the braces)
+    static SELF_ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*\{[^}]*?\bself\s+as\s+(\w+)").unwrap());
+    let code = code.lines().map(strip_line_comment).collect::<Vec<_>>().join("\n");
+    let lists_through = |m: regex::Captures| Regex::new(&format!(r"\b{}\s*::\s*vars(?:_os)?\b", &m[1])).unwrap().is_match(&code);
+    DIRECT.is_match(&code) || ALIAS.captures_iter(&code).any(lists_through) || SELF_ALIAS.captures_iter(&code).any(lists_through)
+}
+
+/// The line without its trailing `//` comment; a `//` inside a string literal (`"https://x"`) or a char literal is not a comment.
+fn strip_line_comment(line: &str) -> &str {
+    let b = line.as_bytes();
+    let (mut i, mut in_str) = (0, false);
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'\'' if !in_str && b.get(i + 2) == Some(&b'\'') => i += 2, // 'x' (a quote or slash char literal)
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
 }
 
 #[test]
 fn listing_the_environment_is_confined() {
     assert!(lists_env("std::env::vars_os().filter_map(f)") && lists_env("std::env::vars().any(f)") && lists_env("use std::env::{args, vars};"));
+    for form in [
+        "use std::env as e;\ne::vars_os()",
+        "use std::env::*;",
+        "use std::env::{\n args,\n vars as entries,\n};",
+        "use std::env::{self as e};\ne::vars()",
+        "let u = \"https://x\"; std::env::vars()",
+    ] {
+        assert!(lists_env(form), "{form}");
+    }
     assert!(!lists_env("std::env::var(\"A\")") && !lists_env("env::var_os(\"A\")") && !lists_env("env::VarsOs"));
+    assert!(!lists_env("use std::env::{self}; // e::vars()") && !lists_env("// std::env::vars()"));
     let mut bad = Vec::new();
     for (rel, f) in crate::common::srcroots::rs_files() {
         let text = fs::read_to_string(&f).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap_or("");
-        if code.lines().filter(|l| !l.trim_start().starts_with("//")).any(lists_env) && !LISTING_ALLOW.iter().any(|s| rel.ends_with(s)) {
+        if lists_env(code) && !LISTING_ALLOW.iter().any(|s| rel.ends_with(s)) {
             bad.push(rel);
         }
     }

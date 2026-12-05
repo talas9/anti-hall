@@ -200,6 +200,14 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
             }
         }
     }
+    // The `test.*` section holds settings only test code reads (the engine's own source never does): a `test.` key counts as
+    // read when its full name is a string literal in a file under `tests/`. Every other section must be read by the source.
+    let mut test_files = Vec::new();
+    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"), &mut test_files);
+    for f in &test_files {
+        let text = fs::read_to_string(f).unwrap();
+        literals.extend(re.captures_iter(&text).map(|c| c[1].to_string()).filter(|k| k.starts_with("test.")));
+    }
     // Optional startup optimizations are enumerated by prefix, including when absent in pristine.
     literals.extend(shipped.iter().filter(|k| k.starts_with("script.prewarm_")).cloned());
     // Retired fields from the immutable pristine schema remain required by defaults::load's
@@ -252,6 +260,9 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
         "git.label_override",
         "git.label_why",
         "git_audit.event",
+        // 6bc815e48 (#1226) moved the post-exit output wait into `proc::run_by_flagged` and dropped the reader; the key is in the
+        // immutable pristine schema, so the repair path still requires it. Its shipped doc says it is retired.
+        "hostproc.read_ms",
         "guardkit.brief_why",
         "mesh_write.cause_not_registered",
         "mesh_write.heal_cooldown_flag",
@@ -323,6 +334,7 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
             || k.starts_with("client.wrapper_") // the shell wrapper (`hooks/ah-hook.sh`) reads these before Rust starts
             || k == "client.slow_fallback_max_ms" // the shell wrapper's watchdog extension for a call waiting on a slow daemon
             || k.starts_with("client.cold_guard_") // the shell wrapper's cold-start wait for a guard event (the engine reads only the kick event's name)
+            || k == "metric.owner_force_orca_db_unverified" // the counter prompt origin bumps, named by owner_force.origin_db_metric (read by key, not by its own name)
             || k == "files.cold_guard_notice" // the wrapper's once-per-session notice stamp
             || k == "msg.cold_guard_notice" // the wrapper's notice text
             || k == "files.unreachable_notice" // the wrapper's and the launcher's once-per-session stamp of the engine-unreachable notice

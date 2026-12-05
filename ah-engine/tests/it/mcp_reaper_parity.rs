@@ -195,7 +195,7 @@ fn base_env(c: &mut Command, home: &Path, fakes: &Path, case: &Case) {
 }
 
 fn run_engine(home: &Path, fakes: &Path, case: &Case, input: &[u8]) -> Out {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.arg("check").arg("session-end-mcp-reaper").current_dir(std::env::temp_dir());
     base_env(&mut c, home, fakes, case);
     c.env("AH_ENGINE_DIR", home.join("engine-state")).env("AH_ENGINE_PLUGIN_ROOT", engine_plugin());

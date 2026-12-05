@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
@@ -147,7 +147,7 @@ impl Env {
 
     /// A thin-trigger hook call (`Notification`): exit 0 when defaults load, 75 when none can.
     fn hook(&self) -> (i32, String) {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.args(["hook", "--event", "Notification", "--host", "claude"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

@@ -92,11 +92,11 @@ impl World {
     // Owner overrides exercise the shared policy without each guard's unrelated one-shot budget hiding a repeat.
     fn policy(&self, guard: &str, reason: &str, state: Value, envs: &[(&str, &str)]) -> (String, String) {
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let dir = self.home.join(".anti-hall/logic");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("silent-agent-nudge.js"), "function decide(p) { return stopReblock.finish(p.guard, p, {exact:{code:0,out:JSON.stringify({decision:'block',reason:p.reason})+'\\n',err:''}}, p.state); }").unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", "silent-agent-nudge"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -404,7 +404,7 @@ fn issue_430_first_stop_after_a_cli_hold_uses_the_send_time_in_main_and_workspac
             Nudge { child: "child".into(), child_name: "worker".into(), parent: "parent".into(), sent_at: sent, last_sent: sent, ..Nudge::default() },
         );
         let command = || {
-            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+            let mut cmd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
             cmd.env_clear()
                 .env("HOME", &w.home)
                 .env("PATH", std::env::var_os("PATH").unwrap())
@@ -540,8 +540,8 @@ fn runtime_overlay_expiry_restores_publisher_decision() {
 impl World {
     fn cli_stop(&self) -> String {
         use std::io::Write;
-        use std::process::{Command, Stdio};
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        use std::process::Stdio;
+        let mut child = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["check", "silent-agent-nudge"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

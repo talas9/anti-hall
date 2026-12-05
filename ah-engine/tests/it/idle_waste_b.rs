@@ -27,7 +27,7 @@ impl Home {
 
     /// The raw stdout of `ah-engine check <check>` for `payload`, with `extra` environment variables on top of a clean one.
     fn raw(&self, check: &str, payload: &serde_json::Value, extra: &[(&str, &str)]) -> String {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", check])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

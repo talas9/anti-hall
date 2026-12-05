@@ -12,7 +12,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const CACHE: &str = ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json";
 const WRITE: &str = "sed -i 's/a/b/' src/x.rs";
@@ -64,7 +64,7 @@ impl Rig {
     fn bash(&self, sid: &str, command: &str, on: bool) -> (i32, String, String) {
         let payload = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": sid, "cwd": self.dir.join("proj"),
                              "tool_input": {"command": command}});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "PreToolUse", "--host", "claude"])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))

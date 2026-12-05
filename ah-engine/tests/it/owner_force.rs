@@ -144,7 +144,7 @@ fn a_workspace_childs_self_only_refusal_never_stands_aside_it_asks_its_primary()
 fn run(argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -430,16 +430,25 @@ fn one_prompt_covers_every_forced_call_of_one_command_and_a_needless_flag_spends
 /// unresolved Orca harness (the lookup that failed); no in-process resolved Orca end to end.
 #[test]
 fn a_forced_call_allowed_only_by_the_owner_allowlist_is_minted_for_and_survives_a_failed_cli_lookup() {
+    owner_allowlist_case(true);
+}
+
+#[test]
+fn a_primary_without_required_role_lookup_cannot_lift_the_owner_lock() {
+    owner_allowlist_case(false);
+}
+
+fn owner_allowlist_case(require_lookup: bool) {
     use ah_engine::{checks::Verdict, script};
     init();
     arm_capturing();
     ownerforce::set_anchor_override(Some((9393, 29)));
     ownerforce::set_nested_override(Some(false));
-    let home = crate::common::testtmp::path(format!("owner-force-allowlist-{}", std::process::id()));
+    let home = crate::common::testtmp::path(format!("owner-force-allowlist-{require_lookup}-{}", std::process::id()));
     let lib = home.join(".anti-hall/logic/lib");
     std::fs::create_dir_all(&lib).unwrap();
     let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true,
-        "requireResolvedLookup": true, "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
+        "requireResolvedLookup": require_lookup, "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
     std::fs::write(lib.join("zz-allowlist-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
     let cwd = home.display().to_string();
     let me = format!("of-allowlist-{}", std::process::id());
@@ -458,6 +467,12 @@ fn a_forced_call_allowed_only_by_the_owner_allowlist_is_minted_for_and_survives_
     // the premise: the lock refuses an owner verb outside the allowlist, and lifts it for the listed form
     assert!(guard("ah-engine devswarm prune").0, "prune stays locked");
     let (blocked, text) = guard("ah-engine devswarm archive --id w");
+    if !require_lookup {
+        assert!(blocked, "an allowlist entry without required lookup must leave the owner lock in force: {text}");
+        ownerforce::set_anchor_override(None);
+        ownerforce::set_nested_override(None);
+        return;
+    }
     assert!(!blocked, "the allowlisted archive is allowed: {text}");
     // (a) unforced: allowed, nothing minted (no flag, no grant)
     ownerforce::record_prompt(&me, "archive w");

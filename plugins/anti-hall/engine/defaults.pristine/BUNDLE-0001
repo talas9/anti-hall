@@ -1181,7 +1181,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	37866	24d715810ed8c23dca3ff5f6b5da0c974af5491593732b8ee8f7bb72ea1df4d8
+codex_handover.toml	37882	b99f1419a71a9ec0405c304872329a01b156122a3e77fd2a450f89c492df3333
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -2094,7 +2094,7 @@ value = '(?:fail(?:ed|ure)?|error|unauthori[sz]ed|unauthenticated|authentication
 
 [codex_handover.recovery_review_keys]
 doc = "Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage."
-value = ["rawOutput", "reasoningSummary"]
+value = ["rawOutput", "reasoningSummary", "touchedFiles"]
 |AH-END
 |AH-ENTRY-0
 codex_scripts.toml	2324	78b7962625cc184e087fbc529e63459c44c41703ae0c3df950609804619ebb1e
