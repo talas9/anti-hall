@@ -267,6 +267,7 @@ pub fn usage() -> (usize, u64) {
 #[cfg(test)]
 mod tests {
     use super::usage;
+    use super::{Kept, Line, weight};
     use crate::defaults;
     use crate::script::host_ts::{evidence, evidence_uncached};
     use serde_json::json;
@@ -484,5 +485,14 @@ mod tests {
             }
         }
         crate::discard::harmless(std::fs::remove_file(&p)); // keep: cleanup; an absent file is the goal state
+    }
+
+    /// The weight is what the line ring and the item buffers really hold (capacity), not what they use (length).
+    #[test]
+    fn the_entry_weight_reports_capacity_not_length() {
+        let kept = |ring: usize| Kept { dev: 0, ino: 0, base: 0, parsed_to: 0, head: 0, back: 0, lines: std::collections::VecDeque::with_capacity(ring) };
+        let (small, big) = (kept(1), kept(1000));
+        assert!(big.lines.capacity() >= 1000 && big.lines.is_empty());
+        assert_eq!(weight(&big) - weight(&small), (big.lines.capacity() - small.lines.capacity()) * std::mem::size_of::<Line>());
     }
 }

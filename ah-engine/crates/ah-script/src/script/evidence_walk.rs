@@ -115,6 +115,11 @@ struct Walked {
     tools_at_end: usize,
 }
 
+/// The bytes a kept walk holds, for the cache: its text buffer (capacity, not length) and the record around it.
+fn walk_weight(w: &Walk) -> usize {
+    w.text.capacity() + std::mem::size_of::<Walk>()
+}
+
 /// `clWalk` over the items of `lines`; `None` when it has no reply and no payload to stand in for one.
 fn walk_lines(lines: &[&Line], payload: Option<&str>) -> Option<Walked> {
     let payload_norm = payload.map(collapse);
@@ -196,13 +201,13 @@ pub fn evidence_walk(path: &str, window: f64, payload: Option<&str>) -> String {
     walk.text.shrink_to_fit();
     let with_last_chars = js_len(&walk.text);
     let evidence_chars = js_len(walk.text.get(..walk.ev_len).unwrap_or_default());
-    let weight = walk.text.capacity() + std::mem::size_of::<Walk>();
+    let weight = walk_weight(&walk);
     let h = NEXT.fetch_add(1, Relaxed);
     let ttl = defaults::num("transcript.evidence_walk_idle_ms");
     let exp = (ttl > 0).then(|| crate::health::now_ms().saturating_add(ttl));
     let walk = Arc::new(walk);
     // A refusal (this holder or the process over its hard limit) only means the bytes are not accounted for: the thread still
-    // holds its one walk (released on its next walk), so the check answers instead of deferring the whole Stop to Node.
+    // holds its walk until the script call that made it ends, so the check answers instead of deferring the whole Stop to Node.
     if !cache().insert_with_ttl(h, Arc::clone(&walk), weight, exp) {
         crate::load::note_count("evidence_walk", "result", "refused");
     }
@@ -499,5 +504,54 @@ mod tests {
         std::fs::remove_file(&p).ok();
         assert_eq!(evidence_walk("relative.jsonl", 1e9, None), r#"{"unsure":true}"#);
         assert_eq!(evidence_walk(&format!("{}/none", std::env::temp_dir().display()), 1e9, None), "null");
+    }
+
+    /// The walk ends with the script call that made it: a second call on the same worker finds none (and the cache entry is gone).
+    #[test]
+    fn a_walk_dies_with_its_script_call_so_the_next_call_on_the_worker_finds_none() {
+        use crate::script::{Verdict, call, file_id, set_call, set_session};
+        let transcript = write("call-end", &[user("go"), assistant("m1", "needle text", 0)]);
+        let walked = transcript.clone();
+        std::thread::spawn(move || {
+            let _turn = crate::health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = crate::testtmp::path(format!("ah-evwalk-call-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let make = dir.join("make.js");
+            let ask = dir.join("ask.js");
+            let t = serde_json::to_string(&walked).unwrap();
+            std::fs::write(&make, format!("function decide() {{ ahHost.transcriptEvidenceWalk({t}, 0, null); return ahHost.transcriptWalkHas('withLast', 'needle') ? 'allow' : 'block'; }}")).unwrap();
+            let lib = dir.join("lib.js");
+            std::fs::write(&lib, "var ah = {};").unwrap();
+            let libs = vec![file_id(&lib).unwrap()];
+            std::fs::write(&ask, "function decide() { try { ahHost.transcriptWalkHas('withLast', 'needle'); return 'allow'; } catch (e) { return { block: String(e && e.message || e) }; } }").unwrap();
+            set_session("evidence-walk-call-end");
+            let payload = json!({"tool_name": "Read", "tool_input": {"file_path": "x"}});
+            let env = crate::reqenv::RequestEnv::from_pairs([("HOME", "/tmp")]);
+            set_call(&payload);
+            let before = cache().len();
+            let first = call("walk-make", &libs, &vec![file_id(&make).unwrap()], &payload, &Value::Null, "PreToolUse", &env);
+            assert!(matches!(first, Some(Verdict::Allow)), "the call that walked can ask its questions: {first:?}");
+            assert!(MINE.with(|m| m.borrow().is_none()), "the thread keeps no walk once the call ended");
+            assert_eq!(cache().len(), before, "the cache entry went with it");
+            set_call(&payload);
+            let second = call("walk-ask", &libs, &vec![file_id(&ask).unwrap()], &payload, &Value::Null, "PreToolUse", &env);
+            let lost = defaults::text("transcript.msg_walk_lost");
+            assert!(format!("{second:?}").contains(lost), "the next call finds no walk: {second:?}");
+        })
+        .join()
+        .unwrap();
+        std::fs::remove_file(&transcript).ok();
+    }
+
+    /// The registry is told the capacity of the buffers, not the length of what they hold.
+    #[test]
+    fn the_weights_report_capacity_not_length() {
+        let mut text = String::with_capacity(4096);
+        text.push_str("abc");
+        let item = crate::script::host_ts::Item { kind: 't', text, id: Some(String::with_capacity(64)) };
+        assert_eq!(item.weight(), 4096 + 64 + std::mem::size_of::<crate::script::host_ts::Item>());
+        let mut text = String::with_capacity(4096);
+        text.push_str("abc");
+        assert_eq!(walk_weight(&Walk { text, ev_len: 3 }), 4096 + std::mem::size_of::<Walk>());
     }
 }

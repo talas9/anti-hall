@@ -7,7 +7,7 @@ use super::Index;
 use crate::mem::{Budget, Owner, Spec};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
 
 #[derive(PartialEq, Eq)]
@@ -29,6 +29,10 @@ struct Snapshot {
 /// The active snapshot (at most one) and the bytes its index holds, as the registry reads them.
 static CURRENT: Mutex<Option<Snapshot>> = Mutex::new(None);
 static HELD: AtomicUsize = AtomicUsize::new(0);
+/// The registry dropped the snapshot and no lookup has built one since.
+static DROPPED: AtomicBool = AtomicBool::new(false);
+/// The kept snapshot was built after such a drop: its size over the soft limit is a rebuild, not memory pressure.
+static REBUILT: AtomicBool = AtomicBool::new(false);
 
 /// Return the index for this root and its current bundle fingerprint. Only the active snapshot is retained.
 pub fn cached(root: &Path) -> Arc<Index> {
@@ -49,6 +53,7 @@ pub fn cached(root: &Path) -> Arc<Index> {
     }
     let index = Arc::new(super::index(root));
     HELD.store(index.bytes(), Relaxed);
+    REBUILT.store(DROPPED.swap(false, Relaxed), Relaxed);
     *current = Some(Snapshot { root: root.to_owned(), files, index: Arc::clone(&index) });
     index
 }
@@ -61,7 +66,10 @@ fn release() {
         Err(TryLockError::Poisoned(p)) => p.into_inner(),
         Err(TryLockError::WouldBlock) => return,
     };
-    *current = None;
+    if current.take().is_some() {
+        DROPPED.store(true, Relaxed);
+    }
+    REBUILT.store(false, Relaxed);
     HELD.store(0, Relaxed);
 }
 
@@ -80,6 +88,9 @@ impl Owner for Held {
     }
     fn recycle(&self) {
         release();
+    }
+    fn rebuilt(&self) -> bool {
+        REBUILT.load(Relaxed)
     }
 }
 
@@ -101,6 +112,15 @@ pub fn held_bytes() -> usize {
 mod tests {
     use super::*;
     use crate::bootstrap;
+
+    /// The index of the SHIPPED pristine bundles must stay well over the shipped soft limit, so the drop-after-use decision never
+    /// sits at the edge as the defaults grow or shrink.
+    #[test]
+    fn the_shipped_index_is_well_over_its_soft_limit() {
+        let index = super::super::index(&crate::repo::plugin());
+        let soft = crate::defaults::num("mem.bundle_index_soft_bytes") as usize;
+        assert!(index.bytes() >= soft + soft / 2, "the shipped index holds {} bytes, under 1.5 x the soft limit {soft}", index.bytes());
+    }
 
     #[test]
     fn the_registry_can_drop_the_kept_index_and_a_lookup_builds_it_again() {
@@ -127,11 +147,13 @@ mod tests {
         let first = cached(&temp.0);
         assert!(first.candidates("engine.toml").next().is_some());
         assert!(held_bytes() >= b"payload".len(), "the kept index reports its payload bytes");
+        assert!(!Held.rebuilt(), "the first build is not a rebuild");
         Held.shrink(0);
         assert_eq!(held_bytes(), 0, "over the target the snapshot is dropped");
         assert!(first.candidates("engine.toml").next().is_some(), "a lookup holding the index keeps it");
         let again = cached(&temp.0);
         assert!(!Arc::ptr_eq(&first, &again), "the next lookup builds a new index");
         assert!(held_bytes() > 0);
+        assert!(Held.rebuilt(), "a build after the registry's drop is a rebuild");
     }
 }

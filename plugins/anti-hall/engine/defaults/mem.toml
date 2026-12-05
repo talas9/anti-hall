@@ -490,8 +490,8 @@ min = 1
 max = 100
 
 [mem.bundle_index_soft_bytes]
-doc = "Bytes of the kept pristine-bundle index (every shipped default's pristine payload, read while defaults or harness files are loaded or checked against their twins) above which the memory check drops it; the next lookup builds it again from the bundle files. Below the index's size (about 5-7 MB with the shipped bundles) the index lives only from one memory check to the next, so it never stays resident between loads. Measured: a scratch daemon kept 7.3 MB of it (jemalloc heap profile, usable bytes) for good after one config reload, outside every holder."
-value = 4194304
+doc = "Bytes of the kept pristine-bundle index (every shipped default's pristine payload, read while defaults or harness files are loaded or checked against their twins) above which the memory check drops it; the next lookup builds it again from the bundle files. The soft limit is set clearly below the index's size (measured: about 4.1 MB with the shipped bundles, 132 entries and 4,056,904 payload bytes) on purpose: the index is dropped after use, living only from one memory check to the next, so it never stays resident between loads (a scratch daemon once kept 7.3 MB of it for good after one config reload, outside every holder, jemalloc heap profile). A test keeps the shipped index at least 1.5 times this limit. A rebuild after such a drop counts as a rebuild, not a soft trip."
+value = 2097152
 min = 4096
 unit = "bytes"
 
