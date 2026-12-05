@@ -116,6 +116,8 @@ value = [
   { id = "jev_weekly.notice", setting = "", tier = "skill", source = "jev_weekly.notice_what" },
   { id = "standdown.msg", setting = "", tier = "skill", source = "standdown.msg_what" },
   { id = "merge_side_pick.msg", setting = "", tier = "skill", source = "merge_side_pick.msg_what" },
+  { id = "push_cadence.deny", setting = "", tier = "skill", source = "push_cadence.msg_deny_what" },
+  { id = "push_cadence.warn", setting = "", tier = "skill", source = "push_cadence.msg_count_what" },
   { id = "ship_it.block", setting = "", tier = "skill", source = "ship_it.msg_block_what" },
   { id = "ship_it.adv", setting = "", tier = "skill", source = "ship_it.msg_adv_what" },
   { id = "scan_throttle.group", setting = "", tier = "skill", source = "scan_throttle.msg_group_what" },

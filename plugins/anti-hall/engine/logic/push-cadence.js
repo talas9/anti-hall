@@ -1,0 +1,327 @@
+// check = "push-cadence" (PreToolUse on Bash; warns, and holds only a push to a denylisted branch). GH #1297 part B.
+//   1. a push to a branch whose PR is open is counted from local state; past push_cadence.max_pushes_per_pr, or within
+//      push_cadence.min_gap_s of the previous push to that branch, one warning asks the agent to batch commits locally;
+//   2. `gh pr create` / `gh pr ready` warn when the branch diff against its base has more than push_cadence.pr_size_max_lines
+//      changed non-test lines (push_cadence.test_globs);
+//   3. push_cadence.branch_rules: a list of "<glob> <max> <window_s>" strings, a push that exceeds one warns (default empty);
+//   4. push_cadence.deny_branches: globs of branches agents never push to (default empty): such a push is held;
+//   5. counters (push_cadence_push, _warned, _denied, _pr_pushes, _pr_size): pushes by kind, warnings by rule, the n-th push of a PR, PR size at create.
+// A push to a branch with no open PR is never PR churn (it only feeds rule 3). A PR is open when the GitHub realtime poller's local
+// state says so, or when this check saw `gh pr create` for the branch and no merge/close since (push_cadence.pr_flag_ttl_ms); no
+// network is used. Pushes made while a marker listed in push_cadence.exempt_markers is fresh are neither warned nor counted.
+// Every threshold is read with `ah.cfgProject`, so a repo may tighten it in <root>/.anti-hall/engine.toml (layers.project_settings).
+// The shell-grammar keys (git_prefix, push_tail, masks, HEAD parsing) are the merge_side_pick.* ones. Every pattern, limit and text
+// is in engine/defaults/push_cadence.toml.
+'use strict';
+
+function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+var PCK = 'push_cadence.', MSP = 'merge_side_pick.';
+function pcCfg(k) { return ah.cfg(PCK + k); }
+function pcLive(k) { return ah.cfgLive(PCK + k); }
+function pcProj(k, cwd) { return ah.cfgProject(PCK + k, cwd); }
+function mspCfg(k) { return ah.cfg(MSP + k); }
+
+// ---- command text -> segments (quotes and heredoc bodies blanked) -----------------------------------------------------------
+function pcBlank(t) { return t.split('\n').map(function (l) { return ' '.repeat(l.length); }).join('\n'); }
+function pcMaskHeredocs(cmd) {
+  var parts = [], at = 0, from = 0, terms = Object.create(null), open = new RegExp(mspCfg('heredoc_open'), 'g');
+  for (;;) {
+    open.lastIndex = from;
+    var m = open.exec(cmd);
+    if (!m) break;
+    if (m.index > 0 && cmd.charAt(m.index - 1) === '<') { from = open.lastIndex; continue; }
+    var nl = cmd.indexOf('\n', open.lastIndex);
+    if (nl < 0) break;
+    var term = terms[m[2]] || (terms[m[2]] = new RegExp('\\n[ \\t]*' + m[2] + '[ \\t]*(?=\\n|$)', 'g'));
+    term.lastIndex = nl;
+    var end = term.exec(cmd), stop = end ? end.index : cmd.length;
+    parts.push(cmd.slice(at, nl + 1), pcBlank(cmd.slice(nl + 1, stop)));
+    at = stop; from = stop;
+  }
+  parts.push(cmd.slice(at));
+  return parts.join('');
+}
+function pcMask(cmd) {
+  var s = pcMaskHeredocs(cmd);
+  mspCfg('quote_masks').forEach(function (src) {
+    var out = [], at = 0;
+    ah.re.findAll(src, '', s).forEach(function (h) { out.push(s.slice(at, h[0]), pcBlank(s.slice(h[0], h[1]))); at = h[1]; });
+    out.push(s.slice(at));
+    s = out.join('');
+  });
+  return s;
+}
+function pcSegments(cmd) {
+  var s = pcMask(cmd), out = [], at = 0;
+  var cut = function (a, b) { var t = s.slice(a, b).trim(); if (t) out.push(t); };
+  ah.re.findAll(mspCfg('segment_split'), '', s).forEach(function (h) { cut(at, h[0]); at = h[1]; });
+  cut(at, s.length);
+  return out;
+}
+function pcWords(s) { return s.split(/\s+/).filter(function (w) { return w !== ''; }); }
+function pcGit(tail) { return mspCfg('git_prefix') + tail; }
+function pcIsPush(s) { return ah.re.test(pcGit(mspCfg('push_tail')), '', s) && !ah.re.test(mspCfg('dry_run'), '', s); }
+// 'create', 'ready' or 'end' (merge/close) for a `gh pr` segment, else ''.
+function pcGhKind(s) {
+  var kinds = [['create', pcCfg('gh_pr_create')], ['ready', pcCfg('gh_pr_ready')], ['end', pcCfg('gh_pr_end')]], pre = pcCfg('gh_pr_prefix');
+  for (var i = 0; i < kinds.length; i++) if (ah.re.test(pre + kinds[i][1], '', s)) return kinds[i][0];
+  return '';
+}
+
+// ---- which checkout and branch -----------------------------------------------------------------------------------------------
+function pcCut(t, key) { var m = ah.re.find(mspCfg(key), '', t); return m === null ? t : t.slice(m[1]); }
+// {gitdir, root, branch} of the checkout around `dir` ('' for each when unknown).
+function pcScope(dir) {
+  var none = { gitdir: '', root: '', branch: '' };
+  if (typeof dir !== 'string' || dir === '' || !ah.path.isAbsolute(dir)) return none;
+  var d = ah.path.resolveAbs(dir), gitdir = '', root = '';
+  for (var i = 0, n = ah.cfgNum(MSP + 'git_dir_levels'); i < n && d !== ''; i++) {
+    var kind = ah.fs.kind(ah.path.join(d, '.git'));
+    if (kind === 'dir') { gitdir = ah.path.join(d, '.git'); root = d; break; }
+    if (kind === 'file') {
+      var t = ah.fs.readText(ah.path.join(d, '.git'), ah.cfgNum(MSP + 'git_file_max'));
+      var m = t === null ? null : ah.re.find(mspCfg('gitdir_line_re'), 'm', t);
+      if (m === null) return none;
+      var g = pcCut(t.slice(m[0], m[1]), 'gitdir_prefix').trim();
+      gitdir = ah.path.isAbsolute(g) ? g : ah.path.join(d, g); root = d;
+      break;
+    }
+    if (kind !== null) return none;
+    var up = d.lastIndexOf('/');
+    d = up <= 0 ? (d === '/' ? '' : '/') : d.slice(0, up);
+  }
+  if (gitdir === '') return none;
+  var head = ah.fs.readText(ah.path.join(gitdir, 'HEAD'), ah.cfgNum(MSP + 'git_file_max'));
+  var r = head === null ? null : ah.re.find(mspCfg('head_ref_re'), '', head);
+  return { gitdir: gitdir, root: root, branch: r === null ? '' : pcCut(head.slice(r[0], r[1]), 'head_ref_prefix') };
+}
+// The directory a segment runs in: the payload cwd moved by one plain `-C <dir>`; '' when that cannot be told.
+function pcSegDir(s, cwd) {
+  var w = pcWords(s), at = -1, n = 0;
+  for (var i = 0; i < w.length; i++) if (w[i] === '-C') { n += 1; if (at < 0) at = i; }
+  if (n === 0) return cwd;
+  if (n > 1 || at + 1 >= w.length) return '';
+  var d = w[at + 1];
+  return ah.path.isAbsolute(d) ? d : (cwd === '' ? '' : ah.path.join(cwd, d));
+}
+function pcCdLike(s) { return ah.re.test(mspCfg('scope_unknown_re'), '', s); }
+
+// The branches a push segment names: {names, unknown, unscoped}. unknown = an argument this cannot read (a ref that is not a plain
+// branch, an option with a separate value): nothing is counted. unscoped = --all/--mirror style (push_cadence.deny_unscoped_re).
+function pcPushInfo(s, current) {
+  var w = pcWords(s), i = 0;
+  while (i < w.length && w[i] !== 'push') i++;
+  var rest = w.slice(i + 1), args = [], out = { names: [], unknown: false, unscoped: false };
+  for (var j = 0; j < rest.length; j++) {
+    var a = rest[j];
+    if (ah.re.test(pcCfg('deny_unscoped_re'), '', a)) out.unscoped = true;
+    if (ah.re.test(mspCfg('push_unscoped_opts_re'), '', a)) { out.unknown = true; continue; }
+    if (a.charAt(0) === '-') continue;
+    args.push(a);
+  }
+  if (args.length <= 1) { if (current === '') out.unknown = true; else out.names.push(current); return out; }
+  for (var k = 1; k < args.length; k++) {
+    var spec = args[k].replace(/^\+/, ''), c = spec.indexOf(':'), dst = c >= 0 ? spec.slice(c + 1) : spec;
+    if (dst === mspCfg('head_word')) dst = current;
+    else if (dst.indexOf(mspCfg('heads_prefix')) === 0) dst = dst.slice(mspCfg('heads_prefix').length);
+    if (dst === '') { out.unknown = true; continue; }
+    if (!ah.re.test(mspCfg('plain_branch_re'), '', dst)) { out.unknown = true; continue; }
+    out.names.push(dst);
+  }
+  return out;
+}
+
+// ---- globs -------------------------------------------------------------------------------------------------------------------
+var PC_GLOBS = Object.create(null);
+function pcGlobRe(g) {
+  var r = PC_GLOBS[g];
+  if (r) return r;
+  var src = '', i = 0;
+  while (i < g.length) {
+    var ch = g.charAt(i);
+    if (ch === '*' && g.charAt(i + 1) === '*') {
+      if (g.charAt(i + 2) === '/') { src += '(?:.*/)?'; i += 3; } else { src += '.*'; i += 2; }
+    } else if (ch === '*') { src += '[^/]*'; i += 1; }
+    else if (ch === '?') { src += '[^/]'; i += 1; }
+    else { src += ch.replace(/[.+^${}()|[\]\\\/]/g, '\\$&'); i += 1; }
+  }
+  return (PC_GLOBS[g] = new RegExp('^' + src + '$'));
+}
+function pcGlobAny(globs, s) { return Array.isArray(globs) && globs.some(function (g) { return typeof g === 'string' && pcGlobRe(g).test(s); }); }
+
+// ---- per-branch state --------------------------------------------------------------------------------------------------------
+function pcLoad(raw) {
+  var o = null;
+  if (raw !== null) { try { o = JSON.parse(raw); } catch (e) { o = null; } }
+  if (!isObj(o)) o = {};
+  return { pr: +o.pr > 0 ? +o.pr : 0, count: o.count | 0, lastOpen: +o.lastOpen > 0 ? +o.lastOpen : 0,
+    pushes: Array.isArray(o.pushes) ? o.pushes.filter(function (t) { return typeof t === 'number'; }) : [] };
+}
+function pcKey(gitdir, branch) { return ah.sessionState.key('b-' + String(ah.fnv(gitdir + '\n' + branch))); }
+function pcSave(key, st) {
+  var max = +pcCfg('push_log_max');
+  ah.sessionState.update(pcCfg('state_ns'), key, function () {
+    return JSON.stringify({ pr: st.pr, count: st.count, lastOpen: st.lastOpen, pushes: st.pushes.slice(-max) });
+  });
+}
+
+// The poller's local view of the PR of (root, branch): {open, at} or null (no poller, no row, unreadable). Local file read only.
+function pcPoller(root, branch) {
+  var f = ah.cfg('github_rt.files');
+  var rel = ah.cfg('paths.base_dir') + '/' + ah.cfg('paths.state_dir') + '/' + f.dir + '/' + f.state;
+  var t = ah.fs.readText(ah.path.join(ah.home(), rel), +pcCfg('poller_state_max_bytes'));
+  if (t === null) return null;
+  var o = null;
+  try { o = JSON.parse(t); } catch (e) { return null; }
+  var repos = isObj(o) && isObj(o.repos) ? o.repos : null;
+  if (repos === null) return null;
+  var keys = Object.keys(repos);
+  for (var i = 0; i < keys.length; i++) {
+    var r = repos[keys[i]];
+    if (!isObj(r) || r.root !== root || r.branch !== branch || !isObj(r.pr) || typeof r.pr.state !== 'string') continue;
+    return { open: r.pr.state === pcCfg('poller_open_word'), at: +r.last_poll_ms > 0 ? +r.last_poll_ms : 0 };
+  }
+  return null;
+}
+// Whether the PR of this branch is open now; updates `st` (flag set or cleared) for the caller to save.
+function pcPrOpen(scope, branch, st, now) {
+  var po = pcPoller(scope.root, branch), ttl = +pcCfg('pr_flag_ttl_ms');
+  if (po !== null && po.open) { if (st.pr === 0) st.pr = now; return true; }
+  if (po !== null && !po.open && po.at > st.pr) { st.pr = 0; st.count = 0; st.lastOpen = 0; return false; }
+  if (st.pr > 0 && now - st.pr > ttl) { st.pr = 0; st.count = 0; st.lastOpen = 0; }
+  return st.pr > 0;
+}
+
+// An exempt marker is fresh: a state-dir file named by push_cadence.exempt_markers ({session} filled in), younger than its max age.
+function pcExempt(sid) {
+  var marks = pcLive('exempt_markers'), now = ah.clock.now(), re = new RegExp(pcCfg('exempt_marker_re'));
+  for (var i = 0; Array.isArray(marks) && i < marks.length; i++) {
+    var f = typeof marks[i] === 'string' ? marks[i].trim().match(re) : null;
+    if (f === null) continue;
+    var at = ah.fs.mtimeMs(ah.path.join(ah.home(), f[1].split('{session}').join(sid)));
+    if (at !== null && now - at <= (+f[2]) * 1000) return true;
+  }
+  return false;
+}
+
+// ---- counters ----------------------------------------------------------------------------------------------------------------
+function pcMetric(name, labels) { if (ah.settings.bool('push_cadence.sw_metrics')) ah.metric(name, labels); }
+function pcBucket(n, bounds) {
+  for (var i = 0; i < bounds.length; i++) if (n <= bounds[i]) return pcCfg('bucket_le') + bounds[i];
+  return pcCfg('bucket_gt') + bounds[bounds.length - 1];
+}
+
+// ---- the three rules ---------------------------------------------------------------------------------------------------------
+function pcLimits(cwd) {
+  return { maxPushes: +pcProj('max_pushes_per_pr', cwd), minGap: +pcProj('min_gap_s', cwd), sizeMax: +pcProj('pr_size_max_lines', cwd),
+    rules: pcProj('branch_rules', cwd), deny: pcProj('deny_branches', cwd) };
+}
+function pcFill(k, vars) { return text.render(pcCfg(k), vars); }
+
+// One counted push to `branch`: the warnings it earns (strings), state saved.
+function pcOnPush(scope, branch, lim, sw, sid) {
+  var notes = [], now = ah.clock.now(), key = pcKey(scope.gitdir, branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key));
+  st.pushes.push(now);
+  if (sw.rate && Array.isArray(lim.rules)) {
+    lim.rules.forEach(function (raw) {
+      var r = typeof raw === 'string' ? raw.trim().match(new RegExp(pcCfg('branch_rule_re'))) : null;
+      if (r === null || !pcGlobRe(r[1]).test(branch)) return;
+      var span = (+r[3]) * 1000, n = st.pushes.filter(function (t) { return now - t <= span; }).length;
+      if (n > +r[2]) { notes.push(pcFill('fact_rate', { branch: branch, n: n - 1, max: +r[2], window: Math.round(span / 60000) })); pcMetric('push_cadence_warned', ['rule', 'branch_rate']); }
+    });
+  }
+  var open = pcPrOpen(scope, branch, st, now);
+  if (!open) { pcMetric('push_cadence_push', ['kind', 'no_pr']); pcSave(key, st); return notes; }
+  if (pcExempt(sid)) { pcMetric('push_cadence_push', ['kind', 'exempt']); pcSave(key, st); return notes; }
+  st.count += 1;
+  pcMetric('push_cadence_push', ['kind', 'counted']);
+  pcMetric('push_cadence_pr_pushes', ['n', pcBucket(st.count, pcCfg('push_buckets'))]);
+  if (sw.cadence) {
+    if (st.count > lim.maxPushes) { notes.push(pcFill('msg_count_what', { n: st.count, branch: branch, max: lim.maxPushes })); pcMetric('push_cadence_warned', ['rule', 'per_pr']); }
+    var last = st.lastOpen, gap = last > 0 ? Math.round((now - last) / 1000) : -1;
+    if (gap >= 0 && gap < lim.minGap) { notes.push(pcFill('fact_gap', { gap: gap, min: lim.minGap })); pcMetric('push_cadence_warned', ['rule', 'gap']); }
+  }
+  st.lastOpen = now;
+  pcSave(key, st);
+  return notes;
+}
+
+function pcBaseCandidates(s, dir) {
+  var w = pcWords(s), base = '';
+  for (var i = 0; i < w.length; i++) {
+    if ((w[i] === '--base' || w[i] === '-B') && i + 1 < w.length) base = w[i + 1];
+    else if (w[i].indexOf('--base=') === 0) base = w[i].slice(7);
+  }
+  var out = [];
+  if (base !== '') { out.push(pcCfg('remote_prefix') + base); out.push(base); return out; }
+  var r = ah.exec('git', pcCfg('base_probe_args'), { cwd: dir, timeoutMs: +pcCfg('git_timeout_ms') });
+  if (r !== null && r.status === 0 && r.stdout.trim() !== '') out.push(r.stdout.trim());
+  return out.concat(pcCfg('base_fallbacks'));
+}
+// Changed non-test lines of HEAD against its base, or -1 when git cannot tell.
+function pcSize(s, dir) {
+  var cands = pcBaseCandidates(s, dir), globs = pcCfg('test_globs');
+  for (var i = 0; i < cands.length; i++) {
+    var args = pcCfg('size_args').map(function (a) { return a.split('{base}').join(cands[i]); });
+    var r = ah.exec('git', args, { cwd: dir, timeoutMs: +pcCfg('git_timeout_ms') });
+    if (r === null || r.status !== 0) continue;
+    var total = 0;
+    r.stdout.split('\n').forEach(function (l) {
+      var f = l.split('\t');
+      if (f.length < 3 || !/^\d+$/.test(f[0]) || !/^\d+$/.test(f[1])) return;
+      if (!pcGlobAny(globs, f.slice(2).join('\t'))) total += (+f[0]) + (+f[1]);
+    });
+    return total;
+  }
+  return -1;
+}
+
+function decide(p, opts, event) {
+  if (!isObj(p) || p.tool_name !== 'Bash') return null;
+  var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? ti.command : '';
+  if (cmd === '' || ah.settings.skipped(pcCfg('guard_name'))) return 'allow';
+  var sw = { cadence: ah.settings.bool('push_cadence.sw_cadence'), size: ah.settings.bool('push_cadence.sw_pr_size'),
+    rate: ah.settings.bool('push_cadence.sw_branch_rate'), deny: ah.settings.bool('push_cadence.sw_deny') };
+  if (!sw.cadence && !sw.size && !sw.rate && !sw.deny) return 'allow';
+  if (!ah.sessionState.homeOk()) return 'allow';
+  var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? ah.sessionState.key(p.session_id.trim()) : '';
+  var segs = pcSegments(cmd), quoted = pcMask(cmd) !== cmd, moved = false, lim = null, notes = [], sizeNotes = [];
+  for (var i = 0; i < segs.length; i++) {
+    var s = segs[i], push = pcIsPush(s), gh = push ? '' : pcGhKind(s);
+    if (push || gh !== '') {
+      if (lim === null) lim = pcLimits(cwd);
+      var unknownScope = moved || quoted || pcCdLike(s), dir = unknownScope ? '' : pcSegDir(s, cwd), scope = pcScope(dir);
+      if (push) {
+        var info = pcPushInfo(s, scope.branch);
+        if (sw.deny && Array.isArray(lim.deny) && lim.deny.length > 0) {
+          var hit = info.names.filter(function (b) { return pcGlobAny(lim.deny, b); })[0];
+          if (hit !== undefined || info.unscoped) {
+            pcMetric('push_cadence_denied', []);
+            var what = hit !== undefined ? pcFill('msg_deny_what', { branch: hit }) : pcCfg('fact_deny_unscoped');
+            return { block: text.message('block', pcCfg('guard_name'), { what: what, why: '', instead: pcCfg('msg_deny_instead') }) };
+          }
+        }
+        if (scope.gitdir !== '' && !info.unknown && (sw.cadence || sw.rate)) {
+          info.names.forEach(function (b) { pcOnPush(scope, b, lim, sw, sid).forEach(function (n) { notes.push(n); }); });
+        }
+      } else if (scope.gitdir !== '' && scope.branch !== '') {
+        var key = pcKey(scope.gitdir, scope.branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key)), now = ah.clock.now();
+        if (gh === 'end') { st.pr = 0; st.count = 0; st.lastOpen = 0; pcSave(key, st); }
+        else {
+          if (gh === 'create') { st.pr = now; st.count = 0; st.lastOpen = 0; } else if (st.pr === 0) st.pr = now;
+          pcSave(key, st);
+          if (sw.size) {
+            var n = pcSize(s, dir);
+            if (gh === 'create' && n >= 0) pcMetric('push_cadence_pr_size', ['bucket', pcBucket(n, pcCfg('size_buckets'))]);
+            if (n > lim.sizeMax) { sizeNotes.push(pcFill('fact_size', { n: n, max: lim.sizeMax })); pcMetric('push_cadence_warned', ['rule', 'pr_size']); }
+          }
+        }
+      }
+    }
+    if (pcCdLike(s)) moved = true;
+  }
+  if (notes.length === 0 && sizeNotes.length === 0) return 'allow';
+  var action = notes.length > 0 ? pcCfg('msg_count_instead') : pcCfg('msg_size_instead');
+  var t = text.render(pcCfg('msg_form'), { what: notes.concat(sizeNotes).join(' '), action: action });
+  return { advisory: text.advisoryJson('PreToolUse', t) };
+}

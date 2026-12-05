@@ -359,6 +359,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 |---|---|
 | `git` | Port of the git-guard hook: blocks force pushes, remote ref deletion, AI self-credit in commits, handover commits, launcher-directory writes and the same through aliases, runners and heredocs |
 | `merge-side-pick` | Advisory: a push after a conflict was resolved by taking one side wholesale, with no test run since. |
+| `push-cadence` | Warns on push churn per open PR, an oversized PR, and a per-branch push rate; holds an agent push to a denylisted branch; counts pushes and PR size. |
 | `ship-it-guard` | Require plans for hard-risk edits. Opt-in plan gate: blocks edits to hard-risk files with no PLAN.md and advises on files a plan's phases do not declare. |
 | `scan-throttle` | Advisory: recommends the background-throttled form of a user-configured heavy scan command. |
 | `coordinator-work-guard` | Main-thread work window. PreToolUse: allows subagent Bash calls in the engine and defers the rest (the classification and the block stay with Node). PostToolUse: records the call in the window, nudges once per crossing and folds stale session files, when the call's classification is already known (the Node pre-verdict of the same tool call) or provably not work; otherwise defers. |
@@ -1938,7 +1939,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `layers.project_dir` | `.anti-hall` |  |  | The project layer's directory, relative to the project root (the git top level of the payload's cwd). |
 | `layers.project_may_loosen` | `` |  |  | Rule ids and setting keys a project file may loosen. Empty: a project only tightens. Honoured only when set in the USER layer (config.toml); a project file cannot grant itself this. |
 | `layers.project_rule_fields` | `9 items` |  |  | Fields a PROJECT rule may have (data only: `check` and `options` run engine code and are refused). |
-| `layers.project_settings` | `speculation_guard.max_blocks:up, task_guard.max_blocks:up` |  |  | Settings a project file may set, each as `key:direction`, direction being the stricter one: `up` (a higher number), `down` (a lower number), `on` (true), `off` (false), `add` (a list may only gain entries). A setting not listed is refused in a project file. |
+| `layers.project_settings` | `7 items` |  |  | Settings a project file may set, each as `key:direction`, direction being the stricter one: `up` (a higher number), `down` (a lower number), `on` (true), `off` (false), `add` (a list may only gain entries). A setting not listed is refused in a project file. |
 | `layers.recheck_ms` | `500` |  | ms | How often the files of a project layer are looked at again for a change while its sessions keep calling. |
 | `layers.regex_size_limit` | `262144` |  | bytes | Compiled-size limit of a project rule's regex (the regex crate's size_limit); a pattern over it is refused. |
 | `layers.rule_fields` | `11 items` |  |  | Fields a rule may have in a rule file; any other field makes the file invalid. |
@@ -3246,7 +3247,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PostToolUse` | `13 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PreToolUse` | `36 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PreToolUse` | `37 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `21 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `17 items` |  |  | The claude Stop hook entries, in dispatch order. |
@@ -3257,7 +3258,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_UserPromptSubmit` | `14 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `4 entries, 4 entries, 4 entries, 4 entries, 4 entries, 5 entries` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PreToolUse` | `20 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PreToolUse` | `21 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `21 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `13 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
@@ -3551,7 +3552,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `208 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `210 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -6139,6 +6140,56 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `pair_rule.tools` | `Agent, Task` |  |  | The tools whose PreToolUse and PostToolUse the check reads: the ones that launch an agent. |
 | `pair_rule.what_budget` | `115` |  |  | Most characters of the Stop block's visible line (the host cuts it near 115 units) when every item fits on it. |
 | `pair_rule.what_budget_more` | `70` |  |  | Most characters of the Stop block's visible line when some items are left out and the saved-details link takes room on the next line: the shown items shrink until the line with its `(+n more)` tail fits. |
+
+### push_cadence.toml / push_cadence
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `push_cadence.base_fallbacks` | `origin/main, origin/master` |  |  | Bases tried, in order, when --base is not given and the probe answers nothing. |
+| `push_cadence.base_probe_args` | `symbolic-ref, --short, refs/remotes/origin/HEAD` |  |  | git arguments that name the default remote branch (origin/HEAD), the base of a PR when --base is not given. |
+| `push_cadence.branch_rule_re` | `^(\S+)\s+(\d+)\s+(\d+)$` |  |  | Regex source that reads a branch_rules entry: capture 1 the branch glob, 2 the max pushes, 3 the window in seconds. An entry that does not match is ignored. |
+| `push_cadence.branch_rules` | `` |  |  | Per-branch push-rate rules, each a string "<branch glob> <max pushes> <window seconds>" (a list of strings, because an owner or project file may only hold list items of the shipped type): a push that makes more than max pushes to a matching branch within the window warns. Shipped empty. Example: "release 1 3600" (at most 1 push an hour). A star matches within one path part, two stars across parts. A project may add rules. |
+| `push_cadence.bucket_gt` | `gt_` |  |  | Prefix of the bucket label for a value above the last bound. |
+| `push_cadence.bucket_le` | `le_` |  |  | Prefix of a bucket label for a value up to a bound. |
+| `push_cadence.deny_branches` | `` |  |  | Branch globs an agent never pushes to; such a push is held (blocked) with msg_deny_what. Shipped empty. The branch checked is the pushed destination (an origin a:b push checks b; a bare push checks the current branch). A project may add globs. |
+| `push_cadence.deny_unscoped_re` | `^--(?:all\|mirror\|branches)$` |  |  | Regex source: a push argument that may update every branch (--all, --mirror, --branches). With a non-empty deny_branches such a push is held too, since the branches it touches cannot be told. |
+| `push_cadence.exempt_marker_re` | `^(.+?)\s+(\d+)$` |  |  | Regex source that reads an exempt_markers entry: capture 1 the path, 2 the max age in seconds. An entry that does not match is ignored. |
+| `push_cadence.exempt_markers` | `` |  |  | Pushes made while one of these markers is fresh are neither warned nor counted. Each entry is a string "<file relative to the home directory, {session} filled in> <max age seconds>"; the file's age is its modification time. Shipped empty: the engine keeps no readable state that says a respawn, handover or session-end order is active, so no default marker can be named (GH #1297). |
+| `push_cadence.fact_deny_unscoped` | `this push can update a branch agents never push to.` |  |  | The hold on an --all/--mirror push while deny_branches is non-empty. |
+| `push_cadence.fact_gap` | `pushed {gap}s after the last push (min {min}s).` |  |  | Fact: a push soon after the last. Placeholders: {gap} seconds since the last push, {min} the configured minimum. |
+| `push_cadence.fact_rate` | `{branch}: push beyond {max} per {window} min ({n} already).` |  |  | Fact: a branch rule exceeded. Placeholders: {branch}, {n} pushes before this one in the window, {max}, {window} minutes. |
+| `push_cadence.fact_size` | `PR has {n} changed non-test lines (limit {max}).` |  |  | Fact: a large PR. Placeholders: {n} changed non-test lines, {max}. |
+| `push_cadence.gh_pr_create` | `create\b` |  |  | Regex source appended to gh_pr_prefix that recognises gh pr create. |
+| `push_cadence.gh_pr_end` | `(?:merge\|close)\b` |  |  | Regex source appended to gh_pr_prefix that recognises a command that ends a PR (merge, close): the branch's open-PR record is cleared. |
+| `push_cadence.gh_pr_prefix` | `(?:^\|\s)gh(?:\s+(?:-R\|--repo)\s+\S+)?\s+pr\s+` |  |  | Regex source every gh pr pattern starts with. |
+| `push_cadence.gh_pr_ready` | `ready\b` |  |  | Regex source appended to gh_pr_prefix that recognises gh pr ready. |
+| `push_cadence.git_timeout_ms` | `3000` |  |  | Time limit of each git call the check makes. |
+| `push_cadence.guard_name` | `push-cadence` |  |  | The guard id this check answers to in skip.json and in messages. |
+| `push_cadence.max_pushes_per_pr` | `5` |  |  | A push to a branch with an open PR warns once it is more than this many pushes since the PR opened. A project may lower it. |
+| `push_cadence.min_gap_s` | `120` |  |  | A push to a branch with an open PR warns when it comes within this many seconds of the previous push to that branch. 0 turns the check off. A project may raise it. |
+| `push_cadence.msg_count_instead` | `batch commits locally; push when the PR is ready, to fix CI, or for review co...` |  |  | The order after a push warning. |
+| `push_cadence.msg_count_what` | `push #{n} to open-PR branch {branch} (limit {max}).` |  |  | Fact: push count on an open PR. Placeholders: {n}, {branch}, {max}. |
+| `push_cadence.msg_deny_instead` | `push your work branch and open a PR; the owner pushes this branch.` |  |  | The action line of a hold. |
+| `push_cadence.msg_deny_what` | `a push to {branch} is held: agents never push to this branch.` |  |  | The hold on a push to a denylisted branch. Placeholder: {branch}. |
+| `push_cadence.msg_form` | `⚠️ push cadence: {what}\nDo now: {action}` |  |  | The warning, at most two lines, one emoji. Placeholders: {what} the facts, {action} the order. |
+| `push_cadence.msg_size_instead` | `split it into smaller PRs, one concern each, before opening it for review.` |  |  | The order after a PR size warning. |
+| `push_cadence.poller_open_word` | `open` |  |  | The pr.state value the GitHub realtime poller's state file uses for an open PR. |
+| `push_cadence.poller_state_max_bytes` | `4194304` |  |  | Most bytes read from the GitHub realtime poller's state file. |
+| `push_cadence.pr_flag_ttl_ms` | `604800000` |  |  | How long a locally recorded gh pr create keeps a branch's PR counted as open when the GitHub realtime poller has no row for it. Default 7 days. |
+| `push_cadence.pr_size_max_lines` | `700` |  |  | gh pr create / gh pr ready warns when the branch diff against its base has more than this many added plus deleted non-test lines. A project may lower it. |
+| `push_cadence.push_buckets` | `7 items` |  |  | Upper bounds of the pushes-per-PR buckets; a count above the last bound falls in the gt bucket. |
+| `push_cadence.push_log_max` | `64` |  |  | Most push times kept per branch record (the branch_rules windows look back over these). |
+| `push_cadence.remote_prefix` | `origin/` |  |  | Prefix put before a --base branch name to name its remote-tracking ref (the bare name is tried second). |
+| `push_cadence.size_args` | `diff, --numstat, {base}...HEAD` |  |  | git arguments that list the changed lines of the branch against its base, {base} filled in (numstat: added, deleted, path). |
+| `push_cadence.size_buckets` | `100, 300, 700, 1500, 3000` |  |  | Upper bounds of the PR size buckets (changed non-test lines); a size above the last bound falls in the gt bucket. |
+| `push_cadence.state_ns` | `push-cadence` |  |  | Namespace of the per-branch push records in the guard state store (one file per checkout and branch). |
+| `push_cadence.summary` | `Warns on push churn per open PR, an oversized PR, and a per-branch push rate;...` |  |  | One-line description of the push-cadence check in the generated reference. |
+| `push_cadence.sw_branch_rate` | `6 entries` |  |  | Switch guards.branchPushRate (default on): warn when a push exceeds a rule of branch_rules (the list is empty unless an owner or project sets it). |
+| `push_cadence.sw_cadence` | `6 entries` |  |  | Switch guards.pushCadence (default on): warn when a push to a branch with an open PR exceeds max_pushes_per_pr or comes within min_gap_s of the previous one. |
+| `push_cadence.sw_deny` | `6 entries` |  |  | Switch guards.pushDenylist (default on): hold a push to a branch matching deny_branches (the list is empty unless an owner or project sets it). |
+| `push_cadence.sw_metrics` | `6 entries` |  |  | Switch guards.pushCadenceMetrics (default on): count pushes, warnings, holds, the n-th push of a PR and PR size at create (the metric_* names below). |
+| `push_cadence.sw_pr_size` | `6 entries` |  |  | Switch guards.prSizeWarn (default on): warn at gh pr create / gh pr ready when the branch diff has more than pr_size_max_lines changed non-test lines. |
+| `push_cadence.test_globs` | `9 items` |  |  | Globs of test files, left out of the PR size. A star matches within one path part, two stars across parts, and the form two-stars-slash also matches no part. |
 
 ### advisory.toml / advisory
 
@@ -9363,7 +9414,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.check_scope` | `(function () {\n{source}\n;return typeof {entry} === 'function' ? {entry} : u...` |  |  | How a check's own files (its includes, then its script, joined by newlines) are evaluated in the one context a worker thread shares between all checks: as the body of a function, so the check's top-level declarations (its entry and helpers) stay private to it while the lib files are evaluated once per thread. The value it evaluates to must be the check's entry function. Placeholders: {entry} (script.entry), {source}. Measured 2026-10-09 (DECISIONS.md 1.111, one thread, the 16 shipped scripts): a context per check held 3.3 MB of interpreter heap (about 150 KB per check for the intrinsics, host bindings and lib files again), one shared context 1.0 MB. |
 | `script.cut_at_request_deadline` | `1` | `AH_ENGINE_SCRIPT_CUT_AT_DEADLINE` |  | 1 = a scripted check still running when its request's client stops waiting (client.deadline_ms minus daemon.reply_slack_ms) is interrupted there, and a check not yet started by then is not started: each such entry takes its check's failure policy while the entries answered in time keep the engine's answer, so a loaded machine costs single checks instead of the whole event (before, the reply came after the client had given up). Not counted as a script error. A check whose failure mode is closed (script.failure_mode_by_check) keeps only its own limit on a guard event. 0 = the checks run to their own limits whatever the client's deadline (the Node parity harness sets AH_ENGINE_SCRIPT_CUT_AT_DEADLINE=0 so its daemon answers every case, however loaded the machine). |
 | `script.enabled` | `1` | `AH_ENGINE_SCRIPT` |  | 1: a check whose script exists runs the script instead of its compiled port; 0: the compiled port always runs (the parity baseline). |
-| `script.engine_only_checks` | `88 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
+| `script.engine_only_checks` | `89 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
 | `script.entry` | `decide` |  |  | Global function a check script defines; it is called with the hook payload and returns the verdict. |
 | `script.exec_max_calls` | `64` |  |  | Most `ah.exec` runs one script call may start; past it the call answers null. |
 | `script.exec_output_max_bytes` | `4194304` |  | bytes | Largest stdout (and, separately, stderr) `ah.exec` hands back; the rest is cut and `truncated` is set. |
@@ -17362,6 +17413,11 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `pair_rule_fired` | counter | calls | event, kind | Answers R-pair delivered (switch on), by hook event and kind (unnamed = a spawn denied, unpaired, agent_without_task, inexact_owner). |
 | `pair_rule_observed` | counter | calls | event, result | Facts the R-pair check computed, by hook event and result (PreToolUse: named, unnamed; with guards.pairRuleByTaskId on an unnamed spawn is counted instead as paired_by_task_id = its description names an open task, unnamed_unverified = it names a number and the task list is unreadable (denied), unnamed_ref_unclear = its leading reference cannot be read exactly (denied), unnamed_other_owner = the task is open but another agent owns it (denied), unnamed_duplicate_task = two store files carry the same task id (denied), unnamed_owner_unverified = the task's owner field is not text (denied), unnamed_closed_task = the task is not open, unnamed_no_task = it names no existing task; PostToolUse: paired, unpaired; Stop: clean, agent_without_task, inexact_owner), counted with the switch on or off. Unnamed-spawn rate = (unnamed + unnamed_no_task + unnamed_ref_unclear + unnamed_closed_task + unnamed_other_owner + unnamed_duplicate_task + unnamed_owner_unverified + unnamed_unverified + paired_by_task_id) / all PreToolUse; unpaired-stop rate = (agent_without_task + inexact_owner) / all Stop. |
 | `pair_rule_suppressed` | counter | calls | reason | Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent). |
+| `push_cadence_denied` | counter | calls |  | Pushes the push-cadence check held because the branch matched deny_branches. |
+| `push_cadence_pr_pushes` | counter | calls | n | Counted pushes to open PRs by their number within the PR (label n: le_<bound> or gt_<last bound> of push_buckets); the pushes-per-PR distribution. |
+| `push_cadence_pr_size` | counter | calls | bucket | PRs opened with gh pr create by their changed non-test lines (label bucket: le_<bound> or gt_<last bound> of size_buckets). |
+| `push_cadence_push` | counter | calls | kind | Pushes the push-cadence check saw, by kind (counted = to a branch with an open PR, no_pr = no open PR, exempt). |
+| `push_cadence_warned` | counter | calls | rule | Warnings the push-cadence check gave, by rule (per_pr, gap, branch_rate, pr_size). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |

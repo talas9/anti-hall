@@ -179,6 +179,7 @@ mod mesh_group_union;
 mod mesh_read_primary_hops;
 mod mesh_shipped_commands_never_unable;
 mod monitor_engine_only;
+mod push_cadence;
 mod refresh_cli;
 mod regex_latch;
 mod relayed_text_guards;

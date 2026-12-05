@@ -122,6 +122,8 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- jev_weekly.notice: ... is ready to switch ....
 	- standdown.msg: spawning is stopped (...); doing this inline is allowed.
 	- merge_side_pick.msg: a push follows a one-sided conflict resolution with no tests.
+	- push_cadence.deny: a push to ... is held: agents never push to this branch.
+	- push_cadence.warn: push #... to open-PR branch ... (limit ...).
 	- ship_it.block: L-risk file ... edited with no PLAN.md.
 	- ship_it.adv: ... is missing from the plan phase file list.
 	- scan_throttle.group: a grouped command contains a heavy project scan.

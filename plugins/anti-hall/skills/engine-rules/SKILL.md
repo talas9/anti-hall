@@ -126,6 +126,8 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `jev_weekly.notice` (skill): ... is ready to switch .... Instead: run /anti-hall:jev.
 - `standdown.msg` (skill): spawning is stopped (...); doing this inline is allowed. Why: No agent can be spawned right now, so a guard that only says 'delegate' would leave no way forward.
 - `merge_side_pick.msg` (skill): a push follows a one-sided conflict resolution with no tests. Why: taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes, and nothing has verified the result. Instead: verify the conflict resolution before pushing.
+- `push_cadence.deny` (skill): a push to ... is held: agents never push to this branch. Instead: push your work branch and open a PR; the owner pushes this branch.
+- `push_cadence.warn` (skill): push #... to open-PR branch ... (limit ...). Instead: batch commits locally; push when the PR is ready, to fix CI, or for review comments.
 - `ship_it.block` (skill): L-risk file ... edited with no PLAN.md. Why: This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need plan mode and a PLAN.md before code. Instead: create PLAN.md (repo root) first.
 - `ship_it.adv` (skill): ... is missing from the plan phase file list. Why: It may be a legitimate shared-file touch (`files:` is free text, so false positives happen) or scope drift. Instead: check the phase scope in PLAN.md.
 - `scan_throttle.group` (skill): a grouped command contains a heavy project scan. Instead: consider running the scan background-throttled, e.g. `... <that command>`.

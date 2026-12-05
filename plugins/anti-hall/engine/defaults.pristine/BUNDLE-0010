@@ -635,7 +635,7 @@ doc = "Block heading when wrapper candidates exceed the configured cap. Placehol
 value = "wrapper parse ambiguous: {cmd}"
 |AH-END
 |AH-ENTRY-0
-layers.toml	9864	cca67a5a975aec2b095777632170338c5ef7f2208bfd98b72fe43fa06e52069d
+layers.toml	10045	5046ff1154775798894a50ec09af213ea3cd640aacf4bd307548a6c6734cba68
 # ah-engine rule and settings layers (shipped < user < project). Same format as engine.toml.
 #
 # Layers, lowest first: the shipped plugin files, the user (host) files under the base directory (`~/.anti-hall`), then the project
@@ -739,7 +739,10 @@ value = []
 
 [layers.project_settings]
 doc = "Settings a project file may set, each as `key:direction`, direction being the stricter one: `up` (a higher number), `down` (a lower number), `on` (true), `off` (false), `add` (a list may only gain entries). A setting not listed is refused in a project file."
-value = ["speculation_guard.max_blocks:up", "task_guard.max_blocks:up"]
+value = [
+  "speculation_guard.max_blocks:up", "task_guard.max_blocks:up", "push_cadence.max_pushes_per_pr:down", "push_cadence.min_gap_s:up",
+  "push_cadence.pr_size_max_lines:down", "push_cadence.branch_rules:add", "push_cadence.deny_branches:add",
+]
 
 [layers.explain_rule_prefix]
 doc = "`config explain <prefix><rule id>` explains a rule instead of a setting."

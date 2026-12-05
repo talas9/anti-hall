@@ -1,0 +1,222 @@
+//! push-cadence (GH #1297 part B): a push to a branch with an open PR is counted and warned past a threshold, a push to a branch with no
+//! open PR is never PR churn, a per-branch rate rule and a push denylist come from the repo's own project file, and a large PR is
+//! flagged at `gh pr create` without counting test files. Real git repositories under a scratch home; no network.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
+
+use crate::common::testtmp;
+
+use ah_engine::reqenv::RequestEnv;
+use serde_json::json;
+
+fn home(tag: &str) -> String {
+    let d = testtmp::path(format!("ah-pc-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(d.join(".anti-hall")).unwrap();
+    std::fs::canonicalize(&d).unwrap().to_string_lossy().into_owned()
+}
+
+fn git(dir: &str, args: &[&str]) -> bool {
+    std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-C", dir])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// A repository with one commit on `main` (also its `origin/main`), checked out on `branch`; `project` is the text of its
+/// `.anti-hall/engine.toml` when given.
+fn repo(h: &str, branch: &str, project: Option<&str>) -> String {
+    let r = format!("{h}/repo");
+    std::fs::create_dir_all(&r).unwrap();
+    assert!(git(&r, &["init", "-q"]));
+    std::fs::write(format!("{r}/f.txt"), "base\n").unwrap();
+    assert!(git(&r, &["add", "."]) && git(&r, &["commit", "-qm", "base"]));
+    assert!(git(&r, &["update-ref", "refs/remotes/origin/main", "HEAD"]));
+    if branch != "main" {
+        assert!(git(&r, &["checkout", "-qb", branch]));
+    }
+    if let Some(p) = project {
+        std::fs::create_dir_all(format!("{r}/.anti-hall")).unwrap();
+        std::fs::write(format!("{r}/.anti-hall/engine.toml"), p).unwrap();
+    }
+    r
+}
+
+fn run(h: &str, cwd: &str, cmd: &str) -> String {
+    let env = RequestEnv::from_pairs(vec![("HOME".to_string(), h.to_string())]);
+    let p = json!({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": "s1", "hook_event_name": "PreToolUse"});
+    format!("{:?}", ah_engine::script::run_forced("push-cadence", &p, &json!({}), "PreToolUse", &env))
+}
+
+fn count_warned(v: &str, n: u32) -> bool {
+    v.contains(&format!("push #{n} to open-PR branch"))
+}
+
+#[test]
+fn pushes_past_the_threshold_on_an_open_pr_warn_with_the_order() {
+    let h = home("count");
+    let r = repo(&h, "feat", None);
+    run(&h, &r, "gh pr create --fill");
+    for n in 1..=5 {
+        let v = run(&h, &r, "git push origin feat");
+        assert!(!v.contains("push #"), "push {n} is inside the default limit of 5: {v}");
+    }
+    let v = run(&h, &r, "git push origin feat");
+    assert!(count_warned(&v, 6), "the 6th push to an open PR draws no warning: {v}");
+    assert!(v.contains("Do now: batch commits locally; push when the PR is ready, to fix CI, or for review comments."), "{v}");
+    assert!(!v.contains("block"), "the push cadence warns, it never blocks: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_quick_second_push_to_an_open_pr_warns_about_the_gap() {
+    let h = home("gap");
+    let r = repo(&h, "feat", None);
+    run(&h, &r, "gh pr create --fill");
+    let first = run(&h, &r, "git push origin feat");
+    assert!(!first.contains("after the last push"), "the first push has no previous one: {first}");
+    let second = run(&h, &r, "git push origin feat");
+    assert!(second.contains("after the last push (min 120s)"), "a push seconds after the last one is not flagged: {second}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn pushes_to_a_branch_with_no_open_pr_are_not_pr_churn() {
+    let h = home("nopr");
+    let r = repo(&h, "main", None);
+    for n in 1..=10 {
+        let v = run(&h, &r, "git push origin main");
+        assert!(!v.contains("push #") && !v.contains("after the last push"), "push {n} to a branch with no PR was counted: {v}");
+    }
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn merging_the_pr_ends_the_count() {
+    let h = home("ended");
+    let r = repo(&h, "feat", None);
+    run(&h, &r, "gh pr create --fill");
+    for _ in 0..6 {
+        run(&h, &r, "git push origin feat");
+    }
+    run(&h, &r, "gh pr merge --squash");
+    let v = run(&h, &r, "git push origin feat");
+    assert!(!v.contains("push #"), "a push after the PR ended still counts: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_project_file_can_tighten_the_threshold() {
+    let h = home("tight");
+    let r = repo(&h, "feat", Some("[push_cadence]\nmax_pushes_per_pr = 2\n"));
+    run(&h, &r, "gh pr create --fill");
+    run(&h, &r, "git push origin feat");
+    run(&h, &r, "git push origin feat");
+    let v = run(&h, &r, "git push origin feat");
+    assert!(v.contains("push #3 to open-PR branch feat (limit 2)"), "the project limit of 2 is not in effect: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_project_file_cannot_loosen_the_threshold() {
+    let h = home("loose");
+    let r = repo(&h, "feat", Some("[push_cadence]\nmax_pushes_per_pr = 50\n"));
+    run(&h, &r, "gh pr create --fill");
+    for _ in 0..5 {
+        run(&h, &r, "git push origin feat");
+    }
+    let v = run(&h, &r, "git push origin feat");
+    assert!(count_warned(&v, 6), "a project raised the limit above the shipped one: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_branch_rate_rule_warns_once_exceeded_with_no_pr_involved() {
+    let h = home("rate");
+    let rules = "[push_cadence]\nbranch_rules = [\"release 1 3600\"]\n";
+    let r = repo(&h, "release", Some(rules));
+    let first = run(&h, &r, "git push origin release");
+    assert!(!first.contains("per 60 min"), "the first push is inside the rate: {first}");
+    let second = run(&h, &r, "git push origin release");
+    assert!(second.contains("release: push beyond 1 per 60 min (1 already)"), "the second push inside the hour is not flagged: {second}");
+    // a branch the glob does not match is never rate limited
+    let other = repo(&home("rate2"), "feat", Some(rules));
+    run(&h, &other, "git push origin feat");
+    let v = run(&h, &other, "git push origin feat");
+    assert!(!v.contains("per 60 min"), "a rule leaked onto a branch its glob does not match: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_denylisted_branch_push_is_held_for_every_way_to_name_it() {
+    let h = home("deny");
+    let deny = "[push_cadence]\ndeny_branches = [\"release/**\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    let held = |v: &str| v.contains("a push to release/1 is held") || v.contains("agents never push");
+    assert!(held(&run(&h, &r, "git push origin release/1")), "an explicit push to a denylisted branch passed");
+    assert!(held(&run(&h, &r, "git push origin HEAD:release/1")), "a refspec to a denylisted branch passed");
+    assert!(held(&run(&h, &r, "git push origin +feat:refs/heads/release/1")), "a full-ref destination passed");
+    assert!(held(&run(&h, &r, "git push --mirror origin")), "a mirror push could update a denylisted branch and passed");
+    let ok = run(&h, &r, "git push origin feat");
+    assert!(!ok.contains("agents never push") && !ok.contains("held"), "a push to an allowed branch was held: {ok}");
+    // a bare push from a denylisted branch
+    let on = repo(&home("deny2"), "release/2", Some(deny));
+    assert!(held(&run(&h, &on, "git push")), "a bare push from a denylisted branch passed");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn with_no_denylist_nothing_is_held() {
+    let h = home("nodeny");
+    let r = repo(&h, "release/1", None);
+    let v = run(&h, &r, "git push --mirror origin");
+    assert!(!v.contains("held"), "an empty denylist held a push: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+/// `n` lines of text in a new file of the repository, committed.
+fn add_lines(r: &str, path: &str, n: usize) {
+    let full = format!("{r}/{path}");
+    std::fs::create_dir_all(std::path::Path::new(&full).parent().unwrap()).unwrap();
+    std::fs::write(&full, "x\n".repeat(n)).unwrap();
+    assert!(git(r, &["add", "."]) && git(r, &["commit", "-qm", "add"]));
+}
+
+#[test]
+fn a_large_pr_is_flagged_at_create_and_test_files_do_not_count() {
+    let h = home("size");
+    let r = repo(&h, "feat", None);
+    add_lines(&r, "src/big.rs", 400);
+    add_lines(&r, "tests/it/big.rs", 5000);
+    let ok = run(&h, &r, "gh pr create --base main --fill");
+    assert!(!ok.contains("changed non-test lines"), "400 source lines plus 5000 test lines drew the size warning: {ok}");
+    add_lines(&r, "src/more.rs", 400);
+    let v = run(&h, &r, "gh pr create --base main --fill");
+    assert!(v.contains("PR has 800 changed non-test lines (limit 700)"), "800 source lines drew no size warning: {v}");
+    assert!(v.contains("Do now: split it into smaller PRs"), "{v}");
+    let ready = run(&h, &r, "gh pr ready");
+    assert!(ready.contains("PR has 800 changed non-test lines"), "gh pr ready is not checked: {ready}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_fresh_exempt_marker_silences_and_stops_counting() {
+    let h = home("exempt");
+    // an exemption loosens, so it comes from the owner's settings file, never from a project file
+    std::fs::write(format!("{h}/.anti-hall/settings.json"), r#"{"push_cadence":{"exempt_markers":["order-{session}.flag 600"]}}"#).unwrap();
+    let r = repo(&h, "feat", None);
+    run(&h, &r, "gh pr create --fill");
+    std::fs::write(format!("{h}/order-s1.flag"), "x").unwrap();
+    for _ in 0..8 {
+        let v = run(&h, &r, "git push origin feat");
+        assert!(!v.contains("push #") && !v.contains("after the last push"), "a push under an active order was warned: {v}");
+    }
+    std::fs::remove_file(format!("{h}/order-s1.flag")).unwrap();
+    // the exempt pushes were not counted: the first counted push is #1 and draws nothing
+    let v = run(&h, &r, "git push origin feat");
+    assert!(!v.contains("push #"), "exempt pushes were counted: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
