@@ -1937,26 +1937,6 @@ fn installed_plugin_root() -> Option<PathBuf> {
     has_defaults_index(&root).then(|| canonical(root))
 }
 
-/// The host's OWN plugin root (#1282), the only root the install record may name: the root the host's variables (or this binary's
-/// own place) name, never one an operator override chose. `None` while the engine's plugin-root variable is set (the operator
-/// named the plugin), and a `--plugin-root` flag is skipped in favour of the host's variables. `root` is the launcher's root from
-/// `args` and the host variables.
-fn host_plugin_root(
-    args: &[String],
-    root_envs: &[String],
-    root: Option<&PathBuf>,
-    override_env: &str,
-) -> Option<PathBuf> {
-    if env_nonempty(override_env).is_some() {
-        return None;
-    }
-    if args.iter().any(|a| a == "--plugin-root") {
-        plugin_root(&[], root_envs)
-    } else {
-        root.cloned()
-    }
-}
-
 /// The plugin root exactly as the caller wrote it (the `--plugin-root` pair, else the environment): the doctor shows paths the way
 /// the engine's doctor does, without resolving symbolic links.
 fn raw_plugin_root(args: &[String], env_name: &str) -> Option<PathBuf> {
@@ -2011,7 +1991,6 @@ pub fn run() -> i32 {
         .as_ref()
         .map(|r| r.join(builtin::CFG_REL_DIR))
         .unwrap_or_default();
-    let host_root = host_plugin_root(&args, &root_envs, root.as_ref(), boot_plugin_env);
     let s = Settings::load(&cfg_dir);
 
     // the launcher's own limits and its failure log, from the settings (or the built-in copy)
@@ -2051,13 +2030,10 @@ pub fn run() -> i32 {
         rotate_min_s: s.num("launcher.log_rotate_min_s"),
     };
     let _ = LOG.set(log);
-    // #1282: an install made before the install record existed records the plugin it runs from, once (the record names no usable
-    // root yet). The candidate is the host's own plugin (its plugin-root variable, or the plugin this binary sits in), never one a
-    // caller names (`--plugin-root`, the engine's plugin-root override). Never overwrites a usable root, deletes nothing, and a
-    // failure never fails the launch.
-    if let Some(r) = &host_root {
-        crate::install::migrate_install_record(&s, &state_dir, r);
-    }
+    // #1282: the install record is kept in step with the host's live hook root (the one source of truth), so a record made before it
+    // existed, one planted with another root and one left by an older plugin version all heal here. Never a root a caller names
+    // (`--plugin-root`, a plugin-root variable); deletes nothing, and a failure never fails the launch.
+    let _ = crate::install::sync_install_record(&s, &state_dir, home.as_deref());
     if !s.bad_files.is_empty() {
         limits::bump(Ctr::ConfigFallback);
         if let Some(l) = LOG.get() {
@@ -2135,7 +2111,7 @@ pub fn run() -> i32 {
                 &state_dir,
                 &base,
                 cfg_root.as_deref().or(root.as_deref()),
-                host_root.as_deref(),
+                home.as_deref(),
                 &cli::forwarded(&args)[1..],
             );
         }
@@ -2149,7 +2125,7 @@ pub fn run() -> i32 {
                 &state_dir,
                 &base,
                 cfg_root.as_deref().or(root.as_deref()),
-                host_root.as_deref(),
+                home.as_deref(),
                 &cli::forwarded(&args)[1..],
             );
         }

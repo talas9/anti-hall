@@ -186,66 +186,27 @@ fn uninstall_removes_only_the_shipped_names() {
     assert_eq!(names(&codex.join("agents")), vec!["ah-mine.toml".to_string()]);
 }
 
-/// #1282: `install-codex` records the plugin root its hooks run from in the engine's install record when none is recorded (a dry run
-/// records nothing), and never replaces a usable root another installer recorded.
+/// #1282: `install-codex` brings the install record in step with the ONE source of truth, the root the host's own global hooks file
+/// runs hooks from (`bootstrap::recorded_root`): a dry run records nothing, a global install records the root it just wrote into the global hooks, and a planted root is replaced by it.
 #[test]
-fn install_records_the_plugin_root_only_when_no_usable_root_is_recorded() {
+fn install_records_only_the_live_hook_root() {
     let rec = |home: &Path| home.join("eng").join(ah_engine::bootstrap::INSTALL_FILE);
+    let root_of = |home: &Path| -> Option<std::path::PathBuf> {
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rec(home)).ok()?).ok()?;
+        std::fs::canonicalize(v[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str()?).ok()
+    };
     let (tmp, _) = setup("rec-dry", b"[features]\nhooks = true\n");
     run(tmp.path(), &["--global", "--dry-run"]);
     assert!(!rec(tmp.path()).exists(), "a dry run records nothing");
-    let (tmp, _) = setup("rec-missing", b"[features]\nhooks = true\n");
-    run(tmp.path(), &["--global"]);
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rec(tmp.path())).unwrap()).unwrap();
-    let got = v[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().unwrap();
-    assert_eq!(std::fs::canonicalize(got).unwrap(), std::fs::canonicalize(common::plugin_root()).unwrap(), "{v}");
-    let (tmp, _) = setup("rec-kept", b"[features]\nhooks = true\n");
-    let other = tmp.path().join("other-plugin");
-    std::fs::create_dir_all(other.join(ah_engine::bootstrap::DEFAULTS_DIR)).unwrap();
-    std::fs::write(ah_engine::bootstrap::index_path(&other), "").unwrap();
-    let text = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: other.display().to_string(), "source": "release" }).to_string();
+    let (tmp, _) = setup("rec-global", b"[features]\nhooks = true\n");
+    let planted = tmp.path().join("planted-plugin");
+    std::fs::create_dir_all(planted.join(ah_engine::bootstrap::DEFAULTS_DIR)).unwrap();
+    std::fs::write(ah_engine::bootstrap::index_path(&planted), "").unwrap();
+    let text = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: planted.display().to_string(), "source": "release" }).to_string();
     std::fs::create_dir_all(tmp.path().join("eng")).unwrap();
     std::fs::write(rec(tmp.path()), &text).unwrap();
     run(tmp.path(), &["--global"]);
-    assert_eq!(std::fs::read_to_string(rec(tmp.path())).unwrap(), text, "a usable recorded root is never replaced");
-}
-
-/// #1282 round 5: `install-codex --root <dir>` naming a plugin that is not the host's OWN root (`bootstrap::is_host_root`: the host's
-/// variables or this binary's checkout) installs the hooks but writes no install record: an override root is never recorded.
-#[test]
-fn install_records_no_root_an_override_names() {
-    let rec = |home: &Path| home.join("eng").join(ah_engine::bootstrap::INSTALL_FILE);
-    let (tmp, _) = setup("rec-override", b"[features]\nhooks = true\n");
-    let copy = tmp.path().join("copy-plugin");
-    let ok = std::process::Command::new("cp").arg("-R").arg(common::plugin_root()).arg(&copy).status().unwrap();
-    assert!(ok.success() && ah_engine::bootstrap::index_path(&copy).is_file(), "a usable plugin copy");
-    let out = crate::common::engine_command(BIN)
-        .args(["install-codex", "--root"])
-        .arg(&copy)
-        .arg("--global")
-        .env("HOME", tmp.path())
-        .env("CODEX_HOME", tmp.path().join(".codex"))
-        .env("AH_ENGINE_DIR", tmp.path().join("eng"))
-        .current_dir(tmp.path())
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(tmp.path().join(".codex").join(ah_engine::defaults::text("codex_install.hooks_file")).is_file(), "the install ran");
-    assert!(!rec(tmp.path()).exists(), "an override root is never recorded");
-    // the host's own variable naming that copy makes it the host's root: recorded (the documented way to record a Codex-only install)
-    let out = crate::common::engine_command(BIN)
-        .args(["install-codex", "--root"])
-        .arg(&copy)
-        .arg("--global")
-        .env("HOME", tmp.path())
-        .env("CODEX_HOME", tmp.path().join(".codex"))
-        .env("AH_ENGINE_DIR", tmp.path().join("eng"))
-        .env("PLUGIN_ROOT", &copy)
-        .current_dir(tmp.path())
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(root_of(tmp.path()), std::fs::canonicalize(common::plugin_root()).ok(), "the live hook root replaces a planted one");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rec(tmp.path())).unwrap()).unwrap();
-    let got = v[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().unwrap();
-    assert_eq!(std::fs::canonicalize(got).unwrap(), std::fs::canonicalize(&copy).unwrap(), "{v}");
+    assert_eq!(v["source"], "release", "the other fields stay");
 }

@@ -45,18 +45,26 @@ fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
     })
 }
 
-/// The environment that points a command-line run at the owner-activated Orca (setup only: the plugin root and its state directory).
-fn orca_owner_env() -> [(&'static str, String); 2] {
+/// The environment that points a command-line run at the owner-activated Orca (setup only: the plugin root, its state directory and
+/// the home whose host hook settings name it).
+fn orca_owner_env() -> [(&'static str, String); 3] {
     let (root, state) = orca_activated_by_owner();
-    [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string())]
+    [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string()), ("HOME", host_home(state).display().to_string())]
 }
 
-/// The engine's install record in the state directory `state`, naming `root` as the installed plugin (#1282: the role gate reads the
-/// installed plugin, whatever root a flag or variable picks; a test build takes the isolated state directory for the account's own).
+/// The home beside the state directory `state` whose fake host hook settings name the installed plugin (#1282).
+fn host_home(state: &std::path::Path) -> PathBuf {
+    state.join("host-home")
+}
+
+/// The engine's install record in the state directory `state`, naming `root` as the installed plugin, and the host hook settings in
+/// [`host_home`] naming it too (#1282: the role gate trusts a record only while it names the host's live hook root; a test build takes
+/// the isolated state directory and HOME for the account's own). A run passes `HOME` = [`host_home`].
 fn install_record(state: &std::path::Path, root: &std::path::Path) {
     std::fs::create_dir_all(state).unwrap();
     let record = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: root.display().to_string() });
     std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
+    crate::common::host_hooks(&host_home(state), root);
 }
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -359,6 +367,8 @@ fn run_recorded(record: bool, argv: &[&str], extra: &[(&str, &str)], stdin: &str
     let tag = if record { "roles" } else { "roles-norecord" };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{tag}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
+    // the host hook settings name the checkout's plugin, with or without a record (#1282)
+    crate::common::host_hooks(&dir.join("home"), &plugin());
     if record {
         install_record(&dir.join("state"), &plugin());
     } else {
@@ -1196,9 +1206,11 @@ esac
     std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
     std::fs::write(trust, json!({"orca": orca.sha256}).to_string()).unwrap();
     install_record(&state, &root); // the owner installed this (edited, trusted) plugin: the role gate reads it
+    let home = host_home(&state);
     let env = [
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
+        ("HOME", home.to_str().unwrap()),
         ("ORCA_AGENT_SESSION_ID", "test"),
         ("ORCA_CLI_COMMAND", stub.to_str().unwrap()),
     ];
@@ -1510,7 +1522,14 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
     let (installed_s, attacker_s, state_s, stub_s) =
         (installed.display().to_string(), attacker.display().to_string(), state.display().to_string(), stub.display().to_string());
     // an agent caller (an agent marker) inside Orca
-    let agent = [("AH_ENGINE_DIR", state_s.as_str()), ("ORCA_AGENT_SESSION_ID", "s"), ("ORCA_CLI_COMMAND", stub_s.as_str()), ("CLAUDECODE", "1")];
+    let home_s = host_home(&state).display().to_string();
+    let agent = [
+        ("AH_ENGINE_DIR", state_s.as_str()),
+        ("HOME", home_s.as_str()),
+        ("ORCA_AGENT_SESSION_ID", "s"),
+        ("ORCA_CLI_COMMAND", stub_s.as_str()),
+        ("CLAUDECODE", "1"),
+    ];
     let owner_verb = ["restore", "/nonexistent/roles-installed-root"];
     // control: were the attacker's copy the installed plugin, its file would lift the lock (the verb runs and fails on its own terms)
     install_record(&state, &attacker);
@@ -1528,6 +1547,13 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
         assert_eq!(code, 77, "{argv:?} {extra:?}: {out} {err}");
         assert!(err.contains("owner-level verb") || err.contains("unresolved"), "{argv:?}: refused by the installed file's lock: {err}");
     }
+    // round 7: a planted record (it names the copy while the host hook settings still name the installed plugin) is never trusted,
+    // and the copy is not the live hook root either: the gate fails closed
+    let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
+    std::fs::write(&rec, json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: attacker_s }).to_string()).unwrap();
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "a planted record: {err}");
+    install_record(&state, &installed);
     // the owner's config file layer is read after the gate: a config file the caller names cannot reopen the verb to every role
     // (which would make it not owner-level, so no lock); the matrix row merges, so only `restore` changes
     let config = dir.join("caller-config.toml");
@@ -1589,11 +1615,15 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
     let warning = ah_engine::defaults::render("primary_proof.msg_record_broken", &[("path", &state.join(ah_engine::bootstrap::INSTALL_FILE).display())]);
     assert!(err.contains(&warning), "the broken record is warned about: {err}");
     std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
-    // control: the host's OWN root (its own plugin-root variable names it) keeps the pre-proof gate with no record, so the named
-    // file's own (off) lock answers, as before the proof (the thin client's start and every installer write the record, which closes it)
+    // round 7: a host plugin-root variable naming the copy no longer makes it the host's own root (only the host's hook settings do)
     let (code, _, err) =
         run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str()), ("CLAUDE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
-    assert_ne!(code, 77, "no record, the host's own root: the pre-proof gate: {err}");
+    assert_eq!(code, 77, "no record, a host variable names the copy: stays locked: {err}");
+    // control: the live hook root (the host's hook settings name it) keeps the pre-proof gate with no record, so the named file's own
+    // (off) lock answers, as before the proof (the thin client's start and every installer write the record, which closes it)
+    crate::common::host_hooks(&host_home(&state), &attacker);
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_ne!(code, 77, "no record, the live hook root: the pre-proof gate: {err}");
 }
 
 /// #1282 fail closed: when the install record names a plugin that cannot be loaded, the gate still runs, but the served harness's

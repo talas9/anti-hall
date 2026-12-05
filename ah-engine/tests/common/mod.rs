@@ -30,6 +30,21 @@ pub fn plugin_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
 }
 
+/// Fake host hook settings under the scratch home `home` (#1282): the host's global hooks file (`bootstrap::LIVE_HOOKS`), whose
+/// command names `root`'s hook wrapper: the one source of the plugin root an install record may name.
+#[allow(dead_code)] // not every test binary that includes this module records an install root
+pub fn host_hooks(home: &std::path::Path, root: &std::path::Path) {
+    let l = ah_engine::bootstrap::LIVE_HOOKS;
+    let f = home.join(l.hook_files[0]);
+    std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+    let cmd = format!("exec sh \"{}{}\" Stop --host codex", root.display(), l.marker);
+    let v = serde_json::json!({"hooks": {"Stop": [{"hooks": [{(l.command_key): cmd}]}]}});
+    // atomically: parallel tests may write the same home, and a reader never sees a half-written file
+    let tmp = f.with_extension(format!("tmp.{}.{:?}", std::process::id(), std::thread::current().id()));
+    std::fs::write(&tmp, v.to_string()).unwrap();
+    std::fs::rename(tmp, f).unwrap();
+}
+
 /// Build an engine (or wrapper) command before applying the fixture's own environment.
 pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     use ah_engine::{defaults, harness};

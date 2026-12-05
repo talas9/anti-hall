@@ -603,30 +603,26 @@ fn with_record_names<R>(s: &Settings, f: impl FnOnce(&ah_installrec::Names) -> R
     })
 }
 
-/// Record `root` as the installed plugin root in `state` through the one shared writer (#1282), keeping the record's other fields:
-/// `ah-hook install` and `ah-hook update` call it once each after a successful install. Only a usable root is recorded.
-pub(crate) fn record_installed_root(
-    s: &Settings,
-    state: &Path,
-    root: &Path,
-) -> std::io::Result<()> {
-    if !has_defaults_index(root) {
-        return Err(std::io::ErrorKind::NotFound.into());
-    }
-    with_record_names(s, |n| ah_installrec::write_root(state, n, root))
+/// THE plugin root the install record may name (#1282): the root the host's own hook configuration under `home` runs hooks from
+/// ([`crate::builtin::LIVE_HOOKS`], the same resolver and names as the engine's `bootstrap::recorded_root`). Never a plugin-root
+/// variable, a `--plugin-root` flag, the binary's own place or a live kit. `None`: no home, or nothing resolves.
+pub(crate) fn recorded_root(home: Option<&Path>) -> Option<PathBuf> {
+    ah_installrec::live_root(&crate::builtin::LIVE_HOOKS, home?, &has_defaults_index)
 }
 
-/// The migration of an install made before the record (#1282): record `root` only when the record in `state` names no usable root
-/// (missing, or broken: not a JSON object, which is replaced). Never overwrites a usable root, never deletes anything, and every error is swallowed (a launch never fails on it). True when it
-/// wrote.
-pub(crate) fn migrate_install_record(s: &Settings, state: &Path, root: &Path) -> bool {
+/// Bring the install record in `state` in step with [`recorded_root`] through the one shared writer (#1282), keeping the record's
+/// other fields: the thin client's install and update verbs and every thin-client start call it. A record naming another root
+/// (planted, or left by an older plugin version) is replaced; nothing resolving writes nothing. True when it wrote.
+pub(crate) fn sync_install_record(
+    s: &Settings,
+    state: &Path,
+    home: Option<&Path>,
+) -> std::io::Result<bool> {
     if state.as_os_str().is_empty() {
-        return false;
+        return Ok(false);
     }
-    with_record_names(s, |n| {
-        ah_installrec::ensure_root(state, n, root, &has_defaults_index)
-    })
-    .unwrap_or(false)
+    let live = recorded_root(home);
+    with_record_names(s, |n| ah_installrec::sync_root(state, n, live.as_deref()))
 }
 
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on
@@ -636,7 +632,7 @@ pub fn run(
     state: &Path,
     base: &Path,
     plugin_root: Option<&Path>,
-    record_root: Option<&Path>,
+    home: Option<&Path>,
     args: &[String],
 ) -> i32 {
     crate::limits::restore_cpu_limit(); // a maintenance verb, not a hook call
@@ -998,11 +994,8 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     link_installed(s, state, &[&engine_bin, &hook_bin]);
-    // the install record (#1282): the HOST's plugin root this install serves, for the engine's role gate and Primary proof; a root
-    // only an operator override names (the engine's plugin-root variable, a `--plugin-root` flag) is never recorded
-    if let Some(p) = record_root
-        && let Err(e) = record_installed_root(s, state, p)
-    {
+    // the install record (#1282): the host's live hook root, for the engine's role gate and Primary proof; never a root a caller names
+    if let Err(e) = sync_install_record(s, state, home) {
         r.rec("record_failed", &[("why", &e.to_string())]);
     }
     if r.verbose {
@@ -1233,17 +1226,23 @@ mod tests {
             ah_core::bootstrap::INSTALL_ROOT_FIELD
         );
         assert_eq!(s.text("atomic.tmp_suffix"), ah_core::bootstrap::TMP_SUFFIX);
+        assert_eq!(crate::builtin::LIVE_HOOKS, ah_core::bootstrap::LIVE_HOOKS);
     }
 
     #[test]
-    fn the_migration_writes_only_when_no_usable_root_is_recorded() {
-        let dir = std::env::temp_dir().join(format!("ah-migrate-{}", std::process::id()));
+    fn the_sync_records_only_the_live_hook_root_and_heals_any_other() {
+        let dir = std::env::temp_dir().join(format!("ah-sync-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let s = Settings::load(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults"),
         );
-        let (state, a, b) = (dir.join("state"), dir.join("a"), dir.join("b"));
-        for r in [&a, &b] {
+        let (home, state, live, planted) = (
+            dir.join("home"),
+            dir.join("state"),
+            dir.join("live"),
+            dir.join("planted"),
+        );
+        for r in [&live, &planted] {
             fs::create_dir_all(r.join(crate::builtin::CFG_REL_DIR)).unwrap();
             fs::write(
                 r.join(crate::builtin::CFG_REL_DIR)
@@ -1253,35 +1252,54 @@ mod tests {
             .unwrap();
         }
         let rec = state.join(crate::builtin::INSTALL_RECORD_FILE);
-        let root_of = || -> serde_json::Value {
-            serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&rec).unwrap_or_default())
-                .unwrap_or_default()[crate::builtin::INSTALL_RECORD_ROOT_FIELD]
-                .clone()
+        let root_of = || -> Option<PathBuf> {
+            serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&rec).ok()?).ok()?
+                [crate::builtin::INSTALL_RECORD_ROOT_FIELD]
+                .as_str()
+                .and_then(|p| fs::canonicalize(p).ok())
         };
-        // no state directory: nothing
-        assert!(!migrate_install_record(&s, Path::new(""), &a));
-        // missing record: written
-        assert!(migrate_install_record(&s, &state, &a));
-        assert_eq!(root_of(), a.display().to_string());
-        // an existing usable root: untouched (the other fields too)
+        // no state directory, no home, or no host hook configuration: nothing is written
+        assert!(!sync_install_record(&s, Path::new(""), Some(&home)).unwrap());
+        assert!(!sync_install_record(&s, &state, None).unwrap());
+        assert!(!sync_install_record(&s, &state, Some(&home)).unwrap());
+        assert!(!rec.exists());
+        // the host's own hook file names the live root: recorded
+        let hooks = home.join(crate::builtin::LIVE_HOOKS.hook_files[0]);
+        fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+        let cmd = format!(
+            "exec sh \"{}{}\" Stop",
+            live.display(),
+            crate::builtin::LIVE_HOOKS.marker
+        );
         fs::write(
-            &rec,
-            format!(r#"{{"plugin_root":"{}","source":"release"}}"#, a.display()),
+            &hooks,
+            serde_json::json!({"hooks": [{"command": cmd}]}).to_string(),
         )
         .unwrap();
-        let before = fs::read(&rec).unwrap();
-        assert!(!migrate_install_record(&s, &state, &b));
-        assert_eq!(fs::read(&rec).unwrap(), before);
-        // a broken record (not a JSON object) is replaced (#1282), and an unusable candidate is never recorded
+        assert!(sync_install_record(&s, &state, Some(&home)).unwrap());
+        assert_eq!(root_of(), fs::canonicalize(&live).ok());
+        assert!(
+            !sync_install_record(&s, &state, Some(&home)).unwrap(),
+            "in step: nothing to write"
+        );
+        // a planted root is replaced by the live one, the other fields kept
+        fs::write(
+            &rec,
+            format!(
+                r#"{{"plugin_root":"{}","source":"release"}}"#,
+                planted.display()
+            ),
+        )
+        .unwrap();
+        assert!(sync_install_record(&s, &state, Some(&home)).unwrap());
+        assert_eq!(root_of(), fs::canonicalize(&live).ok());
+        let v: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&rec).unwrap()).unwrap();
+        assert_eq!(v["source"], "release");
+        // a broken record (not a JSON object) is replaced too
         fs::write(&rec, "not json").unwrap();
-        assert!(migrate_install_record(&s, &state, &b));
-        assert_eq!(root_of(), b.display().to_string());
-        fs::write(&rec, "not json").unwrap();
-        assert!(!migrate_install_record(&s, &state, &dir.join("gone")));
-        assert_eq!(fs::read_to_string(&rec).unwrap(), "not json");
-        fs::remove_file(&rec).unwrap();
-        assert!(!migrate_install_record(&s, &state, &dir.join("gone")));
-        assert!(!rec.exists());
+        assert!(sync_install_record(&s, &state, Some(&home)).unwrap());
+        assert_eq!(root_of(), fs::canonicalize(&live).ok());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -227,91 +227,15 @@ fn roots_of_installed(home: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `w` with each home-variable spelling (`routine.live_hook_home_vars`) replaced by `home`, whole words only: `$HOME_OLD` is
-/// another variable and stays as written (it then fails to resolve and is reported).
-fn expand_home(w: &str, home: &str) -> String {
-    let vars = defaults::list("routine.live_hook_home_vars");
-    let (mut out, mut i) = (String::new(), 0);
-    while i < w.len() {
-        let rest = w.get(i..).unwrap_or_default();
-        let hit = vars
-            .iter()
-            .find(|v| rest.strip_prefix(**v).is_some_and(|after| v.ends_with('}') || !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')));
-        match hit {
-            Some(v) => {
-                out.push_str(home);
-                i += v.len();
-            }
-            None => {
-                let c = rest.chars().next().unwrap_or_default();
-                out.push(c);
-                i += c.len_utf8().max(1);
-            }
-        }
-    }
-    out
-}
-
-/// Split a command into shell words: whitespace separates, single and double quotes group, a backslash escapes the next
-/// character outside single quotes. `None` for an unclosed quote or a trailing backslash. Not a shell: no expansion.
-fn split_words(cmd: &str) -> Option<Vec<String>> {
-    let (mut words, mut cur, mut open) = (Vec::new(), String::new(), false);
-    let (mut quote, mut chars) = (None::<char>, cmd.chars());
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some(q), _) if c == q => quote = None,
-            (Some('\''), _) => cur.push(c),
-            (_, '\\') => cur.push(chars.next()?),
-            (Some(_), _) => cur.push(c),
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                open = true;
-            }
-            (None, _) if c.is_whitespace() => {
-                if open || !cur.is_empty() {
-                    words.push(std::mem::take(&mut cur));
-                    open = false;
-                }
-            }
-            (None, _) => cur.push(c),
-        }
-    }
-    if quote.is_some() {
-        return None;
-    }
-    if open || !cur.is_empty() {
-        words.push(cur);
-    }
-    Some(words)
-}
-
-/// The plugin directory a hook command runs from: the command is split into shell words (quotes and escapes decoded), `$HOME` /
-/// `${HOME}` / `~` expanded (`routine.live_hook_home_vars`, `routine.live_hook_tilde`), and the word that matches
-/// `routine.live_hook_root_rx` gives the root (group 1). A word that holds a whole nested command (`sh -c '...'`) is searched too.
-/// A candidate that cannot become an absolute path (an unknown variable, a relative path, broken quoting) goes to `unresolved`.
+/// The plugin directory a hook command runs from, through the one hook-command reader the install record's resolver shares
+/// ([`ah_installrec::command_roots`]): shell words decoded, `$HOME` / `${HOME}` / `~` expanded (`routine.live_hook_home_vars`,
+/// `routine.live_hook_tilde`), and the word that matches `routine.live_hook_root_rx` gives the root (group 1). A candidate that
+/// cannot become an absolute path (an unknown variable, a relative path, broken quoting) goes to `unresolved`.
 fn live_candidates(cmd: &str, home: &str, re: &regex::Regex, depth: u8, roots: &mut Vec<PathBuf>, unresolved: &mut Vec<String>) {
-    let Some(words) = split_words(cmd) else {
-        if cmd.contains(t("routine.live_hook_marker")) {
-            unresolved.push(cmd.to_string());
-        }
-        return;
-    };
-    let tilde = t("routine.live_hook_tilde");
-    for w in words {
-        let mut w = expand_home(&w, home);
-        if let Some(tail) = w.strip_prefix(tilde).filter(|t| t.is_empty() || t.starts_with('/')) {
-            w = format!("{home}{tail}");
-        }
-        if let Some(root) = re.captures(&w).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()) {
-            if root.starts_with('/') && !root.contains(['$', '`']) {
-                roots.push(PathBuf::from(root));
-            } else {
-                unresolved.push(root);
-            }
-        } else if depth > 0 && w.contains(char::is_whitespace) {
-            live_candidates(&w, home, re, depth - 1, roots, unresolved);
-        }
-    }
+    let vars = defaults::list("routine.live_hook_home_vars");
+    let root_of = |w: &str| re.captures(w).and_then(|c| c.get(1)).map(|m| m.as_str().to_string());
+    let words = ah_installrec::Words { home_vars: &vars, tilde: t("routine.live_hook_tilde"), root_of: &root_of, marker: t("routine.live_hook_marker") };
+    ah_installrec::command_roots(cmd, home, &words, depth, roots, unresolved);
 }
 
 /// The plugin roots the LIVE hook commands run from, and the candidates that could not be resolved to a path: every `command`
@@ -423,15 +347,13 @@ fn write_record(tg: &Target, record: &Value) -> std::io::Result<()> {
     ah_installrec::write(&tg.state, &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
 }
 
-/// The plugin root the install record names after an install or a rollback (#1282): the first install root that is the host's OWN
-/// ([`crate::bootstrap::is_host_root`], the role gate's check), else the root the record already names (kept: a run with no host root
-/// writes no root of its own). A root only `routine.env_roots`, `routine.env_primary_root` or a plugin-root override chose is never
-/// recorded. `Null`: no root at all.
-fn record_root(tg: &Target) -> Value {
-    if let Some(r) = tg.roots.iter().find(|r| crate::bootstrap::is_host_root(r)) {
-        return json!(r);
+/// The plugin root the install record names after an install or a rollback (#1282): [`crate::bootstrap::recorded_root`], the root
+/// the host's own hook configuration runs hooks from, and nothing a variable, flag or the record itself says. `None`: no root field.
+fn with_recorded_root(mut record: Value) -> Value {
+    if let (Some(r), Some(o)) = (crate::bootstrap::recorded_root(), record.as_object_mut()) {
+        o.insert(crate::bootstrap::INSTALL_ROOT_FIELD.to_string(), json!(r));
     }
-    read_record(tg).get(crate::bootstrap::INSTALL_ROOT_FIELD).filter(|v| v.is_string()).cloned().unwrap_or(Value::Null)
+    record
 }
 
 fn read_record(tg: &Target) -> Value {
@@ -1317,12 +1239,10 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                     .and_then(|m| serde_json::from_str::<Value>(&m).ok())
                     .map(|m| m["from"].clone())
                     .unwrap_or(Value::Null);
-                let record = json!({
+                let record = with_recorded_root(json!({
                     "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
                     "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
-                    (crate::bootstrap::INSTALL_ROOT_FIELD): from.get(crate::bootstrap::INSTALL_ROOT_FIELD).filter(|v| v.is_string()).cloned()
-                        .unwrap_or_else(|| record_root(&tg)),
-                });
+                }));
                 if let Err(e) = write_record(&tg, &record) {
                     log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
                 }
@@ -1590,12 +1510,11 @@ fn do_install(
         log.say(clean.human.clone());
     }
     let kept = prune_deploys(tg, &jdir);
-    let record = json!({
+    let record = with_recorded_root(json!({
         "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
         "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
         "deploy": jdir.display().to_string(),
-        (crate::bootstrap::INSTALL_ROOT_FIELD): record_root(tg),
-    });
+    }));
     if let Err(e) = write_record(tg, &record) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
     }
@@ -2147,7 +2066,7 @@ mod tests {
     /// #481 review: the word splitter decodes quotes and escapes without an extra dependency.
     #[test]
     fn words_are_split_with_quotes_and_escapes() {
-        assert_eq!(split_words(r#"a "b c" 'd e' f\ g"#), Some(vec!["a".into(), "b c".into(), "d e".into(), "f g".into()]));
-        assert_eq!(split_words("a \"b"), None);
+        assert_eq!(ah_installrec::split_words(r#"a "b c" 'd e' f\ g"#), Some(vec!["a".into(), "b c".into(), "d e".into(), "f g".into()]));
+        assert_eq!(ah_installrec::split_words("a \"b"), None);
     }
 }

@@ -132,7 +132,12 @@ impl Lab {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = crate::common::engine_command(BIN);
+        self.command_for(BIN)
+    }
+
+    /// [`Lab::command`] for another program (the deploy script).
+    fn command_for(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut cmd = crate::common::engine_command(program);
         cmd.current_dir(&self.top)
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", &self.state)
@@ -235,11 +240,11 @@ fn public_install_retires_a_dropped_lib_and_user_files_while_jev_is_unreachable(
     assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(BIN).unwrap());
 }
 
-/// #1282: the routine's install and its rollback write the install record through the one shared writer, naming the plugin root
-/// they installed (the role gate and the Primary proof read it), atomically (no temporary file left). Only the host's OWN root is
-/// recorded (`bootstrap::is_host_root`): a root only `AH_DEPLOY_ROOTS` names writes no root, and a later run keeps the recorded one.
+/// #1282: the routine's install and its rollback write the install record through the one shared writer, atomically (no temporary
+/// file left), naming ONLY the root the host's own hook settings run hooks from (`bootstrap::recorded_root`): no hook settings, no root
+/// (whatever `AH_DEPLOY_ROOTS` or a plugin-root variable names); a planted root is replaced by the live one on the next write.
 #[test]
-fn the_routine_install_and_rollback_record_the_installed_plugin_root() {
+fn the_routine_install_and_rollback_record_only_the_live_hook_root() {
     let lab = Lab::new("record");
     let record = || -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(lab.state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap_or_default()).unwrap_or_default()
@@ -252,19 +257,23 @@ fn the_routine_install_and_rollback_record_the_installed_plugin_root() {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with(&format!("{}{}", ah_engine::bootstrap::INSTALL_FILE, ah_engine::bootstrap::TMP_SUFFIX)))
     };
-    // the install root is only the one AH_DEPLOY_ROOTS names (no host variable names it): the record carries no root
-    let (code, _, text) = lab.install();
+    // no host hook settings: the install root AH_DEPLOY_ROOTS and the host variable name is never recorded
+    let (code, _, text) = lab.install_with(&lab.top.join("transaction"), &[("CLAUDE_PLUGIN_ROOT", &lab.root)]);
     assert_eq!(code, 0, "{text}");
     let first = record();
-    assert_eq!(root_of(&first), None, "an AH_DEPLOY_ROOTS-only root is never recorded: {first}");
+    assert_eq!(root_of(&first), None, "no hook settings, no root: {first}");
     assert!(first["sha"].is_string() && first["rolled_back_from"].is_null(), "{first}");
     assert!(no_tmp());
-    // a second install with the host's own variable naming the root, then its rollback (no host variable): the record says what is
-    // installed again, with the root the host named
+    // the host's hook settings name the live root: recorded, whatever plugin-root variable the call carries
+    common::host_hooks(&lab.home, &lab.root);
     let second = lab.top.join("transaction-2");
-    let (code, _, text) = lab.install_with(&second, &[("CLAUDE_PLUGIN_ROOT", &lab.root)]);
+    let (code, _, text) = lab.install_with(&second, &[("CLAUDE_PLUGIN_ROOT", &lab.source)]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(root_of(&record()), live, "the host's own root is recorded");
+    assert_eq!(root_of(&record()), live, "the live hook root is recorded");
+    // a planted root is replaced by the rollback's write (the record's own root is never carried over)
+    let mut planted = record();
+    planted[ah_engine::bootstrap::INSTALL_ROOT_FIELD] = serde_json::json!(lab.source);
+    std::fs::write(lab.state.join(ah_engine::bootstrap::INSTALL_FILE), planted.to_string()).unwrap();
     let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&second).args(["--yes", "--json"]).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{text}");
@@ -272,6 +281,42 @@ fn the_routine_install_and_rollback_record_the_installed_plugin_root() {
     assert!(rolled["rolled_back_from"].is_string(), "{rolled}");
     assert_eq!(root_of(&rolled), live, "{rolled}");
     assert!(no_tmp());
+}
+
+/// #1282 round 7: `sh scripts/engine-deploy.sh --deploy` from a checkout (the binary inside it, the script pointing the plugin-root
+/// variable at it, the checkout's plugin among the install roots) records the host's live hook root, never the checkout.
+#[test]
+fn the_deploy_script_never_records_the_checkout() {
+    let lab = Lab::new("script");
+    // a checkout: its plugin (the lab's tuned copy) and the engine binary inside its build tree, where the engine finds its checkout
+    let checkout = lab.top.join("checkout");
+    copy_tree(&lab.runtime, &checkout.join("plugins/anti-hall"));
+    std::fs::remove_file(checkout.join("plugins/anti-hall/engine/logic/lib/dropped-by-release.js")).unwrap(); // the lab's stray: not shipped
+    let bin = checkout.join("target/debug/ah-engine");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::copy(BIN, &bin).unwrap();
+    common::host_hooks(&lab.home, &lab.root);
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh");
+    let output = lab
+        .command_for("sh")
+        .env_remove("AH_ENGINE_PLUGIN_ROOT")
+        .env_remove("AH_DEPLOY_ROOTS")
+        .env("AH_DEPLOY_HOME", &lab.home)
+        .env("AH_DEPLOY_ENGINE_DIR", &lab.state)
+        .arg(&script)
+        .arg("--deploy")
+        .arg(&bin)
+        .arg("--dir")
+        .arg(&checkout)
+        .args(["--yes", "--force"])
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{text}");
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(lab.state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap()).unwrap();
+    let got = rec[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().and_then(|p| std::fs::canonicalize(p).ok());
+    assert_ne!(got, std::fs::canonicalize(checkout.join("plugins/anti-hall")).ok(), "the checkout is never recorded: {rec}");
+    assert_eq!(got, std::fs::canonicalize(&lab.root).ok(), "the live hook root is: {rec}\n{text}");
 }
 
 #[test]

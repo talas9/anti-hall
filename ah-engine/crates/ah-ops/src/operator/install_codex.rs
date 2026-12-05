@@ -212,12 +212,11 @@ fn go(p: &Parsed) -> Result<(), String> {
     // Everything that can fail on its content (hooks JSON, config markers, duplicate tables) has been checked by now: write last.
     let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
-    // the install record (#1282): the plugin root these hooks run from, when the record names no usable root yet (an install made by
-    // `update` or `ah-hook install` keeps its own root; the record is account-wide, a project-scoped Codex install never replaces it).
-    // Only the host's OWN root (the role gate's check): a `--root` or plugin-root override names no record
-    if !dry_run && crate::bootstrap::is_host_root(&root) {
-        let state = crate::paths::dir();
-        if let Err(e) = ah_installrec::ensure_root(&state, &super::routine::record_names(), &root, &crate::bootstrap::has_index) {
+    // the install record (#1282): brought in step with the ONE source of truth, the root the host's own hook configuration runs hooks
+    // from (`bootstrap::recorded_root`; a global install just rewrote it). Never the `--root` this call named.
+    if !dry_run {
+        let live = crate::bootstrap::recorded_root();
+        if let Err(e) = ah_installrec::sync_root(&crate::paths::dir(), &super::routine::record_names(), live.as_deref()) {
             warn(&defaults::render("routine.msg_record_failed", &[("why", &e)]));
         }
     }

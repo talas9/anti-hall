@@ -297,20 +297,25 @@ fn a_successful_update_records_the_plugin_root_and_keeps_the_rest_of_the_record(
         &sha,
         "--no-restart",
     ];
-    // a root only an operator names (`--plugin-root`, the engine's plugin-root variable) is never recorded
-    for envs in [
-        &[][..],
+    // no host hook settings: whatever root a caller names (`--plugin-root`, a plugin-root variable), nothing is recorded
+    let (code, out) = update_env(
+        &e,
+        &real_run,
         &[
             ("AH_ENGINE_PLUGIN_ROOT", e.root.as_path()),
             ("CLAUDE_PLUGIN_ROOT", e.root.as_path()),
-        ][..],
-    ] {
-        let (code, out) = update_env(&e, &real_run, envs);
-        assert_eq!(code, 0, "{out}");
-        assert!(record(&e)["plugin_root"].is_null(), "{envs:?}: {out}");
-    }
-    // the host's own root (its plugin-root variable) is
-    let (code, out) = update_env(&e, &real_run, &[("CLAUDE_PLUGIN_ROOT", e.root.as_path())]);
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(record(&e)["plugin_root"].is_null(), "{out}");
+    // the host's own hook settings name the live root: recorded, whatever a caller's variable names
+    let planted = Env::new("uh-record-planted");
+    e.host_hooks(&e.root);
+    let (code, out) = update_env(
+        &e,
+        &real_run,
+        &[("CLAUDE_PLUGIN_ROOT", planted.root.as_path())],
+    );
     assert_eq!(code, 0, "{out}");
     let rec = record(&e);
     assert!(
@@ -374,17 +379,18 @@ fn ah_hook_install_records_the_plugin_root_after_a_successful_install() {
         assert_eq!(o.status.code(), Some(0), "{out}");
         out
     };
-    // only the operator's `--plugin-root` names the plugin: installed, but no record
-    let out = install(false);
+    // no host hook settings: the caller's `--plugin-root` and plugin-root variable name the plugin, installed, but no record
+    let out = install(true);
     assert_eq!(
         std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
         ENGINE,
         "{out}"
     );
     assert!(!e.state.join("install.json").exists(), "{out}");
-    // the host's own plugin-root variable names it: recorded
+    // the host's own hook settings name it: recorded
     std::fs::remove_file(e.state.join("bin/ah-engine")).unwrap();
-    let out = install(true);
+    e.host_hooks(&e.root);
+    let out = install(false);
     assert_eq!(
         std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
         ENGINE,
@@ -400,7 +406,7 @@ fn ah_hook_install_records_the_plugin_root_after_a_successful_install() {
 }
 
 #[test]
-fn the_launcher_start_records_the_host_plugin_once_and_never_a_named_one() {
+fn the_launcher_start_records_only_the_live_hook_root_and_heals_a_planted_one() {
     let start = |e: &Env, host: bool, flag: bool| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
         c.env_clear()
@@ -422,9 +428,14 @@ fn the_launcher_start_records_the_host_plugin_once_and_never_a_named_one() {
             String::from_utf8_lossy(&o.stderr)
         );
     };
-    // missing record, the host's plugin: written
+    // a plugin only a caller names (a plugin-root variable, `--plugin-root`), no host hook settings: nothing written
+    let e = Env::new("mig-named");
+    start(&e, true, true);
+    assert!(!e.state.join("install.json").exists());
+    // the host's hook settings name the plugin: written
     let e = Env::new("mig-missing");
-    start(&e, true, false);
+    e.host_hooks(&e.root);
+    start(&e, false, false);
     assert!(
         same(
             record(&e)["plugin_root"].as_str().unwrap_or_default(),
@@ -433,24 +444,23 @@ fn the_launcher_start_records_the_host_plugin_once_and_never_a_named_one() {
         "{}",
         record(&e)
     );
-    // a plugin only a caller named (`--plugin-root`): nothing written
-    let e = Env::new("mig-named");
-    start(&e, false, true);
-    assert!(!e.state.join("install.json").exists());
-    // an existing usable root: untouched, byte for byte
+    // a record naming another usable root (planted, or an older plugin version) is replaced, its other fields kept
     let e = Env::new("mig-existing");
     let other = Env::new("mig-other");
+    e.host_hooks(&e.root);
     std::fs::create_dir_all(&e.state).unwrap();
     let text = format!(
         r#"{{"plugin_root":"{}","source":"release"}}"#,
         other.root.display()
     );
     std::fs::write(e.state.join("install.json"), &text).unwrap();
-    start(&e, true, false);
-    assert_eq!(
-        std::fs::read_to_string(e.state.join("install.json")).unwrap(),
-        text
+    start(&e, false, false);
+    let rec = record(&e);
+    assert!(
+        same(rec["plugin_root"].as_str().unwrap_or_default(), &e.root),
+        "{rec}"
     );
+    assert_eq!(rec["source"], "release");
 }
 
 /// `update --auto --dry-run` says what it decided; before, a switched-off automatic update printed nothing at all (exit 0), which
@@ -1053,6 +1063,8 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         assert_eq!(std::fs::read_to_string(&engine).unwrap(), ENGINE);
         // A same-version bundle still has to reconcile an independently stale live root.
         std::fs::write(actual.join("engine/logic/lib/dropped-again.js"), "stray").unwrap();
+        // the host's hook settings run the live kit's plugin (#1282): the record names it
+        e.host_hooks(&old);
         let (code, out) = update(
             &e,
             &[
@@ -1065,7 +1077,7 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         );
         assert_eq!(code, 0, "{out}");
         assert!(!actual.join("engine/logic/lib/dropped-again.js").exists());
-        // the live kit's path (#1282): the record names the plugin the daemon loads while the kit is live
+        // the live kit's plugin, because the host's hook settings name it (#1282), not because the kit is live
         assert!(
             same(record(&e)["plugin_root"].as_str().unwrap_or_default(), &old),
             "{}",

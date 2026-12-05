@@ -378,24 +378,35 @@ pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHar
 /// engine's own install record in the account's state directory, [`crate::bootstrap::owner_installed_root`]), never on the root a
 /// `--plugin-root` flag, a plugin-root variable or a state directory override chose; the verb itself still runs on that root
 /// afterwards. The harness files, the matrix, the lock and proof keys, the owner-force and proof reply texts and the pristine twins
-/// are all read from it. With no usable install record (missing or broken; a broken one is warned about on every read) the gate runs
-/// on the active snapshot as it did before the proof existed ONLY when that snapshot is the host's own plugin
-/// ([`crate::bootstrap::is_host_root`]; [`without_record`]: only a lineage proof is switched off, with its allow lists; every harness
-/// keeps its own lock, so DevSwarm is unchanged); a root a flag, a plugin-root variable or the cache chose fails closed. An install
-/// record whose plugin cannot be loaded fails closed too ([`fail_closed`]: the served harness's lock on, its proof off).
+/// are all read from it. The record is trusted only while it still names the host's live hook root ([`crate::bootstrap::recorded_root`],
+/// read at every gate call); a record naming any other root fails closed. With no install record (missing or broken; a broken one is
+/// warned about on every read) the gate runs on the active snapshot as it did before the proof existed ONLY when that snapshot is the
+/// live hook root ([`without_record`]: only a lineage proof is switched off, with its allow lists; every harness keeps its own lock, so
+/// DevSwarm is unchanged); a root a flag, a plugin-root variable or the cache chose fails closed. An install record whose plugin cannot
+/// be loaded fails closed too ([`fail_closed`]: the served harness's lock on, its proof off).
 pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
-    let Some(root) = crate::bootstrap::owner_installed_root() else {
-        if crate::bootstrap::owner_record_unparseable() {
-            warn_record_broken();
-        }
-        // no record names the installed plugin: only the host's own root keeps the pre-proof gate; a root a flag, a plugin-root
-        // variable or a cache chose could carry any lock switch, so the served harness fails closed
-        if !defaults::root().is_some_and(|r| crate::bootstrap::is_host_root(&r)) {
-            crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record_override")]);
+    let root = match crate::bootstrap::owner_installed() {
+        crate::bootstrap::Installed::Trusted(root) => root,
+        // a record naming a root that is no longer the host's live hook root (planted, or out of date until the next installer or
+        // thin-client start): never trusted, the served harness fails closed
+        crate::bootstrap::Installed::Stale => {
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "stale_record")]);
             return gate_on(verb, args, consume, proven, Trust::Untrusted);
         }
-        crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record")]);
-        return gate_on(verb, args, consume, proven, Trust::NoRecord);
+        crate::bootstrap::Installed::NoRecord => {
+            if crate::bootstrap::owner_record_unparseable() {
+                warn_record_broken();
+            }
+            // no record names the installed plugin: only the host's live hook root keeps the pre-proof gate; a root a flag, a plugin-root
+            // variable or a cache chose could carry any lock switch, so the served harness fails closed
+            let live = crate::bootstrap::recorded_root();
+            if !defaults::root().zip(live).is_some_and(|(r, l)| crate::bootstrap::same_root(&r, &l)) {
+                crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record_override")]);
+                return gate_on(verb, args, consume, proven, Trust::Untrusted);
+            }
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record")]);
+            return gate_on(verb, args, consume, proven, Trust::NoRecord);
+        }
     };
     if on_installed_root(&root) {
         return gate_on(verb, args, consume, proven, Trust::Installed);

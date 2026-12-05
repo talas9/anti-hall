@@ -186,16 +186,74 @@ pub fn owner_lkg_dir() -> Option<PathBuf> {
     owner_state_dir().map(|d| d.join(LKG_DIR))
 }
 
-/// The INSTALLED plugin root (#1282): the one the engine's own install record ([`INSTALL_FILE`], written by every install path through `ah_installrec`)
-/// names inside [`owner_state_dir`], canonical, when it holds a defaults index. No flag, no plugin-root variable and no state
-/// directory override chooses it, so the role gate and the Primary proof read their harness files and settings from here. `None`
-/// (no record, unreadable, no index) switches the lineage Primary proof off (the role gate then runs as it did before the proof).
-pub fn owner_installed_root() -> Option<PathBuf> {
-    let root = ah_installrec::root(&owner_state_dir()?, &INSTALL_NAMES)?;
-    if !has_index(&root) {
-        return None;
+/// Where the hosts keep the hook configuration naming the plugin root their hooks run from (#1282), relative to the account's home:
+/// the source of [`recorded_root`]. Compiled in like the other names here, because it decides which plugin's settings are trusted, so
+/// it cannot come from settings a caller's plugin root chose; each value equals its shipped setting (`routine.live_hook_files`'s
+/// global entry, `routine.live_hook_command_key`, `routine.live_hook_marker`, `routine.live_hook_home_vars`,
+/// `routine.live_hook_tilde`, `routine.live_hook_depth`, `routine.installed_json`, `routine.plugin_key`'s plugin name), which a
+/// test keeps true. The thin client carries the same value (its own test keeps them equal).
+pub const LIVE_HOOKS: ah_installrec::LiveHooks<'static> = ah_installrec::LiveHooks {
+    hook_files: &[".codex/hooks.json"],
+    command_key: "command",
+    marker: "/hooks/install.sh",
+    home_vars: &["${HOME}", "$HOME"],
+    tilde: "~",
+    depth: 2,
+    registry: ".claude/plugins/installed_plugins.json",
+    registry_plugins: "plugins",
+    registry_path: "installPath",
+    plugin_name: "anti-hall",
+    enabled_file: ".claude/settings.json",
+    enabled_key: "enabledPlugins",
+};
+
+/// The account's home directory, chosen by nothing the caller's environment says: the real user's home from the user database
+/// (never `HOME`). A test build (the `test-hooks` feature) reads the isolated `HOME` instead, so a test points it at fake host
+/// settings and never reads the real home.
+fn owner_home() -> Option<PathBuf> {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
     }
-    std::fs::canonicalize(&root).ok()
+    crate::limits::passwd_home().filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// THE plugin root an install record may name (#1282), the one source of truth every writer and the role gate share: the root the
+/// host's own hook configuration runs hooks from ([`LIVE_HOOKS`] under the account's home, [`ah_installrec::live_root`]), canonical,
+/// with a defaults index. No variable, flag, development checkout, state directory override or record field chooses it; an agent
+/// can change it only by editing the host's settings. `None`: nothing resolves (an installer then writes no root).
+pub fn recorded_root() -> Option<PathBuf> {
+    ah_installrec::live_root(&LIVE_HOOKS, &owner_home()?, &has_index)
+}
+
+/// What the account's own install record says about the installed plugin, judged at read time (#1282).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installed {
+    /// The record names a plugin root and it is still [`recorded_root`] (canonical).
+    Trusted(PathBuf),
+    /// No record names a root (missing, unreadable, broken, or no root field).
+    NoRecord,
+    /// The record names a root that is not [`recorded_root`] now (or nothing resolves, or it has no defaults index): planted or out of
+    /// date, never trusted (the next installer or thin-client start replaces it).
+    Stale,
+}
+
+/// [`Installed`] for the account's own install record ([`owner_state_dir`]).
+pub fn owner_installed() -> Installed {
+    let Some(rec) = owner_state_dir().and_then(|d| ah_installrec::root(&d, &INSTALL_NAMES)) else { return Installed::NoRecord };
+    match recorded_root() {
+        Some(live) if has_index(&rec) && same_root(&rec, &live) => Installed::Trusted(live),
+        _ => Installed::Stale,
+    }
+}
+
+/// The INSTALLED plugin root (#1282): the root the account's own install record names, only while it still equals [`recorded_root`]
+/// ([`owner_installed`]). No flag, no plugin-root variable and no state directory override chooses it, so the role gate and the
+/// Primary proof read their harness files and settings from here. `None`: no trusted record.
+pub fn owner_installed_root() -> Option<PathBuf> {
+    match owner_installed() {
+        Installed::Trusted(r) => Some(r),
+        Installed::NoRecord | Installed::Stale => None,
+    }
 }
 
 /// Whether the account's own install record ([`owner_state_dir`]) is there but broken (not a JSON object): the role gate warns about
@@ -204,19 +262,9 @@ pub fn owner_record_unparseable() -> bool {
     owner_state_dir().is_some_and(|d| ah_installrec::load(&d, &INSTALL_NAMES) == ah_installrec::Record::Unparseable)
 }
 
-/// Whether `root` is the host's OWN plugin root (#1282): the root the host's own variables name (`ROOT_ENVS[1..]`, with a defaults
-/// index) or the checkout this binary was built in. A `--plugin-root` flag, `AH_ENGINE_PLUGIN_ROOT` and the snapshot cache (which
-/// records whatever root a previous call chose, an override's included) never make a root the host's own; the thin client passes
-/// the host's root on in `AH_ENGINE_PLUGIN_ROOT`, and that root still counts, because the host's own variable names it too.
-pub fn is_host_root(root: &Path) -> bool {
-    let host = ROOT_ENVS[1..].iter().filter_map(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from).filter(|r| has_index(r));
-    host.chain(dev_checkout()).any(|h| same_root(&h, root))
-}
-
 /// Whether `a` and `b` name the same directory (canonical paths; an unreadable one is compared as given).
 pub fn same_root(a: &Path, b: &Path) -> bool {
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    canon(a) == canon(b)
+    ah_installrec::same_dir(a, b)
 }
 
 fn dev_checkout() -> Option<PathBuf> {
@@ -237,6 +285,25 @@ mod tests {
     fn the_install_record_names_match_the_shipped_settings() {
         assert_eq!(crate::defaults::text("routine.state_file"), INSTALL_FILE);
         assert_eq!(crate::defaults::text("updater.install_record_file"), INSTALL_FILE);
+    }
+
+    #[test]
+    fn the_live_hook_names_match_the_shipped_settings() {
+        use crate::defaults::{list, num, text};
+        let home = text("routine.home_token");
+        let l = LIVE_HOOKS;
+        for f in l.hook_files {
+            assert!(list("routine.live_hook_files").contains(&format!("{home}/{f}").as_str()), "{f}");
+        }
+        assert_eq!(text("routine.live_hook_command_key"), l.command_key);
+        assert_eq!(text("routine.live_hook_marker"), l.marker);
+        assert_eq!(list("routine.live_hook_home_vars"), l.home_vars);
+        assert_eq!(text("routine.live_hook_tilde"), l.tilde);
+        assert_eq!(num("routine.live_hook_depth"), u64::from(l.depth));
+        assert_eq!(text("routine.installed_json"), format!("{home}/{}", l.registry));
+        assert!(text("routine.plugin_key").starts_with(&format!("{}@", l.plugin_name)));
+        assert_eq!(text("guardkit.claude_settings_file"), l.enabled_file);
+        assert_eq!(text("wake_watch.enabled_plugins_field"), l.enabled_key);
     }
 
     #[test]

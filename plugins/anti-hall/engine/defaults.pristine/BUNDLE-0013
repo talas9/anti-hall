@@ -318,7 +318,7 @@ doc = "Owner-approval pass decisions (guards.ownerApprovalPass on) for a command
 value = { kind = "counter", unit = "calls", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-owner_force.toml	18749	0e89cea9cd88c02766d80ddcd206c1859d7515ac24094c8d8a851ec4a1be336f
+owner_force.toml	19096	f91a836ad993d571db609c5f5bb24540ef81e3347106122962cab794afd19bc6
 # Owner force settings (own file, not roles.toml: the released roles.toml pristine copy is pinned and lags on purpose, so settings the engine
 # requires must not live in it; a broken roles.toml then falls back without losing these).
 
@@ -385,6 +385,10 @@ value = "*"
 [owner_force.prompt_events]
 doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not)."
 value = ["UserPromptSubmit"]
+
+[owner_force.value_flags]
+doc = "Engine flags that may stand in front of the verb and take the next word as their value (`ah-hook --plugin-root <dir> install`): engine-role-guard skips the flag AND its value when it picks the verb, so the value is never read as the verb. `--flag=value` is one word and needs no entry."
+value = ["--plugin-root"]
 
 [owner_force.engine_programs]
 doc = "The engine's program names as a command word (a path to one counts by its last component): engine-role-guard reads every one of them after shell normalisation (quotes and backslashes removed, variables the command assigns resolved, wrappers and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies read as commands). `ah-hook <verb>` runs `ah-engine <verb>`."

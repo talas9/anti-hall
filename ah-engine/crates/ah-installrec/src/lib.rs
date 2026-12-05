@@ -1,9 +1,9 @@
 //! The engine's install record (in the engine state directory): the ONE writer every install path calls (#1282).
 //!
-//! The engine's `update` routine (install and rollback), the thin client's `ah-hook install` and `ah-hook update` (the release
-//! archive and the live kit), `ah-engine install-codex` and the thin client's start (the migration of an install made before the
-//! record existed) all record here which plugin root they installed. The command line's role gate and the daemon's Primary proof
-//! read that root and nothing a caller names. Shared by the engine and the thin client (which carries no engine crate), so it
+//! The engine's install routine (install and rollback), the thin client's install and update verbs, the engine's Codex installer and
+//! the thin client's start all write the record here. The plugin root it names has ONE source of truth, [`live_root`]: the root the
+//! host's own hook configuration runs hooks from, never a variable, flag, checkout or record field (#1282). The command line's role
+//! gate and the daemon's Primary proof trust the record only while it still equals that root. Shared by the engine and the thin client (which carries no engine crate), so it
 //! depends on `serde_json` only.
 //!
 //! This crate names nothing itself: the record's file name, its plugin-root field and the temporary-file suffix come from the
@@ -133,22 +133,219 @@ pub fn write_root(state: &Path, n: &Names, root: &Path) -> std::io::Result<()> {
     write(state, n, Map::from_iter([(n.root_field.to_string(), Value::String(root.display().to_string()))]), Mode::Merge)
 }
 
-/// The migration of an install made before the record (#1282): record `root` (the plugin root this install runs from) only when the
-/// record names no usable root (`usable` says whether a root is one: it holds the plugin's defaults). A record that names a usable
-/// root is never changed here and an unusable candidate is never recorded. A record file that is there but is not a record (bad
-/// JSON, not an object) is broken and is REPLACED; one that cannot be read at all (a permission error) is left as it is. `Ok(true)`
-/// when it wrote.
-pub fn ensure_root(state: &Path, n: &Names, root: &Path, usable: &dyn Fn(&Path) -> bool) -> std::io::Result<bool> {
+/// Whether `a` and `b` name the same directory (canonical paths; one that cannot be resolved is compared as given).
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    canon(a) == canon(b)
+}
+
+/// Bring the record's plugin root in step with `live` (the ONE source of truth, [`live_root`]), keeping the other fields (#1282):
+/// a record that names another root, none, or is broken (not a JSON object) gets `live`; one that already names it, and one that
+/// cannot be read at all (a permission error), are left as they are. `None` (nothing resolves) writes nothing. `Ok(true)` when it
+/// wrote.
+pub fn sync_root(state: &Path, n: &Names, live: Option<&Path>) -> std::io::Result<bool> {
+    let Some(live) = live else { return Ok(false) };
     n.check()?;
-    let keep = match load(state, n) {
-        Record::Unreadable => true,
-        Record::Found(m) => m.get(n.root_field).and_then(Value::as_str).filter(|r| !r.is_empty()).is_some_and(|r| usable(Path::new(r))),
-        Record::Missing | Record::Unparseable => false,
+    let current = match load(state, n) {
+        Record::Unreadable => return Ok(false),
+        Record::Found(m) => m.get(n.root_field).and_then(Value::as_str).map(PathBuf::from),
+        Record::Missing | Record::Unparseable => None,
     };
-    if keep || !usable(root) {
+    if current.is_some_and(|c| same_dir(&c, live)) {
         return Ok(false);
     }
-    write_root(state, n, root).map(|()| true)
+    write_root(state, n, live).map(|()| true)
+}
+
+// ---- the live hook root: the one source of truth for the recorded plugin root (#1282) ----------------------------------------
+
+/// Where the hosts keep the hook configuration that names the plugin root their hooks really run from, supplied by the caller
+/// (every path is relative to the account's home directory). Only files the host owns are named: an agent cannot change what they
+/// say without editing the host's settings. Codex: the global hooks file, whose hook commands name the plugin's hook wrapper by its
+/// absolute path. Claude: the plugin registry entry of the enabled plugin (Claude's hook commands name the root only through a
+/// variable the host fills in from that entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveHooks<'a> {
+    /// Hook registration files, read in order.
+    pub hook_files: &'a [&'a str],
+    /// The key of a hook registration entry that holds its shell command.
+    pub command_key: &'a str,
+    /// The tail of the shell word that runs the plugin's hook wrapper: the root is the text before it.
+    pub marker: &'a str,
+    /// Spellings of the home directory expanded in a hook command (longest first).
+    pub home_vars: &'a [&'a str],
+    /// A leading tilde in a hook path stands for the home directory.
+    pub tilde: &'a str,
+    /// How many levels of nested command string (`sh -c '...'`) are searched.
+    pub depth: u8,
+    /// The host's plugin registry, read after the hook files.
+    pub registry: &'a str,
+    /// The registry's table of installed plugins (the whole file when it is missing).
+    pub registry_plugins: &'a str,
+    /// The field of a registry entry naming the installed plugin directory.
+    pub registry_path: &'a str,
+    /// The plugin's name: a registry key `<name>@<marketplace>`.
+    pub plugin_name: &'a str,
+    /// The host's settings file holding which plugins are enabled, and its table of them.
+    pub enabled_file: &'a str,
+    /// The settings table of enabled plugins (`<key>: true`).
+    pub enabled_key: &'a str,
+}
+
+/// How a hook command's shell words are read: home spellings, the tilde, and how a word yields a plugin root.
+#[derive(Clone, Copy)]
+pub struct Words<'a> {
+    /// Spellings of the home directory expanded in a word (longest first).
+    pub home_vars: &'a [&'a str],
+    /// A leading tilde in a word stands for the home directory.
+    pub tilde: &'a str,
+    /// The plugin root a decoded word names (`None`: the word names none).
+    pub root_of: &'a dyn Fn(&str) -> Option<String>,
+    /// Text that marks a command as running the hook wrapper: one that holds it but cannot be split is reported as unresolved.
+    pub marker: &'a str,
+}
+
+/// `w` with each home spelling replaced by `home`, whole words only: `$HOME_OLD` is another variable and stays as written (it then
+/// fails to resolve and is reported).
+fn expand_home(w: &str, home: &str, vars: &[&str]) -> String {
+    let (mut out, mut i) = (String::new(), 0);
+    while i < w.len() {
+        let rest = w.get(i..).unwrap_or_default();
+        let hit = vars
+            .iter()
+            .find(|v| rest.strip_prefix(**v).is_some_and(|after| v.ends_with('}') || !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')));
+        match hit {
+            Some(v) => {
+                out.push_str(home);
+                i += v.len();
+            }
+            None => {
+                let c = rest.chars().next().unwrap_or_default();
+                out.push(c);
+                i += c.len_utf8().max(1);
+            }
+        }
+    }
+    out
+}
+
+/// Split a command into shell words: whitespace separates, single and double quotes group, a backslash escapes the next
+/// character outside single quotes. `None` for an unclosed quote or a trailing backslash. Not a shell: no expansion.
+pub fn split_words(cmd: &str) -> Option<Vec<String>> {
+    let (mut words, mut cur, mut open) = (Vec::new(), String::new(), false);
+    let (mut quote, mut chars) = (None::<char>, cmd.chars());
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('\''), _) => cur.push(c),
+            (_, '\\') => cur.push(chars.next()?),
+            (Some(_), _) => cur.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                open = true;
+            }
+            (None, _) if c.is_whitespace() => {
+                if open || !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                    open = false;
+                }
+            }
+            (None, _) => cur.push(c),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if open || !cur.is_empty() {
+        words.push(cur);
+    }
+    Some(words)
+}
+
+/// The plugin roots a hook command runs from: the command is split into shell words (quotes and escapes decoded), the home
+/// spellings and a leading tilde expanded, and each word asked for a root ([`Words::root_of`]). A word that holds a whole nested
+/// command (`sh -c '...'`) is searched too, `depth` levels deep. A root that is not an absolute path free of expansions goes to
+/// `unresolved`.
+pub fn command_roots(cmd: &str, home: &str, w: &Words, depth: u8, roots: &mut Vec<PathBuf>, unresolved: &mut Vec<String>) {
+    let Some(words) = split_words(cmd) else {
+        if cmd.contains(w.marker) {
+            unresolved.push(cmd.to_string());
+        }
+        return;
+    };
+    for word in words {
+        let mut word = expand_home(&word, home, w.home_vars);
+        if let Some(tail) = word.strip_prefix(w.tilde).filter(|t| t.is_empty() || t.starts_with('/')) {
+            word = format!("{home}{tail}");
+        }
+        if let Some(root) = (w.root_of)(&word) {
+            if root.starts_with('/') && !root.contains(['$', '`']) {
+                roots.push(PathBuf::from(root));
+            } else {
+                unresolved.push(root);
+            }
+        } else if depth > 0 && word.contains(char::is_whitespace) {
+            command_roots(&word, home, w, depth - 1, roots, unresolved);
+        }
+    }
+}
+
+/// Every `key` string in `v`, in document order.
+fn commands<'v>(v: &'v Value, key: &str, out: &mut Vec<&'v str>) {
+    match v {
+        Value::Object(o) => {
+            for (k, c) in o {
+                match c.as_str() {
+                    Some(cmd) if k == key => out.push(cmd),
+                    _ => commands(c, key, out),
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|c| commands(c, key, out)),
+        _ => {}
+    }
+}
+
+fn read_json(p: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+}
+
+/// THE recorded plugin root (#1282): the plugin root the host's own hook configuration under `home` runs hooks from, canonical, and
+/// only one `usable` accepts (it holds the plugin's defaults). The hook files come first (the first usable root a hook command names),
+/// then the registry entry of an enabled plugin (keys in sorted order, entries in order). Nothing else counts: no variable, flag,
+/// development checkout or record field chooses it. `None` when nothing resolves.
+pub fn live_root(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    let found = |r: &Path| usable(r).then(|| std::fs::canonicalize(r).ok()).flatten();
+    let home_s = home.to_str()?;
+    let root_of = |w: &str| w.strip_suffix(spec.marker).filter(|r| !r.is_empty()).map(str::to_string);
+    let words = Words { home_vars: spec.home_vars, tilde: spec.tilde, root_of: &root_of, marker: spec.marker };
+    for f in spec.hook_files {
+        let Some(v) = read_json(&home.join(f)) else { continue };
+        let mut cmds = Vec::new();
+        commands(&v, spec.command_key, &mut cmds);
+        for cmd in cmds {
+            let (mut roots, mut unresolved) = (Vec::new(), Vec::new());
+            command_roots(cmd, home_s, &words, spec.depth, &mut roots, &mut unresolved);
+            if let Some(r) = roots.iter().find_map(|r| found(r)) {
+                return Some(r);
+            }
+        }
+    }
+    let reg = read_json(&home.join(spec.registry))?;
+    let plugins = reg.get(spec.registry_plugins).unwrap_or(&reg).as_object()?;
+    let mut keys: Vec<&String> = plugins.keys().filter(|k| k.split_once('@').is_some_and(|(name, _)| name == spec.plugin_name)).collect();
+    if keys.is_empty() {
+        return None;
+    }
+    keys.sort();
+    let settings = read_json(&home.join(spec.enabled_file))?;
+    let enabled = settings.get(spec.enabled_key)?;
+    keys.into_iter()
+        .filter(|k| enabled.get(k.as_str()).and_then(Value::as_bool) == Some(true))
+        .flat_map(|k| plugins.get(k.as_str()).and_then(Value::as_array).into_iter().flatten())
+        .filter_map(|e| e.get(spec.registry_path).and_then(Value::as_str))
+        .filter(|p| p.starts_with('/'))
+        .find_map(|p| found(Path::new(p)))
 }
 
 #[cfg(test)]
@@ -164,40 +361,32 @@ mod tests {
     }
 
     #[test]
-    fn replace_merge_and_the_migration() {
+    fn replace_merge_and_the_sync() {
         let state = scratch("modes");
         let (a, b) = (state.join("a"), state.join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        let usable = |p: &Path| p.is_dir();
-        // no record: the migration writes one
-        assert!(ensure_root(&state, &N, &a, &usable).unwrap());
+        // nothing resolves: nothing is written
+        assert!(!sync_root(&state, &N, None).unwrap());
+        assert!(read(&state, &N).is_none());
+        // no record: the sync writes one; the same root again writes nothing
+        assert!(sync_root(&state, &N, Some(&a)).unwrap());
         assert_eq!(root(&state, &N), Some(a.clone()));
-        // a usable root is never changed by the migration
-        assert!(!ensure_root(&state, &N, &b, &usable).unwrap());
-        assert_eq!(root(&state, &N), Some(a.clone()));
-        // merge keeps the other fields; replace drops them
+        assert!(!sync_root(&state, &N, Some(&a)).unwrap());
+        // another recorded root is REPLACED by the live one (a root planted earlier heals), the other fields kept
         write(&state, &N, Map::from_iter([("version".to_string(), Value::from("1"))]), Mode::Merge).unwrap();
-        write_root(&state, &N, &b).unwrap();
+        assert!(sync_root(&state, &N, Some(&b)).unwrap());
         let rec = read(&state, &N).unwrap();
         assert_eq!((rec.get("version"), root(&state, &N)), (Some(&Value::from("1")), Some(b.clone())));
+        // replace drops the other fields
         write(&state, &N, Map::from_iter([("sha".to_string(), Value::from("x"))]), Mode::Replace).unwrap();
         assert!(read(&state, &N).unwrap().get("version").is_none() && root(&state, &N).is_none());
-        // a record whose root is gone counts as none
-        write_root(&state, &N, &state.join("gone")).unwrap();
-        assert!(ensure_root(&state, &N, &a, &usable).unwrap());
-        // an unusable candidate is never recorded
-        std::fs::remove_file(path(&state, &N)).unwrap();
-        assert!(!ensure_root(&state, &N, &state.join("gone"), &usable).unwrap());
-        assert!(read(&state, &N).is_none());
-        // a record file that is not a record is broken: the migration replaces it
-        std::fs::write(path(&state, &N), "not json").unwrap();
-        assert_eq!(load(&state, &N), Record::Unparseable);
-        assert!(ensure_root(&state, &N, &a, &usable).unwrap());
-        assert_eq!(root(&state, &N), Some(a.clone()));
-        std::fs::write(path(&state, &N), "[1]").unwrap();
-        assert!(ensure_root(&state, &N, &a, &usable).unwrap());
-        assert_eq!(root(&state, &N), Some(a.clone()));
+        // a record file that is not a record is broken: the sync replaces it
+        for broken in ["not json", "[1]"] {
+            std::fs::write(path(&state, &N), broken).unwrap();
+            assert!(sync_root(&state, &N, Some(&a)).unwrap());
+            assert_eq!(root(&state, &N), Some(a.clone()));
+        }
         // a link planted at the temporary name is never followed: the write replaces the name, the link's target is untouched
         #[cfg(unix)]
         {
@@ -212,6 +401,54 @@ mod tests {
         // no temporary file is left behind
         assert_eq!(std::fs::read_dir(&state).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(N.tmp_suffix)).count(), 0);
         std::fs::remove_dir_all(&state).ok();
+    }
+
+    const L: LiveHooks = LiveHooks {
+        hook_files: &["h/hooks.json"],
+        command_key: "command",
+        marker: "/hooks/run.sh",
+        home_vars: &["${HOME}", "$HOME"],
+        tilde: "~",
+        depth: 2,
+        registry: "r/registry.json",
+        registry_plugins: "plugins",
+        registry_path: "installPath",
+        plugin_name: "p",
+        enabled_file: "r/settings.json",
+        enabled_key: "enabled",
+    };
+
+    fn put(path: &Path, v: &Value) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, v.to_string()).unwrap();
+    }
+
+    #[test]
+    fn the_live_root_comes_from_the_host_hook_files_then_the_enabled_registry_entry_only() {
+        let home = scratch("live");
+        let (hooked, registered, unusable) = (home.join("hooked"), home.join("registered"), home.join("unusable"));
+        for d in [&hooked, &registered, &unusable] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let usable = |p: &Path| p.is_dir() && !p.ends_with("unusable");
+        let canon = |p: &Path| std::fs::canonicalize(p).ok();
+        assert_eq!(live_root(&L, &home, &usable), None, "nothing configured");
+        // the registry entry counts only while the plugin is enabled
+        put(&home.join(L.registry), &serde_json::json!({"plugins": {"other@m": [{"installPath": unusable}], "p@m": [{"installPath": registered}]}}));
+        assert_eq!(live_root(&L, &home, &usable), None, "not enabled");
+        put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": true}}));
+        assert_eq!(live_root(&L, &home, &usable), canon(&registered));
+        put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": false}}));
+        assert_eq!(live_root(&L, &home, &usable), None, "disabled");
+        // a hook command naming the wrapper wins over the registry: home spellings and quotes decoded, an unusable root skipped
+        let cmd =
+            |r: &str| serde_json::json!({"hooks": {"Stop": [{"hooks": [{"command": format!("[ -x x ] && exec x || exec sh \"{r}/hooks/run.sh\" Stop")}]}]}});
+        put(&home.join(L.hook_files[0]), &serde_json::json!([cmd(&unusable.display().to_string()), cmd("$HOME/hooked"), cmd("$UNKNOWN/x")]));
+        assert_eq!(live_root(&L, &home, &usable), canon(&hooked));
+        // a relative or variable root never counts
+        put(&home.join(L.hook_files[0]), &cmd("relative/dir"));
+        assert_eq!(live_root(&L, &home, &usable), None);
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
