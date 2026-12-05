@@ -298,13 +298,11 @@ def run(a):
     os.makedirs(home + '/.anti-hall')
     os.makedirs(home + '/.claude')
     os.makedirs(home + '/.codex')  # a scratch .codex: the real ~/.codex is never touched
-    env = dict(os.environ)
-    env.update(HOME=home, ANTIHALL_INGEST_DRY_RUN='1', NODE_NO_WARNINGS='1', PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
-    for k in ('CLAUDE_CONFIG_DIR', 'AH_ENGINE_FALLBACK', 'OMC_STATE_DIR', 'CODEX_HOME'):
-        env.pop(k, None)
-    if not a.keep_devswarm:
-        for k in [k for k in env if k.startswith('DEVSWARM_')]:
-            env.pop(k)
+    # Both sides replay the same fixture. A live host session must not identify either child.
+    env = dict(PATH=os.environ.get('PATH', os.defpath), HOME=home, ANTIHALL_INGEST_DRY_RUN='1',
+               NODE_NO_WARNINGS='1', PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
+    if a.keep_devswarm:
+        env.update((k, v) for k, v in os.environ.items() if k.startswith('DEVSWARM_'))
     table = rows(plugin)
     if side == 'engine':
         st = '%s/state%s-engine' % (work, a.tag)

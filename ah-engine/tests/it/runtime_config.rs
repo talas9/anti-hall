@@ -11,7 +11,7 @@ use crate::common;
 use ah_engine::client;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
@@ -71,7 +71,7 @@ fn set_value(text: &str, table: &str, value: u64) -> String {
 }
 
 fn run_hook(root: &Path, plugin_root: &Path, state: &Path) -> (i32, String, String) {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.args(["hook", "--event", "Stop"])
         .env("HOME", root.join("home"))
         .env("AH_ENGINE_DIR", state)
@@ -104,7 +104,9 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
         // SAFETY: this test crate holds a single test, so no other thread of this process reads or writes the environment.
         unsafe { std::env::set_var(k, v) };
     }
-    let daemon = crate::common::Daemon::new(Command::new(BIN).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let daemon = crate::common::Daemon::new(
+        crate::common::engine_command(BIN).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
     struct Reap(PathBuf, crate::common::Daemon);
     impl Drop for Reap {
         fn drop(&mut self) {
@@ -176,7 +178,7 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     std::fs::write(moved.join("engine/defaults/index.toml"), std::fs::read_to_string(moved.join("engine/defaults/index.toml")).unwrap()).unwrap();
     let hook = |root_path: &Path| {
         // what the wrapper and the host give a hook client: the plugin root in the engine's own variable and the host's
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.args(["hook", "--event", "Stop", "--host", "claude"])
             .env("AH_ENGINE_PLUGIN_ROOT", root_path)
             .env("CLAUDE_PLUGIN_ROOT", root_path)
