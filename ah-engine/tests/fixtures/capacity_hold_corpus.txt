@@ -840,6 +840,17 @@ H git fetch --fo origin
 H git fetch --prune-t origin
 H git fetch --prune- origin
 H git fetch --prune- && git status
+H git ls-remote --u='git push' origin
+H git ls-remote --up='git push' origin
+H git ls-remote --exec='git push' origin
+H git ls-remote --exe='git push' origin
+P git clone a b
+H git clone --upl='git push' a b
+P git fetch --unshallow
+P git fetch --update-shallow origin
+P git fetch -p origin
+H git fetch -pP origin
+H git fetch -P origin
 H git ls-remote --upl='git push' origin
 H git fetch --upload-p='git push' origin
 H git fetch --refm=+refs/heads/main:refs/heads/loc origin main

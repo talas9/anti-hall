@@ -3131,8 +3131,21 @@ fn a_stale_queued_heartbeat_is_slow_not_queue_idle() {
     let e = Env::new("stalequeued", &[("AH_ENGINE_NOSPAWN", "1")]);
     let stale = ah_engine::defaults::num("client.heartbeat_stale_ms");
     assert!(stale != 0 && stale < 60_000, "the fixture beat (60 s old) must be older than client.heartbeat_stale_ms ({stale} ms)");
-    let old_dir = std::env::var_os("AH_ENGINE_DIR");
-    // SAFETY: serialised by the reliability env lock; restored below, and the daemon-facing calls here read the variable per call.
+    /// Points AH_ENGINE_DIR at the test's state dir and restores the old value on drop, also when an assertion fails.
+    struct DirGuard(Option<std::ffi::OsString>);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            // SAFETY: serialised by the reliability env lock, which the test holds for the guard's whole life.
+            unsafe {
+                match self.0.take() {
+                    Some(d) => std::env::set_var("AH_ENGINE_DIR", d),
+                    None => std::env::remove_var("AH_ENGINE_DIR"),
+                }
+            }
+        }
+    }
+    let _dir_guard = DirGuard(std::env::var_os("AH_ENGINE_DIR"));
+    // SAFETY: serialised by the reliability env lock; restored by the guard, and the daemon-facing calls here read the variable per call.
     unsafe { std::env::set_var("AH_ENGINE_DIR", e.eng()) };
     let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
     fake_heartbeat_line(&e, stand_in.id(), false, "qqqqqqqqqq\n"); // queued marker, mtime 60 s old, never rewritten
@@ -3143,13 +3156,6 @@ fn a_stale_queued_heartbeat_is_slow_not_queue_idle() {
     let hb = e.eng().join("daemon.heartbeat");
     std::fs::File::options().write(true).open(&hb).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
     let fresh_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
-    // SAFETY: as above (the same lock is still held)
-    unsafe {
-        match old_dir {
-            Some(d) => std::env::set_var("AH_ENGINE_DIR", d),
-            None => std::env::remove_var("AH_ENGINE_DIR"),
-        }
-    }
     ah_engine::discard::harmless(stand_in.kill());
     ah_engine::discard::harmless(stand_in.wait());
     assert!(matches!(stale_class, ah_engine::client::Exch::Slow(_)), "a stale queued beat is not queue depth: {stale_class:?}");
