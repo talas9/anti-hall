@@ -282,12 +282,18 @@ fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) ->
     row(verb).filter(|r| owner_level(r, args))
 }
 
-/// Whether the owner-verb lock would refuse this call and `[role] agent_owner_allow` alone lifts it (the PreToolUse guard's twin is
-/// `roles.judge(...).viaAllow`, the same condition: a resolved Primary proven by `require_resolved_lookup`). This function has no runtime
-/// caller (the hook is a script and decides in JS); it is the tested twin that pins the condition the script mirrors. Such a forced call gets a one-shot grant at the hook ([`crate::ownerforce`]): the command line
-/// re-judges it and refuses it when the role lookup fails (`require_resolved_lookup`, a timeout under load), and the grant lets it run.
+/// Whether the owner-verb lock would refuse this call and the harness's allow list alone lifts it (`[role] agent_owner_allow` for a
+/// Primary resolved by `require_resolved_lookup`; under an active lineage proof `[role] proven_primary_verbs`, see below). The
+/// PreToolUse guard's twin is `roles.judge(...).viaAllow`, the same condition. This function has no runtime caller (the hook is a
+/// script and decides in JS); it is the tested twin that pins the condition the script mirrors. Such a forced call gets a one-shot
+/// grant at the hook ([`crate::ownerforce`]): the command line re-judges it and refuses it when the role lookup fails
+/// (`require_resolved_lookup`, a timeout under load) or the proof does, and the grant lets it run.
+///
+/// Under an active lineage proof the hook cannot run the daemon's process proof, so this twin takes it as given (`proven` true): any
+/// caller that is not a child and names a listed form passes the hook, and the command line asks the daemon and refuses an unproven
+/// one. A lift at the hook mints a grant only for a forced call backed by a typed owner prompt, so it opens nothing by itself.
 pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    allowed_via_owner_allowlist_proven(verb, args, h, agent, &|| false)
+    allowed_via_owner_allowlist_proven(verb, args, h, agent, &|| true)
 }
 
 /// [`allowed_via_owner_allowlist`] with the lineage Primary proof's answer (`proven`, asked only while the harness's proof is active).

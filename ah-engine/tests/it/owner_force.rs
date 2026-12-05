@@ -550,6 +550,44 @@ fn a_failed_combined_mint_retries_with_only_the_needed_calls() {
     ownerforce::set_nested_override(None);
 }
 
+/// #1141 Opus P3: the hook's lock lift mirrors `roles::allowed_via_owner_allowlist`. Under an active lineage proof the hook cannot run
+/// the daemon's process proof, so a listed form (`[role] proven_primary_verbs`, sent as `agentOwnerAllow`) of a caller that is not a
+/// child passes the lock at the hook whatever `require_resolved_lookup` says (the command line proves it or refuses it); without a
+/// proof the role lookup must resolve the Primary. An unlisted form and a child stay refused.
+#[test]
+fn under_an_active_proof_the_hook_defers_a_listed_form_to_the_command_line() {
+    use ah_engine::{checks::Verdict, script};
+    init();
+    arm_capturing();
+    let base = crate::common::testtmp::path(format!("owner-force-proof-{}", std::process::id()));
+    let me = format!("of-proof-{}", std::process::id());
+    let opts = json!({"plugin_root": plugin().display().to_string()});
+    // each case gets its own home (its own lib stand-in), so no loaded script is reused across cases
+    let case = std::cell::Cell::new(0);
+    let guard = |role: &str, proof: bool, cmd: &str| {
+        case.set(case.get() + 1);
+        let home = base.join(case.get().to_string());
+        let lib = home.join(".anti-hall/logic/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let cwd = home.display().to_string();
+        let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": role, "ownerAgentLock": true,
+            "requireResolvedLookup": false, "proofActive": proof, "agentOwnerAllow": ["devswarm archive"]});
+        std::fs::write(lib.join("zz-proof-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
+        let p = guard_payload(cmd, &me, &cwd, json!({}));
+        let env = RequestEnv::from_pairs([("HOME", cwd.clone()), ("PATH", std::env::var("PATH").unwrap_or_default())]);
+        match script::run_forced("engine-role-guard", &p, &opts, "PreToolUse", &env).unwrap().unwrap() {
+            Verdict::Exact(x) => (x.code == 2, format!("{}{}", x.out, x.err)),
+            other => (false, format!("{other:?}")),
+        }
+    };
+    let (blocked, text) = guard("primary", true, "ah-engine devswarm archive --id w");
+    assert!(!blocked, "under a proof the listed form goes on to the command line's proof: {text}");
+    assert!(guard("primary", false, "ah-engine devswarm archive --id w").0, "no proof: the lookup must have resolved the Primary");
+    assert!(guard("primary", true, "ah-engine devswarm prune").0, "an unlisted form stays locked");
+    assert!(guard("child", true, "ah-engine devswarm archive --id w").0, "a child stays locked");
+    std::fs::remove_dir_all(&base).ok();
+}
+
 /// Review P0-1 (d): an engine call whose name the shell builds from a variable, quotes or escapes is still found: its role refusal
 /// stands, a forced one mints nothing and is refused with the way to spell it, and `ah-hook <verb>` (which runs `ah-engine <verb>`)
 /// is judged and minted for like `ah-engine <verb>`.

@@ -472,7 +472,7 @@ var spawn = {
     if (mode === 'on') return true;
     return spawn.repoMarked(ah.cfg('spawn_ctx.devswarm_repo_env'));
   },
-  // The harness serving this request (#1106): { child, primary, unresolved, ownerAgentLock, identity }, or null when ah.harness is missing or no harness serves the call (a served
+  // The harness serving this request (#1106): { child, primary, unresolved, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, proofActive, identity }, or null when ah.harness is missing or no harness serves the call (a served
   // harness lists every field it declares, so an empty identity means none; a detection tie or a failed role lookup is still answered, as `unresolved`). Callers then read the
   // legacy variables, which stay readable. `primary` is neither child nor unresolved (an unresolved role is never the Primary).
   harness: function () {
@@ -480,7 +480,7 @@ var spawn = {
       if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
       var id = ah.harness.identity(), role = ah.harness.role(), unresolved = role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
-      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), identity: id };
+      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), proofActive: ah.harness.proofActive(), identity: id };
     } catch (e) { return null; }
   },
   // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
@@ -846,7 +846,7 @@ var roles = {
   // null when the role may run it, else the refusal text.
   refusal: function (role, verb, args) { return roles.judge(role, verb, args).why; },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
-  // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
+  // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   judge: function (role, verb, args) {
     var r = roles.row(verb);
     if (r === null) return { why: null, viaAllow: false };
@@ -859,10 +859,13 @@ var roles = {
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
-    // `[role] agent_owner_allow` lists the "verb arg" owner forms a resolved Primary may still run (every owner argument present must be listed)
-    // the command line needs the harness to prove the Primary (`require_resolved_lookup`, ah-engine roles::agent_owner_allowed): the same condition here
+    // `agentOwnerAllow` lists the "verb arg" owner forms a Primary may still run (every owner argument present must be listed). Mirrors ah-engine
+    // roles::allowed_via_owner_allowlist: under an active lineage proof (`proofActive`, #1141) the list is `[role] proven_primary_verbs` and any
+    // caller that is not a child passes here, since the hook cannot run the daemon's process proof and the command line does (an unproven
+    // caller is refused there); otherwise the role lookup must have resolved the Primary (`require_resolved_lookup`)
     var allowed = false;
-    if (h !== null && h.primary === true && h.requireResolvedLookup === true && owner && ownerArgs.length > 0) {
+    var mayLift = h !== null && (h.proofActive === true ? h.child !== true : h.primary === true && h.requireResolvedLookup === true);
+    if (mayLift && owner && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
