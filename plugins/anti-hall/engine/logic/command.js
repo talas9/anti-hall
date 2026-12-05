@@ -1180,7 +1180,9 @@ function detectHivectlMessageSend(command, depth) {
 // word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
 // present, except an entry that itself names a flag, which holds whatever else is there. A `destructive` entry listed in `coordinator_allow` does not hold a RESOLVED Primary (harness.role() = primary) on a target it owns (ownRunTarget) unless a `coordinator_deny_flags` flag is present (#1261). A flag counts only before a `--` separator, never as the
 // value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
-// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
+// An `interrupt` entry (a verb that cuts or steers another session's running turn, #1260) holds only when `opts.interruptAllowed()` is not
+// true: the caller asks for the role lazily, after a hit, since resolving it may run a host lookup.
+// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read' | 'interrupt', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
 function hostGuardSplit(entry) {
   const words = String(entry).split(/\s+/).filter(Boolean);
   return { pos: words.filter((w) => w[0] !== '-'), flags: words.filter((w) => w[0] === '-') };
@@ -1267,7 +1269,7 @@ function ownRunTarget(command, toks, harness, entry) {
   return mine !== null && mine === runOf(ah.cfg('harness.coordinator_op_target_run'), { [ah.cfg('harness.coordinator_target_arg')]: target });
 }
 
-function detectHostCommandGuard(command, rules, depth, harness) {
+function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
   if (!cli.length) return null;
@@ -1284,12 +1286,13 @@ function detectHostCommandGuard(command, rules, depth, harness) {
       if (cand.idx < all.length && guardedClis.indexOf(basename(all[cand.idx]).toLowerCase()) >= 0) {
         const toks = all.slice(cand.idx + 1);
         if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
-        for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
+        for (const kind of ['destructive', 'focus_steal', 'consuming_read', 'interrupt']) {
           for (const entry of list(kind)) {
             const m = hostGuardSplit(entry);
             if (!m.flags.length && !m.pos.length) continue;
             if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
             if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            if (kind === 'interrupt' && opts && typeof opts.interruptAllowed === 'function' && opts.interruptAllowed() === true) continue;
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
             // #1261: a resolved Primary may run the allowed worker-lifecycle verbs (a child or an unresolved caller never); a deny flag voids it
             if (kind === 'destructive' && list('coordinator_allow').indexOf(entry) >= 0
@@ -1305,12 +1308,12 @@ function detectHostCommandGuard(command, rules, depth, harness) {
     }
     if (d < T.maxDepth) {
       for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg), extractEnvSplitPayload(seg)]) {
-        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1, harness); if (found) return found; }
+        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1, harness, opts); if (found) return found; }
       }
     }
   }
   if (d < T.maxDepth) {
-    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1, harness); if (found) return found; }
+    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1, harness, opts); if (found) return found; }
   }
   return null;
 }
@@ -1321,9 +1324,21 @@ function wrapperGrammarCases(args) {
 }
 function hostGuardCases(args) {
   cmdTables();
-  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field], role: () => args.role || ah.cfg('harness.role_child'),
+  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field], role: () => args.role,
     run: (op, a) => { const row = ((args.runs || {})[op] || {})[a[ah.cfg('harness.coordinator_target_arg')] || '']; return row === undefined ? { ok: false, rows: [] } : { ok: true, rows: [row], truncated: false }; } };
-  return args.cmds.map((c) => detectHostCommandGuard(c, args.rules, 0, harness));
+  return args.cmds.map((c) => detectHostCommandGuard(c, args.rules, 0, harness, hostGuardOpts(harness)));
+}
+
+// The role gate of the `interrupt` kind: true only when the serving harness resolves the caller to a role of command.hostcmd_interrupt_roles.
+// Resolved once, on the first interrupt hit; an error or any other answer (a child, unresolved) refuses (fail closed).
+function hostGuardOpts(harness) {
+  let memo = null;
+  return {
+    interruptAllowed: () => {
+      if (memo === null) memo = !!guarded(() => ah.cfg('command.hostcmd_interrupt_roles').indexOf(harness.role()) >= 0);
+      return memo;
+    },
+  };
 }
 
 function buildHostCommandReason(hit) {
@@ -1331,7 +1346,9 @@ function buildHostCommandReason(hit) {
     ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
-      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
+      : hit.kind === 'interrupt'
+        ? [ah.cfg('command.msg_hostcmd_interrupt_what'), ah.cfg('command.msg_hostcmd_interrupt_why'), ah.cfg('command.msg_hostcmd_interrupt_instead')]
+        : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
     what: t[0].replace('{cmd}', hit.entry),
@@ -3623,7 +3640,7 @@ function mainFlow(payload) {
     if (!isSkipped(ah.cfg('command.hostcmd_guard'))) {
       const rules = guarded(() => ah.harness.guards());
       // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
-      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness) : null;
+      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness, hostGuardOpts(ah.harness)) : null;
       if (hostHit) return blockExact(buildHostCommandReason(hostHit));
     }
     return undefined;

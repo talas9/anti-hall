@@ -318,8 +318,8 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value, the CLI verbs a guarded command starts with, the destructive verbs a resolved Primary may still run (coordinator_allow) and the flags that make one of them refused again (coordinator_deny_flags)."
-value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs", "coordinator_allow", "coordinator_deny_flags"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards (interrupt = a verb that cuts or steers another session's running turn, refused unless the caller's role is one of command.hostcmd_interrupt_roles), the safe flags of a consuming read, the flags that take a separate value, the CLI verbs a guarded command starts with, the destructive verbs a resolved Primary may still run on a target it owns (coordinator_allow) and the flags that make one of them refused again (coordinator_deny_flags)."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "interrupt", "cli_verbs", "coordinator_allow", "coordinator_deny_flags"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
@@ -331,7 +331,7 @@ value = ["consuming_read_safe_flags", "value_flags", "coordinator_deny_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
-value = ["consuming_read", "destructive", "focus_steal"]
+value = ["consuming_read", "destructive", "focus_steal", "interrupt"]
 
 [harness.err_guards_key]
 doc = "A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}."

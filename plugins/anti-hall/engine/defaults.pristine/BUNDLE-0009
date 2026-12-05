@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	36629	4044043a58bc7244b4ac82c944708ed7d839ccdfeb49116930e24220b9f5f8ea
+harness.toml	36823	1f8d69b1baad7475e97a52111added1996162556361dd4da03c2056184d87f1f
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -322,8 +322,8 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value, the CLI verbs a guarded command starts with, the destructive verbs a resolved Primary may still run (coordinator_allow) and the flags that make one of them refused again (coordinator_deny_flags)."
-value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs", "coordinator_allow", "coordinator_deny_flags"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards (interrupt = a verb that cuts or steers another session's running turn, refused unless the caller's role is one of command.hostcmd_interrupt_roles), the safe flags of a consuming read, the flags that take a separate value, the CLI verbs a guarded command starts with, the destructive verbs a resolved Primary may still run on a target it owns (coordinator_allow) and the flags that make one of them refused again (coordinator_deny_flags)."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "interrupt", "cli_verbs", "coordinator_allow", "coordinator_deny_flags"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
@@ -335,7 +335,7 @@ value = ["consuming_read_safe_flags", "value_flags", "coordinator_deny_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
-value = ["consuming_read", "destructive", "focus_steal"]
+value = ["consuming_read", "destructive", "focus_steal", "interrupt"]
 
 [harness.err_guards_key]
 doc = "A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}."
@@ -938,7 +938,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	19257	b158df954c4ca98cf0451f2ea0f11798b12e3b56b5e72fd3c948d145c071672d
+harness/orca.toml	20130	985f35ba1a8694ce480b47e895e7cd02b9ec8aec9562a5963837c98450374e29
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -976,7 +976,8 @@ kill_env = "DISABLE_ANTIHALL_ORCA"
 
 [env_forward]
 # The client forwards these to the daemon. Never ORCA_PAIRING_CODE or ORCA_AGENT_SESSION_SPAWN_TOKEN.
-names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND"]
+# ORCA_USER_DATA_PATH locates Orca's session store for the owner-force consent check (owner_force.origin_db_dir_env, #1259).
+names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"]
 
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
@@ -1213,6 +1214,12 @@ destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup ru
 coordinator_allow = ["orchestration worker-stop", "orchestration worker-abandon"]
 # A coordinator_allow verb carrying one of these flags is still refused.
 coordinator_deny_flags = ["--all"]
+# Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
+# command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
+# `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary
+# from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
+# back to ["primary"] and move `terminal send --interrupt` here.
+interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
