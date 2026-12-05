@@ -92,8 +92,12 @@ fn make_line(start: u64, bytes: &[u8]) -> Line {
     }
 }
 
+/// The bytes an entry holds: every item's buffers, each line's item vector, and the line ring's own buffer (capacity, not length:
+/// the registry bounds what is really allocated).
 fn weight(k: &Kept) -> usize {
-    k.lines.iter().map(|l| l.items.iter().map(Item::weight).sum::<usize>() + std::mem::size_of::<Line>()).sum::<usize>() + std::mem::size_of::<Kept>()
+    k.lines.iter().map(|l| l.items.iter().map(Item::weight).sum::<usize>()).sum::<usize>()
+        + k.lines.capacity() * std::mem::size_of::<Line>()
+        + std::mem::size_of::<Kept>()
 }
 
 /// Why a kept entry cannot serve a window starting at `fls`, or `None` when it can.

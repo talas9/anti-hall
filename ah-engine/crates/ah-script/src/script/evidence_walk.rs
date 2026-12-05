@@ -188,12 +188,15 @@ pub fn evidence_walk(path: &str, window: f64, payload: Option<&str>) -> String {
         Some(Err(u)) => return u,
         Some(Ok(v)) => v,
     };
-    let Some(Walked { walk, last_text, tools_this_turn, tools_at_end }) = walked else {
+    let Some(Walked { mut walk, last_text, tools_this_turn, tools_at_end }) = walked else {
         return json!({"truncated": truncated, "walked": false}).to_string();
     };
+    // the text was grown by pushes, so up to half its buffer is slack: the kept walk holds only its bytes, and the registry is told
+    // the buffer it really holds (capacity, not length)
+    walk.text.shrink_to_fit();
     let with_last_chars = js_len(&walk.text);
     let evidence_chars = js_len(walk.text.get(..walk.ev_len).unwrap_or_default());
-    let weight = walk.text.len() + std::mem::size_of::<Walk>();
+    let weight = walk.text.capacity() + std::mem::size_of::<Walk>();
     let h = NEXT.fetch_add(1, Relaxed);
     let ttl = defaults::num("transcript.evidence_walk_idle_ms");
     let exp = (ttl > 0).then(|| crate::health::now_ms().saturating_add(ttl));
