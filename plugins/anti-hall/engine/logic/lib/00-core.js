@@ -204,6 +204,8 @@ var ah = {
   },
   // The effective value of a defaults key through the owner's editable layers (settings.json, config.toml, shipped default).
   cfgLive: function (key) { return JSON.parse(ahHost.cfgLive(key)); },
+  // The same with the project layer of `cwd` (`<root>/.anti-hall/engine.toml`, keys listed in layers.project_settings) laid over it.
+  cfgProject: function (key, cwd) { return JSON.parse(ahHost.cfgProject(key, typeof cwd === 'string' ? cwd : '')); },
   sha1: function (t) { return ahHost.sha1(ahWf(t)); },
   // Whether a blockedOn reason names the owner or a human (a word of dispatch_tier.owner_values): the engine's one owner matcher, the
   // same the agent tracker's hold_owner uses (GH #959).
