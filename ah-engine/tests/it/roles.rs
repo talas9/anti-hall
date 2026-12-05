@@ -1205,6 +1205,11 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "script -q /dev/null sh -c \"ah-engine migrate\"",
         "parallel sh -c \"ah-engine migrate\" ::: a",
         "doas sh -c \"ah-engine migrate\"",
+        "xargs \"sh\" -c \"ah-engine migrate\"",
+        "find . -exec 'bash' -c 'ah-engine migrate' \\;",
+        "doas \"sh\" -c \"ah-engine migrate\"",
+        "xargs sh\"\" -c \"ah-engine migrate\"",
+        "xargs \\sh -c \"ah-engine migrate\"",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }

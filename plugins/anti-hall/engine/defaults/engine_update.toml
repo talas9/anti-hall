@@ -46,3 +46,11 @@ value = "client_update"
 [engine_update.log_code_client]
 doc = "The event-log code of that line."
 value = "registered"
+
+[engine_update.log_code_failed]
+doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
+value = "failed"
+
+[engine_update.client_checked_file]
+doc = "File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s."
+value = "client-checked"

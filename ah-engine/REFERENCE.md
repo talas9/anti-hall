@@ -14295,9 +14295,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer. |
+| `engine_update.client_checked_file` | `client-checked` |  |  | File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s. |
 | `engine_update.dry_flag` | `--dry-run` |  |  | A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped). |
 | `engine_update.every_ms` | `21600000` | `AH_ENGINE_UPDATE_MS` | ms | How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off. |
 | `engine_update.log_code_client` | `registered` |  |  | The event-log code of that line. |
+| `engine_update.log_code_failed` | `failed` |  |  | The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand). |
 | `engine_update.log_kind` | `client_update` |  |  | The event-log kind of the line written after the scheduled client plugin check re-registered the client. |
 | `engine_update.msg_no_client` | `engine-update: the thin client is not installed: {path}\n  state: nothing cha...` |  |  | Printed when the thin client (the updater) is not installed. Placeholders: {path}. |
 | `engine_update.msg_spawn_failed` | `engine-update: cannot start the thin client {path}: {why}\n  state: nothing c...` |  |  | Printed when the thin client cannot be started. Placeholders: {path}, {why}. |

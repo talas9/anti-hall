@@ -995,7 +995,7 @@ var roles = {
   quotedRuns: function (cmd, q, at) {
     if ((q.kind === '"' || (q.kind === 'h' && !q.quoted)) && /\$\(|`/.test(cmd.slice(q.s + 1, at))) return true;
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
-    var isScript = function (w) { var b = shellScan.basename(String(w).replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; };
+    var isScript = function (w) { var b = shellScan.basename(String(w).replace(/^["'\\]+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; };
     var head = roles.blankClosed(cmd, q);
     // The text before the quote in its simple command, quoted arguments that closed earlier blanked to one word (`--title "the sh wrapper"`
     // is no shell word). Fail closed: ANY shell or script word there counts, so a wrapper the reader does not know (`xargs sh -c "..."`,
@@ -1003,6 +1003,11 @@ var roles = {
     // given as a bare option value (`--label eval`) is the one false positive this accepts.
     var cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
     if (head.slice(cut + 1).split(/\s+/).some(isScript)) return true;
+    // the same scan over the words as the shell reads them (quotes and backslashes removed): a whole quoted word that is exactly a
+    // shell name (`xargs "sh" -c "..."`, `doas 'bash' -c`, `xargs sh"" -c`, `xargs \\sh -c`) is still that shell; a shell name inside a LONGER
+    // quoted argument (`--title "the sh wrapper"`) is one word that is not a shell name
+    var raw = laneWaste.split(cmd.slice(0, q.s)), rawLast = raw[raw.length - 1];
+    if (rawLast && rawLast.words.some(isScript)) return true;
     // the program word of the command the quote is an argument of, after the wrappers the reader knows
     var segs = laneWaste.split(head), last = segs[segs.length - 1];
     if (!last) return false;
