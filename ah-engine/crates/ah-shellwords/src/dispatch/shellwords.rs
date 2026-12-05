@@ -38,12 +38,20 @@ impl GitHold {
     fn matches(&self, args: &[(String, bool, String)]) -> bool {
         let mut skip = false;
         let mut words = Vec::new();
+        // A long option's operand stays data (it never matches as a flag), but its `--opt=operand` spelling is matched, so a row can
+        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form.
+        let mut joined: Vec<String> = Vec::new();
+        let mut pending: Option<&str> = None;
         for (word, ..) in args {
             if std::mem::take(&mut skip) {
+                if let Some(opt) = pending.take() {
+                    joined.push(format!("{opt}={word}"));
+                }
                 continue;
             }
             if self.value_opts.contains(word) {
                 skip = true;
+                pending = word.starts_with("--").then_some(word.as_str());
                 continue;
             }
             // In a short cluster, an option taking a value consumes its suffix (-ef, -qef).
@@ -63,7 +71,7 @@ impl GitHold {
             }
         }
         let has = |pattern: &String| {
-            words.iter().any(|&word| {
+            words.iter().copied().chain(joined.iter().map(String::as_str)).any(|word| {
                 word == pattern
                     || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
                     || (pattern.len() == 2
@@ -90,25 +98,42 @@ pub struct GitConfigHold {
     pub subs: Vec<String>,
     /// Case-insensitive key patterns, with an optional wildcard between a prefix and suffix.
     pub keys: Vec<String>,
-    /// Matching values, with an optional trailing wildcard for a prefix match.
+    /// Matching values: `*` matches any text anywhere (a glob), a pattern without one is an exact word.
     pub values: Vec<String>,
-    /// Values that prove the setting cannot enable the destructive behavior.
+    /// Values that prove the setting cannot enable the destructive behavior (the same patterns as `values`).
     pub unless_values: Vec<String>,
 }
 
 impl GitConfigHold {
-    fn matches(&self, sub: &str, key: &str, value: &str) -> bool {
+    /// Whether `value` matches `pattern`: `*` stands for any text (a glob, case-sensitive); a pattern without one is an exact,
+    /// case-insensitive word.
+    fn value_is(pattern: &str, value: &str) -> bool {
+        if !pattern.contains('*') {
+            return value.eq_ignore_ascii_case(pattern);
+        }
+        let mut parts = pattern.split('*');
+        let first = parts.next().unwrap_or_default();
+        let Some(mut rest) = value.strip_prefix(first) else { return false };
+        let mut parts: Vec<&str> = parts.collect();
+        let last = parts.pop().unwrap_or_default();
+        for part in parts {
+            let Some(at) = rest.find(part) else { return false };
+            rest = &rest[at + part.len()..];
+        }
+        rest.ends_with(last)
+    }
+
+    /// `sub` is the git subcommand and `action` its first positional word. A `subs` entry is a subcommand (`fetch`) or a subcommand
+    /// and action (`remote update`).
+    fn matches(&self, sub: &str, action: &str, key: &str, value: &str) -> bool {
         let key = key.to_ascii_lowercase();
-        self.subs.iter().any(|s| s == sub)
+        self.subs.iter().any(|s| s == sub || s.split_once(' ').is_some_and(|(s, a)| s == sub && a == action))
             && self.keys.iter().any(|pattern| match pattern.to_ascii_lowercase().split_once('*') {
                 Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
                 None => key.eq_ignore_ascii_case(pattern),
             })
-            && self
-                .values
-                .iter()
-                .any(|pattern| pattern.strip_suffix('*').map_or_else(|| value.eq_ignore_ascii_case(pattern), |prefix| value.starts_with(prefix)))
-            && !self.unless_values.iter().any(|safe| value.eq_ignore_ascii_case(safe))
+            && self.values.iter().any(|pattern| Self::value_is(pattern, value))
+            && !self.unless_values.iter().any(|safe| Self::value_is(safe, value))
     }
 }
 
@@ -1356,10 +1381,10 @@ fn git_config_commands(
     hold: &mut Option<String>,
 ) -> bool {
     let mut readable = true;
-    let sub = sub_argv(argv, &cfg.git_opts_with_arg).map_or("", |(sub, _)| sub);
+    let (sub, action) = sub_argv(argv, &cfg.git_opts_with_arg).map_or(("", ""), |(sub, rest)| (sub, sub_argv(rest, &[]).map_or("", |(a, _)| a)));
     let mut command = |key: &str, value: &str| {
         nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
-        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, key, value)) {
+        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value)) {
             hold.get_or_insert_with(|| row.rule.clone());
         }
     };

@@ -2,7 +2,6 @@
 //! replaces anything live. Stale or swapped defaults are rejected with the previous install intact; a matching set passes.
 //! Every run uses its own scratch HOME, state directory and plugin roots (never the real ones, never a live engine).
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
@@ -60,7 +59,7 @@ fn deploy_roots(l: &Lab, extra: &[&str], env_roots: bool) -> (i32, String) {
 
 /// As [`deploy_roots`], run from `cwd` (the project-local `.codex/hooks.json` is read relative to it).
 fn deploy_in(l: &Lab, extra: &[&str], env_roots: bool, cwd: &Path) -> (i32, String) {
-    let mut cmd = Command::new(BIN);
+    let mut cmd = crate::common::engine_command(BIN);
     cmd.current_dir(cwd);
     if !env_roots {
         cmd.env_remove("AH_DEPLOY_ROOTS");

@@ -178,10 +178,14 @@ fn budget_num(k: &str) -> u64 {
     defaults::raw("agent_nudge.budget").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
 
-/// Why a snooze or `other` hold for this nudge is refused (the suffix of its message key), or None when it stands (#862): the agent used
-/// all its snoozes (`capped`), or it produced no outcome and no commit since the nudge was raised or its last snooze while not inside a
+/// Why a snooze or `other` hold for this nudge is refused (the suffix of its message key), or None when it stands (#862): the agent is past
+/// the hard token budget (`hard`), used all its snoozes (`capped`), or it produced no outcome and no commit since the nudge was raised or its last snooze while not inside a
 /// build or test run (`no_progress`).
 fn snooze_refusal(st: &State, n: &Nudge, a: &Agent, now: u64) -> Option<(&'static str, &'static str)> {
+    // past the hard token budget no snooze stands, whichever way the answer came (verb, ref:, tool or prose)
+    if over_hard(a) {
+        return Some(("hard", "msg.agent_nudge_snooze_hard"));
+    }
     let max = budget_num("snooze_max");
     if max > 0 && st.nudge_snooze_total.get(&n.child).copied().unwrap_or(0) >= max {
         return Some(("capped", "msg.agent_nudge_snooze_capped"));
@@ -1348,15 +1352,39 @@ fn take_answers(env: &Env, st: &mut State) {
     for l in all.iter().skip(from).take(lim("answers_max") as usize) {
         st.nudge_answer_lines += 1;
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+        if v.get("refused_at").is_some() {
+            continue; // the engine's own note that it refused an earlier row (see `record`), not an answer
+        }
         let child = v["child"].as_str().unwrap_or("");
         let Some((key, n)) = answer_key(st, child) else { continue };
         if v["nudge_at"].as_u64().is_some_and(|at| at != n.sent_at || v["session"].as_str() != Some(n.parent.as_str())) {
-            continue; // the child has a different nudge now
+            // the child has a different nudge now: the CLI already printed "recorded", so the parent is told it was not applied
+            answer_dropped(env, st, n, v["session"].as_str().unwrap_or(""));
+            continue;
         }
         let key = key.to_owned();
         let (class, text) = (v["answer"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string());
         let at = v["ts"].as_u64().filter(|at| *at > 0 && *at <= env.now_ms).unwrap_or(env.now_ms);
         record(env, st, &key, class, text, HoldRequest { at, minutes: v["min"].as_u64().unwrap_or(0) }, src("verb"));
+    }
+}
+
+/// An answer row that names a nudge the child no longer has (`nudge_at` or `session` differ): counted, and the session that answered
+/// is told it was not applied when it is live (the CLI said "recorded" when it wrote the row).
+fn answer_dropped(env: &Env, st: &State, n: &Nudge, session: &str) {
+    crate::metrics::bump("agent_nudge_answer_dropped", &[]);
+    if session.is_empty() || !live(st, session) {
+        return;
+    }
+    let note = Reminder {
+        id: format!("{}-{}-d", n.id, n.reminders),
+        ts: env.now_ms,
+        signal: word("signal").into(),
+        agent: n.child.clone(),
+        text: refusal_text(n, "msg.agent_nudge_answer_dropped"),
+    };
+    if SessionQueue.deliver(env, session, &note).is_err() {
+        delivery_failed("queue");
     }
 }
 
@@ -1403,6 +1431,13 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
     {
         // #862: a snooze is not free: no progress since the nudge (or the last snooze), or the agent's snoozes are used up
         crate::metrics::bump("agent_nudge_snooze_refused", &[("why", why)]);
+        if source == src("verb") {
+            // the verb's row stays in the answers ledger the Stop check reads and holds the Stop for the snooze window: say it was refused
+            let note = json!({"ts": now, "child": key, "session": n.parent, "answer": class, "refused_at": hold.at});
+            if sinks::append(&env.dir().join(defaults::raw("agent_nudge.paths").str_field("answers")), &note).is_err() {
+                delivery_failed("ledger");
+            }
+        }
         n.reason.clone_from(&text);
         n.answer_class.clear();
         if live(st, &n.parent) {
@@ -1801,8 +1836,7 @@ pub fn run_answer(p: &Parsed) -> i32 {
         let st = super::load_state(&env);
         if let Some((key, n)) = answer_key(&st, child) {
             let a = st.agents.get(key).cloned().unwrap_or_default();
-            let refused = if over_hard(&a) { Some("msg.agent_nudge_snooze_hard") } else { snooze_refusal(&st, n, &a, env.now_ms).map(|(_, msg)| msg) };
-            if let Some(msg) = refused {
+            if let Some((_, msg)) = snooze_refusal(&st, n, &a, env.now_ms) {
                 eprintln!("{}", refusal_text(n, msg));
                 return 1;
             }

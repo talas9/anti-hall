@@ -144,7 +144,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
             .collect()
     }
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.eng())
             .env("AH_ENGINE_PLUGIN_ROOT", plugin_root())
@@ -195,7 +195,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
         self.wrapper_cmd_for("PreToolUse")
     }
     fn wrapper_cmd_for(&self, event: &str) -> Command {
-        let mut c = Command::new(common::launcher_bin());
+        let mut c = crate::common::engine_command(common::launcher_bin());
         c.arg(event)
             .arg("--tool-from-payload")
             .env("AH_WRAPPER_TEST", "1")
@@ -734,7 +734,7 @@ fn a_daemon_that_cannot_be_forked_is_logged_with_its_errno() {
     std::fs::create_dir_all(e.eng()).unwrap();
     let c = e.cmd();
     let envs: Vec<(std::ffi::OsString, std::ffi::OsString)> = c.get_envs().filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned()))).collect();
-    let mut sh = Command::new("/bin/sh");
+    let mut sh = crate::common::engine_command("/bin/sh");
     // a process limit below what this user already runs: every fork fails with EAGAIN, exec does not fork
     sh.args(["-c", "ulimit -u 1 2>/dev/null; exec \"$0\" hook", BIN]).envs(envs).env_remove("AH_ENGINE_NOSPAWN");
     let mut ch = sh.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
@@ -1233,7 +1233,7 @@ fn a_full_descriptor_table_backs_the_accept_loop_off_instead_of_spinning() {
     // the daemon under a small descriptor limit (a child-process rlimit, so the test process keeps its own)
     let c = e.cmd();
     let envs: Vec<(std::ffi::OsString, std::ffi::OsString)> = c.get_envs().filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned()))).collect();
-    let mut sh = Command::new("/bin/sh");
+    let mut sh = crate::common::engine_command("/bin/sh");
     sh.args(["-c", "ulimit -n 48 && exec \"$0\" serve", BIN]).envs(envs).env_remove("AH_ENGINE_NOSPAWN");
     let mut daemon = sh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     assert!(wait_for(|| e.pid().is_some()), "daemon never came up under the descriptor limit");
@@ -3061,6 +3061,35 @@ fn idle_queue_applies_the_hold_class_in_both_clients() {
             let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
             assert_eq!(code, want, "{cmd}: {}", e.health_log());
             assert!(e.health_log().contains("progress age idle"), "{}", e.health_log());
+        }
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
+/// A heartbeat that is busy only because accepted work is queued (the queued marker, no worker age) is queue depth, not a dead daemon:
+/// a request left unanswered for the whole window, past `client.load_hold_max_ms`, still applies the hold class (a destructive call
+/// is held, a read passes) and never writes the down marker, so later calls are not passed unchecked for `down_marker_ttl_ms`.
+#[test]
+fn a_queue_only_busy_heartbeat_never_marks_the_daemon_down() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "queuedd" } else { "queuedv" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "qqqqqqqqqq\n");
+        fake_server(&e, || None); // accepts, never answers: the request sits in the queue
+        for (cmd, want) in [("git stash clear", 2), ("git stash show", 0)] {
+            let now = ah_engine::health::now_ms();
+            let max = ah_engine::defaults::num("client.load_hold_max_ms");
+            std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+            let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"queued", "tool_input":{"command":cmd}}).to_string();
+            let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+            assert_eq!(code, want, "{cmd}: {}", e.health_log());
+            assert!(
+                !e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists() && !e.health_log().contains("hold_expired"),
+                "queue depth marked the daemon down: {}",
+                e.health_log()
+            );
         }
         ah_engine::discard::harmless(stand_in.kill());
         ah_engine::discard::harmless(stand_in.wait());

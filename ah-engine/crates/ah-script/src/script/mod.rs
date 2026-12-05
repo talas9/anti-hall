@@ -1086,6 +1086,11 @@ pub fn set_call_env(env: &crate::reqenv::RequestEnv) {
     CALL_ENV.with(|e| *e.borrow_mut() = env.clone());
 }
 
+/// The environment [`set_call_env`] last named on this thread (the request the checks of this thread are answering).
+pub fn call_env() -> crate::reqenv::RequestEnv {
+    CALL_ENV.with(|e| e.borrow().clone())
+}
+
 /// Whether `name` is risk-weighted (`script.failure_risk_weighted`) and `payload` is a call outside every hold class of
 /// `dispatch.capacity_hold` (a push, a merge, a delete, a deploy ...): a read-only or reversible call. Only a call of a tool the
 /// hold rules read (`dispatch.capacity_hold.tools`) is judged; any other stays with the check's failure mode.
@@ -1430,7 +1435,7 @@ pub fn call_fn(name: &str, func: &str, args: &Value) -> Option<Value> {
     if defaults::num("script.enabled") == 0 {
         return None;
     }
-    let env = RequestEnv::from_pairs(std::env::vars());
+    let env = RequestEnv::from_pairs(ah_core::envsnap::process_vars());
     let st = Settings::from_env(&env);
     let (libs, own) = resolve(name, &st.home)?;
     let key = format!("{name}#{func}");

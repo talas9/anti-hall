@@ -408,7 +408,7 @@ fn run_migrate(inv: &Inv) -> Answer {
 pub fn inv_from_process(stdin: Option<String>) -> Option<Inv> {
     let home = std::env::var_os(defaults::text("mesh_write.env_home")).filter(|h| !h.is_empty()).map(PathBuf::from)?;
     let cwd = std::env::current_dir().ok()?.to_str()?.to_string();
-    let env: ident::Env = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+    let env: ident::Env = ah_core::envsnap::process_vars().collect();
     let now = defaults::env_var("mesh_now").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or_else(common::now_ms);
     Some(Inv { write_home: home.clone(), home, env, cwd, now, stdin, store_override: None })
 }

@@ -273,7 +273,14 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     }
     if kind.is_some() && out.detail.is_empty() {
         out.detail = res.error.clone().unwrap_or_else(|| {
-            defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())])
+            let detail = op.parse.as_ref().and_then(|p| p.error_text.as_deref()).and_then(|paths| {
+                let doc = doc.as_ref()?;
+                paths.split('|').find_map(|p| parse::first(doc, p).and_then(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)))
+            });
+            defaults::render(
+                "harness.err_failed",
+                &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &detail.as_deref().unwrap_or(res.stderr.trim()))],
+            )
         });
     }
     Outcome { ok: kind.is_none(), kind, ..out }

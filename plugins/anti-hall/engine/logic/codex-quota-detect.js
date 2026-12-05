@@ -60,16 +60,75 @@ function cxStripEcho(blob, p) {
   return blob;
 }
 
+// Parse only a complete JSON value at a harness text boundary. Prose and quoted examples are insufficient.
+function cxResultObject(value) {
+  if (jx.isObj(value)) return value;
+  if (typeof value !== 'string') return null;
+  var parsed = jx.parse(value);
+  return !parsed.invalid && !parsed.unsure && jx.isObj(parsed.v) ? parsed.v : null;
+}
+
+// Scan result text values, preserving structured false error flags as successful metadata.
+function cxResultFailure(value, key) {
+  if (typeof value === 'string') {
+    if (cxT('recovery_review_keys').indexOf(key) >= 0) return false; // review text is not a failure signal
+    var object = cxResultObject(value);
+    return object === null ? new RegExp(cxT('recovery_failure_re'), 'i').test(value) : cxResultFailure(object);
+  }
+  if (Array.isArray(value)) return value.some(function (v) { return cxResultFailure(v, key); });
+  if (jx.isObj(value)) return Object.keys(value).some(function (k) { return cxResultFailure(value[k], k); });
+  return false;
+}
+
+// The companion JSON result identifies an actual Codex thread and successful process status.
+function cxSuccessfulResult(p) {
+  if (p.is_error === true || p.tool_input.run_in_background === true) return false;
+  var values = [p.tool_response, p.tool_output], success = false;
+  if (values.some(function (v) { return cxResultFailure(v); })) return false;
+  for (var i = 0; i < values.length; i++) {
+    var value = values[i];
+    if (cxMentions(value)) return false; // a skipped result part must never conceal quota evidence during recovery
+    var wrapper = cxResultObject(value);
+    if (wrapper === null) continue;
+    var results = [wrapper];
+    // Agent output and text content carry the companion's --json stdout. Never search inside arbitrary prose.
+    if (wrapper.status !== 0 && wrapper.threadId === undefined) {
+      results.push(cxResultObject(wrapper.output));
+      if (Array.isArray(wrapper.content)) {
+        for (var c = 0; c < wrapper.content.length; c++) {
+          var block = wrapper.content[c];
+          if (jx.isObj(block) && block.type === 'text') results.push(cxResultObject(block.text));
+        }
+      }
+    }
+    for (var n = 0; n < results.length; n++) {
+      var r = results[n];
+      if (r === null) continue;
+      if (r.is_error === true || r.error) return false;
+      if (r.status !== undefined && r.status !== cxT('recovery_completed_status') && r.status !== 0) return false;
+      if (r.exit_code !== undefined && r.exit_code !== 0) return false;
+      if (r.status === 0 && typeof r.threadId === 'string' && r.threadId.trim() !== '') success = true;
+    }
+  }
+  return success;
+}
+
 function decide(p) {
   if (!ah.settings.bool('codex_handover.setting_quota_detect')) return 'allow';
   if (!jx.isObj(p) || p.tool_name !== 'Agent') return 'allow';
   var input = p.tool_input, sub = jx.isObj(input) ? (input.subagent_type || input.agentType || input.agent_type) : undefined;
   if (typeof sub !== 'string' || !new RegExp(cxT('rescue_re'), 'i').test(sub.trim())) return 'allow';
   var blob = cxBlob(p);
-  if (blob === '') return 'allow';
+  if (blob === '' && !cxSuccessfulResult(p)) return 'allow';
   var hit = cxDetect(blob);
   if (hit === 'unsure') { ah.unable('codex-quota-detect:reason_unsure', 'abandoned'); return 'allow'; } // a reason cut through a surrogate pair: the text cannot match Node's
-  if (hit === null) return 'allow';
+  if (hit === null) {
+    if (cxSuccessfulResult(p)) {
+      var successHome = cxHome();
+      if (successHome !== null && cxRecoverQuota(successHome, ah.clock.now()) === null) ah.unable('codex-quota-detect:recovery_unsure');
+    }
+    return 'allow';
+  }
   if (hit.dateUnsure) ah.unable('codex-quota-detect:date_unsure'); // a date only V8 reads exactly: the outage is recorded with the default cooldown
   var home = cxHome();
   if (home === null) { ah.unable('codex-quota-detect:no_home', 'abandoned'); return 'allow'; } // no usable home: no state to keep

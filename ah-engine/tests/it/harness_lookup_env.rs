@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-const PRIMARY: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","parentWorktreeId":null}}}"#;
-const CHILD: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","parentWorktreeId":"repo::/main"}}}"#;
+const PRIMARY: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","isMainWorktree":true,"parentWorktreeId":null}}}"#;
+const CHILD: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","isMainWorktree":false,"parentWorktreeId":"repo::/main"}}}"#;
 
 /// What the honest host CLI answers.
 #[derive(Clone, Copy, PartialEq, Debug)]

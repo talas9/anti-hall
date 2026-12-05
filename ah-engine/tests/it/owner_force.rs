@@ -439,7 +439,7 @@ fn a_forced_call_allowed_only_by_the_owner_allowlist_is_minted_for_and_survives_
     let lib = home.join(".anti-hall/logic/lib");
     std::fs::create_dir_all(&lib).unwrap();
     let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true,
-        "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
+        "requireResolvedLookup": true, "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
     std::fs::write(lib.join("zz-allowlist-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
     let cwd = home.display().to_string();
     let me = format!("of-allowlist-{}", std::process::id());
@@ -499,6 +499,52 @@ fn a_forced_call_allowed_only_by_the_owner_allowlist_is_minted_for_and_survives_
     assert!(!guard("ah-engine devswarm archive --id w --owner-force").0);
     assert!(cli(judged()).is_ok(), "the grant minted at the hook lets the owner's call through");
     assert!(cli(judged()).is_err(), "one-shot");
+    std::fs::remove_dir_all(&home).ok();
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
+}
+
+/// Owner rule (the owner is never locked out), #1246: an allowlist-lifted forced call joins the batch mint best effort. When the
+/// combined mint fails (the prompt does not mention the lifted call under `require_prompt_mention`, or `owner_force.verbs` does not
+/// cover it), the hook retries with only the needed calls: the owner's refused forced call still runs, the lifted one mints nothing.
+/// The host mint is wrapped to fail a batch that holds the lifted call beside another, standing in for that all-or-none refusal.
+#[test]
+fn a_failed_combined_mint_retries_with_only_the_needed_calls() {
+    use ah_engine::{checks::Verdict, script};
+    init();
+    arm_capturing();
+    ownerforce::set_anchor_override(Some((9394, 30)));
+    ownerforce::set_nested_override(Some(false));
+    let home = crate::common::testtmp::path(format!("owner-force-retry-{}", std::process::id()));
+    let lib = home.join(".anti-hall/logic/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true,
+        "requireResolvedLookup": true, "agentOwnerAllow": ["devswarm archive"]});
+    let stub = format!(
+        "ahHost.harnessInfo = function () {{ return {:?}; }};\nvar realMint = ahHost.ownerForceMintBatch;\n\
+         ahHost.ownerForceMintBatch = function (s, l, c) {{ var a = JSON.parse(l); if (a.length > 1 && a.some(function (x) {{ return x[1][0] === 'archive'; }})) return false; return realMint(s, l, c); }};",
+        info.to_string()
+    );
+    std::fs::write(lib.join("zz-retry-test.js"), stub).unwrap();
+    let cwd = home.display().to_string();
+    let me = format!("of-retry-{}", std::process::id());
+    let opts = json!({"plugin_root": plugin().display().to_string()});
+    let guard = |cmd: &str| {
+        let p = guard_payload(cmd, &me, &cwd, json!({}));
+        let env = RequestEnv::from_pairs([("HOME", cwd.clone()), ("PATH", std::env::var("PATH").unwrap_or_default())]);
+        match script::run_forced("engine-role-guard", &p, &opts, "PreToolUse", &env).unwrap().unwrap() {
+            Verdict::Exact(x) => (x.code == 2, format!("{}{}", x.out, x.err)),
+            other => (false, format!("{other:?}")),
+        }
+    };
+    let archive: Vec<String> = ["archive", "--id", "w"].map(String::from).to_vec();
+    let prune = vec!["prune".to_string()];
+    let used = |verb: &str, a: &[String]| ownerforce::consume(verb, a, "", &cwd);
+    ownerforce::record_prompt(&me, "prune and archive");
+    let (blocked, text) = guard("ah-engine devswarm prune --owner-force && ah-engine devswarm archive --id w --owner-force");
+    assert!(!blocked, "the failed combined mint falls back to the needed call: {text}");
+    assert!(used("devswarm", &prune), "the needed forced call is minted");
+    assert!(!used("devswarm", &archive), "the lifted call is left out of the retry");
     std::fs::remove_dir_all(&home).ok();
     ownerforce::set_anchor_override(None);
     ownerforce::set_nested_override(None);
@@ -614,8 +660,10 @@ fn only_a_resolved_primary_or_main_session_prompt_is_consent() {
 }
 
 /// The answers of the scratch Orca CLI behind the real request path (`orca worktree current --json`).
-const ORCA_PRIMARY: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","repoId":"r","parentWorktreeId":null}}}"#;
-const ORCA_CHILD: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","repoId":"r","parentWorktreeId":"repo::/main"}}}"#;
+const ORCA_PRIMARY: &str =
+    r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","repoId":"r","isMainWorktree":true,"parentWorktreeId":null}}}"#;
+const ORCA_CHILD: &str =
+    r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","repoId":"r","isMainWorktree":false,"parentWorktreeId":"repo::/main"}}}"#;
 
 /// A scratch Orca host CLI whose answer is the content of `<dir>/answer` (`fail` = exit 1, `slow` = sleep past the op timeout),
 /// and the SHIPPED `orca.toml` with only its known location pointed at it (never the host's real install) and its role-lookup op

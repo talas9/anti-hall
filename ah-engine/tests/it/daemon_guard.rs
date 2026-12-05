@@ -4,7 +4,7 @@
 
 use crate::common;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
@@ -12,7 +12,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 /// A scratch home and state dir, and the `serve` child started in them (not yet guarded).
 fn start(root: &Path) -> std::process::Child {
     std::fs::create_dir_all(root.join("home")).unwrap();
-    let child = Command::new(BIN)
+    let child = crate::common::engine_command(BIN)
         .arg("serve")
         .env("HOME", root.join("home"))
         .env("AH_ENGINE_DIR", root.join("eng"))

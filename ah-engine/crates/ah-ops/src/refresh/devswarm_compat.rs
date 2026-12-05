@@ -77,7 +77,7 @@ pub(super) fn refresh(home: &Path, bin: &str, version: &str) {
         };
         checks.push(json!({"dependency": command, "status": status, "missingFlags": missing, "semanticConflicts": conflicts}));
     }
-    let env: crate::meshw::ident::Env = std::env::vars().collect();
+    let env: crate::meshw::ident::Env = ah_core::envsnap::process_vars().collect();
     let db_path = crate::meshw::ident::app_db_path(home, &env);
     let conn = if started.elapsed() >= budget { None } else { db_path.as_deref().and_then(crate::meshw::appdb::open) };
     checks.extend(schema_checks(conn.as_ref()));

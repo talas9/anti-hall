@@ -30,7 +30,7 @@ impl Scratch {
 
     /// `jev arrival` with nothing configured: it bumps its outcome counter with a plain `metrics::bump` and does nothing else (no model call).
     fn command(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.args(["jev", "arrival", "--json"])
             .env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.dir.join("eng"))

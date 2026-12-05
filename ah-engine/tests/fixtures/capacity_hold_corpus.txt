@@ -816,3 +816,16 @@ P git -c fetch.pruneTags=0 fetch
 H git fetch --force --filter --dry-run origin
 H git fetch --force --deepen --dry-run origin
 H GIT_CONFIG_PARAMETERS="'fetch.pruneTags'" git fetch
+
+# #1226 review: per-remote pruneTags, remote update, forcing --refmap, and a refspec that maps only into refs/remotes/.
+H git -c remote.origin.pruneTags=true -c fetch.prune=true fetch
+P git -c remote.origin.pruneTags=false fetch
+H git -c fetch.pruneTags=true remote update
+H git -c remote.origin.pruneTags=true remote update origin
+P git -c fetch.pruneTags=false remote update
+P git -c fetch.pruneTags=true remote -v
+H git fetch --refmap=+refs/heads/main:refs/heads/loc origin main
+H git fetch --refmap +refs/heads/main:refs/heads/loc origin main
+P git fetch --refmap=refs/heads/main:refs/remotes/origin/main origin main
+P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/other/*' fetch

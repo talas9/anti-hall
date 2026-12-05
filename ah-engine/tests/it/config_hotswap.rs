@@ -8,7 +8,7 @@ use crate::common;
 use ah_engine::client;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -42,7 +42,13 @@ fn queue_cap() -> Option<u64> {
 }
 
 fn cli(root: &Path, args: &[&str]) -> (i32, String) {
-    let o = Command::new(BIN).env("HOME", root.join("home")).env("AH_ENGINE_DIR", root.join("eng")).env("AH_ENGINE_NOSPAWN", "1").args(args).output().unwrap();
+    let o = crate::common::engine_command(BIN)
+        .env("HOME", root.join("home"))
+        .env("AH_ENGINE_DIR", root.join("eng"))
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .args(args)
+        .output()
+        .unwrap();
     (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
@@ -65,7 +71,9 @@ fn layered_config_hot_swaps_without_dropping_requests() {
         // FIXME: Audit that the environment access only happens in single-threaded code.
         unsafe { std::env::set_var(k, v) };
     }
-    let daemon = crate::common::Daemon::new(Command::new(BIN).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let daemon = crate::common::Daemon::new(
+        crate::common::engine_command(BIN).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
     /// Stops the daemon and collects it (a dead child stays a zombie until waited for, which `reap` would read as alive),
     /// even when an assertion panics.
     struct Reap(PathBuf, crate::common::Daemon);

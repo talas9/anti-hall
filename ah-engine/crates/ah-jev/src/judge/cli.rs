@@ -75,7 +75,7 @@ pub struct CliOutcome {
 /// (the CLI needs its own login and PATH, which the request allowlist does not carry). Only a one-shot process makes a
 /// judge call (see [`crate::judge::blocking_calls_allowed`]), and its environment is the hook's own.
 pub fn process_env() -> HashMap<String, String> {
-    std::env::vars().collect()
+    ah_core::envsnap::process_vars().collect()
 }
 
 /// The argv after the program name (Node: `cliArgs(model)` with the system prompt of this call).

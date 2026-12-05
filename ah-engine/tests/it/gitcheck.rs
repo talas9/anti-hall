@@ -48,7 +48,7 @@ impl Env {
     }
 
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             // an external CARGO_TARGET_DIR cannot find the checkout by walking up from the executable
             .env(
@@ -126,18 +126,48 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
+/// Run this test in its own simulated host session so sibling tests keep their environment.
+#[test]
+fn host_session_is_not_inherited_by_the_test_daemon_or_client() {
+    const CHILD: &str = "AH_TEST_GITCHECK_HOST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let test = std::thread::current();
+        let name = test.name().unwrap();
+        let home = ah_engine::testkit::TempDir::new("gitcheck-host");
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("HOME", &home.0)
+            .env_remove("AH_ENGINE_DIR")
+            .env(CHILD, "1")
+            .env("ORCA_STRUCTURED_SESSION", "1")
+            .env("ORCA_AGENT_SESSION_ID", "test-host")
+            .env("CLAUDE_CODE_SESSION_ID", "test-host")
+            .env("CODEX_THREAD_ID", "test-host")
+            .output()
+            .unwrap();
+        assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
+        return;
+    }
+    let e = Env::new("host-session");
+    let cmd = e.cmd();
+    for key in ["ORCA_STRUCTURED_SESSION", "ORCA_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
+        assert!(std::env::var_os(key).is_some() && cmd.get_envs().any(|(k, v)| k == key && v.is_none()), "{key}");
+    }
+    e.hook("git status");
+    assert!(e.up(), "ctl ping must reach the fixture daemon");
+}
+
 #[test]
 fn a_block_is_exit_2_with_the_reason_on_stderr() {
     let e = Env::new("block");
     let (out, err, code) = e.hook(&format!("git {P} --force origin main"));
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(out.is_empty(), "{out}");
-    assert!(err.starts_with("\u{26d4} git safety: a force push was stopped.") || err.contains("hold rule git-push:"), "{err}");
-    // A protective capacity hold may arrive before a daemon is ready; the next call must still block.
-    let (out2, err2, code2) = e.hook(&format!("git {P} -f"));
+    assert!(err.starts_with("\u{26d4} git safety: a force push was stopped."), "{err}");
+    // served by the resident daemon on the next call
+    assert!(e.up());
+    let (_, err2, code2) = e.hook(&format!("git {P} -f"));
     assert_eq!(code2, 2, "{err2}");
-    assert!(out2.is_empty(), "{out2}");
-    assert!(err2.starts_with("\u{26d4} git safety: a force push was stopped.") || err2.contains("hold rule git-push:"), "{err2}");
 }
 
 /// #885: concurrent force pushes on a fresh state directory, each asked once (no retry: the retry in `hook` is what hid this). The
@@ -1934,7 +1964,7 @@ fn gh_text_values_are_data_not_commands() {
         format!("gh issue comment 1 --body \"see: a | {g} -f\""),
     ] {
         let (out, err, code) = e.hook(&ok);
-        assert!(code == 0 || (code == 2 && err.contains("hold rule gh-remote-change:")), "{ok}: stdout={out} stderr={err}");
+        assert_eq!(code, 0, "{ok}: stdout={out} stderr={err}");
     }
     for blocked in [
         format!("gh issue create --title t --body \"x\" ; {g} -f"),

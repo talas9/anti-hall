@@ -270,7 +270,7 @@ pub fn run(tree: Option<&Path>, roots: &[PathBuf], dry: bool, units: bool, say: 
         say(defaults::render("routine.line_units", &[("text", &report.to_text())]));
     }
     // the stamped state migrations (idempotent)
-    let env_map: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let env_map: std::collections::BTreeMap<String, String> = ah_core::envsnap::process_vars().collect();
     let cwd = std::env::current_dir().map_or_else(|_| home.display().to_string(), |d| d.display().to_string());
     let root = roots.first().map(|r| r.display().to_string());
     let ctx = migrate::Ctx::new(home.display().to_string(), cwd, env_map, dry, None, root);

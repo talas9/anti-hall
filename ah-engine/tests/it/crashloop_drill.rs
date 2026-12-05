@@ -76,7 +76,7 @@ impl World {
     }
 
     fn cmd(&self, prog: &str) -> Command {
-        let mut c = Command::new(prog);
+        let mut c = crate::common::engine_command(prog);
         c.env("HOME", &self.home)
             .env_remove("AH_ENGINE_DIR")
             .env_remove("AH_ENGINE_BIN")
