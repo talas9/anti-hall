@@ -280,8 +280,14 @@ value = 4000
 min = 64
 max = 100000
 
+[owner_force.max_per_anchor]
+doc = "Entries one agent-harness process may hold in the consent book at once, counted separately for consent (session, harness process) pairs and for remembered Primary resolutions (owner_force.primary_reuse_ms); past it that process's own oldest entry leaves first. Records one harness process forges for many session ids can then never evict another harness process's consent or Primary entry. Keep it below owner_force.max_sessions."
+value = 16
+min = 1
+max = 10000
+
 [owner_force.max_sessions]
-doc = "Sessions whose consent the daemon holds at once (the oldest leaves first)."
+doc = "(session, harness process) pairs whose consent the daemon holds at once, and as many remembered Primary resolutions (owner_force.primary_reuse_ms, a separate bound of the same size). Past it the oldest entry of the inserting harness process leaves first, else the oldest overall; each harness process also holds at most owner_force.max_per_anchor."
 value = 256
 min = 1
 max = 100000

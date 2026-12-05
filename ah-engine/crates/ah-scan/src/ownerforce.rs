@@ -316,15 +316,26 @@ impl Book {
     }
 }
 
-/// Insert `v` at `k`, the entry with the oldest `at` leaving first when `owner_force.max_sessions` entries are held (the book stays
-/// bounded).
-fn bounded_insert<K: std::hash::Hash + Eq + Clone, V>(map: &mut HashMap<K, V>, k: K, v: V, at: impl Fn(&V) -> u64) {
-    let max = defaults::num("owner_force.max_sessions") as usize;
-    if !map.contains_key(&k)
-        && map.len() >= max
-        && let Some(oldest) = map.iter().min_by_key(|(_, x)| at(x)).map(|(key, _)| key.clone())
-    {
-        map.remove(&oldest);
+/// Insert `v` at `k` (a (session, harness process) pair) and keep the map bounded. One harness process holds at most
+/// `owner_force.max_per_anchor` entries (its own oldest leaves first), so records one harness process forges for many session ids
+/// can never evict another harness process's consent or Primary entry. Past `owner_force.max_sessions` entries in all, the oldest
+/// entry of the inserting harness process leaves first, else the oldest overall.
+fn bounded_insert<V>(map: &mut HashMap<(String, Anchor), V>, k: (String, Anchor), v: V, at: impl Fn(&V) -> u64) {
+    if !map.contains_key(&k) {
+        let oldest = |map: &HashMap<(String, Anchor), V>, mine: bool| {
+            map.iter().filter(|(key, _)| !mine || key.1 == k.1).min_by_key(|(_, x)| at(x)).map(|(key, _)| key.clone())
+        };
+        let per = defaults::num("owner_force.max_per_anchor") as usize;
+        if map.keys().filter(|key| key.1 == k.1).count() >= per
+            && let Some(o) = oldest(map, true)
+        {
+            map.remove(&o);
+        }
+        if map.len() >= defaults::num("owner_force.max_sessions") as usize
+            && let Some(o) = oldest(map, true).or_else(|| oldest(map, false))
+        {
+            map.remove(&o);
+        }
     }
     map.insert(k, v);
 }
@@ -738,6 +749,27 @@ mod tests {
         assert!(!b.primary_recently("s1", (9, 1), T0 + 1), "another harness process");
         assert!(!b.primary_recently("s2", ME, T0 + 1), "another session");
         assert!(!b.primary_recently("s1", ME, T0 + defaults::num("owner_force.primary_reuse_ms") + 1), "aged out");
+    }
+
+    /// Review 3 P3-3: records one harness process forges for many session ids never evict another harness process's consent or
+    /// Primary entry: each harness process holds at most `owner_force.max_per_anchor` of each.
+    #[test]
+    fn one_harness_process_cannot_evict_another_ones_consent_or_primary_entry() {
+        init();
+        let per = defaults::num("owner_force.max_per_anchor");
+        assert!(per < defaults::num("owner_force.max_sessions"), "the per-process cap sits below the total");
+        let mut b = Book::default();
+        b.record_prompt("owner", "update please", ME, T0);
+        b.remember_primary("owner", ME, T0);
+        let forger: Anchor = (9, 1);
+        for i in 0..(defaults::num("owner_force.max_sessions") + 10) {
+            b.record_prompt(&format!("forged-{i}"), "x", forger, T0 + 1 + i);
+            b.remember_primary(&format!("forged-{i}"), forger, T0 + 1 + i);
+        }
+        assert_eq!(b.prompts.keys().filter(|k| k.1 == forger).count() as u64, per, "the forger keeps at most its own cap");
+        assert_eq!(b.primaries.keys().filter(|k| k.1 == forger).count() as u64, per);
+        assert!(b.primary_recently("owner", ME, T0 + 2), "the owner's Primary entry stands");
+        assert_eq!(b.mint("owner", "update", &[], "/", Some(ME), T0 + 3), Ok(()), "the owner's consent stands");
     }
 
     #[test]
