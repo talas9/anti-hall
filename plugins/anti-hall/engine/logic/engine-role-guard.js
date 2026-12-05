@@ -59,7 +59,9 @@ function decide(p, opts) {
   // minted for, so a needless flag spends nothing. A forced call allowed ONLY by the harness's `[role] agent_owner_allow` joins the
   // same batch: the command line re-judges it and refuses it when its role lookup fails (`require_resolved_lookup`, a timeout under
   // load), and the grant lets the owner's call through then. It joins only while the whole batch fits the cap, and alone it is minted
-  // best effort: no prompt (or a spent one) mints nothing and the hook still allows it.
+  // best effort: no prompt (or a spent one) mints nothing and the hook still allows it. A lifted call minted alone spends the prompt's
+  // one consent (owner_force.mints_per_prompt) even when the command line would have resolved it: the hook cannot know that. If the
+  // combined mint fails, the needed calls are minted again without it.
   if (envWhy !== null) {
     for (var e = 0; e < refusals.length; e++) if (child || !refusals[e].forced) return block(envWhy + ' ' + tail(forced > 0));
   }
@@ -80,6 +82,10 @@ function decide(p, opts) {
   }
   var first = (need[0].why !== null ? need[0].why : envWhy);
   if (need.length > cap) return block(first + ' ' + text.render(ah.cfg('owner_force.msg_split'), { count: String(need.length), max: String(cap), flag: roles.forceFlag() }));
-  if (!roles.forceMintBatch(p, need.length + lifted.length <= cap ? need.concat(lifted) : need)) return block(first + ' ' + tail(true));
-  return 'allow';
+  var withLifted = lifted.length > 0 && need.length + lifted.length <= cap;
+  if (roles.forceMintBatch(p, withLifted ? need.concat(lifted) : need)) return 'allow';
+  // a mint is all or none, and a lifted call is best effort: when the combined one fails (a lifted call the prompt does not mention or
+  // the narrowed verbs do not cover), retry with only the needed calls so the owner's refused forced calls are never locked out by it
+  if (withLifted && roles.forceMintBatch(p, need)) return 'allow';
+  return block(first + ' ' + tail(true));
 }

@@ -524,6 +524,7 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     let allow = json!(["devswarm archive"]);
     let with_allow = |mut v: serde_json::Value| {
         v["agentOwnerAllow"] = allow.clone();
+        v["requireResolvedLookup"] = json!(true);
         v
     };
     assert!(ask("ah-engine devswarm archive --id w", with_allow(orca_primary.clone()), &[]).is_none(), "a resolved Orca Primary may archive");
