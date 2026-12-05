@@ -228,6 +228,8 @@ fn whole(pattern: &str) -> Option<regex::Regex> {
 fn launched_as(l: &Launch, s: &HostArgv) -> bool {
     let matches = |re: &Option<regex::Regex>, text: &str| re.as_ref().is_some_and(|re| re.is_match(text));
     let (Some(argv0), Some(first)) = (s.argv0.as_deref(), l.argv.first()) else { return false };
+    // `first.is_empty()` changes nothing for today's shipped `argv0` patterns (none matches an empty word); it is kept on purpose so a
+    // later shipped pattern that can match the empty string (`.*`) still never accepts an empty argv[0] as a launch shape
     if first.is_empty() || !matches(&whole(&s.exec), &l.exec) || !matches(&whole(argv0), first) {
         return false;
     }
