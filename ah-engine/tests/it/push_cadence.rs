@@ -324,17 +324,23 @@ fn a_denied_push_is_held_after_a_cd_that_may_not_take_effect() {
         "cd /nonexistent; git push origin release",
         "(cd /tmp); git push origin release",
         "cd /nonexistent || git push origin release",
+        "bash -c 'cd /tmp && :'; git push origin release",
+        "cd /tmp && : & git push origin release",
+        "cd /nope && : || git push origin release",
+        "echo | cd /tmp && git push origin release",
+        "bash <<EOF\ncd /tmp\nEOF\ngit push origin release",
+        "git push origin release <<EOF\ncd /tmp\nEOF",
     ] {
         assert!(held(&run(&h, &r, cmd)), "a denied push passed after a cd: {cmd}");
     }
-    // a failed cd stops the && chain: the push runs in /tmp only, judged against /tmp's (empty) denylist
-    assert!(!held(&run(&h, &r, "cd /tmp && git push origin release")), "the old directory was judged after cd &&");
+    // no cd model: an explicit refspec is judged against every candidate directory, the original one included, even after cd &&
+    assert!(held(&run(&h, &r, "cd /tmp && git push origin release")), "cd && hid a denied explicit push");
     assert!(!held(&run(&h, &r, "cd /tmp; git push origin feat")), "an allowed push was held after a cd");
     std::fs::remove_dir_all(&h).ok();
 }
 
 #[test]
-fn cd_and_chain_judges_only_the_new_directory() {
+fn cd_and_chain_keeps_the_old_directory_as_a_candidate() {
     let h = home("cdand");
     let r = repo(&h, "main", Some("[push_cadence]\ndeny_branches = [\"main\"]\n"));
     let wt = format!("{h}/wt-feat");
@@ -343,7 +349,8 @@ fn cd_and_chain_judges_only_the_new_directory() {
     std::fs::write(format!("{wt}/f.txt"), "x\n").unwrap();
     assert!(git(&wt, &["add", "."]) && git(&wt, &["commit", "-qm", "x"]));
     assert!(git(&wt, &["checkout", "-qb", "feat"]));
-    assert!(!held(&run(&h, &r, "cd ../wt-feat && git push origin HEAD")), "cd && into a feat checkout was judged in the old dir");
+    // fail-closed by design: the original checkout is on a denied branch, so a HEAD push is held wherever the cd points
+    assert!(held(&run(&h, &r, "cd ../wt-feat && git push origin HEAD")), "cd && HEAD push was not held from a denied-branch checkout");
     assert!(held(&run(&h, &r, "cd ../wt-feat; git push origin HEAD")), "cd ; must keep the old directory as a candidate");
     std::fs::remove_dir_all(&h).ok();
 }
@@ -359,6 +366,8 @@ fn quote_aware_heredocs_hide_nothing_and_shell_heredocs_run() {
         "cat <<A-B\nhi\nA-B\ngit push origin release",
         "cat <<\"E\"OF\nhi\nEOF\ngit push origin release",
         "bash <<EOF\ngit push origin release\nEOF",
+        "# fix ((x\ngit commit -F- <<EOF\ndon't\nEOF\ngit push origin release",
+        "git log --format=%h\\ #%s <<EOF\nhi\nEOF\ngit push origin release",
     ] {
         assert!(held(&run(&h, &r, cmd)), "a denied push passed: {cmd}");
     }

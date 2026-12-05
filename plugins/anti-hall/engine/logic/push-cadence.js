@@ -12,7 +12,7 @@
 // Every threshold is read with `ah.cfgProject`, so a repo may tighten it in <root>/.anti-hall/engine.toml (layers.project_settings).
 // Commands are read with laneWaste.commands after heredoc bodies are blanked (quotes removed, wrappers and `sh -c` scripts followed;
 // xargs and find -exec are unwrapped too), so a quoted branch, `/usr/bin/git` and `bash -c 'git push'` are seen. A push is judged on
-// its own directory (`cd X`, `git -C X`) AND on every directory it might run in (a cd can fail, run in a subshell or a pipeline), and
+// its own directory (`cd X`, `git -C X`) AND on every directory it might run in: the union of the original directory and everything any cd/pushd/-C could reach (no cd semantics are modelled, a `cd X && git push origin HEAD` from a denied-branch checkout is held), and
 // with a denylist set a command left with an unclosed quote is held.
 // Known limits: a git alias (`git p`) and a push made through `gh api` or a script file are not detected. The HEAD-parsing and
 // branch-name keys are the merge_side_pick.* ones. Every pattern, limit and text is in engine/defaults/push_cadence.toml.
@@ -277,7 +277,7 @@ function pcQuoteOpen(s) {
   for (var i = 0, n = s.length; i < n;) {
     var c = s.charAt(i);
     if (c === '\\') { i += 2; continue; }
-    if (c === '#' && (i === 0 || ah.re.test(pcCfg('comment_prev_re'), '', s.charAt(i - 1)))) { var nl = s.indexOf('\n', i); if (nl < 0) return false; i = nl; continue; }
+    if (c === '#' && shellScan.commentAt(s, i)) { var nl = s.indexOf('\n', i); if (nl < 0) return false; i = nl; continue; }
     if (c === "'" || c === '"') {
       var k = i + 1;
       while (k < n && s.charAt(k) !== c) k += c === '"' && s.charAt(k) === '\\' ? 2 : 1;
@@ -345,15 +345,10 @@ function decide(p, opts, event) {
       if (pcCfg('move_words').indexOf(pcBase(c.words[0])) >= 0) {
         var operand = pcMoveOperand(c.words), seen = dirs.slice();
         dir = grouped ? '' : pcMoveDir(dir, operand);
-        if (c.next === '&&' && !grouped) {
-          // a failed cd stops the && chain: what follows runs in the new directory only
-          dirs = [];
-          seen.forEach(function (d0) { addDir(pcMoveDir(d0, operand)); });
-        } else {
-          // the move may fail, or run in a subshell or a pipeline: every directory it might leave us in stays a candidate
-          seen.forEach(function (d0) { addDir(grouped ? '' : pcMoveDir(d0, operand)); });
-          if (dirs.indexOf(dir) < 0) addDir('');
-        }
+        // the move may fail, or run in a subshell or a pipeline, or sit before a push in a chain: every directory it might leave us in stays a
+        // candidate, the directories seen so far included (no cd-semantics model: a cd && chain keeps the old directory too)
+        seen.forEach(function (d0) { addDir(grouped ? '' : pcMoveDir(d0, operand)); });
+        if (dirs.indexOf(dir) < 0) addDir('');
         continue;
       }
       pcExpand(c.words, 0, units);

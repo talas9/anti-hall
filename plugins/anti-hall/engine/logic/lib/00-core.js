@@ -955,7 +955,7 @@ var roles = {
       if (inSubst && c === '(') { depth++; j++; continue; }
       if (inSubst && c === ')') { if (depth === 0) return j + 1; depth--; j++; continue; }
       // a comment (`#` at the start of a word) is text to the end of its line: no quote or heredoc opens in it
-      if (c === '#' && (j === 0 || /[\s;&|(]/.test(cmd[j - 1]))) { var eol = cmd.indexOf('\n', j); if (eol < 0) return n; j = eol; continue; }
+      if (c === '#' && shellScan.commentAt(cmd, j)) { var eol = cmd.indexOf('\n', j); if (eol < 0) return n; j = eol; continue; }
       if (c === '<' && cmd[j + 1] === '<') {
         var h = shellScan.parseHeredocAt(cmd, j);
         if (h) { spans.push({ s: j, e: h.end, kind: 'h', quoted: h.quoted }); j = Math.max(h.end, j + 2); continue; }
@@ -1348,6 +1348,16 @@ var shellScan = (function () {
     return { end: idx, openerText: openerText, openerEnd: openerEnd, lineEnd: lineEnd, word: word.join(''), quoted: quoted, dashStrip: dashStrip, body: bodyLines.join('\n'), terminated: terminated };
   }
 
+  // true when the `#` at `at` starts a shell comment: it begins a word (start of text, or a character of command.comment_prev_re before it) and
+  // that previous character is not itself escaped (`a\ #b` is one word). The one reading of a comment start; push-cadence reads it too.
+  function commentAt(cmd, at) {
+    if (cmd.charAt(at) !== '#') return false;
+    if (at === 0) return true;
+    var b = 0;
+    while (at - 2 - b >= 0 && cmd.charAt(at - 2 - b) === '\\') b++;
+    return b % 2 === 0 && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(at - 1));
+  }
+
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
   function inArithmeticAt(cmd, pos) {
     var n = cmd.length, st = scanState;
@@ -1366,6 +1376,8 @@ var shellScan = (function () {
         st.j = k + 1; continue;
       }
       if (!st.inDouble && c === "'") { st.inSingle = true; st.j = j + 1; continue; }
+      // a comment is text to its line end: a `((` in it opens nothing (arithmetic has no comments)
+      if (!st.inDouble && top !== 'A' && top !== 'B' && commentAt(cmd, j)) { var eol = cmd.indexOf('\n', j); st.j = eol < 0 ? n : eol; continue; }
       if (c === '"') { st.inDouble = !st.inDouble; st.j = j + 1; continue; }
       if (c === '$' && c2 === '(' && cmd[j + 2] === '(') { stack.push('A'); st.j = j + 3; continue; }
       if (c === '$' && c2 === '[') { stack.push('B'); st.j = j + 2; continue; }
@@ -1398,7 +1410,7 @@ var shellScan = (function () {
     return parseHeredocRaw(cmd, i);
   }
 
-  return { HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt,
+  return { HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt, commentAt: commentAt,
     // a fresh call starts from a clean scan state
     reset: function () { scanState = null; } };
 })();

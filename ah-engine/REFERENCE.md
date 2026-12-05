@@ -1509,6 +1509,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.cloud_readonly_verbs` | `describe, list, get, view` |  |  | First words after gh/kubectl that read only. |
 | `command.codex_cheap` | `a sub-agent (spawn_agent, fast-tier model)` |  |  | How the block messages name the cheap worker on Codex. |
 | `command.codex_subagent` | `a sub-agent (spawn_agent)` |  |  | How the block messages name a worker on Codex. |
+| `command.comment_prev_re` | `[\s;&\|(]` |  |  | Regex source: the character before a # that makes it start a shell comment (a # inside a word does not; an escaped previous character does not count). Read by the shared command scanner (quoted spans, heredocs, arithmetic) and by the push-cadence unclosed-quote check. |
 | `command.control_keyword_prefix` | `^\s*(?:(?:do\|then\|else\|if\|while\|until\|!)\s+)+` |  |  | Leading shell keywords stripped before a segment is judged. |
 | `command.curl_bare_flags` | `--silent, --show-error, --fail` |  |  | Valueless curl flags of the token-authorized silent GET. |
 | `command.devswarm_cli_verbs` | `hivecontrol, devswarm` |  |  | If any segment the DevSwarm read/send guards scan has one of these as its effective verb, the engine defers. |
@@ -6153,7 +6154,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.branch_rules` | `` |  |  | Per-branch push-rate rules, each a string "<branch glob> <max pushes> <window seconds>" (a list of strings, because an owner or project file may only hold list items of the shipped type): a push that makes more than max pushes to a matching branch within the window warns. Shipped empty. Example: "release 1 3600" (at most 1 push an hour). A star matches within one path part, two stars across parts. A project may add rules. |
 | `push_cadence.bucket_gt` | `gt_` |  |  | Prefix of the bucket label for a value above the last bound. |
 | `push_cadence.bucket_le` | `le_` |  |  | Prefix of a bucket label for a value up to a bound. |
-| `push_cadence.comment_prev_re` | `[\s;&\|(]` |  |  | Regex source: the character before a # that makes it start a shell comment (a # inside a word does not). Read by the unclosed-quote check; the same shell-grammar-in-config precedent as group_re. |
 | `push_cadence.commondir_file` | `commondir` |  |  | The file of a linked worktree's git directory that names the shared git directory; push records are kept per shared git directory and branch. |
 | `push_cadence.deny_branches` | `` |  |  | Branch globs an agent never pushes to; such a push is held (blocked) with msg_deny_what. Shipped empty. The branch checked is the pushed destination (an origin a:b push checks b; a bare push checks the current branch). A project may add globs. |
 | `push_cadence.deny_unscoped_re` | `^--(?:all\|mirror\|branches)$` |  |  | Regex source: a push argument that may update every branch (--all, --mirror, --branches). With a non-empty deny_branches such a push is held too, since the branches it touches cannot be told. |

@@ -2136,7 +2136,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	58599	e7e91de658ec1825c7f2a88a53c5872f5226bc5389206e70126d15a8e3e66c0c
+command.toml	58922	c6cf49ba4a7deaae366cf0342b45ae4c4e323bc51998d5e4d9ab00a2a046e8c4
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2194,6 +2194,10 @@ value = ["-n", "--adjustment"]
 [command.taskpolicy_value_flags]
 doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
 value = ["-c", "-t", "-p"]
+
+[command.comment_prev_re]
+doc = "Regex source: the character before a # that makes it start a shell comment (a # inside a word does not; an escaped previous character does not count). Read by the shared command scanner (quoted spans, heredocs, arithmetic) and by the push-cadence unclosed-quote check."
+value = '[\s;&|(]'
 
 [command.shell_verbs]
 doc = "Shell programs whose `-c` argument or heredoc body is itself a script."

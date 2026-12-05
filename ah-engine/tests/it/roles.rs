@@ -522,6 +522,24 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
     }
 }
 
+/// The shared scanner reads a comment as text: a quote, `((` or `<<` in one opens nothing, so a later owner verb is still seen; and an
+/// escaped space before a `#` keeps it a word, not a comment.
+#[test]
+fn comments_in_the_shared_scanner_hide_no_owner_verb() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "# don't\nah-engine stop",
+        "# <<X\nah-engine stop",
+        "echo $((1<<X))\nah-engine stop",
+        "# fix ((x\ngit commit -F- <<EOF\ndon't\nEOF\nah-engine stop",
+        "git log --format=%h\\ #%s <<EOF\ndon't\nEOF\nah-engine stop",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+    // text in a quoted-delimiter heredoc stays text, comment or not
+    assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub, &[]).0, 0);
+}
+
 /// #176: the standard commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a quoted heredoc inside a command
 /// substitution. Its body is text for `cat`; an engine call named there is not a call. A quoted heredoc a shell reads still runs.
 #[test]

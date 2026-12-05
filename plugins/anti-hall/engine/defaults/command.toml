@@ -56,6 +56,10 @@ value = ["-n", "--adjustment"]
 doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
 value = ["-c", "-t", "-p"]
 
+[command.comment_prev_re]
+doc = "Regex source: the character before a # that makes it start a shell comment (a # inside a word does not; an escaped previous character does not count). Read by the shared command scanner (quoted spans, heredocs, arithmetic) and by the push-cadence unclosed-quote check."
+value = '[\s;&|(]'
+
 [command.shell_verbs]
 doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
 value = ["bash", "sh", "zsh", "dash", "ksh", "ash"]
