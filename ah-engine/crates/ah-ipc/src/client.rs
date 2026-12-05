@@ -992,7 +992,7 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
     // directory, never the starting hook's own (the daemon drops the rest itself too, see `daemonenv`; doing it here as well
     // keeps the process image, as `ps` shows it, free of the session's values).
     cmd.env_clear()
-        .envs(std::env::vars().filter(|(k, _)| crate::daemonenv::kept(k)))
+        .envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)))
         .current_dir(crate::daemonenv::cwd(defaults::env_var("home").map(PathBuf::from)));
     if let Some(root) = plugin_root {
         cmd.env(defaults::env_name("plugin_root"), root);
