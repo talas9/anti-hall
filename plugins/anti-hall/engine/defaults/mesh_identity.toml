@@ -77,10 +77,10 @@ min = 32
 max = 4096
 
 [mesh_identity.agent_ancestor_depth]
-doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_signing_ids`). Exhaustion before init/launchd is Unknown and counts as an agent. Reparenting to launchd escapes ancestry (V15, #1141); env -i alone no longer makes an agent look human."
-value = 16
+doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_signing_ids`). Exhaustion before init/launchd is Unknown and counts as an agent (fail closed; the command line then tells the owner how to run an owner verb, `mesh_write.roles_msg_depth_unknown`). Reparenting to launchd escapes ancestry (V15, #1141); env -i alone no longer makes an agent look human. Sized well above real terminal nesting: a deliberately deep plain-terminal chain measured 12 hops to launchd on macOS 2026-12-05 (tmux -> zsh -> sh -> SCREEN -> login -> zsh -> script -> bash -> zsh -> sh -> sh -> sh; ssh sessions start their own chain at sshd, tmux and screen servers at launchd), plus the engine's own process. A walk stops at launchd, so the limit costs nothing on a normal chain."
+value = 64
 min = 1
-max = 64
+max = 4096
 
 [mesh_identity.msg_agent_refused]
 doc = "The refusal text of a send whose caller is an agent but declares an identity; `{name}` is filled in."

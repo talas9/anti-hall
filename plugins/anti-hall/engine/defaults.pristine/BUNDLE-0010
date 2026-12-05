@@ -2233,7 +2233,7 @@ doc = "Sends stored as an explicit ack (chat_kind = ack)."
 value = { kind = "counter", unit = "messages", labels = [] }
 |AH-END
 |AH-ENTRY-0
-mesh_identity.toml	10635	46f5d8f23becffb1998cba5e195a53a7fe7c051cc54b351df0c0db53d2903549
+mesh_identity.toml	11154	3c03acb8c2fbe8d8edcc4c99774f4d14fa13cbc4db15b993381922030b4861a0
 # ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
 #
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
@@ -2313,10 +2313,10 @@ min = 32
 max = 4096
 
 [mesh_identity.agent_ancestor_depth]
-doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_signing_ids`). Exhaustion before init/launchd is Unknown and counts as an agent. Reparenting to launchd escapes ancestry (V15, #1141); env -i alone no longer makes an agent look human."
-value = 16
+doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_signing_ids`). Exhaustion before init/launchd is Unknown and counts as an agent (fail closed; the command line then tells the owner how to run an owner verb, `mesh_write.roles_msg_depth_unknown`). Reparenting to launchd escapes ancestry (V15, #1141); env -i alone no longer makes an agent look human. Sized well above real terminal nesting: a deliberately deep plain-terminal chain measured 12 hops to launchd on macOS 2026-12-05 (tmux -> zsh -> sh -> SCREEN -> login -> zsh -> script -> bash -> zsh -> sh -> sh -> sh; ssh sessions start their own chain at sshd, tmux and screen servers at launchd), plus the engine's own process. A walk stops at launchd, so the limit costs nothing on a normal chain."
+value = 64
 min = 1
-max = 64
+max = 4096
 
 [mesh_identity.msg_agent_refused]
 doc = "The refusal text of a send whose caller is an agent but declares an identity; `{name}` is filled in."

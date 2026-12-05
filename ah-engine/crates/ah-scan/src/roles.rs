@@ -339,7 +339,9 @@ pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bo
     let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
     // the process's own environment: the request one drops most markers; the ancestry walk is the kernel's answer
-    let walked = caller_is_agent_with(&RequestEnv::process_has);
+    let marked = defaults::list("mesh_identity.agent_env_markers").iter().any(|k| RequestEnv::process_has(k));
+    let ancestry = crate::procid::agent_ancestry();
+    let walked = marked || ancestry.is_agent();
     let h = chain_harness(
         walked,
         resolve(&env),
@@ -357,7 +359,26 @@ pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bo
     // one daemon round trip at most per call (the switch path and the lock both ask)
     let asked = std::cell::OnceCell::new();
     let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
-    forced_gate(verb, &args, forced, child_caller(&env, &h), gate_for_proven(verb, &args, &env, &h, agent, &proven), consume)
+    let judged = depth_hint(verb, gate_for_proven(verb, &args, &env, &h, agent, &proven), ancestry, marked);
+    forced_gate(verb, &args, forced, child_caller(&env, &h), judged, consume)
+}
+
+/// A refusal of a caller whose ONLY agent evidence is an ancestry walk that ran out of depth (more than
+/// `mesh_identity.agent_ancestor_depth` parents, no agent among them, no environment marker): it stays refused (fail closed: an
+/// agent can nest itself that deep), and is logged, counted (`role_ancestry_depth_refused`) and told how to run it
+/// (`mesh_write.roles_msg_depth_unknown`). Anything else is returned as it is.
+pub fn depth_hint(verb: &str, judged: Result<(), (i32, String)>, ancestry: crate::procid::Classification, marked: bool) -> Result<(), (i32, String)> {
+    use crate::procid::{Classification, UnknownReason};
+    match judged {
+        Err((code, msg)) if !marked && ancestry == Classification::Unknown(UnknownReason::Depth) => {
+            let depth = defaults::num("mesh_identity.agent_ancestor_depth");
+            crate::metrics::bump("role_ancestry_depth_refused", &[]);
+            let detail = defaults::render("mesh_write.roles_depth_log_msg", &[("verb", &verb), ("depth", &depth)]);
+            crate::health::log_event(defaults::text("mesh_write.roles_depth_log_kind"), defaults::text("mesh_write.roles_depth_log_code"), &detail);
+            Err((code, format!("{msg} {}", defaults::render("mesh_write.roles_msg_depth_unknown", &[("depth", &depth)]))))
+        }
+        other => other,
+    }
 }
 
 /// Whether the command line applies the chain harness (`primary_proof.chain_detect`): always in a release build, in a debug build

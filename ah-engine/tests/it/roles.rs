@@ -1305,3 +1305,29 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
         "a finished chat on the main checkout"
     );
 }
+
+/// Codex #3 (#1141): a plain-terminal chain deeper than the old walk limit (16) reaches launchd and is a human; a chain the walk still
+/// cannot finish, with no agent among its hops and no agent marker, stays refused (fail closed) but is counted, logged and told how
+/// to run the verb anyway (a shallow shell, or owner force from a chat). Any other refusal or answer is untouched.
+#[test]
+fn a_chain_deeper_than_the_walk_stays_locked_and_tells_the_owner_how_to_run_it() {
+    use ah_engine::procid::{Classification, Hop, Probe, UnknownReason, classify_ancestry};
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let depth = ah_engine::defaults::num("mesh_identity.agent_ancestor_depth");
+    assert!(depth >= 48, "well above the 12 hops measured for a deliberately nested tmux/screen/script terminal chain (got {depth})");
+    // a human 30 shells deep: launchd is reached, NotAgent
+    let shells = 30u32;
+    let info = |pid: u32| (100..=100 + shells).contains(&pid).then(|| Hop { ppid: if pid == 100 { 1 } else { pid - 1 }, start: u64::from(pid) });
+    let probe = |pid: u32| Some(Probe { path: Some(format!("/bin/zsh-{pid}")), ..Probe::default() });
+    assert_eq!(classify_ancestry(100 + shells, &info, &probe), Classification::NotAgent, "30 nested shells are a human");
+    let refused: Result<(), (i32, String)> = Err((7, "mesh is an owner-level verb: under this harness an agent caller runs it only on the owner's request.".into()));
+    let deep = Classification::Unknown(UnknownReason::Depth);
+    let (code, msg) = roles::depth_hint("mesh", refused.clone(), deep, false).unwrap_err();
+    assert_eq!(code, 7, "still refused: an agent can nest itself that deep");
+    assert!(msg.starts_with(&refused.as_ref().unwrap_err().1), "{msg}");
+    assert!(msg.contains(&depth.to_string()) && msg.contains("--owner-force") && msg.contains("new terminal"), "{msg}");
+    assert_eq!(roles::depth_hint("mesh", refused.clone(), deep, true), refused, "an agent environment marker: no hint");
+    assert_eq!(roles::depth_hint("mesh", refused.clone(), Classification::Unknown(UnknownReason::Unreadable), false), refused);
+    assert_eq!(roles::depth_hint("mesh", Ok(()), deep, false), Ok(()), "an allowed call is untouched");
+}
