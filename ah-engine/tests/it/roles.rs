@@ -1201,6 +1201,7 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "git commit -m\"fix ah-engine migrate\"",
         "git commit -m \"x ah-engine migrate x\" 2>&1",
         "git commit -m \"x ah-engine migrate x\" >&2",
+        "git commit -m \"x ah-engine migrate\" 2>&1",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
@@ -1250,6 +1251,10 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "echo $'it\\'s'; ah-engine migrate; echo 'x'",
         "git commit -m \"x ah-engine migrate\" > f; sh f",
         "git commit -m \"x ah-engine migrate\" &> f; sh f",
+        "echo \"ah-engine migrate\" >&1x",
+        "echo \"ah-engine migrate\" >&-x",
+        "git commit -m \"x ah-engine migrate\" >&2f",
+        "git commit -m \"x ah-engine migrate\" 2>&1 >f",
         "git -C repo commit -m \"x ah-engine migrate\"",
         "git commit -ma \"x ah-engine migrate\"",
     ] {
