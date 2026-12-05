@@ -1,4 +1,4 @@
-//! Loss-free migration of a path-derived mesh id, only with a current instance's mailbox witness.
+//! Loss-free migration of a path-derived mesh id, only with matching instance or mailbox evidence.
 use super::common::{self, Inv};
 use super::ident::{self, R};
 use super::idlock;
@@ -10,6 +10,39 @@ pub(super) fn migrate(inv: &Inv, id: &str) -> R<Option<String>> {
     let mailbox = super::pull::env_mailbox(inv);
     migrate_with(inv, id, &caller, mailbox.as_deref())?;
     Ok((caller.workspace_id() == Some(id)).then(|| caller.identity.get(defaults::text("mesh_write.instance_identity")).cloned().flatten()).flatten())
+}
+
+// Preserve unknown fields and refuse corrupt/conflicting alias state instead of starting a fresh map.
+fn alias_document(inv: &Inv, old: &str, id: &str, worktree: Option<&str>) -> R<(std::path::PathBuf, Option<String>)> {
+    let path = idlock::devswarm_root(&inv.home).join(defaults::text("mesh_write.alias_file"));
+    let refuse = || ident::Defer(defaults::text("mesh_write.instance_migration_busy").into());
+    let mut doc = match std::fs::read_to_string(&path) {
+        Ok(text) => match OVal::parse(&text) {
+            Some(d @ OVal::Obj(_)) => d,
+            _ => return Err(refuse()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => OVal::Obj(Vec::new()),
+        Err(_) => return Err(refuse()),
+    };
+    let key = defaults::text("mesh_write.alias_key");
+    let mut aliases = match doc.get(key) {
+        Some(a @ OVal::Obj(_)) => a.clone(),
+        None => OVal::Obj(Vec::new()),
+        _ => return Err(refuse()),
+    };
+    if let Some(entry) = aliases.get(old) {
+        return if entry.get("to") == Some(&OVal::Str(id.into())) { Ok((path, None)) } else { Err(refuse()) };
+    }
+    aliases.set(
+        old,
+        OVal::Obj(vec![
+            ("to".into(), OVal::Str(id.into())),
+            ("worktree".into(), worktree.map_or(OVal::Null, |w| OVal::Str(w.into()))),
+            ("at".into(), OVal::Num(inv.now as f64)),
+        ]),
+    );
+    doc.set(key, aliases);
+    Ok((path, Some(format!("{}\n", doc.stringify_pretty()))))
 }
 
 fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHarness, mailbox: Option<&str>) -> R<()> {
@@ -46,7 +79,9 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
                     OVal::Str(s) => Some(s.as_str()),
                     _ => None,
                 });
-                if witness != Some(mailbox) { return Ok(()) }
+                if witness != Some(mailbox) {
+                    return Ok(());
+                }
             }
         }
         let root = idlock::devswarm_root(&inv.home);
@@ -71,6 +106,11 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
         let Some(repo) = repo else {
             return Ok(());
         };
+        let worktree = legacy.get("worktreePath").and_then(|v| match v {
+            OVal::Str(s) => Some(s.clone()),
+            _ => None,
+        });
+        alias_document(inv, &old, id, worktree.as_deref())?;
         // SQL rekeys atomically before publishing the descriptor. A crash replays from the retained source.
         // Legacy files and mailbox paths stay intact, including on a failed or retried migration.
         let store = common::open_store(inv, &repo)?;
@@ -79,18 +119,9 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
         legacy.set(to_key, OVal::Str(id.into()));
         legacy.set(key, OVal::Str(instance));
         super::pull::write_descriptor(inv, &old, &legacy).map_err(|e| ident::Defer(e.to_string()))?;
-        if !common::read_aliases(&inv.home, &inv.env).iter().any(|(from, to)| from == &old && to == id)
-            && !common::write_alias(
-                inv,
-                &old,
-                id,
-                legacy.get("worktreePath").and_then(|v| match v {
-                    OVal::Str(s) => Some(s.as_str()),
-                    _ => None,
-                }),
-            )
-        {
-            return ident::refuse_text("mesh_write.instance_migration_busy", &[]);
+        let (alias_path, alias_bytes) = alias_document(inv, &old, id, worktree.as_deref())?;
+        if let Some(bytes) = alias_bytes {
+            crate::atomic::write(&alias_path, bytes).map_err(|e| ident::Defer(e.to_string()))?;
         }
         Ok(())
     })();
@@ -149,6 +180,17 @@ mod tests {
         caller.identity.insert("workspace_instance".into(), Some("wt2:local:one".into()));
         migrate_with(&inv, new, &caller, Some("mail-two")).unwrap();
         assert!(ident::read_descriptor(&home, new).is_none());
+        let aliases = idlock::devswarm_root(&home).join(defaults::text("mesh_write.alias_file"));
+        std::fs::write(&aliases, "unparseable retained alias data").unwrap();
+        assert!(migrate_with(&inv, new, &caller, Some("mail-one")).is_err());
+        assert_eq!(std::fs::read_to_string(&aliases).unwrap(), "unparseable retained alias data");
+        assert!(store.registry_row(old).unwrap().is_some());
+        std::fs::write(
+            &aliases,
+            serde_json::json!({"version":99,"custom":{"keep":true},defaults::text("mesh_write.alias_key"):{"unrelated":{"to":"dest","unknown":"preserved"}}})
+                .to_string(),
+        )
+        .unwrap();
         // Occupied targets refuse atomically; no source message or cursor is consumed.
         store.append_message("occupied", inv.now, Some("occupied-hash"), "independent mail").unwrap();
         caller.identity.insert("mesh_workspace_id".into(), Some("occupied".into()));
@@ -159,6 +201,10 @@ mod tests {
         migrate_with(&inv, new, &caller, Some("mail-one")).unwrap();
         migrate_with(&inv, new, &caller, Some("mail-one")).unwrap();
         migrate_with(&inv, new, &caller, None).unwrap();
+        let aliases: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&aliases).unwrap()).unwrap();
+        assert_eq!(aliases["version"], 99);
+        assert_eq!(aliases["custom"]["keep"], true);
+        assert_eq!(aliases[defaults::text("mesh_write.alias_key")]["unrelated"]["unknown"], "preserved");
         assert!(store.registry_row(old).unwrap().is_none());
         assert!(store.registry_row(new).unwrap().is_some());
         assert_eq!(store.reader().last_messages(new, 10).unwrap().len(), 1);
