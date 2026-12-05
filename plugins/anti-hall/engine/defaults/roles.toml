@@ -192,6 +192,12 @@ value = 600000
 min = 1000
 max = 86400000
 
+[owner_force.mints_per_prompt]
+doc = "Grants one typed prompt may mint (one prompt, one owner command): the consent is spent at mint. A retried mint of the same call while its grant is still unused re-arms that grant and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner."
+value = 1
+min = 1
+max = 100
+
 [owner_force.grant_ttl_ms]
 doc = "How long a minted grant waits for the command line to use it (ms); it is used once."
 value = 60000
@@ -334,6 +340,10 @@ value = "no_anchor"
 doc = "Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine)."
 value = "other_harness"
 
+[owner_force.reason_spent]
+doc = "Refusal label: the session's typed prompt has minted its grants already (owner_force.mints_per_prompt): one prompt, one owner command."
+value = "spent"
+
 [owner_force.reason_nested]
 doc = "Refusal label: the prompt came from a harness process that itself runs under another agent harness (a headless `claude -p` or `codex exec` an agent started): an agent wrote it, the owner did not type it."
 value = "nested"
@@ -408,7 +418,7 @@ value = "If the owner asked for this in chat, re-run the same command with {flag
 
 [owner_force.msg_no_grant]
 doc = "Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}."
-value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min, the exact same command (no variables), and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
+value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min (each message allows one forced command), the exact same command (no variables), and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
 
 [owner_force.msg_hook_refused]
 doc = "The refusal of an agent's Bash call that runs `ah-engine hook` or the hook launcher with an event (any event): hook events come only from the harness, and a typed prompt is the owner's consent."

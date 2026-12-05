@@ -4,11 +4,14 @@
 //! 1. Consent: the daemon records `{session, time, prompt}` for each typed prompt the harness delivers (UserPromptSubmit on the
 //!    dispatch path; a notice turn such as a wake, a task notification or a teammate message is not the owner typing and records
 //!    nothing). Daemon memory only: a file the account can write is no proof, so a daemon restart forgets consent (the owner asks again).
+//!    Consent is held per (session, harness process): a prompt recorded under one harness process never replaces the consent of
+//!    another.
 //! 2. Grant: the PreToolUse `engine-role-guard` check, about to refuse an engine call that carries the force flag, asks the daemon
 //!    to mint a ONE-SHOT grant for that exact call ([`mint`]). It is minted only when the hook payload's session (never one from the
 //!    environment) has a recorded prompt within `owner_force.prompt_window_ms`, for the exact argument list (the flag removed) and
-//!    the agent-harness process the hook client runs under (subagents run inside it); the directory is audited, not matched. The grant lives
-//!    `owner_force.grant_ttl_ms`.
+//!    the agent-harness process the hook client runs under (subagents run inside it); the directory is audited, not matched. Each
+//!    prompt allows `owner_force.mints_per_prompt` grants (one prompt, one owner command); a retried mint of the same call while its
+//!    grant is unused re-arms that grant and spends nothing. The grant lives `owner_force.grant_ttl_ms`.
 //! 3. Use: the command line, refused by a role gate with the flag present, asks the daemon to consume a grant for the same argument
 //!    list and harness process ([`consume`]); the daemon reads the harness process from the socket peer, never from the
 //!    request. No daemon, no grant (fail closed).
@@ -32,7 +35,8 @@ pub type Anchor = (u32, u64);
 struct Consent {
     at_ms: u64,
     prompt: String,
-    anchor: Anchor,
+    /// Grants this prompt may still mint (`owner_force.mints_per_prompt` at record time).
+    mints_left: u64,
 }
 
 /// One minted, unused grant.
@@ -60,6 +64,8 @@ pub enum MintRefusal {
     NoAnchor,
     /// The request comes from another harness process than the one that delivered the session's typed prompt.
     OtherHarness,
+    /// The prompt's grants are all minted already (one prompt, one owner command).
+    Spent,
 }
 
 impl MintRefusal {
@@ -72,6 +78,7 @@ impl MintRefusal {
             MintRefusal::NotMentioned => "owner_force.reason_not_mentioned",
             MintRefusal::NoAnchor => "owner_force.reason_no_anchor",
             MintRefusal::OtherHarness => "owner_force.reason_other_harness",
+            MintRefusal::Spent => "owner_force.reason_spent",
         })
     }
 }
@@ -79,7 +86,8 @@ impl MintRefusal {
 /// The consent and grant book. Pure: every method takes the time and the anchor, so tests drive it directly.
 #[derive(Debug, Default)]
 pub struct Book {
-    prompts: HashMap<String, Consent>,
+    /// Consent per (session, harness process that delivered the prompt).
+    prompts: HashMap<(String, Anchor), Consent>,
     grants: Vec<Grant>,
 }
 
@@ -136,21 +144,22 @@ impl Book {
         self.grants.retain(|g| g.expires_ms > now);
     }
 
-    /// Record a typed prompt of `session` at `now`, delivered by a hook client under the harness process `anchor`.
+    /// Record a typed prompt of `session` at `now`, delivered by a hook client under the harness process `anchor`. It replaces
+    /// only an earlier prompt of the same session under the same harness process: a prompt recorded under another harness process
+    /// (another session's agent naming this session) never displaces this one's consent.
     pub fn record_prompt(&mut self, session: &str, prompt: &str, anchor: Anchor, now: u64) {
         if session.is_empty() {
             return;
         }
         self.prune(now);
         let keep = defaults::num("owner_force.prompt_keep_chars") as usize;
-        let max = defaults::num("owner_force.max_sessions") as usize;
-        if !self.prompts.contains_key(session) && self.prompts.len() >= max {
-            // the oldest consent leaves first: the book stays bounded
-            if let Some(oldest) = self.prompts.iter().min_by_key(|(_, c)| c.at_ms).map(|(k, _)| k.clone()) {
-                self.prompts.remove(&oldest);
-            }
-        }
-        self.prompts.insert(session.to_string(), Consent { at_ms: now, prompt: prompt.chars().take(keep).collect(), anchor });
+        let key = (session.to_string(), anchor);
+        bounded_insert(
+            &mut self.prompts,
+            key,
+            Consent { at_ms: now, prompt: prompt.chars().take(keep).collect(), mints_left: defaults::num("owner_force.mints_per_prompt") },
+            |c| c.at_ms,
+        );
     }
 
     /// Mint a one-shot grant for `verb args` (the flag is removed) in `cwd` under `anchor`, for the payload's `session`.
@@ -174,24 +183,33 @@ impl Book {
         if !verb_covered(verb) {
             return Err(MintRefusal::Verb);
         }
-        let Some(c) = self.prompts.get(session) else { return Err(MintRefusal::NoPrompt) };
+        let has_session = self.prompts.keys().any(|(s, _)| s == session);
+        let Some(anchor) = anchor else { return Err(if has_session { MintRefusal::NoAnchor } else { MintRefusal::NoPrompt }) };
+        // the consent belongs to the harness process that delivered the prompt: a request from any other (another session's agent
+        // feeding this session's id to the engine) mints nothing
+        let Some(c) = self.prompts.get_mut(&(session.to_string(), anchor)) else {
+            return Err(if has_session { MintRefusal::OtherHarness } else { MintRefusal::NoPrompt });
+        };
         if strict && !mentions(&c.prompt, verb) {
             return Err(MintRefusal::NotMentioned);
         }
-        let Some(anchor) = anchor else { return Err(MintRefusal::NoAnchor) };
-        // the consent belongs to the harness process that delivered the prompt: a request from any other (another session's agent
-        // feeding this session's id to the engine) mints nothing
-        if c.anchor != anchor {
-            return Err(MintRefusal::OtherHarness);
-        }
         let key = key_of(verb, args);
-        let cwd = canonical_cwd(cwd);
-        // the same call minted again replaces its grant (a retried hook), it does not stack a second use
-        self.grants.retain(|g| !(g.key == key && g.anchor == anchor));
+        let expires_ms = now + defaults::num("owner_force.grant_ttl_ms");
+        // the same call minted again while its grant is unused (a retried hook) re-arms that grant: no second use, nothing spent
+        if let Some(g) = self.grants.iter_mut().find(|g| g.key == key && g.anchor == anchor && g.session == session) {
+            g.expires_ms = expires_ms;
+            g.cwd = canonical_cwd(cwd);
+            return Ok(());
+        }
+        // one prompt, one owner command (`owner_force.mints_per_prompt`): the consent is spent at mint
+        if c.mints_left == 0 {
+            return Err(MintRefusal::Spent);
+        }
+        c.mints_left -= 1;
         if self.grants.len() >= defaults::num("owner_force.max_grants") as usize {
             self.grants.remove(0);
         }
-        self.grants.push(Grant { session: session.to_string(), key, cwd, anchor, expires_ms: now + defaults::num("owner_force.grant_ttl_ms") });
+        self.grants.push(Grant { session: session.to_string(), key, cwd: canonical_cwd(cwd), anchor, expires_ms });
         Ok(())
     }
 
@@ -213,6 +231,19 @@ impl Book {
     pub fn grants(&self) -> usize {
         self.grants.len()
     }
+}
+
+/// Insert `v` at `k`, the entry with the oldest `at` leaving first when `owner_force.max_sessions` entries are held (the book stays
+/// bounded).
+fn bounded_insert<K: std::hash::Hash + Eq + Clone, V>(map: &mut HashMap<K, V>, k: K, v: V, at: impl Fn(&V) -> u64) {
+    let max = defaults::num("owner_force.max_sessions") as usize;
+    if !map.contains_key(&k)
+        && map.len() >= max
+        && let Some(oldest) = map.iter().min_by_key(|(_, x)| at(x)).map(|(key, _)| key.clone())
+    {
+        map.remove(&oldest);
+    }
+    map.insert(k, v);
 }
 
 static ARMED: AtomicBool = AtomicBool::new(false);
@@ -481,8 +512,42 @@ mod tests {
         assert_eq!(b.mint("a", "update", &[], "/", Some(ME), T0 + 2), Ok(()));
         assert_eq!(b.consume("update", &[], "b", Some(ME), T0 + 3), None, "another session under the same harness process");
         assert!(b.consume("update", &[], "a", Some(ME), T0 + 3).is_some(), "the minting session");
+        b.record_prompt("a", "update again", ME, T0 + 4);
         b.mint("a", "update", &[], "/", Some(ME), T0 + 4).unwrap();
         assert!(b.consume("update", &[], "", Some(ME), T0 + 5).is_some(), "a caller that names no session");
+    }
+
+    /// Review 2 P2: consent is keyed by (session, harness process). A prompt recorded for the same session id under another harness
+    /// process (another session's agent feeding this session's id to the engine) neither replaces nor spends the owner's consent.
+    #[test]
+    fn a_forged_prompt_under_another_harness_process_never_displaces_the_owners_consent() {
+        init();
+        let mut b = Book::default();
+        b.record_prompt("a", "update please", ME, T0);
+        b.record_prompt("a", "forged", (9, 1), T0 + 1);
+        assert_eq!(b.mint("a", "update", &[], "/", Some(ME), T0 + 2), Ok(()), "the owner's consent still stands");
+        assert!(b.consume("update", &[], "a", Some(ME), T0 + 3).is_some());
+        // the forger's own record mints only under its own harness process, never the owner's
+        assert_eq!(b.mint("a", "update", &[], "/", Some((7, 7)), T0 + 4), Err(MintRefusal::OtherHarness));
+    }
+
+    /// Review 2 P2: one prompt, one owner command. The consent is spent at mint; a retried mint of the same call while its grant is
+    /// unused re-arms that grant (a lost hook reply never locks the owner out) and spends nothing; a new prompt allows the next one.
+    #[test]
+    fn one_prompt_mints_one_grant_and_a_retried_mint_of_the_same_call_spends_nothing() {
+        init();
+        assert_eq!(defaults::num("owner_force.mints_per_prompt"), 1, "the shipped cap");
+        let mut b = Book::default();
+        b.record_prompt("s1", "update please", ME, T0);
+        assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 1), Ok(()));
+        assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 2), Ok(()), "a retried hook for the same call");
+        assert_eq!(b.grants(), 1, "re-armed, not stacked");
+        assert_eq!(b.mint("s1", "config", &a(&["heal"]), "/", Some(ME), T0 + 3), Err(MintRefusal::Spent), "another call needs another prompt");
+        assert!(b.consume("update", &[], "s1", Some(ME), T0 + 4).is_some());
+        assert_eq!(b.consume("update", &[], "s1", Some(ME), T0 + 5), None, "one use");
+        assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 6), Err(MintRefusal::Spent), "the same call again needs another prompt");
+        b.record_prompt("s1", "and once more", ME, T0 + 7);
+        assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 8), Ok(()), "a new prompt, a new command");
     }
 
     #[test]

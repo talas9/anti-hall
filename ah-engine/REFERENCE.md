@@ -6416,6 +6416,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.log_kind` | `owner_force` |  |  | The engine-log kind of every owner-force line. |
 | `owner_force.max_grants` | `64` |  |  | Unused grants the daemon holds at once (the oldest leaves first). |
 | `owner_force.max_sessions` | `256` |  |  | Sessions whose consent the daemon holds at once (the oldest leaves first). |
+| `owner_force.mints_per_prompt` | `1` |  |  | Grants one typed prompt may mint (one prompt, one owner command): the consent is spent at mint. A retried mint of the same call while its grant is still unused re-arms that grant and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner. |
 | `owner_force.ms_per_minute` | `60000` |  |  | Milliseconds in a minute (the window shown in the hint). |
 | `owner_force.msg_child` | `A workspace or harness child cannot use {flag}: ask your Primary over the mes...` |  |  | Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_dirs` | `{here} <- {minted}` |  |  | The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}. |
@@ -6443,6 +6444,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.reason_not_primary` | `not_primary` |  |  | Refusal label: the sender resolves to a role outside roles.owner_roles (a narrower declared role). |
 | `owner_force.reason_notice_turn` | `notice_turn` |  |  | Refusal label: a prompt event that was a notice turn (a wake, a notification, a teammate), not consent. |
 | `owner_force.reason_other_harness` | `other_harness` |  |  | Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine). |
+| `owner_force.reason_spent` | `spent` |  |  | Refusal label: the session's typed prompt has minted its grants already (owner_force.mints_per_prompt): one prompt, one owner command. |
 | `owner_force.reason_subagent` | `subagent` |  |  | Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers). |
 | `owner_force.reason_unarmed` | `unarmed` |  |  | Refusal label: not the daemon (an in-process hook or `ah-engine check`). |
 | `owner_force.reason_unresolved` | `unresolved` |  |  | Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary (an incomplete request environment, or a harness that could not prove the role). |
