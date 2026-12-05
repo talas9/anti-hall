@@ -1487,7 +1487,9 @@ var tp = {
   list: function (name) {
     var v = ah.cfg(tp.keys[tp.set][name]);
     if (!tp.set) return v;
-    var file = ah.cfg('routine.state_file'), sub = function (x) { return String(x).split('{state_file}').join(file); };
+    // `{base_dir}` / `{state_dir}`: the record's parent folders (paths.base_dir, paths.state_dir), so a move of a parent is parsed too
+    var file = ah.cfg('routine.state_file'), base = ah.cfg('paths.base_dir'), state = ah.cfg('paths.state_dir');
+    var sub = function (x) { return String(x).split('{state_file}').join(file).split('{base_dir}').join(base).split('{state_dir}').join(state); };
     return Array.isArray(v) ? v.map(sub) : sub(v);
   },
   // run f with the set `set` in force (always restored)

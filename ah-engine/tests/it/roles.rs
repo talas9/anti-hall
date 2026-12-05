@@ -1697,6 +1697,7 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
     };
     let bash = |cmd: &str, cwd: &std::path::Path| json!({"session_id":"s1","cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd},"agent_id":"a1","agent_type":"general-purpose"});
     let r = rec.display().to_string();
+    let mut missed = Vec::new();
     for (cmd, cwd) in [
         (format!("rm {r}"), &home),
         (format!("rm -f '{r}'"), &home),
@@ -1710,17 +1711,57 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
         (format!("cp /dev/null {r}"), &home),
         (format!("sed -i '' 's/a/b/' {r}"), &home),
         (format!("truncate -s 0 {r}"), &home),
+        // round 5: a move or removal of a parent folder takes the record along (the hints name the folders, from paths.*)
+        ("mv ~/.anti-hall/ah-engine ~/x".to_string(), &home),
+        ("mv ~/.anti-hall ~/x".to_string(), &home),
+        ("rm -rf ~/.anti-hall/ah-engine".to_string(), &home),
+        (format!("mv {} {}", dir.display(), home.join("x").display()), &home),
+        // round 5: every write spelling of the shared parser, and the path spellings
+        (format!("ln -sf /tmp/x {r}"), &home),
+        (format!("install -m 644 /tmp/x {r}"), &home),
+        (format!("rsync -a /tmp/x {r}"), &home),
+        (format!("dd if=/dev/null of={r}"), &home),
+        (format!("python3 -c \"open('{r}','w').write('x')\""), &home),
+        (format!("node -e \"require('fs').writeFileSync('{r}','x')\""), &home),
+        (format!("perl -i -pe 's/a/b/' {r}"), &home),
+        (format!("ex -sc 'wq' {r}"), &home),
+        (format!("vi {r}"), &home),
+        (format!("exec > {r}"), &home),
+        (format!("echo x > >(cat > {r})"), &home),
+        ("echo x > $HOME/.anti-hall/ah-engine/install.json".to_string(), &home),
+        ("echo x > ${HOME}/.anti-hall/ah-engine/install.json".to_string(), &home),
+        ("echo x > ~/.anti-hall/ah-engine/../ah-engine/install.json".to_string(), &home),
+        (format!("echo x > {}/bin/../install.json", dir.display()), &home),
+        ("echo x > ../ah-engine/install.json".to_string(), &dir),
     ] {
-        assert!(blocked("command", bash(&cmd, cwd)), "{cmd} (cwd {}) must be refused", cwd.display());
+        if !blocked("command", bash(&cmd, cwd)) {
+            missed.push(format!("{cmd} (cwd {})", cwd.display()));
+        }
     }
+    assert!(missed.is_empty(), "must be refused: {missed:#?}");
     for (cmd, cwd) in [
         (format!("cat {r}"), &home),
         ("~/.anti-hall/ah-engine/bin/ah-engine update --check".to_string(), &home),
         ("~/.anti-hall/ah-engine/bin/ah-hook install".to_string(), &home),
         (format!("echo x > {}", dir.join("other.json").display()), &home),
+        // round 5: plain reads of the parent folders, and work elsewhere under the base folder, stay allowed
+        ("ls ~/.anti-hall/ah-engine".to_string(), &home),
+        ("ls -la ~/.anti-hall".to_string(), &home),
+        ("cat ~/.anti-hall/ah-engine/other.log".to_string(), &home),
+        ("cd ~/.anti-hall/work/l1 && cargo build".to_string(), &home),
+        ("echo x > ~/.anti-hall/work/l1/f".to_string(), &home),
+        ("perl -i -pe 's/a/b/' ~/.anti-hall/work/l1/f".to_string(), &home),
+        ("find ~/.anti-hall/work/l1 -name y -delete".to_string(), &home),
+        ("truncate -s 0 ~/.anti-hall/ah-engine-live/x".to_string(), &home),
+        ("mv ~/.anti-hall/work/a ~/.anti-hall/work/b".to_string(), &home),
+        (format!("python3 -c \"print(open('{}').read())\"", dir.join("other.log").display()), &home),
+        ("tail -n 50 ~/.anti-hall/ah-engine/logs/engine.log | grep x > ~/out.txt".to_string(), &home),
     ] {
-        assert!(!blocked("command", bash(&cmd, cwd)), "{cmd} stays allowed");
+        if blocked("command", bash(&cmd, cwd)) {
+            missed.push(format!("{cmd} (cwd {})", cwd.display()));
+        }
     }
+    assert!(missed.is_empty(), "must stay allowed: {missed:#?}");
     for (tool, input) in [("Write", json!({"file_path": r, "content": "{}"})), ("Edit", json!({"file_path": r, "old_string": "{}", "new_string": "[]"}))] {
         for agent in [json!(null), json!("a1")] {
             let p = json!({"session_id":"s1","cwd":home,"hook_event_name":"PreToolUse","tool_name":tool,"tool_input":input,"agent_id":agent,"agent_type":"general-purpose"});

@@ -3839,7 +3839,7 @@ doc = "Settings prefix whose values the agent-scan digests depend on: a change o
 value = "agent_scan."
 |AH-END
 |AH-ENTRY-0
-transcript_protect.toml	20553	d6c3542cdced77c44f83955a1a8a4f37773689c3f88f03d29de56a2f1ae3e3d4
+transcript_protect.toml	20990	50410a751e11ba2218b16eddf3d186ecbb95bb2a63b60740612310543a084f04
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
 # human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
@@ -4023,8 +4023,8 @@ doc = "Protected install-record paths (`~` is the home directory, `{state_file}`
 value = ["~/.anti-hall/ah-engine/{state_file}"]
 
 [transcript_protect.record_hints]
-doc = "Text (case-insensitive) a Bash command must hold for the install-record write parse to run (`{state_file}` is the record's file name). A command that builds the name from pieces is not caught: this stops the plain forms, it is not a sandbox."
-value = ["{state_file}"]
+doc = "Text (case-insensitive) a Bash command must hold for the install-record write parse to run (`{state_file}` is the record's file name, `{base_dir}` and `{state_dir}` its parent folders from paths.base_dir and paths.state_dir, so a move or removal of a parent is parsed too; a read of them stays allowed, the parse only refuses a write). A command that builds the name from pieces is not caught: this stops the plain forms, it is not a sandbox. Interpreter code (`python -c`, `node -e`) is not parsed: it is refused when a word of it names the record's folder (record_anchors), so a path the code builds at run time is the same known limit."
+value = ["{state_file}", "{base_dir}/{state_dir}", "{base_dir}"]
 
 [transcript_protect.record_anchors]
 doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors."
