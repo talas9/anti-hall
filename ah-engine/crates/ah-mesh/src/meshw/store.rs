@@ -170,6 +170,7 @@ impl MeshStore {
                 }
             }
         }
+        crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_REPLY_TO_INDEX)); // keep: an index is a performance aid (GH #1303)
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_NEEDS_REPLY_INDEX)); // keep: an index is a performance aid; Node ignores a failure
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_SEQ_INDEX)); // keep: an index is a performance aid (GH #845 P2-12)
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_HEARTBEAT_INDEX)); // keep: same
@@ -186,47 +187,18 @@ impl MeshStore {
         conn.execute_batch(sql::MESHW_DDL_READER_CURSORS)?;
         conn.execute_batch(sql::MESHW_DDL_ROOMS)?;
         conn.execute_batch(sql::MESHW_DDL_ROOM_MEMBERS)?;
-        conn.execute_batch(sql::MESHW_DDL_NEEDS_REPLY_CLEARED)?;
         let has_write_seq =
             table_columns(&conn, sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
         Ok(MeshStore { reader: MeshReader::from_conn(conn), has_write_seq })
     }
 
-    /// Settle the open needs-reply rows whose conversation is over: the recipient's or the sender's workspace is in `archived`, or the
-    /// recipient already answered. Each settled row is recorded in `needs_reply_cleared` with its reason (the message row stays as it
-    /// is; a row is settled once). Returns `(reason, count)` pairs, most numerous first; at most `limit` open rows are looked at.
-    /// Which conditions apply is the caller's choice (`on_archived`, `on_replied`).
-    pub fn settle_needs_reply(
-        &self,
-        archived: &std::collections::HashSet<String>,
-        on_archived: bool,
-        on_replied: bool,
-        now: i64,
-        limit: i64,
-    ) -> Res<Vec<(String, u64)>> {
-        let mut tally: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
-        let conn = self.conn();
-        let open: Vec<(i64, String, Option<String>, bool)> = {
-            let mut st = conn.prepare_cached(sql::MESHW_NEEDS_REPLY_OPEN)?;
-            let rows = st.query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0)))?;
-            rows.collect::<Result<_, _>>()?
-        };
-        for (id, ws, sender, replied) in open {
-            let reason = if on_archived && archived.contains(&ws) {
-                defaults::text("mesh.mail_reason_recipient_archived")
-            } else if on_archived && sender.as_deref().is_some_and(|s| archived.contains(s)) {
-                defaults::text("mesh.mail_reason_sender_archived")
-            } else if on_replied && replied {
-                defaults::text("mesh.mail_reason_replied")
-            } else {
-                continue;
-            };
-            retry_busy(|| conn.prepare_cached(sql::MESHW_NEEDS_REPLY_CLEAR)?.execute(params![id, ws, sender, now, reason]))?;
-            *tally.entry(reason.to_string()).or_default() += 1;
-        }
-        let mut out: Vec<(String, u64)> = tally.into_iter().collect();
-        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        Ok(out)
+    /// Open the store file `db` read-only for a verb that must not write (`mesh unread`): nothing is created, altered or migrated, so a
+    /// store from before a column simply reads without it.
+    pub fn open_read_only(db: &Path) -> Res<MeshStore> {
+        let reader = MeshReader::open(db)?;
+        let has_write_seq =
+            table_columns(reader.conn(), sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
+        Ok(MeshStore { reader, has_write_seq })
     }
 
     /// The read methods, on this connection.
@@ -268,8 +240,15 @@ impl MeshStore {
     /// [`append_mesh_row`](Self::append_mesh_row) with the GH #845 columns (`chat_kind`, `wake_audience`, `sender_kind`) set in the SAME
     /// transaction, so no reader ever sees the row without them. A store whose ALTER at open failed has no such columns: the row is
     /// kept (the extras are dropped, counted as `mesh_extras_dropped`), as a legacy row every reader classifies on read.
-    pub fn append_mesh_row_with(&self, m: &MeshRow, chat_kind: Option<&str>, audience: Option<&str>, sender_kind: Option<&str>) -> Res<Appended> {
-        if chat_kind.is_none() && audience.is_none() && sender_kind.is_none() {
+    pub fn append_mesh_row_with(
+        &self,
+        m: &MeshRow,
+        chat_kind: Option<&str>,
+        audience: Option<&str>,
+        sender_kind: Option<&str>,
+        reply_to_seq: Option<i64>,
+    ) -> Res<Appended> {
+        if chat_kind.is_none() && audience.is_none() && sender_kind.is_none() && reply_to_seq.is_none() {
             return self.append_mesh_row(m);
         }
         let c = self.conn();
@@ -299,6 +278,13 @@ impl MeshStore {
                     Ok(_) => {}
                     Err(e) if is_busy(&e) => return Err(e),
                     Err(_) => crate::metrics::bump_shared("mesh_extras_dropped", &[]),
+                }
+                if let Some(to) = reply_to_seq {
+                    match c.prepare_cached(sql::MESHW_SET_REPLY_TO).and_then(|mut s| s.execute(params![to, id])) {
+                        Ok(_) => {}
+                        Err(e) if is_busy(&e) => return Err(e),
+                        Err(_) => crate::metrics::bump_shared("mesh_extras_dropped", &[]),
+                    }
                 }
                 let seq: Option<i64> = c.prepare_cached(sql::MESHW_SEQ_OF_ID)?.query_row(params![id], |r| r.get(0)).ok();
                 Ok(Appended { inserted: true, seq })

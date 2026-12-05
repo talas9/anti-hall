@@ -746,9 +746,13 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     }
     // GH #845 item 0: `--reply-to <seq>` answers a stored message: the send goes to its sender (admin's rows to admin's mailbox)
     let reply_to = a.one(defaults::text("mesh_identity.flag_reply_to"));
+    let mut reply_seq: Option<i64> = None;
     let replied: Option<String> = match reply_to {
-        Some(q) => match q.trim().parse::<i64>().ok().and_then(|n| crate::meshw::senders::sender_of_seq(st.reader(), n)) {
-            Some(sender) => Some(sender),
+        Some(q) => match q.trim().parse::<i64>().ok().and_then(|n| crate::meshw::senders::sender_of_seq(st.reader(), n).map(|s| (n, s))) {
+            Some((n, sender)) => {
+                reply_seq = Some(n);
+                Some(sender)
+            }
             None => {
                 let msg = defaults::render("mesh_identity.msg_reply_unknown", &[("seq", &quote(q))]);
                 return Ok(refused(&[("reason", s(defaults::text("mesh_identity.reason_reply_unknown"))), ("error", s(&msg))]));
@@ -1012,6 +1016,7 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
         audience,
         sender_kind: crate::meshw::senders::stored_kind(declared),
         room,
+        reply_to_seq: reply_seq,
     };
     if broadcast || mailbox_to.is_some() {
         if mailbox_to.is_some() {
@@ -1144,6 +1149,8 @@ struct AppendCtx<'a> {
     sender_kind: &'static str,
     /// The room of a `--room` send (GH #845 phase 2a).
     room: Option<&'a str>,
+    /// The mesh seq a `--reply-to` send answers, stored on the row so the question counts as answered (GH #1303).
+    reply_to_seq: Option<i64>,
 }
 
 /// `doAppend()`: append, read it back, build the result, write the receipt. A failed INSERT wrote nothing (SQLite
@@ -1158,10 +1165,11 @@ fn do_append(c: &AppendCtx<'_>) -> R<Obj> {
     LAST_ACK.set(false);
     // GH #845 (contract §1): the explicit ack kind and the broadcast's audience are written in the INSERT's transaction
     let kind = c.ack_only.then(|| defaults::text("mesh_chat.kind_ack"));
-    let (inserted, seq) = match crate::meshw::stages::time("insert", || c.st.append_mesh_row_with(&row, kind, c.audience.as_deref(), Some(c.sender_kind))) {
-        Ok(r) => (r.inserted, r.seq),
-        Err(e) => return ident::unavailable("mesh_write.what_append", &e),
-    };
+    let (inserted, seq) =
+        match crate::meshw::stages::time("insert", || c.st.append_mesh_row_with(&row, kind, c.audience.as_deref(), Some(c.sender_kind), c.reply_to_seq)) {
+            Ok(r) => (r.inserted, r.seq),
+            Err(e) => return ident::unavailable("mesh_write.what_append", &e),
+        };
     crate::meshw::mark_committed();
     if inserted && c.ack_only {
         crate::metrics::bump_shared("mesh_chat_ack", &[]);

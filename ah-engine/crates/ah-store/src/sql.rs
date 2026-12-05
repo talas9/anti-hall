@@ -387,24 +387,6 @@ pub const MESH_GATE_ROWS: &str = "SELECT gate_name, value, set_by FROM gates WHE
 pub const MESH_REGISTRY_NUDGES: &str = "SELECT id, nudge_command FROM registry ORDER BY id ASC";
 /// The direct rows of a workspace that need a reply, in insertion order.
 pub const MESH_NEEDS_REPLY: &str = "SELECT sender, ts, seq FROM messages WHERE workspace_id = ?1 AND needs_reply = 1 AND mtype = 'direct' ORDER BY id ASC";
-/// The condition that a needs-reply row `m` has been answered: its recipient (the row's partition) sent a direct row to its sender's
-/// partition at or after it. A fragment the reader appends to the needs-reply query.
-pub const MESH_NEEDS_REPLY_REPLIED: &str =
-    " AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.workspace_id = m.sender AND r.sender = m.workspace_id AND r.mtype = 'direct' AND r.ts >= m.ts)";
-/// The head of the needs-reply query that carries the reply and settled conditions: `m` is the row.
-pub const MESH_NEEDS_REPLY_HEAD: &str = "SELECT m.sender, m.ts, m.seq FROM messages m WHERE m.workspace_id = ?1 AND m.needs_reply = 1 AND m.mtype = 'direct'";
-/// The tail of the needs-reply query.
-pub const MESH_NEEDS_REPLY_TAIL: &str = " ORDER BY m.id ASC";
-/// The condition that a needs-reply row `m` was settled by [`MESHW_NEEDS_REPLY_CLEAR`].
-pub const MESH_NEEDS_REPLY_SETTLED: &str = " AND NOT EXISTS (SELECT 1 FROM needs_reply_cleared c WHERE c.msg_id = m.id)";
-/// The open needs-reply rows of every workspace for the settle pass: row id, recipient, sender, and whether a reply exists. Skips rows
-/// already settled; bounded by `?1`. The reply test is [`MESH_NEEDS_REPLY_REPLIED`].
-pub const MESHW_NEEDS_REPLY_OPEN: &str = "SELECT m.id, m.workspace_id, m.sender, EXISTS (SELECT 1 FROM messages r WHERE r.workspace_id = m.sender AND r.sender = m.workspace_id AND r.mtype = 'direct' AND r.ts >= m.ts) FROM messages m WHERE m.needs_reply = 1 AND m.mtype = 'direct' AND NOT EXISTS (SELECT 1 FROM needs_reply_cleared c WHERE c.msg_id = m.id) ORDER BY m.id ASC LIMIT ?1";
-/// The side table that records a needs-reply row as settled (state change; the message row itself is never altered or deleted).
-pub const MESHW_DDL_NEEDS_REPLY_CLEARED: &str = "CREATE TABLE IF NOT EXISTS needs_reply_cleared ( msg_id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, sender TEXT, cleared_at INTEGER NOT NULL, reason TEXT NOT NULL);";
-/// Record one needs-reply row as settled (a second pass over the same row changes nothing).
-pub const MESHW_NEEDS_REPLY_CLEAR: &str =
-    "INSERT OR IGNORE INTO needs_reply_cleared (msg_id, workspace_id, sender, cleared_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)";
 /// The first `?3` characters of one needs-reply row's body.
 pub const MESH_PREVIEW: &str =
     "SELECT substr(body, 1, ?3) AS b FROM messages WHERE workspace_id = ?1 AND seq = ?2 AND needs_reply = 1 AND mtype = 'direct' LIMIT 1";
@@ -427,6 +409,13 @@ pub const MESHW_DDL_SEQ_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_messages_s
 pub const MESHW_DDL_HEARTBEAT_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_messages_heartbeat ON messages (workspace_id, is_heartbeat, sender, id);";
 /// GH #845 P2-12: a partition's newest rows by `id` (`MESH_MESSAGES_LAST`, the `recent[]` tail) without sorting the whole partition.
 pub const MESHW_DDL_WORKSPACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_messages_workspace ON messages (workspace_id);";
+/// The index that finds the rows answering a stored message (`reply_to_seq`, GH #1303); runs after the column was added.
+pub const MESHW_DDL_REPLY_TO_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_messages_reply_to ON messages (reply_to_seq);";
+/// The mesh seqs that some row answers by an explicit `send --reply-to` link: one pass, no per-row lookup. A store from before the
+/// column has none (the statement fails to prepare and the reader reads that as an empty set).
+pub const MESH_REPLIED_SEQS: &str = "SELECT DISTINCT reply_to_seq FROM messages WHERE reply_to_seq IS NOT NULL";
+/// Record which message a row answers (`send --reply-to`), in the INSERT's transaction.
+pub const MESHW_SET_REPLY_TO: &str = "UPDATE messages SET reply_to_seq = ?1 WHERE id = ?2";
 /// Node's needs-reply index.
 pub const MESHW_DDL_NEEDS_REPLY_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_messages_needs_reply ON messages (workspace_id, needs_reply);";
 /// Node's `registry` table.

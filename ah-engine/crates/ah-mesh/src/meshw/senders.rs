@@ -135,7 +135,7 @@ pub fn append_as_engine(
     let hash = mesh_message_hash(Some(me.id), to, mtype, urgency, body, &ts.to_string(), false);
     let row = mesh_message_row(Some(me.id), to, to.is_none(), body, ts, urgency, &hash, false, None);
     let audience = to.is_none().then(|| defaults::text("mesh_wake.audience_all"));
-    st.append_mesh_row_with(&row, None, audience, Some(me.kind)).map_err(|e| e.to_string())
+    st.append_mesh_row_with(&row, None, audience, Some(me.kind), None).map_err(|e| e.to_string())
 }
 
 /// The rank of a sender: its stored kind's declared rank when the row carries one, else the Primary's or a child's (by its id).

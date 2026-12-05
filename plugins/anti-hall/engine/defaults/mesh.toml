@@ -74,55 +74,17 @@ doc = "The words of the read-only store reader (`ah-engine mesh unread|read|dump
 value = ["unread", "read", "dump"]
 
 # ---- mail of archived workspaces (GH #1303) ----------------------------------------------------------------------------
-# Nothing here deletes a message: a settled row is recorded in the store's `needs_reply_cleared` table and a counted aside, and
-# the row itself stays. Every switch is 1 (on) by default; 0 restores the old behaviour for that part.
+# A read-time filter only: nothing is deleted, marked or written, and unarchiving a workspace restores its counts and owed replies.
+# Every switch is 1 (on) by default; 0 restores the old behaviour for that part.
 
 [mesh.mail_exclude_archived]
-doc = "1 (default): `mesh unread` does not count the unread mail of a box whose workspace is archived (the roster's archived row or the app's `appArchived`); the count is reported apart as `archivedUnread` and the row says `archived: true`. 0 counts it as unread again."
+doc = "1 (default): `mesh unread` does not count the unread mail of a box whose workspace is archived (the roster's archived row, or the app's `appArchived` true; the app saying false means live and outranks a stale archive marker); the count is reported apart as `archivedUnread` and the row says `archived: true`. 0 counts it as unread again."
 value = 1
 
 [mesh.mail_clear_archived]
-doc = "1 (default): a needs-reply row is settled when its recipient's or its sender's workspace is archived (nobody is left to answer or to wait). 0 leaves such rows owed."
+doc = "1 (default): `mesh unread` does not count a needs-reply row as owed when its recipient's or its sender's workspace is archived (nobody is left to answer or to wait). 0 leaves such rows owed. The row itself is never altered."
 value = 1
 
 [mesh.mail_clear_replied]
-doc = "1 (default): a needs-reply row is not owed once its recipient sent a direct row back to the sender's box at or after it. 0 keeps it owed until settled another way."
+doc = "1 (default): `mesh unread` does not count a needs-reply row as owed once a later row answers it by an explicit `send --reply-to <seq>` link (the answering row stores the seq it replies to). 0 keeps it owed. An unrelated message between the same two boxes never answers a question."
 value = 1
-
-[mesh.mail_clear_settled]
-doc = "1 (default): the readers skip needs-reply rows recorded in `needs_reply_cleared`. 0 reads the stored flag alone, as before."
-value = 1
-
-[mesh.mail_record_cleared]
-doc = "1 (default): `mesh unread` records the settled needs-reply rows (the side table plus one log event per pass). 0 records nothing; the replied test still applies on read."
-value = 1
-
-[mesh.mail_settle_max_rows]
-doc = "The most open needs-reply rows one settle pass examines; the rest wait for the next pass, so a store with a huge backlog never stalls a verb."
-value = 5000
-min = 1
-max = 1000000
-
-[mesh.mail_reason_recipient_archived]
-doc = "The reason word recorded when a needs-reply row is settled because its recipient's workspace is archived."
-value = "recipient_archived"
-
-[mesh.mail_reason_sender_archived]
-doc = "The reason word recorded when a needs-reply row is settled because its sender's workspace is archived."
-value = "sender_archived"
-
-[mesh.mail_reason_replied]
-doc = "The reason word recorded when a needs-reply row is settled because the recipient already answered it."
-value = "replied"
-
-[mesh.mail_event_op]
-doc = "The log operation name of the one event a settle pass writes."
-value = "mesh-needs-reply-settled"
-
-[mesh.mail_event_msg]
-doc = "The text of the settle event. `{count}` is how many rows were settled and `{reasons}` the per-reason counts."
-value = "{count} owed reply row(s) settled: {reasons}"
-
-[mesh.mail_event_ctx_count]
-doc = "The context key that carries the settled count in the settle event."
-value = "settled"

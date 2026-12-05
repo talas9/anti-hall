@@ -682,3 +682,48 @@ fn a_cut_owner_broadcast_body_says_it_was_truncated() {
     };
     assert!(body.starts_with(&"x".repeat(max)) && body.len() > max && body[max..].contains("truncated"), "no truncation marker: {}", &body[max..]);
 }
+
+/// GH #1303: a question is answered only by a row that links to it (`send --reply-to <seq>`). An unrelated message from the other box
+/// does not clear it. The roster read behind `mesh unread` goes through a read-only handle and leaves the store file as it was.
+#[test]
+fn a_question_is_answered_only_by_a_reply_to_link_and_the_unread_read_writes_nothing() {
+    let f = fx("replylink");
+    let (primary, key) = registry(&f, &["child-1"]);
+    let asked = send::run(&primary, &argv(&["send", "--to", "child-1", "--question", "--message", "need an answer"])).unwrap();
+    assert_eq!(asked.code, 0, "{}", asked.stdout);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let owed = |st: &store::MeshStore| {
+        let none = std::collections::HashSet::new();
+        st.reader().owed_replies("child-1", &none, &st.reader().replied_seqs()).unwrap()
+    };
+    assert_eq!(owed(&st), 1);
+    // child-1 writes the Primary something unrelated: the question stays owed
+    let unrelated = send::run(&f.inv, &argv(&["send", "--to-primary", "--message", "an unrelated update"])).unwrap();
+    assert_eq!(unrelated.code, 0, "{}", unrelated.stdout);
+    assert_eq!(owed(&st), 1, "an unrelated message back does not answer the question");
+    let mut seq = None;
+    st.reader()
+        .for_each_message("child-1", 0, |m| {
+            seq = m["storeSeq"].as_f64().map(|n| n as i64);
+            true
+        })
+        .unwrap();
+    let seq = seq.unwrap();
+    let re = send::run(&f.inv, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "here is the answer"])).unwrap();
+    assert_eq!(re.code, 0, "{}", re.stdout);
+    assert_eq!(owed(&st), 0, "the linked reply answers it");
+    assert_eq!(st.reader().needs_reply("child-1").unwrap().len(), 1, "the stored question row itself is untouched");
+
+    // the roster read is read-only: no write, no new table
+    let db = crate::meshw::union::store_dir(&f.inv.home, &key).join(defaults::text("mesh_write.store_file"));
+    drop(st);
+    let meta = |p: &std::path::Path| {
+        let m = std::fs::metadata(p).unwrap();
+        (m.modified().unwrap(), m.len())
+    };
+    let before = meta(&db);
+    let ro = store::MeshStore::open_read_only(&db).unwrap();
+    assert!(crate::meshw::mailstate::states(&f.inv, &key, &ro).is_ok(), "the roster reads through the read-only handle");
+    drop(ro);
+    assert_eq!(before, meta(&db), "the unread read left the store file as it was");
+}
