@@ -254,7 +254,10 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+destructive = ["worktree rm", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+# Every Orca 1.4.291 form that cuts or steers another session's running turn (#1260): refused unless the caller resolves to a role of
+# command.hostcmd_interrupt_roles (the Primary); a child or an unresolved caller is refused.
+interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]

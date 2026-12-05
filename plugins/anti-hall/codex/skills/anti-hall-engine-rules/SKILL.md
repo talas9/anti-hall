@@ -39,6 +39,7 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `command.hostcmd_consuming` (skill): `...` consumes the host's message queue. Why: It marks messages read, losing them from the durable inbox. Instead: read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`).
 - `command.hostcmd_destructive` (skill): `...` is blocked. Why: It removes or interrupts live work and cannot be undone. Instead: leave live work running; ask the owner before removing or interrupting it.
 - `command.hostcmd_focus` (skill): `...` is blocked. Why: It pulls the host window to the front and interrupts the owner. Instead: work headless; ask the owner before bringing a host window to the front.
+- `command.hostcmd_interrupt` (skill): `...` is blocked for this agent. Why: It cuts or steers another session's running turn (the Primary's or the owner's); only the Primary may do that. Instead: send the message without the interrupt flag so it queues behind the running turn, or ask the Primary to interrupt.
 - `ctxbudget.lc` (skill): limit conservation is active (...). Why: Usage is near a plan limit. Instead: route routine execution to Codex or cheaper Claude helpers.
 - `ctxbudget.ah_tokens` (skill): context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 - `ctxbudget.ah_pct` (skill): context is at ~...%...: write a handover now.
