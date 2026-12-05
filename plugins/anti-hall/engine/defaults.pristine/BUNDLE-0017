@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	139687	5f67d5af717c898883264e7be65e5ac06c6e1d226aee852181aa062355ce2c92
+task_guards.toml	140831	85cae419716e70e86174a6506724ddaa962c0c45c3d36d3ec424cfa7e1048125
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2395,6 +2395,16 @@ doc = "Most open tasks one distinct live owner frees from the window under agent
 value = 1
 min = 0
 unit = "tasks"
+
+[task_window.pair_boost_setting]
+doc = "Switch guards.taskWindowPairBoost (default on): a TaskCreate that is a pair task (GH #1277) enters the window ahead of pending unowned work and displaces the lowest of it to the backlog (kept, recoverable with /anti-hall:tasks-reconcile). A create is a pair task when its owner names a live agent, or when a live agent owns no open task and fewer pair tasks than such agents are already held. Without it a full window parks the very create the task pair guard orders, the owner update finds no task, and the guard fires again. Owned, in-progress and other sessions' tasks are never displaced. Off: the pair create ranks like any other."
+value = { section = "guards", key = "taskWindowPairBoost", env = "ANTIHALL_TASK_WINDOW_PAIR_BOOST", aliases = [], default = true }
+
+[task_window.pair_hold_ms]
+doc = "How long a pair task (task_window.pair_boost_setting) keeps its place ahead of pending unowned work while it has no owner, in ms (default 10 min). After it the task ranks by priority like any other, so a pair task that was never owned cannot hold a slot for good."
+value = 600000
+min = 0
+unit = "ms"
 
 [task_window.owner_setting]
 doc = "Switch guards.taskWindowOwner (default on): a task set to in progress must name its owner (the agent working it, or main)."

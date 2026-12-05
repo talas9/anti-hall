@@ -1382,3 +1382,69 @@ fn handover_never_requests_recreation_of_an_unconfirmed_create() {
     assert!(item(&store, 1).is_null());
     assert_eq!(item(&store, 2)["state"], "window");
 }
+
+impl Scratch {
+    /// A Stop payload for the task-pair guard.
+    fn pair_stop(&self) -> String {
+        let p = json!({"hook_event_name": "Stop", "session_id": SID, "cwd": self.proj(), "transcript_path": self.transcript()});
+        self.run_check("task-pair-guard", &p, &[])
+    }
+}
+
+/// GH #1277: the pair guard orders "TaskCreate a task per agent, owner = its name"; with a full window the create used to be saved to
+/// the backlog (its native record projected away), so the owner update found no task and the pair guard fired again. A create made while a
+/// live agent owns no task now enters the window and displaces the lowest pending unowned task; the owner update lands and Stop is clean.
+#[test]
+fn a_pair_create_into_a_full_window_displaces_an_unowned_task_and_reaches_a_clean_stop() {
+    let s = Scratch::new("pairloop");
+    s.live(&[
+        ("1", "T-1 [P0] One", "pending", ""),
+        ("2", "T-2 [P1] Two", "pending", ""),
+        ("3", "T-3 [P1] Three", "pending", ""),
+        ("4", "T-4 [P2] Four", "pending", ""),
+        ("5", "T-5 [P2] Five", "pending", ""),
+    ]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let first = s.pair_stop();
+    assert!(blocked(&first) && first.contains("lane-a"), "the pair guard orders a task for the new agent: {first}");
+    // the ordered create: lower priority than everything in the window, yet it must enter the window
+    let subject = "T-6 [P3] Pair lane-a";
+    let out = s.create(subject);
+    assert!(!blocked(&out) && !out.contains("saved to backlog as T-6"), "a pair create is not parked in the backlog: {out}");
+    s.foreign_live(&[("60", subject, "pending", "")]);
+    s.post_create(subject, "60", &[]);
+    let tasks = s.native_tasks();
+    assert!(tasks.iter().any(|t| t["subject"] == subject), "the pair task stays a native task: {tasks:?}");
+    let st = s.store();
+    assert_eq!(item(&st, 6)["state"], "window", "{st}");
+    assert_eq!(item(&st, 5)["state"], "backlog", "the lowest pending unowned task made room: {st}");
+    // the owner update lands on the native task, then Stop is clean
+    assert!(!blocked(&s.update(json!({"taskId": "60", "owner": "lane-a"}))));
+    s.foreign_live(&[("60", subject, "pending", "lane-a")]);
+    s.post_update(json!({"taskId": "60", "owner": "lane-a"}));
+    let last = s.pair_stop();
+    assert!(!blocked(&last), "no contradictory order: {last}");
+    // in-progress and owned tasks are never the ones displaced
+    for n in 1..=4u64 {
+        assert_eq!(item(&s.store(), n)["state"], "window");
+    }
+}
+
+/// GH #1277 (b): a task the window parked in the backlog store under an agent's name pairs that agent, so the pair guard does not order
+/// a second one; the switch off restores the old count.
+#[test]
+fn a_backlog_task_owned_by_the_agent_pairs_it_at_stop() {
+    let s = Scratch::new("pairbacklog");
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    s.seed_store(SID, &[(7, 1, "Parked work", "backlog")]);
+    let mut store = s.store();
+    store["tasks"][0]["owner"] = json!("lane-a");
+    std::fs::write(s.store_path(SID), store.to_string()).unwrap();
+    let p = json!({"hook_event_name": "Stop", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript()});
+    let on = s.run_check("task-pair-guard", &p, &[]);
+    assert!(!blocked(&on), "the parked task pairs lane-a: {on}");
+    let off = s.run_check("task-pair-guard", &p, &[("ANTIHALL_PAIR_RULE_BACKLOG", "0")]);
+    assert!(blocked(&off) && off.contains("lane-a"), "switch off: only the native list counts: {off}");
+}

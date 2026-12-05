@@ -135,6 +135,34 @@ function prgAllTasks(p, home) {
   return out;
 }
 
+// GH #1277: tasks the task window saved to its backlog store are not in the native list, yet an agent that owns one is paired (its task is
+// parked, not missing). The rows of the session's window store in a waiting state (backlog or blocked) that name an owner, as open tasks
+// (pair_rule.sw_backlog, default on). [] when the store is absent or cannot be read exactly: missing evidence adds nothing.
+function prgBacklogOwned(p, home) {
+  if (!ah.settings.bool('pair_rule.sw_backlog') || !ah.settings.bool('task_window.setting')) return [];
+  var sid = p.session_id ? String(p.session_id) : '';
+  if (sid === '' || typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return [];
+  try { sid = ahHost.tasksStoreSession(home, sid) || sid; } catch (e) { return []; }
+  if (sid.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== sid) return [];
+  var root = ah.project.repoRoot(p.cwd);
+  if (root === null) return [];
+  var abs = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/' + sid + '.json', max = ah.cfgNum('task_window.store_max_bytes');
+  var size = ah.fs.size(abs);
+  if (size === null || size > max) return [];
+  var raw = ah.fs.readText(abs, max);
+  if (raw === null) return [];
+  var r = jx.parse(raw), states = ah.cfg('task_window.states');
+  if (r.unsure || r.invalid || !prgIsObj(r.v) || !Array.isArray(r.v.tasks)) return [];
+  var out = [];
+  r.v.tasks.forEach(function (it) {
+    if (!prgIsObj(it) || it.archived === true || it.recoveryStore || (it.state !== states.backlog && it.state !== states.blocked)) return;
+    var owner = typeof it.owner === 'string' ? it.owner.trim() : '';
+    if (owner === '') return;
+    out.push({ id: 'backlog-' + String(it.n), content: 'T-' + String(it.n) + ' ' + String(it.title || ''), status: ah.cfg('taskstate.open_statuses')[0], owner: owner });
+  });
+  return out;
+}
+
 // The launched agents of the transcript with their launch name and liveness: [{id, description, name, live}] (null when unreadable). Only
 // agents whose Agent/Task launch was seen count: adopted rows (a task_status attachment: a Workflow agent, a background shell) carry no
 // launch input and are left out.
@@ -412,7 +440,7 @@ function prgStop(p, on, home) {
   if (open === null || rows === null) { prgSuppressed('no_rows'); return 'allow'; }
   // a launch name below pair_rule.name_min_chars is no name (the spawn check lets such an agent through when its description names a task id)
   if (ah.settings.bool('pair_rule.sw_by_id')) rows.forEach(function (r) { if (r.name.length < ah.cfgNum('pair_rule.name_min_chars')) r.name = ''; });
-  open = prgAdopt(open, rows.filter(function (r) { return r.live === true; }));
+  open = prgAdopt(open.concat(prgBacklogOwned(p, home)), rows.filter(function (r) { return r.live === true; }));
   var unknown = rows.filter(function (r) { return r.name !== '' && r.live === null; });
   if (unknown.length > 0) prgSuppressed('liveness_unknown', unknown.length);
   var inProgress = ah.cfg('taskstate.in_progress_statuses');

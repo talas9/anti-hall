@@ -226,6 +226,29 @@ function twExpired(it, now) {
   return twUnconfirmed(it) && now - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms');
 }
 
+// GH #1277: a pair task (the one task the pair rule orders for an agent that owns none) holds a window slot for task_window.pair_hold_ms,
+// ahead of pending unowned work. It never outranks owned or in-progress tasks (those are protected and never ranked).
+function twPairHeld(it, now) {
+  return typeof it.pairAt === 'number' && !it.owner && now - it.pairAt < ah.cfgNum('task_window.pair_hold_ms');
+}
+
+// True when a create made now is a pair task: its owner names a live agent, or a live agent owns no open task and fewer pair tasks than
+// such agents are already held. `rows` are the agent rows of twAgentRows (null: unknown, never a pair task).
+function twPairNeed(st, open, rows, inp, now) {
+  if (!ah.settings.bool('task_window.pair_boost_setting') || rows === null || rows === undefined) return false;
+  if (typeof inp.owner === 'string' && inp.owner.trim() !== '' && tk.liveOwner(inp.owner.trim(), rows)) return true;
+  var job = ah.cfg('agent_tracker.guard_job_kind'), seen = {}, uncovered = 0;
+  rows.forEach(function (r) {
+    var id = String(r.id || '');
+    if (r.live !== true || id === '' || seen[id] === true || r.kind === job || (typeof r.shellKind === 'string' && r.shellKind !== '')) return;
+    seen[id] = true;
+    var covered = open.some(function (t) { return String(t.owner || '').trim() !== '' && tk.matchingOwners(String(t.owner).trim(), rows).some(function (m) { return String(m.id) === id; }); });
+    if (!covered) uncovered++;
+  });
+  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === twStates().window && twPairHeld(it, now); }).length;
+  return uncovered > held;
+}
+
 function twProtected(it, open, session) {
   if (it.createdBy !== session && !(String(it.id || '') === '' && typeof it.reservedBy === 'string')) return true;
   return open.some(function (t) {
@@ -249,11 +272,12 @@ function twRank(st, open, rows, session, shared) {
     return false;
   });
   candidates.sort(function (a, b) {
+    var pairOrder = Number(twPairHeld(b, now)) - Number(twPairHeld(a, now));
     var reservationOrder = Number(!a.id) - Number(!b.id);
-    return reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
+    return pairOrder || reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
   });
   candidates.forEach(function (it) {
-    var state = free[it.n] === true || used < size ? S.window : S.backlog;
+    var state = free[it.n] === true || used < size || twPairHeld(it, now) ? S.window : S.backlog;
     if (state === S.window && free[it.n] !== true) used++;
     if (it.state !== state) { it.state = state; changed = true; }
   });
@@ -474,7 +498,9 @@ function twPre(p, tool, inp) {
     if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
     var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
-    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) }, now, live);
+    var reserve = { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) };
+    if (!waitingBlocked && twPairNeed(st, open, agents, inp, now)) { reserve.pairAt = now; twMetric('pair_boost'); }
+    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, reserve, now, live);
     twRank(st, open, agents, p.session_id, sid !== p.session_id);
     // A successful backlog save is an advisory: the harness accepts the task and PostToolUse keeps its backlog state.
     if (!twWrite(sp, st)) return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));

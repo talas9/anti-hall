@@ -212,3 +212,7 @@ value = { kind = "counter", unit = "calls", labels = ["event", "kind"] }
 [metric.pair_rule_suppressed]
 doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent)."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[pair_rule.sw_backlog]
+doc = "Switch guards.pairRuleBacklog (default on, kill switch, GH #1277). On: the Stop check also counts the tasks the task window saved to its backlog store (state backlog or blocked, an owner named) as open tasks, so an agent whose task is parked in the backlog is paired and the guard never orders a second one the window would park again. Needs guards.taskWindow on to read the store; an absent or unreadable store adds nothing. Off: only the native list counts, as before."
+value = { section = "guards", key = "pairRuleBacklog", type = "boolean", env = "ANTIHALL_PAIR_RULE_BACKLOG", option = "", default = true }

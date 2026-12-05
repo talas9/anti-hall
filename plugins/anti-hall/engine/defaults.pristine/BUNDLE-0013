@@ -705,7 +705,7 @@ doc = "Owner-force mints or uses refused, by reason (owner_force.reason_*)."
 value = { kind = "counter", unit = "asks", labels = ["reason"] }
 |AH-END
 |AH-ENTRY-0
-pair_rule.toml	16872	47cb4fbc1fb7dae70514a53124495b9e700c33851fb1a680769d811e9155d7c0
+pair_rule.toml	17514	96566ed57f60a9b38ff86859710a039515d17ad608cfece3d4f8ee9101751ff7
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
 # switch, number, label and text is here (D88). The task keys it reuses (owner name key, OMC step-aside, open statuses, coordinator owner)
@@ -920,6 +920,10 @@ value = { kind = "counter", unit = "calls", labels = ["event", "kind"] }
 [metric.pair_rule_suppressed]
 doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent)."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[pair_rule.sw_backlog]
+doc = "Switch guards.pairRuleBacklog (default on, kill switch, GH #1277). On: the Stop check also counts the tasks the task window saved to its backlog store (state backlog or blocked, an owner named) as open tasks, so an agent whose task is parked in the backlog is paired and the guard never orders a second one the window would park again. Needs guards.taskWindow on to read the store; an absent or unreadable store adds nothing. Off: only the native list counts, as before."
+value = { section = "guards", key = "pairRuleBacklog", type = "boolean", env = "ANTIHALL_PAIR_RULE_BACKLOG", option = "", default = true }
 |AH-END
 |AH-ENTRY-0
 post_update.toml	9687	897b0bcb092bfce7f5881bbf685fed9e4668114431e9617b087e3d922701ef5d
