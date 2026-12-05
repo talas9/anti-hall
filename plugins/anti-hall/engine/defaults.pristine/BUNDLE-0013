@@ -318,6 +318,311 @@ doc = "Owner-approval pass decisions (guards.ownerApprovalPass on) for a command
 value = { kind = "counter", unit = "calls", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
+owner_force.toml	18401	6ed6c441e5f5f7b59cec859b90fdb87ab732c09f61eb33587659cb8d8355318a
+# Owner force settings (own file, not roles.toml: the released roles.toml pristine copy is pinned and lags on purpose, so settings the engine
+# requires must not live in it; a broken roles.toml then falls back without losing these).
+
+# Owner force (owner order 2026-12-05): an engine refusal never locks the owner out of a request they made in chat. A typed prompt
+# is the session's consent; the PreToolUse engine-role-guard mints a one-shot grant for the exact forced call; the command line
+# consumes it from the daemon. Mechanism: ah-engine crates/ah-scan/src/ownerforce.rs.
+
+[owner_force.sw_main]
+doc = "Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on."
+value = { section = "context", key = "ownerForce", env = "", option = "", default = true }
+
+[owner_force.flag]
+doc = "The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run."
+value = "--owner-force"
+
+[owner_force.prompt_window_ms]
+doc = "How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms)."
+value = 600000
+min = 1000
+max = 86400000
+
+[owner_force.mints_per_prompt]
+doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner."
+value = 1
+min = 1
+max = 100
+
+[owner_force.max_calls_per_command]
+doc = "Forced engine calls one agent Bash command may carry (never above owner_force.max_grants). The command spends ONE consent for all of them (one prompt, one owner command): the guard mints a grant for each refused forced call in one request, all or none. A command with more is refused before anything is minted (owner_force.msg_split)."
+value = 8
+min = 1
+max = 64
+
+[owner_force.primary_reuse_ms]
+doc = "The role-lookup fallback (ms): when the serving harness's role lookup for a prompt gives no answer, the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. \"No answer\" is what the engine can tell: the host CLI failed, timed out or could not run (the Orca CLI slow or down), or the harness file's trust gate held the lookup op (the engine does not tell these apart). A detection tie (owner_force.reason_tie) and an incomplete request environment are never reused; a child or narrower-role answer is never overridden and forgets the remembered Primary (owner_force.forget_primary_on); another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary."
+value = 86400000
+min = 0
+max = 604800000
+
+[owner_force.forget_primary_on]
+doc = "Consent refusal labels (owner_force.reason_*) that are a role answer saying the sender is not the Primary: each forgets the remembered Primary of that (session, harness process), so a failing lookup after it never brings the old Primary answer back (owner_force.primary_reuse_ms). A forged event or a subagent payload says nothing about the role and is not listed."
+value = ["child", "not_primary"]
+
+[owner_force.grant_ttl_ms]
+doc = "How long a minted grant waits for the command line to use it (ms); it is used once."
+value = 60000
+min = 1000
+max = 3600000
+
+[owner_force.require_prompt_mention]
+doc = "Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window."
+value = 0
+min = 0
+max = 1
+
+[owner_force.verbs]
+doc = "The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything)."
+value = ["*"]
+
+[owner_force.verbs_all]
+doc = "The owner_force.verbs entry that means every verb."
+value = "*"
+
+[owner_force.prompt_events]
+doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not)."
+value = ["UserPromptSubmit"]
+
+[owner_force.engine_programs]
+doc = "The engine's program names as a command word (a path to one counts by its last component): engine-role-guard reads every one of them after shell normalisation (quotes and backslashes removed, variables the command assigns resolved, wrappers and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies read as commands). `ah-hook <verb>` runs `ah-engine <verb>`."
+value = ["ah-engine", "ah-hook"]
+
+[owner_force.launcher_program]
+doc = "The hook launcher program: with a first word that is not an engine verb (owner_force.launcher_verb_re) it delivers a hook event, which an agent's Bash call may never do."
+value = "ah-hook"
+
+[owner_force.launcher_verb_re]
+doc = "A first argument of the hook launcher that is an engine verb (the launcher's own rule, launcher.cli_lowercase_verbs: a verb starts lowercase); any other first argument, or none, is a hook event. Rust regex syntax."
+value = '\A[a-z]'
+
+[owner_force.assign_words]
+doc = "Builtins whose NAME=value arguments assign a shell variable the rest of the command can read (`export x=engine; ah-$x ...`): engine-role-guard resolves such variables in later words."
+value = ["export", "declare", "typeset", "local", "readonly"]
+
+[owner_force.dynamic_markers]
+doc = "Arguments that make a command whose program or engine verb the shell builds at run time (an unresolved variable, a substitution) an owner-force or hook call: refused while owner force is on, since the guard cannot read the call it would mint for or the event it would feed. Besides these, the force flag (owner_force.flag), the hook verb (owner_force.hook_verb) and every hook event name (owner_force.hook_events)."
+value = ["--event"]
+
+[owner_force.hook_events]
+doc = "Hook event names (Claude Code and Codex): a command the shell builds at run time that names one is refused while owner force is on (a hook event fed by hand)."
+value = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "Notification", "TaskCreated", "TaskCompleted", "PermissionRequest", "PermissionDenied", "TeammateIdle", "ConfigChange", "CwdChanged", "FileChanged", "InstructionsLoaded", "Elicitation", "ElicitationResult", "WorktreeCreate", "WorktreeRemove", "Setup"]
+
+[owner_force.child_role]
+doc = "The role name (roles.names) engine-role-guard gives a workspace or harness child: owner force never mints for it, it asks its Primary."
+value = "workspace"
+
+[owner_force.msg_dynamic]
+doc = "The refusal of an engine call engine-role-guard can only find after shell normalisation (a variable or substitution in the program or the verb, a quoted or escaped program name) that carries the force flag or feeds a hook event: no grant is minted for a call the guard cannot read the way the command line will."
+value = "This engine call is spelled indirectly (a variable, a substitution, quotes or escapes in the program name or the verb). Owner force and hook calls must be spelled out literally: write `ah-engine <verb> ...` as plain words and run it again."
+
+[owner_force.hook_verb]
+doc = "The engine verb that feeds a hook event to the engine: refused from an agent's Bash call for every event while owner force is on (the real hook launcher never runs as a Bash tool call)."
+value = "hook"
+
+[owner_force.prompt_keep_chars]
+doc = "How much of a typed prompt the daemon keeps for strict mode (characters)."
+value = 4000
+min = 64
+max = 100000
+
+[owner_force.max_per_anchor]
+doc = "Entries one agent-harness process may hold in the consent book at once, counted separately for consent (session, harness process) pairs and for remembered Primary resolutions (owner_force.primary_reuse_ms); past it that process's own oldest entry leaves first. Records one harness process forges for many session ids can then never evict another harness process's consent or Primary entry. Keep it below owner_force.max_sessions."
+value = 16
+min = 1
+max = 10000
+
+[owner_force.max_sessions]
+doc = "(session, harness process) pairs whose consent the daemon holds at once, and as many remembered Primary resolutions (owner_force.primary_reuse_ms, a separate bound of the same size). Past it the oldest entry of the inserting harness process leaves first, else the oldest overall; each harness process also holds at most owner_force.max_per_anchor."
+value = 256
+min = 1
+max = 100000
+
+[owner_force.max_grants]
+doc = "Unused grants the daemon holds at once (the oldest leaves first)."
+value = 64
+min = 1
+max = 10000
+
+[owner_force.ms_per_minute]
+doc = "Milliseconds in a minute (the window shown in the hint)."
+value = 60000
+
+[owner_force.ctl_verb]
+doc = "The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`)."
+value = "owner-force"
+
+[owner_force.reply_ok]
+doc = "The daemon's answer when a grant was used."
+value = "granted"
+
+[owner_force.reply_no]
+doc = "The daemon's answer when no grant matched."
+value = "refused"
+
+[owner_force.log_kind]
+doc = "The engine-log kind of every owner-force line."
+value = "owner_force"
+
+[owner_force.code_minted]
+doc = "The engine-log code (and mailbox notice word) of a grant minted."
+value = "minted"
+
+[owner_force.code_used]
+doc = "The engine-log code (and mailbox notice word) of a grant used."
+value = "used"
+
+[owner_force.code_notice_failed]
+doc = "The engine-log code when the mailbox notice could not be written."
+value = "notice_failed"
+
+[owner_force.notice_to]
+doc = "The mailbox identity (mesh_identity.identities) every grant minted and used is posted to."
+value = "admin"
+
+[owner_force.notice_urgency]
+doc = "The urgency of the mailbox notice."
+value = "normal"
+
+[owner_force.reason_unarmed]
+doc = "Refusal label: not the daemon (an in-process hook or `ah-engine check`)."
+value = "unarmed"
+
+[owner_force.reason_verb]
+doc = "Refusal label: the verb is not in owner_force.verbs."
+value = "verb"
+
+[owner_force.reason_no_prompt]
+doc = "Refusal label: no typed prompt of the session within the window."
+value = "no_prompt"
+
+[owner_force.reason_not_mentioned]
+doc = "Refusal label: strict mode and the prompt does not name the verb."
+value = "not_mentioned"
+
+[owner_force.reason_no_anchor]
+doc = "Refusal label: the agent-harness process of the request could not be found."
+value = "no_anchor"
+
+[owner_force.reason_other_harness]
+doc = "Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine)."
+value = "other_harness"
+
+[owner_force.reason_too_many]
+doc = "Refusal label: one command carries more forced calls than owner_force.max_calls_per_command."
+value = "too_many"
+
+[owner_force.reason_spent]
+doc = "Refusal label: the session's typed prompt has minted its grants already (owner_force.mints_per_prompt): one prompt, one owner command."
+value = "spent"
+
+[owner_force.reason_nested]
+doc = "Refusal label: the prompt came from a harness process that itself runs under another agent harness (a headless `claude -p` or `codex exec` an agent started): an agent wrote it, the owner did not type it."
+value = "nested"
+
+[owner_force.reason_event_mismatch]
+doc = "Refusal label: the payload of a prompt event does not name the event it was delivered for (owner_force.event_field), the shape of a payload fed to the engine by hand."
+value = "event_mismatch"
+
+[owner_force.reason_subagent]
+doc = "Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers)."
+value = "subagent"
+
+[owner_force.reason_tie]
+doc = "Refusal label: more than one harness matched the sender equally and no setting names one (a detection tie), and a tied harness requires resolved role evidence. Never reused by the role-lookup fallback (owner_force.primary_reuse_ms)."
+value = "tie"
+
+[owner_force.reason_unresolved]
+doc = "Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary: an incomplete request environment, or the serving harness's role lookup gave no answer (the host CLI failed, timed out or could not run, or the harness file's trust gate held the lookup op). With a complete request environment the role-lookup fallback (owner_force.primary_reuse_ms) may still record it."
+value = "unresolved"
+
+[owner_force.reason_child]
+doc = "Refusal label: the prompt came from a workspace child or a harness child; a child never gives or gets owner force (it asks its Primary)."
+value = "child"
+
+[owner_force.reason_not_primary]
+doc = "Refusal label: the sender resolves to a role outside roles.owner_roles (a narrower declared role)."
+value = "not_primary"
+
+[owner_force.event_field]
+doc = "The hook payload field that names its event; a prompt event's payload must name the event it was delivered for to count as consent."
+value = "hook_event_name"
+
+[owner_force.session_env]
+doc = "The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). Only a variable known to equal the hook payload's session_id belongs here (Claude Code's, checked live 2026-12-05); Codex's thread variable is not listed until that is checked, since a mismatch would refuse the owner's own call."
+value = ["CLAUDE_CODE_SESSION_ID"]
+
+[owner_force.msg_dirs]
+doc = "The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}."
+value = "{here} <- {minted}"
+
+[owner_force.msg_notice_failed]
+doc = "Engine-log detail when the owner's mailbox notice of a grant could not be written. Placeholders: {why}, {cwd}."
+value = "mailbox notice not written: {why} (in {cwd})"
+
+[owner_force.notice_no_home]
+doc = "Why the mailbox notice was not written: the account has no home directory."
+value = "no home directory"
+
+[owner_force.notice_no_project]
+doc = "Why the mailbox notice was not written: the directory belongs to no mesh project."
+value = "no mesh project for the directory"
+
+[owner_force.msg_child]
+doc = "Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}."
+value = "A workspace or harness child cannot use {flag}: ask your Primary over the mesh to run it (the Primary runs it with {flag} when the owner asked in its chat), or the owner runs it from a plain terminal."
+
+[owner_force.reason_no_grant]
+doc = "Refusal label: the command line found no grant for its call."
+value = "no_grant"
+
+[owner_force.reason_notice_turn]
+doc = "Refusal label: a prompt event that was a notice turn (a wake, a notification, a teammate), not consent."
+value = "notice_turn"
+
+[owner_force.msg_log]
+doc = "Engine-log detail of an owner-force line. Placeholders: {call} (the verb and arguments as a JSON list), {cwd}, {session}."
+value = "{call} in {cwd} (session {session})"
+
+[owner_force.msg_notice]
+doc = "The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}."
+value = "owner force {what}: {call} in {cwd} (session {session})"
+
+[owner_force.msg_hint]
+doc = "Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}."
+value = "If the owner asked for this in chat, re-run the same command with {flag} after the verb (one use, within {minutes} min of their message; no variables or substitutions in the command). Otherwise ask the owner, or the owner runs it from a plain terminal."
+
+[owner_force.msg_split]
+doc = "Appended to the refusal of a command carrying more forced engine calls than owner_force.max_calls_per_command; nothing was minted or spent. Placeholders: {count}, {max}, {flag}."
+value = "This command carries {count} calls with {flag}; one owner message covers at most {max} in one command. Split it into commands of at most {max} forced calls (each one needs its own message from the owner), or the owner runs it from a plain terminal."
+
+[owner_force.msg_no_grant]
+doc = "Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}."
+value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min (each message allows one forced command), the exact same command (no variables), and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
+
+[owner_force.msg_hook_refused]
+doc = "The refusal of an agent's Bash call that runs `ah-engine hook` or the hook launcher with an event (any event): hook events come only from the harness, and a typed prompt is the owner's consent."
+value = "An agent may not feed the engine a hook event (ah-engine hook, or ah-hook with an event): hook events come only from the harness, and owner consent only from a message the owner types in chat."
+
+[metric.owner_force_minted]
+doc = "Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window)."
+value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_primary_reused]
+doc = "Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the role lookup gave no answer (the host CLI failed, timed out or could not run, or the trust gate held the lookup op; not told apart) and the same session under the same harness process was resolved as the Primary before."
+value = { kind = "counter", unit = "prompts", labels = [] }
+
+[metric.owner_force_used]
+doc = "Owner-force grants used by the command line."
+value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_refused]
+doc = "Owner-force mints or uses refused, by reason (owner_force.reason_*)."
+value = { kind = "counter", unit = "asks", labels = ["reason"] }
+|AH-END
+|AH-ENTRY-0
 pair_rule.toml	16872	47cb4fbc1fb7dae70514a53124495b9e700c33851fb1a680769d811e9155d7c0
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
@@ -3561,895 +3866,4 @@ value = "A mixed summary is not a clean pass."
 [output_verify.msg_instead]
 doc = "Advisory advice."
 value = "read the full output before reporting the result."
-|AH-END
-|AH-ENTRY-0
-routine.toml	31496	0713dd973b3083d8e1704c340c70433850f8625a9e7eac344ebe434ad7726973
-# ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
-# install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
-# scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
-
-# ---- command line ------------------------------------------------------------------------------------------------------------
-
-[routine.flag_from_local]
-doc = "Install from a local build directory (its layout: routine.*_candidates)."
-value = "--from-local"
-
-[routine.flag_engine_bin]
-doc = "The engine binary to install, when it is not at one of routine.engine_candidates under the --from-local directory."
-value = "--engine-bin"
-
-[routine.flag_hook_bin]
-doc = "The thin client (ah-hook) to install, when it is not at one of routine.hook_candidates."
-value = "--hook-bin"
-
-[routine.flag_tree]
-doc = "The plugin tree (a directory holding routine.tree_marker) to install, when it is not at one of routine.tree_candidates."
-value = "--tree"
-
-[routine.flag_deploy]
-doc = "Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback."
-value = "--deploy-dir"
-
-[routine.flag_source]
-doc = "Where the build came from, recorded in the install record (one of routine.sources)."
-value = "--source"
-
-[routine.flag_check]
-doc = "Pre-check only: the same checks as an install, nothing changed."
-value = "--check"
-
-[routine.flag_rollback]
-doc = "Restore the previous install from its saved copy (also what the automatic rollback does)."
-value = "--rollback"
-
-[routine.flag_yes]
-doc = "Do it. Without it the routine prints what it would do and changes nothing."
-value = "--yes"
-
-[routine.flag_force]
-doc = "Allow installing a lower version than the one running (a downgrade). An automatic rollback never needs it."
-value = "--force"
-
-[routine.flag_allow_leftovers]
-doc = "Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed)."
-value = "--allow-entry-leftovers"
-
-[routine.sources]
-doc = "The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed)."
-value = ["release", "local", "manual"]
-
-[routine.source_local]
-doc = "The source recorded when --source is not given."
-value = "local"
-
-[routine.source_manual]
-doc = "The source reported for an installed binary that no install record vouches for."
-value = "manual"
-
-# ---- layout of a local build directory ----------------------------------------------------------------------------------------
-
-[routine.engine_candidates]
-doc = "Where the engine binary is looked for under the --from-local directory (first existing file wins): the directory itself, then a cargo build of the repository checkout."
-value = ["ah-engine", "bin/ah-engine", "ah-engine/target/release/ah-engine", "target/release/ah-engine"]
-
-[routine.hook_candidates]
-doc = "Where the thin client is looked for under the --from-local directory. Absent = the installed client stays."
-value = ["ah-hook", "bin/ah-hook", "ah-launcher/target/release/ah-hook", "target/release/ah-hook"]
-
-[routine.tree_candidates]
-doc = "Where the plugin tree is looked for under the --from-local directory (a directory that holds routine.tree_marker). Absent = binaries only; the installed plugin stays."
-value = ["plugin", "plugins/anti-hall", "."]
-
-[routine.tree_marker]
-doc = "The file whose presence makes a directory a plugin tree / plugin root."
-value = "engine/defaults/index.toml"
-
-[routine.defaults_dirs]
-doc = "The plugin sub-directories synced first and taken whole (the engine reads them at start and on change)."
-value = ["engine/defaults", "engine/defaults.pristine"]
-
-[routine.tree_skip_dirs]
-doc = "Directory names the plugin-tree sync never enters."
-value = [".git", "node_modules"]
-
-[routine.tree_skip_substrings]
-doc = "A relative path containing one of these is not synced (backups, staging files, editor files)."
-value = [".bak", ".deploy.", ".DS_Store"]
-
-# ---- where it installs --------------------------------------------------------------------------------------------------------
-
-[routine.env_roots]
-doc = "Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it."
-value = "AH_DEPLOY_ROOTS"
-
-[routine.env_primary_root]
-doc = "Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority."
-value = "AH_DEPLOY_PRIMARY_ROOT"
-
-[routine.home_token]
-doc = "The placeholder for the home directory in the paths below."
-value = "{home}"
-
-[routine.installed_json]
-doc = "The harness plugin registry the cache root a hook runs from is read from."
-value = "{home}/.claude/plugins/installed_plugins.json"
-
-[routine.plugin_key]
-doc = "The registry entry whose installPath is a plugin root to keep in step with the binary, besides the root the engine itself loads."
-value = "anti-hall@anti-hall-engine-live"
-
-[routine.default_roots]
-doc = "More plugin roots to keep in step (used when they exist)."
-value = ["{home}/.anti-hall/ah-engine-live/state/marketplace/plugins/anti-hall"]
-
-[routine.state_file]
-doc = "The install record in the state directory: {version, sha, source, time, built_at, previous, plugin_root}. The Updates page and `update --check --json` read it."
-value = "install.json"
-
-[routine.deploys_dir]
-doc = "Directory in the state directory that holds the saved copy of every install (its manifest, the replaced files, the previous binaries)."
-value = "deploys"
-
-[routine.manifest_file]
-doc = "File name of an install's manifest inside its saved-copy directory."
-value = "manifest.json"
-
-[routine.files_dir]
-doc = "Sub-directory of a saved copy that holds the replaced plugin files."
-value = "files"
-
-[routine.added_dir]
-doc = "Sub-directory of a saved copy where files the install had added are moved aside by a rollback (never deleted)."
-value = "added"
-
-[routine.keep_deploys]
-doc = "How many saved copies of past installs are kept; older ones are removed at the end of a successful install."
-value = 3
-min = 1
-
-[routine.stage_infix]
-doc = "Between a file's name and the process id in the name of its staging file (renamed into place at commit)."
-value = ".deploy."
-
-[routine.tmp_ext]
-doc = "Extension of the temporary file of an atomic write of the record, manifest or hold marker."
-value = "tmp"
-
-[routine.scratch_prefix]
-doc = "Prefix of the routine's scratch directory under the temp dir (removed at the end)."
-value = "ah-install-"
-
-[routine.empty_toml]
-doc = "Name of the empty file `config validate` is given in the pre-check."
-value = "empty.toml"
-
-# ---- timings ------------------------------------------------------------------------------------------------------------------
-
-[routine.call_timeout_s]
-doc = "Longest any one command of the routine (the new binary's version, validate, audit, the guard probe) may run."
-value = 30
-unit = "s"
-
-[routine.stop_wait_s]
-doc = "How long a stopped daemon gets to exit before it is stopped by its verified pid."
-value = 10
-unit = "s"
-
-[routine.start_wait_s]
-doc = "How long the new daemon gets to answer a ping after it was started."
-value = 30
-unit = "s"
-
-[routine.settle_s]
-doc = "Wait between the new daemon answering and the validation, so the first ticks, jobs and hooks have run before the log is read."
-value = 5
-unit = "s"
-
-[routine.hold_ttl_s]
-doc = "Lifetime of the maintenance hold (hooks start no engine while the binary is swapped); refreshed at each step. 0 = no hold. A crashed install leaves the guards off for at most this long."
-value = 180
-unit = "s"
-
-[routine.detail_chars]
-doc = "Characters of an event detail or error text shown in a problem line."
-value = 160
-
-# ---- commands -----------------------------------------------------------------------------------------------------------------
-
-[routine.ctl_stop]
-doc = "The control verb that asks the running daemon to exit."
-value = "stop"
-
-[routine.audit_args]
-doc = "Arguments of the new binary's entry-path audit of the plugin tree being installed ({root} is the tree). Exit 0 = clean, 1 = leftovers."
-value = ["audit", "entry-paths", "--root", "{root}", "--no-live"]
-
-[routine.root_token]
-doc = "The placeholder for the tree in routine.audit_args."
-value = "{root}"
-
-[routine.hook_version_args]
-doc = "Arguments with which the new thin client reports its version (a smoke test: it must exit 0)."
-value = ["--version"]
-
-[routine.integrity_accept_args]
-doc = "Arguments with which the installed thin client records the installed binaries as the expected ones."
-value = ["integrity", "accept"]
-
-[routine.release_check_args]
-doc = "Arguments with which the thin client reports the latest GitHub release (one JSON line); it is the only part that touches the network."
-value = ["update", "--check-release"]
-
-[routine.release_check_timeout_s]
-doc = "Longest `update --check --json` waits for the thin client's latest-release lookup."
-value = 25
-unit = "s"
-
-# ---- validation ---------------------------------------------------------------------------------------------------------------
-
-[routine.probe_event]
-doc = "The hook event the guard probe sends to the installed thin client."
-value = "PreToolUse"
-
-[routine.probe_payload]
-doc = "The probe's hook input: a force push to main, which a working guard blocks. {cwd} is the scratch directory."
-value = '{"session_id":"install-probe","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main","description":"Push"},"tool_use_id":"toolu_install_probe"}'
-
-[routine.probe_file]
-doc = "Name of the file (in scratch) the probe input is written to."
-value = "probe.json"
-
-[routine.probe_root_env]
-doc = "The variable through which the harness names the plugin root a hook runs from."
-value = "CLAUDE_PLUGIN_ROOT"
-
-[routine.probe_n]
-doc = "How many probe calls in a row must all be blocked."
-value = 3
-min = 1
-
-[routine.probe_block_code]
-doc = "The exit code of a blocked hook call."
-value = 2
-
-[routine.bad_event_kinds]
-doc = "Engine-log event kinds that, logged since the new daemon started, fail the validation (a panic, a crash, a failed start, a config error, a defaults fallback)."
-value = ["panic", "thread_panic", "crash", "start_fail", "watchdog", "config_invalid", "defaults_fallback", "defaults_heal_skipped", "rss"]
-
-[routine.job_event_kind]
-doc = "The event kind a scheduler job outcome is logged under."
-value = "schedule"
-
-[routine.failed_job_codes]
-doc = "The outcome codes of that kind that count as a failed job."
-value = ["failed", "timeout"]
-
-# ---- words -------------------------------------------------------------------------------------------------------------------
-
-[routine.word_same]
-doc = "Said when the new engine binary is identical to the installed one (only the plugin files change)."
-value = "(same binary: only the plugin files change)"
-
-[routine.word_up]
-doc = "The daemon answered after the install."
-value = "daemon up"
-
-[routine.word_down]
-doc = "The daemon did not answer after the install."
-value = "daemon NOT answering"
-
-[routine.word_no_client]
-doc = "Reported as the latest-release error when no thin client is installed."
-value = "no thin client installed"
-
-[routine.no_code]
-doc = "Shown for a command that did not exit (it timed out or could not start)."
-value = "no exit"
-
-[routine.line_legacy_scheme]
-doc = "Said when the running build uses the old plugin-numbered versions and the target uses a per-component version, so the target counts as an upgrade. {running}, {target}."
-value = "running build uses the old version numbering ({running}); treating {target} as an upgrade"
-
-[routine.why_plugin_lower]
-doc = "Why an install is a downgrade: the engine version is lower."
-value = "its engine version is lower"
-
-[routine.why_local_running]
-doc = "Why an install is refused: the running build is a local or hand-installed build of the same engine version, which a release of that version does not replace."
-value = "the running build is a local build of the same engine version; a release of it is not newer"
-
-[routine.source_release]
-doc = "The install-record source of a verified release."
-value = "release"
-
-[routine.why_build_older]
-doc = "Why an install is a downgrade: same engine version, older build."
-value = "same engine version, older build"
-
-# ---- messages ----------------------------------------------------------------------------------------------------------------
-
-[routine.msg_bad_arg]
-doc = "Unknown argument. {arg}."
-value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
-
-[routine.msg_flag_value]
-doc = "A flag lacks its value. {flag}."
-value = "update: {flag} needs a value"
-
-[routine.msg_bad_source]
-doc = "--source got an unknown word. {source}, {allowed}."
-value = "update: unknown source {source} (allowed: {allowed})"
-
-[routine.msg_no_source]
-doc = "Neither --from-local nor --engine-bin was given."
-value = "update: name what to install: --from-local <dir> (a local build) or --engine-bin <file>"
-
-[routine.msg_no_engine]
-doc = "No engine binary under the directory. {dir}."
-value = "update: no ah-engine binary under {dir} (looked at the places routine.engine_candidates lists); build it, or pass --engine-bin <file>"
-
-[routine.msg_not_file]
-doc = "A named file is missing. {path}."
-value = "update: {path} is not a file"
-
-[routine.msg_bad_tree]
-doc = "The tree has no marker file. {path}, {marker}."
-value = "update: {path} is not a plugin tree (no {marker})"
-
-[routine.msg_scratch]
-doc = "The scratch directory cannot be made. {path}."
-value = "update: cannot make the scratch directory {path}"
-
-[routine.msg_stage_failed]
-doc = "Staging a file failed. {path}, {why}."
-value = "update: cannot stage {path}: {why}; nothing was changed"
-
-[routine.msg_commit_failed]
-doc = "A staged file could not be renamed into place. {path}, {why}."
-value = "update: cannot put {path} in place: {why}"
-
-[routine.msg_restore_failed]
-doc = "A saved file could not be put back. {path}, {why}."
-value = "update: cannot restore {path}: {why}"
-
-[routine.msg_backup_missing]
-doc = "The saved copy of a file is gone. {path}."
-value = "update: the saved copy {path} is missing"
-
-[routine.msg_no_manifest]
-doc = "No manifest in the saved-copy directory. {dir}."
-value = "update: {dir} has no readable manifest"
-
-[routine.msg_no_deploy]
-doc = "Nothing to roll back. {dir}."
-value = "update: no saved copy of an earlier install under {dir}; name one with --deploy-dir"
-
-[routine.msg_stop_failed]
-doc = "The running daemon could not be stopped."
-value = "update: the running daemon would not stop; nothing was changed"
-
-[routine.msg_record_failed]
-doc = "The install record could not be written. {why}."
-value = "update: installed, but the install record could not be written: {why}"
-
-[routine.msg_downgrade]
-doc = "A downgrade is refused. {running}, {target}, {why}, {flag}."
-value = "update: refused: this is a downgrade ({why}).\n  running: {running}\n  target:  {target}\n  a downgrade requires {flag}; nothing was changed"
-
-# ---- lines of the run --------------------------------------------------------------------------------------------------------
-
-[routine.line_new_binary]
-doc = "The new binary passed its smoke test. {path}, {version}, {sha}."
-value = "new engine: {version} (sha {sha}) {path}"
-
-[routine.line_new_hook]
-doc = "The new thin client passed its smoke test. {path}, {version}."
-value = "new client: {version} {path}"
-
-[routine.line_audit_clean]
-doc = "The entry-path audit is clean. {root}."
-value = "entry-path audit: clean ({root})"
-
-[routine.line_audit_override]
-doc = "The audit found leftovers and the override was given. {root}."
-value = "entry-path audit: LEFTOVERS ALLOWED by --allow-entry-leftovers (owner override) in {root}"
-
-[routine.line_root_ok]
-doc = "The new binary loads the new defaults on this root. {root}."
-value = "defaults: the new engine loads the new defaults on {root}"
-
-[routine.line_no_roots]
-doc = "No plugin root was found to install into."
-value = "plugin roots: none found; only the binaries are installed"
-
-[routine.line_running]
-doc = "What runs now. {version}, {sha}, {source}."
-value = "running now: {version} (sha {sha}, source {source})"
-
-[routine.line_problem]
-doc = "One problem. {text}."
-value = "PROBLEM: {text}"
-
-[routine.line_check_failed]
-doc = "The pre-check found problems; nothing was changed."
-value = "CHECK FAILED: nothing was changed"
-
-[routine.line_check_ok]
-doc = "The pre-check passed. {roots}, {same}."
-value = "CHECK OK: {roots} plugin root(s) {same}; nothing was changed"
-
-[routine.line_dry_plan]
-doc = "Without --yes: what would happen. {roots}, {same}."
-value = "dry run: would install into {roots} plugin root(s) {same}; add --yes to do it"
-
-[routine.line_dry]
-doc = "Without --yes on a rollback."
-value = "dry run: nothing was changed; add --yes to roll back"
-
-[routine.line_downgrade_forced]
-doc = "A downgrade went ahead because of --force. {running}, {target}."
-value = "downgrade allowed by --force: {running} -> {target}"
-
-[routine.line_staged]
-doc = "Staging is done. {files}, {roots}."
-value = "staged: {files} plugin file(s) across {roots} root(s), binaries saved"
-
-[routine.line_installed]
-doc = "The files and binaries are in place. {sha}, {started}."
-value = "installed: sha {sha}, {started}"
-
-[routine.line_validated]
-doc = "Validation passed. {pid}."
-value = "validated: one daemon (pid {pid}) on the new binary, client round trip and guards answer, nothing bad in the log since the start"
-
-[routine.line_auto_rollback]
-doc = "Validation failed: going back. {sha}."
-value = "VALIDATION FAILED for sha {sha}: rolling back to the saved copy"
-
-[routine.line_restored]
-doc = "Files restored. {n}, {dir}."
-value = "restored {n} file(s) from {dir}"
-
-[routine.line_rolled_back_ok]
-doc = "The rollback worked and validates. {sha}, {version}."
-value = "ROLLED BACK: the previous engine {version} (sha {sha}) is running and validated"
-
-[routine.line_rolled_back_bad]
-doc = "The rollback did not validate. {sha}, {version}."
-value = "ROLLED BACK but the previous engine {version} (sha {sha}) does NOT validate: run `ah-engine doctor`"
-
-[routine.line_rollback_failed]
-doc = "A rollback failed. {why}."
-value = "ROLLBACK FAILED: {why}"
-
-[routine.line_rollback_plan]
-doc = "A manual rollback is about to restore this copy. {dir}."
-value = "rollback of the install saved in {dir}"
-
-[routine.line_rollback_ok]
-doc = "A manual rollback validated. {sha}."
-value = "ROLLBACK OK: engine sha {sha} is running and validated"
-
-[routine.line_summary]
-doc = "The one summary line of a successful install. {version}, {sha}, {source}, {files}, {kept}, {deploy}."
-value = "INSTALLED {version} (sha {sha}, source {source}): {files} plugin file(s) changed; {kept} saved copy(ies) kept, newest {deploy}"
-
-[routine.problem_new_binary]
-doc = "The new engine binary does not run. {path}, {got}."
-value = "the new engine {path} does not answer `version` (got: {got})"
-
-[routine.problem_new_hook]
-doc = "The new thin client does not run. {path}, {got}."
-value = "the new client {path} does not report its version (got: {got})"
-
-[routine.problem_audit]
-doc = "The entry-path audit found leftovers. {root}."
-value = "entry-path audit: the plugin tree {root} has js/sh/wrong-entry leftovers (table above); fix them, or pass --allow-entry-leftovers as the explicit owner override"
-
-[routine.problem_audit_run]
-doc = "The audit could not run. {code}, {out}."
-value = "entry-path audit could not run (exit {code}): {out}"
-
-[routine.problem_scratch]
-doc = "The scratch copy of a root failed. {root}."
-value = "cannot copy {root} to scratch for the defaults check"
-
-[routine.problem_root]
-doc = "The new binary refuses the new defaults on a root. {root}, {code}, {out}."
-value = "the new engine refuses the plugin defaults on {root} (exit {code}): {out}"
-
-[routine.problem_commit]
-doc = "Putting the files in place failed."
-value = "the files could not be put in place"
-
-[routine.problem_daemons]
-doc = "More or fewer than one daemon runs. {n}."
-value = "{n} engine daemon(s) run; exactly 1 must"
-
-[routine.problem_no_hook]
-doc = "No thin client to probe the guards with."
-value = "no thin client installed: the guards cannot be probed"
-
-[routine.problem_probe]
-doc = "The guard probe was not blocked every time. {blocked}, {n}."
-value = "guard probe: a force push to main was blocked {blocked}/{n} times (a guard fails open)"
-
-[routine.problem_event]
-doc = "A bad row in the engine log since the start. {kind}, {code}, {detail}."
-value = "engine log since the start: {kind} {code} {detail}"
-
-[routine.problem_defaults_error]
-doc = "The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded)."
-value = "defaults.error written since the start: {text} {writer}"
-
-[routine.flag_web_bin]
-doc = "The dashboard binary (ah-web) of the set, when it is not at one of routine.web_candidates: only its version stamp is checked against the engine's and the client's (the routine does not install it)."
-value = "--web-bin"
-
-[routine.web_candidates]
-doc = "Where the dashboard binary is looked for under the --from-local directory. Absent = it is not part of the version check."
-value = ["ah-web", "bin/ah-web", "ah-web/target/release/ah-web", "target/release/ah-web"]
-
-[routine.web_version_args]
-doc = "Arguments with which the dashboard binary reports its version (it must exit 0)."
-value = ["--version"]
-
-[routine.problem_new_web]
-doc = "The new dashboard binary does not report a version. {path}, {got}."
-value = "the new dashboard binary {path} does not report a version (got: {got})"
-
-[routine.line_new_web]
-doc = "The new dashboard binary, shown after the version check. {path}, {version}."
-value = "new dashboard: {version} ({path})"
-
-[routine.word_engine]
-doc = "How the engine is named in the set messages."
-value = "engine"
-
-[routine.word_hook]
-doc = "How the thin client is named in the set messages."
-value = "client"
-
-[routine.word_web]
-doc = "How the dashboard is named in the set messages."
-value = "dashboard"
-
-[routine.dirty_suffix]
-doc = "The ending of a build stamp made from uncommitted changes."
-value = "-dirty"
-
-[routine.msg_dirty]
-doc = "A build with uncommitted changes is refused. {which}, {flag}."
-value = "update: refused: the set was built from uncommitted changes ({which}).\n  rebuild from a clean commit, or pass {flag} to install it anyway; nothing was changed"
-
-[routine.line_dirty_forced]
-doc = "A dirty build is installed because the force flag was given. {which}."
-value = "update: installing a build from uncommitted changes (forced): {which}"
-
-[routine.msg_mismatch]
-doc = "A binary of the set is older than the new engine supports. {set} (one line per requirement), {flag}."
-value = "update: refused: the binaries of this set are not compatible:\n{set}\n  build the missing part, or pass {flag} to install the set anyway; nothing was changed"
-
-[routine.line_mismatch_forced]
-doc = "An incompatible set is installed because the force flag was given."
-value = "update: installing binaries that are not compatible (forced)"
-
-# ---- the legacy sweep (operator/sweep.rs): runs in every install routine run and in `doctor --repair`; moves, never deletes ----
-
-[routine.retired_dir]
-doc = "Directory in the state directory that receives everything the legacy sweep moves aside (one sub-directory per run and root)."
-value = "retired"
-
-[routine.retired_name]
-doc = "Name of one run's sub-directory of routine.retired_dir. {ts} is the epoch seconds of the run, {label} the root (or the word routine.sweep_legacy_label)."
-value = "{ts}-{label}"
-
-[routine.sweep_legacy_label]
-doc = "The {label} of the sub-directory that holds the artefacts found outside the plugin roots."
-value = "legacy"
-
-[routine.sweep_keep]
-doc = "Paths (relative to a plugin root; a directory name keeps everything below it) the sweep never moves although the new plugin tree does not hold them: files the host or the user keep inside a plugin root."
-value = [".orphaned_at", ".git", "node_modules"]
-
-[routine.sweep_legacy_shims]
-doc = "Launcher shims an older anti-hall wrote into the base directory (relative to it, see paths.base_dir). Each one that exists is moved aside; nothing else in that directory is touched."
-value = ["bin/devswarm.js", "bin/wake-watch.js", "bin/wake-watch"]
-
-[routine.sweep_cron_markers]
-doc = "Comment lines an older anti-hall's installers put above their crontab line (a managed block is the marker line and the line after it). A marker also matches `<marker>-<suffix>` (one block per project or worktree). Launchd and systemd units of the same installers are handled by `units heal` (units.node_units)."
-value = ["# anti-hall-devswarm-ingest", "# anti-hall-devswarm-supervisor", "# anti-hall-mcp-reaper"]
-
-[routine.sweep_cron_sep]
-doc = "Between a cron marker and its per-project suffix."
-value = "-"
-
-[routine.sweep_cron_list]
-doc = "The command (program, then arguments) that prints the user's crontab."
-value = ["crontab", "-l"]
-
-[routine.sweep_cron_write]
-doc = "The command that replaces the user's crontab with what it reads on standard input."
-value = ["crontab", "-"]
-
-[routine.sweep_cron_backup]
-doc = "File name, inside the legacy sub-directory of routine.retired_dir, of the crontab as it was before the sweep rewrote it."
-value = "crontab.before"
-
-[routine.line_retired]
-doc = "One root had files that the new plugin tree does not hold; they were moved. {n}, {dir}."
-value = "RETIRED {n} files -> {dir}"
-
-[routine.line_retired_would]
-doc = "Dry run: what the sweep would move out of one root. {n}, {dir}."
-value = "WOULD RETIRE {n} files -> {dir}"
-
-[routine.line_retired_legacy]
-doc = "Artefacts of an older install outside the plugin roots were moved or rewritten. {n}, {dir}."
-value = "RETIRED {n} legacy items -> {dir}"
-
-[routine.line_retired_legacy_would]
-doc = "Dry run: legacy artefacts the sweep would move or rewrite. {n}, {dir}."
-value = "WOULD RETIRE {n} legacy items -> {dir}"
-
-[routine.line_units]
-doc = "The service units of an older install were retired by `units heal`. {text}."
-value = "units: {text}"
-
-[routine.line_migrated]
-doc = "State migrations changed something. {n}."
-value = "migrated: {n} state item(s) repaired"
-
-[routine.line_sweep_failed]
-doc = "A sweep step failed; the install goes on. {step}, {why}."
-value = "sweep {step} failed (the install goes on): {why}"
-
-[routine.sweep_step_files]
-doc = "Name of the stale-file step in a failure line."
-value = "plugin files"
-
-[routine.sweep_step_legacy]
-doc = "Name of the legacy-artefact step in a failure line."
-value = "legacy artefacts"
-
-[routine.sweep_step_units]
-doc = "Name of the service-unit step in a failure line."
-value = "service units"
-
-[routine.sweep_step_migrate]
-doc = "Name of the state-migration step in a failure line."
-value = "state migrations"
-
-[routine.live_hook_files]
-doc = "Hook registrations whose commands name the plugin root the host really runs hooks from (the deploy check validates that root, not an assumed path). Token {home}; a path without it is read relative to the working directory (the project-local file `codex-install` writes by default)."
-value = ["{home}/.codex/hooks.json", ".codex/hooks.json"]
-
-[routine.live_hook_command_key]
-doc = "The key of a hook registration entry that holds its shell command."
-value = "command"
-
-[routine.live_hook_root_rx]
-doc = "Matched against each shell word of a live hook command (after quote decoding and $HOME expansion); group 1 is the plugin root (the directory above hooks/install.sh)."
-value = "^(.+)/hooks/install\\.sh$"
-
-[routine.live_hook_marker]
-doc = "Text that marks a hook command as running the plugin hook wrapper; a command that holds it but cannot be parsed is reported as unresolved."
-value = "/hooks/install.sh"
-
-[routine.live_hook_home_vars]
-doc = "Spellings of the home directory expanded in a live hook command (longest first)."
-value = ["${HOME}", "$HOME"]
-
-[routine.live_hook_tilde]
-doc = "A leading tilde in a live hook path stands for the home directory."
-value = "~"
-
-[routine.live_hook_depth]
-doc = "How many levels of nested command string (sh -c '...') are searched for the plugin root."
-value = 2
-
-[routine.problem_live_root]
-doc = "A live hook runs from a plugin directory the check cannot validate. {root}."
-value = "a live hook runs from {root}, which cannot be validated (unresolved path, missing directory, or no plugin tree there) - Fix: re-register the hooks from the deployed plugin (codex-install)"
-
-[routine.release_owned_trees]
-doc = "Release-owned plugin trees and root files inventoried and reconciled before the new daemon starts. Dropped files are backed up in the install journal and restored on any failed verification. Untouched defaults follow their previous shipped SHA and upgrade with the release. Owner edits and paths outside these trees are retained."
-value = [".claude-plugin", ".codex-plugin", "agents", "assets", "codex", "engine", "hooks", "monitors", "output-styles", "skills", "web", ".codexignore", "LICENSE", "PROTOCOL.md", "README.md", "SECURITY.md", "ah-engine.lock"]
-
-[routine.doctor_args]
-doc = "Scoped post-install verification command on each installed plugin root. A failure rolls back the plugin files and binaries."
-value = ["doctor", "--install-check", "--plugin-root", "{root}"]
-
-[routine.doctor_timeout_s]
-doc = "Longest the installed binary's post-install doctor may run per root."
-value = 120
-unit = "s"
-
-[routine.problem_extra]
-doc = "An extra installed file missing from the source release inventory."
-value = "extra installed release file: {path}"
-
-[routine.problem_changed]
-doc = "A missing or changed installed release file after installation."
-value = "installed release file differs: {path}"
-
-[routine.problem_inventory]
-doc = "A release tree could not be inventoried, so verification failed."
-value = "cannot inventory {root}: {why}"
-
-[routine.problem_doctor]
-doc = "The installed binary's doctor failed after installation."
-value = "post-install doctor failed for {root}: {out}"
-
-[routine.install_check_sections]
-doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
-value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]
-
-[routine.line_retired_usage]
-doc = "Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes."
-value = "{dir}: {files} retained files, {bytes} bytes"
-
-[routine.line_retired_usage_failed]
-doc = "A retained-file summary could not be read. Placeholders: dir, why."
-value = "{dir}: retained-file summary unavailable: {why}"
-
-[routine.line_doctor_skipped]
-doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
-value = "post-install doctor skipped for {root}: release has no install-check contract"
-|AH-END
-|AH-ENTRY-0
-schedules.toml	10545	a8df7b1bdc72f39d1b5e5c99cdfc6453860b32e66d9c22fc79ee3fc644be4fa9
-# ah-engine shipped schedules and scheduler settings (D33, D44, D51, D24, D26, D27). Format: see the header of engine.toml.
-#
-# The engine's own ticker runs these; nothing outside the engine has to trigger them (D33). A job is a table
-# `[job.<name>]` whose `value` holds:
-#   kind          "engine" (runs inside the engine) or "agent" (delivered to a session's mailbox: planned, D45)
-#   action        what it does: maintain | backup | metrics_snapshot | spool_drain | telemetry_rollup | noop
-#   every_key     the numeric setting (ms) that holds its interval, so it is tunable and env-overridable; 0 disables it
-#   jitter_ms     a random delay of up to this much is added to every next run, so jobs do not run in step
-#   timeout_ms    a run taking longer is stopped (a subprocess is killed) and counted as failed
-#   retries       failed runs retried before the job cools down; backoff_ms doubles per retry up to backoff_max_ms
-#   cooldown_ms   after the retries run out, the job waits at least this long before its next run
-#   catch_up      after a missed window (sleep, suspend, the engine down): "once" runs it once, "skip" waits for the next
-#   persist       true keeps its schedule and full run history in hot.db, so a restart never runs it twice; false keeps
-#                 the schedule in memory and records only failed runs (for frequent, cheap jobs)
-# User overrides: `schedules.json` in the state directory, `{"jobs": {"<name>": {<any of the fields above, or
-# every_ms>}}}`; it can change or disable a shipped job, or add one that uses a known action.
-
-[job.maintain]
-doc = "Size control (D26): move inactive rows to archive.db, prune derived data, checkpoint and VACUUM; runs as a subprocess so a timeout can kill it."
-value = { kind = "engine", action = "maintain", every_key = "schedule.maintain_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
-
-[job.backup]
-doc = "A scrubbed backup of both databases (D27); off until schedule.backup_ms is set. Runs as a subprocess."
-value = { kind = "engine", action = "backup", every_key = "schedule.backup_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
-
-[job.metrics_snapshot]
-doc = "Keep a snapshot of the metrics counters and histograms in hot.db and its rollups in archive.db (D51)."
-value = { kind = "engine", action = "metrics_snapshot", every_key = "telemetry.snapshot_ms", jitter_ms = 0, timeout_ms = 10000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
-
-[job.spool_drain]
-doc = "Apply writes clients spooled while the engine was down or busy (D24); the daemon also drains on start and before each project write."
-value = { kind = "engine", action = "spool_drain", every_key = "spool.drain_ms", jitter_ms = 0, timeout_ms = 30000, retries = 1, backoff_ms = 1000, backoff_max_ms = 30000, cooldown_ms = 30000, catch_up = "skip", persist = false }
-
-[job.telemetry_rollup]
-doc = "Roll complete days of telemetry counters up into archive.db and apply the telemetry retention (D78); idempotent, so a repeat or a catch-up changes nothing."
-value = { kind = "engine", action = "telemetry_rollup", every_key = "schedule.telemetry_rollup_ms", jitter_ms = 600000, timeout_ms = 300000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
-
-[job.shadow_report]
-doc = "Pair the engine rows and the Node rows of the shadow ledger and write the agreement report (shadow-compare, nodeback.report_file); cheap and idempotent."
-value = { kind = "engine", action = "shadow_report", every_key = "schedule.shadow_report_ms", jitter_ms = 600000, timeout_ms = 60000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = false }
-
-[job.handovers]
-doc = "Keep the handover brief trees (BRIEF.md and BRIEF.json per day, plus the root brief) of every registered project current: rebuilds only the days whose handover files changed, writes only files whose bytes change, never edits a handover and never deletes. Runs `ah-engine handovers index --registered` as a subprocess; off when schedule.handovers_ms is 0."
-value = { kind = "engine", action = "handovers", every_key = "schedule.handovers_ms", jitter_ms = 60000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 900000, catch_up = "skip", persist = false }
-
-[job.procwatch]
-doc = "Process watch: sample the processes of live Claude sessions (CPU, memory), look for processes left by ended sessions every procwatch.scan_every_s, stop the ones whose class is in kill mode, and write the report the advisory reads. Reporting is the default; it never stops an agent."
-value = { kind = "engine", action = "procwatch", every_key = "schedule.procwatch_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 1, backoff_ms = 10000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
-[job.devswarm_reconcile]
-doc = "The safety net under the DevSwarm file-event layer: re-read every DevSwarm source, diff against the live state and run the action sweeps. Does nothing (and starts nothing) where DevSwarm is absent."
-value = { kind = "engine", action = "devswarm_reconcile", every_key = "devswarm_rt.reconcile_ms", jitter_ms = 0, timeout_ms = 120000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
-
-[job.devswarm_supervisor]
-doc = "The DevSwarm supervisor duties the Node supervisor job used to run (liveness sweep, reconcile, deferred stage, app sync, retention, housekeeping, log rotation). Does nothing unless devswarm_sup.mode is `engine`, and stands down while the Node supervisor is still running."
-value = { kind = "engine", action = "devswarm_supervisor", every_key = "devswarm_sup.tick_ms", jitter_ms = 0, timeout_ms = 1800000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
-
-# ---- scheduler ------------------------------------------------------------------------------------------
-
-[schedule.tick_ms]
-doc = "Longest the ticker sleeps between checks; it wakes earlier when a job is due sooner or `schedule run` asks."
-value = 1000
-env = "AH_ENGINE_TICK_MS"
-unit = "ms"
-min = 10
-
-[schedule.cpu_backoff_ms]
-doc = "How long scheduled jobs pause after the daemon sustained-CPU self-check warns; 0 logs only."
-value = 60000
-unit = "ms"
-min = 0
-
-[schedule.backoff_shift_max]
-doc = "The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing."
-value = 30
-min = 0
-max = 62
-
-[schedule.maintain_ms]
-doc = "Interval of the maintain job (D26); 0 turns it off."
-value = 86400000
-env = "AH_ENGINE_MAINTAIN_MS"
-unit = "ms"
-
-[schedule.handovers_ms]
-doc = "Interval of the handovers job; 0 turns it off."
-value = 600000
-env = "AH_ENGINE_HANDOVERS_MS"
-unit = "ms"
-
-[schedule.backup_ms]
-doc = "Interval of the backup job (D27); 0 (the default) turns it off."
-value = 0
-env = "AH_ENGINE_BACKUP_MS"
-unit = "ms"
-
-[schedule.telemetry_rollup_ms]
-doc = "Interval of the telemetry rollup job (D78); 0 turns it off."
-value = 86400000
-env = "AH_ENGINE_TELEMETRY_ROLLUP_MS"
-unit = "ms"
-
-[schedule.shadow_report_ms]
-doc = "Interval of the daily Node-shadow agreement report job; 0 turns it off."
-value = 86400000
-env = "AH_ENGINE_SHADOW_REPORT_MS"
-unit = "ms"
-
-[schedule.procwatch_ms]
-doc = "Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off."
-value = 30000
-env = "AH_ENGINE_PROCWATCH_MS"
-unit = "ms"
-
-[schedule.actions]
-doc = "Actions a job may name; anything else in a user override is refused and logged."
-value = ["maintain", "backup", "metrics_snapshot", "spool_drain", "telemetry_rollup", "jev_sweep", "jev_arrival", "handovers", "procwatch", "agent_tick", "gh_poll", "devswarm_reconcile", "devswarm_supervisor", "refresh", "mcp_reaper", "engine_update", "engine_currency", "shadow_report", "noop"]
-[schedule.subprocess_actions]
-doc = "Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started."
-value = ["maintain", "backup", "jev_sweep", "jev_arrival", "handovers", "agent_tick", "gh_poll", "refresh", "mcp_reaper", "engine_update"]
-
-[schedule.child_counts_env]
-doc = "Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it."
-value = "AH_ENGINE_CHILD_COUNTS"
-
-[schedule.skip_without_work]
-doc = "Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs."
-value = ["gh_poll", "refresh", "jev_arrival"]
-
-[schedule.idle_gate_actions]
-doc = "In-process actions the ticker runs only when they have work: it makes one cheap check (for spool_drain, a stat of the spool file) and, with nothing to do, lets the window pass without starting a thread or writing a record. Without this the once-a-second spool drain spawned two threads a second with the spool empty (~0.4 % CPU)."
-value = ["spool_drain"]
-
-[schedule.action_args]
-doc = "The command line (after the program name, before --json) of a subprocess action whose command is not just its name."
-value = { jev_arrival = ["jev", "arrival"], handovers = ["handovers", "index", "--registered"], mcp_reaper = ["mcp-reaper", "run"], engine_update = ["engine-update", "--auto"] }
-
-[schedule.test_sleep_argv]
-doc = "Command the test-only `test_sleep` action runs (accepted only when the test-hooks variable is set), to exercise timeouts."
-value = ["sleep", "3600"]
-
-[schedule.run_wait_ms]
-doc = "How long `schedule run <job>` waits for the run it asked for before answering that it is still running; below daemon.stuck_ms."
-value = 5000
-unit = "ms"
-
-[schedule.history_default]
-doc = "Runs `schedule history` lists unless asked for more."
-value = 50
-
-[schedule.detail_max]
-doc = "Longest result detail kept with a run in the history (longer text is cut)."
-value = 2000
-unit = "chars"
 |AH-END
