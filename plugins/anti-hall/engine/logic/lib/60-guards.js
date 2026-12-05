@@ -1477,6 +1477,25 @@ var sess = {
 // Bash write targets come from the shared parser (wd.bashWrites, lib/72-workdetect.js), so write detection is one definition.
 'use strict';
 var tp = {
+  // which protected set the lists below come from: '' the session transcripts, 'record' the engine's install record (#1282: the
+  // `record_` twins of globs, hints, anchors and probe_name, with `{state_file}` the record's file name, routine.state_file)
+  set: '',
+  keys: {
+    '': { globs: 'transcript_protect.globs', hints: 'transcript_protect.hints', anchors: 'transcript_protect.anchors', probe_name: 'transcript_protect.probe_name' },
+    record: { globs: 'transcript_protect.record_globs', hints: 'transcript_protect.record_hints', anchors: 'transcript_protect.record_anchors', probe_name: 'transcript_protect.record_probe_name' }
+  },
+  list: function (name) {
+    var v = ah.cfg(tp.keys[tp.set][name]);
+    if (!tp.set) return v;
+    var file = ah.cfg('routine.state_file'), sub = function (x) { return String(x).split('{state_file}').join(file); };
+    return Array.isArray(v) ? v.map(sub) : sub(v);
+  },
+  // run f with the set `set` in force (always restored)
+  within: function (set, f) {
+    var was = tp.set;
+    tp.set = set;
+    try { return f(); } finally { tp.set = was; }
+  },
   homes: function () {
     var h = ah.home() || '', out = [];
     if (h) {
@@ -1504,7 +1523,7 @@ var tp = {
   },
   // {res: [RegExp], roots: [dir], exact: [path]} for this payload: the protected globs under every spelling of the home, and the payload's own transcript
   build: function (payload) {
-    var homes = tp.homes(), globs = ah.cfg('transcript_protect.globs'), f = tp.flags(), pat = { res: [], roots: [], exact: [] };
+    var homes = tp.homes(), globs = tp.list('globs'), f = tp.flags(), pat = { res: [], roots: [], exact: [] };
     globs.forEach(function (g) {
       var variants = [];
       if (g.charAt(0) === '~') homes.forEach(function (h) { variants.push(h + g.slice(1)); }); else variants.push(g);
@@ -1515,7 +1534,7 @@ var tp = {
         if (pre) pat.roots.push(tp.fold(pre.replace(/\/+$/, '')));
       });
     });
-    var t = payload && typeof payload.transcript_path === 'string' ? payload.transcript_path : '';
+    var t = !tp.set && payload && typeof payload.transcript_path === 'string' ? payload.transcript_path : ''; // the payload's own transcript: the transcript set only
     if (t && t.charAt(0) === '/') {
       var abs = ah.path.resolveAbs(t), r = tp.real(abs);
       pat.exact.push(tp.fold(abs));
@@ -1648,7 +1667,7 @@ var tp = {
     parsed = parsed || tp.parts(seg);
     if (parsed.overflow) return true;
     return parsed.cands.some(function (p) {
-      var probe = w.abs + '/' + ah.cfg('transcript_protect.probe_name'), joined = [p.verb].concat(p.args).join(' ');
+      var probe = w.abs + '/' + tp.list('probe_name'), joined = [p.verb].concat(p.args).join(' ');
       if (ah.cfg('transcript_protect.extract_res').some(function (r) { return new RegExp(r).test(joined); })) return tp.isProtected(probe, pat);
       if (ah.cfg('transcript_protect.copy_verbs').indexOf(p.verb) < 0 || p.plain.length < 2) return false;
       // `cp -t DIR files`: the parser already names each file under DIR
@@ -1690,7 +1709,7 @@ var tp = {
   // where an anchor fragment (transcript_protect.anchors) starts in a word, or -1 (an anchor glued to a name, an escape or a pattern
   // delimiter, transcript_protect.anchor_glued_re, is no folder mention)
   anchorAt: function (w) {
-    var f = tp.fold(w), anchors = ah.cfg('transcript_protect.anchors').map(tp.fold), glued = new RegExp(ah.cfg('transcript_protect.anchor_glued_re'));
+    var f = tp.fold(w), anchors = tp.list('anchors').map(tp.fold), glued = new RegExp(ah.cfg('transcript_protect.anchor_glued_re'));
     for (var j = 0; j < anchors.length; j++) {
       var x = f.indexOf(anchors[j]);
       while (x >= 0) {
@@ -1885,7 +1904,7 @@ var tp = {
     var cwd = payload && typeof payload.cwd === 'string' && payload.cwd.charAt(0) === '/' ? payload.cwd : null;
     // the parse is for a command that can name a protected path (a long commit message or script that never does is not parsed): it holds one of transcript_protect.hints, or runs inside a protected folder
     var low = tp.fold(command);
-    if (!ah.cfg('transcript_protect.hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
+    if (!tp.list('hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
     var sv = tp.shellVars(command), ws = wd.bashWrites(tp.bodies(command).shell, { cwd: cwd }), destr = new RegExp(ah.cfg('transcript_protect.destructive_re'), 'i'), i;
     var link = new RegExp(ah.cfg('transcript_protect.link_re'), 'i');
     var lastSegs = [], lastWrites = [], parts = new Map();

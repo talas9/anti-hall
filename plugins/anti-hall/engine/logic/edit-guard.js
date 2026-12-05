@@ -307,6 +307,12 @@ function egTranscript(p) {
       ah.metric('transcript_write_blocked', ['kind', ah.cfg('transcript_protect.kinds').edit]);
       return egBlock(text.message('block', ah.cfg('edit_guard.guard_name'), { what: ah.cfg('transcript_protect.msg_what'), why: ah.cfg('transcript_protect.msg_why'), instead: ah.cfg('transcript_protect.msg_instead') }), codexPatch);
     }
+    // #1282: the engine's install record
+    var f = egStr(files[i]);
+    if (tp.within('record', function () { return tp.editHit(f, p); })) {
+      ah.metric('install_record_write_blocked', ['kind', ah.cfg('transcript_protect.kinds').edit]);
+      return egBlock(text.message('block', ah.cfg('edit_guard.guard_name'), { what: ah.cfg('transcript_protect.record_msg_what'), why: ah.cfg('transcript_protect.record_msg_why'), instead: ah.cfg('transcript_protect.record_msg_instead') }), codexPatch);
+    }
   }
   return null;
 }

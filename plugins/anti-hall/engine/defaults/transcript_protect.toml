@@ -167,3 +167,43 @@ value = "keep notes in the session's progress file, not in the transcript."
 [metric.transcript_write_blocked]
 doc = "Writes to a protected transcript path stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
+
+# ---- The engine's install record (#1282): no agent writes, moves or deletes it ----
+# The command line's role gate and the daemon's Primary proof read their harness files from the plugin root this record names, so an
+# agent that rewrites it (or deletes it, so the gate falls back) picks the files that judge its own owner verbs. The engine's installers
+# (`ah-engine update`, `ah-hook install`/`update`, the thin client's start) write it from their own process, never through a tool
+# call, so they are untouched. The same parser as the transcript check runs a second time on the lists below (the `record_` twins of
+# globs, hints, anchors and probe_name; every other key is shared); `{state_file}` in them is the record's file name, routine.state_file.
+# Switch guards.transcriptProtect covers both.
+
+[transcript_protect.record_globs]
+doc = "Protected install-record paths (`~` is the home directory, `{state_file}` the record's file name from routine.state_file; glob syntax as transcript_protect.globs). The account's own record only: the role gate never reads a record in a state directory an override names."
+value = ["~/.anti-hall/ah-engine/{state_file}"]
+
+[transcript_protect.record_hints]
+doc = "Text (case-insensitive) a Bash command must hold for the install-record write parse to run (`{state_file}` is the record's file name). A command that builds the name from pieces is not caught: this stops the plain forms, it is not a sandbox."
+value = ["{state_file}"]
+
+[transcript_protect.record_anchors]
+doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors."
+value = [".anti-hall/ah-engine"]
+
+[transcript_protect.record_probe_name]
+doc = "File name used to ask whether a recursive copy or an extraction into the record's folder could land on the record (`{state_file}` is the record's file name); see transcript_protect.probe_name."
+value = "{state_file}"
+
+[transcript_protect.record_msg_what]
+doc = "The one-line block text for a write, move or delete of the engine's install record, for a Bash command and for an edit."
+value = "that write to the anti-hall install record was stopped: only the engine's installers write it, never an agent."
+
+[transcript_protect.record_msg_why]
+doc = "Why a write to the install record is stopped."
+value = "It names the plugin whose files judge owner verbs; an agent edit or delete would choose its own judge."
+
+[transcript_protect.record_msg_instead]
+doc = "What to do instead of writing to the install record."
+value = "run `ah-hook install` (or `ah-engine update`) to change the installed plugin; ask the owner if it is wrong."
+
+[metric.install_record_write_blocked]
+doc = "Writes to the engine's install record stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
+value = { kind = "counter", unit = "blocks", labels = ["kind"] }

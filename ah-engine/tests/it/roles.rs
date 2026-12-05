@@ -1636,3 +1636,61 @@ fn owner_force_consent_resolves_by_the_installed_plugin_when_the_daemon_runs_on_
     let moved = roles::consent_resolve_in(Some(&installed), &map, None);
     assert_ne!(moved.name.as_deref(), Some("devswarm"), "the daemon moved to another root: the installed files judge the sender");
 }
+
+/// #1282: no agent writes, moves or deletes the engine's install record (the role gate reads its plugin root from it): command-guard
+/// stops the Bash forms and edit-guard the edit tools, for every agent (a subagent included). Reading it and running the installers
+/// stay allowed, and so does a write to another file in the same folder.
+#[test]
+fn an_agent_never_writes_moves_or_deletes_the_install_record() {
+    use ah_engine::{checks::Verdict, script};
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("roles-record-guard-{}", std::process::id()));
+    let dir = home.join(".anti-hall/ah-engine");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = dir.join(ah_engine::defaults::text("routine.state_file"));
+    assert!(rec.ends_with(ah_engine::bootstrap::INSTALL_FILE));
+    std::fs::write(&rec, "{}").unwrap();
+    let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    let blocked = |guard: &str, p: Value| -> bool {
+        let got = script::run_forced(guard, &p, &json!({}), "PreToolUse", &env).expect("shipped script");
+        match &got {
+            Some(Verdict::Block(_)) => true,
+            Some(Verdict::Exact(e)) => serde_json::from_str::<Value>(&e.out).is_ok_and(|v| v["decision"] == "block" || v["hookSpecificOutput"]["permissionDecision"] == "deny"),
+            _ => false,
+        }
+    };
+    let bash = |cmd: &str, cwd: &std::path::Path| json!({"session_id":"s1","cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd},"agent_id":"a1","agent_type":"general-purpose"});
+    let r = rec.display().to_string();
+    for (cmd, cwd) in [
+        (format!("rm {r}"), &home),
+        (format!("rm -f '{r}'"), &home),
+        ("rm install.json".to_string(), &dir),
+        (format!("mv {r} {r}.bak"), &home),
+        (format!("echo '{{}}' > {r}"), &home),
+        ("echo '{}' > install.json".to_string(), &dir),
+        (format!("echo '{{}}' >> {r}"), &home),
+        ("printf x > ~/.anti-hall/ah-engine/install.json".to_string(), &home),
+        (format!("echo '{{}}' | tee {r}"), &home),
+        (format!("cp /dev/null {r}"), &home),
+        (format!("sed -i '' 's/a/b/' {r}"), &home),
+        (format!("truncate -s 0 {r}"), &home),
+    ] {
+        assert!(blocked("command", bash(&cmd, cwd)), "{cmd} (cwd {}) must be refused", cwd.display());
+    }
+    for (cmd, cwd) in [
+        (format!("cat {r}"), &home),
+        ("~/.anti-hall/ah-engine/bin/ah-engine update --check".to_string(), &home),
+        ("~/.anti-hall/ah-engine/bin/ah-hook install".to_string(), &home),
+        (format!("echo x > {}", dir.join("other.json").display()), &home),
+    ] {
+        assert!(!blocked("command", bash(&cmd, cwd)), "{cmd} stays allowed");
+    }
+    for (tool, input) in [("Write", json!({"file_path": r, "content": "{}"})), ("Edit", json!({"file_path": r, "old_string": "{}", "new_string": "[]"}))] {
+        for agent in [json!(null), json!("a1")] {
+            let p = json!({"session_id":"s1","cwd":home,"hook_event_name":"PreToolUse","tool_name":tool,"tool_input":input,"agent_id":agent,"agent_type":"general-purpose"});
+            assert!(blocked("edit-guard", p), "{tool} (agent {agent}) must be refused");
+        }
+    }
+    std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
+}
