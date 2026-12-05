@@ -5277,6 +5277,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.quota_target_words` | `quota, rate limit, usage limit` |  |  | Words a quota message needs; text with none of them cannot be one (compared without case). |
 | `codex_handover.quota_what` | `codex:codex-rescue reported quota exhaustion ({reason}).` |  |  | Headline of the quota advisory; {reason} is the reason found in the result. |
 | `codex_handover.quota_why` | `Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex is unav...` |  |  | Reason line of the quota advisory; {until} is an ISO time or the cooldown label. |
+| `codex_handover.recovery_completed_status` | `completed` |  |  | Completed status used by Agent wrappers and Codex companion job metadata. |
+| `codex_handover.recovery_failure_re` | `(?:fail(?:ed\|ure)?\|error\|unauthori[sz]ed\|unauthenticated\|authentication\|not a...` |  |  | Failure text that prevents a foreground Codex result from recovering an outage. |
+| `codex_handover.recovery_job_suffix` | `.json` |  |  | Completed Codex companion job metadata file suffix, alongside job logs. |
+| `codex_handover.recovery_limit_id` | `codex` |  |  | Codex account rate-limit bucket eligible to recover the shared outage. |
+| `codex_handover.recovery_limit_percent` | `100` |  |  | Usage percentage at which a reported Codex quota window is exhausted. |
+| `codex_handover.recovery_max_depth` | `3` |  |  | Maximum directory depth below the Codex sessions root (year/month/day). |
+| `codex_handover.recovery_review_keys` | `rawOutput, reasoningSummary` |  |  | Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage. |
+| `codex_handover.recovery_rollout_count` | `8` |  |  | Maximum completed rollout candidates inspected for rate-limit evidence, newest first, the active transcript included. |
+| `codex_handover.recovery_sessions_dir` | `.codex/sessions` |  |  | Codex live rollout directory relative to HOME. |
+| `codex_handover.recovery_tail_bytes` | `1048576` |  | bytes | Maximum tail bytes inspected for the newest Codex rate-limit observation. |
+| `codex_handover.recovery_windows` | `primary, secondary` |  |  | Codex rate-limit windows checked for headroom. Every reported window must have headroom. |
 | `codex_handover.rescue_re` | `^codex[:/-]?(?:codex-)?rescue$` |  |  | JavaScript source (flag i) of the agent type of the Codex rescue seat. |
 | `codex_handover.resume_do_instead` | `Do instead: follow this guided resume path.` |  |  | The line before the numbered resume steps. |
 | `codex_handover.resume_event` | `SessionStart` |  |  | The hook event name in the resume advisory when the payload names none. |

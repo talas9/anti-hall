@@ -185,6 +185,303 @@ fn codex_availability_answers_a_session_start() {
     assert!(out.contains("Codex binary detected on PATH") && !out.contains("NODE-RAN"), "{out}");
 }
 
+
+fn quota_fixture(e: &Env) {
+    e.write(
+        "home/.anti-hall/codex-availability.json",
+        &serde_json::json!({
+            "keep": "preserved",
+            "quota": {"available": false, "until": 4_000_000_000_000u64, "reason": "usage limit", "recordedAt": 1_735_689_600_000u64}
+        }).to_string(),
+    );
+}
+
+fn rate_limit_event(timestamp: &str, primary: serde_json::Value, secondary: serde_json::Value) -> String {
+    serde_json::json!({
+        "timestamp": timestamp,
+        "type": "event_msg",
+        "payload": {"type": "token_count", "rate_limits": {"limit_id": "codex", "primary": primary, "secondary": secondary}}
+    }).to_string() + "\n"
+}
+
+fn quota_session_start(e: &Env, codex: bool) -> String {
+    let mut payload = serde_json::json!({"session_id": "quota-clear", "cwd": e.dir, "hook_event_name": "SessionStart", "source": "startup"});
+    if codex {
+        payload.as_object_mut().unwrap().insert("turn_id".into(), "quota-clear-turn".into());
+    }
+    let (code, out, err) = e.run("SessionStart", "codex-availability", true, &payload.to_string(), &[("PATH", "/usr/bin:/bin")]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(!out.contains("NODE-RAN"), "{out}");
+    out
+}
+
+#[test]
+fn codex_quota_newer_rollout_headroom_suppresses_notice_for_both_ports() {
+    for codex in [false, true] {
+        let e = Env::new(if codex { "quota-clear-codex" } else { "quota-clear-claude" });
+        quota_fixture(&e);
+        e.write("home/.codex/sessions/2025/01/02/rollout-headroom.jsonl", &rate_limit_event(
+            "2025-01-02T00:00:00Z", serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": 40}),
+        ));
+        let out = quota_session_start(&e, codex);
+        assert!(!out.contains("Codex unavailable until"), "{out}");
+        let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.dir.join("home/.anti-hall/codex-availability.json")).unwrap()).unwrap();
+        assert_eq!(state.get("keep"), Some(&serde_json::json!("preserved")));
+        // Another SessionStart must continue to respect the recovery evidence.
+        assert!(!quota_session_start(&e, codex).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_stale_rollout_headroom_keeps_notice() {
+    let e = Env::new("quota-stale-headroom");
+    quota_fixture(&e);
+    e.write("home/.codex/sessions/2025/01/01/rollout-stale.jsonl", &rate_limit_event(
+        "2025-01-01T00:00:00Z", serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": 40}),
+    ));
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_newest_rate_limit_event_exhausted_keeps_notice() {
+    let e = Env::new("quota-latest-exhausted");
+    quota_fixture(&e);
+    let text = rate_limit_event("2025-01-02T00:00:00Z", serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": 40}))
+        + &rate_limit_event("2025-01-02T00:01:00Z", serde_json::json!({"used_percent": 100}), serde_json::json!({"used_percent": 40}));
+    e.write("home/.codex/sessions/2025/01/02/rollout-exhausted.jsonl", &text);
+    assert!(quota_session_start(&e, true).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_invalid_rate_limit_window_keeps_notice() {
+    let e = Env::new("quota-invalid-window");
+    quota_fixture(&e);
+    e.write("home/.codex/sessions/2025/01/02/rollout-invalid.jsonl", &rate_limit_event(
+        "2025-01-02T00:00:00Z", serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": "unknown"}),
+    ));
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+fn codex_result(e: &Env, response: serde_json::Value, background: bool) {
+    let payload = serde_json::json!({
+        "session_id": "quota-result", "cwd": e.dir, "hook_event_name": "PostToolUse", "tool_name": "Agent",
+        "tool_input": {"subagent_type": "codex:codex-rescue", "run_in_background": background}, "tool_response": response
+    });
+    let (code, out, err) = e.run("PostToolUse", "codex-quota-detect", true, &payload.to_string(), &[]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(!out.contains("NODE-RAN"), "{out}");
+}
+
+#[test]
+fn codex_quota_completed_run_suppresses_the_next_session_notice() {
+    let e = Env::new("quota-completed");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status": 0, "threadId": "thread-success", "rawOutput": "Review finished."}), false);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_launched_background_run_keeps_notice() {
+    let e = Env::new("quota-background");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status": "completed", "output": "Agent launched."}), true);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_completed_result_with_error_keeps_notice() {
+    let e = Env::new("quota-completed-error");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status": "completed", "is_error": true, "output": "Run failed."}), false);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_newest_rollout_exhaustion_overrides_older_headroom() {
+    let e = Env::new("quota-newest-rollout");
+    quota_fixture(&e);
+    let older = e.write("home/.codex/sessions/2025/01/02/rollout-older.jsonl", &rate_limit_event(
+        "2025-01-02T00:00:00Z", serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": 40}),
+    ));
+    std::fs::File::open(&older).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_735_776_000))).unwrap();
+    e.write("home/.codex/sessions/2025/01/02/rollout-newer.jsonl", &rate_limit_event(
+        "2025-01-02T00:01:00Z", serde_json::json!({"used_percent": 100}), serde_json::json!({"used_percent": 40}),
+    ));
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_completed_job_newer_than_outage_suppresses_notice() {
+    let e = Env::new("quota-completed-job");
+    quota_fixture(&e);
+    e.write("home/.claude/plugins/data/codex-openai-codex/state/repo/jobs/success.json", r#"{"status":"completed","completedAt":"2025-01-02T00:00:00Z","phase":"done","result":"Review finished."}"#);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_completed_job_before_outage_keeps_notice() {
+    let e = Env::new("quota-stale-completed-job");
+    quota_fixture(&e);
+    e.write("home/.claude/plugins/data/codex-openai-codex/state/repo/jobs/success.json", r#"{"status":"completed","completedAt":"2024-12-31T23:59:00Z","phase":"done","result":"Review finished."}"#);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+fn recent_headroom_and_failed_log(e: &Env) {
+    let output = Command::new("/bin/date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).env_clear().env("HOME", e.dir.join("home")).output().unwrap();
+    assert!(output.status.success());
+    let timestamp = String::from_utf8(output.stdout).unwrap();
+    e.write("home/.codex/sessions/2025/01/02/rollout-recovered.jsonl", &rate_limit_event(
+        timestamp.trim(), serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": 40}),
+    ));
+    let log = e.write("home/.claude/plugins/data/codex-openai-codex/state/repo/jobs/failed.log", "You've hit your usage limit. Try again later.");
+    std::fs::File::open(log).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))).unwrap();
+}
+
+#[test]
+fn codex_quota_older_completed_job_does_not_replace_newer_recovery() {
+    let e = Env::new("quota-recovery-watermark");
+    quota_fixture(&e);
+    e.write("home/.claude/plugins/data/codex-openai-codex/state/repo/jobs/success.json", r#"{"status":"completed","completedAt":"2025-01-02T00:00:00Z"}"#);
+    recent_headroom_and_failed_log(&e);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_newer_rollout_headroom_overrides_old_log_without_cache() {
+    let e = Env::new("quota-recovery-without-cache");
+    recent_headroom_and_failed_log(&e);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_failure_newer_than_headroom_keeps_notice() {
+    let e = Env::new("quota-newer-failure");
+    quota_fixture(&e);
+    recent_headroom_and_failed_log(&e);
+    let log = e.dir.join("home/.claude/plugins/data/codex-openai-codex/state/repo/jobs/failed.log");
+    std::fs::File::open(log).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now())).unwrap();
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_older_longer_outage_log_preserves_newer_failure_timestamp() {
+    let e = Env::new("quota-older-longer-outage");
+    recent_headroom_and_failed_log(&e);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    e.write("home/.anti-hall/codex-availability.json", &serde_json::json!({"quota": {"available": false, "until": now + 3_600_000, "reason": "new failure", "recordedAt": now}}).to_string());
+    let log = e.write("home/.claude/plugins/data/codex-openai-codex/state/repo/jobs/failed.log", "out of quota until 2096-10-02T07:06:40Z.");
+    std::fs::File::open(log).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))).unwrap();
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_finds_newest_rollout_beyond_many_session_directories() {
+    let e = Env::new("quota-many-session-dirs");
+    quota_fixture(&e);
+    for month in 1..=6 {
+        for day in 1..=28 {
+            let file = e.write(&format!("home/.codex/sessions/2025/{month:02}/{day:02}/rollout-exhausted.jsonl"), &rate_limit_event(
+                "2025-01-02T00:00:00Z", serde_json::json!({"used_percent": 100}), serde_json::json!({"used_percent": 40}),
+            ));
+            std::fs::File::open(file).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_735_776_000))).unwrap();
+        }
+    }
+    e.write("home/.codex/sessions/2025/01/01/rollout-headroom.jsonl", &rate_limit_event(
+        "2025-01-02T00:01:00Z", serde_json::json!({"used_percent": 20}), serde_json::json!({"used_percent": 40}),
+    ));
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_numeric_success_status_suppresses_notice() {
+    let e = Env::new("quota-numeric-success");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status": 0, "threadId": "thread-success", "rawOutput": "Review finished."}), false);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_numeric_failure_status_overrides_zero_exit_code() {
+    let e = Env::new("quota-numeric-failure");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status": 1, "exit_code": 0, "rawOutput": "Run failed."}), false);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+#[test]
+fn codex_quota_companion_json_stdout_recovers_through_agent_text() {
+    let json = serde_json::json!({"status":0,"threadId":"thread-success","rawOutput":"Review finished."}).to_string();
+    for result in [serde_json::json!(json), serde_json::json!({"status":"completed","output":json}), serde_json::json!({"status":"completed","content":[{"type":"text","text":json}]})] {
+        let e = Env::new("quota-companion-stdout");
+        quota_fixture(&e);
+        codex_result(&e, result, false);
+        assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_companion_json_prose_does_not_recover() {
+    let e = Env::new("quota-companion-prose");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status":"completed","content":[{"type":"text","text":"Example {\"status\":0,\"threadId\":\"example\"}"}]}), false);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_completed_wrapper_failure_keeps_notice() {
+    for failure in ["Authentication failed", "Network connection failed", "codex: command not found"] {
+        let e = Env::new("quota-wrapper-failure");
+        quota_fixture(&e);
+        codex_result(&e, serde_json::json!({"status": "completed", "output": failure}), false);
+        assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_flagged_or_other_bucket_keeps_notice() {
+    for patch in [serde_json::json!({"rate_limit_reached_type":"primary"}), serde_json::json!({"spend_control_reached":true}), serde_json::json!({"limit_id":"other"})] {
+        let e = Env::new("quota-flags");
+        quota_fixture(&e);
+        let mut event: serde_json::Value = serde_json::from_str(&rate_limit_event("2025-01-02T00:00:00Z", serde_json::json!({"used_percent":20}), serde_json::json!({"used_percent":40}))).unwrap();
+        event["payload"]["rate_limits"].as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        e.write("home/.codex/sessions/rollout-flags.jsonl", &event.to_string());
+        assert!(quota_session_start(&e, true).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_newest_active_rollout_reading_keeps_outage() {
+    let e = Env::new("quota-rollout-fallback");
+    quota_fixture(&e);
+    let old = e.write("home/.codex/sessions/rollout-older.jsonl", &rate_limit_event("2025-01-02T00:00:00Z", serde_json::json!({"used_percent":20}), serde_json::json!({"used_percent":40})));
+    std::fs::File::open(old).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_735_776_000))).unwrap();
+    e.write("home/.codex/sessions/rollout-empty.jsonl", "{}\n");
+    let active = e.write("home/.codex/sessions/rollout-active.jsonl", &rate_limit_event("2025-01-02T00:01:00Z", serde_json::json!({"used_percent":100}), serde_json::json!({"used_percent":100})));
+    let payload = serde_json::json!({"session_id":"fallback", "cwd":e.dir, "transcript_path":active, "hook_event_name":"SessionStart"});
+    let (code, out, err) = e.run("SessionStart", "codex-availability", true, &payload.to_string(), &[("PATH", "/usr/bin:/bin")]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains("Codex unavailable until") && !out.contains("NODE-RAN"), "{out}");
+}
+
+#[test]
+fn codex_quota_foreground_limit_after_recovery_warns_again() {
+    let e = Env::new("quota-new-foreground-hit");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status":0,"threadId":"thread-success","rawOutput":"Review finished."}), false);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+    codex_result(&e, serde_json::json!("You've hit your usage limit. Try again later."), false);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
 #[test]
 fn handover_resume_points_at_the_newest_handover() {
     let e = Env::new("resume");
