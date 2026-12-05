@@ -906,7 +906,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	23293	c0122a4aab6dc5c0c87bd2d10c1cd2912532ae54a5098162921716a0ad624a4d
+harness/orca.toml	23390	f619100fc6bf863a4e914d9555c00bd9fb92f75e1780546c6c17dbfd6f4189eb
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1011,8 +1011,9 @@ provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }]
 host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }]
 # The signed host is a Node / Electron binary that runs any script it is given (Orca.app has the RunAsNode and NODE_OPTIONS fuses
 # on), so the host must also be LAUNCHED as Orca launches it: its own script, no other script, no code-loading option (P1-1b).
-# Presence (even empty) of one of these in the host's spawn environment refuses it.
-host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]
+# Presence (even empty) of one of these in the host's spawn environment refuses it; an entry ending in `*` matches by prefix
+# (`DYLD_*`: library injection through dyld).
+host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]
 
 # The headless agent host (`ps -ww`, 1.4.291): `Orca Agents --max-semi-space-size=4 <its daemon-entry.js> --socket ... --entry-path
 # <the app's daemon-entry.js> ...`. Whole-string patterns; the terminal-host directory is the 40-hex one Orca creates. The copy is in

@@ -280,7 +280,7 @@ pub struct ProofChain {
     #[serde(default)]
     pub host_argv: Vec<HostArgv>,
     /// Environment names whose PRESENCE in the host's spawn environment (even empty) refuses it: they make the signed binary run
-    /// other code (`NODE_OPTIONS=--require`, `ELECTRON_RUN_AS_NODE`).
+    /// other code (`NODE_OPTIONS=--require`, `ELECTRON_RUN_AS_NODE`). An entry ending in `*` matches by prefix (`DYLD_*`).
     #[serde(default)]
     pub host_deny_env: Vec<String>,
 }

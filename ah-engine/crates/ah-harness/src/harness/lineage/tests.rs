@@ -85,7 +85,11 @@ impl View for Table {
         Some(Launch {
             exec: p.path.clone(),
             argv: if p.argv.is_empty() { vec![p.path.clone()] } else { p.argv.clone() },
-            env_present: env_names.iter().filter(|n| p.env.iter().any(|(k, _)| k == n)).cloned().collect(),
+            env_present: env_names
+                .iter()
+                .filter(|n| p.env.iter().any(|(k, _)| n.strip_suffix('*').map_or(k == n, |pre| k.starts_with(pre))))
+                .cloned()
+                .collect(),
         })
     }
 }
@@ -112,7 +116,7 @@ fn role() -> Role {
                 },
                 HostArgv { exec: regex::escape(APP), ..HostArgv::default() },
             ],
-            host_deny_env: vec!["NODE_OPTIONS".into(), "ELECTRON_RUN_AS_NODE".into()],
+            host_deny_env: vec!["NODE_OPTIONS".into(), "ELECTRON_RUN_AS_NODE".into(), "DYLD_*".into()],
         }),
         proof_host_ppid: Some(1),
         proof_unique_sid: true,
@@ -412,7 +416,7 @@ fn the_shipped_orca_chain_names_the_live_signatures() {
     assert_eq!(r.proven_primary_verbs, ["devswarm archive", "workspace archive", "workspace unarchive"], "reversible forms only");
     // P1-1(b): the live launches (Orca 1.4.291, `ps -ww`, 2026-12-05; account name replaced) match a shipped shape, a script swap
     // does not, and the code-loading variables are denied
-    assert_eq!(c.host_deny_env, ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]);
+    assert_eq!(c.host_deny_env, ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]);
     let dir = "/Users/u/Library/Application Support/orca/daemon-host/macos/terminal-host-75917d74a4facea1b02e223b1db5a640331b3d84/app.noindex/Orca Agents.app";
     let data = "/Users/u/Library/Application Support/orca";
     let live: Vec<String> = [
@@ -518,6 +522,8 @@ fn a_host_launched_with_another_script_or_a_code_loading_option_never_proves() {
         ("no script", with(vec![AGENTS.into(), "--max-semi-space-size=4".into()], vec![]), Refusal::HostArgv),
         ("NODE_OPTIONS", with(host_argv(&[], ENTRY, &[]), vec![("NODE_OPTIONS", "--require /tmp/evil.js")]), Refusal::HostEnv),
         ("ELECTRON_RUN_AS_NODE, even empty", with(host_argv(&[], ENTRY, &[]), vec![("ELECTRON_RUN_AS_NODE", "")]), Refusal::HostEnv),
+        ("DYLD_INSERT_LIBRARIES (DYLD_* prefix)", with(host_argv(&[], ENTRY, &[]), vec![("DYLD_INSERT_LIBRARIES", "/tmp/x.dylib")]), Refusal::HostEnv),
+        ("DYLD_FALLBACK_LIBRARY_PATH", with(host_argv(&[], ENTRY, &[]), vec![("DYLD_FALLBACK_LIBRARY_PATH", "/tmp")]), Refusal::HostEnv),
     ];
     for (why, t, want) in cases {
         assert_eq!(prove(&t, 70000, &r), Err(want), "{why}");

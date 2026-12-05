@@ -102,8 +102,9 @@ provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }]
 host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }]
 # The signed host is a Node / Electron binary that runs any script it is given (Orca.app has the RunAsNode and NODE_OPTIONS fuses
 # on), so the host must also be LAUNCHED as Orca launches it: its own script, no other script, no code-loading option (P1-1b).
-# Presence (even empty) of one of these in the host's spawn environment refuses it.
-host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"]
+# Presence (even empty) of one of these in the host's spawn environment refuses it; an entry ending in `*` matches by prefix
+# (`DYLD_*`: library injection through dyld).
+host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]
 
 # The headless agent host (`ps -ww`, 1.4.291): `Orca Agents --max-semi-space-size=4 <its daemon-entry.js> --socket ... --entry-path
 # <the app's daemon-entry.js> ...`. Whole-string patterns; the terminal-host directory is the 40-hex one Orca creates. The copy is in

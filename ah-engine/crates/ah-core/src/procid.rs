@@ -285,6 +285,18 @@ pub fn launch(_pid: u32, _env_names: &[String]) -> Option<Launch> {
     None
 }
 
+/// Whether the `NAME=value` entry `e` names `pattern`: the exact name, or, for a pattern ending in `*`, any name starting with the
+/// rest (`DYLD_*`: every dyld variable). Presence only.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn env_name_matches(pattern: &str, e: &[u8]) -> bool {
+    let Some(eq) = e.iter().position(|b| *b == b'=') else { return false };
+    let name = &e[..eq];
+    match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix.as_bytes()),
+        None => name == pattern.as_bytes(),
+    }
+}
+
 /// `KERN_PROCARGS2`: argc, the exec path, NUL padding, exactly `argc` arguments (empty ones kept), then the environment. A block
 /// with fewer than `argc` arguments is `None` (never a shorter argv).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -302,7 +314,7 @@ fn parse_launch(buf: &[u8], env_names: &[String]) -> Option<Launch> {
     // everything after the arguments (the environment and the kernel's own strings past it): a padding gap never hides a name, and
     // an extra match only refuses
     for e in parts.filter(|e| !e.is_empty()) {
-        if let Some(n) = env_names.iter().find(|n| e.strip_prefix(n.as_bytes()).is_some_and(|r| r.first() == Some(&b'='))) {
+        if let Some(n) = env_names.iter().find(|n| env_name_matches(n, e)) {
             env_present.push(n.clone());
         }
     }
@@ -680,6 +692,14 @@ mod tests {
         assert_eq!(l.exec, "/bin/exec");
         assert_eq!(l.argv, ["prog", "", "NODE_OPTIONS=x", "script.js"]);
         assert_eq!(l.env_present, ["ELECTRON_RUN_AS_NODE"], "an argument is not the environment; a longer name is not the name");
+        // a `*` entry matches by prefix (the dyld family), presence only
+        let mut dyld = 1i32.to_ne_bytes().to_vec();
+        dyld.extend_from_slice(b"/bin/exec\0prog\0PATH=/bin\0DYLD_INSERT_LIBRARIES=/tmp/x.dylib\0\0");
+        let names = vec!["DYLD_*".to_string()];
+        assert_eq!(parse_launch(&dyld, &names).unwrap().env_present, ["DYLD_*"]);
+        let mut clean = 1i32.to_ne_bytes().to_vec();
+        clean.extend_from_slice(b"/bin/exec\0prog\0PATH=/bin\0XDYLD_X=1\0\0");
+        assert!(parse_launch(&clean, &names).unwrap().env_present.is_empty(), "a name that only contains the prefix");
         let mut short = 9i32.to_ne_bytes().to_vec();
         short.extend_from_slice(b"/bin/exec\0prog\0a\0");
         assert_eq!(parse_launch(&short, &names), None, "fewer arguments than argc");
