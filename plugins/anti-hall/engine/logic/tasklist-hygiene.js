@@ -232,25 +232,39 @@ function twPairHeld(it, now) {
   return typeof it.pairAt === 'number' && !it.owner && now - it.pairAt < ah.cfgNum('task_window.pair_hold_ms');
 }
 
-// The unpaired agent a create made now is the pair task of, or null. The unpaired agents are the pair guard's own (tk.pairFacts: the same
-// named-agent rules and owner matching, the parked backlog rows counted), and the create must NAME one of them (its owner, subject or
-// description holds the agent's name), so an unrelated create never takes the boost. One boost per unpaired agent: held pair rows of the name
-// count against the agents still short.
+// True when `name` (lower case) stands in `subject` (lower case) as a whole token: not preceded or followed by a letter, digit, `_` or `-`
+// (so `worker-1` is not in `worker-10`, nor `ui` in `build`).
+function twNamedIn(subject, name) {
+  var word = /[a-z0-9_-]/, at = subject.indexOf(name);
+  while (at >= 0) {
+    var before = at === 0 ? '' : subject.charAt(at - 1), after = subject.charAt(at + name.length);
+    if (!word.test(before) && !word.test(after)) return true;
+    at = subject.indexOf(name, at + 1);
+  }
+  return false;
+}
+
+// The unpaired agent a create made now is the pair task of (its lower-case name), or null. The unpaired agents are the pair guard's own
+// (the shared tk.pair* reading: the same named-agent rules, `#<id>` adoption, owner matching and parked backlog rows), and the create's
+// SUBJECT must name one of them as a whole token, so an unrelated create never takes the boost (a description is prose and is never read).
+// Several names in the subject: the longest wins. One boost per unpaired agent: held pair rows of the name count against the agents still short.
 function twPairNeed(st, open, p, inp, now) {
-  if (!ah.settings.bool('task_window.pair_boost_setting')) return null;
-  var rows = tk.pairRows(p);
+  if (!ah.settings.bool('task_window.pair_boost_setting') || typeof inp.subject !== 'string') return null;
+  var rows = null;
+  try { rows = tk.pairRows(p); } catch (e) { rows = null; }
   if (rows === null) return null;
-  var facts = tk.pairFacts(open.concat(tk.pairStoreRows(st, p.session_id)), rows);
+  var tasks = tk.pairAdopt(open.concat(tk.pairStoreRows(st, p.session_id)), rows.filter(function (r) { return r.live === true; }));
+  var facts = tk.pairFacts(tasks, rows);
   if (facts.f2.length === 0) return null;
-  var parts = [inp.subject, inp.description, inp.owner].filter(function (x) { return typeof x === 'string'; });
-  var hay = tk.pairLc(parts.join(' ')), S = twStates(), found = null;
+  var subject = tk.pairLc(inp.subject), S = twStates(), best = null;
   facts.f2.forEach(function (a) {
     var key = tk.pairLc(a.name);
-    if (found !== null || key === '' || hay.indexOf(key) < 0) return;
-    var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === key && twPairHeld(it, now); }).length;
-    if (held < a.n) found = key;
+    if (key === '' || !twNamedIn(subject, key) || (best !== null && best.key.length >= key.length)) return;
+    best = { key: key, n: a.n };
   });
-  return found;
+  if (best === null) return null;
+  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === best.key && twPairHeld(it, now); }).length;
+  return held < best.n ? best.key : null;
 }
 
 function twProtected(it, open, session) {

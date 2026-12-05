@@ -1557,3 +1557,87 @@ fn a_pair_create_enters_a_window_whose_slots_are_all_protected() {
     assert!(!out.contains("saved to backlog"), "{out}");
     assert_eq!(item(&s.store(), 6)["state"], "window");
 }
+
+impl Scratch {
+    /// Like `launch`, with the description of agent `i` given (`names[i]` launched with `descriptions[i]`).
+    fn launch_described(&self, names: &[&str], descriptions: &[&str]) {
+        self.launch(names);
+        let mut t = std::fs::read_to_string(self.transcript()).unwrap();
+        for (n, d) in names.iter().zip(descriptions) {
+            t = t.replace(&format!("{n} work"), d);
+        }
+        std::fs::write(self.transcript(), t).unwrap();
+    }
+}
+
+/// A create whose subject is `subject` and whose description is `description`: Pre only, returning its answer.
+fn pre_create(s: &Scratch, subject: &str, description: &str) -> String {
+    s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": subject, "description": description})), &[])
+}
+
+/// GH #1277: the agent's name must stand in the subject as a whole token: `worker-1` is not in `worker-10`.
+#[test]
+fn a_pair_boost_matches_whole_name_tokens_and_the_longest_name() {
+    let s = Scratch::new("pairtoken");
+    pending_five(&s);
+    s.foreign_live(&[("9", "T-9 [P1] Owned by worker-1", "in_progress", "worker-1")]);
+    s.claim_live();
+    s.launch(&["worker-1", "worker-10"]);
+    s.track(&["worker-1", "worker-10"]);
+    let out = pre_create(&s, "T-6 [P3] Pair worker-1", "d");
+    assert!(out.contains("saved to backlog as T-6"), "worker-1 owns a task: its name does not take worker-10's boost: {out}");
+    let out = pre_create(&s, "T-7 [P3] Pair worker-10", "d");
+    assert!(!out.contains("saved to backlog as T-7"), "worker-10 owns none: {out}");
+    assert_eq!(item(&s.store(), 7)["state"], "window");
+}
+
+#[test]
+fn a_two_character_agent_name_inside_a_common_word_takes_no_boost() {
+    let s = Scratch::new("pairshort");
+    pending_five(&s);
+    s.launch(&["ui"]);
+    s.track(&["ui"]);
+    let out = pre_create(&s, "T-6 [P3] Fix the build step", "d");
+    assert!(out.contains("saved to backlog as T-6"), "`ui` inside `build`: {out}");
+    let out = pre_create(&s, "T-7 [P3] Pair ui", "d");
+    assert!(!out.contains("saved to backlog as T-7"), "{out}");
+}
+
+#[test]
+fn a_description_naming_the_agent_takes_no_boost() {
+    let s = Scratch::new("pairdesc");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = pre_create(&s, "T-6 [P3] Chore", "after lane-a lands");
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
+
+/// Two unpaired agents: one boost each (the window is two over at most), and a repeat create for an agent already holding one is parked.
+#[test]
+fn each_unpaired_agent_gets_one_boost_and_a_repeat_for_it_is_parked() {
+    let s = Scratch::new("pairtwo");
+    pending_five(&s);
+    s.launch(&["lane-a", "lane-b"]);
+    s.track(&["lane-a", "lane-b"]);
+    assert!(!pre_create(&s, "T-6 [P3] Pair lane-a", "d").contains("saved to backlog as T-6"));
+    let repeat = pre_create(&s, "T-7 [P3] Pair lane-a again", "d");
+    assert!(repeat.contains("saved to backlog as T-7"), "lane-a already holds its boost: {repeat}");
+    assert!(!pre_create(&s, "T-8 [P3] Pair lane-b", "d").contains("saved to backlog as T-8"));
+    let st = s.store();
+    let held = |n: u64| item(&st, n)["state"].clone();
+    assert_eq!((held(6), held(7), held(8)), (json!("window"), json!("backlog"), json!("window")), "{st}");
+}
+
+/// The `#<id>` adoption the pair guard applies at Stop applies to the boost too: an agent whose description names an unowned task is
+/// already paired, so a create naming it takes no boost.
+#[test]
+fn an_agent_adopted_by_task_id_takes_no_boost() {
+    let s = Scratch::new("pairadopt");
+    pending_five(&s);
+    s.launch_described(&["lane-a"], &["#4 port the wake"]);
+    s.track(&["lane-a"]);
+    assert!(!blocked(&s.pair_stop()), "the pair guard reads lane-a as paired by #4");
+    let out = pre_create(&s, "T-6 [P3] Pair lane-a", "d");
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}

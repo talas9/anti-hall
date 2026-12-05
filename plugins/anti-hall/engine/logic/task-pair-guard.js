@@ -158,27 +158,7 @@ function prgBacklogOwned(p, home) {
 // task list was read exactly, and that task is open and unowned (or owned by this spawn's own name). Every other branch (no reference, an
 // unclear one, a closed or unknown task, a task owned by another agent, a list that cannot be read) denies and is counted under its result.
 //
-// The reference of an Agent/Task call's description (a bounded LINEAR scan, no regex): skip leading characters of pair_rule.ref_lead_chars,
-// then pair_rule.ref_sigil, then a run of ASCII digits, then the end of the FULL description or a character of pair_rule.ref_end_chars.
-// Only the first pair_rule.description_scan_max characters are read. {id} the digits; {none: true} the description has no leading reference;
-// {unclear: true} it starts like one but the scan cannot be sure (the first token lies at or after the scan limit, the digits touch the end
-// of the scan window so a cut may have made them, or anything but the end/a delimiter follows them): denied. A leading no-break space, byte
-// order mark or zero-width character is not in ref_lead_chars: such a description has no reference (denied), never a guessed one.
-function prgRef(inp) {
-  var d = prgIsObj(inp) && typeof inp.description === 'string' ? inp.description : '';
-  var cap = ah.cfgNum('pair_rule.description_scan_max'), lead = ah.cfg('pair_rule.ref_lead_chars'), sigil = ah.cfg('pair_rule.ref_sigil');
-  var ends = ah.cfg('pair_rule.ref_end_chars'), len = d.length, win = Math.min(len, cap), i = 0;
-  while (i < win && lead.indexOf(d.charAt(i)) >= 0) i++;
-  if (i >= len) return { none: true }; // nothing but leading characters
-  if (i >= cap) return { unclear: true }; // the first token lies beyond what is scanned
-  if (d.charAt(i) !== sigil) return { none: true };
-  var j = i + 1;
-  while (j < win && d.charCodeAt(j) >= 48 && d.charCodeAt(j) <= 57) j++;
-  if (j === i + 1) return { none: true }; // a sigil with no digits
-  if (j >= cap && j < len) return { unclear: true }; // the digit run reaches the end of the window: more digits may follow
-  if (j < len && ends.indexOf(d.charAt(j)) < 0) return { unclear: true }; // `#400a`, `#400,#401`, `#400#401`
-  return { id: d.slice(i + 1, j) };
-}
+function prgRef(inp) { return tk.pairRef(inp); }
 
 // How an unnamed spawn stands against the task list: paired_by_task_id (the ONLY allow: positive proof, see above), unnamed_no_task (no
 // reference, or a number no task has), unnamed_ref_unclear (a reference the scan cannot read exactly), unnamed_closed_task (the task exists
@@ -284,21 +264,7 @@ function prgErrorResponse(tr) {
   return prgIsObj(tr) && (tr.is_error === true || (typeof tr.error === 'string' && tr.error !== ''));
 }
 
-// GH #794: the task a leading `#<id>` of an agent's description names is that agent's task. With guards.pairRuleByTaskId on, an open task with
-// no owner that a live named agent's description names reads as owned by that agent's name (the first agent that names it; a task already
-// owned stays as it is). Returns the tasks with that owner filled in (copies; the list given is not changed). `agents`: [{description, name}].
-function prgAdopt(tasks, agents) {
-  if (!ah.settings.bool('pair_rule.sw_by_id')) return tasks;
-  var taken = {}, byId = {};
-  tasks.forEach(function (t) { if (prgLc(t.owner) === '') byId['i:' + t.id] = t; });
-  agents.forEach(function (a) {
-    if (a.name === '') return;
-    var ref = prgRef({ description: a.description });
-    var t = ref.id !== undefined ? byId['i:' + ref.id] : undefined;
-    if (t !== undefined && taken['i:' + t.id] !== true) taken['i:' + t.id] = a.name;
-  });
-  return tasks.map(function (t) { return taken['i:' + t.id] === undefined ? t : Object.assign({}, t, { owner: taken['i:' + t.id] }); });
-}
+function prgAdopt(tasks, agents) { return tk.pairAdopt(tasks, agents); }
 
 function prgPost(p, on, home) {
   var event = ah.cfg('pair_rule.event_post'), name = prgInputName(p.tool_input);

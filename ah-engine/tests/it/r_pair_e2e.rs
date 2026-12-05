@@ -237,7 +237,7 @@ fn post_unpaired_named_agent_gets_the_pair_advisory() {
     let t = transcript(&[task(1, "in_progress", None), task(2, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
     let o = w.post("wake-worker", &t, true);
     assert!(o.1.contains(GUARD) && o.1.contains("agent \\\"wake-worker\\\" is running but no open task names it as owner"), "{o:?}");
-    assert!(o.1.contains("owner \\\"wake-worker\\\""), "names the step: {o:?}");
+    assert!(o.1.contains("owner=\\\"wake-worker\\\""), "names the step: {o:?}");
     let off = w.post("wake-worker", &t, false);
     assert!(!pair_text(&off), "switch off: silent: {off:?}");
 }
@@ -525,7 +525,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let w = World::new("post-name-exact");
     let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
     let o = w.post("wake-worker", &t, true);
-    assert!(pair_text(&o) && o.1.contains("owner \\\"wake-worker\\\""), "the step names the agent whole: {o:?}");
+    assert!(pair_text(&o) && o.1.contains("owner=\\\"wake-worker\\\""), "the step names the agent whole: {o:?}");
     assert!(!o.1.contains("details:"), "an exact name needs no pointer: {o:?}");
     // a long name: the step is the pointer, the saved details hold the whole name, and that name pairs
     let w = World::new("post-name-long");
@@ -533,7 +533,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let o = w.post(long, &t, true);
     assert!(pair_text(&o) && o.1.contains("details:"), "the step points at the saved details: {o:?}");
     assert!(!o.1.contains("delta-diagnostics-maintainer-omega\\\"."), "{o:?}");
-    assert!(saved_details(&w).contains(&format!("owner \"{long}\"")), "the whole name is in the saved details: {}", saved_details(&w));
+    assert!(saved_details(&w).contains(&format!("owner=\"{long}\"")), "the whole name is in the saved details: {}", saved_details(&w));
     let t = transcript(&[task(1, "in_progress", Some(long))], &[("port the wake", Some(long))]);
     assert!(!pair_text(&w.post(long, &t, true)), "the whole name pairs");
     // a name the message cleaning would change (a backtick): same
@@ -541,7 +541,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake`worker"))]);
     let o = w.post("wake`worker", &t, true);
     assert!(pair_text(&o) && o.1.contains("details:"), "{o:?}");
-    assert!(saved_details(&w).contains("owner \"wake`worker\""), "{}", saved_details(&w));
+    assert!(saved_details(&w).contains("owner=\"wake`worker\""), "{}", saved_details(&w));
 }
 
 // ---- an unnamed spawn paired by `#<task id>` in its description (guards.pairRuleByTaskId, task #401 / issue #595) ----
