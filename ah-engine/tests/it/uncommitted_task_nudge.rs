@@ -36,7 +36,9 @@ fn git(repo: &Path, args: &[&str]) {
 impl Env {
     fn new(name: &str) -> Env {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ug1297-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::create_dir_all(dir.join("home/.anti-hall")).unwrap();
