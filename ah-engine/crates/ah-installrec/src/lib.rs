@@ -77,7 +77,7 @@ pub fn write(state: &Path, n: &Names, fields: Map<String, Value>, mode: Mode) ->
     let tmp = state.join(format!("{}{}.{}", n.file, n.tmp_suffix, std::process::id()));
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, &target).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp); // keep: the rename failed, the temporary file is all that is left to clean
+        std::fs::remove_file(&tmp).ok(); // keep: the rename failed, the temporary file is all that is left to clean
     })
 }
 
@@ -108,7 +108,7 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ah-installrec-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        std::fs::remove_dir_all(&d).ok();
         d
     }
 
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path(&state, &N)).unwrap(), "not json");
         // no temporary file is left behind
         assert_eq!(std::fs::read_dir(&state).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(N.tmp_suffix)).count(), 0);
-        let _ = std::fs::remove_dir_all(&state);
+        std::fs::remove_dir_all(&state).ok();
     }
 
     #[test]
