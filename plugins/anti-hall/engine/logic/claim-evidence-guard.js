@@ -437,12 +437,42 @@ function ceAnyCmd(list, cmds) {
   return false;
 }
 
-// Rule 2 on the commands of the turn: true when something was pushed and nothing after the last push looked at CI or the merge state.
-function cePushedUnchecked(cmds) {
+// Rule 2 on the commands of the turn: 'failed' when the LAST push of the turn errored (it published nothing, and no later look can clear
+// that), 'unchecked' when something was pushed and nothing after the last push looked at CI or the merge state, else null.
+// errs[i] is true for a push call that errored; an earlier failed push followed by a successful one is judged by the later push.
+function cePushedUnchecked(cmds, errs) {
   var push = ah.cfg('claim_evidence.push_res'), last = -1, i;
   for (i = 0; i < cmds.length; i++) if (cmds[i] !== '' && ceAny(push, cmds[i]) !== null) last = i;
-  if (last < 0) return false;
-  return !ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1));
+  if (last < 0) return null;
+  if (errs[last] === true) return 'failed';
+  return ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1)) ? null : 'unchecked';
+}
+
+// The commands of the last `n` tool uses and, per command, whether its call errored (errs[i]). The commands and the error flags come from
+// the same list of calls (ceTurnCalls), so they cannot misalign. A push call errored when the host flagged it OR its output matches
+// claim_evidence.push_failed_out_res (a rejected push whose exit code a `|| true` or a pipe hid). FAIL-OPEN: when ceTurnCalls cannot read
+// the transcript the commands come from ceCommands with NO error flags, so an errored push is then not known and the old check applies.
+function ceCommandsErr(tp, n) {
+  var calls = ceTurnCalls(tp, n);
+  if (calls === null) {
+    var plain = ceCommands(tp, n);
+    return plain === null ? null : { cmds: plain, errs: [] };
+  }
+  var push = ah.cfg('claim_evidence.push_res'), bad = ah.cfg('claim_evidence.push_failed_out_res'), cmds = [], errs = [];
+  for (var i = 0; i < calls.length; i++) {
+    var c = calls[i][0];
+    cmds.push(c);
+    // output is read only for a command with ONE push: an `a || b` chain of pushes ends with the exit code of the last, which the host flag carries
+    var pushes = 0;
+    for (var k = 0; c !== '' && k < push.length; k++) pushes += ah.re.findAll(push[k], 'i', c).length;
+    errs.push(pushes > 0 && (calls[i][3] === true || (pushes === 1 && ceAny(bad, calls[i][1]) !== null)));
+  }
+  return { cmds: cmds, errs: errs };
+}
+
+// The commands as evidence: a push call that errored is blanked, so no evidence path (a claim row's needs) can be backed by it.
+function ceEvidenceCmds(c) {
+  return c.cmds.map(function (x, i) { return c.errs[i] === true ? '' : x; });
 }
 
 // The cells of one markdown table row (the outer pipes dropped).
@@ -510,7 +540,13 @@ function decide(p) {
     ceLogSuppressed(seen);
     ceCountSuppressed(seen);
   }
-  if (r2) done = ceAny(ah.cfg('claim_evidence.done_res'), scan) !== null && ceAny(ah.cfg('claim_evidence.ack_pushed_res'), scan) === null;
+  var ackedState = false, ackedFailed = false;
+  if (r2) {
+    done = ceAny(ah.cfg('claim_evidence.done_res'), scan) !== null;
+    // an honest word about CI or the merge clears an unchecked push; only a "not pushed" / "push failed" word clears a failed push
+    ackedState = ceAny(ah.cfg('claim_evidence.ack_pushed_res'), scan) !== null;
+    ackedFailed = ceAny(ah.cfg('claim_evidence.ack_push_failed_res'), scan) !== null;
+  }
   if (claim === null && !done) return 'allow';
 
   // the transcript, for a hit only
@@ -520,17 +556,19 @@ function decide(p) {
   var inLast = ev.lastText !== '' && ceCollapse(reply).indexOf(ceCollapse(ev.lastText)) >= 0;
   var tools = inLast ? ev.toolsThisTurn : ev.toolsAtEnd;
   if (claim !== null && tools === 0) { var since = ceToolsSinceOwner(tpOpen); if (since !== null && since > 0) tools = since; }
-  var cmds = null, what = null;
+  var cmds = null, what = null, pushKind = null;
   if (done && tools > 0) {
-    cmds = ceCommands(tpOpen, tools);
-    if (cmds !== null && cePushedUnchecked(cmds)) what = ah.cfg('claim_evidence.msg_pushed_what');
+    cmds = ceCommandsErr(tpOpen, tools);
+    var pushState = cmds === null ? null : cePushedUnchecked(cmds.cmds, cmds.errs);
+    if (pushState === 'failed' && !ackedFailed) { what = ah.cfg('claim_evidence.msg_push_failed_what'); pushKind = 'failed'; }
+    else if (pushState === 'unchecked' && !ackedState) { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = 'unchecked'; }
   }
   if (what === null && claim !== null) {
     var needs = claim.row.needs;
     if (tools === 0) what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
     else if (needs.length > 0) {
-      if (cmds === null) cmds = ceCommands(tpOpen, tools);
-      if (cmds !== null && !ceAnyCmd(needs, cmds)) {
+      if (cmds === null) cmds = ceCommandsErr(tpOpen, tools);
+      if (cmds !== null && !ceAnyCmd(needs, ceEvidenceCmds(cmds))) {
         if (ceLogReadBacks(claim, tpOpen, tools)) {
           if (ah.settings.bool('claim_evidence.sw_telemetry')) ah.metric('claim_evidence_log_read_ok', ['claim', claim.row.id]);
         } else if (ceToolBacks(claim, tpOpen, tools)) {
@@ -540,13 +578,13 @@ function decide(p) {
     }
   }
   if (what === null) return 'allow';
-  var instead = what === ah.cfg('claim_evidence.msg_pushed_what') ? ah.cfg('claim_evidence.msg_pushed_instead') : ah.cfg('claim_evidence.msg_claim_instead');
+  var instead = pushKind === 'failed' ? ah.cfg('claim_evidence.msg_push_failed_instead') : pushKind === 'unchecked' ? ah.cfg('claim_evidence.msg_pushed_instead') : ah.cfg('claim_evidence.msg_claim_instead');
   // rule 1 names the check that would satisfy the claim row (its `check` text), so the hold says what to run, not only that it failed
-  if (what !== ah.cfg('claim_evidence.msg_pushed_what') && claim !== null && typeof claim.row.check === 'string') {
+  if (pushKind === null && claim !== null && typeof claim.row.check === 'string') {
     instead = text.render(ah.cfg('claim_evidence.msg_satisfy'), { check: claim.row.check });
   }
   ah.log(ah.cfg('claim_evidence.log_kind'), what);
-  ceCountFired(what === ah.cfg('claim_evidence.msg_pushed_what') ? 'pushed' : 'claim');
+  ceCountFired(pushKind !== null ? 'pushed' : 'claim');
   if (ah.cfg('claim_evidence.mode') !== 'block') return 'allow';
 
   // loop safety: the same reply once, a bounded number of holds per owner turn

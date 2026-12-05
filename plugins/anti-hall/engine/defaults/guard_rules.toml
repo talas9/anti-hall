@@ -22,6 +22,7 @@ value = [
   { id = "burn.msg", setting = "", tier = "skill", source = "burn.msg_what" },
   { id = "burn.waste", setting = "", tier = "skill", source = "burn.msg_what_waste" },
   { id = "claim_evidence.claim", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_claim_what" },
+  { id = "claim_evidence.push_failed", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_push_failed_what" },
   { id = "claim_evidence.pushed", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_pushed_what" },
   { id = "codex_handover.avail_note", setting = "", tier = "skill", source = "codex_handover.avail_note_what" },
   { id = "codex_handover.avail", setting = "", tier = "skill", source = "codex_handover.avail_what" },
