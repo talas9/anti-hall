@@ -489,6 +489,24 @@ value = 80
 min = 1
 max = 100
 
+[mem.bundle_index_soft_bytes]
+doc = "Bytes of the kept pristine-bundle index (every shipped default's pristine payload, read while defaults or harness files are loaded or checked against their twins) above which the memory check drops it; the next lookup builds it again from the bundle files. Below the index's size (about 5-7 MB with the shipped bundles) the index lives only from one memory check to the next, so it never stays resident between loads. Measured: a scratch daemon kept 7.3 MB of it (jemalloc heap profile, usable bytes) for good after one config reload, outside every holder."
+value = 4194304
+min = 4096
+unit = "bytes"
+
+[mem.bundle_index_hard_bytes]
+doc = "Bytes of the kept pristine-bundle index past which it is dropped at once; set well above the index's size so a lookup that rebuilds it between two memory checks never counts as memory the registry cannot free."
+value = 33554432
+min = 4096
+unit = "bytes"
+
+[mem.bundle_index_low_water_pct]
+doc = "Percent of mem.bundle_index_soft_bytes the kept pristine-bundle index is shrunk to under memory pressure (the index is one piece: over the mark it is dropped)."
+value = 80
+min = 1
+max = 100
+
 [mem.proc_output_max_bytes]
 doc = "Most bytes of a helper process's stdout, and of its stderr, the daemon keeps (git, gh and the other helpers it runs). The rest is read and discarded so the helper does not block, and the kept text ends with mem.proc_output_marker."
 value = 8388608
