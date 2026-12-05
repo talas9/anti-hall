@@ -7148,7 +7148,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `migrate.registry` | `11 items` |  |  | The all-store forward-migrations of the Node migration registry, in order, as id:marker-key. Each needs the DevSwarm stores, so the engine reports them done only when there is no DevSwarm state and otherwise leaves them to the Node doctor. |
 | `migrate.replies_re` | `-replies\.json$` |  |  | The name pattern of a reply-state file. |
 | `migrate.reply_passes` | `3` |  |  | How many times a reply-state rewrite re-reads its source before it gives up (a reply keeps arriving) and leaves the file as it is. |
-| `migrate.retention_sweeps` | `7 entries, 7 entries, 7 entries, 7 entries, 7 entries` |  |  | The age-based retention sweeps: id, directory (relative to the base, or to the DevSwarm directory when devswarm is true), file suffix, the environment variable of the window (used alone, as a positive integer, when key is empty), the settings key it is read through (section devswarm), and the default window in days. |
+| `migrate.retention_sweeps` | `7 entries, 7 entries, 7 entries, 7 entries, 7 entries, 7 entries` |  |  | The age-based retention sweeps: id, directory (relative to the base, or to the DevSwarm directory when devswarm is true), file suffix, the environment variable of the window (used alone, as a positive integer, when key is empty), the settings key it is read through (section devswarm), and the default window in days. |
 | `migrate.retired_settings` | `context.verifyFirstTurn` |  |  | Settings keys ("section.key") the plugin no longer reads: the forward-migration drops a stored override of one of them from settings.json and leaves every other key as it is. |
 | `migrate.safe_id_re` | `^[A-Za-z0-9._-]+$` |  |  | The pattern of an identifier that is safe to use in a file name. |
 | `migrate.settings_file` | `settings.json` |  |  | The unified settings file under the anti-hall directory. |
@@ -7278,6 +7278,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.cron_cd_re` | `cd\s+('((?:[^'\\]\|\\.)*)')\s*&&` |  |  | The `cd 'dir' &&` prefix of a managed crontab command. |
 | `doctor.cron_marker` | `# ` |  |  | The start of a managed crontab marker comment. |
 | `doctor.cron_quoted_re` | `'((?:[^'\\]\|\\.)*)'` |  |  | A single-quoted word of a managed crontab command. |
+| `doctor.ctxpct_active_s` | `1800` |  |  | A session whose auto-handover latch changed within this many seconds counts as active for the context-reading staleness check (0 turns the check off). |
+| `doctor.ctxpct_fresh_s` | `900` |  |  | A context reading (context-pct/<session>.json) that changed within this many seconds is fresh; an active session without one is reported (0 turns the check off). |
+| `doctor.ctxpct_list_max` | `5` |  |  | How many session tags the staleness finding lists. |
 | `doctor.dash` | `-` |  |  | What an orphan row shows for a value it does not have. |
 | `doctor.day_s` | `86400` |  |  | Seconds in a day. |
 | `doctor.db_files` | `hot.db, archive.db` |  |  | Database files in the state directory that must be real SQLite files. |
@@ -7637,6 +7640,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.config_unknown` | `{file}: unknown setting(s) {keys} (a typo?); they are ignored` |  |  | CF-05. Placeholders: {file}, {keys}. |
 | `doctor_msg.config_user_broken` | `{path}: {err}; ignored, the plugin defaults apply - Fix: correct the file or ...` |  |  | CF-06. Placeholders: {path}, {err}. |
 | `doctor_msg.crashloop` | `daemon crash-looping: restarts halted for {secs}s more ({reason}) - Fix: read...` |  |  | DMN-08. Placeholders: {secs}, {reason}. |
+| `doctor_msg.ctxpct_stale` | `{n} active session(s) have no context reading newer than {minutes} min ({sess...` |  |  | Active sessions have no fresh context reading. Placeholders: {n}, {minutes}, {sessions}, {more}. |
 | `doctor_msg.daemon_down` | `the engine daemon is not running (it starts on the first hook call)` |  |  | The engine daemon is not running, which is normal until the first hook call. |
 | `doctor_msg.daemon_hung` | `a daemon holds {lock} (pid {pid}) but does not answer on {sock}; it is hung -...` |  |  | DMN-03. Placeholders: {lock}, {pid}, {sock}. |
 | `doctor_msg.daemon_non_live_serve` | `non-live ah-engine serve process pid {pid} is using socket {sock}; it should ...` |  |  | DMN-13. Placeholders: {pid}, {sock}. |
