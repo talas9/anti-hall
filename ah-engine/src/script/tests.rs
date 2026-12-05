@@ -7319,7 +7319,7 @@ mod pair_rule_pairing {
             let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
             assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
             assert!(
-                reason.contains("TaskCreate") && reason.contains("TaskUpdate"),
+                reason.contains("Create a task") && reason.contains("TaskUpdate"),
                 "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
             );
             let fixed = apply(&tasks, &got);
@@ -7370,7 +7370,7 @@ mod pair_rule_pairing {
                 assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
                 if !want.is_empty() {
                     blocked += 1;
-                    assert!(reason.contains("TaskCreate"), "agents {ag:?} tasks {tk:?}: {reason}");
+                    assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
                     assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
                 }
                 checked += 1;
