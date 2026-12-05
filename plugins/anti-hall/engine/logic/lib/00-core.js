@@ -940,7 +940,7 @@ var roles = {
   },
   // The quoted spans of a Bash command as { s, e, kind } (kind "'" or '"', s the opening quote, e one past the closing one or
   // the end of the text). A heredoc body is a span of kind "h" (`quoted`: its delimiter is quoted, so nothing in it is expanded):
-  // it is text for `cat`/`tee`, and runs only where a shell or script word reads it (quotedRuns).
+  // it is text for `cat`/`tee` to the owner-force normalisation (heredocRuns); the role guard reads every heredoc as a candidate (quotedText).
   quotedSpans: function (cmd) {
     var spans = [];
     roles.scanQuoted(cmd, 0, false, spans);
@@ -977,8 +977,7 @@ var roles = {
     }
     return n;
   },
-  // The text of `cmd` before span `q` with every quoted span that closed before it replaced by one placeholder word: quoted text is
-  // one word, never a shell name or a separator of the simple command (`gh issue create --title "the sh wrapper" --body "..."`, #1289).
+  // The text of `cmd` before span `q` with every quoted span that closed before it replaced by one placeholder word.
   blankClosed: function (cmd, q) {
     var spans = roles.quotedSpans(cmd).filter(function (x) { return x.e <= q.s; }).sort(function (a, b) { return a.s - b.s; });
     var out = '', pos = 0;
@@ -989,42 +988,40 @@ var roles = {
     }
     return out + cmd.slice(pos, q.s);
   },
-  // Whether the engine name at `at` inside quoted span `q` runs: a `$(` or backtick before it in a double-quoted span (a command
-  // substitution), or a span that is the script of a shell or of one of roles.script_words in the same simple command
-  // (`sh -c '...'`, `eval "..."`). Anything else in quotes is text, such as a commit message that names a verb.
-  quotedRuns: function (cmd, q, at) {
-    if ((q.kind === '"' || (q.kind === 'h' && !q.quoted)) && /\$\(|`/.test(cmd.slice(q.s + 1, at))) return true;
-    var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
-    var isScript = function (w) { var b = shellScan.basename(String(w).replace(/^["'\\]+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; };
+  // Whether a heredoc body `q` runs for the owner-force normalisation (roles.engineCalls): a shell or roles.script_words word in its
+  // simple command reads it as a script; any other heredoc is text (`cat > notes.md <<'EOF'`).
+  heredocRuns: function (cmd, q) {
+    var head = cmd.slice(0, q.s), cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
+    var words = head.slice(cut + 1).split(/\s+/), shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
+    return words.some(function (w) { var b = shellScan.basename(w.replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; });
+  },
+  // #1289: whether the engine name inside quoted span `q` is only text. An allowlist that fails closed: the quote must be a text
+  // argument of a plain, known text-taking program (roles.text_programs; for a program of roles.text_flags, the value of one of its
+  // subcommand's text flags) on a command line with no heredoc, here-string, pipe, redirect or command substitution, and every other
+  // simple command on it a plain program of roles.text_programs or roles.text_chain_programs. Anything else is a candidate engine call.
+  quotedText: function (cmd, q) {
+    var spans = roles.quotedSpans(cmd);
+    if (q.kind === 'h' || spans.some(function (x) { return x.kind === 'h' || (x.s < q.s && q.s < x.e); })) return false;
+    var bare = roles.blankClosed(cmd, { s: cmd.length });
+    if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, ''))) return false;
+    if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
+    var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
+    var subs = function (w) { return Object.prototype.hasOwnProperty.call(flags, w[0]) ? (Object.prototype.hasOwnProperty.call(flags[w[0]], w[1]) ? flags[w[0]][w[1]] : null) : []; };
+    var plain = function (seg) {
+      var r = seg.raws[0];
+      return !roles.dynamicWord(r) && !/['"\\]/.test(r) && (chain.indexOf(seg.words[0]) >= 0 || (progs.indexOf(seg.words[0]) >= 0 && subs(seg.words) !== null));
+    };
+    if (!laneWaste.split(cmd).every(plain)) return false;
+    // the quote's own simple command: the word it sits in (glued to the word before it, `'it'\\''s ...` or `--body="..."`, or a new word)
     var head = roles.blankClosed(cmd, q);
-    // The text before the quote in its simple command, quoted arguments that closed earlier blanked to one word (`--title "the sh wrapper"`
-    // is no shell word). Fail closed: ANY shell or script word there counts, so a wrapper the reader does not know (`xargs sh -c "..."`,
-    // `find -exec sh -c '...'`, `arch -arm64 bash -c`, gtimeout, script, parallel, doas) cannot hide a quoted engine call. A shell name
-    // given as a bare option value (`--label eval`) is the one false positive this accepts.
-    var cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
-    if (head.slice(cut + 1).split(/\s+/).some(isScript)) return true;
-    // the same scan over the words as the shell reads them (quotes and backslashes removed): a whole quoted word that is exactly a
-    // shell name (`xargs "sh" -c "..."`, `doas 'bash' -c`, `xargs sh"" -c`, `xargs \\sh -c`) is still that shell; a shell name inside a LONGER
-    // quoted argument (`--title "the sh wrapper"`) is one word that is not a shell name
-    // A word that had no quotes is read by basename (`/bin/sh`); a quoted word with no blank in it is a path or name the same way
-    // (`"/bin/sh"`); a quoted word WITH a blank is prose, never a shell name (`--title "drop /bin/sh"`).
-    var raw = laneWaste.split(cmd.slice(0, q.s)), rawLast = raw[raw.length - 1];
-    if (rawLast) {
-      var isShellWord = function (w, r) { return /['"\\]/.test(r) && /\s/.test(w) ? false : isScript(w); };
-      if (rawLast.words.some(function (w, ix) { return isShellWord(w, rawLast.raws[ix]); })) return true;
-      // Fail closed on a program word the shell resolves at run time: a word still holding `$` or a backtick once the quotes are removed
-      // (`$'sh'`, `$S`, `${X:-sh}`, `` `echo sh` ``) that is followed by a script flag (`-c`) may be a shell reading this quote as its script.
-      // Wrappers are not walked: one the reader does not know (`xargs`) must not hide it.
-      var flagRe = ah.cfg('lane_waste.script_flag_re'), wds = rawLast.words;
-      for (var d = 0; d < wds.length; d++) {
-        if (!/[$`]/.test(wds[d])) continue;
-        for (var f = d + 1; f < wds.length; f++) if (ah.re.test(flagRe, 'r', wds[f])) return true;
-      }
-    }
-    // the program word of the command the quote is an argument of, after the wrappers the reader knows
-    var segs = laneWaste.split(head), last = segs[segs.length - 1];
-    if (!last) return false;
-    return laneWaste.commandAt(last.words, last.raws).cands.some(function (c) { return c.idx < last.words.length && isScript(last.words[c.idx]); });
+    if (/(?:^|[;&(\n])\s*$/.test(head)) return false;
+    var segs = laneWaste.split(cmd.slice(0, q.s)), seg = segs[segs.length - 1], glued = !/\s$/.test(head);
+    var w = seg ? seg.words : [], at = glued ? w.length - 1 : w.length;
+    if (!seg || at < 1 || progs.indexOf(w[0]) < 0) return false;
+    var allowed = subs(w);
+    if (!Object.prototype.hasOwnProperty.call(flags, w[0])) return true;
+    if (glued && /^-[^=]*=$/.test(w[at]) && allowed.indexOf(w[at].slice(0, -1)) >= 0) return true;
+    return at >= 3 && allowed.indexOf(w[at - 1]) >= 0;
   },
   // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
@@ -1071,7 +1068,7 @@ var roles = {
     return null;
   },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
-  // quoted text counts only where the shell would run it (quotedRuns).
+  // quoted text counts unless it is a known program's text argument (quotedText).
   // Owner force (owner_force.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
   // and the one-shot grants the daemon mints for one command's exact forced calls of the payload's session (never the environment's).
   forceFlag: function () { return ah.cfg('owner_force.flag'); },
@@ -1098,7 +1095,7 @@ var roles = {
       if (spans === null) spans = roles.quotedSpans(cmd);
       var q = null;
       for (var si = 0; si < spans.length; si++) { var x = spans[si]; if (at > x.s && at < x.e && (q === null || x.s >= q.s)) q = x; }
-      if (q && !roles.quotedRuns(cmd, q, at)) continue;
+      if (q && roles.quotedText(cmd, q)) continue;
       // an engine call inside the quote it ran in (`sh -c "ah-engine stop"`) ends at that quote's closing mark
       var end = cmd.length;
       if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
@@ -1140,14 +1137,14 @@ var roles = {
     return vars;
   },
   // `cmd` with every heredoc span blanked (its body is text for `cat`, `tee`, a commit message), and the bodies that run: those fed to a
-  // shell or script word (roles.quotedRuns), and the `$(...)` substitutions of an unquoted one.
+  // shell or script word (roles.heredocRuns), and the `$(...)` substitutions of an unquoted one.
   heredocSplit: function (cmd) {
     var spans = roles.quotedSpans(cmd), text = cmd, runs = [];
     for (var i = 0; i < spans.length; i++) {
       var q = spans[i];
       if (q.kind !== 'h') continue;
       var nl = cmd.indexOf('\n', q.s), body = nl >= 0 && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
-      if (roles.quotedRuns(cmd, q, q.s)) runs.push(body);
+      if (roles.heredocRuns(cmd, q)) runs.push(body);
       else if (!q.quoted) { var subs = ahHost.shellSubstitutions(body); for (var j = 0; j < subs.length; j++) runs.push(subs[j]); }
       text = text.slice(0, q.s) + text.slice(q.s, q.e).replace(/[^\n]/g, ' ') + text.slice(q.e);
     }
