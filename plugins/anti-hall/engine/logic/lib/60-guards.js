@@ -387,8 +387,8 @@ ah.project = {
 ah.date = { parse: function (text) { return JSON.parse(ahHost.dateParse(text)); } };
 // The last `bytes` bytes of a file as text (the whole file when smaller), no line handling; null when unreadable.
 ah.fs.readEnd = function (p, bytes) { return ahNull(ahHost.readEnd(p, bytes || 0)); };
-// Newest regular file by modification time within a depth-bounded tree, skipping directory links.
-ah.fs.newestFile = function (p, prefix, suffix, depth) { return ahNull(ahHost.newestFile(p, prefix, suffix, depth)); };
+// Newest regular file by modification time within a depth-bounded tree, skipping directory links and optional excluded paths.
+ah.fs.newestFile = function (p, prefix, suffix, depth, excluded) { return ahNull(ahHost.newestFile(p, prefix, suffix, depth, JSON.stringify(excluded || []))); };
 // `n` bytes of a regular file from byte `from` as lowercase hex (fewer at the end of the file); null when unreadable.
 ah.fs.readRangeHex = function (p, from, n) { return ahNull(ahHost.readRangeHex(p, from || 0, n || 0)); };
 // The lowercase hex SHA-1 of the lowercase hex text of exactly `n` bytes from byte `from` (= ah.sha1 of ah.fs.readRangeHex, computed in
