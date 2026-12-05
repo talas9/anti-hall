@@ -81,7 +81,7 @@ doc = "Commands besides the shells of git.shell_verbs whose quoted argument is i
 value = ["eval"]
 
 [roles.help_args]
-doc = "A call whose ONLY arguments are in this list is a help request: read-only, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help`: `-h` means something else for some verbs, so it is not listed. A subcommand form such as `defect rule --help` carries another word and is not exempt."
+doc = "A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list."
 value = ["--help"]
 
 [roles.refuse_exit]

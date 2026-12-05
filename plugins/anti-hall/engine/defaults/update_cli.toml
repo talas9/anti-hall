@@ -706,10 +706,6 @@ value = ["autoUpdate", "auto_update"]
 doc = "Spellings of the engine.autoUpdateClient key (boolean, default on): the kill switch of the scheduled client plugin check."
 value = ["autoUpdateClient", "auto_update_client"]
 
-[update.client_off_words]
-doc = "Values of engine.autoUpdate that mean off."
-value = ["off", "false", "no", "0", ""]
-
 [update_msg.client_auto_report]
 doc = "Report line of the scheduled client check after it tried to re-register a newer plugin. Placeholders: {installed}, {latest}, {detail}."
-value = "client auto-update: registered {installed}, source {latest}: {detail}\n  Restart to apply changes: restart Claude Code (or run /reload-plugins) so the new client version loads."
+value = "client auto-update: registered {installed}, source {latest}: {detail}\n  Restart to apply changes: restart Claude Code so the new client version loads."

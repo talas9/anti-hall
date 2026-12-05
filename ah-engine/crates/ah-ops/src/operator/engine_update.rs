@@ -17,10 +17,15 @@ pub fn run(p: &Parsed) -> i32 {
         return 1;
     }
     // the client plugin first: the engine update below may restart the daemon this job runs under
-    if p.raw.iter().any(|a| a == defaults::text("engine_update.auto_flag"))
-        && let Some(line) = super::update::client_auto_update()
-    {
-        super::out(&format!("{line}\n")).ok();
+    if p.raw.iter().any(|a| a == defaults::text("engine_update.auto_flag")) {
+        match super::update::client_auto_update(&p.raw) {
+            super::update::ClientStep::Done(line) => {
+                // running sessions see it where the engine reports its own lags: the event log (and the next session start's version alert)
+                crate::health::log_event(defaults::text("engine_update.log_kind"), defaults::text("engine_update.log_code_client"), &line);
+                super::out(&format!("{line}\n")).ok();
+            }
+            super::update::ClientStep::Off | super::update::ClientStep::Skipped | super::update::ClientStep::NotDue => {}
+        }
     }
     let env = crate::envsnap::env_snapshot();
     let mut cmd = Command::new(&client);

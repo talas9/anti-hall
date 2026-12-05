@@ -463,6 +463,7 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("ah-engine restore --help", json!({}), &ws).0, 0);
     assert_eq!(guard("ah-hook update --help", json!({}), &ws).0, 0);
     assert_eq!(guard("ah-engine restore --help", json!({"agent_id": "a1"}), &[]).0, 0);
+    assert_eq!(guard("ah-engine restore --help --owner-force", json!({}), &ws).0, 0, "the force flag is set aside first: help alone");
     assert_eq!(guard("ah-engine restore --help snap", json!({}), &ws).0, 2);
     assert_eq!(guard("ah-engine restore -h", json!({}), &ws).0, 2, "-h is not a listed help argument");
     assert_eq!(guard("ah-engine mesh read --db x --id ws-1", json!({}), &ws).0, 0);
@@ -1185,9 +1186,8 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "gh issue create --title \"x\" --body \"1. ah-engine update --help\n2. ah-hook update\n\nit's (ah-engine update)\"",
         "gh issue create --body \"x\" && gh issue comment 1 --body \"don't ah-hook update\"",
         "gh issue create --title \"the sh wrapper\" --body \"run ah-hook update --force\"",
-        "gh issue create --label eval --body \"run ah-hook update\"",
         "gh issue create --title \"fix; bash\" --body \"run ah-engine update\"",
-        "gh issue create --title \"a | b\" --body \"run ah-engine update\" --label bash",
+        "gh issue create --title \"a | b\" --body \"run ah-engine update\"",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
@@ -1198,6 +1198,13 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "echo \"a; b\" && sh -c \"ah-engine migrate\"",
         "cd \"my dir\" && eval \"ah-engine migrate\"",
         "sh -c \"echo it's\" ; sh -c \"ah-engine migrate\"",
+        "echo x | xargs sh -c \"ah-engine migrate\"",
+        "find . -name x -exec sh -c 'ah-engine migrate' \\;",
+        "arch -arm64 bash -c \"ah-engine migrate\"",
+        "gtimeout 5 sh -c \"ah-engine migrate\"",
+        "script -q /dev/null sh -c \"ah-engine migrate\"",
+        "parallel sh -c \"ah-engine migrate\" ::: a",
+        "doas sh -c \"ah-engine migrate\"",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }

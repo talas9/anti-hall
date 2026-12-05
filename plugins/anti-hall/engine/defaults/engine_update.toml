@@ -30,3 +30,19 @@ value = "engine-update: cannot start the thin client {path}: {why}\n  state: not
 [engine_update.auto_flag]
 doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
 value = "--auto"
+
+[engine_update.dry_flag]
+doc = "A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped)."
+value = "--dry-run"
+
+[engine_update.no_plugin_flag]
+doc = "A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped)."
+value = "--no-plugin"
+
+[engine_update.log_kind]
+doc = "The event-log kind of the line written after the scheduled client plugin check re-registered the client."
+value = "client_update"
+
+[engine_update.log_code_client]
+doc = "The event-log code of that line."
+value = "registered"

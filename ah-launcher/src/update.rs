@@ -917,6 +917,10 @@ pub fn run(
 
 impl U<'_> {
     fn main(&mut self, base: &Path) -> i32 {
+        // an automatic run never forces: the scheduler must not reinstall or lift the install routine's refusals on its own
+        if self.o.auto && self.o.force {
+            return self.usage_err("msg.updater_usage_auto_force", &[]);
+        }
         // ---- auto mode: setting + daily limit
         if self.o.auto {
             let setting = self.auto_setting(base);

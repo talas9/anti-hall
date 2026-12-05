@@ -1079,3 +1079,23 @@ fn force_reinstalls_when_the_installed_sha_equals_the_new_one() {
     );
     assert_eq!(std::fs::read(&hook).unwrap(), real);
 }
+
+/// #1289: `--auto --force` is a usage error (exit 2), also with `--dry-run`; the automatic run never forces.
+#[test]
+fn auto_and_force_together_are_a_usage_error() {
+    let (e, engine, _hook, _real) = setup("uh-auto-force");
+    let before = std::fs::read(&engine).unwrap();
+    for extra in [
+        &["--auto", "--force"][..],
+        &["--auto", "--force", "--dry-run"],
+    ] {
+        let (code, out) = update(&e, extra);
+        assert_eq!(code, 2, "{extra:?}: {out}");
+        assert!(out.contains("--auto and --force"), "{out}");
+    }
+    assert_eq!(
+        std::fs::read(&engine).unwrap(),
+        before,
+        "nothing was installed"
+    );
+}

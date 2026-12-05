@@ -1530,6 +1530,10 @@ value = "no such file: {path} (--from takes a release .tar.gz or a bare ah-engin
 doc = "Usage error text."
 value = "nothing to do: give exactly one of --from, --channel, --rollback or --auto"
 
+[msg.updater_usage_auto_force]
+doc = "Usage error text: --auto and --force together."
+value = "--auto and --force cannot be combined: an automatic run never forces (run --channel stable|dev --force by hand)"
+
 [msg.updater_usage_several]
 doc = "Usage error text."
 value = "give exactly one of --from, --channel, --rollback or --auto, not several"

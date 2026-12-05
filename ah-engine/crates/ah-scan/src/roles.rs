@@ -144,8 +144,9 @@ pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
     }
 }
 
-/// A call whose only arguments are help requests (`roles.help_args`): read-only, so no role and no owner-verb lock refuses it. Twin of
-/// `roles.helpOnly` in the hook judge.
+/// A call whose only arguments are help requests (`roles.help_args`): the engine prints usage and nothing else, so no role and no
+/// owner-verb lock refuses it. This is the command-line twin of `roles.helpOnly` in `engine/logic/lib/00-core.js` (the hook judge):
+/// both read the same list and must change together.
 pub fn help_only(args: &[String]) -> bool {
     let help = defaults::list("roles.help_args");
     !args.is_empty() && args.iter().all(|a| help.contains(&a.as_str()))

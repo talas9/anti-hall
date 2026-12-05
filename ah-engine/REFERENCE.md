@@ -6437,7 +6437,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.event_emitted_short` | `emitted_short` |  |  | Counter event: the one-line role note was sent. |
 | `roles.groups` | `16 entries` |  |  | The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`). |
 | `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
-| `roles.help_args` | `--help` |  |  | A call whose ONLY arguments are in this list is a help request: read-only, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help`: `-h` means something else for some verbs, so it is not listed. A subcommand form such as `defect rule --help` carries another word and is not exempt. |
+| `roles.help_args` | `--help` |  |  | A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
 | `roles.matrix` | `68 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
@@ -10558,7 +10558,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `update.claude_bin` | `claude` |  |  | The Claude Code binary the harness registration runs. |
 | `update.client_auto_keys` | `autoUpdate, auto_update` |  |  | Spellings of the engine.autoUpdate key in the settings file, as the scheduled client check reads it (off or empty = nothing runs). |
 | `update.client_auto_section` | `engine` |  |  | Section of the settings file that holds engine.autoUpdate and engine.autoUpdateClient (the scheduled client auto-update of #1289). |
-| `update.client_off_words` | `off, false, no, 0, ` |  |  | Values of engine.autoUpdate that mean off. |
 | `update.client_toggle_keys` | `autoUpdateClient, auto_update_client` |  |  | Spellings of the engine.autoUpdateClient key (boolean, default on): the kill switch of the scheduled client plugin check. |
 | `update.confirm_re` | `(?i)accept-command\|sha256` |  |  | A harness reply that asks for a confirmation (command-source installs); the engine never supplies it. |
 | `update.confirm_shown` | `300` |  |  | How many UTF-16 units of that reply are shown. |
@@ -14296,9 +14295,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer. |
+| `engine_update.dry_flag` | `--dry-run` |  |  | A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped). |
 | `engine_update.every_ms` | `21600000` | `AH_ENGINE_UPDATE_MS` | ms | How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off. |
+| `engine_update.log_code_client` | `registered` |  |  | The event-log code of that line. |
+| `engine_update.log_kind` | `client_update` |  |  | The event-log kind of the line written after the scheduled client plugin check re-registered the client. |
 | `engine_update.msg_no_client` | `engine-update: the thin client is not installed: {path}\n  state: nothing cha...` |  |  | Printed when the thin client (the updater) is not installed. Placeholders: {path}. |
 | `engine_update.msg_spawn_failed` | `engine-update: cannot start the thin client {path}: {why}\n  state: nothing c...` |  |  | Printed when the thin client cannot be started. Placeholders: {path}, {why}. |
+| `engine_update.no_plugin_flag` | `--no-plugin` |  |  | A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped). |
 
 ### engine_update.toml / job
 
@@ -16931,6 +16934,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_unverifiable_state` | Placeholder: {unchanged}. |
 | `msg.updater_unverifiable_what` | Placeholder: {name}. |
 | `msg.updater_updated` | Placeholders: {bin}, {version}, {label}, {sha}, {prev_note}. |
+| `msg.updater_usage_auto_force` | Usage error text: --auto and --force together. |
 | `msg.updater_usage_channel` | Usage error text. Placeholders: {channel}, {stable}, {dev}. |
 | `msg.updater_usage_frame` | The frame of a usage error (exit 2). Placeholders: {what}, {usage}. |
 | `msg.updater_usage_hint` | The usage hint. Placeholders: {stable}, {dev}. |

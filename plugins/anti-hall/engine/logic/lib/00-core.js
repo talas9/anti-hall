@@ -997,13 +997,13 @@ var roles = {
     var shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
     var isScript = function (w) { var b = shellScan.basename(String(w).replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; };
     var head = roles.blankClosed(cmd, q);
-    // inside another quote (a substitution in a double-quoted span) the text before is a fragment: any shell word in it counts
-    if (roles.quotedSpans(cmd).some(function (x) { return x.s < q.s && q.s < x.e; })) {
-      var cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
-      return head.slice(cut + 1).split(/\s+/).some(isScript);
-    }
-    // else only the command the quote is an argument of counts, and only as its program (after the wrappers in front of it): a shell
-    // name given as another command's option value (`gh issue create --label eval --body "..."`) is text
+    // The text before the quote in its simple command, quoted arguments that closed earlier blanked to one word (`--title "the sh wrapper"`
+    // is no shell word). Fail closed: ANY shell or script word there counts, so a wrapper the reader does not know (`xargs sh -c "..."`,
+    // `find -exec sh -c '...'`, `arch -arm64 bash -c`, gtimeout, script, parallel, doas) cannot hide a quoted engine call. A shell name
+    // given as a bare option value (`--label eval`) is the one false positive this accepts.
+    var cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
+    if (head.slice(cut + 1).split(/\s+/).some(isScript)) return true;
+    // the program word of the command the quote is an argument of, after the wrappers the reader knows
     var segs = laneWaste.split(head), last = segs[segs.length - 1];
     if (!last) return false;
     return laneWaste.commandAt(last.words, last.raws).cands.some(function (c) { return c.idx < last.words.length && isScript(last.words[c.idx]); });
