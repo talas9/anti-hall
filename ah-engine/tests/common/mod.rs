@@ -40,7 +40,7 @@ pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Com
     });
     // Read the checkout policy even when a test deliberately breaks or overrides the runtime defaults.
     static ALLOWED: LazyLock<Vec<String>> = LazyLock::new(|| {
-        let policy: toml::Value = include_str!("../../../plugins/anti-hall/engine/defaults/engine.toml").parse().unwrap();
+        let policy: toml::Value = toml::from_str(include_str!("../../../plugins/anti-hall/engine/defaults/engine.toml")).unwrap();
         policy["test"]["engine_env_allow"]["value"].clone().try_into().unwrap()
     });
     let mut cmd = std::process::Command::new(program);

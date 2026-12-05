@@ -2,7 +2,8 @@
 
 #[test]
 fn engine_spawns_use_the_fixture_environment() {
-    let raw = regex::Regex::new(r#"Command\s*::\s*new\s*\(\s*(?:BIN\b|env!\(\s*"CARGO_BIN_EXE_ah-engine"|(?:crate::common::)?launcher_bin\s*\()"#).unwrap();
+    let raw =
+        regex::Regex::new(r#"Command\s*::\s*new\s*\(\s*(?:BIN\b|env!\(\s*"CARGO_BIN_EXE_ah-(?:engine|regen)"|(?:crate::common::)?launcher_bin\s*\()"#).unwrap();
     assert!(raw.is_match(concat!("Command::", "new(BIN)")));
     let mut paths = Vec::new();
     crate::common::srcroots::collect_rs_files(&crate::common::srcroots::engine_root().join("tests"), &mut paths);
@@ -30,10 +31,11 @@ fn in_process_exchange_sends_only_the_fixture_frame() {
         let (mut s, _) = listener.accept().unwrap();
         let mut received = Vec::new();
         s.read_to_end(&mut received).unwrap();
-        s.write_all(b"OK\n").unwrap();
+        s.write_all(&ah_engine::frame::encode(ah_engine::frame::Kind::Ok, "ok")).unwrap();
         received
     });
     let frame = b"CTL status\n";
-    ah_engine::client::exchange(&sock, frame, crate::common::IO_CEILING);
+    let reply = ah_engine::client::exchange(&sock, frame, crate::common::IO_CEILING);
+    assert!(matches!(reply, ah_engine::client::Exch::Reply(ah_engine::frame::Kind::Ok, body) if body == "ok"));
     assert_eq!(peer.join().unwrap(), frame);
 }
