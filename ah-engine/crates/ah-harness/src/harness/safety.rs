@@ -143,7 +143,9 @@ pub fn proof_harness(h: &Harness) -> Option<std::borrow::Cow<'_, Harness>> {
         name: h.name.clone(),
         file: (*twin).clone(),
         layer: Layer::Pristine,
-        sha256: h.sha256.clone(),
+        // no hash is claimed: the loaded (edited) file's hash is not the twin's, and nothing keys on a proof harness's hash (it is never
+        // matched against a trust record: `pristine_identical` below already answers that)
+        sha256: String::new(),
         fill: String::new(),
         // the twin's bytes are the shipped ones (read only while their manifest SHA matches)
         pristine_identical: true,
