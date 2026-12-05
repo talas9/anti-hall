@@ -145,7 +145,7 @@ jobs:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install --profile minimal
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
 
   # Quick tier only: clippy with the `[lints]` table of Cargo.toml, every warning an error. (The full tier's `rust` job runs it through test.sh.)
   lint:
@@ -167,7 +167,7 @@ jobs:
           workspaces: ah-engine
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
   # Quick tier only: the deterministic unit / invariant / golden tests (nextest profile `quick`) on macOS (Apple silicon): every workspace
   # package's set (lib, test binaries and `it`), split over three hash partitions, unless only docs or workflow files changed.
@@ -308,7 +308,7 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
         if: matrix.os == 'ubuntu-latest'
       # Apple Intel is paused (# paused until release: owner decision 2026-11-10 / #708): the x86_64-apple-darwin cross check runs on a dispatch or a tag only.
       - name: Check target without jemalloc (macOS x86_64)
