@@ -397,6 +397,8 @@ struct U<'a> {
     lockdir: PathBuf,
     have_lock: bool,
     proot: PathBuf,
+    /// The host's own plugin root (#1282), the only root besides the live kit's that the install record may name (empty: none).
+    host_root: PathBuf,
     live: bool,
     kit: PathBuf,
     integ: Option<Integ>,
@@ -826,6 +828,7 @@ pub fn run(
     state: &Path,
     base: &Path,
     plugin_root: Option<&Path>,
+    record_root: Option<&Path>,
     args: &[String],
 ) -> i32 {
     crate::limits::restore_cpu_limit(); // a maintenance verb, not a hook call
@@ -886,6 +889,7 @@ pub fn run(
         lockdir: state.join(&c.lock_dir),
         have_lock: false,
         proot,
+        host_root: record_root.map(Path::to_path_buf).unwrap_or_default(),
         live: false,
         kit,
         integ: Integ::new(s, state),
@@ -1032,9 +1036,14 @@ impl U<'_> {
         let status = self.update();
         if status == 0 && !self.o.dry && self.o.extract_to.is_none() {
             crate::install::link_installed(self.s, &self.dir, &[&self.bin, &self.hook_bin]);
-            // the install record (#1282), merged (a routine's version record stays): the plugin root the daemon loads, which is the
-            // installed live kit's plugin while the kit is live
-            let root = self.kit_plugin_root();
+            // the install record (#1282), merged (a routine's version record stays): the installed live kit's plugin while the kit is
+            // live, else the host's own root; never a root only an operator override names (no host root: no record)
+            let kit = self.kit.join(&self.c.kit_bundle).join(&self.c.kit_plugin);
+            let root = if self.live && crate::install::has_defaults_index(&kit) {
+                kit
+            } else {
+                self.host_root.clone()
+            };
             if !root.as_os_str().is_empty()
                 && let Err(e) = crate::install::record_installed_root(self.s, &self.dir, &root)
             {

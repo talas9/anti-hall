@@ -52,11 +52,17 @@ fn archive(e: &Env, hook: &[u8]) -> (PathBuf, String) {
 }
 
 fn update(e: &Env, args: &[&str]) -> (i32, String) {
+    update_env(e, args, &[])
+}
+
+/// [`update`] with extra environment variables (a host plugin-root variable, an operator override).
+fn update_env(e: &Env, args: &[&str], envs: &[(&str, &Path)]) -> (i32, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_ah-hook"))
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &e.home)
         .env("AH_WRAPPER_TEST", "1")
+        .envs(envs.iter().copied())
         .arg("--plugin-root")
         .arg(&e.root)
         .arg("update")
@@ -250,8 +256,6 @@ fn rollback_brings_back_the_previous_engine_and_thin_client() {
     assert!(out.contains("ah-hook: rolled back"), "{out}");
 }
 
-/// `update --auto --dry-run` says what it decided; before, a switched-off automatic update printed nothing at all (exit 0), which
-/// read as "broken" next to `--channel stable --dry-run`. A real automatic run (the session start) stays silent.
 /// The install record in the scratch state directory (#1282), parsed.
 fn record(e: &Env) -> serde_json::Value {
     std::fs::read_to_string(e.state.join("install.json"))
@@ -286,16 +290,27 @@ fn a_successful_update_records_the_plugin_root_and_keeps_the_rest_of_the_record(
     );
     assert_eq!(code, 0, "{out}");
     assert!(record(&e)["plugin_root"].is_null(), "{out}");
-    let (code, out) = update(
-        &e,
+    let real_run = [
+        "--from",
+        tgz.to_str().unwrap(),
+        "--sha256",
+        &sha,
+        "--no-restart",
+    ];
+    // a root only an operator names (`--plugin-root`, the engine's plugin-root variable) is never recorded
+    for envs in [
+        &[][..],
         &[
-            "--from",
-            tgz.to_str().unwrap(),
-            "--sha256",
-            &sha,
-            "--no-restart",
-        ],
-    );
+            ("AH_ENGINE_PLUGIN_ROOT", e.root.as_path()),
+            ("CLAUDE_PLUGIN_ROOT", e.root.as_path()),
+        ][..],
+    ] {
+        let (code, out) = update_env(&e, &real_run, envs);
+        assert_eq!(code, 0, "{out}");
+        assert!(record(&e)["plugin_root"].is_null(), "{envs:?}: {out}");
+    }
+    // the host's own root (its plugin-root variable) is
+    let (code, out) = update_env(&e, &real_run, &[("CLAUDE_PLUGIN_ROOT", e.root.as_path())]);
     assert_eq!(code, 0, "{out}");
     let rec = record(&e);
     assert!(
@@ -328,30 +343,48 @@ fn ah_hook_install_records_the_plugin_root_after_a_successful_install() {
         format!(r#"{{"schema":1,"version":"3.0.0","assets":{{"{top}.tar.gz":"{sha}"}}}}"#),
     )
     .unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_ah-hook"))
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &e.home)
-        .env("AH_WRAPPER_TEST", "1")
-        .env("AH_BOOTSTRAP_UNAME_S", "Linux")
-        .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
-        .env("AH_BOOTSTRAP_LIBC", "gnu")
-        .env(
-            "AH_ENGINE_RELEASE_BASE",
-            format!("file://{}", e.path("rel").display()),
-        )
-        .arg("--plugin-root")
-        .arg(&e.root)
-        .arg("install")
-        .output()
-        .unwrap();
-    let out = format!(
-        "{}{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr),
-        e.log()
+    let install = |host: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &e.home)
+            .env("AH_WRAPPER_TEST", "1")
+            .env("AH_BOOTSTRAP_UNAME_S", "Linux")
+            .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
+            .env("AH_BOOTSTRAP_LIBC", "gnu")
+            .env(
+                "AH_ENGINE_RELEASE_BASE",
+                format!("file://{}", e.path("rel").display()),
+            );
+        if host {
+            c.env("CLAUDE_PLUGIN_ROOT", &e.root);
+        }
+        let o = c
+            .arg("--plugin-root")
+            .arg(&e.root)
+            .arg("install")
+            .output()
+            .unwrap();
+        let out = format!(
+            "{}{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr),
+            e.log()
+        );
+        assert_eq!(o.status.code(), Some(0), "{out}");
+        out
+    };
+    // only the operator's `--plugin-root` names the plugin: installed, but no record
+    let out = install(false);
+    assert_eq!(
+        std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
+        ENGINE,
+        "{out}"
     );
-    assert_eq!(o.status.code(), Some(0), "{out}");
+    assert!(!e.state.join("install.json").exists(), "{out}");
+    // the host's own plugin-root variable names it: recorded
+    std::fs::remove_file(e.state.join("bin/ah-engine")).unwrap();
+    let out = install(true);
     assert_eq!(
         std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
         ENGINE,
@@ -420,6 +453,8 @@ fn the_launcher_start_records_the_host_plugin_once_and_never_a_named_one() {
     );
 }
 
+/// `update --auto --dry-run` says what it decided; before, a switched-off automatic update printed nothing at all (exit 0), which
+/// read as "broken" next to `--channel stable --dry-run`. A real automatic run (the session start) stays silent.
 #[test]
 fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
     let (e, _engine, _hook, _real) = setup("uh-auto-off");

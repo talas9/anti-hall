@@ -616,8 +616,8 @@ pub(crate) fn record_installed_root(
     with_record_names(s, |n| ah_installrec::write_root(state, n, root))
 }
 
-/// The migration of an install made before the record (#1282): record `root` only when the record in `state` names no usable root.
-/// Never overwrites a usable root, never deletes anything, and every error is swallowed (a launch never fails on it). True when it
+/// The migration of an install made before the record (#1282): record `root` only when the record in `state` names no usable root
+/// (missing, or broken: not a JSON object, which is replaced). Never overwrites a usable root, never deletes anything, and every error is swallowed (a launch never fails on it). True when it
 /// wrote.
 pub(crate) fn migrate_install_record(s: &Settings, state: &Path, root: &Path) -> bool {
     if state.as_os_str().is_empty() {
@@ -636,6 +636,7 @@ pub fn run(
     state: &Path,
     base: &Path,
     plugin_root: Option<&Path>,
+    record_root: Option<&Path>,
     args: &[String],
 ) -> i32 {
     crate::limits::restore_cpu_limit(); // a maintenance verb, not a hook call
@@ -997,8 +998,9 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     link_installed(s, state, &[&engine_bin, &hook_bin]);
-    // the install record (#1282): the plugin root this install serves, for the engine's role gate and Primary proof
-    if let Some(p) = plugin_root
+    // the install record (#1282): the HOST's plugin root this install serves, for the engine's role gate and Primary proof; a root
+    // only an operator override names (the engine's plugin-root variable, a `--plugin-root` flag) is never recorded
+    if let Some(p) = record_root
         && let Err(e) = record_installed_root(s, state, p)
     {
         r.rec("record_failed", &[("why", &e.to_string())]);
@@ -1270,9 +1272,12 @@ mod tests {
         let before = fs::read(&rec).unwrap();
         assert!(!migrate_install_record(&s, &state, &b));
         assert_eq!(fs::read(&rec).unwrap(), before);
-        // a broken record is never replaced or deleted, and an unusable candidate is never recorded
+        // a broken record (not a JSON object) is replaced (#1282), and an unusable candidate is never recorded
         fs::write(&rec, "not json").unwrap();
-        assert!(!migrate_install_record(&s, &state, &b));
+        assert!(migrate_install_record(&s, &state, &b));
+        assert_eq!(root_of(), b.display().to_string());
+        fs::write(&rec, "not json").unwrap();
+        assert!(!migrate_install_record(&s, &state, &dir.join("gone")));
         assert_eq!(fs::read_to_string(&rec).unwrap(), "not json");
         fs::remove_file(&rec).unwrap();
         assert!(!migrate_install_record(&s, &state, &dir.join("gone")));
