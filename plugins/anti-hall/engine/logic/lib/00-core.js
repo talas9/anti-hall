@@ -954,8 +954,10 @@ var roles = {
       if (c === '\\') { j += 2; continue; }
       if (inSubst && c === '(') { depth++; j++; continue; }
       if (inSubst && c === ')') { if (depth === 0) return j + 1; depth--; j++; continue; }
+      // a comment (`#` at the start of a word) is text to the end of its line: no quote or heredoc opens in it
+      if (c === '#' && (j === 0 || /[\s;&|(]/.test(cmd[j - 1]))) { var eol = cmd.indexOf('\n', j); if (eol < 0) return n; j = eol; continue; }
       if (c === '<' && cmd[j + 1] === '<') {
-        var h = shellScan.parseHeredocRaw(cmd, j);
+        var h = shellScan.parseHeredocAt(cmd, j);
         if (h) { spans.push({ s: j, e: h.end, kind: 'h', quoted: h.quoted }); j = Math.max(h.end, j + 2); continue; }
         j += 2; continue;
       }
@@ -1429,7 +1431,7 @@ var laneWaste = {
         // a wrapper inside a loop bounds one iteration only, so it does not count
         var ownOk = !segs[s].inLoop;
         var det = laneWaste.segDetach(segs[s], pre, words, depth);
-        out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det });
+        out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det, next: segs[s].next });
         // `eval 'script'` runs its words as a script: read it like `sh -c`, the eval word standing for the shell
         if (ah.cfg('lane_waste.eval_words').indexOf(shellScan.basename(words[0])) >= 0 && words.length > 1) {
           var ev = laneWaste.commands(words.slice(1).join(' '), depth + 1);
@@ -1492,13 +1494,13 @@ var laneWaste = {
     function polling() { for (var p = 0; p < loops.length; p++) if (polls.indexOf(loops[p]) >= 0) return true; return false; }
     function beginWord() { if (!has) rawStart = i; has = true; }
     function endWord() { if (has) { words.push(cur.join('')); raws.push(cmd.slice(rawStart, i)); } cur = []; has = false; }
-    function endSeg() {
+    function endSeg(op) {
       endWord();
       if (words.length > 0) {
         var first = words[0];
         if (first === closer && loops.length > 0) loops.pop();
         if (openers.indexOf(first) >= 0) loops.push(first);
-        segs.push({ words: words, raws: raws, inLoop: loops.length > 0, poll: polling(), amp: false, proc: procNext });
+        segs.push({ words: words, raws: raws, inLoop: loops.length > 0, poll: polling(), amp: false, proc: procNext, next: typeof op === 'string' ? op : '' });
       }
       words = []; raws = []; procNext = false;
     }
@@ -1524,11 +1526,11 @@ var laneWaste = {
       if (c === '#' && !has) { var nl = cmd.indexOf('\n', i); i = nl < 0 ? n : nl; continue; }
       if (c === '(' || c === ')' || c === ';' || c === '\n') {
         if (c === '(' && (cmd[i - 1] === '<' || cmd[i - 1] === '>')) procNext = true;
-        endSeg(); listStart = segs.length; i++; continue;
+        endSeg(c); listStart = segs.length; i++; continue;
       }
       if (c === '&') {
         if (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>') { cur.push(c); beginWord(); i++; continue; }
-        endSeg();
+        endSeg(cmd[i + 1] === '&' ? '&&' : '&');
         // a lone & sends the whole list element (and-or chain, pipeline) to the background
         if (cmd[i + 1] !== '&') {
           // `( ... ) &` and `{ ...; } &`: the group closed just before, so the last segment stands for it
@@ -1537,7 +1539,7 @@ var laneWaste = {
         }
         i += cmd[i + 1] === '&' ? 2 : 1; continue;
       }
-      if (c === '|') { endSeg(); i += cmd[i + 1] === '|' || cmd[i + 1] === '&' ? 2 : 1; continue; }
+      if (c === '|') { endSeg(cmd[i + 1] === '|' ? '||' : cmd[i + 1] === '&' ? '|&' : '|'); i += cmd[i + 1] === '|' || cmd[i + 1] === '&' ? 2 : 1; continue; }
       if (c === ' ' || c === '\t' || c === '\r') { endWord(); i++; continue; }
       cur.push(c); beginWord(); i++;
     }

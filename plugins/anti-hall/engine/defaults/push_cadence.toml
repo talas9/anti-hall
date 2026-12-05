@@ -313,3 +313,7 @@ value = "this command has an unclosed quote, so the pushes in it cannot be told,
 [push_cadence.msg_deny_instead]
 doc = "The action line of a hold."
 value = "push your work branch and open a PR; the owner pushes this branch."
+
+[push_cadence.comment_prev_re]
+doc = "Regex source: the character before a # that makes it start a shell comment (a # inside a word does not). Read by the unclosed-quote check; the same shell-grammar-in-config precedent as group_re."
+value = '[\s;&|(]'

@@ -2473,7 +2473,7 @@ doc = "Archives refused because the workspace's worktree held uncommitted change
 value = { kind = "counter", unit = "archives", labels = ["verb"] }
 |AH-END
 |AH-ENTRY-0
-push_cadence.toml	15816	fc85835b9afbef29e8043cf4be5a0f9d65c0b6b381d0f85f53d3a8067e7aa15d
+push_cadence.toml	16070	0e522253807b1160f2c58ba9cc034bafce876bd948217ec2685defc4655ce588
 # ah-engine shipped defaults for the "push-cadence" check (GH #1297 part B): PreToolUse on Bash. Warns about push churn on an open PR,
 # about a large PR at "gh pr create" / "gh pr ready", and about a branch pushed faster than a configured rate; holds a push to a
 # branch an agent must never push. Format: see the header of engine.toml. The shell-grammar keys (git_prefix, push_tail, masks, HEAD
@@ -2789,6 +2789,10 @@ value = "this command has an unclosed quote, so the pushes in it cannot be told,
 [push_cadence.msg_deny_instead]
 doc = "The action line of a hold."
 value = "push your work branch and open a PR; the owner pushes this branch."
+
+[push_cadence.comment_prev_re]
+doc = "Regex source: the character before a # that makes it start a shell comment (a # inside a word does not). Read by the unclosed-quote check; the same shell-grammar-in-config precedent as group_re."
+value = '[\s;&|(]'
 |AH-END
 |AH-ENTRY-0
 realtime.toml	6262	d96294e5fbfd9df9c26b8984cf9c6e598cffbb737807b4341dc6d0808075fbb8

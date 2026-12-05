@@ -272,33 +272,12 @@ function pcHold(what) {
 }
 
 // ---- reading the command -----------------------------------------------------------------------------------------------------
-function pcBlank(t) { return t.split('\n').map(function (l) { return ' '.repeat(l.length); }).join('\n'); }
-// `cmd` with heredoc bodies blanked (same length): text a command only carries (a commit message, a note) is neither a push nor a cd and
-// cannot unbalance a quote. An unterminated heredoc runs to the end, as the shell reads it. Opener: merge_side_pick.heredoc_open.
-function pcMaskHeredocs(cmd) {
-  var parts = [], at = 0, from = 0, terms = Object.create(null), open = new RegExp(mspCfg('heredoc_open'), 'g');
-  for (;;) {
-    open.lastIndex = from;
-    var m = open.exec(cmd);
-    if (!m) break;
-    if (m.index > 0 && cmd.charAt(m.index - 1) === '<') { from = open.lastIndex; continue; }
-    var nl = cmd.indexOf('\n', open.lastIndex);
-    if (nl < 0) break;
-    var term = terms[m[2]] || (terms[m[2]] = new RegExp('\\n[ \\t]*' + m[2] + '[ \\t]*(?=\\n|$)', 'g'));
-    term.lastIndex = nl;
-    var end = term.exec(cmd), stop = end ? end.index : cmd.length;
-    parts.push(cmd.slice(at, nl + 1), pcBlank(cmd.slice(nl + 1, stop)));
-    at = stop; from = stop;
-  }
-  parts.push(cmd.slice(at));
-  return parts.join('');
-}
-// True when a ' or " in `s` (heredoc bodies already blanked) is never closed: the shell reads the rest as one word, so what follows cannot be told.
+// True when a ' or " in `s` (heredoc bodies already blanked by roles.heredocSplit) is never closed: the shell reads the rest as one word, so what follows cannot be told.
 function pcQuoteOpen(s) {
   for (var i = 0, n = s.length; i < n;) {
     var c = s.charAt(i);
     if (c === '\\') { i += 2; continue; }
-    if (c === '#' && (i === 0 || /[\s;&|(]/.test(s.charAt(i - 1)))) { var nl = s.indexOf('\n', i); if (nl < 0) return false; i = nl; continue; }
+    if (c === '#' && (i === 0 || ah.re.test(pcCfg('comment_prev_re'), '', s.charAt(i - 1)))) { var nl = s.indexOf('\n', i); if (nl < 0) return false; i = nl; continue; }
     if (c === "'" || c === '"') {
       var k = i + 1;
       while (k < n && s.charAt(k) !== c) k += c === '"' && s.charAt(k) === '\\' ? 2 : 1;
@@ -351,35 +330,49 @@ function decide(p, opts, event) {
   if (!sw.cadence && !sw.size && !sw.rate && !sw.deny) return 'allow';
   if (!ah.sessionState.homeOk()) return 'allow';
   var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? ah.sessionState.key(p.session_id.trim()) : '';
-  var masked = pcMaskHeredocs(cmd), grouped = ah.re.test(pcCfg('group_re'), '', masked), dir = cwd, dirs = [cwd], limsBy = Object.create(null);
-  var until = ah.clock.now() + (+pcCfg('size_budget_ms')), notes = [], sizeNotes = [];
+  var limsBy = Object.create(null), until = ah.clock.now() + (+pcCfg('size_budget_ms')), notes = [], sizeNotes = [];
   var limFor = function (d) { var k = d === '' ? cwd : d; return limsBy[k] || (limsBy[k] = pcLimits(k)); };
   var hasDeny = function (l) { return sw.deny && Array.isArray(l.deny) && l.deny.length > 0; };
-  if (hasDeny(limFor('')) && masked.indexOf(pcCfg('push_word')) >= 0 && pcQuoteOpen(masked)) return pcHold(pcCfg('fact_deny_unclosed'));
-  var cmds = laneWaste.commands(masked, 0);
-  for (var i = 0; i < cmds.length; i++) {
-    var c = cmds[i], units = [];
-    if (c.words.length === 0) continue;
-    if (pcCfg('move_words').indexOf(pcBase(c.words[0])) >= 0) {
-      // the move may fail, or run in a subshell or a pipeline: every directory it might leave us in stays a candidate
-      var operand = pcMoveOperand(c.words), seen = dirs.slice();
-      dir = grouped ? '' : pcMoveDir(dir, operand);
-      seen.forEach(function (d0) {
-        var m = grouped ? '' : pcMoveDir(d0, operand);
-        if (dirs.indexOf(m) < 0) dirs.push(dirs.length < +pcCfg('max_dirs') ? m : '');
-      });
-      if (dirs.indexOf(dir) < 0) dirs.push('');
-      continue;
+  // Scans one command text (heredoc bodies already blanked) from the directories `from`; returns { hold, dirs } (dirs: where it may end).
+  var scan = function (masked, from) {
+    var grouped = ah.re.test(pcCfg('group_re'), '', masked), dirs = from.slice(), dir = dirs[0], maxDirs = +pcCfg('max_dirs');
+    var addDir = function (d) { var t = dirs.length < maxDirs ? d : ''; if (dirs.indexOf(t) < 0) dirs.push(t); };
+    if (hasDeny(limFor('')) && masked.indexOf(pcCfg('push_word')) >= 0 && pcQuoteOpen(masked)) return { hold: pcHold(pcCfg('fact_deny_unclosed')), dirs: dirs };
+    var cmds = laneWaste.commands(masked, 0);
+    for (var i = 0; i < cmds.length; i++) {
+      var c = cmds[i], units = [];
+      if (c.words.length === 0) continue;
+      if (pcCfg('move_words').indexOf(pcBase(c.words[0])) >= 0) {
+        var operand = pcMoveOperand(c.words), seen = dirs.slice();
+        dir = grouped ? '' : pcMoveDir(dir, operand);
+        if (c.next === '&&' && !grouped) {
+          // a failed cd stops the && chain: what follows runs in the new directory only
+          dirs = [];
+          seen.forEach(function (d0) { addDir(pcMoveDir(d0, operand)); });
+        } else {
+          // the move may fail, or run in a subshell or a pipeline: every directory it might leave us in stays a candidate
+          seen.forEach(function (d0) { addDir(grouped ? '' : pcMoveDir(d0, operand)); });
+          if (dirs.indexOf(dir) < 0) addDir('');
+        }
+        continue;
+      }
+      pcExpand(c.words, 0, units);
+      for (var ui = 0; ui < units.length; ui++) {
+        var r = unit(units[ui], c, dir, dirs);
+        if (r !== null) return { hold: r, dirs: dirs };
+      }
     }
-    pcExpand(c.words, 0, units);
-    for (var ui = 0; ui < units.length; ui++) {
-    var w = units[ui], gp = pcGitPush(w), gh = gp === null ? pcGhKind(w) : '';
-    if (gp === null && gh === '') continue;
+    return { hold: null, dirs: dirs };
+  };
+  // One command unit (w): the hold for it, or null; pushes and PR commands also feed the counters.
+  var unit = function (w0, c, dir, dirs) {
+    var w = w0, gp = pcGitPush(w), gh = gp === null ? pcGhKind(w) : '';
+    if (gp === null && gh === '') return null;
     var unk = ah.re.test(pcCfg('scope_unknown_re'), '', c.pre.concat(c.words).join(' '));
     var atOf = function (d) { var a = d; if (gp !== null) for (var x = 0; x < gp.dirs.length; x++) a = pcMoveDir(a, gp.dirs[x]); return unk ? '' : a; };
     var at = atOf(dir), lim = limFor(at), scope = pcScope(at);
     if (gp !== null) {
-      if (ah.re.test(mspCfg('dry_run'), '', ' ' + gp.rest.join(' '))) continue;
+      if (ah.re.test(mspCfg('dry_run'), '', ' ' + gp.rest.join(' '))) return null;
       // the denylist of every directory the push might run in applies, not only the one the moves above landed on
       var checked = [];
       for (var di = 0; di < dirs.length; di++) {
@@ -408,7 +401,18 @@ function decide(p, opts, event) {
         }
       }
     }
-    }
+
+    return null;
+  };
+  var main = roles.heredocSplit(cmd), res = scan(main.text, [cwd]);
+  if (res.hold !== null) return res.hold;
+  // a heredoc fed to a shell is code: its body is scanned as commands too (nested ones likewise), from every directory the text may have ended in
+  var todo = main.runs.slice(), depthCap = +pcCfg('expand_depth'), guard = 0;
+  while (todo.length > 0 && guard++ < depthCap * 64) {
+    var run = roles.heredocSplit(todo.shift());
+    res = scan(run.text, res.dirs);
+    if (res.hold !== null) return res.hold;
+    run.runs.forEach(function (r) { todo.push(r); });
   }
   if (notes.length === 0 && sizeNotes.length === 0) return 'allow';
   var action = notes.length > 0 ? pcCfg('msg_count_instead') : pcCfg('msg_size_instead');
