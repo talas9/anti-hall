@@ -608,7 +608,7 @@ fn write_attempt(inv: &Inv, att: &Attempt, id: &str, text: &str, now: f64) {
         .put("id", s(id))
         .put("reason", s(&att.cause))
         .put("summary", s(&String::from_utf16_lossy(&units)))
-        .put("instanceNonce", ident::reader_nonce(&inv.home).as_deref().map_or(OVal::Null, s))
+        .put("instanceNonce", ident::reader_nonce_in(&inv.home, &inv.env).as_deref().map_or(OVal::Null, s))
         .put("sessionId", attempt_session_id(inv, id).as_deref().map_or(OVal::Null, s))
         .put("pid", n(f64::from(std::process::id())));
     let line = format!("{}\n", row.done().stringify());
@@ -636,7 +636,7 @@ fn broadcast(inv: &Inv, b: &Broadcast, id: &str, text: &str) -> Result<OVal, Str
     let ts = inv.now.to_string();
     let mtype = defaults::text("mesh_write.mtype_broadcast");
     let hash = store::mesh_message_hash(Some(id), None, mtype, &b.urgency, text, &ts, false);
-    let nonce = ident::reader_nonce(&inv.home);
+    let nonce = ident::reader_nonce_in(&inv.home, &inv.env);
     let mut row = store::mesh_message_row(Some(id), None, true, text, inv.now, &b.urgency, &hash, false, nonce.as_deref());
     row.is_heartbeat = true;
     match b.st.append_mesh_row(&row) {

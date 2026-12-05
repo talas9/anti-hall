@@ -763,7 +763,7 @@ pub(crate) struct Declare {
 /// import's result). Declared only for a caller that has a reader identity; where the import is a case only a process table decides,
 /// nothing is declared (Node's catch: an undeclared instance simply reads from the floor).
 pub(crate) fn plan_declare_ex(inv: &Inv, store: &MeshStore, id: &str) -> R<Declare> {
-    let Some(reader) = crate::meshw::cursors::reader_key(tick::reader_nonce_cached(&inv.home).as_deref()) else { return Ok(Declare::default()) };
+    let Some(reader) = crate::meshw::cursors::reader_key(tick::reader_nonce_cached(inv).as_deref()) else { return Ok(Declare::default()) };
     // Node's declare is inside a try/catch: a cursor table that cannot be read leaves the instance undeclared (it reads from the floor)
     let Ok(mut rows) = crate::meshw::cursors::rows_of(store, id) else { return Ok(Declare::default()) };
     let import = crate::meshw::cursors::needs_import(&rows);

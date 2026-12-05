@@ -46,7 +46,7 @@ pub fn resolve_hc(h: &Harness, env: &EnvMap) -> Hc {
 /// request-env allowlist would strip what the CLI needs), with `HOME` the drain's home. The op's `scrub_env` still removes the
 /// workspace-identity variables from it.
 pub fn child_env(home: &Path) -> EnvMap {
-    let mut env: EnvMap = std::env::vars().collect();
+    let mut env: EnvMap = ah_core::envsnap::process_vars().collect();
     env.insert(crate::bootstrap::HOME_ENV.to_string(), home.display().to_string());
     env
 }

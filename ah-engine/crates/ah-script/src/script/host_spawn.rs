@@ -212,7 +212,7 @@ pub fn prewarm() {
     }
     let args: Vec<String> = defaults::list("api_guard_v1.version_args").iter().map(|a| (*a).to_string()).collect();
     let timeout = defaults::num("host_spawn.prewarm_timeout_ms") as f64;
-    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let env: std::collections::HashMap<String, String> = ah_core::envsnap::process_vars().collect();
     for prog in defaults::list("host_spawn.prewarm_programs") {
         crate::discard::logged("probe_prewarm", spawn_probe_in(prog, &args, None, timeout, true, Some(env.clone())).map_err(|e| e.to_string()));
     }

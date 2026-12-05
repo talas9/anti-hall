@@ -318,7 +318,7 @@ doc = "Owner-approval pass decisions (guards.ownerApprovalPass on) for a command
 value = { kind = "counter", unit = "calls", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-owner_force.toml	18401	6ed6c441e5f5f7b59cec859b90fdb87ab732c09f61eb33587659cb8d8355318a
+owner_force.toml	18749	0e89cea9cd88c02766d80ddcd206c1859d7515ac24094c8d8a851ec4a1be336f
 # Owner force settings (own file, not roles.toml: the released roles.toml pristine copy is pinned and lags on purpose, so settings the engine
 # requires must not live in it; a broken roles.toml then falls back without losing these).
 
@@ -341,7 +341,7 @@ min = 1000
 max = 86400000
 
 [owner_force.mints_per_prompt]
-doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner."
+doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner. A forced call the owner lock refuses but `[role] agent_owner_allow` lifts is minted for too (best effort, so a failed command-line role lookup never locks the owner out): minted alone it spends the prompt's one consent even when the command line would have resolved it, and a second forced command from the same message then needs another message."
 value = 1
 min = 1
 max = 100

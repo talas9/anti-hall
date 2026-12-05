@@ -1630,7 +1630,7 @@ fn plan(inv: &Inv, a: &Args, promoted: Option<bool>, hops: &Redirect, peek: bool
             now: inv.now,
             provenance: union::provenance_of(&inv.settings()),
         };
-        let me = crate::meshw::cursors::reader_key(tick::reader_nonce_cached(&inv.home).as_deref());
+        let me = crate::meshw::cursors::reader_key(tick::reader_nonce_cached(inv).as_deref());
         let counted =
             union::unread_for(&o.reader, &inv.home, id, Some(inbox), cf_ref, me.as_deref(), &tick::family_of(id, &o.rows), inv.now, input.provenance)?;
         tick::note_own_excluded(&counted);
@@ -1861,7 +1861,7 @@ fn plan(inv: &Inv, a: &Args, promoted: Option<bool>, hops: &Redirect, peek: bool
         crate::metrics::bump("mesh_triage_skipped", &[("where", defaults::text("mesh_write.verb_read_primary"))]);
     }
     let cli = if peek { String::new() } else { launcher_path(&inv.home)? };
-    let reader = cursors::reader_key(tick::reader_nonce_cached(&inv.home).as_deref());
+    let reader = cursors::reader_key(tick::reader_nonce_cached(inv).as_deref());
     // a mesh group files its receipts under the lowest id of the group, so any alias of it finds them
     let dir_id = if group.active {
         let mut ids = group.ids.clone();
