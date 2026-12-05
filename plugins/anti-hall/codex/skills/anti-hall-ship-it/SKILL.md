@@ -124,3 +124,11 @@ At the end of a ship-it run (L, and M when release-worthy):
 
 1. Write a session-history entry to `.anti-hall/history/<date>/<session-id>.md` (same dated/session-id convention used elsewhere — plain files on disk, not Claude-specific).
 2. For L tier, write `.anti-hall/ship-it/<slug>/SUMMARY.md`.
+
+## Push cadence and CI cost
+
+Every push to an open PR starts CI. Commit per item locally; push when the PR is ready, to fix CI, or for review comments.
+The `push-cadence` guard warns past `push_cadence.max_pushes_per_pr` pushes (default 5) or a push within `push_cadence.min_gap_s` seconds (default 120)
+of the last, warns at `gh pr create` / `gh pr ready` above `push_cadence.pr_size_max_lines` changed non-test lines (default 700),
+and holds a push to a branch in `push_cadence.deny_branches`. A repo tightens these in `<root>/.anti-hall/engine.toml`
+(a project file may only tighten). Re-run CI only on the latest head, and merge the base branch into a PR only when GitHub reports it CONFLICTING.
