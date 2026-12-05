@@ -65,7 +65,7 @@ impl Rig {
     }
 }
 
-const NOTICES: [&str; 7] = [
+const NOTICES: [&str; 8] = [
     "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>",
     "/Users/someone/.anti-hall/ah-engine/bin/ah-engine mesh inbox tick primary-xxxx --quiet",
     "Goal check-in: how is the goal going?",
@@ -73,6 +73,7 @@ const NOTICES: [&str; 7] = [
     "<teammate-message teammate_id=\"w1\">done</teammate-message>",
     "[wake-watch] 2 new mesh messages",
     "<<autonomous-loop-dynamic>>",
+    "──── From: ORCA_SESSION_ID:AAAA (orca_session_id:aaaa) (status) ────\nSubject: Re: x\nDone.",
 ];
 
 #[test]
