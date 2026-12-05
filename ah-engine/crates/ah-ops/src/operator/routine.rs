@@ -413,7 +413,7 @@ fn record_path(tg: &Target) -> PathBuf {
 }
 
 /// Write `record` (a JSON object) as the whole install record of `tg` through the one writer every install path shares (#1282).
-fn write_record(tg: &Target, record: Value) -> std::io::Result<()> {
+fn write_record(tg: &Target, record: &Value) -> std::io::Result<()> {
     debug_assert_eq!(record_path(tg), ah_installrec::path(&tg.state));
     ah_installrec::write(&tg.state, record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
 }
@@ -1307,7 +1307,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                     (crate::bootstrap::INSTALL_ROOT_FIELD): from.get(crate::bootstrap::INSTALL_ROOT_FIELD).cloned()
                         .unwrap_or_else(|| json!(tg.roots.first())),
                 });
-                if let Err(e) = write_record(&tg, record) {
+                if let Err(e) = write_record(&tg, &record) {
                     log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
                 }
                 log.say(defaults::render("routine.line_rollback_ok", &[("sha", &short(&sha))]));
@@ -1580,7 +1580,7 @@ fn do_install(
         "deploy": jdir.display().to_string(),
         (crate::bootstrap::INSTALL_ROOT_FIELD): tg.roots.first(),
     });
-    if let Err(e) = write_record(tg, record) {
+    if let Err(e) = write_record(tg, &record) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
     }
     log.say(sweep::retained_summary(&tg.state));

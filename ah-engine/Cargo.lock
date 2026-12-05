@@ -78,6 +78,7 @@ dependencies = [
 name = "ah-core"
 version = "0.0.0"
 dependencies = [
+ "ah-installrec",
  "ah-loadscale",
  "ah-shellwords",
  "arc-swap",
@@ -185,6 +186,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ah-installrec"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ah-ipc"
 version = "0.0.0"
 dependencies = [
@@ -268,6 +276,7 @@ dependencies = [
  "ah-agents",
  "ah-checks",
  "ah-core",
+ "ah-installrec",
  "ah-ipc",
  "ah-jev",
  "ah-loadscale",
