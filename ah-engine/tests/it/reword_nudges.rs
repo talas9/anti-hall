@@ -25,7 +25,7 @@ impl Scratch {
     }
 
     fn cmd(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(args)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

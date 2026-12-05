@@ -61,18 +61,26 @@ fn layered_config_hot_swaps_without_dropping_requests() {
     std::fs::create_dir_all(root.join("home").join(".anti-hall")).unwrap();
     std::fs::create_dir_all(&eng).unwrap();
     let (toml, settings) = (eng.join("config.toml"), root.join("home").join(".anti-hall").join("settings.json"));
-    for (k, v) in [
+    let fixture_env = [
         ("HOME", root.join("home").to_string_lossy().to_string()),
         ("AH_ENGINE_DIR", eng.to_string_lossy().to_string()),
         ("AH_ENGINE_CONFIG_WATCH_MS", "50".into()),
         ("AH_ENGINE_CONFIG_DEBOUNCE_MS", "100".into()),
         ("AH_ENGINE_NOSPAWN", "1".into()),
-    ] {
+    ];
+    for (k, v) in &fixture_env {
         // FIXME: Audit that the environment access only happens in single-threaded code.
         unsafe { std::env::set_var(k, v) };
     }
     let daemon = crate::common::Daemon::new(
-        crate::common::engine_command(BIN).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+        crate::common::engine_command(BIN)
+            .envs(fixture_env.iter().cloned())
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
     );
     /// Stops the daemon and collects it (a dead child stays a zombie until waited for, which `reap` would read as alive),
     /// even when an assertion panics.

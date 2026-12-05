@@ -168,7 +168,7 @@ impl Env {
         let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         std::fs::write(&map, serde_json::json!({ "UserPromptSubmit": m }).to_string()).unwrap();
         let payload = serde_json::json!({"session_id": "arch-e2e", "hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": self.repo}).to_string();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "UserPromptSubmit", "--fallback-map", map.to_str().unwrap()])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

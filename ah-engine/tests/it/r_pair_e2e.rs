@@ -45,7 +45,7 @@ impl World {
         let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         let map_path = self.path("map.json");
         std::fs::write(&map_path, serde_json::json!({ event: map }).to_string()).unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--host", host]);
         if !tool.is_empty() {
             c.args(["--tool", tool]);

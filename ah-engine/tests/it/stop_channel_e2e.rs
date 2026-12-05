@@ -14,7 +14,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The text of the note, as the check prints it on stderr (the golden `tasklist-guard` plan-mode case).
 const PLAN_NOTE: &str = "[tasklist-guard] PLAN MODE \u{2014} Stop not blocked (progress-file writes are not possible in plan mode). Track this work as tasks and refresh the progress file once you leave plan mode.";
@@ -131,7 +131,7 @@ impl Rig {
     }
 
     fn run_host(&self, host: &str, event: &str, payload: &Value, env: &[(&str, &str)]) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--host", host])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
@@ -838,7 +838,7 @@ fn settings_set_rejects_a_fraction_for_a_whole_number_limit() {
     let r = Rig::new("set-frac");
     let file = r.home().join(".anti-hall/settings.json");
     let set = |v: &str| {
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["settings", "set", "context.stopContinuationLimit", v])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -864,7 +864,7 @@ fn a_stored_string_limit_is_ignored_by_settings_get() {
     let r = Rig::new("stored-str");
     r.settings(Some(json!({"stopContinuationLimit": "100"})));
     let get = |env: &[(&str, &str)]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["settings", "get", "context.stopContinuationLimit"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

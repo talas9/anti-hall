@@ -168,7 +168,7 @@ fn daemon_idle_exit(root: &Path, tmpdir: Option<&str>) -> Option<u64> {
     let state = root.join("state");
     std::fs::create_dir_all(root.join("home")).unwrap();
     let cmd = || {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())

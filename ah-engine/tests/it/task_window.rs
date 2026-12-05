@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const SID: &str = "0a1b2c3d-1111-2222-3333-444455556666";
 const OLD: &str = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
@@ -152,7 +152,7 @@ impl Scratch {
 
     fn run_check(&self, check: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", check])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

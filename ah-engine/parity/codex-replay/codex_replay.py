@@ -15,7 +15,7 @@ Everything lives under a work directory (default ~/.anti-hall/work/replay-codex,
 of one pristine sandbox, so no side sees state the other wrote and the real HOME / ~/.codex are never written. Python standard
 library only; this is measurement tooling, not part of the shipped plugin.
 """
-import argparse, collections, json, os, random, re, shutil, subprocess, sys, time
+import argparse, collections, json, os, random, re, shutil, subprocess, sys, time, tomllib
 
 HOME = os.path.expanduser('~')
 CODEX_EVENTS = {'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SubagentStart', 'SubagentStop', 'Stop'}
@@ -299,8 +299,11 @@ def run(a):
     os.makedirs(home + '/.claude')
     os.makedirs(home + '/.codex')  # a scratch .codex: the real ~/.codex is never touched
     # Both sides replay the same fixture. A live host session must not identify either child.
-    env = dict(PATH=os.environ.get('PATH', os.defpath), HOME=home, ANTIHALL_INGEST_DRY_RUN='1',
-               NODE_NO_WARNINGS='1', PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
+    with open(os.path.join(plugin, 'engine/defaults/engine.toml'), 'rb') as f:
+        allowed = tomllib.load(f)['test']['engine_env_allow']['value']
+    env = {k: os.environ[k] for k in allowed if k in os.environ}
+    env.setdefault('PATH', os.defpath)
+    env.update(HOME=home, ANTIHALL_INGEST_DRY_RUN='1', NODE_NO_WARNINGS='1', PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
     if a.keep_devswarm:
         env.update((k, v) for k, v in os.environ.items() if k.startswith('DEVSWARM_'))
     table = rows(plugin)

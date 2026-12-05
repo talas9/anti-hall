@@ -70,7 +70,7 @@ impl Scratch {
     }
     fn raw_with_path(&self, extra: &[&str], path: &str) -> std::process::Output {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        Command::new(BIN)
+        crate::common::engine_command(BIN)
             .arg("refresh")
             .args(extra)
             .arg("--json")

@@ -3,10 +3,8 @@
 //! never touched.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 
-use std::process::Command;
-
 fn engine(home: &std::path::Path, args: &[&str]) -> (i32, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let out = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .args(args)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

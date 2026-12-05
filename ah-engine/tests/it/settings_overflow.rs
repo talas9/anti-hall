@@ -5,10 +5,10 @@
 
 use serde_json::json;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn engine(home: &std::path::Path, args: &[&str], stdin: Option<&str>) -> (i32, String) {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .args(args)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -82,7 +82,7 @@ fn edit_guard_hook(tag: &str, settings: &str) -> (i32, String) {
         "tool_input": {"file_path": proj.join("src.txt"), "content": "x"},
     })
     .to_string();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .args(["hook", "--event", "PreToolUse", "--host", "claude"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

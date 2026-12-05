@@ -3,7 +3,6 @@
 //! and the CLI applies the read-only mode centrally, so a read verb added later is caught by the coverage check at the end.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
@@ -98,7 +97,7 @@ fn read_only_verbs_create_no_state_beyond_the_documented_process_audit() {
     std::fs::create_dir_all(&scratch).unwrap();
     let mut wrote = Vec::new();
     for (cmd, args) in runs(&scratch) {
-        let out = Command::new(BIN)
+        let out = crate::common::engine_command(BIN)
             .arg(cmd)
             .args(&args)
             .env_clear()

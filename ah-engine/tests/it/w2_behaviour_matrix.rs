@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -63,7 +63,7 @@ impl World {
         }
     }
     fn check(&self, name: &str, payload: Value, env: &[(&str, &str)], blocked: bool, label: &str) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", name])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

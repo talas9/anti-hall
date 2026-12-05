@@ -618,7 +618,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `daemon.skip_when_client_gone` | `true` |  |  | Stop work on a request whose client has closed the connection and nobody reads the reply: the remaining checks of a request being served (an ack-mode client keeps it open until it has the verdict, so an end-of-stream means it gave up), and a request still queued when its client hung up (a legacy client that timed out and dropped its socket; counted in the daemon stats as gone_skipped). A client that is still waiting, including one waiting out client.slow_fallback_max_ms, is always served. Off runs them all. |
 | `daemon.spawn_cwd_fallback` | `/` |  |  | The working directory of a daemon whose starter has no usable home directory. Otherwise it starts in the home directory: the directory of the hook that spawned it can be a workspace's worktree that is archived and removed while the daemon, and every job it starts, keeps running. |
 | `daemon.spawn_env_allow` | `38 items` |  |  | The only environment variables the daemon (`ah-engine serve`) is started with; everything else of the hook that happened to start it is dropped. A daemon outlives the session that spawned it and serves every later one, so a per-session value left in its environment (the session id, the DevSwarm workspace and role variables, `CLAUDE_PROJECT_DIR`, the git object-store variables of the hook's repository) would be read for all of them: the first session to spawn it would own it. Per-session values reach the checks only with each request (`request_env.allow`). What is kept is what the daemon and the jobs and tools it starts need as the user: the account and search path (HOME, USER, LOGNAME, SHELL, PATH, the temp directory, locale, TZ, XDG_*), the user's git and GitHub credentials (SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_CONFIG_DIR), the engine's own tunables (AH_ENGINE_*, the allocator tuning variables), the plugin root the daemon loads its files from, the user's Jev settings and keys (ANTIHALL_JEV*, CLAUDE_PLUGIN_OPTION_JEV_*, the gateway keys), and the user-level DevSwarm and maintenance tunables. A trailing `*` matches a prefix. |
-| `daemon.spawn_env_deny` | `ANTIHALL_ROLE, ANTIHALL_SESSION_ID, ANTIHALL_CALLER, ANTIHALL_DEVSWARM_SOURCE...` |  |  | Variables the daemon never inherits even when `daemon.spawn_env_allow` matches them by prefix: the ones that name the session, the role or the DevSwarm workspace of whoever started it. Deny wins. |
+| `daemon.spawn_env_deny` | `7 items` |  |  | Variables the daemon never inherits even when `daemon.spawn_env_allow` matches them by prefix: the ones that name the session, the role or the DevSwarm workspace of whoever started it. Deny wins. |
 | `daemon.stall_ms` | `5000` | `AH_ENGINE_STALL_MS` | ms | An accept loop silent for longer than this trips a drain and exit. R0: multiplied by the watchdog's load factor (daemon.watchdog_load_scale_max_permille), as daemon.stuck_ms is. |
 | `daemon.start_fail_exit_code` | `78` |  |  | Exit status when the daemon cannot start (sysexits EX_CONFIG, 78). |
 | `daemon.start_stall_ms` | `60000` | `AH_ENGINE_START_STALL_MS` | ms | How long a starting daemon may take from its start to the accept loop's first round (database open, spool drain, scheduler and wiring start) before the watchdog calls it stalled and restarts it. Longer than daemon.stall_ms because start-up work is not the accept loop and a loaded machine slows it; once the loop has run, daemon.stall_ms applies, and a loop that has returned (a clean drain) is never judged. R0: multiplied by the watchdog load factor (daemon.watchdog_load_scale_max_permille), as daemon.stall_ms is. |
@@ -1099,6 +1099,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `store.mailbox_cap` | `64` |  |  | Most pending (unconsumed) mailbox entries per project. |
 | `store.max_projects` | `256` |  |  | Most project partitions holding a key or a pending message; a write that would start one more is refused. |
 | `store.value_cap` | `65536` |  | bytes | Largest stored value. |
+
+### engine.toml / test
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `test.engine_env_allow` | `8 items` |  |  | Host variables passed to engine test commands and parity replay children. Fixtures supply their own home, plugin root and session settings. |
 
 ### engine.toml / updater
 
@@ -5284,7 +5290,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.recovery_limit_id` | `codex` |  |  | Codex account rate-limit bucket eligible to recover the shared outage. |
 | `codex_handover.recovery_limit_percent` | `100` |  |  | Usage percentage at which a reported Codex quota window is exhausted. |
 | `codex_handover.recovery_max_depth` | `3` |  |  | Maximum directory depth below the Codex sessions root (year/month/day). |
-| `codex_handover.recovery_review_keys` | `rawOutput, reasoningSummary` |  |  | Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage. |
+| `codex_handover.recovery_review_keys` | `rawOutput, reasoningSummary, touchedFiles` |  |  | Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage. |
 | `codex_handover.recovery_rollout_count` | `8` |  |  | Maximum completed rollout candidates inspected for rate-limit evidence, newest first, the active transcript included. |
 | `codex_handover.recovery_sessions_dir` | `.codex/sessions` |  |  | Codex live rollout directory relative to HOME. |
 | `codex_handover.recovery_tail_bytes` | `1048576` |  | bytes | Maximum tail bytes inspected for the newest Codex rate-limit observation. |

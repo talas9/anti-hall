@@ -63,7 +63,7 @@ fn home_with_settings(tag: &str, settings: Option<&str>) -> Home {
 }
 
 fn engine(h: &Home, args: &[&str], extra: &[(&str, &str)]) -> Out {
-    let mut cmd = Command::new(BIN);
+    let mut cmd = crate::common::engine_command(BIN);
     cmd.args(args)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())

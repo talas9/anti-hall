@@ -171,24 +171,28 @@ fn reads_env(l: &str) -> bool {
 /// and the three that only REMOVE variables or whose allowlist drops the key. Everything else goes through `envsnap::process_vars`.
 const LISTING_ALLOW: &[&str] = &["src/envsnap.rs", "src/daemonenv.rs", "src/harness/runner.rs", "src/reqenv.rs"];
 
-/// Whether a line lists the whole environment (`env::vars(`, `env::vars_os(`, a bare path, or a grouped import).
-fn lists_env(l: &str) -> bool {
-    ["env::vars_os", "env::vars"]
-        .iter()
-        .any(|n| l.match_indices(n).any(|(i, _)| !l[i + n.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')))
-        || (l.contains("env::{")
-            && l.split("env::{").nth(1).is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "vars" | "vars_os")))))
+/// Scan whole import statements, including module aliases and multiline use trees.
+fn lists_env(code: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static DIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*(?:vars(?:_os)?\b|\*|\{[^}]*?(?:\bvars(?:_os)?\b|\*))").unwrap());
+    static ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s+as\s+(\w+)").unwrap());
+    let code = code.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    DIRECT.is_match(&code) || ALIAS.captures_iter(&code).any(|m| Regex::new(&format!(r"\b{}\s*::\s*vars(?:_os)?\b", &m[1])).unwrap().is_match(&code))
 }
 
 #[test]
 fn listing_the_environment_is_confined() {
     assert!(lists_env("std::env::vars_os().filter_map(f)") && lists_env("std::env::vars().any(f)") && lists_env("use std::env::{args, vars};"));
+    for form in ["use std::env as e;\ne::vars_os()", "use std::env::*;", "use std::env::{\n args,\n vars as entries,\n};"] {
+        assert!(lists_env(form), "{form}");
+    }
     assert!(!lists_env("std::env::var(\"A\")") && !lists_env("env::var_os(\"A\")") && !lists_env("env::VarsOs"));
     let mut bad = Vec::new();
     for (rel, f) in crate::common::srcroots::rs_files() {
         let text = fs::read_to_string(&f).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap_or("");
-        if code.lines().filter(|l| !l.trim_start().starts_with("//")).any(lists_env) && !LISTING_ALLOW.iter().any(|s| rel.ends_with(s)) {
+        if lists_env(code) && !LISTING_ALLOW.iter().any(|s| rel.ends_with(s)) {
             bad.push(rel);
         }
     }

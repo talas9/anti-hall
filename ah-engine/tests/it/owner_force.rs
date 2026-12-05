@@ -144,7 +144,7 @@ fn a_workspace_childs_self_only_refusal_never_stands_aside_it_asks_its_primary()
 fn run(argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

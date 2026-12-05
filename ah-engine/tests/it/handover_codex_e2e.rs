@@ -43,7 +43,7 @@ impl Env {
 
     fn run(&self, event: &str, id: &str, in_process: bool, payload: &str, extra: &[(&str, &str)]) -> (i32, String, String) {
         let map = self.map(event, id);
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--fallback-map", map.to_str().unwrap()])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
