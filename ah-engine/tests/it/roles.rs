@@ -1196,7 +1196,11 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "git log --grep \"ah-engine migrate\"",
         "cd /tmp && git commit -m \"ah-engine migrate fix\"",
         "echo \"ah-engine migrate\"",
-        "rg \"ah-engine migrate\" docs/",
+        "git commit -am \"fix ah-engine migrate\"",
+        "git commit -qm \"fix ah-engine migrate\"",
+        "git commit -m\"fix ah-engine migrate\"",
+        "git commit -m \"x ah-engine migrate x\" 2>&1",
+        "git commit -m \"x ah-engine migrate x\" >&2",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
@@ -1240,6 +1244,14 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "git -c core.pager=sh log --grep \"ah-engine migrate\"",
         "gh alias set x \"ah-engine migrate\"",
         "git commit -F - -m \"x\" --author \"ah-engine migrate\"",
+        // round 5: rg --pre runs a command; $'..' has an escaped quote the scan does not read; only fd duplication is no redirect
+        "rg --pre 'ah-engine migrate' x",
+        "rg \"ah-engine migrate\" docs/",
+        "echo $'it\\'s'; ah-engine migrate; echo 'x'",
+        "git commit -m \"x ah-engine migrate\" > f; sh f",
+        "git commit -m \"x ah-engine migrate\" &> f; sh f",
+        "git -C repo commit -m \"x ah-engine migrate\"",
+        "git commit -ma \"x ah-engine migrate\"",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }

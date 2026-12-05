@@ -1002,8 +1002,11 @@ var roles = {
   quotedText: function (cmd, q) {
     var spans = roles.quotedSpans(cmd);
     if (q.kind === 'h' || spans.some(function (x) { return x.kind === 'h' || (x.s < q.s && q.s < x.e); })) return false;
+    // `$'...'` (ANSI-C quoting) ends a span at an escaped quote the span scan and the word split do not read: void the exemption
+    if (cmd.indexOf("$'") >= 0) return false;
     var bare = roles.blankClosed(cmd, { s: cmd.length });
-    if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, ''))) return false;
+    // a file-descriptor duplication (`2>&1`, `>&2`, `2>&-`) opens no file and runs nothing: it is no redirect here
+    if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, '').replace(/[0-9]*[<>]&(?:[0-9]+|-)/g, ''))) return false;
     if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
     var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
     var subs = function (w) { return Object.prototype.hasOwnProperty.call(flags, w[0]) ? (Object.prototype.hasOwnProperty.call(flags[w[0]], w[1]) ? flags[w[0]][w[1]] : null) : []; };
@@ -1020,8 +1023,14 @@ var roles = {
     if (!seg || at < 1 || progs.indexOf(w[0]) < 0) return false;
     var allowed = subs(w);
     if (!Object.prototype.hasOwnProperty.call(flags, w[0])) return true;
+    // a text flag, or a bundle of single-letter flags ending in a listed one (`-am`, `-qm`: the last letter takes the value)
+    var textFlag = function (f) {
+      return allowed.indexOf(f) >= 0 || (/^-[A-Za-z]+$/.test(f) && f.length > 2 && allowed.indexOf('-' + f.slice(-1)) >= 0);
+    };
     if (glued && /^-[^=]*=$/.test(w[at]) && allowed.indexOf(w[at].slice(0, -1)) >= 0) return true;
-    return at >= 3 && allowed.indexOf(w[at - 1]) >= 0;
+    // glued short form: `-m"..."`
+    if (glued && at >= 2 && textFlag(w[at])) return true;
+    return at >= 3 && textFlag(w[at - 1]);
   },
   // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
