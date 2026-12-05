@@ -1273,6 +1273,8 @@ impl L {
                     keys: strs(row.get("keys")),
                     values: strs(row.get("values")),
                     unless_values: strs(row.get("unless_values")),
+                    unless_dest: strs(row.get("unless_dest")),
+                    dest_deny: strs(row.get("dest_deny")),
                 })
                 .collect(),
             git_config_env_safe: strs(git.and_then(|g| g.get("config_env_safe"))),

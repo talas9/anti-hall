@@ -3096,6 +3096,30 @@ fn a_queue_only_busy_heartbeat_never_marks_the_daemon_down() {
     }
 }
 
+/// #1257: a stuck queue (a live daemon that answers its beats, accepted work, no reply) holds risky calls only for
+/// `client.queue_hold_max_ms`: past it the run marks the daemon down (counted hold_expired) and the call passes, in both clients. Under
+/// the cap a queued request is still held (the test above).
+#[test]
+fn a_queue_that_outlasts_queue_hold_max_ms_stops_holding_risky_calls() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "stuckqd" } else { "stuckqv" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "qqqqqqqqqq\n");
+        fake_server(&e, || None); // accepts, never answers
+        let now = ah_engine::health::now_ms();
+        let max = ah_engine::defaults::num("client.queue_hold_max_ms");
+        std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+        let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"stuck", "tool_input":{"command":"git stash clear"}})
+            .to_string();
+        let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+        assert_eq!(code, 0, "a queue past client.queue_hold_max_ms no longer holds the call: {}", e.health_log());
+        assert!(e.health_log().contains("hold_expired") || e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists(), "{}", e.health_log());
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
 /// #684 (review of #690, P1-1): an idle beat written BEFORE a worker picked the request up must not fail the call open. The beat is
 /// fresh and idle when the call is sent, a worker takes the request at once and serves it for 600 ms, and the watchdog's next beat
 /// (now busy) comes 700 ms after the idle one, late as under load. The call waits for the real reply: one idle beat is not progress

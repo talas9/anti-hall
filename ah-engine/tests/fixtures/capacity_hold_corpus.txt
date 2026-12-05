@@ -829,3 +829,32 @@ H git fetch --refmap +refs/heads/main:refs/heads/loc origin main
 P git fetch --refmap=refs/heads/main:refs/remotes/origin/main origin main
 P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' fetch
 H git -c remote.origin.fetch='+refs/heads/*:refs/other/*' fetch
+# #1257: git accepts any unambiguous prefix of a long option (--forc, --prune-t, --refm=..), a refspec exemption needs a destination
+# under refs/remotes/ that cannot climb out of it, and `remote -v update` fetches like `remote update`.
+H git fetch --forc origin
+H git fetch --fo origin
+H git fetch --prune-t origin
+H git fetch --refm=+refs/heads/main:refs/heads/loc origin main
+H git fetch --refm +refs/heads/main:refs/heads/loc origin main
+H git fetch --refmap=+refs/heads/*:refs/remotes/origin/* origin
+H git fetch --refm=+refs/heads/*:refs/remotes/origin/* origin
+P git fetch --refm=refs/heads/main:refs/remotes/origin/main origin main
+P git fetch --dry --forc origin
+P git fetch --refetch origin
+P git fetch --prune origin
+H git clean --forc
+H git reset --har
+H git branch -d --forc x
+H git checkout --forc x
+H git tag --dele v1
+H git worktree remove --forc x
+H git restore --worktr f
+H git switch --discard-c x
+P git clean --dry-run --forc
+H git -c remote.origin.fetch='+refs/heads/*:refs/remotes/../heads/*' fetch
+H git -c remote.origin.fetch='+a:refs/remotes/x:refs/heads/main' fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/../../heads/*' fetch
+P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' remote update
+H git -c fetch.pruneTags=true remote -v update
+H git -c remote.origin.pruneTags=true remote -v update origin
+P git -c fetch.pruneTags=false remote -v update

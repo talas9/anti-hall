@@ -35,13 +35,36 @@ pub struct GitHold {
 }
 
 impl GitHold {
+    /// Git accepts any unambiguous prefix of a long option (`--forc` is `--force`, `--refm=x` is `--refmap=x`). `word` is a long
+    /// option, optionally with `=value`; this returns its spelling under each long option of the row (its `any`, `all`, `unless`
+    /// and `value_opts` entries) that the option name is a proper prefix of. A prefix two options share is ambiguous: git refuses
+    /// it, and every candidate is returned here, so a refused spelling is held rather than passed. Short options, `--` and an exact
+    /// option name return nothing (the word matches as itself).
+    fn expand_long(&self, word: &str) -> Vec<String> {
+        let Some(body) = word.strip_prefix("--").filter(|b| !b.is_empty()) else { return Vec::new() };
+        let (name, tail) = body.split_once('=').map_or((body, ""), |(n, _)| (n, &word[2 + n.len()..]));
+        let mut found: Vec<String> = Vec::new();
+        for pattern in self.any.iter().chain(&self.all).chain(&self.unless).chain(&self.value_opts) {
+            let Some(long) = pattern.strip_prefix("--") else { continue };
+            let long = long.split_once('=').map_or(long, |(n, _)| n).trim_end_matches('*');
+            if long.len() > name.len() && long.starts_with(name) {
+                let full = format!("--{long}{tail}");
+                if !found.contains(&full) {
+                    found.push(full);
+                }
+            }
+        }
+        found
+    }
+
     fn matches(&self, args: &[(String, bool, String)]) -> bool {
         let mut skip = false;
         let mut words = Vec::new();
         // A long option's operand stays data (it never matches as a flag), but its `--opt=operand` spelling is matched, so a row can
-        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form.
+        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form. The spellings of an
+        // abbreviated option ([`Self::expand_long`]) are matched the same way.
         let mut joined: Vec<String> = Vec::new();
-        let mut pending: Option<&str> = None;
+        let mut pending: Option<String> = None;
         for (word, ..) in args {
             if std::mem::take(&mut skip) {
                 if let Some(opt) = pending.take() {
@@ -49,9 +72,13 @@ impl GitHold {
                 }
                 continue;
             }
-            if self.value_opts.contains(word) {
+            let full = self.expand_long(word);
+            joined.extend(full.iter().cloned());
+            // an option that takes its value as the next word, spelled in full or abbreviated (`--refm +x:y`)
+            let value_opt = if self.value_opts.contains(word) { Some(word.clone()) } else { full.iter().find(|f| self.value_opts.contains(f)).cloned() };
+            if let Some(opt) = value_opt.filter(|_| !word.contains('=')) {
                 skip = true;
-                pending = word.starts_with("--").then_some(word.as_str());
+                pending = opt.starts_with("--").then_some(opt);
                 continue;
             }
             // In a short cluster, an option taking a value consumes its suffix (-ef, -qef).
@@ -102,6 +129,12 @@ pub struct GitConfigHold {
     pub values: Vec<String>,
     /// Values that prove the setting cannot enable the destructive behavior (the same patterns as `values`).
     pub unless_values: Vec<String>,
+    /// A refspec value (`[+]src:dst`) is exempt when it has exactly one `:` and its destination (the text after it) starts with one
+    /// of these prefixes (`refs/remotes/`) and holds none of `dest_deny`. A glob over the whole value is not enough: `+a:refs/remotes/x:refs/heads/main`
+    /// and `+refs/heads/*:refs/remotes/../heads/*` both contain the prefix and still write a local branch.
+    pub unless_dest: Vec<String>,
+    /// Text a destination must not contain (`..`: it climbs out of the prefix).
+    pub dest_deny: Vec<String>,
 }
 
 impl GitConfigHold {
@@ -134,6 +167,14 @@ impl GitConfigHold {
             })
             && self.values.iter().any(|pattern| Self::value_is(pattern, value))
             && !self.unless_values.iter().any(|safe| Self::value_is(safe, value))
+            && !self.dest_is_safe(value)
+    }
+
+    /// Whether `value` is a refspec whose only possible destination lies under one of `unless_dest` (see the field).
+    fn dest_is_safe(&self, value: &str) -> bool {
+        let mut parts = value.split(':');
+        let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return false };
+        self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) && !self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
     }
 }
 

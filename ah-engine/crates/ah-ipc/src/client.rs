@@ -288,8 +288,13 @@ fn set_read_timeout_if_open(s: &UnixStream, t: Duration) -> std::io::Result<()> 
 /// The whole wait window passed with no reply. When the daemon's latest beat says accepted work was queued behind busy workers, the
 /// silence is queue depth, not a dead daemon: the exchange ends as [`Exch::QueueIdle`], which keeps the capacity classifier but never
 /// lets `client.load_hold_max_ms` mark the daemon down. Any other silence stays [`Exch::Slow`].
+///
+/// #1257: the `queued` beat counts only while it is fresh (not older than `client.heartbeat_stale_ms`; 0 = no age limit). A beat that
+/// stopped being rewritten (a stopped or wedged daemon) says nothing about the queue, whatever it last said; `stalled`'s own age bound
+/// is off when `client.progress_stale_ms` is 0, so this one cannot lean on it.
 fn window_expired(why: String) -> Exch {
-    if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
+    let stale = defaults::millis("client.heartbeat_stale_ms");
+    if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued && (stale.is_zero() || h.age <= stale)) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
 }
 
 fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
@@ -704,6 +709,18 @@ fn breaker_daemon_there() -> bool {
 /// `client.load_hold_gap_ms` since the last hold (an idle session, an old run nothing answered after) starts a new run, so a stale
 /// run never lets the next risky call through.
 fn load_hold_expired() -> bool {
+    hold_run_exceeds("client.load_hold_max_ms")
+}
+
+/// #1257: [`load_hold_expired`] for a call that waited behind a queue the daemon reported (a `queued` or idle beat, [`Exch::QueueIdle`]):
+/// the daemon is answering its beats, so the longer `client.queue_hold_max_ms` bounds the run. Without a bound a stuck queue (accepted
+/// work, no busy worker, a live watchdog) held every risky call for as long as it lasted. 0 = no cap.
+fn queue_hold_expired() -> bool {
+    hold_run_exceeds("client.queue_hold_max_ms")
+}
+
+/// Record this hold in the continuous run and say whether the run is now longer than `cap_key` allows (0 = never).
+fn hold_run_exceeds(cap_key: &str) -> bool {
     let p = state_file("load_hold_since");
     let now = health::now_ms();
     let text = std::fs::read_to_string(&p).unwrap_or_default();
@@ -716,7 +733,7 @@ fn load_hold_expired() -> bool {
     };
     crate::discard::harmless(crate::limits::ensure_private_dir(&paths::dir())); // keep: the write below reports failure by absence
     crate::discard::logged("load_hold_since_write", crate::atomic::write(&p, format!("{since} {now}")));
-    let max = defaults::num("client.load_hold_max_ms");
+    let max = defaults::num(cap_key);
     max != 0 && now.saturating_sub(since) > max
 }
 
@@ -1182,8 +1199,10 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // #910: the same continuous-run cap as a failed exchange, on every late reply (each one holds a risky guard call, and a
             // single session's late replies may never trip the streak): a daemon that stays slow past client.load_hold_max_ms with
             // no OK reply is treated as down and this call passes, so it cannot hold risky calls forever
-            // Fresh idle beats are also consistent with a queued request. Keep the slow-streak backoff, but never mark it down for age alone.
-            if !queue_idle && load_hold_expired() {
+            // Fresh idle beats are also consistent with a queued request: a deep queue is no reason to mark the daemon down at the usual cap,
+            // but a queue that outlasts client.queue_hold_max_ms is stuck, and the call passes (#1257). Keep the slow-streak backoff meanwhile.
+            let capped = if queue_idle { queue_hold_expired() } else { load_hold_expired() };
+            if capped {
                 clear_slow_streak();
                 mark_daemon_down(&why, "hold_expired");
             } else {
