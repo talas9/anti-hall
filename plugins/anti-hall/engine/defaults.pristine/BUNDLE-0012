@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-migrate.toml	23179	42c0f97120671a2251b7bf18e59454664410cb71fd9c6b2a2c37ed833e5b757c
+migrate.toml	23340	09da1d3158be7776c0792d79d38c66bd62c3d60351f3f8e4b9275a88e6d00ab2
 # ah-engine shipped defaults for `ah-engine migrate` and the repair pass of `ah-engine doctor --repair` (D81): the persisted-state
 # migrations and sweeps the Node doctor ran, as the engine runs them. Names and numbers here are the Node plugin's own (the
 # on-disk layout under ~/.anti-hall, the retention windows, the marker file); the row texts the engine prints are Node's too, so
@@ -178,6 +178,7 @@ value = [
   { id = "sweep-send-receipts", dir = "send-receipts", devswarm = true, suffix = ".json", env = "ANTIHALL_DEVSWARM_SEND_RECEIPT_RETENTION_DAYS", key = "sendReceiptRetentionDays", days = 7 },
   { id = "sweep-auto-handover-state", dir = "auto-handover", devswarm = false, suffix = ".json", env = "ANTIHALL_AUTO_HANDOVER_STATE_RETENTION_DAYS", key = "", days = 30 },
   { id = "sweep-context-pct-state", dir = "context-pct", devswarm = false, suffix = ".json", env = "ANTIHALL_CONTEXT_PCT_STATE_RETENTION_DAYS", key = "", days = 30 },
+  { id = "sweep-context-pct-tmp", dir = "context-pct", devswarm = false, suffix = ".tmp", env = "ANTIHALL_CONTEXT_PCT_TMP_RETENTION_DAYS", key = "", days = 1 },
   { id = "sweep-child-gate", dir = "child-gate", devswarm = true, suffix = ".json", env = "ANTIHALL_DEVSWARM_CHILD_GATE_RETENTION_DAYS", key = "childGateRetentionDays", days = 14 },
 ]
 
