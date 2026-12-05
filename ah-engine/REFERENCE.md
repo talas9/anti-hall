@@ -149,6 +149,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--offset` | `query` | Rows to skip before the page starts (`query`). |
 | `--older-than` | `devswarm` | Only items older than this many days (`devswarm plan-prune`). |
 | `--out` | `docs` | Write generated documentation to the named output file. |
+| `--owner-force` |  | Run a refused engine call once because the owner asked for it in chat (an agent adds it after the verb; the engine removes it before the call is judged or run, and it works only with a one-shot grant minted for that exact call). Setting: `owner_force.flag`. |
 | `--part` | `describe` | Comma-separated parts of the self-description to return (`describe`). |
 | `--plan` | `devswarm` | The nonce printed by `plan-prune`, proving the prune was planned first (`devswarm prune`). |
 | `--plugin-root` | `doctor`, `migrate` | Plugin directory whose files are read, before anything is loaded. |
@@ -6405,7 +6406,53 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_role.wake_child_flag` | ` --child` |  |  | The child-mode suffix of the inbox tick command in live-watcher SessionStart instructions. |
 | `devswarm_role.watcher_verb` | `devswarm wake-watch --auto` |  |  | The verbs after the engine binary for the mailbox watcher (the {wverb} part; the {watcher} text is the shell-quoted binary path then these verbs). |
 
-### roles.toml / owner_force
+### roles.toml / roles
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?(?:ah-engine\|ah-hook)(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words). |
+| `roles.branch_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable that is non-empty in a DevSwarm workspace child (and empty in a Primary). |
+| `roles.builder_env` | `DEVSWARM_BUILDER_ID` |  |  | Environment variable holding the caller's own workspace id: what a workspace child may act on. |
+| `roles.cli_cmd` | `ah-engine {verb}` |  |  | How a verb is typed, for the skills. |
+| `roles.declared_env` | `ANTIHALL_ROLE` |  |  | Environment variable a wrapper may set to declare the caller's role on the command line (a role name from roles.names). It can only narrow what the environment says is possible, never name a role the detection ruled out: a workspace child stays a workspace child. |
+| `roles.describe` | `4 entries` |  |  | What each role is, in one line (shown in the role note and the engine skill). |
+| `roles.describe_short` | `1 entries` |  |  | What a role is, in a few words, for the one-line role note. Only the roles listed here get the one-line note (the others keep the full note). |
+| `roles.digest_budget` | `1400` |  | bytes | Size limit of the rule digest in bytes (the essentials injected at session start and after compaction). A test fails when the generated digest is over it. |
+| `roles.event_emitted_full` | `emitted_full` |  |  | Counter event: the full role note (with the verb list) was sent. |
+| `roles.event_emitted_short` | `emitted_short` |  |  | Counter event: the one-line role note was sent. |
+| `roles.groups` | `16 entries` |  |  | The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`). |
+| `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
+| `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
+| `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
+| `roles.matrix` | `68 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
+| `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
+| `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
+| `roles.msg_note_short` | `anti-hall engine: role {role} ({what}). Engine guide: {skill}.` |  |  | The one-line role note for a role listed in roles.describe_short. Placeholders: {role}, {what}, {skill}. |
+| `roles.msg_refuse` | `anti-hall engine: `{verb}` is not available to {role} sessions. Who may run i...` |  |  | Refusal when the caller's role may not run a verb. Placeholders: {verb}, {role}, {allowed}, {why}. |
+| `roles.msg_refuse_self` | `anti-hall engine: `{verb}` from a workspace child may only act on itself ({se...` |  |  | Refusal when a workspace child names another workspace. Placeholders: {verb}, {target}, {self}. |
+| `roles.msg_why_other` | `This role is not on the verb's list in roles.matrix.` |  |  | The reason in msg_refuse when the role is simply not on the verb's list. |
+| `roles.msg_why_owner` | `It changes or removes state, so it is reserved for the main session; ask it t...` |  |  | The reason in msg_refuse when the verb or argument is owner-level. |
+| `roles.names` | `subagent, workspace, codex, main` |  |  | The caller roles, most specific first when two apply (a workspace child that is a Codex session is a workspace child). |
+| `roles.note_max` | `900` |  |  | Longest role note, in characters; the verb list is shortened to fit. |
+| `roles.note_short_what` | `a subagent is told its role and where the engine guide is, in one line, not t...` |  |  | The registry text of the one-line role note (guard_rules.rules, roles.note_short): what it tells a subagent. |
+| `roles.owner_roles` | `codex, main` |  |  | The roles allowed to run a verb with one of its owner_args. |
+| `roles.refuse_exit` | `77` |  |  | Exit status of the command line when the caller's role may not run the verb. |
+| `roles.script_words` | `eval` |  |  | Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text. |
+| `roles.self_flags` | `--id, --workspace, --builder` |  |  | Command-line flags whose value names a workspace; a workspace child may only name itself there. |
+| `roles.skill_budget` | `3 entries` |  |  | Size limits of the generated skills, in bytes of SKILL.md: the main skill must stay tiny, a sub-skill bounded. A test fails when a generated skill is over its limit; shrink the area (split it into two) rather than raise the number. |
+| `roles.skill_frontmatter` | `---\nname: {name}\ndescription: "{description}"\n---\n\n` |  |  | Front matter of a generated skill. Placeholders: {name}, {description}. |
+| `roles.skill_host` | `2 entries` |  |  | Per host: where the generated skill files go under the plugin root, the skill folder name prefix, the command that names a skill in prose and the front matter name prefix. Codex skills are folders named anti-hall-<skill>. |
+| `roles.skill_labels` | `13 entries` |  |  | Labels the generated skills use. `roles_head` heads the role table, `verbs_head` the verb table, `guards_head` the guard list, `settings_head` the switches, `none` marks an empty cell, `yes` an allowed role, `self` a self-only role. |
+| `roles.stock_describe` | `4 entries` |  |  | The stock value of roles.describe, by role. The one-line role note replaces the full note for a role only while that role's roles.describe entry still equals its entry here; an edited description always wins. |
+| `roles.stock_texts` | `5 entries` |  |  | The stock value of every other text or limit the full role note reads: msg_note, msg_note_more, msg_none, note_max and the rendered skill reference per host (from skill_host and main_skill). The one-line role note replaces the full note only while ALL of these still hold their stock values (and the role's roles.describe entry equals roles.stock_describe); an edit of any of them keeps the full, edited note. |
+| `roles.summary_guard` | `PreToolUse on Bash: refuses an ah-engine command the caller's role may not ru...` |  |  | One-line description of the engine-role-guard check in the generated reference. |
+| `roles.summary_note` | `SessionStart and SubagentStart context: tells the session its role, the engin...` |  |  | One-line description of the engine-role-note check in the generated reference. |
+| `roles.sw_guard` | `5 entries` |  |  | Switch context.roleGuard (default on): off lets every role run every engine verb (the PreToolUse Bash check and the command-line check step aside). |
+| `roles.sw_note` | `5 entries` |  |  | Switch context.roleNote (default on): off stops the SessionStart / SubagentStart role note. |
+| `roles.sw_note_short` | `5 entries` |  |  | Switch context.roleNoteShort (default on): a role listed in roles.describe_short gets the one-line role note (roles.msg_note_short) instead of the full note with the verb list, but only while every text and limit the full note reads (roles.msg_note, msg_note_more, msg_none, note_max, the skill reference, and that role's roles.describe entry) still holds its stock value (roles.stock_texts, roles.stock_describe); an edit of any of them keeps the full, edited note. Off gives every role the full note (the earlier behaviour). |
+
+### owner_force.toml / owner_force
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
@@ -6474,52 +6521,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.sw_main` | `5 entries` |  |  | Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on. |
 | `owner_force.verbs` | `*` |  |  | The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything). |
 | `owner_force.verbs_all` | `*` |  |  | The owner_force.verbs entry that means every verb. |
-
-### roles.toml / roles
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?(?:ah-engine\|ah-hook)(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words). |
-| `roles.branch_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable that is non-empty in a DevSwarm workspace child (and empty in a Primary). |
-| `roles.builder_env` | `DEVSWARM_BUILDER_ID` |  |  | Environment variable holding the caller's own workspace id: what a workspace child may act on. |
-| `roles.cli_cmd` | `ah-engine {verb}` |  |  | How a verb is typed, for the skills. |
-| `roles.declared_env` | `ANTIHALL_ROLE` |  |  | Environment variable a wrapper may set to declare the caller's role on the command line (a role name from roles.names). It can only narrow what the environment says is possible, never name a role the detection ruled out: a workspace child stays a workspace child. |
-| `roles.describe` | `4 entries` |  |  | What each role is, in one line (shown in the role note and the engine skill). |
-| `roles.describe_short` | `1 entries` |  |  | What a role is, in a few words, for the one-line role note. Only the roles listed here get the one-line note (the others keep the full note). |
-| `roles.digest_budget` | `1400` |  | bytes | Size limit of the rule digest in bytes (the essentials injected at session start and after compaction). A test fails when the generated digest is over it. |
-| `roles.event_emitted_full` | `emitted_full` |  |  | Counter event: the full role note (with the verb list) was sent. |
-| `roles.event_emitted_short` | `emitted_short` |  |  | Counter event: the one-line role note was sent. |
-| `roles.groups` | `16 entries` |  |  | The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`). |
-| `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
-| `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
-| `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
-| `roles.matrix` | `68 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
-| `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
-| `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
-| `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
-| `roles.msg_note_short` | `anti-hall engine: role {role} ({what}). Engine guide: {skill}.` |  |  | The one-line role note for a role listed in roles.describe_short. Placeholders: {role}, {what}, {skill}. |
-| `roles.msg_refuse` | `anti-hall engine: `{verb}` is not available to {role} sessions. Who may run i...` |  |  | Refusal when the caller's role may not run a verb. Placeholders: {verb}, {role}, {allowed}, {why}. |
-| `roles.msg_refuse_self` | `anti-hall engine: `{verb}` from a workspace child may only act on itself ({se...` |  |  | Refusal when a workspace child names another workspace. Placeholders: {verb}, {target}, {self}. |
-| `roles.msg_why_other` | `This role is not on the verb's list in roles.matrix.` |  |  | The reason in msg_refuse when the role is simply not on the verb's list. |
-| `roles.msg_why_owner` | `It changes or removes state, so it is reserved for the main session; ask it t...` |  |  | The reason in msg_refuse when the verb or argument is owner-level. |
-| `roles.names` | `subagent, workspace, codex, main` |  |  | The caller roles, most specific first when two apply (a workspace child that is a Codex session is a workspace child). |
-| `roles.note_max` | `900` |  |  | Longest role note, in characters; the verb list is shortened to fit. |
-| `roles.note_short_what` | `a subagent is told its role and where the engine guide is, in one line, not t...` |  |  | The registry text of the one-line role note (guard_rules.rules, roles.note_short): what it tells a subagent. |
-| `roles.owner_roles` | `codex, main` |  |  | The roles allowed to run a verb with one of its owner_args. |
-| `roles.refuse_exit` | `77` |  |  | Exit status of the command line when the caller's role may not run the verb. |
-| `roles.script_words` | `eval` |  |  | Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text. |
-| `roles.self_flags` | `--id, --workspace, --builder` |  |  | Command-line flags whose value names a workspace; a workspace child may only name itself there. |
-| `roles.skill_budget` | `3 entries` |  |  | Size limits of the generated skills, in bytes of SKILL.md: the main skill must stay tiny, a sub-skill bounded. A test fails when a generated skill is over its limit; shrink the area (split it into two) rather than raise the number. |
-| `roles.skill_frontmatter` | `---\nname: {name}\ndescription: "{description}"\n---\n\n` |  |  | Front matter of a generated skill. Placeholders: {name}, {description}. |
-| `roles.skill_host` | `2 entries` |  |  | Per host: where the generated skill files go under the plugin root, the skill folder name prefix, the command that names a skill in prose and the front matter name prefix. Codex skills are folders named anti-hall-<skill>. |
-| `roles.skill_labels` | `13 entries` |  |  | Labels the generated skills use. `roles_head` heads the role table, `verbs_head` the verb table, `guards_head` the guard list, `settings_head` the switches, `none` marks an empty cell, `yes` an allowed role, `self` a self-only role. |
-| `roles.stock_describe` | `4 entries` |  |  | The stock value of roles.describe, by role. The one-line role note replaces the full note for a role only while that role's roles.describe entry still equals its entry here; an edited description always wins. |
-| `roles.stock_texts` | `5 entries` |  |  | The stock value of every other text or limit the full role note reads: msg_note, msg_note_more, msg_none, note_max and the rendered skill reference per host (from skill_host and main_skill). The one-line role note replaces the full note only while ALL of these still hold their stock values (and the role's roles.describe entry equals roles.stock_describe); an edit of any of them keeps the full, edited note. |
-| `roles.summary_guard` | `PreToolUse on Bash: refuses an ah-engine command the caller's role may not ru...` |  |  | One-line description of the engine-role-guard check in the generated reference. |
-| `roles.summary_note` | `SessionStart and SubagentStart context: tells the session its role, the engin...` |  |  | One-line description of the engine-role-note check in the generated reference. |
-| `roles.sw_guard` | `5 entries` |  |  | Switch context.roleGuard (default on): off lets every role run every engine verb (the PreToolUse Bash check and the command-line check step aside). |
-| `roles.sw_note` | `5 entries` |  |  | Switch context.roleNote (default on): off stops the SessionStart / SubagentStart role note. |
-| `roles.sw_note_short` | `5 entries` |  |  | Switch context.roleNoteShort (default on): a role listed in roles.describe_short gets the one-line role note (roles.msg_note_short) instead of the full note with the verb list, but only while every text and limit the full note reads (roles.msg_note, msg_note_more, msg_none, note_max, the skill reference, and that role's roles.describe entry) still holds its stock value (roles.stock_texts, roles.stock_describe); an edit of any of them keeps the full, edited note. Off gives every role the full note (the earlier behaviour). |
 
 ### lane_waste.toml / cache_wait
 
@@ -17324,11 +17325,11 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |
 | `mesh_noise_lookalike_kept` | counter | rows | kind | Rows or lines that start with a system prefix (poke, wake) but carry a mail provenance (an mtype, or a non-Primary sender), so they were counted as unread mail, by kind. |
 | `mesh_unread_position_unknown` | counter | counts | site | Unread counts reported unknown because the saved store read position was past the partition's message count, by site (count_for, union_of, shared_unread). |
+| `role_note_emitted` | counter | notes | form | Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list). |
 | `owner_force_minted` | counter | grants |  | Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window). |
 | `owner_force_primary_reused` | counter | prompts |  | Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the role lookup gave no answer (the host CLI failed, timed out or could not run, or the trust gate held the lookup op; not told apart) and the same session under the same harness process was resolved as the Primary before. |
 | `owner_force_refused` | counter | asks | reason | Owner-force mints or uses refused, by reason (owner_force.reason_*). |
 | `owner_force_used` | counter | grants |  | Owner-force grants used by the command line. |
-| `role_note_emitted` | counter | notes | form | Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list). |
 | `lane_test_block` | counter | blocks | label, shared_lock | Suite-scale test runs blocked for a subagent by lane-test-guard, by runner label and whether the runner queues behind the shared build lock (#621). |
 | `lane_test_lockfree_allowed` | counter | calls | label | Suite-scale runs of a lock-free runner allowed because lane_test.sw_lock_bound_only is on, by runner label (#621). |
 | `wide_search_depth_bounded` | counter | calls | cmd | Searches under a forbidden root allowed because a depth limit within wide_search.depth_allow_max bounds them (#623), by command. |

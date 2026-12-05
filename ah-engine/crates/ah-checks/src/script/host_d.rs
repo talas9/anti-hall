@@ -536,7 +536,12 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
     h.set("repoRoot", Function::new(c.clone(), |cwd: String| repo_root(&cwd))?)?;
     h.set("dateParse", Function::new(c.clone(), |text: String| date_parse(&text))?)?;
     h.set("readEnd", Function::new(c.clone(), |path: String, bytes: f64| read_end(&path, bytes))?)?;
-    h.set("newestFile", Function::new(c.clone(), |path: String, prefix: String, suffix: String, depth: f64, excluded: String| newest_file(&path, &prefix, &suffix, depth, &excluded))?)?;
+    h.set(
+        "newestFile",
+        Function::new(c.clone(), |path: String, prefix: String, suffix: String, depth: f64, excluded: String| {
+            newest_file(&path, &prefix, &suffix, depth, &excluded)
+        })?,
+    )?;
     h.set(
         "isExecutable",
         Function::new(c.clone(), |path: String| crate::checks::jsport::fsx::is_file(&path) && crate::checks::jsport::fsx::is_executable(&path))?,

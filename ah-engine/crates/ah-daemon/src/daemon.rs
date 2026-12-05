@@ -3552,7 +3552,7 @@ mod tests {
         assert_eq!(ctl(&["--owner-force"]), refused, "nothing minted for session B's harness process");
         crate::ownerforce::set_anchor_override(Some((4242, 77)));
         assert!(crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"));
-        assert_eq!(ctl(&["--other"]), refused, "another call");
+        assert_eq!(ctl(&["--limit"]), refused, "another call");
         assert_eq!(ctl(&["--owner-force"]), granted);
         assert_eq!(ctl(&["--owner-force"]), refused, "one shot");
         crate::ownerforce::set_anchor_override(None);

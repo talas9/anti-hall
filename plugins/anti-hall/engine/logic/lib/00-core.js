@@ -1018,7 +1018,7 @@ var roles = {
   },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
   // quoted text counts only where the shell would run it (quotedRuns).
-  // Owner force (roles.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
+  // Owner force (owner_force.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
   // and the one-shot grants the daemon mints for one command's exact forced calls of the payload's session (never the environment's).
   forceFlag: function () { return ah.cfg('owner_force.flag'); },
   forceStrip: function (args) { var f = roles.forceFlag(); return args.filter(function (a) { return a !== f; }); },

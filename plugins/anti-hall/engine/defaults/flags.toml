@@ -89,6 +89,10 @@ value = "--fix"
 doc = "Go past the usual skip: `gh poll` polls now, `handovers index` rebuilds every day, `devswarm register-primary` overrides the existing registration."
 value = "--force"
 
+[flag.owner-force]
+doc = "Run a refused engine call once because the owner asked for it in chat (an agent adds it after the verb; the engine removes it before the call is judged or run, and it works only with a one-shot grant minted for that exact call). Setting: `owner_force.flag`."
+value = "--owner-force"
+
 [flag.for]
 doc = "How long a runtime switch stays on (`ctl profile on --for 10m`: a number with an optional ms, s, m or h suffix; a bare number is seconds)."
 value = "--for"

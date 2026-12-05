@@ -1,7 +1,7 @@
 // check = "engine-role-guard" (PreToolUse on Bash; engine-only, no Node twin). Refuses an engine command that the caller's role may
 // not run, per roles.matrix: a subagent from the payload, a workspace child from the environment. The command line enforces the same
 // matrix for what the environment alone proves. Engine calls are found after shell normalisation (roles.engineCalls: quotes, escapes,
-// variables the command assigns, wrappers, `sh -c`, `eval`, `$(...)`), never on literal text. Texts, the matrix and the switch: roles.toml.
+// variables the command assigns, wrappers, `sh -c`, `eval`, `$(...)`), never on literal text. Texts, the matrix and the switch: roles.toml; the owner-force settings: owner_force.toml.
 'use strict';
 
 function decide(p, opts) {

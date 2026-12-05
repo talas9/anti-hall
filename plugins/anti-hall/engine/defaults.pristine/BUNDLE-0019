@@ -1,0 +1,927 @@
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
+web_ops.toml	14930	6d1510a09260d69c51ce442523fd2a3fc1a41873e696ecf1663bde8680e41bd7
+# ah-engine shipped defaults for the Command Center's Accounts & usage, Updates and Logs screens (ah-web, GH #266). Format: see the
+# header of engine.toml. `ah-web` reads this file itself (named by web.ops_cfg_rel) at start-up and whenever web.toml changes; the
+# page gets its texts merged into the `ui` labels and the numbers from /api/ops/config. Nothing here is a credential: the screens
+# never read a token or a key.
+
+[web.ops.usage_cache_rel]
+doc = "The usage cache the limit-conserve and spawn-usage checks read (the same file as ctxbudget.usage_cache), relative to the home directory. It holds percentages and reset times only."
+value = ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json"
+
+[web.ops.usage_cache_max_bytes]
+doc = "Largest usage cache read; a bigger file shows as unavailable."
+value = 262144
+unit = "bytes"
+
+[web.ops.usage_stale_ms]
+doc = "A usage cache older than this is shown as stale (the same limit as ctxbudget.usage_max_stale_ms)."
+value = 21600000
+unit = "ms"
+
+[web.ops.usage_warn_pct]
+doc = "Usage percent from which a bucket turns amber and says it is approaching its limit."
+value = 70
+
+[web.ops.usage_bad_pct]
+doc = "Usage percent from which a bucket turns red (the limit-conserve threshold default, limitConserve.threshold)."
+value = 85
+
+[web.ops.usage_buckets]
+doc = "The fixed buckets of the usage cache: id, the cache field holding the percent, the field holding the reset time, and the ui text key of its name."
+value = [{ id = "five_hour", pct = "fiveHourPercent", resets = "fiveHourResetsAt", label_key = "ops_bucket_five_hour" }, { id = "weekly", pct = "weeklyPercent", resets = "weeklyResetsAt", label_key = "ops_bucket_weekly" }]
+
+[web.ops.usage_scoped_field]
+doc = "The usage cache field holding the per-model weekly buckets (each with id, label, percent, resetsAt)."
+value = "scopedWeeklyBuckets"
+
+[web.ops.usage_scoped_keys]
+doc = "Field names inside one per-model bucket: label, percent, resets."
+value = { label = "label", pct = "percent", resets = "resetsAt" }
+
+[web.ops.usage_scoped_active_field]
+doc = "The member of a model-specific bucket that says whether that model's limit is in use."
+value = "isActive"
+
+[web.ops.usage_scoped_hide_idle]
+doc = "A model-specific bucket that is not in use and has nothing used is left out of the gauges."
+value = true
+
+[web.ops.usage_scoped_label_text]
+doc = "How a model-specific bucket is named in the gauges; {label} is the name the usage cache gives it."
+value = "{label} model, weekly (separate limit)"
+
+[web.ops.usage_weekly_bucket]
+doc = "The id of the fixed bucket whose reset time the Telemetry forecast uses, so Accounts and Telemetry read one source."
+value = "weekly"
+
+[web.ops.usage_timestamp_field]
+doc = "The usage cache field holding the time it was read, ms since the epoch."
+value = "timestamp"
+
+[web.ops.usage_data_field]
+doc = "The usage cache field holding the buckets."
+value = "data"
+
+[web.ops.claude_json_rel]
+doc = "The host's account file, relative to the home directory. Only the fields named in web.ops.claude_account_fields, the e-mail address and display name of the logged-in account and a short fingerprint of userID are read out of it; no token or key."
+value = ".claude.json"
+
+[web.ops.claude_json_max_bytes]
+doc = "Largest account file read."
+value = 16777216
+unit = "bytes"
+
+[web.ops.claude_account_fields]
+doc = "The fields of the account file's oauthAccount object that are shown, each with the ui text key of its name (plan and limits, never an identity or a credential)."
+value = [{ field = "organizationType", label_key = "ops_plan" }, { field = "billingType", label_key = "ops_billing" }, { field = "organizationRateLimitTier", label_key = "ops_rate_tier" }, { field = "hasExtraUsageEnabled", label_key = "ops_extra_usage" }]
+
+[web.ops.claude_account_key]
+doc = "The account file's object that exists once the host is logged in."
+value = "oauthAccount"
+
+[web.ops.claude_email_field]
+doc = "The oauthAccount member holding the account's e-mail address (shown as the account's name on the Claude card)."
+value = "emailAddress"
+
+[web.ops.claude_name_field]
+doc = "The oauthAccount member holding the account's display name."
+value = "displayName"
+
+[web.ops.claude_value_labels]
+doc = "Human labels for the raw plan values of the account file. A value not listed here is shown as it is; a listed one shows its label and the raw value only in a tooltip."
+value = { claude_max = "Max", claude_pro = "Pro", claude_team = "Team", claude_enterprise = "Enterprise", stripe_subscription = "Subscription (Stripe)", apple_subscription = "Subscription (Apple)", google_play_subscription = "Subscription (Google Play)", default_claude_max_20x = "Max 20\u00d7", default_claude_max_5x = "Max 5\u00d7", default_claude_pro = "Pro", default_claude_ai = "Free" }
+
+[web.ops.claude_user_key]
+doc = "The account file's top-level id of the logged-in user; only its first characters are shown, as a fingerprint."
+value = "userID"
+
+[web.ops.fingerprint_chars]
+doc = "How many leading characters of the user id the fingerprint shows."
+value = 8
+
+[web.ops.codex_auth_rel]
+doc = "Codex's login file, relative to the home directory. Only its existence and modified time are looked at: it is never opened."
+value = ".codex/auth.json"
+
+[web.ops.cost_ctl]
+doc = "The engine control request that carries the per-agent cost report (its agent_cost member is shown)."
+value = "telemetry summary"
+
+[web.ops.cost_key]
+doc = "The member of the cost request's reply that holds the per-agent cost report."
+value = "agent_cost"
+
+[web.ops.cost_rows]
+doc = "Most agents listed in the cost table (the highest spenders first). The engine's own cost report is capped by agent_tracker.cost_limit."
+value = 50
+
+[web.ops.cost_name_fallback]
+doc = "What an agent with no title is called in the cost table. {dir} is the folder it works in (a workspace's branch folder). Used only when no title exists in the tracker or the DevSwarm name cache."
+value = "{dir}"
+
+[web.ops.cost_name_unknown]
+doc = "What an agent is called in the cost table when it has no title and no folder is known (never its raw id)."
+value = "Agent (not tracked)"
+
+[web.ops.poll_accounts_ms]
+doc = "How often the Accounts screen asks for fresh numbers while it is shown and the tab is visible."
+value = 15000
+unit = "ms"
+
+[web.ops.tick_ms]
+doc = "How often the reset countdowns redraw while the Accounts screen is shown and the tab is visible."
+value = 1000
+unit = "ms"
+
+[web.ops.update_args]
+doc = "The engine arguments of the update check. Must contain --check: the server refuses to run them otherwise, so this button can never apply an update."
+value = ["update", "--check", "--json"]
+
+[web.ops.update_guard_flag]
+doc = "The flag update_args must contain."
+value = "--check"
+
+[web.ops.update_timeout_ms]
+doc = "The update check is abandoned after this long (it fetches from the network)."
+value = 60000
+unit = "ms"
+
+[web.ops.update_min_gap_ms]
+doc = "Least time between two update checks; a button press inside it shows the last result."
+value = 15000
+unit = "ms"
+
+[web.ops.update_text_max]
+doc = "Characters of the check's message kept."
+value = 600
+
+[web.ops.logs_sources]
+doc = "The logs the Logs screen can tail (through the engine's own `diag file`, which scrubs and caps them): id, ui text key, the engine file id, format (tsv or json), then where ts, component, level and text are. tsv fields are column numbers; json fields are member names (text may list several, comma separated, joined by a space). level_mode: rules (substring rules on the level field) or fixed (the level field is itself the level every line has: the debug log carries no level of its own)."
+value = [{ id = "engine", label_key = "ops_src_engine", file = "state:ah-engine.log", format = "tsv", ts = "0", comp = "1", level = "2", text = "3", level_mode = "rules" }, { id = "debug", label_key = "ops_src_debug", file = "state:debug.ndjson", format = "json", ts = "ts", comp = "module", level = "debug", text = "msg,data", level_mode = "fixed" }, { id = "actions", label_key = "ops_src_actions", file = "state:actions.ndjson", format = "json", ts = "ts", comp = "feature", level = "outcome", text = "action,target,reason", level_mode = "rules" }]
+
+[web.ops.logs_unit_from]
+doc = "The raw unit word found after a number in log text, which is shown in a unit a person reads."
+value = "us"
+
+[web.ops.logs_unit_small]
+doc = "The label for that unit below logs_unit_step."
+value = "\u00b5s"
+
+[web.ops.logs_unit_big]
+doc = "The label for the larger unit, from logs_unit_step up."
+value = "ms"
+
+[web.ops.logs_unit_step]
+doc = "How many of the raw unit make one of the larger unit."
+value = 1000
+
+[web.ops.logs_diag_args]
+doc = "The engine arguments that read one log; {file} is the engine file id from web.ops.logs_sources."
+value = ["diag", "file", "{file}", "--json"]
+
+[web.ops.logs_cache_ms]
+doc = "A log read is reused for this long, so several open tabs cost the engine one read."
+value = 1500
+unit = "ms"
+
+[web.ops.logs_timeout_ms]
+doc = "A log read is abandoned after this long."
+value = 5000
+unit = "ms"
+
+[web.ops.logs_max_lines]
+doc = "Most lines one reply carries."
+value = 600
+
+[web.ops.logs_text_max]
+doc = "Characters kept of one line's text."
+value = 400
+
+[web.ops.logs_view_max]
+doc = "Most lines the page keeps and draws; older ones scroll away."
+value = 500
+
+[web.ops.logs_poll_ms]
+doc = "How often the Logs screen asks for new lines while it is shown, following and the tab is visible."
+value = 3000
+unit = "ms"
+
+[web.ops.log_levels]
+doc = "The level names, lowest first. The Logs screen filters at or above one."
+value = ["debug", "info", "warn", "error"]
+
+[web.ops.log_default_level]
+doc = "The level a line gets when no rule matches."
+value = "info"
+
+[web.ops.log_level_rules]
+doc = "Substring rules for level_mode rules, checked in order against the lower-cased level field: the first rule with a matching word sets the level."
+value = [{ level = "error", words = ["error", "fail", "hard", "panic", "crash"] }, { level = "warn", words = ["soft", "late", "slow", "stall", "warn", "retry", "timeout", "unable", "refused", "denied"] }, { level = "debug", words = ["trace", "debug"] }]
+
+[web.ops.idle_shell_state]
+doc = "The host's session status that means a shell command is running (the registry's own word). With a finished turn it makes an agent show as idle, shell running, not running."
+value = "shell"
+
+[web.ops.text]
+doc = "Texts of the Accounts, Updates and Logs screens, merged into the page's ui labels."
+value = { nav_accounts = "Accounts", ops_accounts_title = "Accounts and usage", ops_accounts_hint = "What the engine can see of the logged-in accounts. No token or key is ever read or shown.", ops_claude = "Claude", ops_codex = "Codex", ops_signed_in = "logged in", ops_signed_out = "not logged in", ops_plan = "Plan", ops_fingerprint = "Account id", ops_billing = "Billing", ops_rate_tier = "Limit tier", ops_extra_usage = "Extra usage", ops_yes = "yes", ops_no = "no", ops_codex_signed_in = "login file present", ops_codex_signed_out = "no login file", ops_codex_changed = "login changed", ops_codex_usage = "Codex usage is not reported by the engine", ops_codex_no_details = "Account details not available: the login file keeps only a token, which is never read.", ops_raw_tip = "stored as", ops_email = "Account", ops_name = "Name", ops_usage_title = "Usage", ops_bucket_five_hour = "5-hour", ops_bucket_weekly = "Weekly", ops_resets_in = "resets in", ops_reset_passed = "reset time passed", ops_reset_unknown = "reset time unknown", ops_near_limit = "approaching its limit", ops_at_limit = "at its limit", ops_usage_stale = "stale", ops_usage_age = "read", ops_usage_none = "No usage reading yet", ops_usage_error = "The usage reading failed", ops_cost_title = "Cost per agent", ops_cost_none = "No agent cost recorded yet", ops_cost_agent = "Agent", ops_cost_kind = "Kind", ops_cost_tokens = "Tokens", ops_cost_outcomes = "Outcomes", ops_cost_per = "Tokens per outcome", ops_cost_total = "Total", ops_swap_title = "Switch account", ops_swap_later = "later (#268)", ops_swap_hint = "Hot-swapping the logged-in account is planned. It will not touch credentials from this page.", ops_loading = "Loading", ops_unavailable = "not available", ops_failed = "Could not load this", ops_updates_title = "Updates", ops_updates_hint = "The versions in use and a read-only check for a newer one. Checking never applies an update.", ops_ver_plugin = "Plugin", ops_ver_engine = "Engine", ops_ver_engine_plugin = "Plugin the engine loaded", ops_ver_web = "Dashboard (ah-web)", ops_ver_build = "Engine build", ops_ver_hook = "Hook client", ops_ver_unknown = "not reported", ops_check_button = "Check for updates", ops_checking = "Checking", ops_checking_note = "Reading the installed and the latest version. This takes a few seconds.", ops_check_title = "Last check", ops_check_never = "Not checked in this session", ops_check_installed = "Plugin installed", ops_check_latest = "Plugin latest", ops_check_result = "Result", ops_check_at = "Checked", ops_check_readonly = "Read only: nothing was changed", ops_check_available = "A newer version is available", ops_check_current = "Up to date", ops_check_channel = "Channel", ops_check_unknown = "Cannot tell: no source version to compare with", ops_check_lagging = "Current, but the harness registry and cache disagree (see the note).", ops_check_failed = "The check failed", ops_check_changelog = "What changed", ops_check_changelog_none = "The check does not list what changed. The update command shows the changelog when it applies an update.", ops_check_apply = "To update: run the anti-hall update command in a terminal", ops_skew = "The dashboard and the engine loaded different plugin versions", ops_compat_ok = "Component versions are compatible", ops_logs_title = "Logs", ops_logs_hint = "The tail of the engine's own logs, read through the engine and scrubbed. Newest at the bottom.", ops_src_engine = "Engine log", ops_src_debug = "Debug log", ops_src_actions = "Action log", ops_log_source = "Log", ops_log_level = "Level", ops_log_component = "Component", ops_log_all = "all", ops_log_search = "Filter text", ops_log_pause = "Pause", ops_log_resume = "Resume", ops_log_follow = "Follow", ops_log_lines = "lines", ops_log_shown = "shown", ops_log_empty = "No lines match", ops_log_paused = "paused", ops_log_truncated = "Older lines are cut off; showing the newest", ops_log_clear_filters = "Clear filters", ops_idle_shell = "idle · shell running", ops_idle_shell_tip = "The agent finished its turn; a shell command it started is still running.", ops_check_local_ahead = "You are on a local build newer than the latest published release ({release}). Nothing to update.", ops_check_build = "Engine build", ops_check_source = "Installed from", ops_check_release = "Latest release", ops_source_release = "a GitHub release", ops_source_local = "a local build", ops_source_manual = "by hand (no install record)" }
+|AH-END
+|AH-ENTRY-0
+web_tel.toml	23163	bd539cbf7242a60d528cebf0a4e4f28b146633d061804ab93bbc945a84eaebd1
+# ah-engine shipped defaults for the Command Center's Telemetry and Impact screens (ah-web). Format: see the header of engine.toml.
+# `ah-web` reads this file next to web.toml (start-up, and again when it changes); the compiled server and page carry none of these
+# numbers, sentences or metric definitions. Edit here, reload the page.
+#
+# Metric sources (what a daily series is read from, one engine `telemetry summary` window per day):
+#   invocations              all hook decisions
+#   outcome:<name>           decisions with that outcome (allow, advise, block, defer, error, skip, timeout)
+#   kind:<name>              events of that kind (check, act, agent, jev, route, spill, ...)
+#   hook:<check>:n           times one check ran
+#   hook:<check>:<outcome>   times one check ended in that outcome
+#   jev:calls                Jev judgements asked
+
+[webtel.series_days]
+doc = "How many days (today included) the daily series and the period comparisons look back. Needs the engine's telemetry retention to cover it."
+value = 14
+unit = "days"
+min = 2
+max = 30
+
+[webtel.cache_s]
+doc = "Seconds the built Telemetry and Impact documents are reused before the engine is asked again (one build costs one engine read per day of history)."
+value = 20
+unit = "s"
+min = 1
+
+[webtel.impact_good]
+doc = "Which direction of change reads as good in each Impact group: up, down or neutral (neutral shows the change in plain text). Fewer blocks or advisories are not worse, so prevention is neutral."
+value = { prevention = "neutral", failures = "down" }
+
+[webtel.refresh_s]
+doc = "Seconds between two reads of a screen while it is open (the server reuses its own read for cache_s)."
+value = 30
+unit = "s"
+min = 5
+
+[webtel.rows_shown]
+doc = "Table rows the page draws before 'show more'."
+value = 100
+min = 10
+
+[webtel.boot_keys]
+doc = "The texts of `texts` the server also puts into the page's start-up data, so the navigation can name the screens before any is opened."
+value = ["nav_telemetry", "nav_impact", "title_telemetry", "title_impact"]
+
+[webtel.events_rows]
+doc = "Raw telemetry events fetched for the Events table (newest first)."
+value = 400
+min = 10
+max = 5000
+
+[webtel.table_rows_max]
+doc = "Most rows one table carries to the page and into an export."
+value = 1000
+min = 10
+max = 100000
+
+[webtel.spark_points]
+doc = "Most points a sparkline draws (the newest days)."
+value = 14
+min = 2
+
+[webtel.cmd_timeout_ms]
+doc = "How long a helper engine command (coverage, usage) may run before its part is left out."
+value = 8000
+unit = "ms"
+min = 500
+
+[webtel.z_threshold]
+doc = "How many robust standard deviations from a metric's own rolling median a day must be to count as unusual."
+value = 3.5
+min = 1.0
+
+[webtel.mad_scale]
+doc = "The factor that turns the median absolute deviation into a standard deviation for normally spread data."
+value = 1.4826
+
+[webtel.mad_floor_frac]
+doc = "The smallest spread, as a fraction of the median, used when a metric's days are nearly identical (so a flat metric does not flag every wobble)."
+value = 0.1
+min = 0.0
+
+[webtel.min_history_days]
+doc = "Days before today a metric needs before it is judged at all."
+value = 5
+min = 2
+
+[webtel.min_day_fraction]
+doc = "Today is judged only once this fraction of the (UTC) day has passed; before that its count is too small to project."
+value = 0.25
+min = 0.01
+max = 1.0
+
+[webtel.min_abs_change]
+doc = "An unusual day must also differ from the median by at least this many events."
+value = 20
+min = 1
+
+[webtel.min_rel_change]
+doc = "An unusual day must also differ from the median by at least this fraction of the median."
+value = 0.3
+min = 0.0
+
+[webtel.pct_min_baseline]
+doc = "A change is shown as a percentage only when the usual figure it is measured against is at least this many events; below that the plain change is shown."
+value = 20
+min = 1
+
+[webtel.pct_cap]
+doc = "The largest percentage shown for a change; a larger one is shown as this."
+value = 1000
+min = 1
+
+[webtel.anomalies_max]
+doc = "Most anomalies listed."
+value = 6
+min = 1
+
+[webtel.movers_max]
+doc = "Most rows per top-movers list."
+value = 6
+min = 1
+
+[webtel.headline_checks]
+doc = "How many of the most-blocking checks get their own headline."
+value = 3
+min = 1
+
+[webtel.heat_rows]
+doc = "Most checks in the day-by-check heatmap."
+value = 14
+min = 2
+
+[webtel.mover_measures]
+doc = "What top movers are ranked on: the per-check figure (`n` runs, or an outcome), its label and glossary text key, and whether a check that is unusual on it is also listed as an anomaly."
+value = [
+  { id = "block", measure = "block", anomaly = true, label = "Blocks", hint = "gl_mover_block" },
+  { id = "runs", measure = "n", anomaly = false, label = "Runs", hint = "gl_mover_runs" },
+]
+
+[webtel.metrics]
+doc = "The metric cards: id, label, source (see the header), unit (count, us, bytes, usd, tokens), good (which direction is better: down, up or neutral) and the glossary text key."
+value = [
+  { id = "decisions", label = "Hook decisions", source = "invocations", unit = "count", good = "neutral", hint = "gl_decisions" },
+  { id = "blocks", label = "Blocked", source = "outcome:block", unit = "count", good = "neutral", hint = "gl_blocks" },
+  { id = "advisories", label = "Advised", source = "outcome:advise", unit = "count", good = "neutral", hint = "gl_advisories" },
+  { id = "errors", label = "Errors", source = "outcome:error", unit = "count", good = "down", hint = "gl_errors" },
+  { id = "defers", label = "No answer", source = "outcome:defer", unit = "count", good = "down", hint = "gl_defers" },
+  { id = "timeouts", label = "Timeouts", source = "outcome:timeout", unit = "count", good = "down", hint = "gl_timeouts" },
+  { id = "acts", label = "Autonomous actions", source = "kind:act", unit = "count", good = "neutral", hint = "gl_acts" },
+  { id = "routes", label = "Model routing", source = "kind:route", unit = "count", good = "neutral", hint = "gl_routes" },
+  { id = "jev", label = "Jev judgements", source = "jev:calls", unit = "count", good = "neutral", hint = "gl_jev" },
+]
+
+[webtel.periods]
+doc = "The period comparisons of the Impact screen: `cur` and `prev` are [from, to) in days ago (0 = today so far). A period that includes today is compared per day, so a part-day is not set against a whole one."
+value = [
+  { id = "day", label = "Today vs yesterday", cur = [0, 1], prev = [1, 2] },
+  { id = "week", label = "This week vs last week", cur = [0, 7], prev = [7, 14] },
+]
+
+[webtel.prevention]
+doc = "Impact rows for what the guards stopped: id, label, the checks whose `outcome` decisions are summed, and the glossary text key."
+value = [
+  { id = "guard_blocks", label = "Guard blocks", hooks = ["*"], outcome = "block", hint = "gl_i_guard_blocks" },
+  { id = "burn_breaker", label = "Burn-breaker trips", hooks = ["burn-breaker"], outcome = "block", hint = "gl_i_burn_breaker" },
+  { id = "refused_spawns", label = "Refused spawns", hooks = ["swarm-guard", "model-routing-guard", "orch-on-spawn"], outcome = "block", hint = "gl_i_refused_spawns" },
+  { id = "blocked_suites", label = "Blocked test suites", hooks = ["lane-test-guard"], outcome = "block", hint = "gl_i_blocked_suites" },
+  { id = "git_blocks", label = "Blocked git actions", hooks = ["git-guard", "uncommitted-guard", "merge-gate"], outcome = "block", hint = "gl_i_git_blocks" },
+  { id = "advice", label = "Advisories given", hooks = ["*"], outcome = "advise", hint = "gl_i_advice" },
+]
+
+[webtel.failures]
+doc = "Impact rows for what went wrong: id, label, source (see the header) and the glossary text key."
+value = [
+  { id = "errors", label = "Errors", source = "outcome:error", hint = "gl_errors" },
+  { id = "timeouts", label = "Timeouts", source = "outcome:timeout", hint = "gl_timeouts" },
+  { id = "defers", label = "Checks that gave no answer", source = "outcome:defer", hint = "gl_defers" },
+]
+
+[webtel.usage_cmd]
+doc = "The engine command that prints the weekly-limit usage (JSON: weekly, fiveHour, resetsAt)."
+value = ["codex-limit-status"]
+
+[webtel.coverage_cmd]
+doc = "The engine command that prints which features the dashboard covers (JSON)."
+value = ["describe", "--coverage", "--json"]
+
+[webtel.week_hours]
+doc = "Hours in the weekly limit window (the forecast spreads the used share over the part of it already elapsed)."
+value = 168
+unit = "h"
+
+[webtel.forecast_bad_pct]
+doc = "A projected weekly use above this percentage is shown as a warning."
+value = 100
+unit = "%"
+
+[webtel.forecast_warn_pct]
+doc = "A projected weekly use above this percentage is shown as a caution."
+value = 85
+unit = "%"
+
+[webtel.fmt_us]
+doc = "How a duration in microseconds is written (the same step format as web.number_units)."
+value = { decimals = 1, units = [ { suffix = " us", from = 0, div = 1 }, { suffix = " ms", from = 1000, div = 1000 }, { suffix = " s", from = 1000000, div = 1000000 } ] }
+
+[webtel.fmt_bytes]
+doc = "How a size in bytes is written."
+value = { decimals = 1, units = [ { suffix = " B", from = 0, div = 1 }, { suffix = " kB", from = 1000, div = 1000 }, { suffix = " MB", from = 1000000, div = 1000000 }, { suffix = " GB", from = 1000000000, div = 1000000000 } ] }
+
+[webtel.fmt_age]
+doc = "How an age in seconds is written (followed by the 'ago' text)."
+value = { decimals = 0, units = [ { suffix = " s", from = 0, div = 1 }, { suffix = " min", from = 60, div = 60 }, { suffix = " h", from = 3600, div = 3600 }, { suffix = " d", from = 86400, div = 86400 } ] }
+
+[webtel.uc_per_usd]
+doc = "How many of the engine's cost units (cost_uc, as Jev records them) make one US dollar."
+value = 1000000.0
+
+[webtel.usd_decimals]
+doc = "Digits after the point for a dollar figure."
+value = 3
+
+[webtel.apex]
+doc = "The Full tier's chart library: a single vendored file (ApexCharts 4.7.0, MIT; later 5.x releases are under a revenue-limited community license and are not used) served from this server (script-src 'self', no CDN) and loaded only when the Telemetry or Impact screen opens. `file` is under the static directory. Colours are hex because the library blends them; the page theme picks the dark or light set."
+value = { file = "vendor/apexcharts.min.js", load_timeout_ms = 8000, version = "4.7.0", palette = ["#4f8cff", "#3fb950", "#d29922", "#f85149", "#a371f7", "#39c5cf", "#db61a2", "#8b949e"], ok = "#3fb950", warn = "#d29922", bad = "#f85149", info = "#4f8cff", neutral = "#8b949e", dark = { fg = "#c9d1d9", grid = "#30363d", cell_gap = "#0d1117" }, light = { fg = "#464b52", grid = "#d3d7dc", cell_gap = "#f8f9fb", palette = ["#305b86", "#585c63", "#7b8187", "#a0a5ab", "#c1c4c9"], ok = "#386649", warn = "#815b1f", bad = "#a52a26", info = "#305b86", neutral = "#7b8187" }, heat = { dark = ["#161b22", "#1f3a6b", "#2b5aa8", "#3d7ae8", "#7fb0ff"], light = ["#dfe3e8", "#bccbdb", "#8ea7c2", "#5f81a6", "#305b86"] }, height_main = 300, height_brush = 90, height_small = 240, zoom = true, animations = true }
+
+[webtel.jev_integrations]
+doc = "Human name and one-line purpose of each Jev integration, keyed by its settings id (the id is shown only as a hover). An id missing here is shown split into words."
+value = { speculation = { name = "Speculation check", purpose = "Is this claim unsupported speculation?" }, speculationFramed = { name = "Framed speculation", purpose = "Is a hedge under a Plan/Expected heading a stated expectation or an unverified claim?" }, triage = { name = "Message triage", purpose = "Labels the urgency and kind of a mesh message" }, newRequest = { name = "Request type", purpose = "Is a prompt a new request, a follow-up, a correction or a question?" }, claimLedger = { name = "Claim ledger", purpose = "Is a flagged claim really unsupported by evidence?" }, outputVerifyGuard = { name = "Test output check", purpose = "Does this test-runner output actually show a pass?" }, gitGuardSelfCredit = { name = "AI credit in commits", purpose = "Does a commit or PR message carry paraphrased AI self-credit?" }, modelRouting = { name = "Model routing", purpose = "Is this agent-spawn task mechanical enough for a cheaper model?" }, tasklistTrivial = { name = "Task-list need", purpose = "Is this session a real multi-part effort that needs a task list?" }, codexNudgeSubstantial = { name = "Codex review nudge", purpose = "Are these file edits substantial enough to suggest a Codex review?" }, mergeGateHedge = { name = "Merge-readiness hedge", purpose = "Does this text hedge about being ready to merge?" }, parentGateQuestion = { name = "Unanswered child question", purpose = "Is an unread child message a question waiting for a reply?" }, supervisorBlockerLabel = { name = "Stale child cause", purpose = "Is a silent child waiting on its parent or genuinely stuck?" }, findingDedup = { name = "Duplicate findings", purpose = "Do two review findings describe the same issue?" }, postHandoverGate = { name = "Post-handover size gate", purpose = "Does a new request fit the context left after the handover?" }, dispatchTier = { name = "Dispatch tier", purpose = "Should a task go to a workspace, a workflow or a sub-agent?" }, devswarmOnBrief = { name = "Child off-brief", purpose = "Is a workspace child's off-scope work really off its brief?" }, devswarmExtraSanctioned = { name = "Child extra work asked", purpose = "Did the user ask for this off-scope work?" }, devswarmWaitKind = { name = "Child wait kind", purpose = "What is a waiting workspace child waiting for?" }, devswarmLoop = { name = "Child loop", purpose = "Is a workspace child stuck repeating itself?" }, devswarmStepMap = { name = "Child step map", purpose = "Which plan step is a workspace child on?" }, agentWaste = { name = "Agent waste", purpose = "Is a running agent burning tokens without progress?" }, agentHealth = { name = "Agent health", purpose = "Is a nudged child busy or stuck?" }, nudgeReason = { name = "Snooze reason", purpose = "Is the reason given for snoozing a nudge acceptable?" }, nudgeReply = { name = "Nudge reply", purpose = "What does the parent's reply to a nudge mean?" } }
+
+[webtel.jev_skip_reasons]
+doc = "Plain wording for the reason a Jev call got no model answer, keyed by the reason token the engine recorded. An unknown token is shown with its underscores as spaces."
+value = { "not-asked" = "not asked: Jev was off or had nothing to judge, so the rule baseline stood", "disabled" = "Jev is disabled", "no-key" = "no model key available", "timeout" = "the model timed out", "network-error" = "network error", "parse-error" = "the answer could not be read", "bad-response" = "the model gave an unusable answer", "bad-question" = "the question was malformed", "bad-state" = "there was no text to judge", "circuit-open" = "circuit breaker open after repeated failures", "busy" = "the queue was full", "no-fallback" = "no fallback model configured", "error" = "unexpected failure" }
+
+[webtel.texts]
+doc = "Every sentence and label of the two screens. `h_*` are headline templates ({name} placeholders are filled by the server); `gl_*` are the glossary tooltips of the metrics."
+value = { title_telemetry = "Telemetry", title_impact = "Impact", nav_telemetry = "Telemetry", nav_impact = "Impact", more = "Show more", all_shown = "all rows shown", sort = "Sort", legend_cur = "this period", impact_none_in_either = "No {names} in either period", legend_prev = "before", chart_main = "Daily figures", chart_brush = "Drag to zoom", day_axis = "day", spent_label = "spent", prevented_label = "prevented", net_label = "net", loading = "Reading the engine's records", engine_down = "The engine is not reachable, so there is nothing to show yet", refresh = "Refresh", updated = "updated", ago = "ago", headlines = "What happened", kpis = "Key figures", anomalies = "Unusual compared with each metric's own recent days", anomalies_none = "Nothing unusual: every metric is within its own recent range", movers = "Top movers", movers_none = "Not enough history to rank movers yet", movers_up = "up", movers_down = "down", today = "today", median = "usual day", forecast = "Weekly limit", forecast_none = "No weekly usage figure is available, so there is no burn forecast.", forecast_no_reset = "The weekly figure is known but not when it resets, so it cannot be projected.", tables = "Details", table_filter = "Filter rows", table_rows = "rows", export_csv = "CSV", export_json = "JSON", chart = "Chart", spark = "Trend", drill = "Open the full chart", back = "Back", lite_note = "Lite view: sparklines and tables only", chart_days = "Daily totals", chart_heat = "Which checks acted on which day", chart_gauge = "Weekly limit used", chart_loading = "Loading the chart library", chart_failed = "The chart library could not be loaded; the table below has the same numbers.", series_today = "today so far", col_check = "Check", col_kind = "Kind", col_runs = "Runs", col_allow = "Allowed", col_advise = "Advised", col_block = "Blocked", col_defer = "Deferred", col_error = "Errors", col_mean = "Mean time", col_p50 = "Median time", col_p95 = "Slow (95%)", col_p99 = "Slowest (99%)", col_injected = "Injected", col_agent = "Agent", col_name = "Name", col_tokens = "Tokens", col_outcomes = "Outcomes", col_per_outcome = "Tokens per outcome", col_commits = "Commits", col_guard = "Guard fires", col_files = "Files edited", col_tests = "Tests passed", col_time = "Time", col_event = "Event", col_outcome = "Outcome", col_ms = "Took (ms)", col_jev_name = "Integration", col_jev_calls = "Asked", col_jev_model = "Model calls", col_jev_cached = "Cached", col_jev_skipped = "Skipped", col_jev_why = "Why skipped", col_jev_ms = "Avg time per model call (ms)", col_jev_cost = "Cost", tot_label = "Total", hint_jev_calls = "Times Jev was asked, whatever happened next", hint_jev_model = "Asks that reached the model and were charged", hint_jev_cached = "Asks answered from the cache, no model call", hint_jev_skipped = "Asks that got no answer; the rule-based baseline stood", col_integration = "Integration", col_calls = "Calls", col_cost = "Cost", col_mode = "Mode", col_day = "Day", tab_checks = "Checks", tab_agents = "Agents", tab_events = "Raw events", tab_jev = "Jev", tab_days = "Per day", h_totals = "{decisions} hook decisions today so far: {blocks} blocked, {advise} advised, {errors} errors.", h_block_check = "{check} blocked {n} times today", h_no_blocks = "No guard blocked anything today so far", h_agents = "{agents} tracked agents spent {tokens} tokens in total; {committers} produced commits.", h_agents_none = "No tracked agent has spent tokens yet", h_cost_top = "The costliest agent ({agent}) used {tokens} tokens for {outcomes} outcomes.", h_jev = "Jev made {n} judgements today so far, at a cost of {usd}", h_anomaly_high = "{label} is running high: {value} today so far (about {projected} for the whole day) against {median} on a usual day.", h_anomaly_low = "{label} is running low: {value} today so far (about {projected} for the whole day) against {median} on a usual day.", h_forecast = "Weekly limit: {used}% used; at this pace {projected}% by the reset.", h_forecast_unknown = "Weekly limit: {used}% used (reset time unknown)", h_engine_down = "The engine could not be read just now", f_used = "used", f_projected = "projected at reset", f_hours = "hours into the window", f_method = "Straight-line projection: the share used so far divided by the part of the window already elapsed.", gl_decisions = "One answer the engine gave to one hook event: allow, advise, block, defer and so on.", gl_blocks = "Decisions that stopped an action before it happened", gl_advisories = "Decisions that let the action go ahead but told the agent something.", gl_errors = "Decisions where a check failed to run; the engine let the action through (fail-open).", gl_defers = "Checks that gave no answer this time (shed under load, the caller hung up, past the hard deadline, the check itself had no answer, or over its CPU budget). There is no fallback: the call goes on without that check.", gl_timeouts = "Decisions that ran out of time", gl_acts = "Things the engine did on its own: nudges, sweeps, archives, wake-ups.", gl_routes = "Times the engine checked or changed which model a sub-agent should use.", gl_jev = "Questions put to the Jev judge, whatever its answer", gl_mover_block = "Checks whose number of blocks changed the most against their usual day.", gl_mover_runs = "Checks whose number of runs changed the most against their usual day.", gl_i_guard_blocks = "Every decision that stopped an action, across all checks", gl_i_burn_breaker = "Times the burn breaker stopped agents that were spending tokens with nothing to show.", gl_i_refused_spawns = "Sub-agent or workspace launches refused by the swarm, model or orchestration guards.", gl_i_blocked_suites = "Test or build runs refused because a heavy suite was already running or was not allowed from that agent.", gl_i_git_blocks = "Commits, pushes or merges refused by the git guards", gl_i_advice = "Times a check advised an agent without stopping it", gl_i_note = "Counts are what the engine recorded; a block is a prevented action, not a measured saving.", impact_prevention = "Prevention", impact_savings = "Savings", impact_failures = "Failures", impact_gaps = "Gaps", impact_waterfall = "Spent, prevented, net", impact_period = "Period", impact_cur = "This period", impact_prev = "Before", per_day = " /day", agent_unknown = "Agent (no longer tracked)", impact_not_measured = "not measured", per_day_so_far = " /day so far", impact_rate_note = "Rates per day, so a part-day is not set against a whole one. Counts are what the engine recorded; a block is a prevented action, not a saving.", impact_measured = "measured", impact_estimate = "estimate", impact_formula = "How it is worked out", impact_range = "Range", impact_no_range = "A single estimate; the engine reports no range", impact_no_measured = "No measured saving is recorded: a saving is shown only against a real baseline, and none exists yet.", impact_status = "Basis", impact_spent = "Spent", impact_prevented = "Prevented", impact_net = "Net", impact_jev_cost = "Jev judgements", impact_injection = "Injected context", impact_routing_up = "Routing to dearer models", impact_routing_saved = "Routing to cheaper models", impact_measured_savings = "Measured benchmark savings", gap_coverage = "Dashboard coverage", gap_coverage_text = "{covered} of {features} engine features can be seen and edited here; {unmatched} are not mapped to a screen and {unready} lack a setting the screen needs.", gap_defers = "Checks that gave no answer", gap_defers_text = "{cur} check runs gave no answer this period ({prev} before). Since the engine started, by reason: {reasons}.", gap_defers_none = "none", gap_budgets = "Budgets breached", gap_budgets_text = "{breaches} budget breaches since the engine started; over now: {over}.", gap_budgets_none = "no budget is over now", gap_unavailable = "not available", unit_usd = "$", no_data = "no data" }
+
+[webtel.export_path]
+doc = "The route that downloads one table: `?table=<id>&format=csv|json&q=<filter>`."
+value = "/api/telemetry/export"
+
+[webtel.telemetry_path]
+doc = "The route the Telemetry screen reads."
+value = "/api/telemetry"
+
+[webtel.impact_path]
+doc = "The route the Impact screen reads."
+value = "/api/impact"
+|AH-END
+|AH-ENTRY-0
+webapi.toml	8503	81d5baa8833c01bca8e92844fc1fa874977252083dc3c48fb925e7059e4004f8
+# ah-engine shipped defaults for the web data API (`describe`, `query`, `manage`): the engine's self-description, the read-only
+# paginated query over the existing stores, and the historyed setting writes the dashboard and agents use. Format: see the header
+# of engine.toml. Every topic name, limit and text is here; the code only maps a topic's `source` to the function that reads it.
+
+[webapi.history_file]
+doc = "The config history log (one JSON line per write or undo: ts, who, key, old, new, verb, result), in the engine state directory."
+value = "config-history.ndjson"
+
+[webapi.history_read_max_bytes]
+doc = "Most bytes read from the end of the history log when listing it or looking a row up for undo."
+value = 4194304
+unit = "bytes"
+min = 4096
+max = 268435456
+
+[webapi.page_default]
+doc = "Rows a query returns when --limit is not given."
+value = 50
+min = 1
+max = 10000
+
+[webapi.page_max]
+doc = "Most rows one query page may return, whatever --limit says."
+value = 500
+min = 1
+max = 10000
+
+[webapi.offset_max]
+doc = "Largest --offset a query accepts (events are fetched newest-first up to offset + limit + 1)."
+value = 5000
+min = 0
+max = 1000000
+
+[webapi.describe_parts]
+doc = "The parts of the self-description, in output order; `describe --part a,b` returns only the named ones. The generated reference supplies commands, flags, env, metrics and impact_kinds; the rest are built from the registries."
+value = ["commands", "checks", "settings_registry", "files", "bindings", "scripts", "jev_integrations", "switches", "jobs", "ctl_verbs", "sources", "flags", "env", "metrics", "impact_kinds"]
+
+[webapi.switch_key_suffix]
+doc = "A shipped setting whose key name ends with this suffix and whose value names a settings.json key (section, key, env, default) is a feature switch."
+value = "setting"
+
+[webapi.name_replace]
+doc = "How a check or hook-entry name becomes the section prefix its config keys share: this character is replaced by the next one (`stale-agent-stop-note` reads `stale_agent_stop_note.*`)."
+value = ["-", "_"]
+
+[webapi.source_checks]
+doc = "Per-check fire counts, decision outcomes and latency percentiles over a window (from telemetry summary)."
+value = { source = "telemetry_summary", rows = "by_hook", filters = ["check:h", "kind:k"], params = ["window"] }
+
+[webapi.source_outcomes]
+doc = "Telemetry totals by decision outcome over a window."
+value = { source = "telemetry_summary", rows = "by_outcome", filters = [], params = ["window"] }
+
+[webapi.source_kinds]
+doc = "Telemetry totals by event kind over a window."
+value = { source = "telemetry_summary", rows = "by_kind", filters = [], params = ["window"] }
+
+[webapi.source_events]
+doc = "Telemetry events (routing, spawn, Jev, spill and the rest), newest first, optionally one kind."
+value = { source = "telemetry_events", rows = "events", filters = [], params = ["window", "kind"] }
+
+[webapi.source_guard_blocks]
+doc = "Every guard block, newest first: time, guard (check), rule id, hook event, session, subagent, tool, project hash and the message (up to telemetry.block_reason_chars characters). Kept telemetry.block_keep_days."
+value = { source = "guard_blocks", rows = "blocks", filters = ["guard:guard", "session:session", "agent:agent", "project:project", "tool:tool"], params = ["window"] }
+
+[webapi.source_counters]
+doc = "The daemon's metrics counters (needs a running daemon)."
+value = { source = "metrics", rows = "counters", filters = ["name:name"], params = ["check"] }
+
+[webapi.source_agents]
+doc = "Every tracked agent with state, tokens, progress and flags; the document's summary and today's totals come back as meta."
+value = { source = "agents", rows = "agents", filters = ["state:state", "kind:kind", "agent:agent", "project:project"], params = [] }
+
+[webapi.source_nudges]
+doc = "Every kept nudge to a parent about an unhealthy child (open first, then the closed log): child, direct parent, trigger, evidence, delivery, answer, reason, snoozes, verified outcome and timings (task #207)."
+value = { source = "nudges", rows = "nudges", filters = ["child:child", "parent:parent", "trigger:trigger", "outcome:outcome", "answer:answer_class"], params = [] }
+
+[webapi.source_nudge_rollup]
+doc = "Nudge roll-ups for the Impact screen, one row per window (today, this daemon): sent by trigger, acted / said_not_done / snoozed / other / ignored / escalated percentages, median time to answer and to act, tokens spent after the nudge (acted vs not), and the parents that ignore most."
+value = { source = "nudges", rows = "rollup", filters = ["window:window"], params = [] }
+
+[webapi.source_health]
+doc = "The engine's status: version, uptime, memory, breaker and crash-loop state, counters (one row; the full document is in meta)."
+value = { source = "status", rows = "", filters = [], params = [] }
+
+[webapi.source_history]
+doc = "The config history log, newest first."
+value = { source = "history", rows = "rows", filters = ["key:key", "verb:verb"], params = [] }
+
+[webapi.msg_unknown_topic]
+doc = "Printed when query names a source that does not exist; {topic} is what was typed, {topics} the valid names."
+value = "unknown query source '{topic}'; sources: {topics}"
+
+[webapi.msg_unknown_part]
+doc = "Printed when describe --part names a part that does not exist; {part} is what was typed, {parts} the valid names."
+value = "unknown describe part '{part}'; parts: {parts}"
+
+[webapi.msg_not_running]
+doc = "The note a topic that needs the daemon carries when none runs."
+value = "the engine daemon is not running; this topic reads live daemon state"
+
+[webapi.msg_agents_disabled]
+doc = "The note the agents topic carries when the agent tracker switch is off."
+value = "the agent tracker is switched off (agent_tracker.setting)"
+
+[webapi.msg_config_usage]
+doc = "Printed for a config write call with a missing or unknown verb."
+value = "usage: config <set <key> <value> [--check]|reset <key>|undo <history-id>|apply|history [--limit N]> [--confirmed] [--json]"
+
+[webapi.msg_unknown_key]
+doc = "Printed when config names a key that is neither a registry setting nor a shipped engine setting; {key} is what was typed."
+value = "unknown setting '{key}'"
+
+[webapi.msg_locked]
+doc = "Printed when config is asked to change an engine setting listed in config.locked; {key} is the setting."
+value = "'{key}' is locked: it resolves to its shipped value whatever the files say"
+
+[webapi.msg_not_scalar]
+doc = "Printed when config is asked to set an engine setting that is a table; {key} is the setting."
+value = "'{key}' is a table; edit its file instead"
+
+[webapi.msg_bad_int]
+doc = "Printed when a value for an integer engine setting is not an integer; {key} and {got} name the setting and the text."
+value = "'{key}' takes a whole number, got '{got}'"
+
+[webapi.msg_below_min]
+doc = "Printed when a value is under the setting's minimum; {key}, {got} and {min}."
+value = "'{key}' must be at least {min}, got {got}"
+
+[webapi.msg_above_max]
+doc = "Printed when a value is over the setting's maximum; {key}, {got} and {max}."
+value = "'{key}' must be at most {max}, got {got}"
+
+[webapi.msg_bad_bool]
+doc = "Printed when a value for a boolean engine setting is not a known token; {key} and {got}."
+value = "'{key}' takes a boolean token, got '{got}'"
+
+[webapi.msg_bad_list]
+doc = "Printed when a value for a list engine setting is not a JSON array of strings; {key}."
+value = "'{key}' takes a JSON array of strings"
+
+[webapi.msg_usage_set]
+doc = "Printed for config set without a key or value."
+value = "usage: config set <key> <value> [--check]"
+
+[webapi.msg_no_history_row]
+doc = "Printed when undo names an history id that is not in the log; {id}."
+value = "no history row '{id}'"
+
+[webapi.msg_undo_not_undoable]
+doc = "Printed when undo names a row that failed, was an undo, or was already undone; {id}."
+value = "history row '{id}' cannot be undone (it failed, is an undo itself, or is already undone)"
+
+[webapi.msg_undo_changed]
+doc = "Printed when the value changed again since the history row; undo needs --confirmed to overwrite. {key}."
+value = "'{key}' changed since that write; repeat with --confirmed to restore the earlier value anyway"
+
+[webapi.msg_restart_only]
+doc = "The note a write carries when the setting only takes effect at the next daemon start."
+value = "takes effect at the next daemon start"
+
+[webapi.history_actor_env]
+doc = "The environment variable naming who asked for a write (the web server sets it to the screen and user); the history row records its value."
+value = "AH_WEB_ACTOR"
+|AH-END
+|AH-ENTRY-0
+wire.toml	12143	6e10191972824ac984f09bce654c2775b8ed1f0e17ab5d5c9a91f9e791a6bcc5
+# The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
+# A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
+# of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
+# ACK(res) when the verdict has been handed to the host. See ah-engine/src/wire.rs.
+
+[wire.ack]
+doc = "1 = the client asks the daemon for ACK(req)/ACK(res) (retry-safe requests, undelivered verdicts counted, per-phase latency); 0 = the original request/reply exchange, no acks. The client only opts in when the daemon has announced the protocol (wire.caps_file), so an older daemon is never sent an ack-mode request."
+value = 1
+env = "AH_ENGINE_WIRE_ACK"
+max = 1
+unit = "flag"
+
+[wire.caps_file]
+doc = "File in the state directory the daemon writes at start (and removes when it exits) to announce it speaks the ack protocol; the client checks for it before opting in."
+value = "wire-ack"
+
+[wire.head_tag]
+doc = "Marker inside the request head line's version suffix that announces an ack-mode request; the digits after it are the byte length of the request body, so the daemon needs no end-of-stream to know the request is complete."
+value = "-w1."
+
+[wire.ack_magic]
+doc = "First word of an ack line (ACK(req) from the daemon, ACK(res) from the client); the digit is the ack protocol version."
+value = "AHK1"
+
+[wire.req_word]
+doc = "Second word of ACK(req): the daemon has read and parsed the request and will judge it."
+value = "REQ"
+
+[wire.res_word]
+doc = "Second word of ACK(res): the client has the verdict and handed it to the host."
+value = "RES"
+
+[wire.ack_timeout_ms]
+doc = "How long the client waits for ACK(req). No ack means the daemon has not started on the request (and, finding the connection closed when it does, will not judge it), so within the call's deadline the client retries; once acked it never retries and waits up to its hard deadline. A daemon that accepts and parses in well under a millisecond acks long before this."
+value = 100
+unit = "ms"
+min = 5
+max = 5000
+
+[wire.retry_min_ms]
+doc = "The client retries a request that was not acked only when at least this much of its deadline is left."
+value = 150
+unit = "ms"
+
+[wire.max_retries]
+doc = "How many times the client resends a request that was not acked (a retry is a fresh connection after the first was closed)."
+value = 1
+max = 5
+
+[wire.res_wait_ms]
+doc = "How long the daemon waits, after writing a reply, for the client's ACK(res), sent once the reply is handed over (printed by a hook call, taken in by the dispatcher, before any work of its own). A reply whose ACK(res) is missing, late or malformed is counted and logged as an undelivered_verdict fail-open (a client that died closes its end, so that case is answered at once)."
+value = 250
+unit = "ms"
+min = 5
+max = 5000
+
+[wire.res_max_bytes]
+doc = "Longest ACK(res) line the daemon reads (the client's phase timings and the launcher counters ride in it)."
+value = 1024
+unit = "bytes"
+min = 64
+
+[wire.phase_connect]
+doc = "Phase label: the client's connect to the daemon socket."
+value = "connect"
+
+[wire.phase_req_ack]
+doc = "Phase label: from the client finishing writing the request to receiving ACK(req) (daemon accept, queue wait, read and parse, seen from the client)."
+value = "req_ack"
+
+[wire.phase_ack_response]
+doc = "Phase label: from ACK(req) to the complete reply (the daemon's judging, seen from the client)."
+value = "ack_response"
+
+[wire.phase_delivery]
+doc = "Phase label: from the daemon finishing the reply write to receiving ACK(res) (the client reading, validating and handing over the verdict)."
+value = "delivery"
+
+[wire.phase_queue_wait]
+doc = "Phase label: the time the request waited in the daemon's queue before a worker took it."
+value = "queue_wait"
+
+[wire.phase_judge]
+doc = "Phase label: the daemon's own time from ACK(req) to the reply being ready (all checks)."
+value = "judge"
+
+[wire.phase_launcher_startup]
+doc = "Phase label: the launcher's own time from process start to its stats being sent (reported by the launcher counters)."
+value = "launcher_startup"
+
+[wire.event_none]
+doc = "Event label used for a request whose hook event is unknown."
+value = "-"
+
+[wire.kind_ack_timeout]
+doc = "wire_events label: a request was not acked within wire.ack_timeout_ms."
+value = "ack_timeout"
+
+[wire.kind_retry]
+doc = "wire_events label: a request was resent after a missing ACK(req)."
+value = "retry"
+
+[wire.kind_abandoned]
+doc = "wire_events label: the client had closed the connection before the daemon could ack, so the request was not judged."
+value = "abandoned"
+
+[wire.kind_acked]
+doc = "wire_events label: a request was acked and judged."
+value = "acked"
+
+[wire.kind_delivered]
+doc = "wire_events label: the client confirmed the verdict with ACK(res)."
+value = "delivered"
+
+[wire.reason_undelivered]
+doc = "fail_open reason for a verdict the client never confirmed with ACK(res)."
+value = "undelivered_verdict"
+
+[wire.msg_undelivered]
+doc = "Health-log detail for a missing ACK(res). Placeholders: {why}, {event}."
+value = "verdict for {event} not confirmed by the client: {why}"
+
+[wire.msg_abandoned]
+doc = "Health-log detail for a request the client had abandoned before ACK(req). Placeholders: {why}."
+value = "client gone before ACK(req), request not judged: {why}"
+
+[wire.why_timeout]
+doc = "Why text: no ACK(res) arrived within wire.res_wait_ms."
+value = "timeout"
+
+[wire.why_closed]
+doc = "Why text: the client closed the connection without ACK(res)."
+value = "closed"
+
+[wire.why_garbled]
+doc = "Why text: the bytes after the reply were not an ACK(res) line."
+value = "garbled"
+
+[fail_open.window_s]
+doc = "Length of the sliding window the engine counts its own fail-opens in (missing config, deadline cut, script timeout, Jev breaker open, busy, internal error; reporting-only reasons such as undelivered_verdict are counted apart and do not count toward the limits)."
+value = 60
+unit = "s"
+min = 1
+
+[fail_open.soft_per_window]
+doc = "Soft limit: this many fail-opens inside the window and the engine reports itself degraded (status, a doctor WARN and a one-line session notice). Counting continues."
+value = 5
+min = 1
+
+[fail_open.hard_per_window]
+doc = "Hard limit: this many fail-opens inside the window and the doctor check fails. The engine keeps failing open, it never blocks a session."
+value = 20
+min = 1
+
+[fail_open.log_detail_max]
+doc = "Longest detail text a fail-open writes to the health log, in characters."
+value = 200
+unit = "chars"
+min = 20
+
+[fail_open.class_none]
+doc = "Redacted command class when no capacity hold family matched."
+value = "none"
+
+[fail_open.marker_line]
+doc = "Launcher marker detail for a daemon fail-open. The request id correlates the check cut and the command class is a configured hold family."
+value = "reason={reason} check={check} request_id={request_id} command_class={command_class}"
+
+[fail_open.msg_log]
+doc = "Health-log detail of one fail-open. Placeholders: {check}, {request_id}, {detail}."
+value = "check={check} request_id={request_id} {detail}"
+
+[fail_open.msg_notice]
+doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n}, {window}, {top}, {effect} (the fail_open.effects text of {top})."
+value = "anti-hall: the engine failed open {n} times in the last {window}s (most often {top}: {effect}). Run the doctor."
+
+[fail_open.state_ok]
+doc = "Degraded state name: below the soft limit."
+value = "ok"
+
+[fail_open.state_soft]
+doc = "Degraded state name: at or past the soft limit."
+value = "degraded"
+
+[fail_open.state_hard]
+doc = "Degraded state name: at or past the hard limit."
+value = "failing"
+
+[fail_open.reason_internal]
+doc = "fail_open reason: the daemon panicked or hit an internal error while serving a request."
+value = "internal_error"
+
+[fail_open.reason_busy]
+doc = "fail_open reason: the request was shed (queue full or rate limited)."
+value = "busy"
+
+[fail_open.reason_deadline]
+doc = "fail_open reason: a check was cut at the request's deadline."
+value = "deadline_cut"
+
+[fail_open.reason_script_timeout]
+doc = "fail_open reason: a scripted check ran out of time."
+value = "script_timeout"
+
+[fail_open.reason_jev_breaker]
+doc = "fail_open reason: the Jev circuit breaker was open, so the judgement was skipped."
+value = "jev_breaker_open"
+
+[fail_open.reason_missing_key]
+doc = "fail_open reason: the shipped defaults were unavailable or missing a key, so the check could not run."
+value = "missing_key"
+
+[fail_open.check_none]
+doc = "check label of a fail-open that is not tied to one check."
+value = "-"
+
+[fail_open.pending_max]
+doc = "Most fail-opens held between two drains into the telemetry counters (the daemon drains after every request); past it the extra ones still reach the window and the log."
+value = 1024
+min = 16
+
+[wire.fo_word]
+doc = "Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check> <request_id> <command_class>`, sent just before the reply frame."
+value = "FO"
+
+[fail_open.notice_file]
+doc = "File in the state directory that holds the one-line session notice while the engine is degraded by fail-opens; the daemon writes it past the soft limit and removes it when the rate falls back, the hook client adds its text to one answer per session."
+value = "fail-open-notice"
+
+[fail_open.notice_tag]
+doc = "Tag of the once-per-session stamp of the degraded notice (distinct from the other advisories')."
+value = "fail-open"
+
+[fail_open.reporting_reasons]
+doc = "Reporting-only fail_open reasons: the verdict WAS applied and only its delivery or telemetry failed (undelivered_verdict: the client's confirmation was late, missing or the write failed). They stay in the counters and in status (reporting_in_window) but do not count toward the soft/hard limits, the degraded state or the session notice. Every other reason is skipped-class: a check or verdict really did not apply."
+value = ["undelivered_verdict"]
+
+[fail_open.effects]
+doc = "What each fail_open reason means for the session, as reason=text entries; the text fills {effect} of the degraded notice and the doctor findings. A reason without an entry uses fail_open.effect_default."
+value = [
+  "internal_error=a request hit an internal error and got no verdict from the engine",
+  "busy=requests were shed because the engine was busy and got no verdict from the engine",
+  "deadline_cut=a check was cut at the client deadline and took its failure policy (an allow, or a block for a fail-closed guard)",
+  "script_timeout=a scripted check ran out of time and gave no verdict",
+  "jev_breaker_open=the Jev judgement was skipped because its circuit breaker is open",
+  "missing_key=a config reload was rejected, the previous settings keep serving and checks needing the new settings cannot run",
+  "undelivered_verdict=the verdict was applied, only the client's confirmation of it was missing (reporting only)",
+]
+
+[fail_open.effect_default]
+doc = "{effect} text for a fail_open reason that has no fail_open.effects entry (and for an empty window)."
+value = "some requests got no verdict from the engine"
+
+# ---- why a request was shed (BUSY) ------------------------------------------------------------------------------------
+
+[busy_reason.queue]
+doc = "Label of a request shed because the request queue was full (status `busy_by_reason`, daemon log)."
+value = "queue_full"
+
+[busy_reason.session]
+doc = "Label of a request shed by the per-session rate limit."
+value = "rate_limit_session"
+
+[busy_reason.project]
+doc = "Label of a request shed by the per-project rate limit."
+value = "rate_limit_project"
+
+[busy_reason.log_kind]
+doc = "Kind of the daemon-log line that names why requests are being shed (logged for the 1st shed of a reason and each power of two after, so the log stays bounded)."
+value = "busy_shed"
+
+[busy_reason.log_detail]
+doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so far)."
+value = "shed so far: {count}"
+|AH-END
