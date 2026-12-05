@@ -102,7 +102,7 @@ value = { install-codex = ".codex" }
 
 [roles.msg_agent_owner_form]
 doc = "The refusal of a roles.agent_owner_forms call to an agent caller; {verb} is the verb. The owner-force hint is appended."
-value = "anti-hall engine: `{verb}` in this form rewrites the host's own hook settings, which name the plugin the role gate trusts, so an agent runs it only on the owner's request."
+value = "anti-hall engine: `{verb}` in this form rewrites the host's own hook settings, which name the plugin the role gate trusts, so an agent runs it only on the owner's request. To install into the home folder, name `--global`: a bare `install-codex` run from the home folder is refused the same way, and an owner-forced call is judged on its arguments."
 
 [roles.groups]
 doc = "The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`)."

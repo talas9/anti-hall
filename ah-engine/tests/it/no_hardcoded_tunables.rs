@@ -58,6 +58,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the thread-local test override of the git program and its timeout, empty at start: test state, not a tunable",
     ),
     (
+        "crates/ah-scan/src/roles.rs",
+        "const HOOK_WRITER_VERB",
+        "the engine's own command-line verb that rewrites the host's global hook file: a structural name, kept in code because the config that lists the owner-only forms is the one a caller can choose when the install record is stale or missing (#1282 R9), so no config can name it then (the refusal text still comes from the config: the engine will not start on a plugin that lacks it)",
+    ),
+    (
         "crates/ah-scan/src/ownerforce.rs",
         "static PEER",
         "the socket peer of the request this daemon thread serves, empty at start: per-request plumbing, not a tunable",

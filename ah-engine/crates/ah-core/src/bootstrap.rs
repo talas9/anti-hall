@@ -222,7 +222,13 @@ pub fn owner_home() -> Option<PathBuf> {
 /// with a defaults index. No variable, flag, development checkout, state directory override or record field chooses it; an agent
 /// can change it only by editing the host's settings. `None`: nothing resolves (an installer then writes no root).
 pub fn recorded_root() -> Option<PathBuf> {
-    ah_installrec::live_root(&LIVE_HOOKS, &owner_home()?, &has_index)
+    recorded_root_source().map(|(r, _)| r)
+}
+
+/// [`recorded_root`] with the source that resolved it, for a writer that must not let a registry choice replace a recorded root
+/// ([`ah_installrec::sync_root_from`]).
+pub fn recorded_root_source() -> Option<(PathBuf, ah_installrec::Source)> {
+    ah_installrec::live_root_source(&LIVE_HOOKS, &owner_home()?, &has_index)
 }
 
 /// What the account's own install record says about the installed plugin, judged at read time (#1282).

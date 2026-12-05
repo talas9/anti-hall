@@ -215,8 +215,8 @@ fn go(p: &Parsed) -> Result<(), String> {
     // the install record (#1282): brought in step with the ONE source of truth, the root the host's own hook configuration runs hooks
     // from (`bootstrap::recorded_root`; a global install just rewrote it). Never the `--root` this call named.
     if !dry_run {
-        let live = crate::bootstrap::recorded_root();
-        if let Err(e) = ah_installrec::sync_root(&crate::paths::dir(), &super::routine::record_names(), live.as_deref()) {
+        let live = crate::bootstrap::recorded_root_source();
+        if let Err(e) = ah_installrec::sync_root_from(&crate::paths::dir(), &super::routine::record_names(), live.as_ref().map(|(r, s)| (r.as_path(), *s))) {
             warn(&defaults::render("routine.msg_record_failed", &[("why", &e)]));
         }
     }

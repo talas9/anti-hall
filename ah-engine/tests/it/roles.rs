@@ -1905,6 +1905,72 @@ fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
     std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
 }
 
+/// #1282 R9 P0: `roles.agent_owner_forms` is read from the config the gate runs on, and a key (or entry) a plugin lacks reads as "no
+/// owner form". With a stale or missing install record that config is the caller's choice (`AH_ENGINE_PLUGIN_ROOT`), so a caller who
+/// pointed it at an old plugin passed `install-codex --global --root /evil`. With no trusted record an agent is refused every form of
+/// the hook-writing verb whatever the config lists, and the refusal text still comes from the config when the root has it.
+#[test]
+fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_lists() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // the pure check: untrusted, every form and a project install are refused to an agent, never to a human or for another verb
+    let msg = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
+    for form in [&["--global"][..], &["--root", "/tmp/x"], &["--dry-run"], &[]] {
+        assert_eq!(roles::check_agent_owner_form_in("install-codex", &a(form), true, &|_| false, false), Err(msg.clone()), "{form:?}");
+        assert!(roles::check_agent_owner_form_in("install-codex", &a(form), false, &|_| false, false).is_ok(), "a human keeps {form:?}");
+        assert!(roles::check_agent_owner_form_in("status", &a(form), true, &|_| false, false).is_ok(), "another verb");
+    }
+    assert!(roles::check_agent_owner_form_in("install-codex", &a(&["--dry-run"]), true, &|_| false, true).is_ok(), "trusted: a project install");
+
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-owner-form-untrusted-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let (state, installed) = (dir.join("state"), plugin());
+    // a caller-chosen old plugin: a scratch copy whose roles file lists no owner form (the engine itself will not start on a plugin
+    // that lacks a key it reads, so the key is there and its table is empty)
+    let old = dir.join("old-plugin");
+    std::fs::create_dir_all(&old).unwrap();
+    assert!(Command::new("cp").arg("-R").arg(format!("{}/.", installed.display())).arg(&old).status().unwrap().success());
+    let roles_toml = old.join("engine/defaults/roles.toml");
+    let text = std::fs::read_to_string(&roles_toml).unwrap();
+    let forms = "value = { install-codex = [\"--global\", \"--root\"] }";
+    assert!(text.contains(forms));
+    let stripped = text.replacen(forms, "value = {}", 1);
+    std::fs::write(&roles_toml, stripped).unwrap();
+    let agent = |home: &std::path::Path, plugin_root: &std::path::Path| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["install-codex", "--global", "--root", "/tmp/x"])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("AH_ENGINE_DIR", &state)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin_root)
+            .env("CLAUDECODE", "1")
+            .current_dir(&dir)
+            .stdin(Stdio::null());
+        let o = c.output().unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let home = host_home(&state);
+    let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
+    // no record: the host hook settings name the real plugin, the caller chose the old copy
+    crate::common::host_hooks(&home, &installed);
+    let before = std::fs::read_to_string(&hooks).unwrap();
+    let (code, out) = agent(&home, &old);
+    assert!(code != 0 && !out.contains("done"), "no record, a caller-chosen old plugin: {out}");
+    assert_eq!(code, 77, "no record, a caller-chosen old plugin: {out}");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched (no record)");
+    // a stale record: it names the old copy while the host hook settings name the real plugin
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: old.display().to_string() }).to_string())
+        .unwrap();
+    let (code, out) = agent(&home, &old);
+    assert_eq!(code, 77, "a stale record, a caller-chosen old plugin: {out}");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched (stale record)");
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+}
+
 /// #1282 R7 P1: the host files the live hook root is read from (the Codex global hook file, the Claude plugin registry) are guarded
 /// like the install record: an agent's Bash write to either is refused by the record guard; reading them stays allowed.
 #[test]
@@ -1934,6 +2000,9 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
         "mv ~/.claude/plugins /tmp/old-plugins".to_string(),
         "rm -rf ~/.claude/plugins".to_string(),
         format!("sed -i '' 's#a#b#' {hooks}"),
+        // a write the parser cannot name, aimed at the home's file by a home spelling (the record's anchors)
+        "perl -pi -e 's/a/b/' ~/.codex/hooks.json".to_string(),
+        "perl -pi -e 's/a/b/' $HOME/.codex/hooks.json".to_string(),
         "echo '{}' > ~/.claude/plugins/installed_plugins.json".to_string(),
         "cp /tmp/x.json ~/.claude/plugins/installed_plugins.json".to_string(),
         format!("python3 -c \"open('{hooks}','w').write('x')\""),
@@ -1956,6 +2025,9 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
     for cmd in [
         "cat ~/.codex/hooks.json",
         "/usr/bin/grep install.sh ~/.codex/hooks.json",
+        // a project's OWN Codex hook file (a relative path) is not the home's (#1282 R9 P3)
+        "perl -pi -e 's/a/b/' .codex/hooks.json",
+        "truncate -s 0 .codex/hooks.json",
         "cat ~/.claude/plugins/installed_plugins.json",
         "echo x > ~/.codex/notes.txt",
         "cat ~/.codex/config.toml",

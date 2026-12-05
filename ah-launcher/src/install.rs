@@ -603,16 +603,10 @@ fn with_record_names<R>(s: &Settings, f: impl FnOnce(&ah_installrec::Names) -> R
     })
 }
 
-/// THE plugin root the install record may name (#1282): the root the host's own hook configuration under `home` runs hooks from
-/// ([`crate::builtin::LIVE_HOOKS`], the same resolver and names as the engine's `bootstrap::recorded_root`). Never a plugin-root
-/// variable, a `--plugin-root` flag, the binary's own place or a live kit. `None`: no home, or nothing resolves.
-pub(crate) fn recorded_root(home: Option<&Path>) -> Option<PathBuf> {
-    ah_installrec::live_root(&crate::builtin::LIVE_HOOKS, home?, &has_defaults_index)
-}
-
-/// Bring the install record in `state` in step with [`recorded_root`] through the one shared writer (#1282), keeping the record's
+/// Bring the install record in `state` in step with the live hook root ([`crate::builtin::LIVE_HOOKS`], the same resolver and names as the engine's `bootstrap::recorded_root`; never a plugin-root variable, a `--plugin-root` flag, the binary's own place or a live kit) through the one shared writer (#1282), keeping the record's
 /// other fields: the thin client's install and update verbs and every thin-client start call it. A record naming another root
-/// (planted, or left by an older plugin version) is replaced; nothing resolving writes nothing. True when it wrote.
+/// (planted, or left by an older plugin version) is replaced by a root a hook file names, never by one only the plugin registry chose
+/// (`ah_installrec::sync_root_from`); nothing resolving writes nothing. True when it wrote.
 pub(crate) fn sync_install_record(
     s: &Settings,
     state: &Path,
@@ -621,8 +615,12 @@ pub(crate) fn sync_install_record(
     if state.as_os_str().is_empty() {
         return Ok(false);
     }
-    let live = recorded_root(home);
-    with_record_names(s, |n| ah_installrec::sync_root(state, n, live.as_deref()))
+    let live = home.and_then(|h| {
+        ah_installrec::live_root_source(&crate::builtin::LIVE_HOOKS, h, &has_defaults_index)
+    });
+    with_record_names(s, |n| {
+        ah_installrec::sync_root_from(state, n, live.as_ref().map(|(r, src)| (r.as_path(), *src)))
+    })
 }
 
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on

@@ -3839,7 +3839,7 @@ doc = "Settings prefix whose values the agent-scan digests depend on: a change o
 value = "agent_scan."
 |AH-END
 |AH-ENTRY-0
-transcript_protect.toml	21630	13f2fb4515505323581d87c6adf7193ebce646db520a315298eedb426d24ec17
+transcript_protect.toml	22121	8b9a535da8a2490e0cdd1b7b47c9e7bde374be4543e625943eb403711817be23
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
 # human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
@@ -4027,8 +4027,8 @@ doc = "Text (case-insensitive) a Bash command must hold for the install-record w
 value = ["{state_file}", "{base_dir}/{state_dir}", "{base_dir}", ".codex", ".claude/plugins"]
 
 [transcript_protect.record_anchors]
-doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors."
-value = [".anti-hall/ah-engine", ".codex/hooks.json", ".claude/plugins/installed_plugins.json"]
+doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors. The Codex hook file is anchored by its home spellings only (`~/`, `$HOME/`, `${HOME}/`): a bare `.codex/hooks.json` is also a project's own hook file, which an agent may edit (a relative path never resolves to the home's file here, and the named-target parse and record_globs still refuse every plain write to the home's). An absolute home path in a target the parser cannot name is the same known limit as a path built at run time."
+value = [".anti-hall/ah-engine", "~/.codex/hooks.json", "$HOME/.codex/hooks.json", "${HOME}/.codex/hooks.json", ".claude/plugins/installed_plugins.json"]
 
 [transcript_protect.record_probe_name]
 doc = "File name used to ask whether a recursive copy or an extraction into the record's folder could land on the record (`{state_file}` is the record's file name); see transcript_protect.probe_name."

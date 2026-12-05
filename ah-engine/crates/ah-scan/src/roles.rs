@@ -376,9 +376,31 @@ pub fn agent_owner_form(verb: &str, args: &[String], at_home: &dyn Fn(&str) -> b
 }
 
 /// Refuses an [`agent_owner_form`] call to an agent caller (`agent`: the ancestry walk or an agent marker, whatever the harness); a
-/// human operator keeps it. The refusal goes through owner force like every other ([`forced_gate`]).
+/// human operator keeps it. The refusal goes through owner force like every other ([`forced_gate`]). Judged on the active config,
+/// so only for a gate that runs on the installed plugin; see [`check_agent_owner_form_in`].
 pub fn check_agent_owner_form(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn(&str) -> bool) -> Result<(), String> {
-    if agent && agent_owner_form(verb, args, at_home) { Err(defaults::render("roles.msg_agent_owner_form", &[("verb", &verb)])) } else { Ok(()) }
+    check_agent_owner_form_in(verb, args, agent, at_home, true)
+}
+
+/// The verb that rewrites the host's own global hook file, the source of the installed plugin root the role gate trusts. A
+/// structural name of the engine's command line (never a tunable): when the gate has no trusted plugin config it cannot read which
+/// forms are owner-only, so every call of this verb is (see [`check_agent_owner_form_in`]).
+const HOOK_WRITER_VERB: &str = "install-codex";
+
+/// [`check_agent_owner_form`] for a gate that may not trust the config it reads (`trusted` false: the install record is stale, or
+/// there is none and the gate runs on a root a flag, a variable or the cache chose rather than the host's live hook root, #1282 R9). `roles.agent_owner_forms` is read from
+/// whatever plugin root the call runs on, and a key an old plugin lacks (or an empty table) reads as "no owner form", so a caller
+/// who chose that root would pass `install-codex --global --root /evil`. With such a gate the config is therefore not asked:
+/// an agent caller is refused every form of the hook-writing verb ([`HOOK_WRITER_VERB`]), whatever any config lists.
+pub fn check_agent_owner_form_in(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn(&str) -> bool, trusted: bool) -> Result<(), String> {
+    if !agent {
+        return Ok(());
+    }
+    let refused = if trusted { agent_owner_form(verb, args, at_home) } else { verb == HOOK_WRITER_VERB };
+    if !refused {
+        return Ok(());
+    }
+    Err(defaults::render("roles.msg_agent_owner_form", &[("verb", &verb)]))
 }
 
 /// Whether `folder` under the process's working directory is the same directory as `folder` under the account's home
@@ -549,8 +571,10 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
-    let judged = gate_for_proven(verb, &args, &env, &h, agent, &proven)
-        .and_then(|()| check_agent_owner_form(verb, &args, walked, &cwd_writes_owner_home).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m)));
+    let judged = gate_for_proven(verb, &args, &env, &h, agent, &proven).and_then(|()| {
+        check_agent_owner_form_in(verb, &args, walked, &cwd_writes_owner_home, trust != Trust::Untrusted)
+            .map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
+    });
     let judged = depth_hint(verb, judged, ancestry, marked);
     forced_gate(verb, &args, forced, child_caller(&env, &h), judged, consume)
 }

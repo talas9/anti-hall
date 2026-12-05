@@ -142,17 +142,29 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
 /// Bring the record's plugin root in step with `live` (the ONE source of truth, [`live_root`]), keeping the other fields (#1282):
 /// a record that names another root, none, or is broken (not a JSON object) gets `live`; one that already names it, and one that
 /// cannot be read at all (a permission error), are left as they are. `None` (nothing resolves) writes nothing. `Ok(true)` when it
-/// wrote.
+/// wrote. `live` is taken as a hook file's answer ([`Source::Hook`]); see [`sync_root_from`] for a root of either source.
 pub fn sync_root(state: &Path, n: &Names, live: Option<&Path>) -> std::io::Result<bool> {
-    let Some(live) = live else { return Ok(false) };
+    sync_root_from(state, n, live.map(|l| (l, Source::Hook)))
+}
+
+/// [`sync_root`] for a live root with its [`Source`] ([`live_root_source`]). A root the Claude plugin registry chose never REPLACES
+/// a root the record already names (#1282 R9): which registry entry is on is a switch in `settings.json` (`enabledPlugins`) that an
+/// agent edits for other reasons, so flipping entries must not move the record onto a second registry root at the next installer
+/// or thin-client start. Such a root is written only into a record that names none (a first install, or a broken record); a
+/// record left on another root stays stale, which the role gate fails closed on, until an owner's installer run records the new
+/// plugin. A hook file's root replaces as before.
+pub fn sync_root_from(state: &Path, n: &Names, live: Option<(&Path, Source)>) -> std::io::Result<bool> {
+    let Some((live, source)) = live else { return Ok(false) };
     n.check()?;
     let current = match load(state, n) {
         Record::Unreadable => return Ok(false),
-        Record::Found(m) => m.get(n.root_field).and_then(Value::as_str).map(PathBuf::from),
+        Record::Found(m) => m.get(n.root_field).and_then(Value::as_str).filter(|r| !r.is_empty()).map(PathBuf::from),
         Record::Missing | Record::Unparseable => None,
     };
-    if current.is_some_and(|c| same_dir(&c, live)) {
-        return Ok(false);
+    match current {
+        Some(c) if same_dir(&c, live) => return Ok(false),
+        Some(_) if source == Source::Registry => return Ok(false),
+        _ => {}
     }
     write_root(state, n, live).map(|()| true)
 }
@@ -315,6 +327,20 @@ fn read_json(p: &Path) -> Option<Value> {
 /// then the registry entry of an enabled plugin (keys in sorted order, entries in order). Nothing else counts: no variable, flag,
 /// development checkout or record field chooses it. `None` when nothing resolves.
 pub fn live_root(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    live_root_source(spec, home, usable).map(|(r, _)| r)
+}
+
+/// Where a live root came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// A hook command in one of the host's hook files named it.
+    Hook,
+    /// The Claude plugin registry entry of an enabled plugin named it (which entry counts depends on `enabledPlugins`).
+    Registry,
+}
+
+/// [`live_root`] with the [`Source`] that resolved it.
+pub fn live_root_source(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) -> Option<(PathBuf, Source)> {
     let found = |r: &Path| usable(r).then(|| std::fs::canonicalize(r).ok()).flatten();
     let home_s = home.to_str()?;
     let root_of = |w: &str| w.strip_suffix(spec.marker).filter(|r| !r.is_empty()).map(str::to_string);
@@ -327,7 +353,7 @@ pub fn live_root(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) 
             let (mut roots, mut unresolved) = (Vec::new(), Vec::new());
             command_roots(cmd, home_s, &words, spec.depth, &mut roots, &mut unresolved);
             if let Some(r) = roots.iter().find_map(|r| found(r)) {
-                return Some(r);
+                return Some((r, Source::Hook));
             }
         }
     }
@@ -346,6 +372,7 @@ pub fn live_root(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) 
         .filter_map(|e| e.get(spec.registry_path).and_then(Value::as_str))
         .filter(|p| p.starts_with('/'))
         .find_map(|p| found(Path::new(p)))
+        .map(|r| (r, Source::Registry))
 }
 
 #[cfg(test)]
@@ -403,6 +430,29 @@ mod tests {
         std::fs::remove_dir_all(&state).ok();
     }
 
+    #[test]
+    fn a_registry_chosen_root_never_replaces_a_recorded_root() {
+        let state = scratch("registry");
+        let (a, b) = (state.join("a"), state.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        // a record naming none takes a registry root (a first install)
+        assert!(sync_root_from(&state, &N, Some((&a, Source::Registry))).unwrap());
+        assert_eq!(root(&state, &N), Some(a.clone()));
+        // a second registry root (an `enabledPlugins` flip) leaves the record alone; the same root writes nothing
+        assert!(!sync_root_from(&state, &N, Some((&b, Source::Registry))).unwrap());
+        assert!(!sync_root_from(&state, &N, Some((&a, Source::Registry))).unwrap());
+        assert_eq!(root(&state, &N), Some(a.clone()));
+        // a hook file's root still replaces
+        assert!(sync_root_from(&state, &N, Some((&b, Source::Hook))).unwrap());
+        assert_eq!(root(&state, &N), Some(b.clone()));
+        // a broken record is healed from the registry
+        std::fs::write(path(&state, &N), "not json").unwrap();
+        assert!(sync_root_from(&state, &N, Some((&a, Source::Registry))).unwrap());
+        assert_eq!(root(&state, &N), Some(a.clone()));
+        std::fs::remove_dir_all(&state).ok();
+    }
+
     const L: LiveHooks = LiveHooks {
         hook_files: &["h/hooks.json"],
         command_key: "command",
@@ -438,6 +488,7 @@ mod tests {
         assert_eq!(live_root(&L, &home, &usable), None, "not enabled");
         put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": true}}));
         assert_eq!(live_root(&L, &home, &usable), canon(&registered));
+        assert_eq!(live_root_source(&L, &home, &usable), canon(&registered).map(|r| (r, Source::Registry)));
         put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": false}}));
         assert_eq!(live_root(&L, &home, &usable), None, "disabled");
         // a hook command naming the wrapper wins over the registry: home spellings and quotes decoded, an unusable root skipped
