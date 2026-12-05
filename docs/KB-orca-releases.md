@@ -25,7 +25,7 @@ The ten desktop tags are v1.4.281, 282, 283, 284, 285, 286, 287, 288, 290 and 29
 
 ## 1. Conflicts and breakages (priority)
 
-Rank 1 is the most severe. P1 means fix next. P2 is latent, or a real fight with a workaround. P3 means watch.
+Issues: C1 #1259, C2 #1260, C3 #1261, C4 #1262, C5 #1263, C6 #1264. Rank 1 is the most severe. P1 means fix next. P2 is latent, or a real fight with a workaround. P3 means watch.
 
 | # | Sev | Conflict: Orca change vs the ah assumption | Orca tag / PR | ah file:line | Evidence |
 |---|---|---|---|---|---|
