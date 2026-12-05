@@ -902,7 +902,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	17699	8fb34181f0771370d09f8bcde85ffde681333ce5ed4ea9e9a232a43fc4fdf283
+harness/orca.toml	17847	53ad9d4a4dcbd3a583e3625cd74e4120520cb6cb2297f45ad8d7a913b8c26837
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -940,7 +940,8 @@ kill_env = "DISABLE_ANTIHALL_ORCA"
 
 [env_forward]
 # The client forwards these to the daemon. Never ORCA_PAIRING_CODE or ORCA_AGENT_SESSION_SPAWN_TOKEN.
-names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND"]
+# ORCA_USER_DATA_PATH locates Orca's session store for the owner-force consent check (owner_force.origin_db_dir_env, #1259).
+names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"]
 
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)

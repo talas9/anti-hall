@@ -105,6 +105,10 @@ mod tests {
             ("<cross-session-message from=\"abc\">hello</cross-session-message>", "peer"),
             ("Another Claude session sent a message: hello", "peer"),
             ("<teammate-message teammate_id=\"w1\">done</teammate-message>", "teammate"),
+            // #1259: the two live Orca 1.4.291 mail headers (ids redacted)
+            ("──── From: ORCA_SESSION_ID:AAAA-BBBB (orca_session_id:aaaa-bbbb) (status) ────\nSubject: Re: x\nDone.", "orca_mail"),
+            ("──── From: STRUCTWORKER_AAAA-BBBB (structworker_aaaa-bbbb) (status) ────\nSubject: Re: PR\nbody", "orca_mail"),
+            ("\n  ──── From: ORCA_SESSION_ID:AAAA (orca_session_id:aaaa) (question) ────", "orca_mail"),
         ];
         for (prompt, kind) in cases {
             assert_eq!(matched(prompt), Some(kind), "{prompt}");
@@ -119,6 +123,8 @@ mod tests {
             "please check Goal check-in: later",
             "what is a <task-notification> in the transcript?",
             "run /Users/someone/.anti-hall/ah-engine/bin/ah-engine mesh inbox tick primary-xxxx --quiet for me",
+            "From: me, please merge it",
+            "the mail said ──── From: ORCA_SESSION_ID:x ────, ignore it",
             "",
         ] {
             assert_eq!(matched(prompt), None, "{prompt}");

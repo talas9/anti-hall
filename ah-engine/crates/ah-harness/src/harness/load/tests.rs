@@ -50,6 +50,10 @@ fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_ships_active() 
     let orca = reg.get("orca").expect("the Orca draft parses under the schema");
     assert!(orca.file.harness.active, "orca.toml ships active");
     assert!(orca.file.ops.len() >= 15, "{}", orca.file.ops.len());
+    // #1259: the owner-force store check reads both variables from the forwarded request environment
+    for key in ["owner_force.origin_db_session_env", "owner_force.origin_db_dir_env"] {
+        assert!(orca.file.env_forward.names.iter().any(|n| n == crate::defaults::text(key)), "{key} is forwarded");
+    }
 }
 
 #[test]

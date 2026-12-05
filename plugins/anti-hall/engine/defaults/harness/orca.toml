@@ -35,7 +35,8 @@ kill_env = "DISABLE_ANTIHALL_ORCA"
 
 [env_forward]
 # The client forwards these to the daemon. Never ORCA_PAIRING_CODE or ORCA_AGENT_SESSION_SPAWN_TOKEN.
-names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND"]
+# ORCA_USER_DATA_PATH locates Orca's session store for the owner-force consent check (owner_force.origin_db_dir_env, #1259).
+names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"]
 
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)

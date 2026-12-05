@@ -1226,7 +1226,8 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 /// `D <client-version>\n<meta JSON>\n<payload>`: the built-in checks of one event's dispatch table (D58), under the
 /// same rate limits and telemetry as a hook request. The reply lists each check's answer; the client runs the rest.
 /// Owner force: a typed prompt (an event of `owner_force.prompt_events` whose prompt is no notice turn: not a wake, a task
-/// notification, a teammate or another session's message) is the owner's consent for its session, recorded in daemon memory only,
+/// notification, a teammate, another session's message or Orca mail, and not a message Orca's store says no person admitted,
+/// `promptorigin`) is the owner's consent for its session, recorded in daemon memory only,
 /// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
 /// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
 fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
@@ -1239,6 +1240,11 @@ fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
     }
     if crate::dispatch::notice::kind_of(&meta.event, p).is_some() {
         crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_notice_turn"))]);
+        return;
+    }
+    // #1259: under Orca an agent's `agent send` text has no header; Orca's own store says whether a person admitted it (fails open)
+    if crate::promptorigin::agent_turn(&meta.env, crate::health::now_ms()) {
+        crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_agent_turn"))]);
         return;
     }
     crate::ownerforce::record_consent(&meta.event, &meta.env, p, session, prompt);
