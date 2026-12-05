@@ -1352,10 +1352,12 @@ var shellScan = (function () {
   // that previous character is not itself escaped (`a\ #b` is one word). The one reading of a comment start; push-cadence reads it too.
   function commentAt(cmd, at) {
     if (cmd.charAt(at) !== '#') return false;
-    if (at === 0) return true;
-    var b = 0;
-    while (at - 2 - b >= 0 && cmd.charAt(at - 2 - b) === '\\') b++;
-    return b % 2 === 0 && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(at - 1));
+    // the shell deletes every unescaped backslash-newline before parsing, so step back over those pairs first (`a \<NL># x` is `a # x`)
+    function escapedAt(p) { var k = 0; while (p - 1 - k >= 0 && cmd.charAt(p - 1 - k) === '\\') k++; return k % 2 === 1; }
+    var p = at;
+    while (p >= 2 && cmd.charAt(p - 1) === '\n' && cmd.charAt(p - 2) === '\\' && !escapedAt(p - 2)) p -= 2;
+    if (p === 0) return true;
+    return !escapedAt(p - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(p - 1));
   }
 
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
@@ -1523,7 +1525,12 @@ var laneWaste = {
     }
     while (i < n) {
       var c = cmd[i];
-      if (c === '\\') { if (i + 1 < n) { cur.push(cmd[i + 1]); beginWord(); } i += 2; continue; }
+      if (c === '\\') {
+        // a backslash-newline is a line continuation the shell deletes: it neither starts a word nor adds a character
+        if (cmd[i + 1] === '\n') { i += 2; continue; }
+        if (i + 1 < n) { cur.push(cmd[i + 1]); beginWord(); }
+        i += 2; continue;
+      }
       if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); beginWord(); i = e1 + 1; continue; }
       if (c === '"') { var e2 = skipQuote(i, '"'); cur.push(cmd.slice(i + 1, e2)); beginWord(); i = e2 + 1; continue; }
       if (c === '$' && cmd[i + 1] === '(') {

@@ -533,6 +533,9 @@ fn comments_in_the_shared_scanner_hide_no_owner_verb() {
         "echo $((1<<X))\nah-engine stop",
         "# fix ((x\ngit commit -F- <<EOF\ndon't\nEOF\nah-engine stop",
         "git log --format=%h\\ #%s <<EOF\ndon't\nEOF\nah-engine stop",
+        "true \\\n# \"\nah-engine stop",
+        "true \\\n# ((x\ngit commit -F- <<EOF\ndon't\nEOF\nah-engine stop",
+        "true \\\n\\\n# \"\nah-engine stop",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
