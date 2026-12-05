@@ -64,12 +64,15 @@ pub const CACHE_FILE: &str = "defaults.cache";
 /// The last-resort error note inside the state directory (written when no defaults could be loaded, so no log path exists).
 pub const ERROR_FILE: &str = "defaults.error";
 /// The install record, needed before defaults can be read (matches `routine.state_file`).
-pub const INSTALL_FILE: &str = ah_installrec::FILE;
+pub const INSTALL_FILE: &str = "install.json";
 /// The install record field shared by the bootstrap reader and install writer.
-pub const INSTALL_ROOT_FIELD: &str = ah_installrec::ROOT_FIELD;
+pub const INSTALL_ROOT_FIELD: &str = "plugin_root";
 /// The temporary-file suffix of an atomic write made before any defaults are loaded (the same as the shipped
 /// `atomic.tmp_suffix`; a test keeps them equal).
-pub const TMP_SUFFIX: &str = ah_installrec::TMP_SUFFIX;
+pub const TMP_SUFFIX: &str = ".tmp";
+/// The install record's names as the one shared writer takes them (#1282): every engine reader and writer passes these.
+pub const INSTALL_NAMES: ah_installrec::Names<'static> =
+    ah_installrec::Names { file: INSTALL_FILE, root_field: INSTALL_ROOT_FIELD, tmp_suffix: TMP_SUFFIX };
 /// The exit code that tells the reliability wrapper "the engine cannot answer, run the Node hooks" (the wrapper's protocol; it equals
 /// the shipped `dispatch.defer_exit`, which a test keeps true). It is used when no defaults can be loaded, i.e. exactly when no
 /// shipped setting can be read.
@@ -189,7 +192,7 @@ pub fn owner_lkg_dir() -> Option<PathBuf> {
 /// directory override chooses it, so the role gate and the Primary proof read their harness files and settings from here. `None`
 /// (no record, unreadable, no index) makes those readers fail closed.
 pub fn owner_installed_root() -> Option<PathBuf> {
-    let root = ah_installrec::root(&owner_state_dir()?)?;
+    let root = ah_installrec::root(&owner_state_dir()?, &INSTALL_NAMES)?;
     if !has_index(&root) {
         return None;
     }

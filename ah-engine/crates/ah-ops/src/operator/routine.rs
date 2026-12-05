@@ -412,10 +412,15 @@ fn record_path(tg: &Target) -> PathBuf {
     tg.state.join(t("routine.state_file"))
 }
 
+/// The install record's names for the one shared writer (#1282): the shipped file name and atomic-write suffix, and the plugin-root
+/// field the bootstrap reader needs before any settings exist.
+pub(crate) fn record_names() -> ah_installrec::Names<'static> {
+    ah_installrec::Names { file: t("routine.state_file"), root_field: crate::bootstrap::INSTALL_ROOT_FIELD, tmp_suffix: t("atomic.tmp_suffix") }
+}
+
 /// Write `record` (a JSON object) as the whole install record of `tg` through the one writer every install path shares (#1282).
 fn write_record(tg: &Target, record: &Value) -> std::io::Result<()> {
-    debug_assert_eq!(record_path(tg), ah_installrec::path(&tg.state));
-    ah_installrec::write(&tg.state, record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
+    ah_installrec::write(&tg.state, &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
 }
 
 fn read_record(tg: &Target) -> Value {

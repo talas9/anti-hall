@@ -216,7 +216,7 @@ fn go(p: &Parsed) -> Result<(), String> {
     // `update` or `ah-hook install` keeps its own root; the record is account-wide, a project-scoped Codex install never replaces it)
     if !dry_run {
         let state = crate::paths::dir();
-        if let Err(e) = ah_installrec::ensure_root(&state, &root, &crate::bootstrap::has_index) {
+        if let Err(e) = ah_installrec::ensure_root(&state, &super::routine::record_names(), &root, &crate::bootstrap::has_index) {
             warn(&defaults::render("routine.msg_record_failed", &[("why", &e)]));
         }
     }
