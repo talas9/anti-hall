@@ -885,13 +885,59 @@ fn has_array_literal(line: &str) -> bool {
     false
 }
 
+/// Items allowed as a WHOLE by an entry of their own: (file suffix, the item's first line, reason). Every line from that first line
+/// to the item's closing `};` is judged ONLY against this entry: a blanket entry of the same file (an empty substring) never covers
+/// it, so the item cannot ride one, and `trust_anchor_items_are_their_own_entries` fails when an entry is dropped.
+const ITEM_ALLOW: &[(&str, &str, &str)] = &[(
+    "src/bootstrap.rs",
+    "pub const LIVE_HOOKS",
+    "trust anchor: the hook-config locations cannot come from config the anchor validates (#1282: they decide which plugin's settings are trusted, so no plugin's settings may name them; a test keeps them equal to the shipped settings)",
+)];
+
+/// The 1-based line numbers of `text` inside an [`ITEM_ALLOW`] item of the file `name`.
+fn item_lines(name: &str, text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (suffix, head, _) in ITEM_ALLOW {
+        if !name.ends_with(suffix) {
+            continue;
+        }
+        let mut inside = false;
+        for (i, l) in text.lines().enumerate() {
+            if l.trim_start().starts_with(head) {
+                inside = true;
+            }
+            if inside {
+                out.push(i + 1);
+                if l.trim() == "};" {
+                    inside = false;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The text of the [`ITEM_ALLOW`] item `head` in `text` (empty when absent).
+fn item_text(text: &str, head: &str) -> String {
+    let mut out = Vec::new();
+    for l in text.lines().skip_while(|l| !l.trim_start().starts_with(head)) {
+        out.push(l);
+        if l.trim() == "};" {
+            break;
+        }
+    }
+    out.join("\n")
+}
+
 fn violations(file: &Path, text: &str) -> Vec<String> {
     let mut v = Vec::new();
     let name = file.to_string_lossy().replace('\\', "/");
+    let items = item_lines(&name, text);
     for (n, line) in code_lines(text) {
         let t = line.trim();
+        let in_item = items.contains(&n);
         let mut hit = |rule: &str| {
-            if !ALLOW.iter().any(|(f, sub, _)| name.ends_with(f) && line.contains(sub)) {
+            if !in_item && !ALLOW.iter().any(|(f, sub, _)| name.ends_with(f) && line.contains(sub)) {
                 v.push(format!("{name}:{n}: [{rule}] {}", t.chars().take(150).collect::<String>()));
             }
         };
@@ -1221,4 +1267,23 @@ fn non_git_spawn_ratchet() {
     let now =
         per_file_counts(|l| l.match_indices("Command::new(").filter(|(i, _)| !spawn_arg(&l[i + "Command::new(".len()..]).is_some_and(is_git_only_arg)).count());
     ratchet_per_file("command_new_baseline.txt", now, "non-git Command::new sites in engine code");
+}
+
+#[test]
+fn trust_anchor_items_are_their_own_entries() {
+    let files = {
+        let mut f = Vec::new();
+        crate::common::srcroots::walk_roots(&mut f, 450, rust_files);
+        f
+    };
+    for (suffix, head, reason) in ITEM_ALLOW {
+        assert!(reason.split_whitespace().count() >= 3, "item entry {suffix} {head:?} needs a reason");
+        let text = files.iter().filter(|f| f.to_string_lossy().ends_with(suffix)).map(|f| fs::read_to_string(f).unwrap()).find(|t| t.contains(head));
+        let text = text.unwrap_or_else(|| panic!("stale item entry: no {suffix} holds {head:?}"));
+        // the item would fail the scan without its own entry (a file no entry names), so the entry is load-bearing
+        let seeded = item_text(&text, head);
+        assert!(!violations(Path::new("src/seeded_anchor.rs"), &seeded).is_empty(), "{head}: nothing in it needs the entry:\n{seeded}");
+    }
+    // the trust anchor itself is listed (a dropped entry fails here, not silently under a blanket one)
+    assert!(ITEM_ALLOW.iter().any(|(f, h, _)| *f == "src/bootstrap.rs" && *h == "pub const LIVE_HOOKS"));
 }
