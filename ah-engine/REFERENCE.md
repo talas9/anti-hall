@@ -17066,6 +17066,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.agent_nudge_acted` | Owner notice after the stop action ran on an escalated child. Placeholders: {kind}, {name}, {action} (one of the msg.agent_act_* sentences). |
 | `msg.agent_nudge_answer` | How a nudge tells the parent to answer, and which answer silences it. Placeholders: {ref} (the nudge's ref token), {cmd}, {child} (the child's id), {max} (limits.snooze_max_min), {other} (limits.snooze_default_min). |
 | `msg.agent_nudge_answer_dropped` | Said to the session that answered a nudge when the answer was not applied, because the child has a different nudge now (the verb had already printed that it recorded the answer). Placeholders: {kind}, {name}, {child}, {cmd}, {max}. |
+| `msg.agent_nudge_answer_wrong_session` | Sent to the session that answered when the open nudge belongs to another session. |
 | `msg.agent_nudge_dead` | The notice about a child that died (no question). Placeholders: {kind}, {name}, {when} (how long ago it last wrote), {why}. |
 | `msg.agent_nudge_dead_batch` | The one line that replaces more dead notices than limits.dead_per_target for one target in a tick. Placeholders: {n}, {project}. |
 | `msg.agent_nudge_escalate` | The escalation on the owner's channel. Placeholders: {kind}, {name}, {parent}, {evidence}, {why}, {answer}. |

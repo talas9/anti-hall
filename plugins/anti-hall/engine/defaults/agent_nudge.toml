@@ -309,6 +309,10 @@ value = "⛔ snooze refused for {kind} '{name}': hard token budget reached. Your
 doc = "Said to the session that answered a nudge when the answer was not applied, because the child has a different nudge now (the verb had already printed that it recorded the answer). Placeholders: {kind}, {name}, {child}, {cmd}, {max}."
 value = "⚠️ your answer about {kind} '{name}' was not applied: that nudge was replaced by a newer one. Do now: answer the newest nudge about it: {cmd} {child} stop | msg \"<text>\" | snooze <min> \"<reason>\"."
 
+[msg.agent_nudge_answer_wrong_session]
+doc = "Sent to the session that answered when the open nudge belongs to another session."
+value = "Your answer about {kind} '{name}' was not applied because the open nudge belongs to another session."
+
 [metric.agent_nudge_answer_dropped]
 doc = "Answers the verb recorded but the engine did not apply, because the child's nudge changed (another nudge time or session) before the tick read the row."
 value = { kind = "counter", unit = "answers", labels = [] }
