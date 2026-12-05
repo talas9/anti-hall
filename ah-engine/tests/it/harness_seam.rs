@@ -507,6 +507,12 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         "env -u ORCA_AGENT_SESSION_ID ah-engine status",
         "unset ORCA_AGENT_SESSION_ID; ah-engine status",
         "FOO=1 ANTIHALL_HARNESS=none ah-engine status",
+        // Opus P1-B: the plugin root picks which harness files and settings the command line reads
+        "AH_ENGINE_PLUGIN_ROOT=/tmp/fake ah-engine status",
+        "export CLAUDE_PLUGIN_ROOT=/tmp/fake; ah-engine status",
+        "PLUGIN_ROOT=/tmp/fake ah-engine status",
+        "ah-engine --plugin-root /tmp/fake devswarm archive --id w",
+        "ah-engine status --plugin-root=/tmp/fake",
     ];
     for info in [&orca_primary, &orca_child, &orca_unresolved] {
         for cmd in guarded {
@@ -517,6 +523,7 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     assert!(ask("FOO=1 ah-engine mesh read --db x", orca_primary.clone(), &[]).is_none(), "an unrelated assignment, a non-owner verb: allowed for a Primary");
     assert!(ask("ah-engine status", orca_primary.clone(), &[]).is_none());
     assert!(ask("echo ORCA_X=1", orca_primary.clone(), &[]).is_none(), "no engine call: not this guard's");
+    assert!(ask("ah-engine status --plugin-rootish", orca_primary.clone(), &[]).is_none(), "a longer word is not the flag");
     // an owner verb is refused to an agent even though the lookup proved a Primary: the lock text, not a role refusal
     for cmd in ["ah-engine mesh dump --db x", "ah-engine restore snap"] {
         let out = ask(cmd, orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));

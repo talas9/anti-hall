@@ -1016,6 +1016,16 @@ var roles = {
     while ((m = unsets.exec(cmd)) !== null) if (hit(m[1])) return m[1];
     return null;
   },
+  // The first guarded engine flag (`mesh_write.roles_guarded_flags`, e.g. --plugin-root) a Bash command carries as a word of its own or
+  // as `--flag=value`, else null. Read on the whole command (a leading flag is set aside before the verb is picked).
+  guardedFlagUse: function (cmd) {
+    var flags = ah.cfg('mesh_write.roles_guarded_flags');
+    for (var i = 0; i < flags.length; i++) {
+      var esc = flags[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp('(?:^|[\\s;&|(`\'"])' + esc + '(?=$|[\\s=;&|)`\'"])').test(cmd)) return flags[i];
+    }
+    return null;
+  },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
   // quoted text counts only where the shell would run it (quotedRuns).
   // Owner force (owner_force.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,

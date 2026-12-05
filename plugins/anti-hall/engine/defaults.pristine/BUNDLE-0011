@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	130759	3e407c7b80dd81c72bbce96c1c446bf4dd11c2583aa90b4118c1f0f1ce206383
+mesh_write.toml	131669	a7aea07c0fe5e7cbf9409fa8184230dda9aef60bdd1a5253581d6d309e510fca
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3217,8 +3217,16 @@ doc = "Owner recovery paths appended to the role refusal of a verb in `roles_afk
 value = "To end AFK, type `back` as the whole chat prompt. For terminal commands, use a non-Orca terminal outside the agent session."
 
 [mesh_write.roles_guarded_env]
-doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary."
-value = ["ANTIHALL_HARNESS", "DISABLE_ANTIHALL_*", "ORCA_*", "ANTIHALL_ROLE_GUARD"]
+doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. The plugin-root variables (`AH_ENGINE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`) choose which plugin's harness files and settings the command line reads (#1141 Opus P1-B)."
+value = ["ANTIHALL_HARNESS", "DISABLE_ANTIHALL_*", "ORCA_*", "ANTIHALL_ROLE_GUARD", "AH_ENGINE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"]
+
+[mesh_write.roles_guarded_flags]
+doc = "Engine command-line flags an engine call under a harness with `owner_agent_lock` may not carry (`--flag value` or `--flag=value`, anywhere in a command that calls the engine): `--plugin-root` chooses which plugin's harness files and settings the role gate and the Primary proof read (#1141 Opus P1-B)."
+value = ["--plugin-root"]
+
+[mesh_write.roles_msg_flag_refused]
+doc = "The refusal of an engine call that carries a guarded flag (`roles_guarded_flags`); {name} is the flag."
+value = "refused: this engine call carries {name}, which steers harness detection and the role guard. Run the engine with the plugin you were given."
 
 [mesh_write.roles_msg_env_refused]
 doc = "The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable."

@@ -51,7 +51,10 @@ function decide(p, opts) {
   // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent)
   var hh = calls.length > 0 ? spawn.harness() : null;
   var envUsed = hh !== null && hh.ownerAgentLock === true ? roles.guardedEnvUse(cmd) : null;
-  var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed }) : null;
+  // and one that carries a flag choosing which plugin's files the command line reads (--plugin-root)
+  var flagUsed = hh !== null && hh.ownerAgentLock === true && envUsed === null ? roles.guardedFlagUse(cmd) : null;
+  var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed })
+    : flagUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_flag_refused'), { name: flagUsed }) : null;
   // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window).
   // Every refusal is judged before anything is minted: a refused call without the flag, or a child (it asks its Primary), blocks the
   // command and spends nothing. The variable refusal stands aside only when every engine call is forced. Then ONE mint covers every
