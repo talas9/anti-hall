@@ -1153,7 +1153,7 @@ fn do_append(c: &AppendCtx<'_>) -> R<Obj> {
     let to_field = if c.broadcast { None } else { c.partition };
     let ts = c.now.to_string();
     let hash = store::mesh_message_hash(Some(c.from), to_field, mtype, c.urgency, c.message, &ts, c.question);
-    let nonce = ident::reader_nonce(&c.inv.home);
+    let nonce = ident::reader_nonce_in(&c.inv.home, &c.inv.env);
     let row = store::mesh_message_row(Some(c.from), to_field, c.broadcast, c.message, c.now, c.urgency, &hash, c.question, nonce.as_deref());
     LAST_ACK.set(false);
     // GH #845 (contract §1): the explicit ack kind and the broadcast's audience are written in the INSERT's transaction

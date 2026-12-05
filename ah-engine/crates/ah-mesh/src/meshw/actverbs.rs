@@ -328,7 +328,7 @@ pub fn done_with(inv: &Inv, a: &Args, runner: &dyn Runner) -> R<Answer> {
     }
     let hash =
         format!("{}{id}:{}", defaults::text("devswarm_cli.done_hash_prefix"), head.as_deref().unwrap_or(defaults::text("devswarm_cli.done_hash_nohead")));
-    let nonce = ident::reader_nonce(&inv.home);
+    let nonce = ident::reader_nonce_in(&inv.home, &inv.env);
     let row =
         store::mesh_message_row(Some(&id), Some(&dest), false, &message, inv.now, defaults::text("mesh_write.urgency_default"), &hash, false, nonce.as_deref());
     let appended = st.append_mesh_row(&row);
@@ -1162,7 +1162,7 @@ pub fn archive_request(inv: &Inv, a: &Args) -> R<Answer> {
         &inv.now.to_string(),
         false,
     );
-    let nonce = ident::reader_nonce(&inv.home);
+    let nonce = ident::reader_nonce_in(&inv.home, &inv.env);
     let row = store::mesh_message_row(
         Some(&from),
         Some(&id),

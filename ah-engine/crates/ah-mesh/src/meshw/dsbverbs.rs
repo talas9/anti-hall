@@ -115,7 +115,7 @@ fn broadcast_outcome(inv: &Inv, merged: bool, error: &str) -> Result<OVal, Strin
     let mtype = text("mesh_write.mtype_broadcast");
     let from = who.identity;
     let hash = store::mesh_message_hash(Some(&from), None, mtype, urgency, &summary, &now.to_string(), false);
-    let nonce = ident::reader_nonce(&inv.home);
+    let nonce = ident::reader_nonce_in(&inv.home, &inv.env);
     let row = store::mesh_message_row(Some(&from), None, true, &summary, now, urgency, &hash, false, nonce.as_deref());
     let appended = st.append_mesh_row(&row).map_err(|e| e.to_string())?;
     let mut at = inv.clone();

@@ -89,7 +89,7 @@ fn trust(reg: &Registry, name: &str, json_out: bool) -> i32 {
 
 /// Run `harness` with the words after it.
 pub fn run(rest: &[String], json_out: bool) -> i32 {
-    let env: EnvMap = std::env::vars().collect();
+    let env: EnvMap = ah_core::envsnap::process_vars().collect();
     let sub = rest.first().map(String::as_str).unwrap_or_default();
     // `status` and `ops` are read-only: they load the harness files without refreshing the last-known-good copies
     let reg = match (defaults::root(), sub == defaults::text("harness.sub_trust")) {

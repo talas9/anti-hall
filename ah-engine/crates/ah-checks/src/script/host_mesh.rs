@@ -194,13 +194,7 @@ pub fn own_reader_key(st: &Settings) -> Option<String> {
 /// The reader nonce of the hook that sent this request (`deriveReaderNonce({ home })`), walked as [`own_reader`] walks; `None` for
 /// a headless caller (no harness ancestor).
 pub fn own_nonce(st: &Settings) -> Result<Option<String>, No> {
-    let start = match st.env.get(defaults::text("request_env.peer_pid_key")) {
-        None => i64::from(std::process::id()),
-        Some(v) => match v.parse::<i64>() {
-            Ok(p) if p > 0 => p,
-            _ => return Err(No),
-        },
-    };
+    let start = ident::walk_start(&st.env).ok_or(No)?;
     Ok(ident::reader_nonce_from(Path::new(&st.home), start))
 }
 

@@ -129,7 +129,7 @@ impl<'a> Classifier<'a> {
     /// The tests' classifier, built from the test process's own environment.
     #[cfg(test)]
     pub(crate) fn new(home: &Path, worktrees: Vec<String>) -> Classifier<'a> {
-        let env: ident::Env = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+        let env: ident::Env = ah_core::envsnap::process_vars().collect();
         let cwd = std::env::current_dir().ok().and_then(|c| c.to_str().map(str::to_string)).unwrap_or_default();
         let inv =
             Inv { home: home.to_path_buf(), write_home: home.to_path_buf(), env, cwd, now: crate::meshw::common::now_ms(), stdin: None, store_override: None };
