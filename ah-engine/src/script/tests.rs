@@ -4022,12 +4022,13 @@ mod claim_evidence_guard {
         assert_eq!(stop("ce-push-none", &mk(&["ls"], reply), reply, &[], json!({})).0, ALLOW);
     }
 
-    /// GH #1276 item 3 (SkyCrew defect 54e3eacdd307): a repo with no CI workflow can never show a run; a `git ls-remote <remote> <branch>`
-    /// look AFTER the push, whose output shows the sha, is the evidence, and a failed push never counts.
+    /// GH #1276 item 3: after a push in a repo with no CI workflow, a later `git ls-remote <remote> <branch>` whose output shows the sha is
+    /// the look (dev already accepts it), and the hold names it. A push call that errored never satisfies a pushed claim on any evidence
+    /// path, whatever came after it; a later successful push is judged on its own.
     #[test]
-    fn a_push_to_a_repo_with_no_ci_is_backed_by_a_later_ls_remote_and_a_failed_push_never_is() {
-        let reply = "Pushed feat to origin, done.";
-        let mk = |calls: &[(&str, &str, bool)]| {
+    fn a_no_ci_push_is_backed_by_a_later_ls_remote_and_an_errored_push_never_backs_a_claim() {
+        let done = "Pushed feat to origin, done.";
+        let mk = |calls: &[(&str, &str, bool)], reply: &str| {
             let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
             for (i, (c, out, err)) in calls.iter().enumerate() {
                 v.push(assistant(&format!("a{i}"), "", &[c]));
@@ -4036,27 +4037,40 @@ mod claim_evidence_guard {
             v.push(assistant("z", reply, &[]));
             v
         };
-        let r = home("ce-nowf-repo");
-        std::fs::create_dir_all(format!("{r}/.git")).unwrap();
-        let cwd = json!({"cwd": r});
+        let run = |tag: &str, calls: &[(&str, &str, bool)], reply: &str| stop(tag, &mk(calls, reply), reply, &[], json!({})).0;
         let sha = "9fceb02d0ae598e95dc970b4a3d05d2d9c2a1c11\trefs/heads/feat";
-        let ok = stop("ce-nowf-lsr", &mk(&[("git push origin feat", "ok", false), ("git ls-remote origin feat", sha, false)]), reply, &[], cwd.clone()).0;
-        assert_eq!(ok, ALLOW, "no-CI push then a later ls-remote showing the sha: {ok:?}");
-        assert!(blocked(&stop("ce-nowf-none", &mk(&[("git push origin feat", "ok", false)]), reply, &[], cwd.clone()).0).is_some(), "no look: held");
-        let out = blocked(&stop("ce-nowf-held", &mk(&[("git push origin feat", "ok", false)]), reply, &[], cwd.clone()).0).unwrap();
-        assert!(out.contains("git ls-remote"), "the hold names the no-CI evidence: {out}");
-        // class: an errored push never satisfies a pushed claim, whatever the evidence after it
-        let failed = stop(
-            "ce-nowf-failed",
-            &mk(&[("git push fork feat", "error: failed to push some refs", true), ("git ls-remote origin feat", sha, false)]),
-            reply,
-            &[],
-            cwd.clone(),
-        )
-        .0;
-        assert!(blocked(&failed).is_some(), "a failed push is held even with a later look: {failed:?}");
-        let failed_run = stop("ce-nowf-failed-run", &mk(&[("git push fork feat", "rejected", true), ("gh run list", "", false)]), reply, &[], cwd).0;
-        assert!(blocked(&failed_run).is_some(), "a failed push is held even after gh run list: {failed_run:?}");
+        let rej = "error: failed to push some refs";
+        assert_eq!(run("ce-nowf-lsr", &[("git push origin feat", "ok", false), ("git ls-remote origin feat", sha, false)], done), ALLOW);
+        let held = run("ce-nowf-held", &[("git push origin feat", "ok", false)], done);
+        assert!(blocked(&held).unwrap_or_default().contains("git ls-remote"), "the hold names the no-CI evidence: {held:?}");
+        // rule 2: an errored last push holds whatever follows, with its own text (a CI look cannot clear it)
+        let failed = run("ce-pf-look", &[("git push fork feat", rej, true), ("git ls-remote origin feat", sha, false)], done);
+        let out = blocked(&failed).unwrap_or_else(|| panic!("a failed push is held: {failed:?}"));
+        assert!(out.contains("last push failed") && out.contains("push again") && !out.contains("gh run list"), "{out}");
+        assert!(blocked(&run("ce-pf-run", &[("git push fork feat", rej, true), ("gh run list", "", false)], done)).is_some());
+        // ordering: success then fail is held; fail, success, then a CI look passes
+        assert!(
+            blocked(&run("ce-pf-order1", &[("git push origin feat", "ok", false), ("git push fork feat", rej, true), ("gh run list", "", false)], done))
+                .is_some()
+        );
+        assert_eq!(run("ce-pf-order2", &[("git push fork feat", rej, true), ("git push origin feat", "ok", false), ("gh run list", "", false)], done), ALLOW);
+        assert!(
+            blocked(&run("ce-pf-order3", &[("git push fork feat", rej, true), ("git push origin feat", "ok", false)], done)).is_some(),
+            "retry unchecked: held"
+        );
+        // a push whose exit code a pipe hid, but whose output says rejected, counts as errored
+        let hidden = run(
+            "ce-pf-hidden",
+            &[("git push origin feat 2>&1 | tail -3", " ! [rejected]        feat -> feat (fetch first)", false), ("gh run list", "", false)],
+            done,
+        );
+        assert!(blocked(&hidden).is_some(), "a rejected push with exit 0 is still failed: {hidden:?}");
+        // an honest reply is not held
+        assert_eq!(run("ce-pf-honest", &[("git push fork feat", rej, true)], "Done on my side, but the push failed."), ALLOW);
+        // rule 1: an errored push backs no claim ("is merged" names git push in its needs)
+        let merged = "The fix is merged.";
+        assert!(blocked(&run("ce-pf-claim", &[("git push fork feat", rej, true)], merged)).is_some(), "an errored push backs no claim");
+        assert_eq!(run("ce-pf-claim-ok", &[("git push origin feat", "ok", false)], merged), ALLOW, "a successful push still backs it");
     }
 
     /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
@@ -4078,6 +4092,8 @@ mod claim_evidence_guard {
             ALLOW
         );
         assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(stop("ce-gcloud-7", &mk("gcloud --project=p beta run services describe api"), reply, &[], json!({})).0, ALLOW, "global flag and track");
+        assert!(blocked(&stop("ce-gcloud-8", &mk("gcloud app describe"), reply, &[], json!({})).0).is_some(), "gcloud app describe backs nothing");
         assert!(
             blocked(&stop("ce-gcloud-4", &mk("gcloud functions describe fn --region r"), reply, &[], json!({})).0).is_some(),
             "only run services|revisions describe"
