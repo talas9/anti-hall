@@ -6431,6 +6431,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.notice_no_project` | `no mesh project for the directory` |  |  | Why the mailbox notice was not written: the directory belongs to no mesh project. |
 | `owner_force.notice_to` | `admin` |  |  | The mailbox identity (mesh_identity.identities) every grant minted and used is posted to. |
 | `owner_force.notice_urgency` | `normal` |  |  | The urgency of the mailbox notice. |
+| `owner_force.primary_reuse_ms` | `86400000` |  |  | The role-lookup fallback (ms): when the host's role lookup for a prompt fails or times out (the Orca CLI slow or down), the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. A fresh child answer is never overridden, and another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary. |
 | `owner_force.prompt_events` | `UserPromptSubmit` |  |  | The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not). |
 | `owner_force.prompt_keep_chars` | `4000` |  |  | How much of a typed prompt the daemon keeps for strict mode (characters). |
 | `owner_force.prompt_window_ms` | `600000` |  |  | How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms). |
@@ -17305,6 +17306,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `mesh_noise_lookalike_kept` | counter | rows | kind | Rows or lines that start with a system prefix (poke, wake) but carry a mail provenance (an mtype, or a non-Primary sender), so they were counted as unread mail, by kind. |
 | `mesh_unread_position_unknown` | counter | counts | site | Unread counts reported unknown because the saved store read position was past the partition's message count, by site (count_for, union_of, shared_unread). |
 | `owner_force_minted` | counter | grants |  | Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window). |
+| `owner_force_primary_reused` | counter | prompts |  | Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the host lookup failed or timed out and the same session under the same harness process was resolved as the Primary before. |
 | `owner_force_refused` | counter | asks | reason | Owner-force mints or uses refused, by reason (owner_force.reason_*). |
 | `owner_force_used` | counter | grants |  | Owner-force grants used by the command line. |
 | `role_note_emitted` | counter | notes | form | Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list). |

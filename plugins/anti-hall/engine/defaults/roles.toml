@@ -198,6 +198,12 @@ value = 1
 min = 1
 max = 100
 
+[owner_force.primary_reuse_ms]
+doc = "The role-lookup fallback (ms): when the host's role lookup for a prompt fails or times out (the Orca CLI slow or down), the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. A fresh child answer is never overridden, and another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary."
+value = 86400000
+min = 0
+max = 604800000
+
 [owner_force.grant_ttl_ms]
 doc = "How long a minted grant waits for the command line to use it (ms); it is used once."
 value = 60000
@@ -427,6 +433,10 @@ value = "An agent may not feed the engine a hook event (ah-engine hook, or ah-ho
 [metric.owner_force_minted]
 doc = "Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window)."
 value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_primary_reused]
+doc = "Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the host lookup failed or timed out and the same session under the same harness process was resolved as the Primary before."
+value = { kind = "counter", unit = "prompts", labels = [] }
 
 [metric.owner_force_used]
 doc = "Owner-force grants used by the command line."

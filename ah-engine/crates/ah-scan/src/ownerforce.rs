@@ -5,7 +5,9 @@
 //!    dispatch path; a notice turn such as a wake, a task notification or a teammate message is not the owner typing and records
 //!    nothing). Daemon memory only: a file the account can write is no proof, so a daemon restart forgets consent (the owner asks again).
 //!    Consent is held per (session, harness process): a prompt recorded under one harness process never replaces the consent of
-//!    another.
+//!    another. A Primary whose role lookup fails or times out (the host CLI is slow or down) is not locked out: when the same
+//!    session under the same harness process was resolved as the Primary within `owner_force.primary_reuse_ms`, that resolution is
+//!    reused; a fresh child answer is never overridden.
 //! 2. Grant: the PreToolUse `engine-role-guard` check, about to refuse an engine call that carries the force flag, asks the daemon
 //!    to mint a ONE-SHOT grant for that exact call ([`mint`]). It is minted only when the hook payload's session (never one from the
 //!    environment) has a recorded prompt within `owner_force.prompt_window_ms`, for the exact argument list (the flag removed) and
@@ -89,6 +91,8 @@ pub struct Book {
     /// Consent per (session, harness process that delivered the prompt).
     prompts: HashMap<(String, Anchor), Consent>,
     grants: Vec<Grant>,
+    /// When each (session, harness process) was last resolved as the Primary (the role-lookup fallback).
+    primaries: HashMap<(String, Anchor), u64>,
 }
 
 /// The grant key of a call: its verb and argument list with the force flag removed, as one JSON array.
@@ -142,6 +146,8 @@ impl Book {
         let window = defaults::num("owner_force.prompt_window_ms");
         self.prompts.retain(|_, c| now.saturating_sub(c.at_ms) <= window);
         self.grants.retain(|g| g.expires_ms > now);
+        let reuse = defaults::num("owner_force.primary_reuse_ms");
+        self.primaries.retain(|_, at| now.saturating_sub(*at) <= reuse);
     }
 
     /// Record a typed prompt of `session` at `now`, delivered by a hook client under the harness process `anchor`. It replaces
@@ -160,6 +166,21 @@ impl Book {
             Consent { at_ms: now, prompt: prompt.chars().take(keep).collect(), mints_left: defaults::num("owner_force.mints_per_prompt") },
             |c| c.at_ms,
         );
+    }
+
+    /// Note that `session` under the harness process `anchor` was resolved as the Primary at `now` (the role-lookup fallback).
+    pub fn remember_primary(&mut self, session: &str, anchor: Anchor, now: u64) {
+        if session.is_empty() {
+            return;
+        }
+        self.prune(now);
+        bounded_insert(&mut self.primaries, (session.to_string(), anchor), now, |at| *at);
+    }
+
+    /// Whether `session` under the harness process `anchor` was resolved as the Primary within `owner_force.primary_reuse_ms`.
+    pub fn primary_recently(&mut self, session: &str, anchor: Anchor, now: u64) -> bool {
+        self.prune(now);
+        self.primaries.contains_key(&(session.to_string(), anchor))
     }
 
     /// Mint a one-shot grant for `verb args` (the flag is removed) in `cwd` under `anchor`, for the payload's `session`.
@@ -358,6 +379,22 @@ fn refused(reason_key: &str) {
 /// the armed daemon records; no harness process, or one that runs under another agent harness (a headless run an agent started),
 /// records nothing. The caller has already ruled out notice turns and non-Primary callers ([`consent_refusal`]).
 pub fn record_prompt(session: &str, prompt: &str) {
+    record_as(session, prompt, Proof::Given);
+}
+
+/// What proves the sender of a prompt is the Primary when it is recorded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    /// The caller already proved it ([`record_prompt`]).
+    Given,
+    /// The role resolver resolved it as the Primary just now: remembered for the lookup fallback.
+    Resolved,
+    /// The role lookup could not answer (failed or timed out): recorded only when the same session under the same harness process
+    /// was resolved as the Primary within `owner_force.primary_reuse_ms`.
+    Reused,
+}
+
+fn record_as(session: &str, prompt: &str, proof: Proof) {
     if !armed() {
         return;
     }
@@ -365,7 +402,20 @@ pub fn record_prompt(session: &str, prompt: &str) {
     if nested(anchor) {
         return refused("owner_force.reason_nested");
     }
-    book().record_prompt(session, prompt, anchor, now_ms());
+    let now = now_ms();
+    let mut b = book();
+    match proof {
+        Proof::Given => {}
+        Proof::Resolved => b.remember_primary(session, anchor, now),
+        Proof::Reused if b.primary_recently(session, anchor, now) => {
+            crate::metrics::bump("owner_force_primary_reused", &[]);
+        }
+        Proof::Reused => {
+            drop(b);
+            return refused("owner_force.reason_unresolved");
+        }
+    }
+    b.record_prompt(session, prompt, anchor, now);
 }
 
 /// Why the prompt event `p` delivered for `event` with the request environment `env` (its sender named) is not the owner's consent
@@ -374,20 +424,37 @@ pub fn record_prompt(session: &str, prompt: &str) {
 /// proves to be the main session or a harness's Primary. A workspace child, a harness child, an unresolved caller or a narrower
 /// declared role never gives consent: a child asks its Primary.
 pub fn consent_refusal(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value) -> Option<&'static str> {
+    consent_refusal_with(event, env, p, &|map, cwd| ah_harness::harness::detect::for_request_current_in(map, cwd))
+}
+
+/// The harness resolution [`consent_refusal`] runs (`resolve(request environment map, session directory)`).
+pub type Resolve<'a> = &'a dyn Fn(&ah_harness::harness::detect::EnvMap, Option<&str>) -> ah_harness::harness::detect::RequestHarness;
+
+/// [`consent_refusal`] with the harness resolution given (a test passes the shipped harness files with a stub host CLI).
+pub fn consent_refusal_with(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, resolve: Resolve<'_>) -> Option<&'static str> {
     if p.get(defaults::text("owner_force.event_field")).and_then(serde_json::Value::as_str) != Some(event) {
         return Some("owner_force.reason_event_mismatch");
     }
     if crate::checks::spawnctx::subagent_by_payload(p) {
         return Some("owner_force.reason_subagent");
     }
-    crate::roles::consent_refusal(env, p.get("cwd").and_then(serde_json::Value::as_str))
+    crate::roles::consent_refusal_with(env, p.get("cwd").and_then(serde_json::Value::as_str), resolve)
 }
 
 /// The daemon's consent path for one prompt event: refused with its counted reason, or recorded ([`record_prompt`]).
 pub fn record_consent(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, session: &str, prompt: &str) {
-    match consent_refusal(event, env, p) {
+    record_consent_with(event, env, p, session, prompt, &|map, cwd| ah_harness::harness::detect::for_request_current_in(map, cwd));
+}
+
+/// [`record_consent`] with the harness resolution given. A caller resolved as the Primary is remembered per (session, harness
+/// process); an unresolved role (the host lookup failed or timed out, with a complete request environment) is recorded only when
+/// that same pair was resolved as the Primary within `owner_force.primary_reuse_ms`, so a slow or failing host CLI does not lock
+/// the owner out. Every other refusal (a child, a narrower role, a forged event, a subagent) stands.
+pub fn record_consent_with(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, session: &str, prompt: &str, resolve: Resolve<'_>) {
+    match consent_refusal_with(event, env, p, resolve) {
+        None => record_as(session, prompt, Proof::Resolved),
+        Some(why) if why == "owner_force.reason_unresolved" && !env.is_incomplete() => record_as(session, prompt, Proof::Reused),
         Some(why) => refused(why),
-        None => record_prompt(session, prompt),
     }
 }
 
@@ -548,6 +615,18 @@ mod tests {
         assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 6), Err(MintRefusal::Spent), "the same call again needs another prompt");
         b.record_prompt("s1", "and once more", ME, T0 + 7);
         assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 8), Ok(()), "a new prompt, a new command");
+    }
+
+    /// The role-lookup fallback is per (session, harness process) and ages out after `owner_force.primary_reuse_ms`.
+    #[test]
+    fn a_remembered_primary_is_per_session_and_harness_process_and_ages_out() {
+        init();
+        let mut b = Book::default();
+        b.remember_primary("s1", ME, T0);
+        assert!(b.primary_recently("s1", ME, T0 + 1));
+        assert!(!b.primary_recently("s1", (9, 1), T0 + 1), "another harness process");
+        assert!(!b.primary_recently("s2", ME, T0 + 1), "another session");
+        assert!(!b.primary_recently("s1", ME, T0 + defaults::num("owner_force.primary_reuse_ms") + 1), "aged out");
     }
 
     #[test]

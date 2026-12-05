@@ -452,6 +452,142 @@ fn only_a_resolved_primary_or_main_session_prompt_is_consent() {
     assert_eq!(ownerforce::consent_refusal("UserPromptSubmit", &RequestEnv::incomplete(), &p(json!({"agent_id": "a1"}))), Some("owner_force.reason_subagent"));
 }
 
+/// The answers of the scratch Orca CLI behind the real request path (`orca worktree current --json`).
+const ORCA_PRIMARY: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","repoId":"r","parentWorktreeId":null}}}"#;
+const ORCA_CHILD: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","repoId":"r","parentWorktreeId":"repo::/main"}}}"#;
+
+/// A scratch Orca host CLI whose answer is the content of `<dir>/answer` (`fail` = exit 1, `slow` = sleep past the op timeout),
+/// and the SHIPPED `orca.toml` with only its known location pointed at it (never the host's real install) and its role-lookup op
+/// timeout cut so a slow answer costs the test well under a second.
+struct OrcaStub {
+    dir: PathBuf,
+    reg: ah_engine::harness::load::Registry,
+}
+
+impl OrcaStub {
+    fn new(tag: &str) -> OrcaStub {
+        use std::os::unix::fs::PermissionsExt;
+        init();
+        let dir = crate::common::testtmp::path(format!("owner-force-orca-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("orca");
+        let answer = dir.join("answer");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\n[ \"$1 $2 $3\" = 'worktree current --json' ] || exit 2\na=$(cat '{a}')\ncase \"$a\" in\n fail) printf '%s\\n' '{{\"ok\":false,\"error\":{{\"code\":\"runtime_unavailable\"}}}}'; exit 1;;\n slow) sleep 3; exit 1;;\n *) printf '%s\\n' \"$a\";;\nesac\n",
+                a = answer.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut reg = (*ah_engine::harness::load::current()).clone();
+        let orca = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        assert!(orca.file.harness.active, "the shipped orca.toml ships active");
+        orca.file.harness.bin.known_locations = vec![bin.display().to_string()];
+        orca.file.ops.get_mut("self.workspace").unwrap().timeout_ms = Some(300);
+        let stub = OrcaStub { dir, reg };
+        stub.answer(ORCA_PRIMARY);
+        stub
+    }
+
+    fn answer(&self, a: &str) {
+        std::fs::write(self.dir.join("answer"), a).unwrap();
+    }
+
+    /// The resolution the daemon's consent path makes, on this registry and the real runner.
+    fn resolve(&self) -> impl Fn(&ah_engine::harness::detect::EnvMap, Option<&str>) -> RequestHarness + '_ {
+        move |map, cwd| {
+            ah_engine::harness::detect::for_request_with_cwd(
+                &self.reg,
+                map,
+                cwd,
+                &ah_engine::harness::runner::System::configured(),
+                &ah_engine::harness::tele::MemSink::default(),
+            )
+        }
+    }
+}
+
+/// The environment the daemon builds for a prompt of the Orca Primary chat (the one this PR is meant for): a Claude Code session in
+/// an Orca structured chat, no terminal handle, the socket peer named.
+fn orca_primary_env() -> RequestEnv {
+    RequestEnv::from_pairs([
+        ("HOME", "/nonexistent".to_string()),
+        ("PATH", "/usr/bin:/bin".to_string()),
+        ("CLAUDE_CODE_SESSION_ID", "cc-primary".to_string()),
+        ("ORCA_AGENT_SESSION_ID", "orca-chat-1".to_string()),
+        ("ORCA_STRUCTURED_SESSION", "1".to_string()),
+    ])
+    .with_peer_pid(Some(std::process::id()))
+}
+
+/// P1 (review 2): the Orca Primary chat is not locked out. Its prompt, resolved through the SHIPPED `orca.toml` and the real runner
+/// against a host CLI that reports the main worktree, is consent.
+#[test]
+fn an_orca_primary_chat_prompt_resolved_through_the_shipped_harness_file_is_consent() {
+    let stub = OrcaStub::new("primary");
+    let env = orca_primary_env();
+    assert!(env.get("ORCA_TERMINAL_HANDLE").is_none() && env.get("ORCA_AGENT_SESSION_ID").is_some(), "the Orca markers survive the request filter");
+    let h = stub.resolve()(&env.to_map(), Some("/"));
+    assert_eq!(h.name.as_deref(), Some("orca"), "{h:?}");
+    assert!(h.is_primary() && h.owner_agent_lock && h.require_resolved_lookup, "{h:?}");
+    assert_eq!(roles::consent_refusal_with(&env, Some("/"), &stub.resolve()), None);
+    stub.answer(ORCA_CHILD);
+    assert_eq!(roles::consent_refusal_with(&env, Some("/"), &stub.resolve()), Some("owner_force.reason_child"), "a child stays refused");
+}
+
+/// P1 (review 2): the role lookup behind an Orca Primary's consent can fail or time out (the host CLI slow or down). That must not
+/// lock the owner out: the daemon's consent path reuses the last Primary resolution of the same session under the same harness
+/// process. It never overrides a fresh child answer, never lends it to another harness process, and a session never resolved as the
+/// Primary gets nothing from it. Runs the shipped `orca.toml` through the real runner against a scratch host CLI.
+#[test]
+fn an_orca_primary_whose_role_lookup_fails_or_times_out_reuses_its_last_primary_resolution_and_children_stay_refused() {
+    let stub = OrcaStub::new("fallback");
+    arm_capturing();
+    ownerforce::set_nested_override(Some(false));
+    let anchor = (6161, 91);
+    ownerforce::set_anchor_override(Some(anchor));
+    let env = orca_primary_env();
+    let session = format!("of-orca-fallback-{}", std::process::id());
+    let prompt = |session: &str, text: &str| {
+        let p = json!({"session_id": session, "cwd": "/", "hook_event_name": "UserPromptSubmit", "prompt": text});
+        ownerforce::record_consent_with("UserPromptSubmit", &env, &p, session, text, &stub.resolve());
+    };
+    let forced = |session: &str| {
+        let ok = ownerforce::mint(session, "update", &["--owner-force".to_string()], "/");
+        ok && ownerforce::consume("update", &[], session, "/")
+    };
+    // resolved as the Primary: consent
+    prompt(&session, "please update the engine");
+    assert!(forced(&session), "the Orca Primary is not locked out");
+    // the host CLI fails, then hangs past the op timeout: the same session under the same harness process keeps its consent
+    for answer in ["fail", "slow"] {
+        stub.answer(answer);
+        let t = std::time::Instant::now();
+        prompt(&session, "update it again");
+        assert!(t.elapsed() < std::time::Duration::from_secs(3), "{answer}: the lookup is bounded by the op timeout");
+        assert!(forced(&session), "{answer}: the last Primary resolution is reused");
+    }
+    // a fresh child answer is never overridden by the remembered Primary
+    stub.answer(ORCA_CHILD);
+    prompt(&session, "update please");
+    assert!(!ownerforce::mint(&session, "update", &[], "/"), "a child answer stays refused, fallback or not");
+    // another harness process with a failing lookup inherits nothing
+    stub.answer("fail");
+    ownerforce::set_anchor_override(Some((7171, 92)));
+    prompt(&session, "update please");
+    assert!(!ownerforce::mint(&session, "update", &[], "/"), "another harness process");
+    // a session never resolved as the Primary gets nothing from a failing lookup
+    ownerforce::set_anchor_override(Some(anchor));
+    let fresh = format!("{session}-never-resolved");
+    prompt(&fresh, "update please");
+    assert!(!ownerforce::mint(&fresh, "update", &[], "/"), "no earlier Primary resolution");
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
+}
+
 /// Review 2 P3: the test stand-ins (`ownerforce::set_anchor_override` / `set_nested_override`, and every other `test-hooks` item) never
 /// reach a shipped build. `test-hooks` is enabled by dev-dependencies only: no normal or target dependency names it and no feature
 /// turns it on, in this workspace or in the thin client's, so `cargo build --release` of the binaries never compiles them in (and

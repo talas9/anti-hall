@@ -85,12 +85,22 @@ fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
 /// session's). A workspace child, a harness child, an unresolved caller, an incomplete environment and a declared role narrower than
 /// an owner role never give consent.
 pub fn consent_refusal(env: &RequestEnv, cwd: Option<&str>) -> Option<&'static str> {
+    consent_refusal_with(env, cwd, &|map, cwd| for_request_current_in(map, cwd))
+}
+
+/// [`consent_refusal`] with the harness resolution given (`resolve(request environment map, session directory)`): the daemon passes
+/// the running plugin's harnesses ([`for_request_current_in`]); a test passes the shipped harness files with a stub host CLI.
+pub fn consent_refusal_with(
+    env: &RequestEnv,
+    cwd: Option<&str>,
+    resolve: &dyn Fn(&ah_harness::harness::detect::EnvMap, Option<&str>) -> RequestHarness,
+) -> Option<&'static str> {
     if env.is_incomplete() {
         return Some("owner_force.reason_unresolved");
     }
     let mut map = env.to_map();
     map.insert(defaults::text("request_env.peer_pid_key").to_string(), env.peer_pid().unwrap_or(0).to_string());
-    consent_refusal_for(env, &for_request_current_in(&map, cwd.filter(|c| !c.is_empty())))
+    consent_refusal_for(env, &resolve(&map, cwd.filter(|c| !c.is_empty())))
 }
 
 /// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
