@@ -191,7 +191,8 @@ var ah = {
   // Linear-time regex (no catastrophic backtracking): flags 'i' ignore case, 'm' multiline, 'r' engine syntax, else JavaScript syntax.
   re: {
     test: function (src, flags, text) { return ahHost.reTest(src, flags || '', text); },
-    find: function (src, flags, text) { return ahHost.reFind(src, flags || '', text); },
+    // [start, end] in UTF-16 units of the first match, or null (the host's `None` reaches JS as `undefined`; callers test `=== null`).
+    find: function (src, flags, text) { return ahNull(ahHost.reFind(src, flags || '', text)); },
     findAll: function (src, flags, text) {
       var flat = ahHost.reFindAll(src, flags || '', text), out = [];
       for (var i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], flat[i + 1]]);

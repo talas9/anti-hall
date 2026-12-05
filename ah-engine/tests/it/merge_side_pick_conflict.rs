@@ -233,3 +233,15 @@ fn a_chain_of_clean_x_ours_merges_stays_silent() {
     assert!(!says(&run(&h, "PreToolUse", &r, cmd)), "a clean merge then push drew the advisory");
     std::fs::remove_dir_all(&h).ok();
 }
+
+/// `ah.re.find` with no match must reach the script as `null` (the host's `None` is `undefined` in QuickJS): `cutPrefix` and `scopeOf`
+/// test `=== null`, and a detached HEAD (no `ref:` line) used to run `head.slice(undefined[0], ...)` and throw.
+#[test]
+fn a_regex_find_with_no_match_is_null_so_a_detached_head_has_no_branch() {
+    let h = home("detached");
+    let r = repo(&h);
+    assert!(git(&r, &["checkout", "-q", "--detach"]));
+    let scope = ah_engine::script::call_fn("merge-side-pick", "scopeOf", &json!(r)).expect("scopeOf must not throw on a detached HEAD");
+    assert_eq!(scope["branch"], json!(""), "{scope}");
+    assert_eq!(scope["gitdir"], json!(format!("{r}/.git")), "{scope}");
+}
