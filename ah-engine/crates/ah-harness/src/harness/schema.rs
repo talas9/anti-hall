@@ -192,8 +192,8 @@ pub struct Role {
     /// Keep the caller unresolved when an op-backed role condition cannot be evaluated.
     #[serde(default)]
     pub require_resolved_lookup: bool,
-    /// Owner-level engine verbs are refused to every agent caller of this harness until a non-spoofable Primary proof exists
-    /// (a human operator in a plain terminal keeps them).
+    /// Owner-level engine verbs are refused to every agent caller of this harness; only a Primary the daemon's hardened process
+    /// proof names runs the listed forms (`proven_primary_verbs`). A human operator in a plain terminal keeps them.
     #[serde(default)]
     pub owner_agent_lock: bool,
     /// Owner-level `"verb subverb"` forms (e.g. `"devswarm archive"`) a RESOLVED Primary agent may run although `owner_agent_lock` is on:

@@ -881,7 +881,8 @@ fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_
 }
 
 /// Owner-level verbs under a harness that locks them (`[role] owner_agent_lock`, Orca) are refused to every AGENT caller even when
-/// the role lookup proves a Primary, until a non-spoofable Primary proof exists; a human operator in a plain terminal keeps them.
+/// the role lookup proves a Primary (only the daemon's hardened process proof lifts a listed form); a human operator in a plain
+/// terminal keeps them.
 /// A DevSwarm Primary is not locked at all.
 #[test]
 fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_caller_keeps_them() {

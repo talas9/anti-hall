@@ -857,7 +857,7 @@ var roles = {
       var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
       owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
-    // a harness that locks owner-level verbs against agents (Orca, until a non-spoofable Primary proof exists): every hook caller is an agent
+    // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
     // `[role] agent_owner_allow` lists the "verb arg" owner forms a resolved Primary may still run (every owner argument present must be listed)
     // the command line needs the harness to prove the Primary (`require_resolved_lookup`, ah-engine roles::agent_owner_allowed): the same condition here

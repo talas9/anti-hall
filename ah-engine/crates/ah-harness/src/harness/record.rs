@@ -66,7 +66,7 @@ pub struct WorkspaceRecord {
     /// must act on `role == child` only: an unresolved seat is never a child and never archived or deleting.
     pub role: Role,
     /// The protected-workspace flag, derived from `role` (true only for `Primary`). It marks a workspace the engine protects, not a
-    /// role or a privilege proof, until #1141 gives a non-spoofable Primary proof.
+    /// role or a privilege proof (the hardened process proof of #1141 is the daemon's, never this flag).
     pub is_primary: bool,
     /// The workspace it was created from.
     pub parent: Option<String>,

@@ -7,6 +7,8 @@
 //! - A is a signed agent harness (`proof_chain.agent`);
 //! - P = parent(A) is the host's signed per-session provider (`proof_chain.provider`);
 //! - H = parent(P) is the signed host (`proof_chain.host`: the app or its headless daemon), and ppid(H) = `proof_host_ppid`;
+//! - H was launched as the host app launches it (`proof_chain.host_argv`, `host_deny_env`): the signed host is a Node / Electron
+//!   binary that runs any script it is given, so a signature alone does not make a process the host;
 //! - the session id is read from P's SPAWN environment (`KERN_PROCARGS2`, variable `proof_sid_env`), never from A's environment (a
 //!   wrapper script on the account's PATH can set anything there);
 //! - with `proof_unique_sid`, no other host-spawned provider carries that session (a provider whose parent is an agent is the
@@ -14,7 +16,11 @@
 //!
 //! Each hop's start time is read before and after it is probed and must not be newer than its child's (pid reuse). Anything that
 //! cannot be read fails the proof: unknown means not proven. The daemon then binds `{session, P pid+start}` ([`crate`] users:
-//! ah-scan `primproof`) and checks the session's checkout is the main one ([`root_holds`]).
+//! ah-scan `primproof`), checks the session is live and its checkout is the main one ([`root_check`]) and that H is a host pid the
+//! host app itself reports ([`host_bound`]).
+//!
+//! Hardened, not unforgeable: an agent running as the owner's account can edit the user-writable host script, which takes over the
+//! real host after its next restart; a subagent of the Primary proves as the Primary.
 use super::schema::{ProofChain, ProofSignature, Role};
 use super::schema::HostArgv;
 use ah_core::procid::{Classification, Hop, Probe};

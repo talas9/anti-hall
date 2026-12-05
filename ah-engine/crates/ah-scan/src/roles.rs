@@ -310,8 +310,8 @@ fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness,
     listed && if h.proof_active { !h.is_child && proven() } else { h.require_resolved_lookup && h.is_primary() }
 }
 
-/// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
-/// operator (`agent` false) keeps them.
+/// Refuses an owner-level verb to an agent caller of a harness that locks them (only the hardened process proof lifts a listed form).
+/// A human operator (`agent` false) keeps them.
 pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
     check_agent_owner_lock_proven(verb, args, h, agent, &|| false)
 }

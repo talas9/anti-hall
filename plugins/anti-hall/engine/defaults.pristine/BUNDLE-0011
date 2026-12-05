@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	129576	244fe376839c2f2343097f052b8b0b4367c456ee356ad74e1c60082398d1d873
+mesh_write.toml	129610	8c42c49a18887f0c87ad274cde6b847961e367d1aa4277c88a922490d4f2af4c
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3189,7 +3189,7 @@ doc = "Reads or peeks that returned no message while reporting a non-zero unread
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
 
 [mesh_write.roles_msg_agent_owner_lock]
-doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner-force hint (owner_force.msg_hint) is appended: re-run with the flag once the owner asked in chat, or the owner runs it from a plain terminal."
+doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) unless the daemon's hardened process proof names a Primary for a listed form; {verb} is filled in. The owner-force hint (owner_force.msg_hint) is appended: re-run with the flag once the owner asked in chat, or the owner runs it from a plain terminal."
 value = "{verb} is an owner-level verb: under this harness an agent caller runs it only on the owner's request."
 
 [mesh_write.roles_afk_hint_verbs]
