@@ -730,3 +730,7 @@ value = "refused: could not confirm {id} is a child workspace (lookup unresolved
 [workspace.refuse_lookup]
 doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
 value = "refused: could not confirm {id} is a child workspace: {detail}"
+
+[harness.err_resolve]
+doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
+value = "refused: {op} could not resolve {arg} from exactly one matching host row"

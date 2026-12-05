@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	34900	45c585111c966a6433fe31981818ba7948612288b5fb1e09ea431cc77f02f261
+harness.toml	35094	19fd58e1fc4fe7ac5b2dfea00c6b4caba6c1e0c3c6509521a9b2b80e455d7fed
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -734,6 +734,10 @@ value = "refused: could not confirm {id} is a child workspace (lookup unresolved
 [workspace.refuse_lookup]
 doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
 value = "refused: could not confirm {id} is a child workspace: {detail}"
+
+[harness.err_resolve]
+doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
+value = "refused: {op} could not resolve {arg} from exactly one matching host row"
 |AH-END
 |AH-ENTRY-0
 harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
@@ -902,7 +906,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	17405	e56c6c0f92cdd83bd0da70fdfbb36fb83d38d6e066a94eb79fe100bedfd26b5b
+harness/orca.toml	17776	77cefff309bdfa7de83ca98d69819846d1718a250a0d4ea120145a9489eee2c5
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -1071,7 +1075,10 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."workspace.poke"]
 target = "{id}"
-argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+argv = ["agent", "send", "{session_id}", "{prompt}", "--json"]
+resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches = { kind = "chat", worktree_id = "{id}" }, field = "session_id" }
+# Exactly one chat in this workspace is required. The action template stays unwired pending the consent fix.
+# Queued delivery only. --now steers an active turn and must never be used.
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."agent.wait"]
@@ -1087,7 +1094,7 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -1174,7 +1181,7 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3341	6e16358ecfacc74cb36c7d4436e821e6f30b5c12f5a9d8b9dd0b396af850f58a
+harness_ops.toml	3350	e4c10df88bbb7affa1462919b7c0dca116c43d6ab06c912e3f0f4b87978f8617
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
@@ -1186,7 +1193,7 @@ value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "r
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."
-value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt"]
+value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt", "--now"]
 |AH-END
 |AH-ENTRY-0
 hooks.toml	15936	c9bb7783b304e88fa14480c0d27ae0491be5890de3feb5fd60d496d8fb64facb

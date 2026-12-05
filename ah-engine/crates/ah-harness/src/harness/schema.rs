@@ -458,6 +458,25 @@ pub struct Op {
     /// never hands that workspace's identity to a call that must act as the project).
     #[serde(default)]
     pub scrub_env: Vec<String>,
+    /// Arguments resolved from exactly one matching row of a read op before a write.
+    #[serde(default)]
+    pub resolve: BTreeMap<String, Resolve>,
+}
+
+/// A read-only lookup supplying a write argument. Missing or ambiguous answers refuse the write.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Resolve {
+    /// Classified read op.
+    pub op: String,
+    /// Lookup arguments, either literals or placeholders from the original request.
+    #[serde(default)]
+    pub args: BTreeMap<String, String>,
+    /// Uniform row fields that must match literals or original request placeholders.
+    #[serde(default)]
+    pub matches: BTreeMap<String, String>,
+    /// Nonblank text field supplying the resolved value.
+    pub field: String,
 }
 
 /// `wait = { arg, unit_ms, margin_ms }`: the call's timeout is at least the wait (`arg`'s value x `unit_ms`) plus `margin_ms`

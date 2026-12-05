@@ -166,7 +166,10 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."workspace.poke"]
 target = "{id}"
-argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+argv = ["agent", "send", "{session_id}", "{prompt}", "--json"]
+resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches = { kind = "chat", worktree_id = "{id}" }, field = "session_id" }
+# Exactly one chat in this workspace is required. The action template stays unwired pending the consent fix.
+# Queued delivery only. --now steers an active turn and must never be used.
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."agent.wait"]
@@ -182,7 +185,7 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---

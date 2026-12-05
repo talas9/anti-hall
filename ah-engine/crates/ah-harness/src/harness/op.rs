@@ -200,7 +200,47 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
             None => err(ErrorKind::Parse, src),
         };
     }
-    let rendered = match render::render(table, name, op, &req.args, &req.passthrough) {
+    let mut args = req.args.clone();
+    for (arg, source) in &op.resolve {
+        if depth >= f.ops.len() {
+            return err(ErrorKind::Refused, defaults::render("harness.err_derive_depth", &[("op", &name), ("name", &h.name)]));
+        }
+        let value = |v: &str| match super::validate::placeholder(v) {
+            Some((key, _)) => req.args.get(key).cloned(),
+            None => Some(v.to_string()),
+        };
+        let Some(read_args) = source.args.iter().map(|(k, v)| value(v).map(|v| (k.clone(), v))).collect::<Option<BTreeMap<_, _>>>() else {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        };
+        let read = run_inner(
+            h,
+            table,
+            &Request { op: &source.op, args: read_args, passthrough: Vec::new(), caller: Caller::Lookup, ..req.clone() },
+            runner,
+            depth + 1,
+        );
+        if !read.ok || read.truncated || read.capped {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        }
+        let rows: Vec<_> = read
+            .rows
+            .iter()
+            .filter(|row| {
+                source.matches.iter().all(|(field, wanted)| {
+                    value(wanted).is_some_and(|wanted| parse::first(row, field).and_then(|v| v.as_str().map(str::to_owned)).as_deref() == Some(wanted.as_str()))
+                })
+            })
+            .collect();
+        let resolved = match rows.as_slice() {
+            [row] => parse::first(row, &source.field).and_then(|v| v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_owned)),
+            _ => None,
+        };
+        let Some(resolved) = resolved else {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        };
+        args.insert(arg.clone(), resolved);
+    }
+    let rendered = match render::render(table, name, op, &args, &req.passthrough) {
         Ok(r) => r,
         Err((kind, why)) => return err(kind, why),
     };

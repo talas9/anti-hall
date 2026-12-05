@@ -62,6 +62,11 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
             return Err(defaults::render("harness.err_derive_class", &[("file", &file), ("op", &name), ("from", &d.op)]));
         }
     }
+    for r in op.resolve.values() {
+        if !f.ops.contains_key(&r.op) || table.row(&r.op).is_none_or(|row| row.class_for(&f.harness.name) != Class::Read) {
+            return Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &name), ("op", &r.op)]));
+        }
+    }
     for (k, v) in &op.defaults {
         if scalar(v).is_none_or(|t| t.is_empty()) {
             return Err(defaults::render("harness.err_default_value", &[("file", &file), ("op", &name), ("name", k)]));
@@ -103,7 +108,7 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
             if placeholder(t).is_some_and(|(_, opt)| opt) || t.ends_with("?}") {
                 return Err(defaults::render("harness.err_target_optional", &[("file", &file), ("op", &name), ("target", t)]));
             }
-            if !op.argv.iter().any(|e| e == t) {
+            if !op.argv.iter().any(|e| e == t) && !op.resolve.values().any(|r| r.args.values().any(|v| v == t)) {
                 return Err(defaults::render("harness.err_target_absent", &[("file", &file), ("op", &name), ("target", t)]));
             }
         }
