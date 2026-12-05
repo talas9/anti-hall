@@ -428,3 +428,20 @@ test('a non-block (loop/burn/stall) row with fresh progress is never retired by 
   assert.notEqual(f.observe(undefined, false).retired, true);
   assert.equal(f.observe(undefined, true).retired, true);
 });
+
+test('a snooze the engine refused holds nothing, and an earlier answer still counts (#1235)', () => {
+  const f = fixture({
+    state: { nudges: { child: { parent: 'parent', sent_at: 100 } } },
+    answers: [
+      { child: 'child', answer: 'snooze', ts: 9000, min: 30, session: 'parent' },
+      { child: 'child', answer: 'snooze', ts: 9500, min: 30, session: 'parent' },
+      { child: 'child', answer: 'snooze', ts: 9900, session: 'parent', refused_at: 9500 },
+    ],
+  });
+  assert.equal(f.evidence.answers.child.ts, 9000, 'the refused row at 9500 is skipped, the earlier snooze stands');
+  const only = fixture({
+    state: { nudges: { child: { parent: 'parent', sent_at: 100 } } },
+    answers: [{ child: 'child', answer: 'snooze', ts: 9500, min: 30, session: 'parent' }, { child: 'child', answer: 'snooze', ts: 9900, session: 'parent', refused_at: 9500 }],
+  });
+  assert.equal(only.evidence.answers.child, undefined, 'a refused snooze alone leaves no answer: the Stop stays blocked');
+});
