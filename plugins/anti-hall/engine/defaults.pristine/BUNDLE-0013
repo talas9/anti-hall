@@ -1246,7 +1246,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-primary_proof.toml	3941	af0e50e248ebf03bbafaaca759d636805bf5067295775773410584a6df4044bd
+primary_proof.toml	4225	48403b875e571a14961d6a0d32f4a73466e58ddeff11006ebefe32006770d5ab
 # Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
 # session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
 # Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
@@ -1266,9 +1266,15 @@ min = 0
 max = 100000
 
 [primary_proof.pid_list_retries]
-doc = "How many times the pid list is read again into a buffer twice as big when it filled the whole buffer (it may have been cut); after that the proof fails closed."
+doc = "How many times the pid list is read again into a buffer pid_list_growth times as big when it filled the whole buffer (it may have been cut); after that the proof fails closed."
 value = 3
 min = 0
+max = 16
+
+[primary_proof.pid_list_growth]
+doc = "The factor the pid list buffer grows by each time it came back full (see pid_list_retries). At least 2, so the buffer always grows (a factor of 1 would only read the same size again and fail closed)."
+value = 2
+min = 2
 max = 16
 
 [primary_proof.scan_beat_every]

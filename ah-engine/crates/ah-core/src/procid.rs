@@ -336,7 +336,8 @@ pub fn all_pids() -> Option<Vec<u32>> {
     // SAFETY: a null buffer asks only for the count.
     let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     let mut cap = usize::try_from(n).ok().filter(|&n| n > 0)? + crate::defaults::num("primary_proof.pid_list_slack") as usize;
-    list_pids_growing(&mut cap, crate::defaults::num("primary_proof.pid_list_retries") as usize, &mut |buf: &mut [libc::c_int]| {
+    let (retries, growth) = (crate::defaults::num("primary_proof.pid_list_retries") as usize, crate::defaults::num("primary_proof.pid_list_growth") as usize);
+    list_pids_growing(&mut cap, retries, growth, &mut |buf: &mut [libc::c_int]| {
         let bytes = libc::c_int::try_from(std::mem::size_of_val(buf)).ok()?;
         // SAFETY: `buf` is a live, writable buffer of `bytes` bytes.
         usize::try_from(unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes) }).ok()
@@ -344,16 +345,17 @@ pub fn all_pids() -> Option<Vec<u32>> {
 }
 
 /// Fill a buffer of `cap` pids with `list` (the number it wrote); a FULL buffer may have cut the list (processes started meanwhile),
-/// so the buffer doubles and the list is read again, at most `retries` more times, then `None` (never a cut list).
+/// so the buffer grows `growth` times (`primary_proof.pid_list_growth`) and the list is read again, at most `retries` more
+/// times, then `None` (never a cut list).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn list_pids_growing(cap: &mut usize, retries: usize, list: &mut dyn FnMut(&mut [libc::c_int]) -> Option<usize>) -> Option<Vec<u32>> {
+fn list_pids_growing(cap: &mut usize, retries: usize, growth: usize, list: &mut dyn FnMut(&mut [libc::c_int]) -> Option<usize>) -> Option<Vec<u32>> {
     for _ in 0..=retries {
         let mut buf = vec![0 as libc::c_int; *cap];
         let got = list(&mut buf).filter(|&g| g > 0)?;
         if got < *cap {
             return Some(buf.into_iter().take(got).filter_map(|p| u32::try_from(p).ok()).filter(|p| *p > 0).collect());
         }
-        *cap = cap.checked_mul(2)?;
+        *cap = cap.checked_mul(growth)?;
     }
     None
 }
@@ -728,11 +730,11 @@ mod tests {
             Some(n)
         };
         let mut cap = 4;
-        assert_eq!(list_pids_growing(&mut cap, 3, &mut list), Some((1..=10).collect()), "4 -> 8 -> 16");
+        assert_eq!(list_pids_growing(&mut cap, 3, 2, &mut list), Some((1..=10).collect()), "4 -> 8 -> 16");
         assert_eq!((cap, calls), (16, 3));
         let mut cap = 4;
-        assert_eq!(list_pids_growing(&mut cap, 1, &mut |b: &mut [libc::c_int]| Some(b.len())), None, "always full: never a cut list");
-        assert_eq!(list_pids_growing(&mut 4, 3, &mut |_: &mut [libc::c_int]| None), None, "unreadable");
+        assert_eq!(list_pids_growing(&mut cap, 1, 2, &mut |b: &mut [libc::c_int]| Some(b.len())), None, "always full: never a cut list");
+        assert_eq!(list_pids_growing(&mut 4, 3, 2, &mut |_: &mut [libc::c_int]| None), None, "unreadable");
     }
 
     fn at(path: &str) -> Probe {

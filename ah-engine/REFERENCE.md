@@ -6536,7 +6536,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `primary_proof.ctl_verb` | `primary-proof` |  |  | The daemon control verb the command line sends to ask whether its own process is a proven Primary (`CTL <verb> <json>`). The daemon reads the caller from the socket peer, never from the request. |
 | `primary_proof.log_kind` | `primary_proof` |  |  | Engine log kind of a Primary binding change. |
 | `primary_proof.msg_log` | `harness={harness} session={session} provider={pid}:{start}` |  |  | Engine log detail of a binding change: the harness, the session and the provider process. |
-| `primary_proof.pid_list_retries` | `3` |  |  | How many times the pid list is read again into a buffer twice as big when it filled the whole buffer (it may have been cut); after that the proof fails closed. |
+| `primary_proof.pid_list_growth` | `2` |  |  | The factor the pid list buffer grows by each time it came back full (see pid_list_retries). At least 2, so the buffer always grows (a factor of 1 would only read the same size again and fail closed). |
+| `primary_proof.pid_list_retries` | `3` |  |  | How many times the pid list is read again into a buffer pid_list_growth times as big when it filled the whole buffer (it may have been cut); after that the proof fails closed. |
 | `primary_proof.pid_list_slack` | `64` |  |  | Extra slots allocated over the live process count when listing every pid for the proof's one-provider-per-session check (processes started between the count and the list). |
 | `primary_proof.reply_no` | `refused` |  |  | The daemon's answer when the proof failed or could not run (fail closed). |
 | `primary_proof.reply_ok` | `proven` |  |  | The daemon's answer when the socket peer is a proven Primary of the named harness. |
