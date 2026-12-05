@@ -1266,8 +1266,12 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
                     "id": id, "path": "/p", "isMainWorktree": *id == MAIN, "parentWorktreeId": null
                 }}}),
                 // `terminal-daemon status --json` / `status --json`, Orca 1.4.291, 2026-12-05 (trimmed)
-                ["terminal-daemon", "status", "--json"] => json!({"id": "z", "ok": true, "result": {"severed": null, "daemon": {"verdict": "live", "pid": 2116, "detail": "it answered its health check"}}}),
-                ["status", "--json"] => json!({"id": "local-status", "ok": true, "result": {"target": {"kind": "local"}, "app": {"running": true, "pid": 1320}}}),
+                ["terminal-daemon", "status", "--json"] => {
+                    json!({"id": "z", "ok": true, "result": {"severed": null, "daemon": {"verdict": "live", "pid": 2116, "detail": "it answered its health check"}}})
+                }
+                ["status", "--json"] => {
+                    json!({"id": "local-status", "ok": true, "result": {"target": {"kind": "local"}, "app": {"running": true, "pid": 1320}}})
+                }
                 _ => json!({"ok": false, "error": {"code": "not_found", "message": "no such worktree"}}),
             };
             let ok = stdout["ok"] == true;
@@ -1321,7 +1325,8 @@ fn a_chain_deeper_than_the_walk_stays_locked_and_tells_the_owner_how_to_run_it()
     let info = |pid: u32| (100..=100 + shells).contains(&pid).then(|| Hop { ppid: if pid == 100 { 1 } else { pid - 1 }, start: u64::from(pid) });
     let probe = |pid: u32| Some(Probe { path: Some(format!("/bin/zsh-{pid}")), ..Probe::default() });
     assert_eq!(classify_ancestry(100 + shells, &info, &probe), Classification::NotAgent, "30 nested shells are a human");
-    let refused: Result<(), (i32, String)> = Err((7, "mesh is an owner-level verb: under this harness an agent caller runs it only on the owner's request.".into()));
+    let refused: Result<(), (i32, String)> =
+        Err((7, "mesh is an owner-level verb: under this harness an agent caller runs it only on the owner's request.".into()));
     let deep = Classification::Unknown(UnknownReason::Depth);
     let (code, msg) = roles::depth_hint("mesh", refused.clone(), deep, false).unwrap_err();
     assert_eq!(code, 7, "still refused: an agent can nest itself that deep");

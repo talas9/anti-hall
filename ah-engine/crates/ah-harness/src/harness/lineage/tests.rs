@@ -419,21 +419,34 @@ fn the_shipped_orca_chain_names_the_live_signatures() {
         format!("{dir}/Contents/MacOS/Orca Agents"),
         "--max-semi-space-size=4".into(),
         format!("{dir}/Contents/Resources/daemon/out/main/daemon-entry.js"),
-        "--socket".into(), format!("{data}/daemon/daemon-v68.sock"),
-        "--token".into(), format!("{data}/daemon/daemon-v68.token"),
-        "--pid-record".into(), format!("{data}/daemon/daemon-v68.pid"),
-        "--launch-nonce".into(), "d8f6d4c4-3b04-4142-a223-f3a4e135a2ea".into(),
-        "--entry-path".into(), "/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/main/daemon-entry.js".into(),
-        "--app-version".into(), "1.4.291".into(),
-        "--spawner-exec-path".into(), format!("{dir}/Contents/MacOS/Orca Agents"),
+        "--socket".into(),
+        format!("{data}/daemon/daemon-v68.sock"),
+        "--token".into(),
+        format!("{data}/daemon/daemon-v68.token"),
+        "--pid-record".into(),
+        format!("{data}/daemon/daemon-v68.pid"),
+        "--launch-nonce".into(),
+        "d8f6d4c4-3b04-4142-a223-f3a4e135a2ea".into(),
+        "--entry-path".into(),
+        "/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/main/daemon-entry.js".into(),
+        "--app-version".into(),
+        "1.4.291".into(),
+        "--spawner-exec-path".into(),
+        format!("{dir}/Contents/MacOS/Orca Agents"),
         "--login-session-watch".into(),
-        "--spawn-admission".into(), "enforce".into(),
-        "--log-file".into(), format!("{data}/logs/daemon.log"),
+        "--spawn-admission".into(),
+        "enforce".into(),
+        "--log-file".into(),
+        format!("{data}/logs/daemon.log"),
     ]
     .into();
     let agents = Launch { exec: live[0].clone(), argv: live.clone(), env_present: Vec::new() };
     assert!(c.host_argv.iter().any(|s| launched_as(&agents, s)), "the live headless host");
-    let app = Launch { exec: "/Applications/Orca.app/Contents/MacOS/Orca".into(), argv: vec!["/Applications/Orca.app/Contents/MacOS/Orca".into()], env_present: Vec::new() };
+    let app = Launch {
+        exec: "/Applications/Orca.app/Contents/MacOS/Orca".into(),
+        argv: vec!["/Applications/Orca.app/Contents/MacOS/Orca".into()],
+        env_present: Vec::new(),
+    };
     assert!(c.host_argv.iter().any(|s| launched_as(&app, s)), "the live app");
     let mut swapped = agents.clone();
     swapped.argv[2] = "/Users/u/evil.js".into();

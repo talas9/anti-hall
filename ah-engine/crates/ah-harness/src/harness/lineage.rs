@@ -21,10 +21,10 @@
 //!
 //! Hardened, not unforgeable: an agent running as the owner's account can edit the user-writable host script, which takes over the
 //! real host after its next restart; a subagent of the Primary proves as the Primary.
-use super::schema::{ProofChain, ProofSignature, Role};
 use super::schema::HostArgv;
-use ah_core::procid::{Classification, Hop, Probe};
+use super::schema::{ProofChain, ProofSignature, Role};
 pub use ah_core::procid::Launch;
+use ah_core::procid::{Classification, Hop, Probe};
 
 /// What the proof reads of the process table; the live one asks the kernel, a test injects a table.
 pub trait View {
@@ -418,7 +418,11 @@ pub fn root_check(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_
         return Err(RootFail::NotLive);
     }
     let worktree = row.get(&root.worktree_field).and_then(serde_json::Value::as_str).filter(|w| !w.is_empty()).ok_or(RootFail::NotMain)?;
-    let main = rows(&root.root_op, Some(worktree)).ok_or(RootFail::Unknown)?.into_iter().next().and_then(|r| r.get(&root.root_field).and_then(serde_json::Value::as_bool));
+    let main = rows(&root.root_op, Some(worktree))
+        .ok_or(RootFail::Unknown)?
+        .into_iter()
+        .next()
+        .and_then(|r| r.get(&root.root_field).and_then(serde_json::Value::as_bool));
     if main == Some(true) { Ok(()) } else { Err(RootFail::NotMain) }
 }
 

@@ -204,7 +204,11 @@ mod tests {
             self.0.get(&pid)?;
             let dir = "/Users/u/Library/Application Support/orca/daemon-host/macos/terminal-host-75917d74a4facea1b02e223b1db5a640331b3d84/app.noindex/Orca Agents.app";
             let argv = if pid == 10 {
-                vec![format!("{dir}/Contents/MacOS/Orca Agents"), "--max-semi-space-size=4".into(), format!("{dir}/Contents/Resources/daemon/out/main/daemon-entry.js")]
+                vec![
+                    format!("{dir}/Contents/MacOS/Orca Agents"),
+                    "--max-semi-space-size=4".into(),
+                    format!("{dir}/Contents/Resources/daemon/out/main/daemon-entry.js"),
+                ]
             } else {
                 vec![format!("/p/{pid}")]
             };
@@ -263,7 +267,11 @@ mod tests {
         let (proof, bind) = answer_with(Some((90, 90)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap();
         assert_eq!((proof.session.as_str(), proof.chain.provider, bind), ("main", (20, 20), Bind::Bound));
         assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
-        assert_eq!(answer_with(Some((95, 95)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain), "a workspace chat is no Primary");
+        assert_eq!(
+            answer_with(Some((95, 95)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(),
+            Why::Root(RootFail::NotMain),
+            "a workspace chat is no Primary"
+        );
         // P1-1(a): a FINISHED main-checkout session carried by a provider (a fake host spawned the signed provider with its id)
         let mut done = table();
         done.0.insert(60, (10, 60, Some(PROVIDER), Some("done")));
@@ -284,7 +292,11 @@ mod tests {
         assert_eq!(answer_with(Some((1, 1)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
         assert_eq!(answer_with(Some((90, 90)), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
         assert_eq!(answer_with(Some((90, 90)), "nope", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(), Why::Root(RootFail::Unknown), "the host could not say");
+        assert_eq!(
+            answer_with(Some((90, 90)), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(),
+            Why::Root(RootFail::Unknown),
+            "the host could not say"
+        );
         // the session's provider was replaced while the bound one still runs (a daemon-held binding outlives the proof)
         let mut moved = table();
         moved.0.insert(20, (10, 20, Some(PROVIDER), Some("old")));
