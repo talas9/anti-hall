@@ -522,6 +522,8 @@ pub struct Parse {
     /// A dotted path that must be true for the call to count as ok.
     #[serde(default)]
     pub ok_when: Option<String>,
+    /// Dotted alternatives for the host failure text, preferred over stderr.
+    pub error_text: Option<String>,
     /// A rows path whose `[]` field, when present, must be a list: an object, string, number or `null` there is a malformed answer
     /// (a parse error), not zero rows. The same opt-in also requires `ok_when` to be a real JSON boolean (a string, number, `null` or a missing
     /// field is a malformed envelope, never success). Off by default, so a mapping keeps the lenient reading unless it opts in.

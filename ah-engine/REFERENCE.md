@@ -16468,6 +16468,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workspace.id_flag` | `--id` |  |  | The flag that names the workspace. |
 | `workspace.id_verbs` | `info, archive, unarchive` |  |  | The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one). |
 | `workspace.owner_verbs` | `archive, unarchive` |  |  | The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only). |
+| `workspace.refuse_lookup` | `refused: could not confirm {id} is a child workspace: {detail}` |  |  | The target workspace lookup failed before a write. Placeholders: {id}, {detail}. |
 | `workspace.refuse_primary` | `refused: {id} is a Primary workspace; a Primary is never archived` |  |  | The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}. |
 | `workspace.refuse_self` | `refused: {id} is this session's own workspace` |  |  | The guard stopped a write on the caller's own workspace. Placeholder: {id}. |
 | `workspace.refuse_unresolved` | `refused: could not confirm {id} is a child workspace (lookup unresolved)` |  |  | The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}. |

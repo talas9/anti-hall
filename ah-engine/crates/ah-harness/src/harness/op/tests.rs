@@ -33,7 +33,7 @@ name = "tcli"
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["check", "--peek", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", body = "body" } }
+parse = { format = "json", ok_when = "ok", error_text = "error.message|error.code", rows = "result.messages[]", map = { id = "id", body = "body" } }
 [ops."msg.send"]
 argv = ["send", "--to", "{to}", "--type", "{type?}", "--body-file", "-", "--json"]
 body_via = "stdin"
@@ -211,6 +211,13 @@ fn host_errors_map_onto_the_closed_kinds_and_a_bad_output_is_a_parse_error_with_
     let fenced = scripted(false, r#"{"ok":false,"error":{"code":"consumer_fenced"}}"#);
     let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &fenced, &MemSink::default());
     assert_eq!(out.kind, Some(ErrorKind::Refused));
+    assert!(out.detail.contains("consumer_fenced"), "{}", out.detail);
+    for (stdout, expected) in [(r#"{"ok":false,"error":{"message":"archive refused","code":"denied"}}"#, "archive refused"), ("{}", "fallback")] {
+        let mut host = scripted(false, stdout);
+        host.reply.stderr = "fallback".into();
+        let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &host, &MemSink::default());
+        assert!(out.detail.ends_with(expected), "{}", out.detail);
+    }
     let garbage = scripted(true, &"x".repeat(5000));
     let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &garbage, &MemSink::default());
     assert_eq!(out.kind, Some(ErrorKind::Parse));

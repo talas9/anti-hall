@@ -726,3 +726,7 @@ value = "refused: {id} is this session's own workspace"
 [workspace.refuse_unresolved]
 doc = "The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}."
 value = "refused: could not confirm {id} is a child workspace (lookup unresolved)"
+
+[workspace.refuse_lookup]
+doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
+value = "refused: could not confirm {id} is a child workspace: {detail}"

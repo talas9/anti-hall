@@ -202,15 +202,19 @@ pub fn env_identity(f: &File, env: &EnvMap, field: &str) -> Option<String> {
     nonblank(env, f.identity.get(field)?.env.as_deref()?).map(str::to_string)
 }
 
+fn encode_identity(value: String, encoding: Option<&super::schema::IdentityEncoding>) -> String {
+    match encoding {
+        Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
+        None => value,
+    }
+}
+
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
     f.identity
         .iter()
         .map(|(k, s)| {
-            let value = source_value(s, env, &f.role.lookup_ignore_env, lookup).map(|value| match s.encoding {
-                Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
-                None => value,
-            });
+            let value = source_value(s, env, &f.role.lookup_ignore_env, lookup).map(|value| encode_identity(value, s.encoding.as_ref()));
             (k.clone(), value)
         })
         .collect()
@@ -323,6 +327,13 @@ impl RequestHarness {
     pub fn workspace_id(&self) -> Option<&str> {
         let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
         self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
+    /// Compare a raw host id in the same representation as the caller's workspace identity.
+    pub(super) fn owns_workspace(&self, file: &File, id: &str) -> bool {
+        let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+        let encoding = file.identity.get(field).and_then(|s| s.encoding.as_ref());
+        self.workspace_id().is_some_and(|own| own == encode_identity(id.to_owned(), encoding))
     }
 
     /// Whether the harness positively resolved the caller as Primary.
