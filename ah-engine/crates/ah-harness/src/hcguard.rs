@@ -84,7 +84,7 @@ pub fn declared_in(root: &Path, env: &crate::harness::detect::EnvMap) -> (Vec<St
 /// [`declared_in`] for the running plugin, resolved with this process's environment. In an isolated test process the home
 /// variable is left out, so no `~/` path (a saved CLI path) is read from the real home; the names stay guarded.
 pub fn declared() -> (Vec<String>, Vec<PathBuf>) {
-    let mut env: crate::harness::detect::EnvMap = std::env::vars().collect();
+    let mut env: crate::harness::detect::EnvMap = ah_core::envsnap::process_vars().collect();
     if crate::testkit::isolated() {
         env.remove(crate::bootstrap::HOME_ENV);
     }

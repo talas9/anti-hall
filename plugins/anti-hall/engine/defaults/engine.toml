@@ -1322,7 +1322,7 @@ value = { request = "P <cwd>\n[W <write-id>\n]<put|take|len|set|setex|get> [args
 # ---- the environment a request carries (D76) -------------------------------------------------------------
 
 [request_env.peer_pid_key]
-doc = "The name under which a daemon request's sender pid (its socket peer; 0 when the socket did not say) reaches the checks. Not on the allowlist, so no client can set it; host functions that walk the process ancestry (the DevSwarm reader nonce) start there. Absent in a one-shot `ah-engine check`, which starts at itself."
+doc = "The name under which a daemon request's sender pid (its socket peer; 0 when the socket did not say) reaches the checks. Not on the allowlist and stripped from every process environment the engine reads, so no client can set it; host functions that walk the process ancestry (the DevSwarm reader nonce) start there. Absent in a one-shot `ah-engine check`, which starts at itself."
 value = "AH_ENGINE_REQUEST_PEER_PID"
 
 [request_env.allow]

@@ -1435,7 +1435,7 @@ pub fn call_fn(name: &str, func: &str, args: &Value) -> Option<Value> {
     if defaults::num("script.enabled") == 0 {
         return None;
     }
-    let env = RequestEnv::from_pairs(std::env::vars());
+    let env = RequestEnv::from_pairs(ah_core::envsnap::process_vars());
     let st = Settings::from_env(&env);
     let (libs, own) = resolve(name, &st.home)?;
     let key = format!("{name}#{func}");

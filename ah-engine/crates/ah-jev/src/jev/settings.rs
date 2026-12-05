@@ -90,7 +90,7 @@ pub struct Env(HashMap<String, String>);
 impl Env {
     /// The current process environment.
     pub fn process() -> Env {
-        Env(std::env::vars().collect())
+        Env(ah_core::envsnap::process_vars().collect())
     }
 
     /// An environment of exactly these pairs.

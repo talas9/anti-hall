@@ -1257,4 +1257,32 @@ mod tests {
         let woken = line_of(&result(0.0, 1.0), None);
         assert!(woken.ends_with(&defaults::render("mesh_wake.tick_line_wake", &[("wake", &"1")])), "{woken}");
     }
+
+    /// P2 (#1248 review): a call carrying the sender key is never served from the once-per-process cache; each request walks from
+    /// its own sender (a record for this pid answers, a key naming no process has no identity).
+    #[test]
+    fn a_request_with_a_sender_key_walks_per_request_not_from_the_cache() {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-tick-peer-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: a stale directory of an earlier run of this test
+        let sess = home.join(defaults::text("mesh_write.claude_dir")).join(defaults::text("mesh_write.sessions_dir"));
+        std::fs::create_dir_all(&sess).unwrap();
+        let pid = std::process::id();
+        std::fs::write(sess.join(format!("{pid}{}", defaults::text("mesh_write.json_suffix"))), format!(r#"{{"pid":{pid},"startedAt":1700000000000}}"#))
+            .unwrap();
+        let key = defaults::text("request_env.peer_pid_key").to_string();
+        let inv_with = |peer: &str| Inv {
+            home: home.clone(),
+            write_home: home.clone(),
+            env: std::collections::HashMap::from([(key.clone(), peer.to_string())]),
+            cwd: "/".into(),
+            now: 1_795_000_000_000,
+            stdin: None,
+            store_override: None,
+        };
+        let want = format!("{}{pid}:1700000000000", defaults::text("mesh_write.nonce_prefix"));
+        assert_eq!(reader_nonce_cached(&inv_with(&pid.to_string())).as_deref(), Some(want.as_str()), "the sender's own record answers");
+        assert_eq!(reader_nonce_cached(&inv_with("0")), None, "a second request naming no process gets no identity, not the first one's");
+        assert_eq!(reader_nonce_cached(&inv_with(&pid.to_string())).as_deref(), Some(want.as_str()), "and the first sender is still answered");
+    }
 }

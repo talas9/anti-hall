@@ -96,7 +96,7 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
     if id.is_none() && defaults::list("workspace.id_verbs").contains(&verb) {
         return fail(json_out, &defaults::render("workspace.err_missing_id", &[("verb", &verb), ("flag", &defaults::text("workspace.id_flag"))]), usage);
     }
-    let env: EnvMap = std::env::vars().collect();
+    let env: EnvMap = ah_core::envsnap::process_vars().collect();
     let reg = load::current_readonly();
     let none = || defaults::render("harness.notice_none", &[("env", &defaults::text("harness.active_env"))]);
     let h = match detect::resolve(&reg, &env) {

@@ -1250,6 +1250,21 @@ mod tests {
         assert_eq!(walk_start(&env(None)), Some(i64::from(std::process::id())), "the command line walks from itself");
     }
 
+    /// P1 (#1248 review): the sender key is the daemon's stamp, never a process's own. A command-line Inv built from a process
+    /// environment that carries the key (a caller exporting it, a pid of another agent or 0) loses it and still walks from its own pid.
+    #[test]
+    fn a_process_environment_cannot_choose_the_reader_walk_start() {
+        defaults::init().unwrap();
+        let key = defaults::text("request_env.peer_pid_key");
+        for planted in ["4242", "0", "junk"] {
+            let process = [(key.to_string(), planted.to_string()), ("HOME".to_string(), "/h".to_string())];
+            let env: Env = ah_core::envsnap::without_peer_key(process.into_iter()).collect();
+            assert!(!env.contains_key(key), "{planted:?}: the key does not survive");
+            assert_eq!(env.get("HOME").map(String::as_str), Some("/h"), "the rest of the environment is kept");
+            assert_eq!(walk_start(&env), Some(i64::from(std::process::id())), "{planted:?}: the walk starts at this process");
+        }
+    }
+
     /// `main` only on positive evidence: an Orca caller whose role lookup cannot answer is neither Primary nor child, and DevSwarm /
     /// no-harness callers keep exactly `!child` as their Primary answer (the DevSwarm parity of every site that asks).
     #[test]
