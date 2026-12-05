@@ -92,7 +92,7 @@ impl Item {
 
     /// Bytes the item holds in memory (text plus the fixed part), for the caches' weight.
     pub(super) fn weight(&self) -> usize {
-        self.text.len() + self.id.as_ref().map_or(0, String::len) + std::mem::size_of::<Item>()
+        self.text.capacity() + self.id.as_ref().map_or(0, String::capacity) + std::mem::size_of::<Item>()
     }
 }
 
@@ -127,8 +127,13 @@ pub(super) fn line_items(line: &str) -> Result<Option<LineEv>, ()> {
     }
     let mut items: Vec<Item> = Vec::new();
     let mut chars = 0usize;
-    let mut push = |kind: char, text: String, id: Option<String>| {
+    // the texts are built by appends (up to half of each buffer is slack) and the evidence cache keeps them: keep only their bytes
+    let mut push = |kind: char, mut text: String, mut id: Option<String>| {
         chars += text.len();
+        text.shrink_to_fit();
+        if let Some(i) = id.as_mut() {
+            i.shrink_to_fit();
+        }
         items.push(Item { kind, text, id });
     };
     let message = prop(&e, "message").filter(|m| truthy(m));
@@ -163,6 +168,7 @@ pub(super) fn line_items(line: &str) -> Result<Option<LineEv>, ()> {
             push('t', text, id);
         }
     }
+    items.shrink_to_fit();
     Ok(Some(LineEv { items, chars }))
 }
 

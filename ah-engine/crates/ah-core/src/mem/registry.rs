@@ -14,6 +14,11 @@ pub trait Owner: Send + Sync {
     fn shrink(&self, target: usize);
     /// HARD: drop everything recoverable.
     fn recycle(&self);
+    /// True while the holder's current contents are a rebuild after the registry itself dropped them (a drop-after-use holder
+    /// whose size is meant to sit over its soft limit): a soft excursion then counts as a rebuild, not as memory pressure.
+    fn rebuilt(&self) -> bool {
+        false
+    }
 }
 
 /// A holder's identity and the config keys its limits are read from (literal keys, so the build checks that they ship).
@@ -121,6 +126,8 @@ struct Counters {
     hard: AtomicU64,
     refused: AtomicU64,
     recycles: AtomicU64,
+    /// Soft excursions that were only a rebuild after the registry's own drop (see [`Owner::rebuilt`]).
+    rebuilds: AtomicU64,
 }
 
 /// The sizes of the per-worker instances of a holder whose limits apply to each instance.
@@ -388,7 +395,7 @@ impl Registry {
                 Some(json!({"name": e.spec.name, "bytes": bytes, "soft_bytes": l.soft, "hard_bytes": l.hard, "low_water_bytes": l.low,
                     "per_instance": e.sum.is_some(), "instances": e.sum.as_ref().map_or(1, |x| x.count()), "level": level,
                     "soft_trips": e.n.soft.load(SeqCst), "hard_trips": e.n.hard.load(SeqCst), "refused": e.n.refused.load(SeqCst),
-                    "recycles": e.n.recycles.load(SeqCst)}))
+                    "recycles": e.n.recycles.load(SeqCst), "rebuilds": e.n.rebuilds.load(SeqCst)}))
             })
             .collect();
         json!({"global": {"process_bytes": g.process.load(SeqCst), "registered_bytes": registered, "soft_bytes": self.get("mem.global_soft_bytes"),
@@ -424,8 +431,13 @@ impl Budget {
         }
     }
 
-    fn soft_edge(&self, usage: usize, l: &Lim) {
+    fn soft_edge(&self, usage: usize, l: &Lim, o: &dyn Owner) {
         if !self.e.soft_active.swap(true, SeqCst) {
+            if o.rebuilt() {
+                // the holder drops itself after use, so each rebuild crosses the limit again: not memory pressure
+                self.e.n.rebuilds.fetch_add(1, SeqCst);
+                return;
+            }
             self.e.n.soft.fetch_add(1, SeqCst);
             self.reg.emit(Some(&self.e), Kind::Soft, self.e.spec.name, usage, l.soft);
         }
@@ -449,7 +461,7 @@ impl Budget {
         let mut usage = o.bytes();
         self.rearm(usage, &l);
         if l.soft > 0 && usage.saturating_add(add) >= l.soft {
-            self.soft_edge(usage + add, &l);
+            self.soft_edge(usage + add, &l, o.as_ref());
             o.shrink(l.low.saturating_sub(add));
             usage = o.bytes();
         }
@@ -477,7 +489,7 @@ impl Budget {
         let usage = o.bytes();
         self.rearm(usage, &l);
         if l.soft > 0 && usage >= l.soft {
-            self.soft_edge(usage, &l);
+            self.soft_edge(usage, &l, o.as_ref());
             o.shrink(l.low);
         }
         if l.hard > 0 && usage > l.hard {

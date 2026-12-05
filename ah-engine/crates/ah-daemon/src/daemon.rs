@@ -2780,6 +2780,7 @@ pub fn serve(start_reason: &str) -> i32 {
     crate::dispatch::sweep_stale_spool();
 
     crate::mem::register_defaults_leak();
+    crate::defaults::bundle::register_mem();
     crate::transcript::store::register_mem();
     let rules_path = paths::rules_file();
     let host_rules = crate::layers::load_host_rules(&rules_path, defaults::env_var("rules").is_some()).map(|(r, _)| r).unwrap_or_default();

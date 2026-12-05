@@ -404,3 +404,36 @@ fn an_expired_entry_is_absent_to_get_and_remove_and_is_dropped() {
     assert_eq!(c.remove(&2), Some(20));
     assert_eq!(c.len(), 0, "the expired entries were dropped");
 }
+
+struct Rebuilt(AtomicUsize, std::sync::atomic::AtomicBool);
+
+impl Owner for Rebuilt {
+    fn bytes(&self) -> usize {
+        self.0.load(SeqCst)
+    }
+    fn shrink(&self, _: usize) {}
+    fn recycle(&self) {}
+    fn rebuilt(&self) -> bool {
+        self.1.load(SeqCst)
+    }
+}
+
+#[test]
+fn a_rebuild_after_the_holders_own_drop_is_not_a_soft_trip() {
+    let (reg, _events) = registry(&BASE);
+    let g = Arc::new(Rebuilt(AtomicUsize::new(0), std::sync::atomic::AtomicBool::new(false)));
+    let owner: Arc<dyn Owner> = g.clone();
+    let b = reg.register(SPEC, Arc::downgrade(&owner));
+    g.0.store(150, SeqCst);
+    b.observe();
+    assert_eq!(reg.snapshot()["holders"][0]["soft_trips"], 1, "the first excursion is real");
+    for _ in 0..3 {
+        g.0.store(0, SeqCst);
+        b.observe();
+        g.1.store(true, SeqCst);
+        g.0.store(150, SeqCst);
+        b.observe();
+    }
+    let h = &reg.snapshot()["holders"][0];
+    assert_eq!((h["soft_trips"].as_u64(), h["rebuilds"].as_u64()), (Some(1), Some(3)), "rebuilds are counted apart from pressure");
+}
