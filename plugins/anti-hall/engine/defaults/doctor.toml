@@ -237,6 +237,10 @@ value = "the engine daemon is running ({reply})"
 doc = "The engine daemon is not running, which is normal until the first hook call."
 value = "the engine daemon is not running (it starts on the first hook call)"
 
+[doctor_msg.install_record_stale]
+doc = "The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically."
+value = "install record is stale: it names a plugin folder the host no longer runs hooks from (a plugin update moves it), so the role gate refuses owner verbs to agents. Run `ah-engine update` from a terminal to record the new one."
+
 [doctor_msg.no_plugin_root]
 doc = "The doctor could not find the plugin root, so the checks that read the plugin's files were skipped."
 value = "plugin root not found (pass --plugin-root <dir> or set AH_ENGINE_PLUGIN_ROOT): the checks that read the plugin's own files were skipped"

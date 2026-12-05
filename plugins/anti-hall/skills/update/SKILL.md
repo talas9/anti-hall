@@ -317,6 +317,14 @@ Modes:
      mention it as unverified rather than claiming either state.
    - `active: true` for everything — say so briefly; no gaps to report.
 
+## After a Claude plugin update: refresh the install record
+
+Each Claude plugin update installs into a new versioned folder, so the engine's install record (the plugin root the role gate reads
+its harness files from) names a folder the host no longer runs. The gate then fails closed (agents are refused owner verbs) and
+`ah-engine doctor` shows an "install record is stale" warning. Nothing heals it automatically: the owner runs `ah-engine update`
+from a terminal, which records the new root. With two enabled `anti-hall@*` plugin entries naming two roots, the update refuses
+and prints both roots: disable the entry you do not run, then run it again.
+
 ## Why /reload-plugins, and the honest edge
 
 `/reload-plugins` is a built-in, user-typed command that reloads plugins, skills, hooks,

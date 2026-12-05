@@ -324,7 +324,7 @@ fn read_json(p: &Path) -> Option<Value> {
 
 /// THE recorded plugin root (#1282): the plugin root the host's own hook configuration under `home` runs hooks from, canonical, and
 /// only one `usable` accepts (it holds the plugin's defaults). The hook files come first (the first usable root a hook command names),
-/// then the registry entry of an enabled plugin (keys in sorted order, entries in order). Nothing else counts: no variable, flag,
+/// then the registry entry of the ONE enabled plugin (two enabled entries naming two roots name none: [`registry_roots`]). Nothing else counts: no variable, flag,
 /// development checkout or record field chooses it. `None` when nothing resolves.
 pub fn live_root(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     live_root_source(spec, home, usable).map(|(r, _)| r)
@@ -357,22 +357,38 @@ pub fn live_root_source(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) ->
             }
         }
     }
-    let reg = read_json(&home.join(spec.registry))?;
-    let plugins = reg.get(spec.registry_plugins).unwrap_or(&reg).as_object()?;
+    let mut roots = registry_roots(spec, home, usable);
+    // two enabled plugins naming two roots: which one runs is not settled by anything the engine can read, so none is chosen
+    if roots.len() == 1 { roots.pop().map(|r| (r, Source::Registry)) } else { None }
+}
+
+/// The usable roots of the ENABLED registry entries of the plugin (one per enabled key, keys in sorted order, the first usable entry of
+/// a key; canonical, distinct). More than one means the registry cannot say which plugin runs: [`live_root_source`] then names none
+/// (#1282 R10), and a writer that must tell the owner prints these.
+pub fn registry_roots(spec: &LiveHooks, home: &Path, usable: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let found = |r: &Path| usable(r).then(|| std::fs::canonicalize(r).ok()).flatten();
+    let Some(reg) = read_json(&home.join(spec.registry)) else { return Vec::new() };
+    let Some(plugins) = reg.get(spec.registry_plugins).unwrap_or(&reg).as_object() else { return Vec::new() };
     let mut keys: Vec<&String> = plugins.keys().filter(|k| k.split_once('@').is_some_and(|(name, _)| name == spec.plugin_name)).collect();
-    if keys.is_empty() {
-        return None;
-    }
     keys.sort();
-    let settings = read_json(&home.join(spec.enabled_file))?;
-    let enabled = settings.get(spec.enabled_key)?;
-    keys.into_iter()
-        .filter(|k| enabled.get(k.as_str()).and_then(Value::as_bool) == Some(true))
-        .flat_map(|k| plugins.get(k.as_str()).and_then(Value::as_array).into_iter().flatten())
-        .filter_map(|e| e.get(spec.registry_path).and_then(Value::as_str))
-        .filter(|p| p.starts_with('/'))
-        .find_map(|p| found(Path::new(p)))
-        .map(|r| (r, Source::Registry))
+    let Some(enabled) = read_json(&home.join(spec.enabled_file)).and_then(|s| s.get(spec.enabled_key).cloned()) else { return Vec::new() };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for k in keys.into_iter().filter(|k| enabled.get(k.as_str()).and_then(Value::as_bool) == Some(true)) {
+        let root = plugins
+            .get(k.as_str())
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.get(spec.registry_path).and_then(Value::as_str))
+            .filter(|p| p.starts_with('/'))
+            .find_map(|p| found(Path::new(p)));
+        if let Some(r) = root
+            && !out.contains(&r)
+        {
+            out.push(r);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -489,6 +505,18 @@ mod tests {
         put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": true}}));
         assert_eq!(live_root(&L, &home, &usable), canon(&registered));
         assert_eq!(live_root_source(&L, &home, &usable), canon(&registered).map(|r| (r, Source::Registry)));
+        // two enabled entries naming two roots: none is chosen (#1282 R10); both are listed for the owner
+        put(&home.join(L.registry), &serde_json::json!({"plugins": {"p@m": [{"installPath": registered}], "p@n": [{"installPath": hooked}]}}));
+        put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": true, "p@n": true}}));
+        assert_eq!(live_root(&L, &home, &usable), None, "two enabled");
+        assert_eq!(registry_roots(&L, &home, &usable).len(), 2);
+        // one of the two off: that one counts; two enabled entries naming the SAME root are one root
+        put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": true, "p@n": false}}));
+        assert_eq!(live_root(&L, &home, &usable), canon(&registered));
+        put(&home.join(L.registry), &serde_json::json!({"plugins": {"p@m": [{"installPath": registered}], "p@n": [{"installPath": registered}]}}));
+        put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": true, "p@n": true}}));
+        assert_eq!(live_root(&L, &home, &usable), canon(&registered), "one distinct root");
+        put(&home.join(L.registry), &serde_json::json!({"plugins": {"other@m": [{"installPath": unusable}], "p@m": [{"installPath": registered}]}}));
         put(&home.join(L.enabled_file), &serde_json::json!({"enabled": {"p@m": false}}));
         assert_eq!(live_root(&L, &home, &usable), None, "disabled");
         // a hook command naming the wrapper wins over the registry: home spellings and quotes decoded, an unusable root skipped

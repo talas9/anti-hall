@@ -185,8 +185,12 @@ doc = "Text (case-insensitive) a Bash command must hold for the install-record w
 value = ["{state_file}", "{base_dir}/{state_dir}", "{base_dir}", ".codex", ".claude/plugins"]
 
 [transcript_protect.record_anchors]
-doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors. The Codex hook file is anchored by its home spellings only (`~/`, `$HOME/`, `${HOME}/`): a bare `.codex/hooks.json` is also a project's own hook file, which an agent may edit (a relative path never resolves to the home's file here, and the named-target parse and record_globs still refuse every plain write to the home's). An absolute home path in a target the parser cannot name is the same known limit as a path built at run time."
-value = [".anti-hall/ah-engine", "~/.codex/hooks.json", "$HOME/.codex/hooks.json", "${HOME}/.codex/hooks.json", ".claude/plugins/installed_plugins.json"]
+doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors. `.codex/hooks.json` is also a project's own hook file, so a relative word holding it is resolved against the directory the command part runs in (transcript_protect.cwd_relative_anchors): only the home's file is refused."
+value = [".anti-hall/ah-engine", ".codex/hooks.json", ".claude/plugins/installed_plugins.json"]
+
+[transcript_protect.cwd_relative_anchors]
+doc = "Anchor fragments (see record_anchors) that name a file a project may also own: a relative word holding one is resolved against the directory its command part runs in (the payload cwd, after any `cd` of the command) and refused only when that path is protected. With no known directory the word is refused. Any other relative anchor word is refused."
+value = [".codex/hooks.json"]
 
 [transcript_protect.record_probe_name]
 doc = "File name used to ask whether a recursive copy or an extraction into the record's folder could land on the record (`{state_file}` is the record's file name); see transcript_protect.probe_name."

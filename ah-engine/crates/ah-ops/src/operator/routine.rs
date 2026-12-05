@@ -347,13 +347,55 @@ fn write_record(tg: &Target, record: &Value) -> std::io::Result<()> {
     ah_installrec::write(&tg.state, &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
 }
 
-/// The plugin root the install record names after an install or a rollback (#1282): [`crate::bootstrap::recorded_root`], the root
-/// the host's own hook configuration runs hooks from, and nothing a variable, flag or the record itself says. `None`: no root field.
-fn with_recorded_root(mut record: Value) -> Value {
-    if let (Some(r), Some(o)) = (crate::bootstrap::recorded_root(), record.as_object_mut()) {
+/// What an install or rollback may record as the plugin root (#1282 R10).
+enum RootChoice {
+    /// Record this root (the host's live hook root; a registry root only while exactly one entry is enabled).
+    Set(PathBuf),
+    /// Nothing resolves: record no root of its own (the record's current root, if any, stays).
+    Keep,
+    /// Two enabled registry entries name two roots and the record names neither: refuse, with the owner's message.
+    Refuse(String),
+}
+
+/// The plugin root the install record names after an install or a rollback (#1282): [`crate::bootstrap::recorded_root_source`], the root
+/// the host's own hook configuration runs hooks from, and nothing a variable, flag or the record itself says. A registry root replaces
+/// the recorded one only while exactly one entry is enabled; with several enabled the record is kept when it names one of them, else
+/// the install is refused (printing every root and how to settle it).
+fn root_choice(tg: &Target) -> RootChoice {
+    if let Some((r, _)) = crate::bootstrap::recorded_root_source() {
+        return RootChoice::Set(r);
+    }
+    let roots = crate::bootstrap::registry_conflict();
+    if roots.is_empty() {
+        return RootChoice::Keep;
+    }
+    let current = ah_installrec::root(&tg.state, &record_names());
+    if current.as_ref().is_some_and(|c| roots.iter().any(|r| ah_installrec::same_dir(c, r))) {
+        return RootChoice::Keep;
+    }
+    let list = roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ");
+    let rec = current.map_or_else(|| t("routine.word_none").to_string(), |c| c.display().to_string());
+    RootChoice::Refuse(defaults::render("routine.msg_root_ambiguous", &[("roots", &list), ("record", &rec)]))
+}
+
+/// `record` with the plugin root [`root_choice`] settled: the chosen root, else (`Keep`/`Refuse`) the root the record names now.
+fn with_recorded_root(tg: &Target, mut record: Value) -> Value {
+    let root = match root_choice(tg) {
+        RootChoice::Set(r) => Some(r),
+        RootChoice::Keep | RootChoice::Refuse(_) => ah_installrec::root(&tg.state, &record_names()),
+    };
+    if let (Some(r), Some(o)) = (root, record.as_object_mut()) {
         o.insert(crate::bootstrap::INSTALL_ROOT_FIELD.to_string(), json!(r));
     }
     record
+}
+
+/// The refusal text when an install or rollback must not run because the recorded root cannot be settled (see [`RootChoice::Refuse`]).
+fn root_refusal(tg: &Target) -> Option<String> {
+    match root_choice(tg) {
+        RootChoice::Refuse(m) => Some(m),
+        _ => None,
+    }
 }
 
 fn read_record(tg: &Target) -> Value {
@@ -1207,6 +1249,10 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(t("routine.line_dry").to_string());
         return (Done::Ok, json!({"action": "rollback", "dry_run": true, "deploy": dir.display().to_string()}));
     }
+    if let Some(m) = root_refusal(&tg) {
+        log.say(m.clone());
+        return (Done::Failed, json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": [m]}));
+    }
     // An explicitly identified install can be interrupted before it prepares its commit. No live files changed in that state.
     if o.deploy.is_some() {
         let manifest = dir.join(t("routine.manifest_file"));
@@ -1239,10 +1285,13 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                     .and_then(|m| serde_json::from_str::<Value>(&m).ok())
                     .map(|m| m["from"].clone())
                     .unwrap_or(Value::Null);
-                let record = with_recorded_root(json!({
-                    "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
-                    "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
-                }));
+                let record = with_recorded_root(
+                    &tg,
+                    json!({
+                        "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
+                        "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
+                    }),
+                );
                 if let Err(e) = write_record(&tg, &record) {
                     log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
                 }
@@ -1288,6 +1337,10 @@ fn install(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         }
         log.say(t("routine.line_check_failed").to_string());
         return (Done::Failed, json!({"action": "install", "problems": pre.problems}));
+    }
+    if let Some(m) = root_refusal(&tg) {
+        log.say(m.clone());
+        return (Done::Failed, json!({"action": "install", "problems": [m]}));
     }
     // a set to install is one build: no uncommitted changes in it, and one version stamp across engine, client and dashboard
     let set: Vec<(&str, &str)> = [
@@ -1510,11 +1563,14 @@ fn do_install(
         log.say(clean.human.clone());
     }
     let kept = prune_deploys(tg, &jdir);
-    let record = with_recorded_root(json!({
-        "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
-        "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
-        "deploy": jdir.display().to_string(),
-    }));
+    let record = with_recorded_root(
+        tg,
+        json!({
+            "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
+            "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
+            "deploy": jdir.display().to_string(),
+        }),
+    );
     if let Err(e) = write_record(tg, &record) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
     }

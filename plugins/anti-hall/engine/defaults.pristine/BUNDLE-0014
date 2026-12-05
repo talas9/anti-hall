@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-routine.toml	32131	9195a6ebbc0b494bb3b56eaacbb8fd34a5b77ec1719feb2e91700f7c8cd20dd6
+routine.toml	32802	114e3ef62aa2eabe1d252b17e26a6edcfcb91ced4b0a213714013f316dcc46ff
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -369,6 +369,14 @@ value = "update: the running daemon would not stop; nothing was changed"
 [routine.msg_record_failed]
 doc = "The install record could not be written. {why}."
 value = "update: installed, but the install record could not be written: {why}"
+
+[routine.word_none]
+doc = "The word for an install record that names no plugin root."
+value = "none"
+
+[routine.msg_root_ambiguous]
+doc = "An install or rollback is refused because two enabled Claude plugin entries name two plugin roots and the install record names neither. {roots} lists every enabled root, {record} the root the record names now."
+value = "update: refused. Two enabled anti-hall plugin entries name two plugin roots ({roots}), and the install record names {record}. Disable the entry you do not run (Claude: /plugin, or enabledPlugins in ~/.claude/settings.json), or register the one you run in ~/.codex/hooks.json, then run `ah-engine update` again."
 
 [routine.msg_downgrade]
 doc = "A downgrade is refused. {running}, {target}, {why}, {flag}."

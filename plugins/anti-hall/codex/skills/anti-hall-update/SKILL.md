@@ -60,6 +60,14 @@ or for global Codex hooks:
 
 Do not force-pull, rebase, or delete plugin cache directories. If the update helper reports a dirty tree, diverged branch, offline state, or missing marketplace clone, surface that result and stop.
 
+## After a plugin update: refresh the install record
+
+A Claude plugin update installs into a new versioned folder, so the engine's install record (the plugin root the role gate reads its
+harness files from) names a folder the host no longer runs. The gate then fails closed (agents are refused owner verbs) and
+`ah-engine doctor` shows an "install record is stale" warning. Nothing heals it automatically: the owner runs `ah-engine update`
+from a terminal, which records the new root. With two enabled `anti-hall@*` plugin entries naming two roots, the update refuses
+and prints both roots: disable the entry you do not run (or register the one you run in `~/.codex/hooks.json`), then run it again.
+
 ## DevSwarm ingest daemon durability (auto-heal, gated, fail-open)
 
 the `ah-engine units install` daemon unit used to bake an install-time script path

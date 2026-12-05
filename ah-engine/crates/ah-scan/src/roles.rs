@@ -400,7 +400,8 @@ pub fn check_agent_owner_form_in(verb: &str, args: &[String], agent: bool, at_ho
     if !refused {
         return Ok(());
     }
-    Err(defaults::render("roles.msg_agent_owner_form", &[("verb", &verb)]))
+    // a gate that cannot trust its config names no form (`--global` would be wrong advice: every form is refused until the record is refreshed)
+    Err(defaults::render(if trusted { "roles.msg_agent_owner_form" } else { "roles.msg_agent_owner_form_untrusted" }, &[("verb", &verb)]))
 }
 
 /// Whether `folder` under the process's working directory is the same directory as `folder` under the account's home

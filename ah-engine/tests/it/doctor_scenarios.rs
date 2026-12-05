@@ -2391,3 +2391,31 @@ fn doctor_names_a_configured_check_whose_script_is_missing() {
     let diagnostic = sc.doctor(&[]);
     diagnostic.has("warn", &["guard scripts failed to load", &format!("{name}: {}", ah_engine::defaults::text("script.msg_no_script"))]);
 }
+
+/// #1282 round 10: a record naming a plugin folder the host no longer runs hooks from (a plugin update moved it) gets a doctor warning
+/// that says to refresh it; a record naming the live root, and no record at all, get none. Nothing is repaired.
+#[test]
+fn install_record_stale_after_a_plugin_update_is_reported() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let live = sc.plugin.clone();
+    crate::common::host_hooks(&sc.home, &live);
+    let state = sc.home.join(".anti-hall/ah-engine");
+    fs::create_dir_all(&state).unwrap();
+    let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
+    let line = ah_engine::defaults::text("doctor_msg.install_record_stale");
+    let needle = line.split(':').next().unwrap();
+    // a record naming the live root: no warning
+    fs::write(&rec, serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: fs::canonicalize(&live).unwrap() }).to_string()).unwrap();
+    sc.doctor(&[]).lacks(needle);
+    // a record naming the previous version's folder: the warning, and the record is left as it was
+    let old = sc.root.join("old-version");
+    fs::create_dir_all(&old).unwrap();
+    let body = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: old }).to_string();
+    fs::write(&rec, &body).unwrap();
+    sc.doctor(&[]).has("warn", &[needle, "ah-engine update"]);
+    assert_eq!(fs::read_to_string(&rec).unwrap(), body, "nothing is repaired automatically");
+    // no record at all: not this warning
+    fs::remove_file(&rec).unwrap();
+    sc.doctor(&[]).lacks(needle);
+}

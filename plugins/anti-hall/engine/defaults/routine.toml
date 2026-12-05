@@ -366,6 +366,14 @@ value = "update: the running daemon would not stop; nothing was changed"
 doc = "The install record could not be written. {why}."
 value = "update: installed, but the install record could not be written: {why}"
 
+[routine.word_none]
+doc = "The word for an install record that names no plugin root."
+value = "none"
+
+[routine.msg_root_ambiguous]
+doc = "An install or rollback is refused because two enabled Claude plugin entries name two plugin roots and the install record names neither. {roots} lists every enabled root, {record} the root the record names now."
+value = "update: refused. Two enabled anti-hall plugin entries name two plugin roots ({roots}), and the install record names {record}. Disable the entry you do not run (Claude: /plugin, or enabledPlugins in ~/.claude/settings.json), or register the one you run in ~/.codex/hooks.json, then run `ah-engine update` again."
+
 [routine.msg_downgrade]
 doc = "A downgrade is refused. {running}, {target}, {why}, {flag}."
 value = "update: refused: this is a downgrade ({why}).\n  running: {running}\n  target:  {target}\n  a downgrade requires {flag}; nothing was changed"

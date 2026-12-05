@@ -283,6 +283,65 @@ fn the_routine_install_and_rollback_record_only_the_live_hook_root() {
     assert!(no_tmp());
 }
 
+/// #1282 round 10: a root the Claude plugin registry chose replaces a different recorded root only while exactly ONE `anti-hall@*`
+/// entry is enabled. With two enabled entries naming two roots, an install or rollback whose record names neither (or no record) is
+/// refused with the owner's message (both roots, how to settle it); a record naming one of them is kept.
+#[test]
+fn a_registry_root_is_recorded_only_while_one_entry_is_enabled() {
+    let lab = Lab::new("registry-one");
+    let other = lab.top.join("other-root");
+    copy_tree(&lab.runtime, &other);
+    let rec_path = lab.state.join(ah_engine::bootstrap::INSTALL_FILE);
+    let root_field = ah_engine::bootstrap::INSTALL_ROOT_FIELD;
+    let recorded = || -> Option<std::path::PathBuf> {
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&rec_path).ok()?).ok()?;
+        std::fs::canonicalize(v[root_field].as_str()?).ok()
+    };
+    let write = |p: std::path::PathBuf, v: serde_json::Value| {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, v.to_string()).unwrap();
+    };
+    let registry = |enabled: &[(&str, &Path, bool)]| {
+        let l = ah_engine::bootstrap::LIVE_HOOKS;
+        let plugins: serde_json::Map<String, serde_json::Value> =
+            enabled.iter().map(|(k, p, _)| (k.to_string(), serde_json::json!([{ (l.registry_path): p }]))).collect();
+        let on: serde_json::Map<String, serde_json::Value> = enabled.iter().map(|(k, _, e)| (k.to_string(), serde_json::json!(e))).collect();
+        write(lab.home.join(l.registry), serde_json::json!({ (l.registry_plugins): plugins }));
+        write(lab.home.join(l.enabled_file), serde_json::json!({ (l.enabled_key): on }));
+    };
+    let plant = |root: &Path| write(rec_path.clone(), serde_json::json!({ root_field: root, "version": "0" }));
+    let live = std::fs::canonicalize(&lab.root).ok();
+    // exactly one enabled entry: its root replaces a different recorded root
+    registry(&[("anti-hall@a", &lab.root, true), ("anti-hall@b", &other, false)]);
+    plant(&lab.source);
+    let first = lab.top.join("t-one");
+    let (code, _, text) = lab.install_at(&first);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(recorded(), live, "one enabled entry: the registry root is recorded");
+    // two enabled entries, a record naming neither: refused, both roots printed, the record untouched
+    registry(&[("anti-hall@a", &lab.root, true), ("anti-hall@b", &other, true)]);
+    plant(&lab.source);
+    let (code, _, text) = lab.install_at(&lab.top.join("t-two"));
+    assert_ne!(code, 0, "{text}");
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
+    assert!(text.contains(&canon(&lab.root)) && text.contains(&canon(&other)), "both roots are printed: {text}");
+    assert_eq!(recorded(), std::fs::canonicalize(&lab.source).ok(), "the record is untouched");
+    // the same for a rollback
+    let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&first).args(["--yes", "--json"]).output().unwrap();
+    assert!(!output.status.success(), "a rollback is refused too");
+    assert_eq!(recorded(), std::fs::canonicalize(&lab.source).ok(), "the record is untouched by the rollback");
+    // a first install (no record) with two enabled entries is refused: no record is written
+    std::fs::remove_file(&rec_path).unwrap();
+    let (code, _, text) = lab.install_at(&lab.top.join("t-three"));
+    assert_ne!(code, 0, "{text}");
+    assert!(!rec_path.exists(), "no record is written");
+    // a record that names one of the two enabled roots is kept
+    plant(&other);
+    let (code, _, text) = lab.install_at(&lab.top.join("t-four"));
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(recorded(), std::fs::canonicalize(&other).ok(), "a record naming an enabled root is kept");
+}
+
 /// #1282 round 7: `sh scripts/engine-deploy.sh --deploy` from a checkout (the binary inside it, the script pointing the plugin-root
 /// variable at it, the checkout's plugin among the install roots) records the host's live hook root, never the checkout.
 #[test]

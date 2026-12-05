@@ -328,6 +328,15 @@ fn audit_section(doc: &mut Doc) {
     }
 }
 
+/// The install record's root against the host's live hook root (#1282 R10): a Claude plugin update moves the versioned plugin folder, so
+/// the record goes stale and the role gate fails closed (`role_gate_installed_root{outcome=stale_record}`) until the owner's engine
+/// update records the new root. A warning line says so; nothing is repaired here.
+fn install_record_line(doc: &mut Doc) {
+    if crate::bootstrap::owner_installed() == crate::bootstrap::Installed::Stale {
+        doc.warnl(defaults::text("doctor_msg.install_record_stale").to_string());
+    }
+}
+
 /// The entry-path audit's summary line (`ah-engine audit entry-paths` has the table): a warning when the plugin tree or the machine has a
 /// js/sh/wrong-entry leftover, an ok line otherwise.
 fn entry_paths_section(doc: &mut Doc, root: Option<&Path>, home: &str) {
@@ -580,6 +589,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     plugin::config_section(&mut doc, &mut fixes, &ctx);
     detect::stray_submodule_state(&mut doc, &ctx);
     plugin::registry_section(&mut doc, &ctx, root_path, &version);
+    install_record_line(&mut doc);
     for flag in defaults::list("doctor.unhandled_flags") {
         if p.rest.iter().any(|a| a == flag) {
             if doc.sections.last().is_none_or(|s| s.0 != defaults::text("doctor_msg.head_unhandled")) {

@@ -1915,7 +1915,8 @@ fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_list
     ah_engine::defaults::init().unwrap();
     let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     // the pure check: untrusted, every form and a project install are refused to an agent, never to a human or for another verb
-    let msg = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
+    let msg = ah_engine::defaults::render("roles.msg_agent_owner_form_untrusted", &[("verb", &"install-codex")]);
+    assert!(!msg.contains("--global"), "an untrusted gate names no form: {msg}");
     for form in [&["--global"][..], &["--root", "/tmp/x"], &["--dry-run"], &[]] {
         assert_eq!(roles::check_agent_owner_form_in("install-codex", &a(form), true, &|_| false, false), Err(msg.clone()), "{form:?}");
         assert!(roles::check_agent_owner_form_in("install-codex", &a(form), false, &|_| false, false).is_ok(), "a human keeps {form:?}");
@@ -1983,10 +1984,14 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
     std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
     let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
     let record_what = ah_engine::defaults::text("transcript_protect.record_msg_what");
-    let verdict = |cmd: &str| {
-        let p = json!({"session_id":"s1","cwd":home,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd}});
+    let verdict_in = |cmd: &str, cwd: &std::path::Path| {
+        let p = json!({"session_id":"s1","cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd}});
         format!("{:?}", script::run_forced("command", &p, &json!({}), "PreToolUse", &env).expect("shipped script"))
     };
+    let verdict = |cmd: &str| verdict_in(cmd, &home);
+    // a directory that is not the home: a project's own tree
+    let project = home.join("proj");
+    std::fs::create_dir_all(project.join(".codex")).unwrap();
     let hooks = home.join(".codex/hooks.json").display().to_string();
     let mut missed = Vec::new();
     for cmd in [
@@ -2003,6 +2008,13 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
         // a write the parser cannot name, aimed at the home's file by a home spelling (the record's anchors)
         "perl -pi -e 's/a/b/' ~/.codex/hooks.json".to_string(),
         "perl -pi -e 's/a/b/' $HOME/.codex/hooks.json".to_string(),
+        // an absolute home path and the relative name with cwd = home, in a write the parser cannot name (#1282 R10 P0)
+        format!("perl -pi -e 's/a/b/' {hooks}"),
+        format!("truncate -s 0 {hooks}"),
+        "perl -pi -e 's/a/b/' .codex/hooks.json".to_string(),
+        "truncate -s 0 .codex/hooks.json".to_string(),
+        "perl -pi -e 's/a/b/' ./.codex/hooks.json".to_string(),
+        "perl -pi -e 's/a/b/' proj/../.codex/hooks.json".to_string(),
         "echo '{}' > ~/.claude/plugins/installed_plugins.json".to_string(),
         "cp /tmp/x.json ~/.claude/plugins/installed_plugins.json".to_string(),
         format!("python3 -c \"open('{hooks}','w').write('x')\""),
@@ -2025,9 +2037,6 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
     for cmd in [
         "cat ~/.codex/hooks.json",
         "/usr/bin/grep install.sh ~/.codex/hooks.json",
-        // a project's OWN Codex hook file (a relative path) is not the home's (#1282 R9 P3)
-        "perl -pi -e 's/a/b/' .codex/hooks.json",
-        "truncate -s 0 .codex/hooks.json",
         "cat ~/.claude/plugins/installed_plugins.json",
         "echo x > ~/.codex/notes.txt",
         "cat ~/.codex/config.toml",
@@ -2038,5 +2047,11 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
         }
     }
     assert!(missed.is_empty(), "must stay allowed: {missed:#?}");
+    // a project's OWN Codex hook file (a relative path, cwd != home) is not the home's (#1282 R9 P3, R10 P0)
+    for cmd in ["perl -pi -e 's/a/b/' .codex/hooks.json", "truncate -s 0 .codex/hooks.json", "perl -pi -e 's/a/b/' ./.codex/hooks.json"] {
+        assert!(!verdict_in(cmd, &project).contains(record_what), "a project's own hook file stays writable: {cmd}");
+    }
+    // ... but a `cd` to the home first reaches the home's file
+    assert!(verdict_in("cd ~ && perl -pi -e 's/a/b/' .codex/hooks.json", &project).contains(record_what), "cd ~ then the relative name");
     std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
 }

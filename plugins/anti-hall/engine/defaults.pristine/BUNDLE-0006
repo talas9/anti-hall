@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	122206	99346ed5bce3e800843c58f8c162a8e90744348d07eb2b0784b73acb39bc106b
+doctor.toml	122760	77079bb497d3d8562583e6b893ccc9160971e64c14e70a66b963e14e9940aab6
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -1080,6 +1080,10 @@ value = "the engine daemon is running ({reply})"
 [doctor_msg.daemon_down]
 doc = "The engine daemon is not running, which is normal until the first hook call."
 value = "the engine daemon is not running (it starts on the first hook call)"
+
+[doctor_msg.install_record_stale]
+doc = "The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically."
+value = "install record is stale: it names a plugin folder the host no longer runs hooks from (a plugin update moves it), so the role gate refuses owner verbs to agents. Run `ah-engine update` from a terminal to record the new one."
 
 [doctor_msg.no_plugin_root]
 doc = "The doctor could not find the plugin root, so the checks that read the plugin's files were skipped."

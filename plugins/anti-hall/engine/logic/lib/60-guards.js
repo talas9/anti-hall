@@ -1688,11 +1688,14 @@ var tp = {
   // A write whose target the parser cannot name (`perl -pi`, `find -delete`, `truncate $(...)`): blocked when a word of its command part
   // names a protected folder mention (transcript_protect.anchors) that is, or holds, a protected path, or cannot be resolved (a glob, an
   // unknown variable). A part whose every such word is a plain non-protected path (`perl -pi -e .. <memory note>`) is allowed.
-  unnamedHit: function (seg, pat, vars) {
-    var ws = wd.words(seg).words;
+  // A relative word that holds a transcript_protect.cwd_relative_anchors fragment (a name that is also a project's own file) is resolved
+  // against the directory the part runs in (`cwd`, after any `cd` of the command; null when unknown, which refuses it).
+  unnamedHit: function (seg, pat, vars, cwd) {
+    var ws = wd.words(seg).words, rel = ah.cfg('transcript_protect.cwd_relative_anchors').map(tp.fold);
     for (var i = 0; i < ws.length; i++) {
       if (tp.anchorAt(ws[i]) < 0) continue;
       var e = /[*?[]/.test(ws[i]) ? null : wd.expand(ws[i], vars);
+      if (e !== null && e.charAt(0) !== '/' && typeof cwd === 'string' && cwd.charAt(0) === '/' && rel.some(function (r) { return tp.fold(e).indexOf(r) >= 0; })) e = ah.path.resolve(cwd, e);
       if (e === null || e.charAt(0) !== '/') return true;
       var abs = ah.path.resolveAbs(e);
       if (tp.isProtected(abs, pat) || tp.isParent(abs, pat)) return true;
@@ -1918,7 +1921,7 @@ var tp = {
     for (i = 0; i < ws.length; i++) {
       var w = ws[i];
       if (w.abs === null) {
-        if (tp.unnamedHit(w.seg, pat, sv)) return kinds.unnamed;
+        if (tp.unnamedHit(w.seg, pat, sv, w.cwd)) return kinds.unnamed;
         continue;
       }
       if (tp.isProtected(w.abs, pat)) return kinds.write;
@@ -2530,7 +2533,7 @@ var wd = {
         named++;
       }
       nestedWrites.forEach(function (w) { out.push(w); });
-      if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown' });
+      if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown', cwd: dir || null });
     }
     return out;
   },
