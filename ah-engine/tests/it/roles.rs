@@ -509,6 +509,39 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("ah-engine restore snap", json!({"agent_id": "a1"}), &[("ANTIHALL_ROLE_GUARD", "0")]).0, 0);
 }
 
+/// #1282 round 5 (R7): an installer verb (`mesh_write.roles_installer_verbs`) writes the install record from the plugin root its
+/// caller's variables or flag name, so an agent call that assigns a plugin-root variable or carries `--plugin-root` is refused on
+/// EVERY harness (not only one with `owner_agent_lock`), through `ah-hook` as well as `ah-engine`. A plain installer call stays allowed.
+#[test]
+fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for (cmd, who, name) in [
+        ("CLAUDE_PLUGIN_ROOT=/evil ah-hook update", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        ("PLUGIN_ROOT=/evil ah-hook install", json!({}), "PLUGIN_ROOT"),
+        ("PLUGIN_ROOT=/evil ah-hook install", sub.clone(), "PLUGIN_ROOT"),
+        ("export AH_ENGINE_PLUGIN_ROOT=/evil; ~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone(), "AH_ENGINE_PLUGIN_ROOT"),
+        ("env CLAUDE_PLUGIN_ROOT=/evil ah-engine update --check", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        ("ah-hook update --plugin-root /evil", json!({}), "--plugin-root"),
+        ("ah-hook install --plugin-root=/evil", sub.clone(), "--plugin-root"),
+        ("CLAUDE_PLUGIN_ROOT=/evil \"ah-hook\" install", json!({}), "CLAUDE_PLUGIN_ROOT"),
+    ] {
+        let (code, err) = guard(cmd, who.clone(), &[]);
+        assert_eq!(code, 2, "{cmd} ({who}) must be refused: {err}");
+        assert!(err.contains(name), "{cmd}: the refusal names {name}: {err}");
+    }
+    for (cmd, who) in [
+        ("~/.anti-hall/ah-engine/bin/ah-hook install", json!({})),
+        ("~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone()),
+        ("ah-hook update", json!({})),
+        ("ah-engine update --check", json!({})),
+        // a verb that is no installer keeps the harness's own rule (no owner_agent_lock here: the text check stays off)
+        ("CLAUDE_PLUGIN_ROOT=/x ah-engine status --json", json!({})),
+    ] {
+        let (code, err) = guard(cmd, who.clone(), &[]);
+        assert_eq!(code, 0, "{cmd} ({who}) stays allowed: {err}");
+    }
+}
+
 /// Replay idx 272: a subagent's commit message that names `ah-engine migrate` is text, not a call. A quoted engine call the shell
 /// runs (a shell's `-c` script, `eval`, a command substitution) still counts.
 #[test]

@@ -3213,12 +3213,16 @@ doc = "Owner recovery paths appended to the role refusal of a verb in `roles_afk
 value = "To end AFK, type `back` as the whole chat prompt. For terminal commands, use a non-Orca terminal outside the agent session."
 
 [mesh_write.roles_guarded_env]
-doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. The plugin-root variables (`AH_ENGINE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`) choose which plugin's files a command runs on. Defence in depth only: a text check on the command misses quote-split, variable, `export` and script-file spellings; the fix is that the role gate and the Primary proof read the INSTALLED plugin whatever root a call names (#1282)."
+doc = "Variables an engine call may not assign or unset inline under a harness with `owner_agent_lock`, and an installer call (`roles_installer_verbs`) under every harness (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. The plugin-root variables (`AH_ENGINE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`) choose which plugin's files a command runs on. Defence in depth only: a text check on the command misses quote-split, variable, `export` and script-file spellings; the fix is that the role gate and the Primary proof read the INSTALLED plugin whatever root a call names (#1282)."
 value = ["ANTIHALL_HARNESS", "DISABLE_ANTIHALL_*", "ORCA_*", "ANTIHALL_ROLE_GUARD", "AH_ENGINE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"]
 
 [mesh_write.roles_guarded_flags]
-doc = "Engine command-line flags an engine call under a harness with `owner_agent_lock` may not carry (`--flag value` or `--flag=value`, anywhere in a command that calls the engine): `--plugin-root` chooses which plugin's files a command runs on. Defence in depth only: a text check on the command misses quote-split, variable and script-file spellings; the fix is that the role gate and the Primary proof read the INSTALLED plugin whatever root a call names (#1282)."
+doc = "Engine command-line flags an engine call may not carry under a harness with `owner_agent_lock`, and an installer call (`roles_installer_verbs`) under every harness (`--flag value` or `--flag=value`, anywhere in a command that calls the engine): `--plugin-root` chooses which plugin's files a command runs on. Defence in depth only: a text check on the command misses quote-split, variable and script-file spellings; the fix is that the role gate and the Primary proof read the INSTALLED plugin whatever root a call names (#1282)."
 value = ["--plugin-root"]
+
+[mesh_write.roles_installer_verbs]
+doc = "Verbs that write the engine's install record from the plugin root their caller names (`ah-hook install`, `ah-engine update`; `ah-hook <verb>` counts as `ah-engine <verb>`). An agent's Bash call to one is refused when it assigns or unsets a `roles_guarded_env` variable or carries a `roles_guarded_flags` flag under EVERY harness, not only one with `owner_agent_lock`, so no agent plants its own root in the record (#1282). A plain installer call stays allowed. The same defence in depth: a text check on the command."
+value = ["install", "update"]
 
 [mesh_write.roles_msg_flag_refused]
 doc = "The refusal of an engine call that carries a guarded flag (`roles_guarded_flags`); {name} is the flag."
