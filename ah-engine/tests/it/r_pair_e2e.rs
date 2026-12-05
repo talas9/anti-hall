@@ -258,7 +258,7 @@ fn stop_live_named_agent_without_task_blocks_and_names_it() {
     let o = w.stop(&t, true, serde_json::json!({}));
     assert!(o.1.contains(GUARD) && o.1.contains("agent \\\"wake-worker\\\" owns no task"), "names the agent: {o:?}");
     assert!(
-        o.1.contains("TaskCreate (not TaskUpdate) a task per agent, owner = full name"),
+        o.1.contains("Create a task naming the agent, then TaskUpdate owner=its name"),
         "names the step that gives the agent a task, on the visible line: {o:?}"
     );
     assert!(!o.1.contains("follow the saved instructions"), "the step is short enough to be shown, not replaced by a pointer: {o:?}");
@@ -391,7 +391,7 @@ fn stop_two_live_agents_with_one_name_pair_with_two_tasks_of_that_owner() {
     let one = transcript(&[task(1, "in_progress", Some("worker"))], &agents);
     let o = w.stop(&one, true, serde_json::json!({}));
     assert!(o.1.contains(GUARD) && o.1.contains("1 of the agents named \\\"worker\\\" own no task"), "one agent is left without a task: {o:?}");
-    assert!(o.1.contains("TaskCreate"), "a new task is what clears it (the one task already has that owner): {o:?}");
+    assert!(o.1.contains("Create a task"), "a new task is what clears it (the one task already has that owner): {o:?}");
     let fixed = transcript(&[task(1, "in_progress", Some("worker")), task(2, "in_progress", Some("worker"))], &agents);
     assert!(!pair_text(&w.stop(&fixed, true, serde_json::json!({}))), "TaskCreate owner=worker clears it");
     // more tasks than agents of the name is not a pairing fact
@@ -452,7 +452,7 @@ fn stop_missing_task_slot_names_the_step_that_creates_the_task() {
     let agents = [("job 1", Some("reviewer-2")), ("job 2", Some("reviewer-2"))];
     let o = w.stop(&transcript(&[task(1, "in_progress", Some("reviewer-2"))], &agents), true, serde_json::json!({}));
     assert!(
-        o.1.contains(GUARD) && o.1.contains("TaskCreate (not TaskUpdate) a task per agent, owner = full name"),
+        o.1.contains(GUARD) && o.1.contains("Create a task naming the agent, then TaskUpdate owner=its name"),
         "the visible block text says to create a task owned by the agent's full name: {o:?}"
     );
     assert!(o.1.contains("reviewer-2"), "the listed item names reviewer-2: {o:?}");
@@ -464,7 +464,7 @@ fn stop_missing_task_slot_names_the_step_that_creates_the_task() {
     let w = World::new("stop-slot-zero");
     w.track(&["job 1"]);
     let o = w.stop(&transcript(&[], &[("job 1", Some("fresh-worker"))]), true, serde_json::json!({}));
-    assert!(o.1.contains(GUARD) && o.1.contains("TaskCreate"), "{o:?}");
+    assert!(o.1.contains(GUARD) && o.1.contains("Create a task"), "{o:?}");
     // the step, done: a second task of the name clears it
     let w = World::new("stop-slot-done");
     w.track(&["job 1", "job 2"]);

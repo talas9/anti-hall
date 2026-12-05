@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	140831	85cae419716e70e86174a6506724ddaa962c0c45c3d36d3ec424cfa7e1048125
+task_guards.toml	141185	d5c6f151c26b816cbe8562c3e9cd8967991c187f7d418be4102332c861f05606
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2397,7 +2397,7 @@ min = 0
 unit = "tasks"
 
 [task_window.pair_boost_setting]
-doc = "Switch guards.taskWindowPairBoost (default on): a TaskCreate that is a pair task (GH #1277) enters the window ahead of pending unowned work and displaces the lowest of it to the backlog (kept, recoverable with /anti-hall:tasks-reconcile). A create is a pair task when its owner names a live agent, or when a live agent owns no open task and fewer pair tasks than such agents are already held. Without it a full window parks the very create the task pair guard orders, the owner update finds no task, and the guard fires again. Owned, in-progress and other sessions' tasks are never displaced. Off: the pair create ranks like any other."
+doc = "Switch guards.taskWindowPairBoost (default on): a TaskCreate that is a pair task (GH #1277) enters the window ahead of pending unowned work and displaces the lowest of it to the backlog (kept, recoverable with /anti-hall:tasks-reconcile). A create is a pair task when an agent the task pair guard counts as owning no task (the same pairing, backlog rows included) is NAMED by the create (its owner, subject or description) and no pair task of that agent is already held; an unrelated create never takes the boost. Without it a full window parks the very create the task pair guard orders, the owner update finds no task, and the guard fires again. Owned, in-progress and other sessions' tasks are never displaced. The overflow is bounded: when every window slot is protected the pair task still enters (the window is then one over for at most task_window.pair_hold_ms per unpaired agent) because refusing it would bring the loop back. Off: the pair create ranks like any other."
 value = { section = "guards", key = "taskWindowPairBoost", env = "ANTIHALL_TASK_WINDOW_PAIR_BOOST", aliases = [], default = true }
 
 [task_window.pair_hold_ms]
@@ -2743,7 +2743,7 @@ doc = "The task-list rules as the skills state them (tasks-reconcile and handove
 value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store."
 
 [metric.task_window]
-doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy)."
+doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
 [task_window.native_store_owner_field]

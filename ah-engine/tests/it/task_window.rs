@@ -1448,3 +1448,112 @@ fn a_backlog_task_owned_by_the_agent_pairs_it_at_stop() {
     let off = s.run_check("task-pair-guard", &p, &[("ANTIHALL_PAIR_RULE_BACKLOG", "0")]);
     assert!(blocked(&off) && off.contains("lane-a"), "switch off: only the native list counts: {off}");
 }
+
+fn pending_five(s: &Scratch) {
+    s.live(&[
+        ("1", "T-1 [P0] One", "pending", ""),
+        ("2", "T-2 [P1] Two", "pending", ""),
+        ("3", "T-3 [P1] Three", "pending", ""),
+        ("4", "T-4 [P2] Four", "pending", ""),
+        ("5", "T-5 [P2] Five", "pending", ""),
+    ]);
+}
+
+/// The create step: Pre, the harness creating the native record, then Post.
+fn do_create(s: &Scratch, subject: &str, id: &str, env: &[(&str, &str)]) -> String {
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": subject, "description": "d"})), env);
+    s.foreign_live(&[(id, subject, "pending", "")]);
+    s.post_create(subject, id, env);
+    out
+}
+
+/// GH #1277: an unrelated create never takes the pair boost, so the real pair create that follows still gets it: spawn, unrelated create
+/// (parked), Stop (blocked), pair create, owner update, clean Stop.
+#[test]
+fn an_unrelated_create_does_not_take_the_pair_boost_and_the_loop_still_ends() {
+    let s = Scratch::new("pairunrel");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = do_create(&s, "T-6 [P3] Unrelated chore", "60", &[]);
+    assert!(out.contains("saved to backlog as T-6"), "no evidence of a pair task: parked as before: {out}");
+    assert!(blocked(&s.pair_stop()), "the pair guard still orders a task for the agent");
+    let pair = do_create(&s, "T-7 [P3] Pair lane-a", "70", &[]);
+    assert!(!pair.contains("saved to backlog as T-7"), "{pair}");
+    assert_eq!(item(&s.store(), 7)["state"], "window");
+    assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-7 [P3] Pair lane-a"));
+    s.foreign_live(&[("70", "T-7 [P3] Pair lane-a", "pending", "lane-a")]);
+    s.post_update(json!({"taskId": "70", "owner": "lane-a"}));
+    assert!(!blocked(&s.pair_stop()), "clean stop");
+}
+
+/// Owned, in-progress and another session's tasks are never the ones displaced by a pair create.
+#[test]
+fn a_pair_create_never_displaces_owned_in_progress_or_foreign_tasks() {
+    let s = Scratch::new("pairprot");
+    s.live(&[
+        ("1", "T-1 [P2] Working", "in_progress", "main"),
+        ("2", "T-2 [P2] Owned", "pending", "someone"),
+        ("4", "T-4 [P2] Plain four", "pending", ""),
+        ("5", "T-5 [P2] Plain five", "pending", ""),
+    ]);
+    s.foreign_live(&[("3", "T-3 [P2] Other session", "pending", "")]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    do_create(&s, "T-6 [P3] Pair lane-a", "60", &[]);
+    let st = s.store();
+    for n in [1u64, 2, 3, 6] {
+        assert_eq!(item(&st, n)["state"], "window", "T-{n} keeps its slot: {st}");
+    }
+    assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
+    assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-3 [P2] Other session"));
+}
+
+/// The hold ends after task_window.pair_hold_ms: an unowned pair task then ranks by priority like any other.
+#[test]
+fn an_expired_pair_hold_ranks_the_task_by_priority_again() {
+    let s = Scratch::new("pairexpire");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    do_create(&s, "T-6 [P3] Pair lane-a", "60", &[]);
+    assert_eq!(item(&s.store(), 6)["state"], "window");
+    let mut st = s.store();
+    for row in st["tasks"].as_array_mut().unwrap() {
+        if row["n"] == 6 {
+            row["pairAt"] = json!(1);
+        }
+    }
+    std::fs::write(s.store_path(SID), st.to_string()).unwrap();
+    s.post_update(json!({"taskId": "1", "status": "pending"}));
+    assert_eq!(item(&s.store(), 6)["state"], "backlog", "{}", s.store());
+}
+
+/// The switch off: the pair create is parked like any other.
+#[test]
+fn the_pair_boost_switch_off_parks_the_create() {
+    let s = Scratch::new("pairoff");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = do_create(&s, "T-6 [P3] Pair lane-a", "60", &[("ANTIHALL_TASK_WINDOW_PAIR_BOOST", "0")]);
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
+
+/// The overflow: every slot protected (in progress, owned), the pair create still enters (one over), never parked.
+#[test]
+fn a_pair_create_enters_a_window_whose_slots_are_all_protected() {
+    let s = Scratch::new("pairover");
+    s.live(&[
+        ("1", "T-1 [P1] A", "in_progress", "main"),
+        ("2", "T-2 [P1] B", "in_progress", "main"),
+        ("3", "T-3 [P1] C", "in_progress", "main"),
+        ("4", "T-4 [P1] D", "in_progress", "main"),
+        ("5", "T-5 [P1] E", "in_progress", "main"),
+    ]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = do_create(&s, "T-6 [P3] Pair lane-a", "60", &[]);
+    assert!(!out.contains("saved to backlog"), "{out}");
+    assert_eq!(item(&s.store(), 6)["state"], "window");
+}

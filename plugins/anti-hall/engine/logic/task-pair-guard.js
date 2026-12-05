@@ -23,12 +23,11 @@ function prgObserved(event, result) { ah.metric('pair_rule_observed', ['event', 
 function prgFired(event, kind) { ah.metric('pair_rule_fired', ['event', event, 'kind', prgLabel(kind)]); }
 
 function prgIsObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
-function prgCoordinator(owner) { return new RegExp(ah.cfg('task_guard.coordinator_owner_re'), 'i').test(owner); }
 // The pairing key of an owner or an agent name: control characters and white space runs read as one space (the way every message shows them,
 // so the text a block quotes is the text that pairs), trimmed, case-insensitive.
-function prgLc(s) { return tk.oneLine(String(s === undefined || s === null ? '' : s), Number.MAX_SAFE_INTEGER).toLowerCase(); }
+function prgLc(s) { return tk.pairLc(s); }
 // The key of a name in a lookup table: prefixed, so no name (`__proto__`, `constructor`, ...) can be an inherited member of the table.
-function prgKey(s) { return 'n:' + prgLc(s); }
+function prgKey(s) { return tk.pairKey(s); }
 
 // The event the payload names; a payload without the name is read by its shape (a tool response: after, a tool name: before, else a turn end).
 function prgEvent(p) {
@@ -40,10 +39,7 @@ function prgEvent(p) {
 // The launch name of an Agent/Task call input in the form every message shows and every pairing compares (control characters and white space
 // runs read as one space, trimmed; '' when there is none, or when nothing but control characters and white space is left: such a name can
 // never be set as an owner, so it is no name).
-function prgInputName(inp) {
-  var v = prgIsObj(inp) ? inp[ah.cfg('task_guard.owner_name_key')] : undefined;
-  return typeof v === 'string' ? tk.oneLine(v, Number.MAX_SAFE_INTEGER) : '';
-}
+function prgInputName(inp) { return tk.pairName(inp); }
 
 // True when a name cannot be shown exactly on the visible line of a message: it is longer than pair_rule.name_max (shown cut) or text.message
 // would clean it (backticks, emoji and symbols are dropped, white space is collapsed). Such a name is never put in a step on that line.
@@ -136,14 +132,15 @@ function prgAllTasks(p, home) {
 }
 
 // GH #1277: tasks the task window saved to its backlog store are not in the native list, yet an agent that owns one is paired (its task is
-// parked, not missing). The rows of the session's window store in a waiting state (backlog or blocked) that name an owner, as open tasks
-// (pair_rule.sw_backlog, default on). [] when the store is absent or cannot be read exactly: missing evidence adds nothing.
+// parked, not missing): the store rows tk.pairStoreRows reads, as open tasks. [] when the store is absent or cannot be read exactly: missing
+// evidence adds nothing.
 function prgBacklogOwned(p, home) {
   if (!ah.settings.bool('pair_rule.sw_backlog') || !ah.settings.bool('task_window.setting')) return [];
-  var sid = p.session_id ? String(p.session_id) : '';
-  if (sid === '' || typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return [];
-  try { sid = ahHost.tasksStoreSession(home, sid) || sid; } catch (e) { return []; }
-  if (sid.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== sid) return [];
+  var raw0 = p.session_id ? String(p.session_id) : '';
+  if (raw0 === '' || raw0.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== raw0) return [];
+  if (typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return [];
+  var sid = raw0;
+  try { sid = ahHost.tasksStoreSession(home, raw0) || raw0; } catch (e) { return []; }
   var root = ah.project.repoRoot(p.cwd);
   if (root === null) return [];
   var abs = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/' + sid + '.json', max = ah.cfgNum('task_window.store_max_bytes');
@@ -151,31 +148,9 @@ function prgBacklogOwned(p, home) {
   if (size === null || size > max) return [];
   var raw = ah.fs.readText(abs, max);
   if (raw === null) return [];
-  var r = jx.parse(raw), states = ah.cfg('task_window.states');
-  if (r.unsure || r.invalid || !prgIsObj(r.v) || !Array.isArray(r.v.tasks)) return [];
-  var out = [];
-  r.v.tasks.forEach(function (it) {
-    if (!prgIsObj(it) || it.archived === true || it.recoveryStore || (it.state !== states.backlog && it.state !== states.blocked)) return;
-    var owner = typeof it.owner === 'string' ? it.owner.trim() : '';
-    if (owner === '') return;
-    out.push({ id: 'backlog-' + String(it.n), content: 'T-' + String(it.n) + ' ' + String(it.title || ''), status: ah.cfg('taskstate.open_statuses')[0], owner: owner });
-  });
-  return out;
-}
-
-// The launched agents of the transcript with their launch name and liveness: [{id, description, name, live}] (null when unreadable). Only
-// agents whose Agent/Task launch was seen count: adopted rows (a task_status attachment: a Workflow agent, a background shell) carry no
-// launch input and are left out.
-function prgAgents(p) {
-  var own = ah.transcript.agents(p.transcript_path);
-  if (own === null || own.unsure) return null;
-  var tracked = ah.transcript.trackedAgents(p);
-  var out = [];
-  own.rows.forEach(function (r) {
-    if (r.adopted === true || !prgIsObj(r.spawnInput)) return;
-    out.push({ id: String(r.id || ''), description: String(r.description || ''), name: prgInputName(r.spawnInput), live: ah.transcript.trackedLiveness(r.id, tracked) });
-  });
-  return out;
+  var r = jx.parse(raw);
+  if (r.unsure || r.invalid || !prgIsObj(r.v) || r.v.format !== ah.cfgNum('task_window.store_format') || !Array.isArray(r.v.tasks)) return [];
+  return tk.pairStoreRows(r.v, raw0);
 }
 
 // ---- PreToolUse ----
@@ -359,96 +334,14 @@ function prgPost(p, on, home) {
 }
 
 // ---- Stop ----
-// The loose reading of task-guard's tgMatchingOwners without the launch name: the owner is the agent's id, its whole description or a
-// description substring of at least task_guard.owner_match_min characters.
-function prgLooseOwner(owner, row) {
-  var o = prgLc(owner), id = prgLc(row.id), d = prgLc(row.description);
-  return o === id || (d !== '' && o === d) || (o.length >= ah.cfgNum('task_guard.owner_match_min') && d.indexOf(o) >= 0);
-}
-
-// ---- the pairing: a pure function of (tasks, agents) ----
-// Pairing is by agent NAME, as a multiset: an open task owned by a name pairs with ONE live agent of that name and a live agent with ONE
-// task of its name (a name's pairs = min(tasks owned by it, live agents launched with it); tasks and agents are matched one to one, the
-// surplus of either side is the unpaired rest). A name is compared by prgLc. What is left over:
-//   f2: per name, the live agents with no task of their name left (n of them), after the loose attendance below;
-//   f3: the in-progress tasks whose owner is not any named agent's name but loosely names a live agent (its id or description): the owner
-//       must become that agent's name. A task that names an agent of its launch name (live or not, whatever its liveness) is never f3;
-//       a coordinator-like owner never matches loosely (an agent literally named like it pairs by name, above).
-// An f3 task attends an unpaired agent (fixing the task pairs it), by a maximum matching of the f3 tasks onto the unpaired agents, so a
-// block's stated step (TaskUpdate owner to the listed name, TaskCreate/TaskUpdate one task per listed agent) always clears it: the next
-// Stop over the fixed list is clean. Open tasks with no owner, surplus tasks and owners naming no live agent are not this check's facts.
-// tasks: [{id, owner, status}] (open tasks); agents: [{id, description, name, live}] (live: true | false | null = unknown);
-// rules: {coordinator(owner), loose(owner, row), inProgress(task)}. Returns {f2: [{name, n}], f3: [{task, row}]}.
-function prgPair(tasks, agents, rules) {
-  // Every map below is keyed by prgKey (a prefixed name), never by the bare name: a name is data, and a plain object resolves `__proto__` and
-  // `constructor` to inherited members (a throw in `.push`, or a phantom count), so no name may ever be a bare property key.
-  var seenId = {}, rows = [], known = {}, live = [];
-  agents.forEach(function (r) {
-    if (r.name === '') return; // an unnamed agent cannot be paired (the spawn check's fact)
-    if (r.id !== '') { if (seenId['id:' + r.id] === true) return; seenId['id:' + r.id] = true; } // one agent seen twice is one agent
-    rows.push(r);
-    known[prgKey(r.name)] = true;
-    if (r.live === true) live.push(r);
-  });
-  var taskCount = {}, byName = {}, names = [];
-  tasks.forEach(function (t) { var k = prgKey(t.owner); if (prgLc(t.owner) !== '') taskCount[k] = (taskCount[k] || 0) + 1; });
-  live.forEach(function (r) {
-    var k = prgKey(r.name);
-    if (byName[k] === undefined) { byName[k] = []; names.push(k); }
-    byName[k].push(r);
-  });
-  var slots = []; // one per unpaired agent: the name key it belongs to
-  names.forEach(function (k) { for (var i = byName[k].length - (taskCount[k] || 0); i > 0; i--) slots.push(k); });
-  var cand = []; // the f3 tasks with the names of the live agents each loosely names
-  tasks.forEach(function (t) {
-    if (prgLc(t.owner) === '' || known[prgKey(t.owner)] === true || rules.coordinator(t.owner) || !rules.inProgress(t)) return;
-    var near = live.filter(function (r) { return rules.loose(t.owner, r); });
-    if (near.length > 0) cand.push({ task: t, near: near });
-  });
-  var slotOf = []; // slot -> index of the f3 task attending it (-1 free)
-  slots.forEach(function () { slotOf.push(-1); });
-  function attend(ci, seen) {
-    for (var si = 0; si < slots.length; si++) {
-      if (seen[si] === true || !cand[ci].near.some(function (r) { return prgKey(r.name) === slots[si]; })) continue;
-      seen[si] = true;
-      if (slotOf[si] < 0 || attend(slotOf[si], seen)) { slotOf[si] = ci; return true; }
-    }
-    return false;
-  }
-  cand.forEach(function (c, ci) { attend(ci, {}); });
-  var left = {}, f3 = [];
-  slots.forEach(function (k, si) { if (slotOf[si] < 0) left[k] = (left[k] || 0) + 1; });
-  cand.forEach(function (c, ci) {
-    var row = c.near[0]; // listed with the agent it attends; an unattending one (its agents are paired) with the first it names
-    for (var si = 0; si < slots.length; si++) {
-      if (slotOf[si] !== ci) continue;
-      for (var j = 0; j < c.near.length; j++) if (prgKey(c.near[j].name) === slots[si]) { row = c.near[j]; break; }
-      break;
-    }
-    f3.push({ task: c.task, row: row });
-  });
-  // f2: per name, n agents have no task of their name; `agents` live agents bear the name and `owned` open tasks are owned by it (owned > 0:
-  // the name has tasks, but fewer than agents, so only a NEW task clears it: changing the owner of a task the name already owns cannot).
-  var f2 = [];
-  names.forEach(function (k) { if (left[k] > 0) f2.push({ name: byName[k][0].name, n: left[k], agents: byName[k].length, owned: taskCount[k] || 0 }); });
-  return { f2: f2, f3: f3 };
-}
-
 function prgStop(p, on, home) {
   var event = ah.cfg('pair_rule.event_stop');
-  var open = prgOpenTasks(p, home), rows = open === null ? null : prgAgents(p);
+  var open = prgOpenTasks(p, home), rows = open === null ? null : tk.pairRows(p);
   if (open === null || rows === null) { prgSuppressed('no_rows'); return 'allow'; }
-  // a launch name below pair_rule.name_min_chars is no name (the spawn check lets such an agent through when its description names a task id)
-  if (ah.settings.bool('pair_rule.sw_by_id')) rows.forEach(function (r) { if (r.name.length < ah.cfgNum('pair_rule.name_min_chars')) r.name = ''; });
   open = prgAdopt(open.concat(prgBacklogOwned(p, home)), rows.filter(function (r) { return r.live === true; }));
   var unknown = rows.filter(function (r) { return r.name !== '' && r.live === null; });
   if (unknown.length > 0) prgSuppressed('liveness_unknown', unknown.length);
-  var inProgress = ah.cfg('taskstate.in_progress_statuses');
-  var res = prgPair(open, rows, {
-    coordinator: prgCoordinator, loose: prgLooseOwner,
-    // F3 speaks only for an in-progress task; a task in another open status that names the agent loosely does not attend it (F2 fires)
-    inProgress: function (t) { return inProgress.indexOf(tk.statusLc(t)) >= 0; },
-  });
+  var res = tk.pairFacts(open, rows);
   var f2 = res.f2, f3 = res.f3;
   var result = f2.length > 0 ? 'agent_without_task' : f3.length > 0 ? 'inexact_owner' : 'clean';
   prgObserved(event, result);

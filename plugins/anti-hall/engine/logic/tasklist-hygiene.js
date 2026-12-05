@@ -232,21 +232,25 @@ function twPairHeld(it, now) {
   return typeof it.pairAt === 'number' && !it.owner && now - it.pairAt < ah.cfgNum('task_window.pair_hold_ms');
 }
 
-// True when a create made now is a pair task: its owner names a live agent, or a live agent owns no open task and fewer pair tasks than
-// such agents are already held. `rows` are the agent rows of twAgentRows (null: unknown, never a pair task).
-function twPairNeed(st, open, rows, inp, now) {
-  if (!ah.settings.bool('task_window.pair_boost_setting') || rows === null || rows === undefined) return false;
-  if (typeof inp.owner === 'string' && inp.owner.trim() !== '' && tk.liveOwner(inp.owner.trim(), rows)) return true;
-  var job = ah.cfg('agent_tracker.guard_job_kind'), seen = {}, uncovered = 0;
-  rows.forEach(function (r) {
-    var id = String(r.id || '');
-    if (r.live !== true || id === '' || seen[id] === true || r.kind === job || (typeof r.shellKind === 'string' && r.shellKind !== '')) return;
-    seen[id] = true;
-    var covered = open.some(function (t) { return String(t.owner || '').trim() !== '' && tk.matchingOwners(String(t.owner).trim(), rows).some(function (m) { return String(m.id) === id; }); });
-    if (!covered) uncovered++;
+// The unpaired agent a create made now is the pair task of, or null. The unpaired agents are the pair guard's own (tk.pairFacts: the same
+// named-agent rules and owner matching, the parked backlog rows counted), and the create must NAME one of them (its owner, subject or
+// description holds the agent's name), so an unrelated create never takes the boost. One boost per unpaired agent: held pair rows of the name
+// count against the agents still short.
+function twPairNeed(st, open, p, inp, now) {
+  if (!ah.settings.bool('task_window.pair_boost_setting')) return null;
+  var rows = tk.pairRows(p);
+  if (rows === null) return null;
+  var facts = tk.pairFacts(open.concat(tk.pairStoreRows(st, p.session_id)), rows);
+  if (facts.f2.length === 0) return null;
+  var parts = [inp.subject, inp.description, inp.owner].filter(function (x) { return typeof x === 'string'; });
+  var hay = tk.pairLc(parts.join(' ')), S = twStates(), found = null;
+  facts.f2.forEach(function (a) {
+    var key = tk.pairLc(a.name);
+    if (found !== null || key === '' || hay.indexOf(key) < 0) return;
+    var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === key && twPairHeld(it, now); }).length;
+    if (held < a.n) found = key;
   });
-  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === twStates().window && twPairHeld(it, now); }).length;
-  return uncovered > held;
+  return found;
 }
 
 function twProtected(it, open, session) {
@@ -499,7 +503,10 @@ function twPre(p, tool, inp) {
     var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
     var reserve = { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) };
-    if (!waitingBlocked && twPairNeed(st, open, agents, inp, now)) { reserve.pairAt = now; twMetric('pair_boost'); }
+    var pairFor = waitingBlocked ? null : twPairNeed(st, open, p, inp, now);
+    if (pairFor !== null) { reserve.pairAt = now; reserve.pairFor = pairFor; twMetric('pair_boost'); }
+    // a replay of a held pair create keeps its hold; any other create reusing a waiting row clears a stale one
+    else if (!(mine !== null && twPairHeld(mine, now))) { reserve.pairAt = undefined; reserve.pairFor = undefined; }
     var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, reserve, now, live);
     twRank(st, open, agents, p.session_id, sid !== p.session_id);
     // A successful backlog save is an advisory: the harness accepts the task and PostToolUse keeps its backlog state.
