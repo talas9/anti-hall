@@ -48,9 +48,10 @@ function dgSafeId(id) { return typeof id === 'string' && id !== '.' && dgIdChars
 
 function cgDirRel() { return ah.cfg('devswarm_role.pg_devswarm_dir'); }
 function cgFinite(v) { return typeof v === 'number' && isFinite(v); }
+// The child's own id: the one self-identity resolver the role guard and the mesh verbs share (#1270), so the id the gate asks for is the
+// id `mesh heartbeat` is allowed to name.
 function cgBuilder() {
-  if (ah.harness.name() === ah.cfg('mesh_write.native_harness')) return ah.harness.workspaceId();
-  return ah.env.get(ah.cfg('devswarm_gates.readside_builder_env'));
+  return spawn.selfId(ah.cfg('devswarm_gates.readside_builder_env'));
 }
 
 // JSON.parse(readFileSync(p)) inside Node's try/catch: undefined when it throws (absent, unreadable, not JSON), else the value. A file
@@ -700,8 +701,23 @@ function cgApply(ctx) {
   return ctx.out === '' && ctx.err === '' ? 'allow' : { exact: { code: 0, out: ctx.out, err: ctx.err } };
 }
 
+// Owner rule (#1270): a lock never deadlocks. A child whose own id the resolver cannot give (the host answered no identity) cannot run
+// the heartbeat or report the gate would ask for, so the Stop fails open and is counted. The gate's own switches, skip and supervisor
+// mode are read first, as dgInertForChild reads them: a gate that is off has nothing to count.
+function cgSelfUnresolved() {
+  var guard = ah.cfg('devswarm_gates.child_gate_guard_name');
+  if (!ah.settings.bool('devswarm_gates.child_gate_setting') || ah.settings.skipped(guard)) return false;
+  if (ah.env.get(ah.cfg('devswarm_gates.kill_env')) === ah.cfg('devswarm_gates.kill_env_value')) return false;
+  if (ah.settings.enum('devswarm_gates.supervisor_mode') === ah.cfg('devswarm_gates.mode_off')) return false;
+  return dgChild() && !dgSafeId(cgBuilder());
+}
+
 function decide(p, opts, event) {
   if (dwJudgeChild()) return 'allow';
+  if (event === 'Stop' && cgSelfUnresolved()) {
+    try { ah.metric('devswarm_child_gate_fail_open', ['reason', ah.cfg('devswarm_gates.cg_fail_open_self_unresolved')]); } catch (e) { /* counting never fails a hook */ }
+    return 'allow';
+  }
   if (dgInertForChild('devswarm_gates.child_gate_setting', ah.cfg('devswarm_gates.child_gate_guard_name'))) return 'allow';
   if (event !== 'Stop') return 'allow'; // this gate answers Stop only
   var root = jx.isObj(opts) && typeof opts.plugin_root === 'string' ? opts.plugin_root : ah.env.get(ah.cfg('env.plugin_root'));

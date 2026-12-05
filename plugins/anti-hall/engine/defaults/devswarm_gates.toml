@@ -163,6 +163,10 @@ value = 120000
 doc = "How recent the `inbox tick` marker must be for its wake-prompt count (mesh_write.marker_native_wake_field) to be subtracted from the native pending count at this Stop. Longer than cg_tick_fresh_ms: a wake prompt stays pending natively until resolved, and the child's mailbox tick runs every 30 minutes; a marker older than this subtracts nothing."
 value = 2400000
 
+[devswarm_gates.cg_fail_open_self_unresolved]
+doc = "The reason label of the devswarm_child_gate_fail_open counter when a child's own workspace id does not resolve (#1270: the gate cannot ask it for a heartbeat it could not send, so the Stop is let through)."
+value = "self_unresolved"
+
 [devswarm_gates.cg_kind_cron]
 doc = "The stop-policy kind of the mailbox-cron-missing block."
 value = "cron-missing"
