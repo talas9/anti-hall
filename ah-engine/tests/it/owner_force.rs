@@ -771,7 +771,7 @@ fn the_build_check_fails_a_build_carrying_test_hooks_and_passes_a_clean_one() {
         .collect();
     assert!(other.len() > 512 * 1024, "well past a pipe buffer");
     let hit = "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"lib\"],\"name\":\"ah-scan\"},\"features\":[\"test-hooks\"]}\n";
-    let note = "{\"reason\":\"compiler-message\",\"message\":{\"rendered\":\"feature \\\"test-hooks\\\" named in a message\"}}\n";
+    let note = "{\"reason\":\"build-script-executed\",\"package_id\":\"x\",\"features\":[\"test-hooks\"]}\n";
     let run = |name: &str, body: Option<String>| {
         let f = dir.join(name);
         if let Some(b) = body {
