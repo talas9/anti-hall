@@ -437,171 +437,29 @@ function ceAnyCmd(list, cmds) {
   return false;
 }
 
-// ---- rule 2 in a repo with no CI workflow (GH #1276) -----------------------------------------------------------------------------
-// "No CI" means no GitHub Actions workflow file (claim_evidence.workflows_dir holds no claim_evidence.workflow_file_re file): 'gh run list'
-// is empty there, so the look at the push is an in-sync status of the SAME repo (claim_evidence.status_seg_re). The design is an
-// ALLOWLIST: a call counts only when every `&&` segment of it is a literal `cd <dir>` (first segment only), the push itself, or a plain
-// status, and the directory of each segment resolves literally (reusing the git guard's own tables: git.push_cd_word_re,
-// git.push_cd_literal_re, git.push_repo_env_names, git.push_repo_opts). Anything else is unresolved: the strict check applies.
-
-// A directory word as written, resolved against `base`; null when it cannot be resolved (a variable, `~`, a glob, a quote inside, a
-// `..` step, a relative name with no base).
-function ceResolveDir(tok, base) {
-  var bad = ah.cfg('claim_evidence.dir_unresolved_chars'), quotes = ah.cfg('claim_evidence.dir_quote_chars'), sep = ah.cfg('claim_evidence.path_sep');
-  while (tok && quotes.indexOf(tok.charAt(0)) >= 0) tok = tok.slice(1);
-  while (tok && quotes.indexOf(tok.charAt(tok.length - 1)) >= 0) tok = tok.slice(0, -1);
-  if (!tok) return null;
-  if (tok.split('').some(function (c) { return bad.indexOf(c) >= 0 || quotes.indexOf(c) >= 0; }) || tok.split(sep).indexOf('..') >= 0) return null;
-  if (tok.charAt(0) === sep) return tok;
-  return typeof base === 'string' && base !== '' ? base.replace(new RegExp(sep + '+$'), '') + sep + tok : null;
-}
-
-// The `&&` segments of a call and the directory they run in: { base, segs } (a leading literal `cd <dir>` segment moves `base` and is
-// dropped from segs). null (unresolved) when the call moves the repository in any way the guard does not read literally: a repo-moving
-// env var or git option anywhere, any cd/pushd/popd word that is not the single leading literal `cd <dir>`.
-function ceCallDirs(cmd, cwd) {
-  var i, own = ah.cfg('claim_evidence.dir_opt'), names = ah.cfg('git.push_repo_env_names'), opts = ah.cfg('git.push_repo_opts');
-  for (i = 0; i < names.length; i++) if (new RegExp(ah.cfg('claim_evidence.repo_env_re').replace('{name}', names[i])).test(cmd)) return null;
-  for (i = 0; i < opts.length; i++) if (opts[i] !== own && cmd.indexOf(opts[i]) >= 0) return null;
-  var wordRe = new RegExp(ah.cfg('git.push_cd_word_re'), 'g'), litRe = new RegExp(ah.cfg('git.push_cd_literal_re')), cds = [], m;
-  while ((m = wordRe.exec(cmd)) !== null) { cds.push(m[1] || ''); if (m[0] === '') wordRe.lastIndex++; }
-  var segs = cmd.split(ah.cfg('claim_evidence.seg_sep')), base = typeof cwd === 'string' && cwd !== '' ? cwd : null;
-  if (cds.length === 0) return { base: base, segs: segs, moved: false };
-  if (cds.length !== 1 || !litRe.test(cds[0]) || !ah.re.find(ah.cfg('claim_evidence.cd_seg_re'), '', segs[0])) return null;
-  base = ceResolveDir(segs[0].trim().split(/\s+/)[1], base);
-  return base === null ? null : { base: base, segs: segs.slice(1), moved: true };
-}
-
-// The directory one segment (the push or a status) runs in: `git -C <dir>` against `base` (not after a cd, `moved`), else `base`; null when unresolved (another
-// option before the subcommand, a second -C, a quoted path with spaces, a -C after a cd: two named directories).
-function ceSegDir(seg, base, moved) {
-  if (!ah.re.find(ah.cfg('claim_evidence.git_seg_re'), '', seg)) return ah.re.find(ah.cfg('claim_evidence.other_push_seg_re'), '', seg) ? base : null;
-  var t = seg.trim().split(/\s+/);
-  return t[1] === ah.cfg('claim_evidence.dir_opt') ? (moved ? null : ceResolveDir(t[2], base)) : base;
-}
-
-// The repo root above `dir` (the first directory holding claim_evidence.repo_marker, at most claim_evidence.workflow_root_depth up), or null.
-function ceRepoRoot(dir) {
-  if (typeof dir !== 'string' || dir === '') return null;
-  var sep = ah.cfg('claim_evidence.path_sep'), d = dir.replace(new RegExp(sep + '+$'), ''), depth = ah.cfgNum('claim_evidence.workflow_root_depth');
-  for (var n = 0; n <= depth && d !== ''; n++) {
-    if (ah.fs.kind(d + sep + ah.cfg('claim_evidence.repo_marker')) !== null) return d;
-    var cut = d.lastIndexOf(sep);
-    if (cut < 0) break;
-    d = d.slice(0, cut);
-  }
-  return null;
-}
-
-// True only when the repo at `root` provably has no workflow file: an ABSENT workflows directory, or a readable one with no match. A
-// directory that exists but cannot be listed (or is no directory) is not proof: strict.
-function ceRootHasNoCi(root) {
-  var path = root + ah.cfg('claim_evidence.path_sep') + ah.cfg('claim_evidence.workflows_dir'), kind = ah.fs.kind(path);
-  if (kind === null) return true;
-  if (kind !== 'dir') return false;
-  var names = ah.fs.listDir(path), re = ah.cfg('claim_evidence.workflow_file_re');
-  return names !== null && !names.some(function (n) { return ah.re.test(re, 'i', n); });
-}
-
-// The words of a push segment after the push phrase (hit), up to where the push command ends, with redirections and their targets dropped.
-function cePushWords(seg, hit) {
-  var toks = seg.slice(hit[1]).split(new RegExp(ah.cfg('claim_evidence.push_end_re')))[0].trim().split(/\s+/), words = [];
-  for (var k = 0; k < toks.length; k++) {
-    var t = toks[k];
-    if (t === '') continue;
-    if (ah.re.test(ah.cfg('claim_evidence.redirect_word_re'), '', t)) { if (ah.re.test(ah.cfg('claim_evidence.redirect_bare_re'), '', t)) k++; continue; }
-    words.push(t);
-  }
-  return words;
-}
-
-// True when a push segment publishes a tag (claim_evidence.tag_push_re over its words): the no-CI status path never backs it.
-function ceIsTagPush(seg, hit) {
-  return cePushWords(seg, hit).some(function (w) { return ah.re.test(ah.cfg('claim_evidence.tag_push_re'), '', w); });
-}
-
-// The branch a push names: the destination of its last non-flag word after the remote ('feat', 'HEAD:feat', 'a:b', 'refs/heads/feat'), or
-// null when it names none (a bare `git push` / `git push origin`) or only HEAD.
-function cePushBranch(seg, hit) {
-  var words = cePushWords(seg, hit).filter(function (w) { return w.charAt(0) !== '-'; });
-  if (words.length < 2) return null;
-  var ref = words[words.length - 1], colon = ref.lastIndexOf(':'), pre = ah.cfg('claim_evidence.branch_ref_prefix');
-  if (colon >= 0) ref = ref.slice(colon + 1);
-  ref = ref.replace(/^\+/, '');
-  if (ref.indexOf(pre) === 0) ref = ref.slice(pre.length);
-  return ref === '' || ref === 'HEAD' ? null : ref;
-}
-
-// The branch a status output names (claim_evidence.status_branch_res rows {re, strip}), or null.
-function ceStatusBranch(out) {
-  var rows = ah.cfg('claim_evidence.status_branch_res');
-  for (var i = 0; i < rows.length; i++) {
-    var hit = ah.re.find(rows[i].re, ah.cfg('claim_evidence.in_sync_flags'), out);
-    if (hit) return out.slice(hit[0], hit[1]).replace(new RegExp(rows[i].strip, 'g'), '');
-  }
-  return null;
-}
-
-// The last call of the turn that pushes, as its index, or -1.
-function ceLastPush(cmds) {
-  var push = ah.cfg('claim_evidence.push_res'), last = -1;
-  for (var i = 0; i < cmds.length; i++) if (cmds[i] !== '' && ceAny(push, cmds[i]) !== null) last = i;
-  return last;
-}
-
-// The last `&&` segment of a call that pushes, as [segment, hit], or null.
-function ceLastPushSeg(cmd) {
-  var push = ah.cfg('claim_evidence.push_res'), segs = cmd.split(ah.cfg('claim_evidence.seg_sep')), found = null;
-  for (var j = 0; j < segs.length; j++) { var h = ceAny(push, segs[j]); if (h !== null) found = [segs[j], h]; }
-  return found;
-}
-
-// After the last push of `calls` ([cmd, output, name, errored, ...] of the turn): a call whose every segment is the push itself or a plain
-// `git [-C <dir>] status [flags]` of the pushed repo, no redirection, pipe, `;`, newline, `||` or substitution (claim_evidence.no_ci_reject_res),
-// whose own output shows the branch in sync with its upstream (claim_evidence.in_sync_res, none of claim_evidence.not_in_sync_res) on the
-// branch the push named. The push itself must resolve literally to a repo with no CI, and is not a tag push.
-function ceSyncedAfterPush(calls, cwd) {
-  var last = -1, i, j;
-  for (i = 0; i < calls.length; i++) if (calls[i][0] !== '' && ceLastPushSeg(calls[i][0]) !== null) last = i;
+// Rule 2 on the commands of the turn: true when something was pushed and nothing after the last push looked at CI or the merge state.
+// A push call that errored (errs[i]) published nothing: when the last push of the turn errored the reply is held whatever came after it.
+function cePushedUnchecked(cmds, errs) {
+  var push = ah.cfg('claim_evidence.push_res'), last = -1, i;
+  for (i = 0; i < cmds.length; i++) if (cmds[i] !== '' && ceAny(push, cmds[i]) !== null) last = i;
   if (last < 0) return false;
-  var info = ceCallDirs(calls[last][0], cwd), pseg = ceLastPushSeg(calls[last][0]);
-  if (info === null) return false;
-  var pi = -1;
-  for (j = 0; j < info.segs.length; j++) if (info.segs[j] === pseg[0]) pi = j;
-  if (pi < 0 || ceIsTagPush(pseg[0], pseg[1])) return false;
-  var root = ceRepoRoot(ceSegDir(info.segs[pi], info.base, info.moved));
-  if (root === null || !ceRootHasNoCi(root)) return false;
-  var want = cePushBranch(pseg[0], pseg[1]);
-  for (i = last; i < calls.length; i++) {
-    var cmd = calls[i][0], out = calls[i][1];
-    if (cmd === '' || calls[i][3] === true || ceAny(ah.cfg('claim_evidence.no_ci_reject_res'), cmd) !== null) continue;
-    var ci = i === last ? info : ceCallDirs(cmd, cwd);
-    if (ci === null) continue;
-    var ok = true, status = false;
-    for (j = 0; j < ci.segs.length && ok; j++) {
-      if (i === last && j === pi) continue;
-      if (!ah.re.find(ah.cfg('claim_evidence.status_seg_re'), '', ci.segs[j]) || (i === last && j < pi)) { ok = false; continue; }
-      status = true;
-      if (ceRepoRoot(ceSegDir(ci.segs[j], ci.base, ci.moved)) !== root) ok = false;
-    }
-    if (!ok || !status) continue;
-    if (ceAny(ah.cfg('claim_evidence.in_sync_res'), out, ah.cfg('claim_evidence.in_sync_flags')) === null || ceAny(ah.cfg('claim_evidence.not_in_sync_res'), out) !== null) continue;
-    if (want !== null && ceStatusBranch(out) !== want) continue;
-    return true;
-  }
-  return false;
+  if (errs[last] === true) return true;
+  return !ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1));
 }
 
-// Rule 2 on the commands of the turn: null when nothing was pushed or something after the last push looked at CI or the merge state (a
-// no-CI repo also takes an in-sync status of its own, ceSyncedAfterPush); else 'tag' when the last push was a tag push, else 'push'.
-function cePushedUnchecked(cmds, cwd, tp, tools) {
-  var last = ceLastPush(cmds);
-  if (last < 0) return null;
-  if (ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1))) return null;
-  var calls = ceTurnCalls(tp, tools);
-  if (calls !== null && ceSyncedAfterPush(calls, cwd)) return null;
-  var ps = ceLastPushSeg(cmds[last]);
-  return ps !== null && ceIsTagPush(ps[0], ps[1]) ? 'tag' : 'push';
+// The commands of the last `n` tool uses and, per command, whether its call errored (errs[i]); the errs list is empty when the results cannot be read.
+function ceCommandsErr(tp, n) {
+  var cmds = ceCommands(tp, n);
+  if (cmds === null) return null;
+  var calls = ceTurnCalls(tp, n), errs = [];
+  if (calls !== null && calls.length === cmds.length) for (var i = 0; i < calls.length; i++) errs.push(calls[i][3] === true);
+  return { cmds: cmds, errs: errs };
+}
+
+// The commands as evidence: a push call that errored is blanked, so no evidence path (a claim row's needs) can be backed by it.
+function ceEvidenceCmds(c) {
+  var push = ah.cfg('claim_evidence.push_res');
+  return c.cmds.map(function (x, i) { return c.errs[i] === true && x !== '' && ceAny(push, x) !== null ? '' : x; });
 }
 
 // The cells of one markdown table row (the outer pipes dropped).
@@ -679,18 +537,17 @@ function decide(p) {
   var inLast = ev.lastText !== '' && ceCollapse(reply).indexOf(ceCollapse(ev.lastText)) >= 0;
   var tools = inLast ? ev.toolsThisTurn : ev.toolsAtEnd;
   if (claim !== null && tools === 0) { var since = ceToolsSinceOwner(tpOpen); if (since !== null && since > 0) tools = since; }
-  var cmds = null, what = null, pushKind = null;
+  var cmds = null, what = null;
   if (done && tools > 0) {
-    cmds = ceCommands(tpOpen, tools);
-    var pk = cmds !== null ? cePushedUnchecked(cmds, p.cwd, tpOpen, tools) : null;
-    if (pk !== null) { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = pk; }
+    cmds = ceCommandsErr(tpOpen, tools);
+    if (cmds !== null && cePushedUnchecked(cmds.cmds, cmds.errs)) what = ah.cfg('claim_evidence.msg_pushed_what');
   }
   if (what === null && claim !== null) {
     var needs = claim.row.needs;
     if (tools === 0) what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
     else if (needs.length > 0) {
-      if (cmds === null) cmds = ceCommands(tpOpen, tools);
-      if (cmds !== null && !ceAnyCmd(needs, cmds)) {
+      if (cmds === null) cmds = ceCommandsErr(tpOpen, tools);
+      if (cmds !== null && !ceAnyCmd(needs, ceEvidenceCmds(cmds))) {
         if (ceLogReadBacks(claim, tpOpen, tools)) {
           if (ah.settings.bool('claim_evidence.sw_telemetry')) ah.metric('claim_evidence_log_read_ok', ['claim', claim.row.id]);
         } else if (ceToolBacks(claim, tpOpen, tools)) {
@@ -700,13 +557,13 @@ function decide(p) {
     }
   }
   if (what === null) return 'allow';
-  var instead = pushKind !== null ? ah.cfg(pushKind === 'tag' ? 'claim_evidence.msg_pushed_tag_instead' : 'claim_evidence.msg_pushed_instead') : ah.cfg('claim_evidence.msg_claim_instead');
+  var instead = what === ah.cfg('claim_evidence.msg_pushed_what') ? ah.cfg('claim_evidence.msg_pushed_instead') : ah.cfg('claim_evidence.msg_claim_instead');
   // rule 1 names the check that would satisfy the claim row (its `check` text), so the hold says what to run, not only that it failed
-  if (pushKind === null && claim !== null && typeof claim.row.check === 'string') {
+  if (what !== ah.cfg('claim_evidence.msg_pushed_what') && claim !== null && typeof claim.row.check === 'string') {
     instead = text.render(ah.cfg('claim_evidence.msg_satisfy'), { check: claim.row.check });
   }
   ah.log(ah.cfg('claim_evidence.log_kind'), what);
-  ceCountFired(pushKind !== null ? 'pushed' : 'claim');
+  ceCountFired(what === ah.cfg('claim_evidence.msg_pushed_what') ? 'pushed' : 'claim');
   if (ah.cfg('claim_evidence.mode') !== 'block') return 'allow';
 
   // loop safety: the same reply once, a bounded number of holds per owner turn

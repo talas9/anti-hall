@@ -4022,59 +4022,11 @@ mod claim_evidence_guard {
         assert_eq!(stop("ce-push-none", &mk(&["ls"], reply), reply, &[], json!({})).0, ALLOW);
     }
 
-    /// GH #1276 item 3: a repo with no CI workflow can never show a run, so a status look whose OUTPUT shows the branch in sync with
-    /// origin (or `git ls-remote`) after the push counts; a status that shows the branch ahead (a failed push) does not.
+    /// GH #1276 item 3 (SkyCrew defect 54e3eacdd307): a repo with no CI workflow can never show a run; a `git ls-remote <remote> <branch>`
+    /// look AFTER the push, whose output shows the sha, is the evidence, and a failed push never counts.
     #[test]
-    fn a_push_to_a_repo_with_no_ci_workflow_is_looked_at_by_an_in_sync_status_but_a_repo_with_workflows_still_needs_a_run() {
-        let reply = "Done, it is all in.";
-        let mk = |calls: &[(&str, &str)]| {
-            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
-            for (i, (c, out)) in calls.iter().enumerate() {
-                v.push(assistant(&format!("a{i}"), "", &[c]));
-                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "content": out}]}}));
-            }
-            v.push(assistant("z", reply, &[]));
-            v
-        };
-        let repo = |tag: &str, workflow: Option<&str>| {
-            let r = home(tag);
-            std::fs::create_dir_all(format!("{r}/.git")).unwrap();
-            std::fs::create_dir_all(format!("{r}/sub/dir")).unwrap();
-            if let Some(f) = workflow {
-                std::fs::create_dir_all(format!("{r}/.github/workflows")).unwrap();
-                std::fs::write(format!("{r}/.github/workflows/{f}"), "on: push\n").unwrap();
-            }
-            r
-        };
-        let run = |tag: &str, r: &str, calls: &[(&str, &str)]| stop(tag, &mk(calls), reply, &[], json!({"cwd": format!("{r}/sub/dir")})).0;
-        let long_ok = "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean";
-        let short_ok = "## main...origin/main\n";
-        let ahead_long = "On branch main\nYour branch is ahead of 'origin/main' by 1 commit.\n";
-        let ahead_short = "## main...origin/main [ahead 1]\n";
-        let none = repo("ce-nowf-a", None);
-        assert_eq!(run("ce-nowf-1", &none, &[("git push", "ok"), ("git status", long_ok)]), ALLOW, "an in-sync long status backs a no-CI push");
-        assert_eq!(run("ce-nowf-2", &none, &[("git push", "ok"), ("git status -sb", short_ok)]), ALLOW, "an in-sync short status backs it");
-        assert_eq!(run("ce-nowf-2b", &none, &[("git push", "ok"), ("git ls-remote origin main", "abc\trefs/heads/main")]), ALLOW, "ls-remote is a look");
-        assert!(blocked(&run("ce-nowf-3", &none, &[("git push", "ok")])).is_some(), "no look at all is still held");
-        let v3b = run("ce-nowf-3b", &none, &[("git push", "ok"), ("git status", ahead_long)]);
-        assert!(blocked(&v3b).is_some(), "ahead of origin: the push failed {v3b:?}");
-        assert!(blocked(&run("ce-nowf-3c", &none, &[("git push", "ok"), ("git status -sb", ahead_short)])).is_some(), "[ahead 1]: held");
-        assert!(blocked(&run("ce-nowf-4", &none, &[("git status", long_ok), ("git push", "ok")])).is_some(), "a look before the push does not count");
-        let empty = repo("ce-nowf-b", None);
-        std::fs::create_dir_all(format!("{empty}/.github/workflows")).unwrap();
-        std::fs::write(format!("{empty}/.github/workflows/README.md"), "x").unwrap();
-        assert_eq!(run("ce-nowf-5", &empty, &[("git push", "ok"), ("git status", long_ok)]), ALLOW, "a workflows dir with no yaml is no CI");
-        let ci = repo("ce-nowf-c", Some("ci.yml"));
-        assert!(blocked(&run("ce-nowf-6", &ci, &[("git push", "ok"), ("git status", long_ok)])).is_some(), "a repo with a workflow needs the run");
-        assert_eq!(run("ce-nowf-7", &ci, &[("git push", "ok"), ("gh run list", "")]), ALLOW);
-    }
-
-    /// Review of #1279: the repo is the one the push names, the status must be a plain call of the same repo on the same branch, and
-    /// anything unresolvable keeps the strict check.
-    #[test]
-    fn a_no_ci_status_look_must_be_plain_in_the_same_repo_and_on_the_pushed_branch() {
-        let reply = "Done, it is all in.";
-        // each call is (command, output, errored)
+    fn a_push_to_a_repo_with_no_ci_is_backed_by_a_later_ls_remote_and_a_failed_push_never_is() {
+        let reply = "Pushed feat to origin, done.";
         let mk = |calls: &[(&str, &str, bool)]| {
             let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
             for (i, (c, out, err)) in calls.iter().enumerate() {
@@ -4084,197 +4036,27 @@ mod claim_evidence_guard {
             v.push(assistant("z", reply, &[]));
             v
         };
-        let repo = |tag: &str, workflow: bool| {
-            let r = home(tag);
-            std::fs::create_dir_all(format!("{r}/.git")).unwrap();
-            if workflow {
-                std::fs::create_dir_all(format!("{r}/.github/workflows")).unwrap();
-                std::fs::write(format!("{r}/.github/workflows/ci.yml"), "on: push\n").unwrap();
-            }
-            r
-        };
-        let nowf = repo("ce-nc-nowf", false);
-        let ci = repo("ce-nc-ci", true);
-        let other = repo("ce-nc-other", false);
-        let ok_main = "On branch main\nYour branch is up to date with 'origin/main'.\n";
-        let held = |tag: &str, cwd: &str, calls: &[(&str, &str, bool)]| blocked(&stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0).is_some();
-        let pass = |tag: &str, cwd: &str, calls: &[(&str, &str, bool)]| stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0 == ALLOW;
-        // the pushed repo decides, not the session cwd
-        assert!(
-            held("ce-nc-1", &nowf, &[(&format!("git -C {ci} push origin main"), "ok", false), ("git status", ok_main, false)]),
-            "pushed to a CI repo from a no-CI cwd"
-        );
-        assert!(held("ce-nc-2", &nowf, &[(&format!("cd {ci} && git push"), "ok", false), ("git status", ok_main, false)]), "cd into a CI repo");
-        assert!(
-            pass("ce-nc-3", &ci, &[(&format!("git -C {nowf} push origin main"), "ok", false), (&format!("git -C {nowf} status"), ok_main, false)]),
-            "cwd has CI, the pushed repo has none"
-        );
-        // the status must be of the pushed repo
-        assert!(
-            held("ce-nc-4", &nowf, &[("git push origin main", "ok", false), (&format!("git -C {other} status"), ok_main, false)]),
-            "status of another repo"
-        );
-        // one call: push && status
-        assert!(pass("ce-nc-5", &nowf, &[("git push origin main && git status", &format!("ok\n{ok_main}"), false)]), "push && status in one call");
-        assert!(held("ce-nc-5b", &nowf, &[("git status && git push origin main", &format!("{ok_main}ok"), false)]), "status before the push in one call");
-        // an echo, a pipe or a semicolon can fake the output
-        for (n, cmd) in
-            ["echo 'Your branch is up to date with x'; git status", "git status | cat", "echo hi && git status", "printf x && git status"].iter().enumerate()
-        {
-            assert!(held(&format!("ce-nc-6{n}"), &nowf, &[("git push origin main", "ok", false), (cmd, ok_main, false)]), "{cmd}");
-        }
-        assert!(
-            held("ce-nc-7", &nowf, &[("git push origin main", "ok", false), ("echo Your branch is up to date with origin/main", ok_main, false)]),
-            "echo spoof"
-        );
-        // the branch of the status is the branch of the push
-        let ok_feat = "On branch feat\nYour branch is up to date with 'origin/feat'.\n";
-        assert!(held("ce-nc-8", &nowf, &[("git push origin feat", "ok", false), ("git status", ok_main, false)]), "status of main after pushing feat");
-        assert!(pass("ce-nc-9", &nowf, &[("git push origin feat", "ok", false), ("git status", ok_feat, false)]));
-        assert!(pass("ce-nc-9b", &nowf, &[("git push origin HEAD:feat", "ok", false), ("git status -sb", "## feat...origin/feat\n", false)]));
-        assert!(held("ce-nc-9c", &nowf, &[("git push origin feat", "ok", false), ("git status -sb", "## main...origin/main\n", false)]));
-        // an errored status proves nothing; `git -C dir status` of the same repo does
-        assert!(held("ce-nc-10", &nowf, &[("git push", "ok", false), ("git status", ok_main, true)]), "errored status");
-        assert!(pass("ce-nc-11", &nowf, &[("git push", "ok", false), (&format!("git -C {nowf} status"), ok_main, false)]), "git -C dir status");
-        // a workflows path that exists but is no readable directory is no proof of "no CI"
-        let odd = repo("ce-nc-odd", false);
-        std::fs::create_dir_all(format!("{odd}/.github")).unwrap();
-        std::fs::write(format!("{odd}/.github/workflows"), "x").unwrap();
-        assert!(held("ce-nc-12", &odd, &[("git push", "ok", false), ("git status", ok_main, false)]), "workflows is a file: strict");
-        // no repo above the cwd: strict
-        assert!(held("ce-nc-13", "/nonexistent-dir-for-ce", &[("git push", "ok", false), ("git status", ok_main, false)]));
-    }
-
-    /// Review round 3 of #1279: the allowlist design. Every directory form the parser does not read literally is held, a status call may
-    /// hold only the push and plain statuses, redirections after the push do not break the branch, and tag pushes get their own message.
-    #[test]
-    fn the_no_ci_path_is_an_allowlist_unresolved_directories_and_spoofed_status_calls_stay_held() {
-        let reply = "Done, it is all in.";
-        let mk = |calls: &[(&str, &str)]| {
-            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
-            for (i, (c, out)) in calls.iter().enumerate() {
-                v.push(assistant(&format!("a{i}"), "", &[c]));
-                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "content": out}]}}));
-            }
-            v.push(assistant("z", reply, &[]));
-            v
-        };
-        let repo = |tag: &str, workflow: bool| {
-            let r = home(tag);
-            std::fs::create_dir_all(format!("{r}/.git")).unwrap();
-            std::fs::create_dir_all(format!("{r}/sub/.git")).unwrap();
-            if workflow {
-                std::fs::create_dir_all(format!("{r}/.github/workflows")).unwrap();
-                std::fs::write(format!("{r}/.github/workflows/ci.yml"), "on: push\n").unwrap();
-            }
-            r
-        };
-        let nowf = repo("ce-al-nowf", false);
-        let ci = repo("ce-al-ci", true);
-        let ok_feat = "On branch feat\nYour branch is up to date with 'origin/feat'.\n";
-        let held = |tag: &str, cwd: &str, calls: &[(&str, &str)]| blocked(&stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0).is_some();
-        let pass = |tag: &str, cwd: &str, calls: &[(&str, &str)]| stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0 == ALLOW;
-        // P1: every directory form the parser does not read literally is unresolved (strict), though the session cwd has no CI
-        let push_forms = [
-            format!("cd {ci}; git push origin feat"),
-            format!("cd {ci}\ngit push origin feat"),
-            format!("(cd {ci} && git push origin feat)"),
-            format!("pushd {ci} && git push origin feat"),
-            format!("GIT_DIR={ci}/.git git push origin feat"),
-            format!("git --git-dir={ci}/.git push origin feat"),
-            format!("git --work-tree={ci} push origin feat"),
-            format!("git -C \"{ci} x\" push origin feat"),
-            format!("cd {ci} && cd sub && git push origin feat"),
-            format!("git -c core.x=y -C {ci} push origin feat"),
-            format!("git -C {ci} -C sub push origin feat"),
-        ];
-        for (n, f) in push_forms.iter().enumerate() {
-            assert!(held(&format!("ce-al-p{n}"), &nowf, &[(f, "ok"), ("git status", ok_feat)]), "{f}");
-        }
-        // a literal directory still resolves: the leading cd, -C, relative -C against the cwd, -C against a cd
-        assert!(held("ce-al-l0", &nowf, &[(&format!("cd {ci} && git push origin feat"), "ok"), ("git status", ok_feat)]), "cd into a CI repo: strict");
-        assert!(pass("ce-al-l1", &ci, &[(&format!("cd {nowf} && git push origin feat"), "ok"), (&format!("git -C {nowf} status"), ok_feat)]));
-        assert!(pass("ce-al-l2", &nowf, &[("git -C sub push origin feat", "ok"), ("git -C sub status", ok_feat)]), "relative -C sub");
-        assert!(held("ce-al-l3", &nowf, &[("git -C sub push origin feat", "ok"), ("git status", ok_feat)]), "status of the parent repo, push of the sub repo");
-        assert!(
-            held("ce-al-l4", &ci, &[(&format!("cd {nowf} && git -C sub push origin feat"), "ok"), (&format!("cd {nowf} && git -C sub status"), ok_feat)]),
-            "a cd and a -C name two directories"
-        );
-        // `..`, `~` and `$VAR` are strict, in a -C and in a cd; two named directories are strict
-        for (n, d) in ["../x", "~/x", "$HOME/x", "$(pwd)", "`pwd`", "sub/../sub"].iter().enumerate() {
-            assert!(
-                held(&format!("ce-al-d{n}"), &nowf, &[(&format!("git -C {d} push origin feat"), "ok"), (&format!("git -C {d} status"), ok_feat)]),
-                "-C {d}"
-            );
-            assert!(held(&format!("ce-al-e{n}"), &nowf, &[(&format!("cd {d} && git push origin feat"), "ok"), ("git status", ok_feat)]), "cd {d}");
-        }
-        assert!(held("ce-al-two", &nowf, &[(&format!("cd {nowf} && git -C {nowf} push origin feat"), "ok"), ("git status", ok_feat)]), "two named directories");
-        // P2: the call that supplies the evidence holds only the push and plain statuses
-        let spoofs = [
-            "cat /tmp/status.txt && git status",
-            "git log --format='Your branch is up to date with x' && git status",
-            "git status || true",
-            "git status && ls",
-            "git status > /tmp/s",
-            "git status 2>&1",
-            "git status\ngit status",
-            "git status; git status",
-            "git status | cat",
-            "git status && echo $(git status)",
-            "git status && `echo x`",
-            "git status &",
-            "git -c core.x=y status",
-            "git status src",
-        ];
-        for (n, c) in spoofs.iter().enumerate() {
-            assert!(held(&format!("ce-al-s{n}"), &nowf, &[("git push origin feat", "ok"), (c, ok_feat)]), "{c}");
-        }
-        let combined = "git push origin feat && git status";
-        assert!(pass("ce-al-c0", &nowf, &[(combined, &format!("ok\n{ok_feat}"))]), "push && status in one call");
-        assert!(held("ce-al-c1", &nowf, &[("git push origin feat && cat x && git status", &format!("ok\n{ok_feat}"))]), "a foreign segment between");
-        assert!(
-            held("ce-al-c2", &nowf, &[("git commit -m x && git push origin feat && git status", &format!("ok\n{ok_feat}"))]),
-            "a commit in the evidence call"
-        );
-        assert!(pass("ce-al-c3", &nowf, &[("git push origin feat", "ok"), ("git status -sb", "## feat...origin/feat\n")]));
-        assert!(pass("ce-al-c4", &nowf, &[("git push origin feat", "ok"), ("git status --porcelain=v1 --branch", "## feat...origin/feat\n")]));
-        // P3: redirections after the push are not the branch
-        assert!(pass("ce-al-r0", &nowf, &[("git push origin feat 2>&1", "ok"), ("git status", ok_feat)]), "2>&1");
-        assert!(pass("ce-al-r1", &nowf, &[("git push origin feat > /tmp/push.log", "ok"), ("git status", ok_feat)]), "> file");
-        assert!(pass("ce-al-r2", &nowf, &[("git push origin feat >> /tmp/push.log 2>&1", "ok"), ("git status", ok_feat)]), ">> file 2>&1");
-        assert!(
-            held("ce-al-r3", &nowf, &[("git push origin feat 2>&1", "ok"), ("git status", "On branch main\nYour branch is up to date with 'origin/main'.\n")]),
-            "wrong branch still held"
-        );
-        // P4: refspec forms
-        assert!(pass("ce-al-f0", &nowf, &[("git push origin refs/heads/feat", "ok"), ("git status", ok_feat)]), "refs/heads/feat");
-        assert!(pass("ce-al-f1", &nowf, &[("git push origin HEAD:refs/heads/feat", "ok"), ("git status", ok_feat)]), "HEAD:refs/heads/feat");
-        assert!(pass("ce-al-f2", &nowf, &[("git push origin +feat:feat", "ok"), ("git status", ok_feat)]), "+feat:feat");
-        assert!(pass("ce-al-f3", &nowf, &[("git push -u origin feat", "ok"), ("git status", ok_feat)]), "-u");
-        // a -c (lower case) is not -C
-        assert!(held("ce-al-k0", &nowf, &[("git -c sub push origin feat", "ok"), ("git -c sub status", ok_feat)]), "-c is another option");
-        // an output with no in-sync line proves nothing
-        assert!(held("ce-al-u0", &nowf, &[("git push origin feat", "ok"), ("git status", "On branch feat\nnothing to commit\n")]), "no in-sync line");
-        // a tag push: held with its own message, never backed by a status
-        // the hold text may sit in the block-details file the reason points to: read both
-        let text_of = |v: &(Option<Option<Verdict>>, String)| {
-            let out = blocked(&v.0).unwrap_or_else(|| panic!("held: {v:?}"));
-            format!("{out}{}", std::fs::read_to_string(format!("{}/.anti-hall/block-details/claim-evidence-guard-session.md", v.1)).unwrap_or_default())
-        };
-        let tagged = |name: &str, cmd: &str| text_of(&stop(name, &mk(&[(cmd, "ok"), ("git status", ok_feat)]), reply, &[], json!({"cwd": nowf})));
-        for (n, c) in ["git push --tags", "git push origin refs/tags/v1", "git push origin tag v1", "git push origin feat --tags"].iter().enumerate() {
-            let msg = tagged(&format!("ce-al-t{n}"), c);
-            assert!(msg.contains("does not apply to tag pushes"), "{c}: {msg}");
-        }
-        let wrong = stop(
-            "ce-al-t9",
-            &mk(&[("git push origin feat", "ok"), ("git status", "On branch main\nYour branch is up to date with 'origin/main'.\n")]),
+        let r = home("ce-nowf-repo");
+        std::fs::create_dir_all(format!("{r}/.git")).unwrap();
+        let cwd = json!({"cwd": r});
+        let sha = "9fceb02d0ae598e95dc970b4a3d05d2d9c2a1c11\trefs/heads/feat";
+        let ok = stop("ce-nowf-lsr", &mk(&[("git push origin feat", "ok", false), ("git ls-remote origin feat", sha, false)]), reply, &[], cwd.clone()).0;
+        assert_eq!(ok, ALLOW, "no-CI push then a later ls-remote showing the sha: {ok:?}");
+        assert!(blocked(&stop("ce-nowf-none", &mk(&[("git push origin feat", "ok", false)]), reply, &[], cwd.clone()).0).is_some(), "no look: held");
+        let out = blocked(&stop("ce-nowf-held", &mk(&[("git push origin feat", "ok", false)]), reply, &[], cwd.clone()).0).unwrap();
+        assert!(out.contains("git ls-remote"), "the hold names the no-CI evidence: {out}");
+        // class: an errored push never satisfies a pushed claim, whatever the evidence after it
+        let failed = stop(
+            "ce-nowf-failed",
+            &mk(&[("git push fork feat", "error: failed to push some refs", true), ("git ls-remote origin feat", sha, false)]),
             reply,
             &[],
-            json!({"cwd": nowf}),
-        );
-        let plain = text_of(&wrong);
-        assert!(!plain.contains("tag pushes"), "{plain}");
+            cwd.clone(),
+        )
+        .0;
+        assert!(blocked(&failed).is_some(), "a failed push is held even with a later look: {failed:?}");
+        let failed_run = stop("ce-nowf-failed-run", &mk(&[("git push fork feat", "rejected", true), ("gh run list", "", false)]), reply, &[], cwd).0;
+        assert!(blocked(&failed_run).is_some(), "a failed push is held even after gh run list: {failed_run:?}");
     }
 
     /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
@@ -4296,8 +4078,10 @@ mod claim_evidence_guard {
             ALLOW
         );
         assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
-        assert_eq!(stop("ce-gcloud-4", &mk("gcloud functions describe fn --region r"), reply, &[], json!({})).0, ALLOW);
-        assert_eq!(stop("ce-gcloud-5", &mk("gcloud app versions describe v1 --service default"), reply, &[], json!({})).0, ALLOW);
+        assert!(
+            blocked(&stop("ce-gcloud-4", &mk("gcloud functions describe fn --region r"), reply, &[], json!({})).0).is_some(),
+            "only run services|revisions describe"
+        );
         assert!(blocked(&stop("ce-gcloud-6", &mk("gcloud run services list"), reply, &[], json!({})).0).is_some(), "a listing names no revision: held");
         let live = "The Cloud Run service is now live.";
         let lines = vec![
