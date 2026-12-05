@@ -837,6 +837,16 @@ pub fn run_cmd(p: &Parsed) -> i32 {
         let Some(db) = flag(p, "db") else { return usage(p) };
         db
     };
+    // the project's own store not created yet (no mail was ever sent or registered): nothing is unread, an empty result in the normal shape
+    if own_store && verb == "unread" && !Path::new(&db).exists() {
+        let v = Value::Array(Vec::new());
+        crate::discard::harmless(if p.json {
+            writeln!(std::io::stdout(), "{v}")
+        } else {
+            writeln!(std::io::stdout(), "{}", crate::clidata::human(&json!({"unread": v})))
+        }); // keep: a closed stdout leaves nobody to tell
+        return 0;
+    }
     let reader = match MeshReader::open(Path::new(&db)) {
         Ok(r) => r,
         Err(e) => return fail(p, &e),

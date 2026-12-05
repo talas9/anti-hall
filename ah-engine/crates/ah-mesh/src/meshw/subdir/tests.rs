@@ -727,3 +727,41 @@ fn a_question_is_answered_only_by_a_reply_to_link_and_the_unread_read_writes_not
     drop(ro);
     assert_eq!(before, meta(&db), "the unread read left the store file as it was");
 }
+
+/// GH #1314: only the question's addressee links its answer. A third party (or the asker) using `--reply-to` still sends, but stores no
+/// link, so the question stays owed to the one it was meant for.
+#[test]
+fn a_reply_link_is_stored_only_when_the_replier_is_the_questions_addressee() {
+    let f = fx("replyaddr");
+    let (primary, key) = registry(&f, &["child-1", "child-2"]);
+    let asked = send::run(&primary, &argv(&["send", "--to", "child-1", "--question", "--message", "for child one"])).unwrap();
+    assert_eq!(asked.code, 0, "{}", asked.stdout);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let mut seq = None;
+    st.reader()
+        .for_each_message("child-1", 0, |m| {
+            seq = m["storeSeq"].as_f64().map(|n| n as i64);
+            true
+        })
+        .unwrap();
+    let seq = seq.unwrap();
+    let owed = |st: &store::MeshStore| {
+        let none = std::collections::HashSet::new();
+        st.reader().owed_replies("child-1", &none, &st.reader().replied_seqs()).unwrap()
+    };
+    assert_eq!(owed(&st), 1);
+    // child-2 is a third party: the reply is sent (to the asker) but silences nothing
+    let mut other = f.inv.clone();
+    other.env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-2".into());
+    let third = send::run(&other, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "not mine to answer"])).unwrap();
+    assert_eq!(third.code, 0, "{}", third.stdout);
+    assert_eq!(owed(&st), 1, "a third party's reply does not clear the question");
+    // the asker answering its own question does not clear it either
+    let asker = send::run(&primary, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "asker follow-up"]));
+    assert!(asker.is_ok());
+    assert_eq!(owed(&st), 1, "the asker's own reply does not clear the question");
+    // the addressee's reply links and clears it
+    let re = send::run(&f.inv, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "addressee answers"])).unwrap();
+    assert_eq!(re.code, 0, "{}", re.stdout);
+    assert_eq!(owed(&st), 0, "the addressee's reply clears it");
+}

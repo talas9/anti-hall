@@ -440,6 +440,8 @@ pub const MESHW_ROOM_CREATE: &str = "INSERT OR IGNORE INTO mesh_rooms (name, cre
 pub const MESHW_ROOM_JOIN: &str = "INSERT OR IGNORE INTO mesh_room_members (room, member, joined_at) VALUES (?1, ?2, ?3);";
 /// Unsubscribe a member (the caller's own request; the room stays).
 pub const MESHW_ROOM_LEAVE: &str = "DELETE FROM mesh_room_members WHERE room = ?1 AND member = ?2;";
+/// Whether the stored message with mesh seq `?1` was addressed to `?2` (its recipient or its partition): only its addressee's `send --reply-to` answers it.
+pub const MESH_SEQ_ADDRESSED_TO: &str = "SELECT 1 FROM messages WHERE seq = ?1 AND (recipient = ?2 OR workspace_id = ?2) LIMIT 1";
 /// The sender of the stored message with mesh seq `?1` (`send --reply-to`).
 pub const MESH_SENDER_OF_SEQ: &str = "SELECT sender FROM messages WHERE seq = ?1 AND sender IS NOT NULL LIMIT 1";
 /// Every room name, sorted (fails on a store the room tables were never created in).

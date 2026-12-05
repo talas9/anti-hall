@@ -16332,6 +16332,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_identity.rank_child` | `10` |  |  | The rank of a child workspace (and of any sender that is not declared or a Primary). |
 | `mesh_identity.rank_primary` | `50` |  |  | The rank of a Primary workspace. |
 | `mesh_identity.reason_reply_unknown` | `reply-unknown` |  |  | `reason` of a refusal for a `--reply-to` seq that names no message. |
+| `mesh_identity.reply_link_not_addressee` | `not-addressee` |  |  | The `reason` label of metric mesh_reply_link_refused: a `send --reply-to` from an identity the question was not addressed to. The message is sent, but no answer link is stored, so the question stays owed to its addressee. |
 | `mesh_identity.row_kind_field` | `senderKind` |  |  | The member of a store row read that carries its stored sender_kind (attached only for a declared identity's kind). |
 | `mesh_identity.sender_env` | `AH_MESH_SENDER` |  |  | The environment variable that declares the sender of a send (an id of `identities` with `cli = true`), e.g. the owner's chat room sets it to `admin`; refused for an agent caller. `--as` wins over it. |
 | `mesh_identity.suppressed_mailbox` | `mailbox` |  |  | The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody. |
@@ -17506,6 +17507,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `mesh_wake_lines` | counter | lines | channel, role | Wake lines the wake-watch printed, by channel (mail or broadcast) and watcher role: each is a woken turn (GH #845 baseline). |
 | `mesh_wake_suppressed` | counter | wakes | reason | Native wakes (DevSwarm reactivate) a send skipped, by reason (GH #845). |
 | `mesh_chat_ack` | counter | messages |  | Sends stored as an explicit ack (chat_kind = ack). |
+| `mesh_reply_link_refused` | counter | sends | reason | `send --reply-to` links not stored because the sender is not the addressee of the replied-to message (GH #1303), by reason. |
 | `mesh_room_ops` | counter | ops | op, outcome | `mesh room` commands, by subcommand and outcome (changed, unchanged, refused). |
 | `mesh_room_sends` | counter | messages | wake | Room messages stored, by whether the body narrowed the wake to mentioned members (mentions) or woke every member (members). |
 | `harness_lookup_cache` | counter | lookups | result | Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup. |

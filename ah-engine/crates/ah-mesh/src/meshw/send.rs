@@ -750,7 +750,12 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     let replied: Option<String> = match reply_to {
         Some(q) => match q.trim().parse::<i64>().ok().and_then(|n| crate::meshw::senders::sender_of_seq(st.reader(), n).map(|s| (n, s))) {
             Some((n, sender)) => {
-                reply_seq = Some(n);
+                // only the question's addressee links its answer: anyone else still sends, but the question stays owed
+                if crate::meshw::senders::seq_addressed_to(st.reader(), n, &from) {
+                    reply_seq = Some(n);
+                } else if !plan {
+                    crate::metrics::bump_shared("mesh_reply_link_refused", &[("reason", defaults::text("mesh_identity.reply_link_not_addressee"))]);
+                }
                 Some(sender)
             }
             None => {

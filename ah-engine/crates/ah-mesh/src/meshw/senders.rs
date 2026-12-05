@@ -66,6 +66,11 @@ pub fn sender_of_seq(r: &crate::mesh::MeshReader, seq: i64) -> Option<String> {
     r.conn().prepare_cached(crate::sql::MESH_SENDER_OF_SEQ).ok()?.query_row(rusqlite::params![seq], |row| row.get::<_, String>(0)).ok()
 }
 
+/// Whether the stored message with mesh seq `seq` was addressed to `who` (`send --reply-to`: only the addressee's reply links to it).
+pub fn seq_addressed_to(r: &crate::mesh::MeshReader, seq: i64, who: &str) -> bool {
+    r.conn().prepare_cached(crate::sql::MESH_SEQ_ADDRESSED_TO).ok().is_some_and(|mut s| s.exists(rusqlite::params![seq, who]).unwrap_or(false))
+}
+
 /// The declared identity whose stored kind is `kind`, if any.
 pub fn by_kind(kind: &str) -> Option<Declared> {
     all().into_iter().find(|d| d.kind == kind)

@@ -2267,7 +2267,7 @@ doc = "Sends stored as an explicit ack (chat_kind = ack)."
 value = { kind = "counter", unit = "messages", labels = [] }
 |AH-END
 |AH-ENTRY-0
-mesh_identity.toml	10635	46f5d8f23becffb1998cba5e195a53a7fe7c051cc54b351df0c0db53d2903549
+mesh_identity.toml	11163	45ad62af6f65b217cc0e4b38352ebe5a66b1712281374bd0770bd93b3c418a53
 # ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
 #
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
@@ -2431,6 +2431,14 @@ value = "reply-unknown"
 [mesh_identity.suppressed_mailbox]
 doc = "The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody."
 value = "mailbox"
+
+[mesh_identity.reply_link_not_addressee]
+doc = "The `reason` label of metric mesh_reply_link_refused: a `send --reply-to` from an identity the question was not addressed to. The message is sent, but no answer link is stored, so the question stays owed to its addressee."
+value = "not-addressee"
+
+[metric.mesh_reply_link_refused]
+doc = "`send --reply-to` links not stored because the sender is not the addressee of the replied-to message (GH #1303), by reason."
+value = { kind = "counter", unit = "sends", labels = ["reason"] }
 |AH-END
 |AH-ENTRY-0
 mesh_report.toml	14810	b3a34834a7585d45684ce0a45d907661eb73ca1a80ecf80abe083b21ea3d27d2
