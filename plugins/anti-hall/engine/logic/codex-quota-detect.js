@@ -60,16 +60,38 @@ function cxStripEcho(blob, p) {
   return blob;
 }
 
+// A completed foreground Agent response is affirmative evidence; a launch receipt or failed result is not.
+function cxSuccessfulResult(p) {
+  if (p.is_error === true || p.tool_input.run_in_background === true) return false;
+  var values = [p.tool_response, p.tool_output], success = false;
+  for (var i = 0; i < values.length; i++) {
+    var r = values[i];
+    if (cxMentions(r)) return false; // a skipped result part must never conceal quota evidence during recovery
+    if (!jx.isObj(r)) continue;
+    if (r.is_error === true || r.error) return false;
+    if (r.status !== undefined && r.status !== cxT('recovery_completed_status') && r.status !== 0) return false;
+    if (r.exit_code !== undefined && r.exit_code !== 0) return false;
+    if (r.status === cxT('recovery_completed_status') || r.status === 0 || r.exit_code === 0) success = true;
+  }
+  return success;
+}
+
 function decide(p) {
   if (!ah.settings.bool('codex_handover.setting_quota_detect')) return 'allow';
   if (!jx.isObj(p) || p.tool_name !== 'Agent') return 'allow';
   var input = p.tool_input, sub = jx.isObj(input) ? (input.subagent_type || input.agentType || input.agent_type) : undefined;
   if (typeof sub !== 'string' || !new RegExp(cxT('rescue_re'), 'i').test(sub.trim())) return 'allow';
   var blob = cxBlob(p);
-  if (blob === '') return 'allow';
+  if (blob === '' && !cxSuccessfulResult(p)) return 'allow';
   var hit = cxDetect(blob);
   if (hit === 'unsure') { ah.unable('codex-quota-detect:reason_unsure', 'abandoned'); return 'allow'; } // a reason cut through a surrogate pair: the text cannot match Node's
-  if (hit === null) return 'allow';
+  if (hit === null) {
+    if (cxSuccessfulResult(p)) {
+      var successHome = cxHome();
+      if (successHome !== null && cxRecoverQuota(successHome, ah.clock.now()) === null) ah.unable('codex-quota-detect:recovery_unsure');
+    }
+    return 'allow';
+  }
   if (hit.dateUnsure) ah.unable('codex-quota-detect:date_unsure'); // a date only V8 reads exactly: the outage is recorded with the default cooldown
   var home = cxHome();
   if (home === null) { ah.unable('codex-quota-detect:no_home', 'abandoned'); return 'allow'; } // no usable home: no state to keep

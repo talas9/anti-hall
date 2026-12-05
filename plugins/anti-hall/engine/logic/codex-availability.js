@@ -51,7 +51,7 @@ function cxReadQuota(home, now) {
   var raw = cxReadRaw(home);
   if (raw === null) return null;
   var q = raw.quota;
-  if (!q || typeof q.until !== 'number' || !isFinite(q.until) || q.until <= now) return false;
+  if (!q || q.available === true || typeof q.until !== 'number' || !isFinite(q.until) || q.until <= now) return false;
   return { until: q.until, reason: typeof q.reason === 'string' ? q.reason : cxT('quota_default_reason') };
 }
 
@@ -97,6 +97,45 @@ function cxRecordQuota(home, until, reason, now) {
   var r = (reason || '').trim();
   r = r === '' ? cxT('quota_default_reason') : jx.sliceUnits(r, cxN('quota_reason_max'));
   return cxWriteMerged(home, { quota: { available: false, until: u, reason: r, recordedAt: now } });
+}
+
+// Preserve the outage for diagnostics and retain a watermark so old job logs cannot restore it.
+function cxRecoverQuota(home, at) {
+  var raw = cxReadForWrite(home), q = raw && raw.quota;
+  if (!jx.isObj(q) || typeof q.recordedAt !== 'number' || !isFinite(q.recordedAt) || at <= q.recordedAt || (typeof q.recoveredAt === 'number' && at <= q.recoveredAt)) return true;
+  q.available = true;
+  q.recoveredAt = at;
+  return cxWriteRecord(raw);
+}
+
+// Read only the newest rollout and its newest rate-limit observation. Older headroom cannot override later exhaustion.
+function cxRolloutRecovery(home) {
+  var raw = cxReadRaw(home), q = raw && raw.quota;
+  if (!jx.isObj(q) || q.available === true || typeof q.until !== 'number' || q.until <= ah.clock.now() || typeof q.recordedAt !== 'number' || !isFinite(q.recordedAt)) return true;
+  var newest = ah.fs.newestFile(home + '/' + cxT('recovery_sessions_dir'), cxT('rollout_prefix'), cxT('rollout_suffix'), cxN('recovery_max_depth'));
+  if (newest === null) return true;
+  var tail = ah.fs.readEnd(newest, cxN('recovery_tail_bytes'));
+  if (tail === null) return true;
+  var lines = tail.split('\n');
+  for (var n = lines.length - 1; n >= 0; n--) {
+    var parsed = jx.parse(lines[n]);
+    if (parsed.invalid || parsed.unsure || !jx.isObj(parsed.v)) continue;
+    var event = parsed.v, payload = event.payload;
+    if (!jx.isObj(payload) || !Object.prototype.hasOwnProperty.call(payload, 'rate_limits')) continue;
+    var limits = payload.rate_limits, windows = cxT('recovery_windows'), seen = false;
+    if (!jx.isObj(limits)) return true;
+    for (var w = 0; w < windows.length; w++) {
+      var win = limits[windows[w]];
+      if (win === undefined || win === null) continue;
+      if (!jx.isObj(win) || typeof win.used_percent !== 'number' || !isFinite(win.used_percent) || win.used_percent < 0 || win.used_percent >= cxN('recovery_limit_percent')) return true;
+      seen = true;
+    }
+    if (!seen || typeof event.timestamp !== 'string') return true;
+    var at = ah.date.parse(event.timestamp);
+    if (at.unsure || at.ms === undefined || at.ms > ah.clock.now()) return true;
+    return cxRecoverQuota(home, at.ms);
+  }
+  return true;
 }
 
 // True when `text` mentions none of the words a quota message needs.
@@ -156,8 +195,28 @@ function cxNewest(dir, filter, limit, minMtime) {
 // `scanJobLogs`: fold a usage-limit error found in a background Codex job log into the quota record; false when unsure.
 function cxScanJobLogs(home, now) {
   var root = home + '/' + cxT('job_state_dir'), maxFiles = cxN('job_max_files'), minMtime = now - cxN('job_max_age_ms');
-  var repos = cxNewest(root, function () { return true; }, cxN('job_max_dirs'), minMtime);
+  var repos = cxNewest(root, function () { return true; }, cxN('job_max_dirs'), 0);
   if (repos === null) return true;
+  var state = cxReadRaw(home), quota = state && state.quota;
+  var completed = 0;
+  repos.forEach(function (r) {
+    var suffix = cxT('recovery_job_suffix');
+    var jobs = cxNewest(r.full + '/' + cxT('job_logs_dir'), function (n) { return n.slice(-suffix.length) === suffix; }, maxFiles, minMtime);
+    if (jobs === null) return;
+    jobs.forEach(function (job) {
+      var record = jx.read(job.full);
+      if (record.big || record.text === undefined) return;
+      var parsed = jx.parse(record.text), v = parsed.v;
+      if (parsed.invalid || parsed.unsure || !jx.isObj(v) || v.status !== cxT('recovery_completed_status') || typeof v.completedAt !== 'string') return;
+      var at = ah.date.parse(v.completedAt);
+      if (!at.unsure && at.ms !== undefined && at.ms <= now && at.ms > completed) completed = at.ms;
+    });
+  });
+  if (jx.isObj(quota) && completed > quota.recordedAt) {
+    if (cxRecoverQuota(home, completed) === null) return false;
+    state = cxReadRaw(home);
+  }
+  var recovery = Math.max(completed, (state && state.quota && state.quota.recoveredAt) || 0);
   var suffix = cxT('job_log_suffix'), logs = [];
   repos.forEach(function (r) {
     var l = cxNewest(r.full + '/' + cxT('job_logs_dir'), function (n) { return n.slice(-suffix.length) === suffix; }, maxFiles, minMtime);
@@ -166,6 +225,7 @@ function cxScanJobLogs(home, now) {
   logs.sort(function (a, b) { return b.mtime - a.mtime; });
   logs = logs.slice(0, maxFiles);
   for (var i = 0; i < logs.length; i++) {
+    if (typeof recovery === 'number' && logs[i].mtime <= recovery) continue;
     var tailText = ah.fs.readEnd(logs[i].full, cxN('job_tail_bytes'));
     if (tailText === null) continue;
     var hit = cxDetect(tailText);
@@ -175,7 +235,9 @@ function cxScanJobLogs(home, now) {
     if (until <= now) continue;
     var cur = cxReadQuota(home, now);
     if (cur === null) return false;
-    if (!(cur && cur.until >= until)) { if (cxRecordQuota(home, until, hit.reason, now) === null) return false; }
+    if (!(cur && cur.until >= until && jx.isObj(quota) && quota.recordedAt >= logs[i].mtime)) {
+      if (cxRecordQuota(home, cur ? Math.max(cur.until, until) : until, hit.reason, Math.max(logs[i].mtime, (jx.isObj(quota) && typeof quota.recordedAt === 'number') ? quota.recordedAt : 0)) === null) return false;
+    }
     return true;
   }
   return true;
@@ -221,6 +283,7 @@ function decide(p) {
   }
   if (!ok) return 'allow';
   if (ah.settings.bool('codex_handover.setting_quota_detect') && !cxScanJobLogs(home, ah.clock.now())) ah.unable('codex-availability:job_scan_unsure');
+  if (!cxRolloutRecovery(home)) ah.unable('codex-availability:recovery_unsure');
   var prefix = cxQuotaNote(home, codex);
   if (prefix === null) { ah.unable('codex-availability:quota_note_unsure'); prefix = ''; }
   if (!available && prefix === '') return 'allow';
