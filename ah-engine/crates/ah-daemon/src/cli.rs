@@ -270,7 +270,10 @@ pub fn run(args: &[String]) -> i32 {
             let session = crate::ownerforce::session_from(&|n| std::env::var(n).ok());
             client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
         };
-        if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume) {
+        // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
+        let proven =
+            |harness: &str| client::ctl_owner(&crate::primproof::ctl_request(harness)).is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"));
+        if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume, &proven) {
             if p.json {
                 println!("{}", json!({"error": msg}));
             } else {

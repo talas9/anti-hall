@@ -54,6 +54,27 @@ require_resolved_lookup = true
 owner_agent_lock = true
 # Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
 agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchive"]
+# Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
+# nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
+# ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
+# Each hop is matched by the kernel-held code signature (valid, team + identifier), never by path: the daemon-host copy lives in a
+# directory the account can write. The session comes from P's SPAWN environment (KERN_PROCARGS2), never claude's own (~/bin/claude
+# is a writable wrapper). The daemon binds {session, P pid+start}, refuses a session a second host-spawned provider carries
+# (proof_unique_sid), and checks the session's checkout is the main one (proof_root; lineage fields are agent-writable, KB C8).
+# A caller whose chain matches is judged by this file's role rules even under `env -i` or DISABLE_ANTIHALL_ORCA.
+# While active, a Primary AGENT runs proven_primary_verbs (instead of agent_owner_allow) only with the daemon's proof; everything
+# else goes through owner force. Other systems (proof_chain.os) keep the role lookup and agent_owner_allow.
+# LIVE 2026-12-05 (Orca 1.4.291): A = ~/.local/bin/claude (Q6L2SF6YDW / com.anthropic.claude-code), P = orca-provider-exec
+# (6CX3WHS9HZ / orca-provider-exec), H = "Orca Agents" daemon-host copy and Orca.app (both 6CX3WHS9HZ / com.stablyai.orca).
+# Every claude also runs a helper orca-provider-exec child carrying the same session: not host-spawned, so not a second holder.
+# UNVERIFIED: Codex under Orca (no codex agent entry: a Codex agent never proves and stays locked).
+primary_proof = "lineage"
+proof_chain = { os = ["macos"], agent = [{ team = "Q6L2SF6YDW", identifier = "com.anthropic.claude-code" }], provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }], host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }] }
+proof_host_ppid = 1
+proof_unique_sid = true
+proof_sid_env = "ORCA_AGENT_SESSION_ID"
+proven_primary_verbs = ["devswarm archive", "workspace archive", "workspace unarchive"]
+proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree" }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
@@ -118,6 +139,13 @@ argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }
 # LIVE (1.4.287): --worktree accepts the bare full id returned by create/list.
+
+[ops."proof.root"]
+# The lineage Primary proof's checkout check (daemon, known-location CLI, no request env): the host's own fields, no record map.
+target = "{id}"
+argv = ["worktree", "show", "--worktree", "{id}", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
 
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]

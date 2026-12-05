@@ -6522,6 +6522,23 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.verbs` | `*` |  |  | The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything). |
 | `owner_force.verbs_all` | `*` |  |  | The owner_force.verbs entry that means every verb. |
 
+### primary_proof.toml / primary_proof
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `primary_proof.chain_detect` | `auto` |  |  | When the command line judges an agent by the harness its real process chain runs under (`[role] proof_chain`), whatever its environment detects: `auto` = in a release build (a debug build is what `cargo test` spawns, and a test suite run from an agent chat must keep judging the harness its fixture environment names, as devswarm_act.hc_guard does), `on` = always. There is no `off`: a release engine always applies it. |
+| `primary_proof.chain_detect_on` | `on` |  |  | The primary_proof.chain_detect value that applies the chain harness in every build. |
+| `primary_proof.code_bound` | `bound` |  |  | Engine log code: a session was bound to its provider process for the first time (no earlier binding in this daemon). |
+| `primary_proof.code_rebound` | `rebound` |  |  | Engine log code: a session's earlier provider process had ended and the session was bound to its new one. |
+| `primary_proof.cs_op_status` | `0` |  |  | CS_OPS_STATUS from Apple's xnu bsd/sys/codesign.h (0, get the code-signing status flags of a running process). A system ABI value, kept here so no number is compiled in. |
+| `primary_proof.cs_valid_flag` | `1` |  |  | CS_VALID from Apple's xnu bsd/sys/codesign.h (0x1): the kernel still holds the running code's signature as valid. A chain hop of the Primary proof must carry it; a team and identifier alone are not enough. |
+| `primary_proof.ctl_verb` | `primary-proof` |  |  | The daemon control verb the command line sends to ask whether its own process is a proven Primary (`CTL <verb> <json>`). The daemon reads the caller from the socket peer, never from the request. |
+| `primary_proof.log_kind` | `primary_proof` |  |  | Engine log kind of a Primary binding change. |
+| `primary_proof.msg_log` | `harness={harness} session={session} provider={pid}:{start}` |  |  | Engine log detail of a binding change: the harness, the session and the provider process. |
+| `primary_proof.pid_list_slack` | `64` |  |  | Extra slots allocated over the live process count when listing every pid for the proof's one-provider-per-session check (processes started between the count and the list). |
+| `primary_proof.reply_no` | `refused` |  |  | The daemon's answer when the proof failed or could not run (fail closed). |
+| `primary_proof.reply_ok` | `proven` |  |  | The daemon's answer when the socket peer is a proven Primary of the named harness. |
+
 ### lane_waste.toml / cache_wait
 
 | Key | Default | Env override | Unit | What it is |
@@ -16437,6 +16454,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.path_env` | `PATH` |  |  | The search-path variable a harness CLI name is looked up on. |
 | `harness.probe_cache_file` | `harness/probe-cache.json` |  |  | The capability-probe cache (keyed on the resolved CLI path, its mtime and size), relative to the engine state directory. |
 | `harness.probe_timeout_ms` | `5000` |  | ms | Timeout of a capability probe. |
+| `harness.proof_target_arg` | `id` |  |  | The placeholder name the lineage Primary proof fills with a checkout id when it runs `[role] proof_root.root_op` (`{id}` in that op's argv). |
 | `harness.record_derive_fn` | `deriveRecord` |  |  | The entry function of a harness derive script: it takes {record, row, words} and answers the uniform fields the mapping alone cannot (lifecycle, is_primary, ...). |
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
@@ -16494,7 +16512,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `23 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `24 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 

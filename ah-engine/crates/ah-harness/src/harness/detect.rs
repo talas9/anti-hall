@@ -314,6 +314,11 @@ pub struct RequestHarness {
     pub owner_agent_lock: bool,
     /// The `"verb subverb"` owner forms a resolved Primary agent may still run under the lock (`[role] agent_owner_allow`).
     pub agent_owner_allow: Vec<String>,
+    /// The harness's lineage Primary proof runs on this system (`[role] primary_proof = "lineage"`, `proof_chain.os`): lifting the
+    /// owner lock for an agent then needs the daemon's process proof, never the role lookup.
+    pub proof_active: bool,
+    /// The `"verb subverb"` owner forms a PROVEN Primary agent may run under the lock (`[role] proven_primary_verbs`).
+    pub proven_primary_verbs: Vec<String>,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
@@ -393,8 +398,37 @@ pub fn for_request_with_ancestry(
     sink: &dyn super::tele::Sink,
     ancestor: &dyn Fn() -> bool,
 ) -> RequestHarness {
-    let mut r = for_request_static(reg, env);
+    let r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
+    with_role(r, h, env, cwd, runner, sink, ancestor)
+}
+
+/// The request harness of the harness named `name`, whatever the request environment detects or switches off: the command line uses
+/// it when the caller's real process chain proves it runs under that harness ([`super::lineage::harness_of_chain`]), so clearing the
+/// environment (`env -i`) or setting a kill variable never takes the caller out of the harness's role rules. `None` when no such
+/// harness is loaded.
+pub fn for_named_with_ancestry(
+    reg: &Registry,
+    name: &str,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> Option<RequestHarness> {
+    let h = reg.get(name)?;
+    Some(with_role(static_of(h, Vec::new()), h, env, cwd, runner, sink, ancestor))
+}
+
+fn with_role(
+    mut r: RequestHarness,
+    h: &super::Harness,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> RequestHarness {
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
     r.is_child = is_child_with(&h.file, env, &lookup, ancestor);
@@ -423,6 +457,10 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
         let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
         return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
     };
+    static_of(h, tie)
+}
+
+fn static_of(h: &super::Harness, tie: Vec<String>) -> RequestHarness {
     RequestHarness {
         name: Some(h.name.clone()),
         tie,
@@ -430,6 +468,8 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
         require_resolved_lookup: h.file.role.require_resolved_lookup,
         owner_agent_lock: h.file.role.owner_agent_lock,
         agent_owner_allow: h.file.role.agent_owner_allow.clone(),
+        proof_active: super::lineage::active(&h.file.role).is_some(),
+        proven_primary_verbs: h.file.role.proven_primary_verbs.clone(),
         guards: h.file.guards.clone(),
         paths: h.file.paths.clone(),
         ..RequestHarness::default()
@@ -446,6 +486,20 @@ pub fn for_request_current(env: &EnvMap) -> RequestHarness {
 pub fn for_request_current_cli(env: &EnvMap) -> RequestHarness {
     for_request_with_ancestry(
         &super::load::current_readonly(),
+        env,
+        None,
+        &super::runner::System::configured(),
+        &super::tele::FileSink,
+        &ah_core::procid::agent_ancestor,
+    )
+}
+
+/// [`for_named_with_ancestry`] for the command line on the running plugin's harnesses (its ancestry is this process's). Never use it
+/// server side.
+pub fn for_named_current_cli(name: &str, env: &EnvMap) -> Option<RequestHarness> {
+    for_named_with_ancestry(
+        &super::load::current_readonly(),
+        name,
         env,
         None,
         &super::runner::System::configured(),

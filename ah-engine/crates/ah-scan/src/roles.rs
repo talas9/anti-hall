@@ -268,8 +268,9 @@ pub fn caller_is_agent(env: &RequestEnv) -> bool {
 }
 
 /// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
-fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    lock_applies(verb, args, h, agent).is_some_and(|r| !agent_owner_allowed(&r, verb, args, h))
+/// `proven` asks the daemon's lineage Primary proof (asked only for a listed form while the harness's proof is active).
+fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> bool {
+    lock_applies(verb, args, h, agent).is_some_and(|r| !agent_owner_allowed(&r, verb, args, h, proven))
 }
 
 /// The row of `verb` when the owner-verb lock applies to this call (`[role] owner_agent_lock`, an agent caller, an owner-level call).
@@ -285,25 +286,38 @@ fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) ->
 /// caller (the hook is a script and decides in JS); it is the tested twin that pins the condition the script mirrors. Such a forced call gets a one-shot grant at the hook ([`crate::ownerforce`]): the command line
 /// re-judges it and refuses it when the role lookup fails (`require_resolved_lookup`, a timeout under load), and the grant lets it run.
 pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    lock_applies(verb, args, h, agent).is_some_and(|r| agent_owner_allowed(&r, verb, args, h))
+    allowed_via_owner_allowlist_proven(verb, args, h, agent, &|| false)
 }
 
-/// Whether the harness lets a resolved Primary agent run this owner-level call despite the lock (`[role] agent_owner_allow`): the
-/// Primary was proven by the role lookup (`require_resolved_lookup`, not child, not unresolved), the call is owner-level only through
-/// owner arguments, and every owner argument it carries is listed as `"verb arg"`. Anything else stays locked.
-fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness) -> bool {
-    if !(h.require_resolved_lookup && h.is_primary()) {
-        return false;
-    }
+/// [`allowed_via_owner_allowlist`] with the lineage Primary proof's answer (`proven`, asked only while the harness's proof is active).
+pub fn allowed_via_owner_allowlist_proven(verb: &str, args: &[String], h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> bool {
+    lock_applies(verb, args, h, agent).is_some_and(|r| agent_owner_allowed(&r, verb, args, h, proven))
+}
+
+/// Whether the harness lets a Primary agent run this owner-level call despite the lock. The call is owner-level only through owner
+/// arguments, and every owner argument it carries is listed as `"verb arg"`. While the harness's lineage proof is active on this
+/// system (`[role] primary_proof`, #1141) the list is `[role] proven_primary_verbs` and the Primary must be PROVEN by the daemon's
+/// process proof (`proven`; a lookup child stays refused); the role lookup, which answers for a caller-chosen directory, is not
+/// enough. Otherwise the list is `[role] agent_owner_allow` and the Primary is the role lookup's (`require_resolved_lookup`, not
+/// child, not unresolved). Anything else stays locked.
+fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness, proven: &dyn Fn() -> bool) -> bool {
+    let list = if h.proof_active { &h.proven_primary_verbs } else { &h.agent_owner_allow };
     let present: Vec<&str> = r.owner_args.iter().copied().filter(|o| args.iter().any(|a| a == o)).collect();
     // an owner verb with no owner argument is owner-level by its roles alone: never covered
-    has_owner_argument(r, args) && !present.is_empty() && present.iter().all(|o| h.agent_owner_allow.iter().any(|e| e.split_whitespace().eq([verb, *o])))
+    let listed = has_owner_argument(r, args) && !present.is_empty() && present.iter().all(|o| list.iter().any(|e| e.split_whitespace().eq([verb, *o])));
+    // the form is checked first: an unlisted form never costs a daemon round trip
+    listed && if h.proof_active { !h.is_child && proven() } else { h.require_resolved_lookup && h.is_primary() }
 }
 
 /// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
 /// operator (`agent` false) keeps them.
 pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
-    if agent_owner_locked(verb, args, h, agent) {
+    check_agent_owner_lock_proven(verb, args, h, agent, &|| false)
+}
+
+/// [`check_agent_owner_lock`] with the lineage Primary proof's answer (`proven`).
+pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), String> {
+    if agent_owner_locked(verb, args, h, agent, proven) {
         Err(owner_hint(verb, defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])))
     } else {
         Ok(())
@@ -313,15 +327,58 @@ pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, a
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
 /// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
 /// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
-/// call ([`crate::ownerforce`]), and the call runs only with one. The caller runs the verb with the flag removed.
-pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool) -> Result<(), (i32, String)> {
+/// call ([`crate::ownerforce`]), and the call runs only with one. `proven(harness)` asks the daemon's lineage Primary proof of this
+/// process ([`crate::primproof`]; no daemon = not proven). The caller runs the verb with the flag removed.
+///
+/// Who is an agent never depends on the environment (#1141): the ancestry walk always runs, and when this process's real chain runs
+/// under a harness's signed lineage chain ([`ah_harness::harness::lineage::harness_of_chain`]) that harness's role rules apply even
+/// when the environment detects another one, none (`env -i`) or switches it off (its kill variable).
+pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
     let forced = crate::ownerforce::has_flag(args);
     let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
-    let h = resolve(&env);
-    // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
-    let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
-    forced_gate(verb, &args, forced, child_caller(&env, &h), gate_for(verb, &args, &env, &h, agent), consume)
+    // the process's own environment: the request one drops most markers; the ancestry walk is the kernel's answer
+    let walked = caller_is_agent_with(&RequestEnv::process_has);
+    let h = chain_harness(
+        walked,
+        resolve(&env),
+        &|| {
+            if crate::testkit::isolated() || !chain_detect_active() {
+                return None;
+            }
+            let reg = ah_harness::harness::load::current_readonly();
+            ah_harness::harness::lineage::harness_of_chain(&reg, &ah_harness::harness::lineage::Live, std::process::id())
+        },
+        &|name| ah_harness::harness::detect::for_named_current_cli(name, &env.to_map()),
+    );
+    let agent = h.owner_agent_lock && walked;
+    let name = h.name.clone().unwrap_or_default();
+    // one daemon round trip at most per call (the switch path and the lock both ask)
+    let asked = std::cell::OnceCell::new();
+    let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
+    forced_gate(verb, &args, forced, child_caller(&env, &h), gate_for_proven(verb, &args, &env, &h, agent, &proven), consume)
+}
+
+/// Whether the command line applies the chain harness (`primary_proof.chain_detect`): always in a release build, in a debug build
+/// only when set to `primary_proof.chain_detect_on`.
+fn chain_detect_active() -> bool {
+    defaults::text("primary_proof.chain_detect") == defaults::text("primary_proof.chain_detect_on") || !cfg!(debug_assertions)
+}
+
+/// The harness whose role rules judge an agent caller: the one its real process chain runs under (`chain`, asked only for an agent)
+/// when that differs from what the environment resolved (`env_h`), built by `named`; otherwise `env_h`. A human (no agent ancestor)
+/// keeps the environment's answer.
+pub fn chain_harness(agent: bool, env_h: RequestHarness, chain: &dyn Fn() -> Option<String>, named: &dyn Fn(&str) -> Option<RequestHarness>) -> RequestHarness {
+    if !agent {
+        return env_h;
+    }
+    match chain() {
+        Some(name) if env_h.name.as_deref() != Some(name.as_str()) => {
+            crate::metrics::bump("role_chain_harness", &[("harness", &name)]);
+            named(&name).unwrap_or(env_h)
+        }
+        _ => env_h,
+    }
 }
 
 /// Whether the command-line caller is positively a child (a DevSwarm workspace child or a harness's resolved child): owner force
@@ -366,16 +423,21 @@ pub fn force_text(key: &str) -> String {
 
 /// The role gates for an already resolved caller (the pure core of [`gate`]; tests drive it with a scripted harness).
 pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool) -> Result<(), (i32, String)> {
+    gate_for_proven(verb, args, env, h, agent, &|| false)
+}
+
+/// [`gate_for`] with the lineage Primary proof's answer (`proven`, asked only for a listed form under an active proof).
+pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), (i32, String)> {
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
         && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
-        && !agent_owner_locked(verb, args, h, agent)
+        && !agent_owner_locked(verb, args, h, agent, proven)
     {
         return Ok(());
     }
     check_for(role_for(env, h), verb, args, env, h).map_err(refuse)?;
-    check_agent_owner_lock(verb, args, h, agent).map_err(refuse)
+    check_agent_owner_lock_proven(verb, args, h, agent, proven).map_err(refuse)
 }

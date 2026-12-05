@@ -148,6 +148,9 @@ pub struct Probe {
     pub team: Option<String>,
     /// The signing identifier held by the kernel (macOS only).
     pub signing_id: Option<String>,
+    /// Whether the kernel holds the running code's signature as valid (`csops` status, `primary_proof.cs_valid_flag`); absent when the
+    /// system will not say (macOS only). A team and identifier alone do not say the signature still holds.
+    pub cs_valid: Option<bool>,
 }
 
 /// Evidence that an ancestor is an agent harness.
@@ -243,28 +246,75 @@ pub fn probe(pid: u32) -> Option<Probe> {
         argv,
         team: signing_value(pid, "mesh_identity.agent_ancestor_cs_op_teamid"),
         signing_id: signing_value(pid, "mesh_identity.agent_ancestor_cs_op_identity"),
+        cs_valid: signing_valid(pid),
     })
+}
+
+/// The value of the environment variable `name` that `pid` was STARTED with (macOS `KERN_PROCARGS2`: the environment block the
+/// kernel copied at exec, after the arguments). Only that one variable is extracted and returned: nothing else of the block is kept.
+/// It is the spawn environment, not what the process later set for itself; a process can still rewrite its own memory, so this
+/// names what its spawner passed. `None` when unset, unreadable (another user's process) or not on macOS.
+#[cfg(target_os = "macos")]
+pub fn spawn_env(pid: u32, name: &str) -> Option<String> {
+    parse_procargs2_env(&procargs2(pid)?, name)
+}
+
+/// No spawn environment outside macOS (the Primary proof falls back to role resolution there).
+#[cfg(not(target_os = "macos"))]
+pub fn spawn_env(_pid: u32, _name: &str) -> Option<String> {
+    None
+}
+
+/// Every live pid on the system (macOS `proc_listallpids`); `None` when the system will not say or not on macOS.
+#[cfg(target_os = "macos")]
+pub fn all_pids() -> Option<Vec<u32>> {
+    // SAFETY: a null buffer asks only for the count.
+    let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let slack = crate::defaults::num("primary_proof.pid_list_slack") as usize;
+    let cap = usize::try_from(n).ok().filter(|&n| n > 0)? + slack;
+    let mut buf = vec![0 as libc::c_int; cap];
+    let bytes = libc::c_int::try_from(cap * std::mem::size_of::<libc::c_int>()).ok()?;
+    // SAFETY: `buf` is a live, writable buffer of `bytes` bytes.
+    let got = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes) };
+    let got = usize::try_from(got).ok().filter(|&g| g > 0)?;
+    Some(buf.into_iter().take(got.min(cap)).filter_map(|p| u32::try_from(p).ok()).filter(|p| *p > 0).collect())
+}
+
+/// No pid list outside macOS.
+#[cfg(not(target_os = "macos"))]
+pub fn all_pids() -> Option<Vec<u32>> {
+    None
 }
 
 /// The exec path and first `mesh_identity.agent_ancestor_argv_count` arguments of `pid` (`KERN_PROCARGS2`); empty when the system
 /// will not say (another user's process).
 #[cfg(target_os = "macos")]
 fn args(pid: u32) -> (Option<String>, Vec<String>) {
+    match procargs2(pid) {
+        Some(buf) => parse_procargs2(&buf),
+        None => (None, Vec::new()),
+    }
+}
+
+/// The raw `KERN_PROCARGS2` block of `pid` (argc, exec path, arguments, then the spawn environment); `None` when unreadable.
+#[cfg(target_os = "macos")]
+fn procargs2(pid: u32) -> Option<Vec<u8>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
     let mut max: libc::c_int = 0;
     let mut len = std::mem::size_of::<libc::c_int>();
     // SAFETY: `mib` names a readable integer oid and `max` / `len` are live, writable and sized for it.
     let rc = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, (&mut max as *mut libc::c_int).cast(), &mut len, std::ptr::null_mut(), 0) };
-    let Some(cap) = (rc == 0).then_some(max).and_then(|m| usize::try_from(m).ok()).filter(|&m| m > 0) else { return (None, Vec::new()) };
+    let cap = (rc == 0).then_some(max).and_then(|m| usize::try_from(m).ok()).filter(|&m| m > 0)?;
     let mut buf = vec![0u8; cap];
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
     let mut len = buf.len();
     // SAFETY: `buf` is a live, writable buffer of the length passed in `len`.
     let rc = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
     if rc != 0 {
-        return (None, Vec::new());
+        return None;
     }
-    parse_procargs2(buf.get(..len).unwrap_or_default())
+    buf.truncate(len);
+    Some(buf)
 }
 
 /// The exec path and first arguments from `/proc/<pid>/cmdline` (Linux has no separate exec path).
@@ -291,6 +341,43 @@ fn parse_procargs2(buf: &[u8]) -> (Option<String>, Vec<String>) {
     let exec_path = parts.next();
     let n = argc.min(crate::defaults::num("mesh_identity.agent_ancestor_argv_count") as usize);
     (exec_path, parts.take(n).collect())
+}
+
+/// `KERN_PROCARGS2` layout after the arguments: the spawn environment as NUL-terminated `NAME=value` strings. Returns the value of
+/// `name` only (the first occurrence, as `getenv` reads it); every other entry is skipped unread.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_procargs2_env(buf: &[u8], name: &str) -> Option<String> {
+    let (argc, rest) = buf.split_first_chunk::<4>()?;
+    let argc = usize::try_from(i32::from_ne_bytes(*argc)).ok()?;
+    // the exec path, its NUL padding, then argc arguments; empty strings are padding only before the first argument
+    let mut parts = rest.split(|b| *b == 0);
+    parts.by_ref().find(|a| !a.is_empty())?;
+    let mut seen = 0;
+    let mut env = parts.skip_while(|a| a.is_empty()).skip_while(|_| {
+        seen += 1;
+        seen <= argc
+    });
+    let key = format!("{name}=");
+    env.find_map(|e| e.strip_prefix(key.as_bytes())).map(|v| String::from_utf8_lossy(v).into_owned())
+}
+
+/// Whether the kernel holds `pid`'s code signature as valid (`csops` status operation and valid flag from `primary_proof.*`).
+#[cfg(target_os = "macos")]
+fn signing_valid(pid: u32) -> Option<bool> {
+    unsafe extern "C" {
+        fn csops(pid: libc::pid_t, ops: libc::c_uint, useraddr: *mut libc::c_void, usersize: libc::size_t) -> libc::c_int;
+    }
+    let mut flags: u32 = 0;
+    let op = crate::defaults::num("primary_proof.cs_op_status") as libc::c_uint;
+    // SAFETY: `flags` is a live, writable u32 and its exact size is passed.
+    let rc = unsafe { csops(pid as libc::pid_t, op, (&mut flags as *mut u32).cast(), std::mem::size_of::<u32>()) };
+    (rc == 0).then(|| flags & (crate::defaults::num("primary_proof.cs_valid_flag") as u32) != 0)
+}
+
+/// No code-signing status outside macOS.
+#[cfg(not(target_os = "macos"))]
+fn signing_valid(_pid: u32) -> Option<bool> {
+    None
 }
 
 /// A signing value held by the kernel for `pid`, using the configured csops operation. Absent when unsigned or unreadable.
@@ -495,6 +582,19 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none(), "the child must still run");
         assert!(signal_verified(pid, libc::SIGKILL, || true));
         crate::discard::harmless(child.wait());
+    }
+
+    /// The spawn environment is read past exactly `argc` arguments (an empty argument included), only the named variable is
+    /// returned, and an argument shaped like `NAME=value` is never mistaken for the environment.
+    #[test]
+    fn the_spawn_environment_is_read_after_the_arguments_and_only_the_named_variable() {
+        let mut buf = 3i32.to_ne_bytes().to_vec();
+        buf.extend_from_slice(b"/bin/exec\0\0\0\0prog\0SID=from-argv\0\0TOKEN=secret\0SID=real\0SID=second\0\0\0");
+        assert_eq!(parse_procargs2_env(&buf, "SID").as_deref(), Some("real"));
+        assert_eq!(parse_procargs2_env(&buf, "TOKEN").as_deref(), Some("secret"));
+        assert_eq!(parse_procargs2_env(&buf, "SI"), None, "a prefix of a name is not the name");
+        assert_eq!(parse_procargs2_env(&buf, "MISSING"), None);
+        assert_eq!(parse_procargs2_env(&buf[..2], "SID"), None, "a truncated block");
     }
 
     fn at(path: &str) -> Probe {

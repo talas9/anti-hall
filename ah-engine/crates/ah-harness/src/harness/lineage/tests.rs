@@ -1,0 +1,354 @@
+//! Injected process tables for the lineage Primary proof (#1141). Signatures are test values; the shipped chain is checked against
+//! the live identities in `the_shipped_orca_chain_names_the_live_signatures`.
+use super::*;
+use crate::harness::schema::{PrimaryProof, ProofRoot};
+use std::collections::HashMap;
+
+const AGENT: (&str, &str) = ("AGT", "agent.cli");
+const PROVIDER: (&str, &str) = ("HST", "provider-exec");
+const HOST: (&str, &str) = ("HST", "host.app");
+const S: &str = "sid-primary";
+
+#[derive(Clone, Default)]
+struct Proc {
+    ppid: u32,
+    start: u64,
+    path: String,
+    sig: Option<(&'static str, &'static str)>,
+    valid: bool,
+    env: Vec<(&'static str, &'static str)>,
+}
+
+#[derive(Default)]
+struct Table {
+    procs: HashMap<u32, Proc>,
+    /// pid -> (ppid, start) answered from the second read on (a generation replaced while it was probed).
+    swapped: HashMap<u32, (u32, u64)>,
+    reads: std::cell::RefCell<HashMap<u32, u32>>,
+}
+
+impl Table {
+    fn add(&mut self, pid: u32, ppid: u32, start: u64, path: &str, sig: Option<(&'static str, &'static str)>) -> &mut Proc {
+        self.procs.insert(pid, Proc { ppid, start, path: path.into(), sig, valid: sig.is_some(), env: Vec::new() });
+        self.procs.get_mut(&pid).unwrap()
+    }
+}
+
+impl View for Table {
+    fn hop(&self, pid: u32) -> Option<Hop> {
+        let n = {
+            let mut r = self.reads.borrow_mut();
+            let n = r.entry(pid).or_default();
+            *n += 1;
+            *n
+        };
+        if n > 1
+            && let Some((ppid, start)) = self.swapped.get(&pid)
+        {
+            return Some(Hop { ppid: *ppid, start: *start });
+        }
+        self.procs.get(&pid).map(|p| Hop { ppid: p.ppid, start: p.start })
+    }
+    fn probe(&self, pid: u32) -> Option<Probe> {
+        let p = self.procs.get(&pid)?;
+        Some(Probe {
+            path: Some(p.path.clone()),
+            team: p.sig.map(|s| s.0.to_string()),
+            signing_id: p.sig.map(|s| s.1.to_string()),
+            cs_valid: p.sig.map(|_| p.valid),
+            ..Probe::default()
+        })
+    }
+    fn spawn_env(&self, pid: u32, name: &str) -> Option<String> {
+        self.procs.get(&pid)?.env.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+    }
+    fn pids(&self) -> Option<Vec<u32>> {
+        let mut v: Vec<u32> = self.procs.keys().copied().collect();
+        v.sort_unstable();
+        Some(v)
+    }
+}
+
+fn sig(s: (&str, &str)) -> ProofSignature {
+    ProofSignature { team: s.0.into(), identifier: s.1.into() }
+}
+
+fn role() -> Role {
+    Role {
+        primary_proof: PrimaryProof::Lineage,
+        proof_chain: Some(ProofChain { os: vec![std::env::consts::OS.into()], agent: vec![sig(AGENT)], provider: vec![sig(PROVIDER)], host: vec![sig(HOST)] }),
+        proof_host_ppid: Some(1),
+        proof_unique_sid: true,
+        proof_sid_env: Some("SID".into()),
+        ..Role::default()
+    }
+}
+
+const CLAUDE: &str = "/Users/u/.local/share/claude/versions/2.1.336";
+
+/// The live shape (Orca 1.4.291, 2026-12-05): the headless agent host (ppid 1) -> provider (spawn env SID) -> claude -> its helper
+/// provider child (same SID) and the agent's shell -> the engine.
+fn primary() -> Table {
+    let mut t = Table::default();
+    t.add(1, 0, 1, "/sbin/launchd", None);
+    t.add(2116, 1, 100, "/Users/u/Library/Application Support/orca/daemon-host/x/Orca Agents.app/Contents/MacOS/Orca Agents", Some(HOST));
+    t.add(8654, 2116, 200, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", S), ("TOKEN", "secret")];
+    t.add(8655, 8654, 201, CLAUDE, Some(AGENT));
+    t.add(8656, 8655, 202, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", S)];
+    t.add(65062, 8655, 300, "/bin/zsh", None);
+    t.add(70000, 65062, 400, "/x/ah-engine", None);
+    t
+}
+
+fn init() {
+    crate::defaults::init().unwrap();
+}
+
+#[test]
+fn the_primary_chain_proves_whatever_the_callers_environment_says() {
+    init();
+    // `env -i ah-engine ...` and DISABLE_ANTIHALL_ORCA change the engine's environment only: the process table, the only input, is
+    // the same, so the chain and the session (from the provider's spawn environment) are the same
+    let t = primary();
+    let p = prove(&t, 70000, &role()).unwrap();
+    assert_eq!(p.session, S);
+    assert_eq!(p.chain, Chain { agent: (8655, 201), provider: (8654, 200), host: (2116, 100) });
+    assert_eq!(chain_of(&t, 70000, role().proof_chain.as_ref().unwrap(), 1), Ok(p.chain), "the shape alone matches too");
+}
+
+#[test]
+fn the_app_hosted_chain_proves_as_the_headless_host_chain_does() {
+    init();
+    let mut t = primary();
+    t.add(1320, 1, 90, "/Applications/Orca.app/Contents/MacOS/Orca", Some(HOST));
+    t.procs.remove(&2116);
+    t.procs.get_mut(&8654).unwrap().ppid = 1320;
+    assert_eq!(prove(&t, 70000, &role()).unwrap().chain.host, (1320, 90));
+}
+
+#[test]
+fn the_harness_helper_child_with_the_same_session_is_not_a_second_holder() {
+    init();
+    // 8656 (child of claude, same SID) is in the primary table already; the proof holds
+    assert!(prove(&primary(), 70000, &role()).is_ok());
+}
+
+#[test]
+fn a_plain_terminal_and_a_double_forked_process_have_no_agent_and_never_prove() {
+    init();
+    let mut t = primary();
+    t.add(500, 1, 10, "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", Some(("APPLE", "com.apple.Terminal")));
+    t.add(501, 500, 11, "/usr/bin/login", None);
+    t.add(502, 501, 12, "/bin/zsh", None);
+    t.add(503, 502, 13, "/x/ah-engine", None);
+    assert_eq!(prove(&t, 503, &role()), Err(Refusal::NoAgent), "the owner's terminal");
+    // an agent's `setsid`/double fork: the engine is reparented to launchd, so its chain has no agent and proves nothing. The SAME
+    // shape is what a human's process looks like to the owner lock (V15): the lock is not closed for it, the proof is.
+    t.add(71000, 1, 900, "/x/ah-engine", None);
+    assert_eq!(prove(&t, 71000, &role()), Err(Refusal::NoAgent));
+}
+
+#[test]
+fn a_nested_claude_and_a_forking_wrapper_are_not_the_providers_child() {
+    init();
+    let mut t = primary();
+    // `claude -p` started from the Primary's own shell: the nearest agent's parent is a shell
+    t.add(72000, 65062, 500, CLAUDE, Some(AGENT));
+    t.add(72001, 72000, 501, "/bin/zsh", None);
+    t.add(72002, 72001, 502, "/x/ah-engine", None);
+    assert_eq!(prove(&t, 72002, &role()), Err(Refusal::NotProvider));
+    // a wrapper that forks claude instead of exec-ing it: provider -> sh -> claude
+    let mut w = primary();
+    w.add(8700, 8654, 200, "/bin/sh", None);
+    w.procs.get_mut(&8655).unwrap().ppid = 8700;
+    assert_eq!(prove(&w, 70000, &role()), Err(Refusal::NotProvider));
+}
+
+#[test]
+fn a_self_run_provider_fails_on_the_host_or_on_the_shared_session() {
+    init();
+    let mut t = primary();
+    // a child chat's agent runs the real provider binary itself, with the Primary's session in its environment
+    t.add(7791, 2116, 210, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", "sid-child")];
+    t.add(7793, 7791, 211, CLAUDE, Some(AGENT));
+    t.add(7795, 7793, 212, "/bin/zsh", None);
+    t.add(7796, 7795, 213, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", S)];
+    t.add(7797, 7796, 214, CLAUDE, Some(AGENT));
+    t.add(7798, 7797, 215, "/x/ah-engine", None);
+    assert_eq!(prove(&t, 7798, &role()), Err(Refusal::NotHost), "its parent is the agent's shell");
+    // ... and under a detached copy of the signed host (ppid 1): the shape holds, but the real provider still carries the session
+    t.add(9000, 1, 216, "/Applications/Orca.app/Contents/MacOS/Orca", Some(HOST));
+    t.procs.get_mut(&7796).unwrap().ppid = 9000;
+    t.procs.get_mut(&7796).unwrap().start = 217;
+    t.procs.get_mut(&7797).unwrap().start = 218;
+    t.procs.get_mut(&7798).unwrap().start = 219;
+    assert_eq!(prove(&t, 7798, &role()), Err(Refusal::SessionShared));
+    // the child chat itself proves its OWN session (the daemon's root check is what tells it from the Primary)
+    t.add(7799, 7793, 220, "/x/ah-engine", None);
+    assert_eq!(prove(&t, 7799, &role()).unwrap().session, "sid-child");
+}
+
+#[test]
+fn a_reused_pid_fails_the_proof() {
+    init();
+    // a parent newer than its child: the pid was handed to another process
+    let mut t = primary();
+    t.procs.get_mut(&8654).unwrap().start = 250;
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::Reused));
+    // a generation replaced while it was probed
+    let mut t = primary();
+    t.swapped.insert(8655, (8654, 199));
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::Reused));
+    // the provider replaced between the first walk and the re-check
+    let mut t = primary();
+    t.swapped.insert(8654, (2116, 150));
+    assert!(prove(&t, 70000, &role()).is_err());
+}
+
+#[test]
+fn an_unsigned_or_invalid_hop_or_a_wrong_host_parent_fails_closed() {
+    init();
+    let mut t = primary();
+    t.procs.get_mut(&8655).unwrap().sig = None;
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::AgentUnsigned), "an agent by path only (npm claude, a renamed copy)");
+    // ... which is still hosted by the chain: its lock applies under `env -i` (a Codex agent under the host likewise)
+    let c = role().proof_chain.unwrap();
+    assert!(hosted_by(&t, 70000, &c, 1).is_ok());
+    t.procs.get_mut(&8655).unwrap().path = "/opt/homebrew/Caskroom/codex/0.172.0/bin/codex".into();
+    t.procs.get_mut(&8655).unwrap().sig = Some(("2DC432GLL2", "codex"));
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::AgentUnsigned), "Codex never proves (unverified under the host)");
+    assert!(hosted_by(&t, 70000, &c, 1).is_ok(), "but is judged by the host's rules");
+    let mut t = primary();
+    t.procs.get_mut(&8654).unwrap().valid = false;
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::NotProvider), "a provider whose signature no longer holds");
+    let mut t = primary();
+    t.procs.get_mut(&2116).unwrap().sig = Some(("OTHER", "host.app"));
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::NotHost));
+    let mut t = primary();
+    t.add(50, 1, 5, "/sbin/launchd-child", None);
+    t.procs.get_mut(&2116).unwrap().ppid = 50;
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::HostParent));
+    let mut t = primary();
+    t.procs.get_mut(&8654).unwrap().env.clear();
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::NoSession));
+    let mut t = primary();
+    t.procs.remove(&65062);
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::Unknown), "a hop that cannot be read");
+}
+
+#[test]
+fn the_chain_names_its_harness_whatever_the_environment_and_nothing_for_a_human() {
+    init();
+    let file: crate::harness::schema::File = toml::from_str(
+        "[harness]\nname = \"host\"\nschema_version = 1\nactive = true\n[harness.bin]\nname = \"host\"\n[detect]\nenv_nonblank = [\"HOST\"]\nkill_env = \"OFF\"\n",
+    )
+    .unwrap();
+    let mut file = file;
+    file.role = role();
+    let h = crate::harness::Harness {
+        name: "host".into(),
+        file,
+        layer: crate::harness::Layer::Pristine,
+        sha256: String::new(),
+        fill: String::new(),
+        pristine_identical: true,
+        rejected: None,
+    };
+    let reg = crate::harness::Registry { harnesses: vec![h], ..crate::harness::Registry::default() };
+    let t = primary();
+    assert_eq!(harness_of_chain(&reg, &t, 70000).as_deref(), Some("host"), "no environment is read: env -i and OFF=1 change nothing");
+    let mut human = primary();
+    human.add(503, 1, 13, "/x/ah-engine", None);
+    assert_eq!(harness_of_chain(&reg, &human, 503), None);
+    let mut off = reg.clone();
+    off.harnesses[0].file.harness.active = false;
+    assert_eq!(harness_of_chain(&off, &t, 70000), None, "a harness file switched off (owner config) is not applied");
+}
+
+#[test]
+fn the_proof_is_off_where_the_chain_does_not_name_this_system() {
+    init();
+    let mut r = role();
+    r.proof_chain.as_mut().unwrap().os = vec!["no-such-os".into()];
+    assert!(active(&r).is_none());
+    assert_eq!(prove(&primary(), 70000, &r), Err(Refusal::Inactive));
+    let mut r = role();
+    r.primary_proof = PrimaryProof::None;
+    assert_eq!(prove(&primary(), 70000, &r), Err(Refusal::Inactive));
+}
+
+#[test]
+fn the_root_check_needs_exactly_one_session_row_on_the_main_checkout() {
+    let root = ProofRoot {
+        session_op: "sessions".into(),
+        session_field: "sid".into(),
+        worktree_field: "wt".into(),
+        root_op: "show".into(),
+        root_field: "main".into(),
+    };
+    let rows = |sessions: serde_json::Value, main: serde_json::Value| {
+        move |op: &str, id: Option<&str>| -> Option<Vec<serde_json::Value>> {
+            match (op, id) {
+                ("sessions", None) => sessions.as_array().cloned(),
+                ("show", Some("wt-main")) => Some(vec![serde_json::json!({ "main": main.clone() })]),
+                ("show", Some(_)) => Some(vec![serde_json::json!({ "main": false })]),
+                _ => None,
+            }
+        }
+    };
+    let one = serde_json::json!([{ "sid": S, "wt": "wt-main" }, { "sid": "other", "wt": "wt-child" }]);
+    assert!(root_holds(&root, S, &rows(one.clone(), serde_json::json!(true))));
+    assert!(!root_holds(&root, "other", &rows(one.clone(), serde_json::json!(true))), "a child checkout");
+    assert!(!root_holds(&root, S, &rows(one.clone(), serde_json::json!("true"))), "a non-boolean answer");
+    assert!(!root_holds(&root, "gone", &rows(one, serde_json::json!(true))), "a session the host does not list");
+    let twice = serde_json::json!([{ "sid": S, "wt": "wt-main" }, { "sid": S, "wt": "wt-main" }]);
+    assert!(!root_holds(&root, S, &rows(twice, serde_json::json!(true))), "a session shown twice is ambiguous");
+    assert!(!root_holds(&root, S, &|_: &str, _: Option<&str>| None), "the host could not say");
+}
+
+#[test]
+fn the_shipped_orca_chain_names_the_live_signatures() {
+    // LIVE 2026-12-05, Orca 1.4.291 (codesign -dv and the kernel's csops): the values the shipped file must hold
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    let file: crate::harness::schema::File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let r = &file.role;
+    assert_eq!(r.primary_proof, PrimaryProof::Lineage);
+    let c = r.proof_chain.as_ref().unwrap();
+    assert_eq!(c.os, ["macos"]);
+    assert_eq!(c.agent, [sig(("Q6L2SF6YDW", "com.anthropic.claude-code"))], "Claude only: a Codex agent never proves (unverified under Orca)");
+    assert_eq!(c.provider, [sig(("6CX3WHS9HZ", "orca-provider-exec"))]);
+    assert_eq!(c.host, [sig(("6CX3WHS9HZ", "com.stablyai.orca"))]);
+    assert_eq!((r.proof_host_ppid, r.proof_unique_sid, r.proof_sid_env.as_deref()), (Some(1), true, Some("ORCA_AGENT_SESSION_ID")));
+    assert_eq!(r.proven_primary_verbs, ["devswarm archive", "workspace archive", "workspace unarchive"], "reversible forms only");
+}
+
+/// The live, read-only check (opt in: `AH_LIVE_PRIMARY_PROOF=1 cargo test ... -- --ignored`): run from a Bash tool of an Orca-hosted
+/// Claude chat, this test process's real chain proves under the shipped chain, and the session is the one Orca gave that chat. It
+/// prints the chain; nothing is written anywhere.
+#[test]
+#[ignore = "live: reads the real process table; run from an Orca-hosted Claude chat"]
+fn live_this_process_proves_under_the_shipped_orca_chain() {
+    init();
+    if std::env::var("AH_LIVE_PRIMARY_PROOF").as_deref() != Ok("1") {
+        return;
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    let file: crate::harness::schema::File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let me = std::process::id();
+    let proof = prove(&Live, me, &file.role);
+    eprintln!("live proof of pid {me}: {proof:?}");
+    let want = std::env::var("AH_LIVE_EXPECT_SESSION").unwrap_or_default();
+    let proof = proof.unwrap();
+    if !want.is_empty() {
+        assert_eq!(proof.session, want);
+    }
+    for (name, (pid, start)) in [("agent", proof.chain.agent), ("provider", proof.chain.provider), ("host", proof.chain.host)] {
+        let p = Live.probe(pid).unwrap();
+        eprintln!("{name}: pid {pid} start {start} team {:?} id {:?} valid {:?} path {:?}", p.team, p.signing_id, p.cs_valid, p.path);
+    }
+    if let Ok(other) = std::env::var("AH_LIVE_OTHER_PID")
+        && let Ok(pid) = other.parse::<u32>()
+    {
+        eprintln!("other pid {pid}: {:?}", prove(&Live, pid, &file.role).map(|p| p.session));
+    }
+}

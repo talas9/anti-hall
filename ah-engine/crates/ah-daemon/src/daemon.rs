@@ -919,6 +919,11 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         crate::ownerforce::set_request_peer(None);
         return (Reply::Ok(answer.into()), After::Continue);
     }
+    if ctl.is_some() && verb == defaults::text("primary_proof.ctl_verb") {
+        // the lineage Primary proof (#1141): the caller is the socket peer, never something the request says
+        let answer = crate::primproof::ctl_answer(args, REQUEST_PEER.with(std::cell::Cell::get));
+        return (Reply::Ok(answer.into()), After::Continue);
+    }
     match ctl.map(|_| verb) {
         Some("metrics") => (Reply::Ok(sh.metrics_json(args).to_string()), After::Continue),
         Some("impact") => (Reply::Ok(sh.impact_json(args).to_string()), After::Continue),

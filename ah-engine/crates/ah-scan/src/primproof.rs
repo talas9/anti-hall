@@ -1,0 +1,268 @@
+//! The daemon side of the lineage Primary proof (#1141, `[role] primary_proof = "lineage"`).
+//!
+//! The command line, refused by the owner-verb lock, asks the daemon `CTL <primary_proof.ctl_verb> {"harness": <name>}`. The daemon
+//! takes the caller from the socket peer (never from the request), runs the process proof on it
+//! ([`ah_harness::harness::lineage::prove`]), checks the proven session's checkout is the main one through the harness's read ops
+//! (`[role] proof_root`, run on the known-location CLI with no request environment), and holds the binding `{session -> provider
+//! pid+start}` in its own memory: a session bound to a provider process that is still alive is never handed to another one. A daemon
+//! restart forgets the bindings; the next proof binds again (and the one-provider-per-session check still holds). Every binding
+//! change is logged. Nothing here trusts a file the account can write: the harness file must be trusted (pristine or owner-reviewed).
+use crate::defaults;
+use ah_harness::harness::lineage::{self, Generation, Refusal, View};
+use ah_harness::harness::{Registry, safety};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// What a bind did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bind {
+    /// The session was already bound to this provider.
+    Same,
+    /// First binding of the session in this daemon.
+    Bound,
+    /// The earlier provider had ended; the session is bound to its new one.
+    Rebound,
+}
+
+/// Why the daemon refused (the proof's own refusals, then its own checks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The process proof failed.
+    Proof(Refusal),
+    /// No such harness, or its file is not trusted.
+    Harness,
+    /// The socket did not name the sender.
+    NoPeer,
+    /// The session's checkout is not the main one, or the host could not say.
+    Root,
+    /// The session is bound to another provider process that is still alive.
+    Bound,
+}
+
+impl Why {
+    /// The metric label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Why::Proof(r) => r.label(),
+            Why::Harness => "harness",
+            Why::NoPeer => "no_peer",
+            Why::Root => "root",
+            Why::Bound => "bound_elsewhere",
+        }
+    }
+}
+
+/// The bindings: (harness, session) -> provider generation.
+#[derive(Debug, Default)]
+pub struct Book {
+    bound: HashMap<(String, String), Generation>,
+}
+
+impl Book {
+    /// Bind `session` of `harness` to `provider`, or refuse when it is bound to another provider that `alive` says still runs. Ended
+    /// providers' bindings are dropped on each new bind, so the book holds at most one entry per live session.
+    pub fn bind(&mut self, harness: &str, session: &str, provider: Generation, alive: &dyn Fn(Generation) -> bool) -> Result<Bind, Why> {
+        let key = (harness.to_string(), session.to_string());
+        let found = match self.bound.get(&key) {
+            Some(g) if *g == provider => return Ok(Bind::Same),
+            Some(g) if alive(*g) => return Err(Why::Bound),
+            Some(_) => Bind::Rebound,
+            None => Bind::Bound,
+        };
+        self.bound.retain(|_, g| alive(*g));
+        self.bound.insert(key, provider);
+        Ok(found)
+    }
+}
+
+static BOOK: OnceLock<Mutex<Book>> = OnceLock::new();
+
+fn book() -> std::sync::MutexGuard<'static, Book> {
+    BOOK.get_or_init(|| Mutex::new(Book::default())).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The control request the command line sends for `harness`.
+pub fn ctl_request(harness: &str) -> String {
+    format!("{} {}", defaults::text("primary_proof.ctl_verb"), serde_json::json!({ "harness": harness }))
+}
+
+/// A read op's rows for one harness: `(harness, op, target id)` -> the rows, `None` when it failed.
+pub type HarnessRows<'a> = dyn Fn(&ah_harness::harness::Harness, &str, Option<&str>) -> Option<Vec<serde_json::Value>> + 'a;
+
+/// The pure core of the daemon's answer: prove `peer` under `harness` of `reg` over `view`, check its checkout with `rows` (a read
+/// op's rows, see [`lineage::root_holds`]) and bind it in `book` (`alive` says whether a provider generation still runs).
+pub fn answer_with(
+    peer: Option<u32>,
+    harness: &str,
+    reg: &Registry,
+    view: &dyn View,
+    rows: &HarnessRows<'_>,
+    book: &mut Book,
+    alive: &dyn Fn(Generation) -> bool,
+) -> Result<(lineage::Proof, Bind), Why> {
+    let h = reg.get(harness).filter(|h| safety::trusted(h)).ok_or(Why::Harness)?;
+    let peer = peer.filter(|p| *p > 1).ok_or(Why::NoPeer)?;
+    let before = view.hop(peer).ok_or(Why::Proof(Refusal::Unknown))?;
+    let proof = lineage::prove(view, peer, &h.file.role).map_err(Why::Proof)?;
+    let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
+    if !lineage::root_holds(root, &proof.session, &|op, id| rows(h, op, id)) {
+        return Err(Why::Root);
+    }
+    // the sender is the same process at the end as at the start (it waits for this answer; a changed generation is a reused pid)
+    if view.hop(peer).map(|h| h.start) != Some(before.start) {
+        return Err(Why::Proof(Refusal::Reused));
+    }
+    let bind = book.bind(harness, &proof.session, proof.chain.provider, alive)?;
+    Ok((proof, bind))
+}
+
+/// The daemon's answer to [`ctl_request`]'s body for the socket peer `peer`: `primary_proof.reply_ok` or `primary_proof.reply_no`.
+pub fn ctl_answer(body: &str, peer: Option<u32>) -> &'static str {
+    let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
+    let harness = v.get("harness").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let reg = ah_harness::harness::load::current_readonly();
+    let table = safety::Table::current();
+    let runner = ah_harness::harness::runner::System::configured();
+    let rows = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| {
+        ah_harness::harness::op::lookup_rows(h, &table, op, id, &runner, &ah_harness::harness::tele::FileSink)
+    };
+    let alive = |g: Generation| crate::procid::start(g.0) == Some(g.1);
+    let out = answer_with(peer, harness, &reg, &lineage::Live, &rows, &mut book(), &alive);
+    match out {
+        Ok((proof, bind)) => {
+            crate::metrics::bump("primary_proof_proven", &[]);
+            let code = match bind {
+                Bind::Same => None,
+                Bind::Bound => Some("primary_proof.code_bound"),
+                Bind::Rebound => Some("primary_proof.code_rebound"),
+            };
+            if let Some(code) = code {
+                let (pid, start) = proof.chain.provider;
+                let detail =
+                    defaults::render("primary_proof.msg_log", &[("harness", &harness), ("session", &proof.session.as_str()), ("pid", &pid), ("start", &start)]);
+                crate::health::log_event(defaults::text("primary_proof.log_kind"), defaults::text(code), &detail);
+            }
+            defaults::text("primary_proof.reply_ok")
+        }
+        Err(why) => {
+            crate::metrics::bump("primary_proof_refused", &[("reason", why.label())]);
+            defaults::text("primary_proof.reply_no")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::procid::{Hop, Probe};
+
+    const CLAUDE: (&str, &str) = ("Q6L2SF6YDW", "com.anthropic.claude-code");
+    const PROVIDER: (&str, &str) = ("6CX3WHS9HZ", "orca-provider-exec");
+    const HOST: (&str, &str) = ("6CX3WHS9HZ", "com.stablyai.orca");
+
+    /// pid -> (ppid, start, signature, session in the spawn environment)
+    type Sig = Option<(&'static str, &'static str)>;
+    struct Table(HashMap<u32, (u32, u64, Sig, Option<&'static str>)>);
+
+    impl View for Table {
+        fn hop(&self, pid: u32) -> Option<Hop> {
+            self.0.get(&pid).map(|p| Hop { ppid: p.0, start: p.1 })
+        }
+        fn probe(&self, pid: u32) -> Option<Probe> {
+            let p = self.0.get(&pid)?;
+            Some(Probe {
+                path: Some(format!("/p/{pid}")),
+                team: p.2.map(|s| s.0.into()),
+                signing_id: p.2.map(|s| s.1.into()),
+                cs_valid: p.2.map(|_| true),
+                ..Probe::default()
+            })
+        }
+        fn spawn_env(&self, pid: u32, name: &str) -> Option<String> {
+            (name == "ORCA_AGENT_SESSION_ID").then(|| self.0.get(&pid)?.3.map(str::to_string)).flatten()
+        }
+        fn pids(&self) -> Option<Vec<u32>> {
+            Some(self.0.keys().copied().collect())
+        }
+    }
+
+    /// The live shape: host (ppid 1) -> provider (session "main") -> claude -> shell -> engine (90); a child chat's provider
+    /// (session "child") -> claude -> engine (95).
+    fn table() -> Table {
+        Table(HashMap::from([
+            (1, (0, 1, None, None)),
+            (10, (1, 10, Some(HOST), None)),
+            (20, (10, 20, Some(PROVIDER), Some("main"))),
+            (21, (20, 21, Some(CLAUDE), None)),
+            (22, (21, 22, Some(PROVIDER), Some("main"))),
+            (30, (21, 30, None, None)),
+            (90, (30, 90, None, None)),
+            (40, (10, 40, Some(PROVIDER), Some("child"))),
+            (41, (40, 41, Some(CLAUDE), None)),
+            (95, (41, 95, None, None)),
+        ]))
+    }
+
+    fn registry() -> Registry {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall");
+        let reg = ah_harness::harness::load::load_from(&root, None);
+        assert!(reg.get("orca").is_some_and(|h| h.pristine_identical), "the shipped orca file is pristine (trusted)");
+        reg
+    }
+
+    /// The host's answers: sessions "main" (main checkout) and "child" (a workspace).
+    fn rows(_: &ah_harness::harness::Harness, op: &str, id: Option<&str>) -> Option<Vec<serde_json::Value>> {
+        match (op, id) {
+            ("agent.list", None) => Some(vec![
+                serde_json::json!({"session_id": "main", "worktree_id": "r::/main"}),
+                serde_json::json!({"session_id": "child", "worktree_id": "r::/ws"}),
+            ]),
+            ("proof.root", Some(id)) => Some(vec![serde_json::json!({ "isMainWorktree": id == "r::/main" })]),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_daemon_proves_the_main_checkout_chat_and_refuses_a_child_chat_or_an_unknown_peer() {
+        crate::defaults::init().unwrap();
+        if !cfg!(target_os = "macos") {
+            return; // the shipped proof_chain names macOS only: elsewhere the proof is inactive (covered by the lineage tests)
+        }
+        let (reg, t) = (registry(), table());
+        let mut book = Book::default();
+        let alive = |_: Generation| true;
+        let (proof, bind) = answer_with(Some(90), "orca", &reg, &t, &rows, &mut book, &alive).unwrap();
+        assert_eq!((proof.session.as_str(), proof.chain.provider, bind), ("main", (20, 20), Bind::Bound));
+        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
+        assert_eq!(answer_with(Some(95), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root, "a workspace chat is no Primary");
+        assert_eq!(answer_with(None, "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
+        assert_eq!(answer_with(Some(1), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
+        assert_eq!(answer_with(Some(90), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
+        assert_eq!(answer_with(Some(90), "nope", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
+        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(), Why::Root, "the host could not say");
+        // the session's provider was replaced while the bound one still runs (a daemon-held binding outlives the proof)
+        let mut moved = table();
+        moved.0.insert(20, (10, 20, Some(PROVIDER), Some("old")));
+        moved.0.insert(50, (10, 50, Some(PROVIDER), Some("main")));
+        moved.0.insert(21, (50, 51, Some(CLAUDE), None));
+        moved.0.insert(30, (21, 52, None, None));
+        moved.0.insert(90, (30, 53, None, None));
+        moved.0.remove(&22);
+        assert_eq!(answer_with(Some(90), "orca", &reg, &moved, &rows, &mut book, &alive).unwrap_err(), Why::Bound);
+        let ended = |g: Generation| g != (20, 20);
+        assert_eq!(answer_with(Some(90), "orca", &reg, &moved, &rows, &mut book, &ended).unwrap().1, Bind::Rebound);
+    }
+
+    #[test]
+    fn a_session_bound_to_a_live_provider_is_never_handed_to_another() {
+        let mut b = Book::default();
+        let live = |g: Generation| g == (10, 1) || g == (20, 2);
+        assert_eq!(b.bind("orca", "s", (10, 1), &live), Ok(Bind::Bound));
+        assert_eq!(b.bind("orca", "s", (10, 1), &live), Ok(Bind::Same));
+        assert_eq!(b.bind("orca", "s", (20, 2), &live), Err(Why::Bound), "a second live provider for the same session");
+        assert_eq!(b.bind("orca", "s", (10, 9), &live), Err(Why::Bound), "a reused pid is another generation");
+        let ended = |g: Generation| g == (20, 2);
+        assert_eq!(b.bind("orca", "s", (20, 2), &ended), Ok(Bind::Rebound), "the bound provider ended: rebind");
+        assert_eq!(b.bind("orca", "t", (30, 3), &|_| true), Ok(Bind::Bound), "another session binds on its own");
+    }
+}
