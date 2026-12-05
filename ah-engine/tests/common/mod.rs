@@ -43,8 +43,11 @@ pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Com
         names
     });
     let mut cmd = std::process::Command::new(program);
+    // the engine's own plugin-root variable is the test checkout's (forced by .cargo/config.toml), never a host marker: it stays even
+    // though `mesh_write.roles_guarded_env` lists it for the role guard's text check (#1282)
+    let own_root = defaults::env_name("plugin_root");
     for (key, _) in std::env::vars_os() {
-        if key.to_str().is_some_and(|k| HOST_NAMES.iter().any(|p| p.strip_suffix('*').map_or(k == p, |prefix| k.starts_with(prefix)))) {
+        if key.to_str().is_some_and(|k| k != own_root && HOST_NAMES.iter().any(|p| p.strip_suffix('*').map_or(k == p, |prefix| k.starts_with(prefix)))) {
             cmd.env_remove(key);
         }
     }

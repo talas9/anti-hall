@@ -185,3 +185,27 @@ fn uninstall_removes_only_the_shipped_names() {
     run(tmp.path(), &["--global", "--uninstall"]);
     assert_eq!(names(&codex.join("agents")), vec!["ah-mine.toml".to_string()]);
 }
+
+/// #1282: `install-codex` records the plugin root its hooks run from in the engine's install record when none is recorded (a dry run
+/// records nothing), and never replaces a usable root another installer recorded.
+#[test]
+fn install_records_the_plugin_root_only_when_no_usable_root_is_recorded() {
+    let rec = |home: &Path| home.join("eng").join(ah_engine::bootstrap::INSTALL_FILE);
+    let (tmp, _) = setup("rec-dry", b"[features]\nhooks = true\n");
+    run(tmp.path(), &["--global", "--dry-run"]);
+    assert!(!rec(tmp.path()).exists(), "a dry run records nothing");
+    let (tmp, _) = setup("rec-missing", b"[features]\nhooks = true\n");
+    run(tmp.path(), &["--global"]);
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rec(tmp.path())).unwrap()).unwrap();
+    let got = v[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().unwrap();
+    assert_eq!(std::fs::canonicalize(got).unwrap(), std::fs::canonicalize(common::plugin_root()).unwrap(), "{v}");
+    let (tmp, _) = setup("rec-kept", b"[features]\nhooks = true\n");
+    let other = tmp.path().join("other-plugin");
+    std::fs::create_dir_all(other.join(ah_engine::bootstrap::DEFAULTS_DIR)).unwrap();
+    std::fs::write(ah_engine::bootstrap::index_path(&other), "").unwrap();
+    let text = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: other.display().to_string(), "source": "release" }).to_string();
+    std::fs::create_dir_all(tmp.path().join("eng")).unwrap();
+    std::fs::write(rec(tmp.path()), &text).unwrap();
+    run(tmp.path(), &["--global"]);
+    assert_eq!(std::fs::read_to_string(rec(tmp.path())).unwrap(), text, "a usable recorded root is never replaced");
+}

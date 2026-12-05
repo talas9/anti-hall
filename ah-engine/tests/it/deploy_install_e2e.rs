@@ -149,6 +149,10 @@ impl Lab {
     }
 
     fn install(&self) -> (i32, serde_json::Value, String) {
+        self.install_at(&self.top.join("transaction"))
+    }
+
+    fn install_at(&self, deploy: &Path) -> (i32, serde_json::Value, String) {
         let output = self
             .command()
             .args(["update", "--from-local"])
@@ -156,7 +160,7 @@ impl Lab {
             .args(["--engine-bin", BIN, "--tree"])
             .arg(&self.source)
             .arg("--deploy-dir")
-            .arg(self.top.join("transaction"))
+            .arg(deploy)
             .args(["--yes", "--force", "--json"])
             .output()
             .unwrap();
@@ -224,6 +228,41 @@ fn public_install_retires_a_dropped_lib_and_user_files_while_jev_is_unreachable(
         assert_eq!(std::fs::read_to_string(find_retired(&retired, rel).unwrap()).unwrap(), body);
     }
     assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(BIN).unwrap());
+}
+
+/// #1282: the routine's install and its rollback write the install record through the one shared writer, naming the plugin root
+/// they installed (the role gate and the Primary proof read it), atomically (no temporary file left).
+#[test]
+fn the_routine_install_and_rollback_record_the_installed_plugin_root() {
+    let lab = Lab::new("record");
+    let record = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(lab.state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap_or_default()).unwrap_or_default()
+    };
+    let root_of = |r: &serde_json::Value| r[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().and_then(|p| std::fs::canonicalize(p).ok());
+    let live = std::fs::canonicalize(&lab.root).ok();
+    let no_tmp = || {
+        !std::fs::read_dir(&lab.state)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(&format!("{}{}", ah_engine::bootstrap::INSTALL_FILE, ah_engine::bootstrap::TMP_SUFFIX)))
+    };
+    let (code, _, text) = lab.install();
+    assert_eq!(code, 0, "{text}");
+    let first = record();
+    assert_eq!(root_of(&first), live, "{first}");
+    assert!(first["sha"].is_string() && first["rolled_back_from"].is_null(), "{first}");
+    assert!(no_tmp());
+    // a second install, then its rollback: the record says what is installed again, with the root
+    let second = lab.top.join("transaction-2");
+    let (code, _, text) = lab.install_at(&second);
+    assert_eq!(code, 0, "{text}");
+    let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&second).args(["--yes", "--json"]).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{text}");
+    let rolled = record();
+    assert!(rolled["rolled_back_from"].is_string(), "{rolled}");
+    assert_eq!(root_of(&rolled), live, "{rolled}");
+    assert!(no_tmp());
 }
 
 #[test]
