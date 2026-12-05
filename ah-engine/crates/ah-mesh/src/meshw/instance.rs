@@ -352,4 +352,56 @@ mod tests {
         assert_eq!(store.reader().last_messages(old, 10).unwrap().len(), 1);
         seam::clear();
     }
+
+    /// A destination descriptor without an instance key merges only while it holds no mail or read position; one with its own mail
+    /// is left alone and the legacy mail stays where it is.
+    #[test]
+    fn keyless_destination_merges_only_while_it_holds_no_mail() {
+        crate::defaults::init().unwrap();
+        for own_mail in [false, true] {
+            let home = crate::testtmp::path(format!("instance-keyless-{own_mail}-{}", std::process::id()));
+            std::fs::create_dir_all(&home).unwrap();
+            let inv = Inv {
+                home: home.clone(),
+                write_home: home.clone(),
+                env: HashMap::new(),
+                cwd: "/".into(),
+                now: 1_795_000_000_000,
+                stdin: None,
+                store_override: None,
+            };
+            common::init_new_store(&inv, "repo-key").unwrap();
+            let store = common::open_store(&inv, "repo-key").unwrap();
+            let (old, new) = ("legacy-keyless", "instance-keyless");
+            store.upsert_registry(&RegistryRow { id: old.into(), ..RegistryRow::default() }, inv.now, |_, _| true).unwrap();
+            store.append_message(old, inv.now, Some("keyless-legacy"), "legacy").unwrap();
+            store.upsert_registry(&RegistryRow { id: new.into(), ..RegistryRow::default() }, inv.now, |_, _| true).unwrap();
+            store.set_cursor(new, 0, inv.now).unwrap();
+            if own_mail {
+                store.append_message(new, inv.now, Some("keyless-own"), "own").unwrap();
+            }
+            let legacy = serde_json::json!({"id":old,"ownerKey":"repo-key","mailboxHandle":"mail-one"});
+            super::super::pull::write_descriptor(&inv, old, &OVal::parse(&legacy.to_string()).unwrap()).unwrap();
+            let dest = serde_json::json!({"id":new,"ownerKey":"repo-key"});
+            super::super::pull::write_descriptor(&inv, new, &OVal::parse(&dest.to_string()).unwrap()).unwrap();
+            let mut caller = RequestHarness::default();
+            caller.child_identity_field = Some("mesh_workspace_id".into());
+            caller.identity.insert("mesh_workspace_id".into(), Some(new.into()));
+            caller.identity.insert("legacy_mesh_workspace_id".into(), Some(old.into()));
+            caller.identity.insert("workspace_instance".into(), Some("wt2:local:keyless".into()));
+            migrate_with(&inv, new, &caller, Some("mail-one")).unwrap();
+            let after = ident::read_descriptor(&home, new).unwrap();
+            if own_mail {
+                assert!(after.get("migratedFrom").is_none());
+                assert_eq!(store.reader().last_messages(old, 10).unwrap().len(), 1);
+                assert_eq!(store.reader().last_messages(new, 10).unwrap().len(), 1);
+                assert!(store.registry_row(old).unwrap().is_some());
+            } else {
+                assert_eq!(after.get("migratedFrom"), Some(&OVal::Str(old.into())));
+                assert_eq!(store.reader().last_messages(new, 10).unwrap().len(), 1);
+                assert!(store.reader().last_messages(old, 10).unwrap().is_empty());
+                assert!(store.registry_row(old).unwrap().is_none());
+            }
+        }
+    }
 }

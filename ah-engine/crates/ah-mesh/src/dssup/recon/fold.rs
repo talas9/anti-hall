@@ -208,9 +208,9 @@ pub fn ghost_age_ms(env: &HashMap<String, String>) -> f64 {
 }
 
 // Path equality cannot establish an Orca instance, but a shared path is no reason to stop folding either. Two rows of one
-// worktree stay apart only on positive evidence that they are different instances: different instance keys, an instance key
-// on one side only (the legacy id migrates through the witnessed instance migration instead), or different mailbox handles.
-// Equal handles, or a handle on one side only, fold as any other duplicate.
+// worktree stay apart only on positive evidence that they are different instances: different instance keys, different mailbox
+// handles, or a row without an instance key whose mailbox handle the keyed row cannot match (that legacy id migrates through the
+// witnessed instance migration instead). A seed row with neither, or a matching handle, folds as any other duplicate.
 pub(super) fn instance_conflict(home: &Path, a: &str, b: &str) -> bool {
     let fields = |id: &str| {
         let doc = [descriptor_rel(id), archived_rel(id)].iter().find_map(|rel| std::fs::read_to_string(home.join(rel)).ok().and_then(|s| OVal::parse(&s)));
@@ -221,10 +221,18 @@ pub(super) fn instance_conflict(home: &Path, a: &str, b: &str) -> bool {
         (field("mesh_write.instance_key_field"), field("mesh_write.field_mailbox_handle"))
     };
     let ((key_a, mail_a), (key_b, mail_b)) = (fields(a), fields(b));
-    match (key_a, key_b) {
-        (Some(x), Some(y)) if x != y => true,
-        (Some(_), None) | (None, Some(_)) => true,
-        _ => matches!((mail_a, mail_b), (Some(x), Some(y)) if x != y),
+    if let (Some(x), Some(y)) = (&key_a, &key_b)
+        && x != y
+    {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (&mail_a, &mail_b) {
+        return x != y;
+    }
+    match (key_a.is_some(), key_b.is_some()) {
+        (true, false) => mail_b.is_some(),
+        (false, true) => mail_a.is_some(),
+        _ => false,
     }
 }
 
@@ -725,8 +733,8 @@ mod instance_tests {
         let cx = Cx { home: &home, store: "repo", rd: &rd, now: 1, rows: &rows, inv: &inv };
         // positive evidence of a different instance keeps the rows apart, and the archived forward is held too
         for (survivor, candidate) in [
-            (json!({"workspaceInstance":"new"}), json!({})),
             (json!({"workspaceInstance":"new"}), json!({"mailboxHandle":"legacy-orca-mailbox"})),
+            (json!({"workspaceInstance":"new","mailboxHandle":"chat-two"}), json!({"mailboxHandle":"chat-one"})),
             (json!({"workspaceInstance":"new"}), json!({"workspaceInstance":"old"})),
             (json!({"mailboxHandle":"chat-two"}), json!({"mailboxHandle":"chat-one"})),
         ] {
@@ -764,10 +772,14 @@ mod instance_tests {
             None,
         );
         store.append_mesh_row(&direct).unwrap();
+        // an Orca survivor (instance key and mailbox handle) folds a seed row and a row of its own mailbox
         for (survivor, candidate) in [
+            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({})),
+            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({"mailboxHandle":"m"})),
+            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({"workspaceInstance":"one","mailboxHandle":"m"})),
+            (json!({"workspaceInstance":"one"}), json!({})),
             (json!({"mailboxHandle":"same-chat"}), json!({"mailboxHandle":"same-chat"})),
             (json!({}), json!({"mailboxHandle":"legacy-orca-mailbox"})),
-            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({"workspaceInstance":"one","mailboxHandle":"m"})),
         ] {
             std::fs::write(home.join(descriptor_rel("new")), survivor.to_string()).unwrap();
             std::fs::write(home.join(descriptor_rel("old")), candidate.to_string()).unwrap();
