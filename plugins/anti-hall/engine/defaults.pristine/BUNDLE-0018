@@ -651,7 +651,7 @@ doc = "The text that marks a systemd service as supervised (doctor looks for it 
 value = "Restart=always"
 |AH-END
 |AH-ENTRY-0
-update_cli.toml	25292	e87ec270ade2be104e316da37793844b66cf5ef4f0f6918baa3ef2bbb925f20a
+update_cli.toml	26230	e7a0325bb4528e905a449b7b878456e2bc188683d19865a214a9f62558cb6d73
 # ah-engine shipped defaults for the operator commands `update` and `install-codex` (D81, lane L9b): the native update and Codex install. Format: see the header of engine.toml.
 #
 # The texts are the Node scripts' own, word for word: tests/operator_parity.rs runs the script and the command on the same seeded
@@ -1347,6 +1347,22 @@ value = "latest version unknown — the {channel} marketplace has no readable so
 [update_msg.lag_head]
 doc = "`--check` action head when the version is current but the harness registry and cache disagree (never worded as up to date)."
 value = "version is current but the harness registry and cache disagree"
+
+[update.client_auto_section]
+doc = "Section of the settings file that holds engine.autoUpdate and engine.autoUpdateClient (the scheduled client auto-update of #1289)."
+value = "engine"
+
+[update.client_auto_keys]
+doc = "Spellings of the engine.autoUpdate key in the settings file, as the scheduled client check reads it (off or empty = nothing runs)."
+value = ["autoUpdate", "auto_update"]
+
+[update.client_toggle_keys]
+doc = "Spellings of the engine.autoUpdateClient key (boolean, default on): the kill switch of the scheduled client plugin check."
+value = ["autoUpdateClient", "auto_update_client"]
+
+[update_msg.client_auto_report]
+doc = "Report line of the scheduled client check after it tried to re-register a newer plugin. Placeholders: {installed}, {latest}, {detail}."
+value = "client auto-update: registered {installed}, source {latest}: {detail}\n  Restart to apply changes: restart Claude Code so the new client version loads."
 |AH-END
 |AH-ENTRY-0
 update_post.toml	35821	467f19749c49af9bc08a566aefda7bb8bc3c76dfa5491462cdf7368f977b2237
