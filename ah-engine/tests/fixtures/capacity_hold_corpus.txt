@@ -851,6 +851,12 @@ H git worktree remove --forc x
 H git restore --worktr f
 H git switch --discard-c x
 P git clean --dry-run --forc
+# GNU rm accepts unique long-option prefixes too
+H rm --recur x
+H rm --rec x
+H rm --forc x
+H rm --f x
+P rm --verbose x
 H git -c remote.origin.fetch='+refs/heads/*:refs/remotes/../heads/*' fetch
 H git -c remote.origin.fetch='+a:refs/remotes/x:refs/heads/main' fetch
 H git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/../../heads/*' fetch
