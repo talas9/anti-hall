@@ -4022,15 +4022,16 @@ mod claim_evidence_guard {
         assert_eq!(stop("ce-push-none", &mk(&["ls"], reply), reply, &[], json!({})).0, ALLOW);
     }
 
-    /// GH #1276 item 3: a repo with no CI workflow can never show a run, so `git status` (in sync with origin) or a remote look after the push counts.
+    /// GH #1276 item 3: a repo with no CI workflow can never show a run, so a status look whose OUTPUT shows the branch in sync with
+    /// origin (or `git ls-remote`) after the push counts; a status that shows the branch ahead (a failed push) does not.
     #[test]
-    fn a_push_to_a_repo_with_no_ci_workflow_is_looked_at_by_git_status_but_a_repo_with_workflows_still_needs_a_run() {
+    fn a_push_to_a_repo_with_no_ci_workflow_is_looked_at_by_an_in_sync_status_but_a_repo_with_workflows_still_needs_a_run() {
         let reply = "Done, it is all in.";
-        let mk = |cmds: &[&str]| {
+        let mk = |calls: &[(&str, &str)]| {
             let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
-            for (i, c) in cmds.iter().enumerate() {
+            for (i, (c, out)) in calls.iter().enumerate() {
                 v.push(assistant(&format!("a{i}"), "", &[c]));
-                v.push(result("ok"));
+                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "content": out}]}}));
             }
             v.push(assistant("z", reply, &[]));
             v
@@ -4045,19 +4046,27 @@ mod claim_evidence_guard {
             }
             r
         };
-        let run = |tag: &str, r: &str, cmds: &[&str]| stop(tag, &mk(cmds), reply, &[], json!({"cwd": format!("{r}/sub/dir")})).0;
+        let run = |tag: &str, r: &str, calls: &[(&str, &str)]| stop(tag, &mk(calls), reply, &[], json!({"cwd": format!("{r}/sub/dir")})).0;
+        let long_ok = "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean";
+        let short_ok = "## main...origin/main\n";
+        let ahead_long = "On branch main\nYour branch is ahead of 'origin/main' by 1 commit.\n";
+        let ahead_short = "## main...origin/main [ahead 1]\n";
         let none = repo("ce-nowf-a", None);
-        assert_eq!(run("ce-nowf-1", &none, &["git push", "git status -sb"]), ALLOW, "git status after the push backs a no-CI repo");
-        assert_eq!(run("ce-nowf-2", &none, &["git push", "git diff origin/main --stat"]), ALLOW, "a look at origin backs it too");
-        assert!(blocked(&run("ce-nowf-3", &none, &["git push"])).is_some(), "no look at all is still held");
-        assert!(blocked(&run("ce-nowf-4", &none, &["git status", "git push"])).is_some(), "a look before the push does not count");
+        assert_eq!(run("ce-nowf-1", &none, &[("git push", "ok"), ("git status", long_ok)]), ALLOW, "an in-sync long status backs a no-CI push");
+        assert_eq!(run("ce-nowf-2", &none, &[("git push", "ok"), ("git status -sb", short_ok)]), ALLOW, "an in-sync short status backs it");
+        assert_eq!(run("ce-nowf-2b", &none, &[("git push", "ok"), ("git ls-remote origin main", "abc\trefs/heads/main")]), ALLOW, "ls-remote is a look");
+        assert!(blocked(&run("ce-nowf-3", &none, &[("git push", "ok")])).is_some(), "no look at all is still held");
+        let v3b = run("ce-nowf-3b", &none, &[("git push", "ok"), ("git status", ahead_long)]);
+        assert!(blocked(&v3b).is_some(), "ahead of origin: the push failed {v3b:?}");
+        assert!(blocked(&run("ce-nowf-3c", &none, &[("git push", "ok"), ("git status -sb", ahead_short)])).is_some(), "[ahead 1]: held");
+        assert!(blocked(&run("ce-nowf-4", &none, &[("git status", long_ok), ("git push", "ok")])).is_some(), "a look before the push does not count");
         let empty = repo("ce-nowf-b", None);
         std::fs::create_dir_all(format!("{empty}/.github/workflows")).unwrap();
         std::fs::write(format!("{empty}/.github/workflows/README.md"), "x").unwrap();
-        assert_eq!(run("ce-nowf-5", &empty, &["git push", "git status"]), ALLOW, "a workflows dir with no yaml is no CI");
+        assert_eq!(run("ce-nowf-5", &empty, &[("git push", "ok"), ("git status", long_ok)]), ALLOW, "a workflows dir with no yaml is no CI");
         let ci = repo("ce-nowf-c", Some("ci.yml"));
-        assert!(blocked(&run("ce-nowf-6", &ci, &["git push", "git status"])).is_some(), "a repo with a workflow needs the run, not git status");
-        assert_eq!(run("ce-nowf-7", &ci, &["git push", "gh run list"]), ALLOW);
+        assert!(blocked(&run("ce-nowf-6", &ci, &[("git push", "ok"), ("git status", long_ok)])).is_some(), "a repo with a workflow needs the run");
+        assert_eq!(run("ce-nowf-7", &ci, &[("git push", "ok"), ("gh run list", "")]), ALLOW);
     }
 
     /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
@@ -4069,6 +4078,9 @@ mod claim_evidence_guard {
         };
         assert_eq!(stop("ce-gcloud-1", &mk("gcloud run services describe api --region us-east1 --format='value(status.latestReadyRevisionName)'"), reply, &[], json!({})).0, ALLOW);
         assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
+        let live = "The Cloud Run service is now live.";
+        let lines = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("a0", "", &["gcloud run services describe api --region r"]), result("ok"), assistant("z", live, &[])];
+        assert_eq!(stop("ce-gcloud-live", &lines, live, &[], json!({})).0, ALLOW, "the process-live row accepts it too");
         assert!(blocked(&stop("ce-gcloud-3", &mk("gcloud auth list"), reply, &[], json!({})).0).is_some(), "an unrelated gcloud call backs nothing");
     }
 

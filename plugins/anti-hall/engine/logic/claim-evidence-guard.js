@@ -437,7 +437,6 @@ function ceAnyCmd(list, cmds) {
   return false;
 }
 
-// Rule 2 on the commands of the turn: true when something was pushed and nothing after the last push looked at CI or the merge state.
 // A repo with no CI workflow (GH #1276): from the session cwd up to the first directory holding .git, claim_evidence.workflows_dir has no
 // claim_evidence.workflow_file_re file. 'gh run list' is empty there, so rule 2 also takes claim_evidence.state_res_no_ci as the look.
 // Unknown cwd or no repo found: false (the strict list stays).
@@ -457,13 +456,28 @@ function ceNoCi(cwd) {
   return false;
 }
 
-function cePushedUnchecked(cmds, cwd) {
+// Rule 2 for a no-CI repo: after the last push of `calls` ([cmd, output, ...] of the turn), a status look whose own output shows the
+// branch in sync with its upstream (claim_evidence.in_sync_res, none of claim_evidence.not_in_sync_res).
+function ceSyncedAfterPush(calls) {
+  var push = ah.cfg('claim_evidence.push_res'), last = -1, i;
+  for (i = 0; i < calls.length; i++) if (calls[i][0] !== '' && ceAny(push, calls[i][0]) !== null) last = i;
+  for (i = last + 1; last >= 0 && i < calls.length; i++) {
+    if (calls[i][0] === '' || calls[i][3] === true || ceAny(ah.cfg('claim_evidence.state_res_no_ci'), calls[i][0]) === null) continue;
+    if (ceAny(ah.cfg('claim_evidence.in_sync_res'), calls[i][1], 'im') !== null && ceAny(ah.cfg('claim_evidence.not_in_sync_res'), calls[i][1]) === null) return true;
+  }
+  return false;
+}
+
+// Rule 2 on the commands of the turn: true when something was pushed and nothing after the last push looked at CI or the merge state
+// (a no-CI repo also takes an in-sync status of its own, ceSyncedAfterPush).
+function cePushedUnchecked(cmds, cwd, tp, tools) {
   var push = ah.cfg('claim_evidence.push_res'), last = -1, i;
   for (i = 0; i < cmds.length; i++) if (cmds[i] !== '' && ceAny(push, cmds[i]) !== null) last = i;
   if (last < 0) return false;
-  var after = cmds.slice(last + 1);
-  if (ceAnyCmd(ah.cfg('claim_evidence.state_res'), after)) return false;
-  return !(ceNoCi(cwd) && ceAnyCmd(ah.cfg('claim_evidence.state_res_no_ci'), after));
+  if (ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1))) return false;
+  if (!ceNoCi(cwd)) return true;
+  var calls = ceTurnCalls(tp, tools);
+  return calls === null || !ceSyncedAfterPush(calls);
 }
 
 // The cells of one markdown table row (the outer pipes dropped).
@@ -544,7 +558,7 @@ function decide(p) {
   var cmds = null, what = null;
   if (done && tools > 0) {
     cmds = ceCommands(tpOpen, tools);
-    if (cmds !== null && cePushedUnchecked(cmds, p.cwd)) what = ah.cfg('claim_evidence.msg_pushed_what');
+    if (cmds !== null && cePushedUnchecked(cmds, p.cwd, tpOpen, tools)) what = ah.cfg('claim_evidence.msg_pushed_what');
   }
   if (what === null && claim !== null) {
     var needs = claim.row.needs;
