@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	122161	f505c3ffef49d274b160a7464af7f558b5530a8a84a0c35acb7dce5886a5e711
+doctor.toml	122206	99346ed5bce3e800843c58f8c162a8e90744348d07eb2b0784b73acb39bc106b
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -1890,7 +1890,7 @@ value = "{file}: {detail}; using the {layer} copy instead - Fix: correct the edi
 
 [doctor_msg.config_missing_keys]
 doc = "CF-03. Placeholders: {file}, {n}, {keys}."
-value = "{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is used - Fix: the owner runs `ah-engine config heal` from a plain terminal (`ah-engine doctor --repair` does this)"
+value = "{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is used - Fix: ask the owner; once they ask in chat, run `ah-engine config heal --owner-force` (or the owner runs `ah-engine config heal` from a plain terminal)"
 
 [doctor_msg.config_no_pristine]
 doc = "CF-04. Placeholder: {dir}."

@@ -56,6 +56,10 @@ case "$target" in
 esac
 cargo build --release --locked --target "$target" ${extra[@]+"${extra[@]}"} --message-format=json-render-diagnostics >"$msgs"
 
+# Test-only stand-ins (the `test-hooks` feature: e.g. the owner-force harness-process override) must never reach a shipped binary. Tests
+# enable it through dev-dependencies only; a shipped build that carries it (a normal dependency or a default feature naming it) fails here.
+"$root/scripts/check-test-hooks.sh" "$msgs" || { echo "build.sh: the release build carries the test-hooks feature" >&2; exit 1; }
+
 bin="$(artifact_from_messages "$msgs" ah-engine)" || { echo "build.sh: cargo reported no ah-engine bin artifact" >&2; exit 1; }
 tdir="$(cargo_target_dir "$root")" || { echo "build.sh: cannot resolve the cargo target directory" >&2; exit 1; }
 [ "$bin" = "$tdir/$target/release/ah-engine" ] || { echo "build.sh: cargo reports $bin but the target directory implies $tdir/$target/release/ah-engine" >&2; exit 1; }

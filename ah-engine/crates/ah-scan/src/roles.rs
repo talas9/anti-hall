@@ -7,7 +7,7 @@
 //! declare a narrower role in `ANTIHALL_ROLE`; it can never widen what the environment allows.
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
-use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli};
+use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli, for_request_current_in};
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +76,53 @@ fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
     } else {
         env.get(defaults::text("roles.builder_env")).map(str::to_string).unwrap_or_default()
     }
+}
+
+/// Owner force: why a prompt delivered with the daemon request environment `env` (its sender named, see [`resolve`]) from the
+/// session directory `cwd` (the payload's) is not the owner's consent, as the label key of the refusal; `None` when the caller is the
+/// main session or a harness's Primary, the same resolution the command-line gate makes (which runs its lookups in the caller's own
+/// directory: a lookup such as Orca's `worktree current` answers for the directory it runs in, so the daemon runs it in the
+/// session's). A workspace child, a harness child, an unresolved caller, an incomplete environment and a declared role narrower than
+/// an owner role never give consent.
+pub fn consent_refusal(env: &RequestEnv, cwd: Option<&str>) -> Option<&'static str> {
+    consent_refusal_with(env, cwd, &|map, cwd| for_request_current_in(map, cwd))
+}
+
+/// [`consent_refusal`] with the harness resolution given (`resolve(request environment map, session directory)`): the daemon passes
+/// the running plugin's harnesses ([`for_request_current_in`]); a test passes the shipped harness files with a stub host CLI.
+pub fn consent_refusal_with(
+    env: &RequestEnv,
+    cwd: Option<&str>,
+    resolve: &dyn Fn(&ah_harness::harness::detect::EnvMap, Option<&str>) -> RequestHarness,
+) -> Option<&'static str> {
+    if env.is_incomplete() {
+        return Some("owner_force.reason_unresolved");
+    }
+    let mut map = env.to_map();
+    map.insert(defaults::text("request_env.peer_pid_key").to_string(), env.peer_pid().unwrap_or(0).to_string());
+    consent_refusal_for(env, &resolve(&map, cwd.filter(|c| !c.is_empty())))
+}
+
+/// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
+pub fn consent_refusal_for(env: &RequestEnv, h: &RequestHarness) -> Option<&'static str> {
+    if env.is_incomplete() {
+        return Some("owner_force.reason_unresolved");
+    }
+    // a detection tie (several harnesses matched, none named) is no failed lookup: its own label, which the role-lookup fallback
+    // never reuses (owner_force.primary_reuse_ms covers a lookup that gave no answer, not an ambiguous harness)
+    if h.role_unresolved && h.name.is_none() && !h.tie.is_empty() {
+        return Some("owner_force.reason_tie");
+    }
+    if h.role_unresolved {
+        return Some("owner_force.reason_unresolved");
+    }
+    if h.is_child || in_workspace(env, h) {
+        return Some("owner_force.reason_child");
+    }
+    if !defaults::list("roles.owner_roles").contains(&role_for(env, h)) {
+        return Some("owner_force.reason_not_primary");
+    }
+    None
 }
 
 /// The role of a command-line caller, from its environment.
@@ -222,7 +269,22 @@ pub fn caller_is_agent(env: &RequestEnv) -> bool {
 
 /// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
 fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args) && !agent_owner_allowed(&r, verb, args, h))
+    lock_applies(verb, args, h, agent).is_some_and(|r| !agent_owner_allowed(&r, verb, args, h))
+}
+
+/// The row of `verb` when the owner-verb lock applies to this call (`[role] owner_agent_lock`, an agent caller, an owner-level call).
+fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Option<Row> {
+    if !(h.owner_agent_lock && agent) {
+        return None;
+    }
+    row(verb).filter(|r| owner_level(r, args))
+}
+
+/// Whether the owner-verb lock would refuse this call and `[role] agent_owner_allow` alone lifts it (the PreToolUse guard's twin is
+/// `roles.judge(...).viaAllow`). Such a forced call gets a one-shot grant at the hook ([`crate::ownerforce`]): the command line
+/// re-judges it and refuses it when the role lookup fails (`require_resolved_lookup`, a timeout under load), and the grant lets it run.
+pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
+    lock_applies(verb, args, h, agent).is_some_and(|r| agent_owner_allowed(&r, verb, args, h))
 }
 
 /// Whether the harness lets a resolved Primary agent run this owner-level call despite the lock (`[role] agent_owner_allow`): the
@@ -247,22 +309,72 @@ pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, a
     }
 }
 
-/// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
-pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
+/// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
+/// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
+/// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
+/// call ([`crate::ownerforce`]), and the call runs only with one. The caller runs the verb with the flag removed.
+pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool) -> Result<(), (i32, String)> {
+    let forced = crate::ownerforce::has_flag(args);
+    let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
     let h = resolve(&env);
     // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
     let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
+    forced_gate(verb, &args, forced, child_caller(&env, &h), gate_for(verb, &args, &env, &h, agent), consume)
+}
+
+/// Whether the command-line caller is positively a child (a DevSwarm workspace child or a harness's resolved child): owner force
+/// never covers it, it asks its Primary. An unresolved caller is not a child here: its grant still needs a typed prompt of a
+/// resolved Primary under the same harness process.
+pub fn child_caller(env: &RequestEnv, h: &RequestHarness) -> bool {
+    !h.role_unresolved && (h.is_child || in_workspace(env, h))
+}
+
+/// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a refusal of a forced call
+/// stands aside only for a grant `consume` finds, and never for a `child` caller (it is told to ask its Primary); every refusal
+/// names the path that works.
+pub fn forced_gate(
+    verb: &str,
+    args: &[String],
+    forced: bool,
+    child: bool,
+    judged: Result<(), (i32, String)>,
+    consume: &dyn Fn(&str, &[String]) -> bool,
+) -> Result<(), (i32, String)> {
+    match judged {
+        Ok(()) => Ok(()),
+        Err(_) if forced && !child && crate::ownerforce::verb_covered(verb) && consume(verb, args) => Ok(()),
+        Err((code, msg)) => {
+            let key = if child {
+                "owner_force.msg_child"
+            } else if forced {
+                "owner_force.msg_no_grant"
+            } else {
+                "owner_force.msg_hint"
+            };
+            Err((code, format!("{msg} {}", force_text(key))))
+        }
+    }
+}
+
+/// An owner-force text with the flag and the window filled in.
+pub fn force_text(key: &str) -> String {
+    let minutes = defaults::num("owner_force.prompt_window_ms") / defaults::num("owner_force.ms_per_minute").max(1);
+    defaults::render(key, &[("flag", &crate::ownerforce::flag()), ("minutes", &minutes)])
+}
+
+/// The role gates for an already resolved caller (the pure core of [`gate`]; tests drive it with a scripted harness).
+pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool) -> Result<(), (i32, String)> {
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
         && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
-        && !agent_owner_locked(verb, args, &h, agent)
+        && !agent_owner_locked(verb, args, h, agent)
     {
         return Ok(());
     }
-    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(refuse)?;
-    check_agent_owner_lock(verb, args, &h, agent).map_err(refuse)
+    check_for(role_for(env, h), verb, args, env, h).map_err(refuse)?;
+    check_agent_owner_lock(verb, args, h, agent).map_err(refuse)
 }

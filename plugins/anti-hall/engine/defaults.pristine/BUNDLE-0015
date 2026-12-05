@@ -2252,7 +2252,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153410	408657579f2976e1f8aacb75e80f177c5d5969aa07d4869edc477f88e84f1c60
+small_guards.toml	153387	92b2b99ef5f8e86ba07ddb594349b51bbebcd3718b9e7df7a58cab7d62bb465e
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -3149,7 +3149,7 @@ value = "update.js runs migrations and the main session must judge the result."
 
 [model_routing.msg_update_instead]
 doc = "Update-in-session block advice."
-value = "the owner runs `ah-engine update ...` from a plain terminal (agents, the main session included, are refused)."
+value = "once the owner asks for it in chat, run `ah-engine update ... --owner-force` yourself."
 
 [model_routing.msg_handover_what]
 doc = "Handover-delegation advisory headline."

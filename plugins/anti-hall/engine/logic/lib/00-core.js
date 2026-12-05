@@ -844,9 +844,12 @@ var roles = {
     return Object.keys(m).filter(function (v) { return m[v].roles.indexOf(role) >= 0; });
   },
   // null when the role may run it, else the refusal text.
-  refusal: function (role, verb, args) {
+  refusal: function (role, verb, args) { return roles.judge(role, verb, args).why; },
+  // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
+  // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist).
+  judge: function (role, verb, args) {
     var r = roles.row(verb);
-    if (r === null) return null;
+    if (r === null) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
     var owner;
@@ -862,15 +865,15 @@ var roles = {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
-    if (h !== null && h.ownerAgentLock === true && !allowed && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }))) {
-      return text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb });
-    }
+    var lockable = h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
+    var lifted = lockable && allowed;
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
-      return text.render(ah.cfg('roles.msg_refuse'), {
+      return { why: text.render(ah.cfg('roles.msg_refuse'), {
         verb: verb, role: role, allowed: pool.join(', '),
         why: ah.cfg(owner ? 'roles.msg_why_owner' : 'roles.msg_why_other'),
-      });
+      }), viaAllow: false };
     }
     if ((r.self_only || []).indexOf(role) >= 0) {
       var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
@@ -881,16 +884,16 @@ var roles = {
         if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
         else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
         if (named !== null && named !== me) {
-          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me });
+          return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me }), viaAllow: false };
         }
       }
       // the same check for a workspace id given as a bare word (`mesh read ws-2`)
       var bare = roles.bareTargets(verb, args);
       for (var j = 0; j < bare.length; j++) {
-        if (bare[j] !== me) return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me });
+        if (bare[j] !== me) return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me }), viaAllow: false };
       }
     }
-    return null;
+    return { why: null, viaAllow: lifted };
   },
   // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
   bareWords: function (args) {
@@ -983,6 +986,17 @@ var roles = {
         cur.push(c === '"' ? body.replace(/\\(.)/g, '$1') : body); has = true; i = j + 1; continue;
       }
       if (/[;&|\n)`]/.test(c)) break;
+      // a redirection is the shell's, not an argument: `2>&1`, `>/dev/null`, `< in` (a bare fd number before it goes with it)
+      if (c === '>' || c === '<') {
+        var w = cur.join('');
+        if (has && !/^[0-9]+$/.test(w)) words.push(w);
+        cur = []; has = false; i++;
+        while (i < n && /[<>]/.test(rest.charAt(i))) i++;
+        if (i < n && rest.charAt(i) === '&') { i++; while (i < n && /[0-9-]/.test(rest.charAt(i))) i++; continue; }
+        while (i < n && /[ \t]/.test(rest.charAt(i))) i++;
+        while (i < n && !/[\s;&|)`]/.test(rest.charAt(i))) i++;
+        continue;
+      }
       if (/\s/.test(c)) { if (has) words.push(cur.join('')); cur = []; has = false; i++; continue; }
       cur.push(c); has = true; i++;
     }
@@ -1003,10 +1017,29 @@ var roles = {
   },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
   // quoted text counts only where the shell would run it (quotedRuns).
+  // Owner force (roles.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
+  // and the one-shot grants the daemon mints for one command's exact forced calls of the payload's session (never the environment's).
+  forceFlag: function () { return ah.cfg('owner_force.flag'); },
+  forceStrip: function (args) { var f = roles.forceFlag(); return args.filter(function (a) { return a !== f; }); },
+  forceText: function (key) {
+    var minutes = Math.floor(ah.cfgNum('owner_force.prompt_window_ms') / Math.max(1, ah.cfgNum('owner_force.ms_per_minute')));
+    return text.render(ah.cfg(key), { flag: roles.forceFlag(), minutes: String(minutes) });
+  },
+  // One agent command's forced calls ({ verb, args } each, the flag removed) minted together: a grant for each, all or none, spending
+  // ONE consent (one prompt, one owner command). An engine binary without the batch host function mints nothing (fail closed).
+  forceMintBatch: function (p, calls) {
+    if (!ah.settings.bool('owner_force.sw_main') || typeof ahHost === 'undefined' || typeof ahHost.ownerForceMintBatch !== 'function') return false;
+    var session = p && typeof p.session_id === 'string' ? p.session_id : '', cwd = p && typeof p.cwd === 'string' ? p.cwd : '';
+    if (session === '' || cwd === '' || calls.length === 0) return false;
+    var list = calls.map(function (c) { return [c.verb, c.args]; });
+    try { return ahHost.ownerForceMintBatch(session, JSON.stringify(list), cwd) === true; } catch (e) { return false; }
+  },
   invocations: function (cmd) {
-    var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, bin = ah.cfg('roles.engine_bin');
+    var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, progs = ah.cfg('owner_force.engine_programs');
     for (var i = 0; i < hits.length; i++) {
-      var at = cmd.lastIndexOf(bin, hits[i][1]);
+      // where the program name of this match starts (`ah-engine`, or `ah-hook` which runs it)
+      var at = -1;
+      for (var pi = 0; pi < progs.length; pi++) { var a = cmd.lastIndexOf(progs[pi], hits[i][1]); if (a >= hits[i][0] && a > at) at = a; }
       if (spans === null) spans = roles.quotedSpans(cmd);
       var q = null;
       for (var si = 0; si < spans.length; si++) { var x = spans[si]; if (at > x.s && at < x.e && (q === null || x.s >= q.s)) q = x; }
@@ -1019,6 +1052,97 @@ var roles = {
       if (toks.length > 0) out.push({ verb: toks[0], args: toks.slice(1) });
     }
     return out;
+  },
+  // ---- Owner force, review P0-1: engine calls after shell normalisation, never on literal text. `invocations` above keys the grant
+  // (its words match the command line's argv for the plain spellings); `engineCalls` reads what the shell will run: quotes and
+  // backslashes removed (laneWaste.split), wrappers, keywords and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies
+  // read as commands, a heredoc fed to a shell read as its script (any other heredoc is text), and variables the command assigns
+  // (`x=engine; ah-$x`, `export ev=...`) resolved. Lists: owner_force.engine_programs, owner_force.assign_words, lane_waste.*.
+  isEngineProgram: function (word) { return ah.cfg('owner_force.engine_programs').indexOf(shellScan.basename(word)) >= 0; },
+  // A word the shell still builds at run time: an unresolved variable or a substitution.
+  dynamicWord: function (w) { return /[$`]/.test(w); },
+  // `w` with every `$NAME` / `${NAME}` of `vars` replaced by its value; any other expansion is kept (the word stays dynamic).
+  expandVars: function (w, vars) {
+    return String(w).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, function (m, a, b) {
+      var k = a || b;
+      return Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m;
+    });
+  },
+  // The variables `cmd` assigns as plain NAME=value words (a list element of assignments, the assignments in front of a command, or the
+  // arguments of an owner_force.assign_words builtin), each value resolved with what was assigned before it. More than the shell keeps
+  // (a prefix assignment is the command's environment only): reading more variables can only find more calls.
+  assignedVars: function (cmd, vars) {
+    var segs = laneWaste.split(cmd), aw = ah.cfg('owner_force.assign_words');
+    for (var s = 0; s < segs.length; s++) {
+      var w = segs[s].words, i = w.length > 0 && aw.indexOf(w[0]) >= 0 ? 1 : 0;
+      for (; i < w.length; i++) {
+        if (i > 0 && aw.indexOf(w[0]) >= 0 && w[i].charAt(0) === '-') continue;
+        var m = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(w[i]);
+        if (!m) break;
+        vars[m[1]] = roles.expandVars(m[2], vars);
+      }
+    }
+    return vars;
+  },
+  // `cmd` with every heredoc span blanked (its body is text for `cat`, `tee`, a commit message), and the bodies that run: those fed to a
+  // shell or script word (roles.quotedRuns), and the `$(...)` substitutions of an unquoted one.
+  heredocSplit: function (cmd) {
+    var spans = roles.quotedSpans(cmd), text = cmd, runs = [];
+    for (var i = 0; i < spans.length; i++) {
+      var q = spans[i];
+      if (q.kind !== 'h') continue;
+      var nl = cmd.indexOf('\n', q.s), body = nl >= 0 && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
+      if (roles.quotedRuns(cmd, q, q.s)) runs.push(body);
+      else if (!q.quoted) { var subs = ahHost.shellSubstitutions(body); for (var j = 0; j < subs.length; j++) runs.push(subs[j]); }
+      text = text.slice(0, q.s) + text.slice(q.s, q.e).replace(/[^\n]/g, ' ') + text.slice(q.e);
+    }
+    return { text: text, runs: runs };
+  },
+  // Every engine call `cmd` runs as { program, verb, args, hook, dynamic }, and every command whose program the shell builds at run time
+  // (dynamic, verb null). `hook`: the call feeds a hook event (`ah-engine hook ...`, or the launcher with a first word that is no verb).
+  // `dynamic` on an engine call: its verb is built at run time. A program path whose last component names the engine counts as the engine.
+  engineCalls: function (cmd) {
+    var out = [], maxDepth = ah.cfgNum('lane_waste.max_depth');
+    var launcher = ah.cfg('owner_force.launcher_program'), verbRe = ah.cfg('owner_force.launcher_verb_re'), hookVerb = ah.cfg('owner_force.hook_verb');
+    var shells = ah.cfg('lane_waste.shells'), evals = ah.cfg('lane_waste.eval_words'), flagRe = ah.cfg('lane_waste.script_flag_re');
+    var visit = function (raw, depth, vars) {
+      if (depth > maxDepth || typeof raw !== 'string' || raw.trim() === '') return;
+      var hd = roles.heredocSplit(raw), text = hd.text;
+      vars = roles.assignedVars(text, vars);
+      var cmds = laneWaste.commands(text, 0);
+      for (var i = 0; i < cmds.length; i++) {
+        // a script a shell or eval runs (laneWaste.commands lists its commands right after) assigns variables its commands read
+        var w0 = shellScan.basename(cmds[i].words[0] || '');
+        if (evals.indexOf(w0) >= 0) roles.assignedVars(cmds[i].words.slice(1).join(' '), vars);
+        if (shells.indexOf(w0) >= 0) {
+          for (var a = 1; a + 1 < cmds[i].words.length; a++) if (ah.re.test(flagRe, 'r', cmds[i].words[a])) roles.assignedVars(cmds[i].words[a + 1], vars);
+        }
+        var words = cmds[i].words.map(function (w) { return roles.expandVars(w, vars); });
+        if (words.length === 0) continue;
+        var prog = words[0], base = shellScan.basename(prog);
+        var engine = roles.isEngineProgram(prog) && !roles.dynamicWord(base);
+        if (!engine) {
+          if (roles.dynamicWord(prog)) out.push({ program: prog, verb: null, args: words.slice(1), hook: false, dynamic: true });
+          continue;
+        }
+        var rest = laneWaste.stripRedirects(words.slice(1));
+        var launcherEvent = base === launcher && (rest.length === 0 || !ah.re.test(verbRe, 'r', rest[0]));
+        var k = 0;
+        while (k < rest.length && rest[k].charAt(0) === '-') k++;
+        var verb = k < rest.length ? rest[k] : '';
+        out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb) });
+      }
+      var subs = ahHost.shellSubstitutions(text).concat(hd.runs);
+      for (var j = 0; j < subs.length; j++) visit(subs[j], depth + 1, vars);
+    };
+    visit(cmd, 0, {});
+    return out;
+  },
+  // Whether the words of a command built at run time make it an owner-force or hook call: the force flag, the hook verb, a hook event
+  // name or one of owner_force.dynamic_markers (also as `--marker=value`).
+  forceRelevant: function (words) {
+    var marks = [roles.forceFlag(), ah.cfg('owner_force.hook_verb')].concat(ah.cfg('owner_force.dynamic_markers'), ah.cfg('owner_force.hook_events'));
+    return words.some(function (w) { return marks.some(function (m) { return w === m || w.indexOf(m + '=') === 0; }); });
   },
 };
 

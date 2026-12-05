@@ -877,6 +877,11 @@ pub fn ctl(verb: &str) -> Option<String> {
     ctl_body(&paths::socket(), &format!("CTL {verb}\n"))
 }
 
+/// Send a control verb to the daemon of the account's own state directory only ([`paths::owner_socket`]), never one an override names.
+pub fn ctl_owner(verb: &str) -> Option<String> {
+    ctl_body(&paths::owner_socket()?, &format!("CTL {verb}\n"))
+}
+
 /// The daemon's own status JSON, or what the state dir says when it is down.
 pub fn status_value() -> serde_json::Value {
     if let Some(v) = ctl("status").and_then(|s| serde_json::from_str(&s).ok()) {

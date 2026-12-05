@@ -936,16 +936,16 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     }
     for verb in roles::verbs() {
         for owner_arg in roles::row(verb).unwrap().owner_args {
-            if (verb, owner_arg) == ("devswarm", "archive") {
-                continue; // the one reversible form the Orca file lets a resolved Primary run (below)
+            if h.agent_owner_allow.iter().any(|e| e.split_whitespace().eq([verb, owner_arg])) {
+                continue; // a reversible form the Orca file lets a resolved Primary run (`[role] agent_owner_allow`, below)
             }
             assert!(roles::check_agent_owner_lock(verb, &args(&[owner_arg]), &h, true).is_err(), "agent: {verb} {owner_arg}");
             assert!(roles::check_agent_owner_lock(verb, &args(&[owner_arg]), &h, false).is_ok(), "human: {verb} {owner_arg}");
         }
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
-    // `[role] agent_owner_allow = ["devswarm archive"]`: the resolved Primary agent may archive, nothing else owner-level
-    assert_eq!(h.agent_owner_allow, vec!["devswarm archive".to_string()]);
+    // `[role] agent_owner_allow`: the resolved Primary agent may archive (and unarchive a host workspace), nothing else owner-level
+    assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive", "workspace unarchive"].map(String::from).to_vec());
     assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive", "--id", "w"]), &h, true).is_ok(), "a resolved Primary may archive");
     for refused in [&["prune"][..], &["plan-prune"], &["recover"], &["skip"], &["archive-ignore"], &["archive", "prune"], &["prune", "archive"]] {
         assert!(roles::check_agent_owner_lock("devswarm", &args(refused), &h, true).is_err(), "devswarm {refused:?} stays locked");
@@ -965,6 +965,17 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         "an unresolved caller is refused archive"
     );
     assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &h, false).is_ok(), "a human keeps it");
+    // "allowed via the owner allowlist" (the hook mints a grant for such a forced call): only a resolved Primary agent's listed form
+    for (verb, a) in [("devswarm", &["archive", "--id", "w"][..]), ("workspace", &["archive"]), ("workspace", &["unarchive"])] {
+        assert!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: lifted by the allowlist");
+    }
+    for (verb, a) in [("status", &[][..]), ("mesh", &["read", "--id", "x"]), ("devswarm", &["prune"]), ("mesh", &["dump"])] {
+        assert!(!roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: plainly allowed or locked, not lifted");
+    }
+    assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &h, false), "a human is never locked: nothing lifted");
+    for other in [&child, &unresolved] {
+        assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), other, true), "a child or unresolved caller");
+    }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
     assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
     // the agent test is the engine's own: the markers a declared mesh sender is held to
