@@ -219,6 +219,17 @@ mod tests {
     }
 
     #[test]
+    fn the_role_guards_text_lists_cover_every_plugin_root_variable_and_the_flag() {
+        // the hook's defence-in-depth text check (#1141 P1-B) names every way the engine takes a plugin root (#1282 is the fix)
+        let env = crate::defaults::list("mesh_write.roles_guarded_env");
+        let covers = |name: &str| env.iter().any(|g| g.strip_suffix('*').map_or(*g == name, |prefix| name.starts_with(prefix)));
+        for name in ROOT_ENVS {
+            assert!(covers(name), "{name} is missing from mesh_write.roles_guarded_env");
+        }
+        assert!(crate::defaults::list("mesh_write.roles_guarded_flags").contains(&CLIENT_ROOT_ARG), "{CLIENT_ROOT_ARG}");
+    }
+
+    #[test]
     fn the_state_dir_matches_the_shipped_path_settings() {
         // single-threaded env mutation is fine: these names are not read by another in-process test
         let home = crate::defaults::env_var("home");
