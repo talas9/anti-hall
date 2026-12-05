@@ -1196,6 +1196,7 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "git log --grep \"ah-engine migrate\"",
         "cd /tmp && git commit -m \"ah-engine migrate fix\"",
         "echo \"ah-engine migrate\"",
+        "rg \"ah-engine migrate\" docs/",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
