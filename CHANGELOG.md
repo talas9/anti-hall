@@ -8,6 +8,8 @@ the update.
 
 ## Unreleased
 
+- Capacity holds (#1257, Claude and Codex share the one engine): git long options are matched by their unambiguous prefixes (`git fetch --forc`, `--refm=+a:b`, `--prune-t`, `git clean --forc`, `git reset --har` ... are held like the full spelling); the `remote.*.fetch` `+refspec` exemption now requires exactly one `:` and a destination under `refs/remotes/` without `..` (new `unless_dest` / `dest_deny` keys of a `git.config_holds` row), so `+a:refs/remotes/x:refs/heads/main` and `+refs/heads/*:refs/remotes/../heads/*` are held; a `queued` heartbeat older than `client.heartbeat_stale_ms` no longer keeps the call out of the slow path; and a call that waited behind a reported queue stops being held after `client.queue_hold_max_ms` (new, 900000), so a stuck queue cannot hold risky calls forever. Corpus rows added.
+- Orca command guard (#1261): `orchestration run-use` and `run-create` join the `destructive` verbs of `harness/orca.toml`, so an agent cannot re-bind a terminal to another Run (the Orca coordinator allowance for worker-stop/worker-abandon is not shipped: it waits for #1141's process-based Primary proof).
 - Orca turn-interrupt forms are now held for every agent role, with `terminal send --interrupt` back to the full block (#1271, #1259, #1260).
 - One self-identity resolver now lets an Orca child agent heartbeat itself and stop (#1274, #1270).
 - ah-engine version bumped to 0.3.47.

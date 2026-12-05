@@ -255,7 +255,7 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
 # Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
 # command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
 # `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary

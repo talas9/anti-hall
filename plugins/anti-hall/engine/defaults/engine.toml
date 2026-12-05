@@ -872,6 +872,13 @@ value = 300000
 env = "AH_ENGINE_LOAD_HOLD_MAX_MS"
 unit = "ms"
 
+[client.queue_hold_max_ms]
+doc = "#1257: client.load_hold_max_ms for a call that waited behind a queue the daemon reported (a fresh `queued` or idle beat, so the daemon is answering: accepted work waits for a worker). A deep queue is load and is held at the usual cap's longer bound; a queue that outlasts this (accepted work, no busy worker, a live watchdog: stuck) treats the daemon as down, so the call passes and risky calls are not held for as long as it lasts. The run is the one files.load_hold_since records (a gap longer than client.load_hold_gap_ms starts a new one). 0 = no cap."
+value = 900000
+min = 0
+env = "AH_ENGINE_QUEUE_HOLD_MAX_MS"
+unit = "ms"
+
 [client.load_hold_gap_ms]
 doc = "#905: the longest gap between two holds of the same hold run (files.load_hold_since); a hold after a longer gap starts a new run, so an old run nothing answered after never lets the next risky call through when client.load_hold_max_ms is reached."
 value = 60000

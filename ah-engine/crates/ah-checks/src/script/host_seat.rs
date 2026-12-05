@@ -369,6 +369,8 @@ mod tests {
             ("orca terminal close --all", Some("destructive")),
             ("orca orchestration reset", Some("destructive")),
             ("orca orchestration worker-stop --dispatch a", Some("destructive")),
+            ("orca orchestration run-use --run r1", Some("destructive")),
+            ("orca orchestration run-create --spec x", Some("destructive")),
             ("orca terminal switch", Some("focus_steal")),
             ("orca terminal focus", Some("focus_steal")),
             ("orca worktree create --focus", Some("focus_steal")),

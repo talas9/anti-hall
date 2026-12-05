@@ -2136,7 +2136,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	58624	63e241e9e98a07b32d835025e54853eff980a097c4ec4db14d0a3d5605c3a885
+command.toml	58599	e7e91de658ec1825c7f2a88a53c5872f5226bc5389206e70126d15a8e3e66c0c
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2210,8 +2210,8 @@ value = ["grep", "sed", "awk"]
 # ---- heavy commands -----------------------------------------------------------------------------------------------
 
 [command.read_only_subcommands]
-doc = "Exact gh/git argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
-value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["ls-remote"] }
+doc = "Exact gh argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
+value = { gh = ["release view", "release list", "run list", "run view", "pr checks"] }
 
 [command.read_only_global_value_flags]
 doc = "gh global options taking a value before a read-only subcommand; git uses its existing global-option parser."
