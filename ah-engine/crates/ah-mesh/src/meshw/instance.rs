@@ -404,4 +404,70 @@ mod tests {
             }
         }
     }
+
+    /// #1268 review P2-1/2/3: a committed merge whose descriptor writes failed replays to completion (`migratedTo` written); a
+    /// store-namespace reader row recomputed against a destination with mail never skips a message; NDJSON rows are not moved.
+    #[test]
+    fn merge_replay_finishes_descriptors_and_reader_rows_never_skip_mail() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("instance-merge-replay-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let inv = Inv {
+            home: home.clone(),
+            write_home: home.clone(),
+            env: HashMap::new(),
+            cwd: "/".into(),
+            now: 1_795_000_000_000,
+            stdin: None,
+            store_override: None,
+        };
+        common::init_new_store(&inv, "repo-key").unwrap();
+        let store = common::open_store(&inv, "repo-key").unwrap();
+        let (old, new) = ("legacy-replay", "instance-replay");
+        store.upsert_registry(&RegistryRow { id: old.into(), ..RegistryRow::default() }, inv.now, |_, _| true).unwrap();
+        store.upsert_registry(&RegistryRow { id: new.into(), ..RegistryRow::default() }, inv.now, |_, _| true).unwrap();
+        // interleaved ids: l0 d0 l1 d1 l2 d2
+        for (to, h) in [(old, "l0"), (new, "d0"), (old, "l1"), (new, "d1"), (old, "l2"), (new, "d2")] {
+            store.append_message(to, inv.now, Some(h), h).unwrap();
+        }
+        let put = |partition: &str, ns: &str, reader: &str, value: i64| CursorPut {
+            partition: partition.into(),
+            ns: ns.into(),
+            reader: reader.into(),
+            value,
+            retired_line: None,
+            updated_at: inv.now,
+        };
+        // legacy reader read l0 and l1 (offset 2); destination reader "peer" read d0; NDJSON row at 5 on the legacy inbox
+        store
+            .reader_cursor_txn(&[put(old, "store", "reader", 2), put(old, "store", "peer", 1), put(old, "nd", "reader", 5), put(new, "store", "peer", 1)])
+            .unwrap();
+        assert!(store.merge_instance_id(old, new, true).unwrap());
+        let rows = store.reader().reader_cursors(new).unwrap();
+        let at = |reader: &str| rows.iter().find(|r| r["ns"] == "store" && r["reader"] == reader).map(|r| r["value"].as_i64().unwrap());
+        // "reader": unread of legacy starts at l2 (id 5), destination has no row so d0 (id 2) is unread: merged offset = 1 (only l0)
+        assert_eq!(at("reader"), Some(1), "the unread d0 stays unread");
+        // "peer": legacy first unread l1 (id 3), destination first unread d1 (id 4): offset = ids below 3 = l0, d0 = 2
+        assert_eq!(at("peer"), Some(2));
+        assert!(rows.iter().all(|r| r["ns"] != "nd"), "NDJSON rows are not moved onto the destination");
+        assert_eq!(store.reader().reader_cursors(old).unwrap().len(), 1, "the NDJSON row stays with its legacy inbox");
+        // replay with nothing left to move still answers true
+        assert!(store.merge_instance_id(old, new, true).unwrap());
+        assert_eq!(store.reader().last_messages(new, 10).unwrap().len(), 6);
+
+        // the descriptor writes after a committed merge failed: a replay of the whole call writes `migratedTo`
+        let legacy = serde_json::json!({"id":old,"ownerKey":"repo-key","mailboxHandle":"mail-one","workspaceInstance":"wt2:local:replay"});
+        super::super::pull::write_descriptor(&inv, old, &OVal::parse(&legacy.to_string()).unwrap()).unwrap();
+        let dest = serde_json::json!({"id":new,"ownerKey":"repo-key","workspaceInstance":"wt2:local:replay"});
+        super::super::pull::write_descriptor(&inv, new, &OVal::parse(&dest.to_string()).unwrap()).unwrap();
+        assert!(ident::read_descriptor(&home, old).unwrap().get("migratedTo").is_none());
+        let mut caller = RequestHarness::default();
+        caller.child_identity_field = Some("mesh_workspace_id".into());
+        caller.identity.insert("mesh_workspace_id".into(), Some(new.into()));
+        caller.identity.insert("legacy_mesh_workspace_id".into(), Some(old.into()));
+        caller.identity.insert("workspace_instance".into(), Some("wt2:local:replay".into()));
+        migrate_with(&inv, new, &caller, Some("mail-one")).unwrap();
+        assert_eq!(ident::read_descriptor(&home, old).unwrap().get("migratedTo"), Some(&OVal::Str(new.into())));
+        assert_eq!(ident::read_descriptor(&home, new).unwrap().get("migratedFrom"), Some(&OVal::Str(old.into())));
+    }
 }

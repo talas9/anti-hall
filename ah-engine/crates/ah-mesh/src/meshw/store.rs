@@ -363,10 +363,15 @@ impl MeshStore {
 
     /// Merge a witnessed legacy identity into a destination this instance already registered, loss-free and atomically
     /// (`mesh_write.instance_merge_sql`). A destination not `owned` by the instance merges only while it holds no mail or read
-    /// position; otherwise nothing changes and the answer is false.
+    /// position; otherwise nothing changes and the answer is false. An old id with no rows left is a replay of a committed merge: true.
     pub fn merge_instance_id(&self, old: &str, new: &str, owned: bool) -> Res<bool> {
         let merged = retry_busy(|| {
             let tx = self.conn().unchecked_transaction()?;
+            // The merge already committed (the descriptor writes after it failed or crashed): nothing is left to move, so the
+            // caller replays and finishes the descriptors.
+            if !tx.query_row(defaults::text("mesh_write.instance_source_sql"), [old], |r| r.get::<_, bool>(0))? {
+                return Ok(true);
+            }
             if !owned && tx.query_row(defaults::text("mesh_write.instance_destination_busy_sql"), [new], |r| r.get::<_, bool>(0))? {
                 return Ok(false);
             }
