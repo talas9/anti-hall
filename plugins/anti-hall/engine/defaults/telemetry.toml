@@ -950,6 +950,10 @@ value = { kind = "gauge", unit = "bytes", labels = [] }
 doc = "Times the live heap rose by more than mem_gate.burst_bytes within mem_gate.burst_window_ms (a transient allocation spike, whatever caused it)."
 value = { kind = "counter", unit = "bursts", labels = [] }
 
+[metric.devswarm_child_gate_fail_open]
+doc = "Stops the devswarm-child-gate let through instead of blocking because it could not ask for anything the child can do (#1270: a lock never deadlocks), by reason (devswarm_gates.cg_fail_open_self_unresolved: the child's own workspace id did not resolve)."
+value = { kind = "counter", unit = "stops", labels = ["reason"] }
+
 [metric.ask_guard_denied]
 doc = "AskUserQuestion calls the ask guard refused outright because the session kind never asks the user (GH #694), by kind (child, primary)."
 value = { kind = "counter", unit = "calls", labels = ["kind"] }
