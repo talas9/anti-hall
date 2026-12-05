@@ -53,11 +53,11 @@ pub type Derive<'a> = &'a dyn Fn(&str, &Value) -> Option<Value>;
 /// The settings key of the refusal text for why the Primary guard stops a write on `id`, or `None` when it may go ahead. A
 /// target is allowed only on positive evidence that it is a child workspace: a Primary (the main checkout or the registered
 /// seat), an unresolved record or no record at all refuses (fail closed), and so does the caller's own workspace.
-fn verdict(rec: Option<&WorkspaceRecord>, self_id: Option<&str>, id: &str) -> Option<&'static str> {
-    if self_id == Some(id) {
+fn verdict(rec: Option<&WorkspaceRecord>, own_workspace: bool, id: &str) -> Option<&'static str> {
+    if own_workspace {
         return Some("workspace.refuse_self");
     }
-    match rec.map(|r| r.role) {
+    match rec.filter(|r| r.id == id).map(|r| r.role) {
         Some(Role::Child) => None,
         Some(Role::Primary) => Some("workspace.refuse_primary"),
         _ => Some("workspace.refuse_unresolved"),
@@ -74,13 +74,14 @@ fn guard(h: &super::Harness, reg: &load::Registry, env: &EnvMap, id: &str, deriv
     let args = BTreeMap::from([("id".to_string(), id.to_string())]);
     let req = Request { op: &info, args, passthrough: Vec::new(), caller: Caller::Agent, env, cwd: None, own_bin: false, known_bin_only: false };
     let out = op::run(h, &Table::current(), &req, &System::configured(), &FileSink);
-    let rec = if out.ok {
+    if !out.ok {
+        return Some(defaults::render("workspace.refuse_lookup", &[("id", &id), ("detail", &out.detail)]));
+    }
+    let rec = {
         let rows = h.file.ops.get(&info).and_then(|o| o.parse.as_ref()).and_then(|p| p.rows.clone()).unwrap_or_default();
         serde_json::from_str::<Value>(&out.raw).ok().and_then(|doc| super::parse::first(&doc, &rows)).and_then(|row| record::build(&h.file, &row, derive))
-    } else {
-        None
     };
-    verdict(rec.as_ref(), me.workspace_id(), id).map(|key| defaults::render(key, &[("id", &id)]))
+    verdict(rec.as_ref(), me.owns_workspace(&h.file, id), id).map(|key| defaults::render(key, &[("id", &id)]))
 }
 
 /// Run `workspace` with the words after it.
@@ -93,7 +94,7 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
     };
     let owner = defaults::list("workspace.owner_verbs").contains(&verb);
     let id = flag(rest, defaults::text("workspace.id_flag"));
-    if id.is_none() && defaults::list("workspace.id_verbs").contains(&verb) {
+    if id.as_deref().is_none_or(|id| id.trim().is_empty()) && (owner || defaults::list("workspace.id_verbs").contains(&verb)) {
         return fail(json_out, &defaults::render("workspace.err_missing_id", &[("verb", &verb), ("flag", &defaults::text("workspace.id_flag"))]), usage);
     }
     let env: EnvMap = std::env::vars().collect();
@@ -108,7 +109,9 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
         Resolution::None => return fail(json_out, &none(), failed),
     };
     // the Primary guard: an owner write on a named workspace is checked before its op is rendered
-    if let Some(why) = id.as_deref().filter(|_| owner).and_then(|id| guard(&h, &reg, &env, id, derive)) {
+    if let Some(why) =
+        id.as_deref().filter(|_| owner && h.file.ops.get(op_name).is_some_and(|op| !op.unavailable)).and_then(|id| guard(&h, &reg, &env, id, derive))
+    {
         return fail(json_out, &why, failed);
     }
     let mut args: BTreeMap<String, String> = BTreeMap::new();
@@ -159,10 +162,11 @@ mod tests {
 
     #[test]
     fn guard_refuses_main_self_and_unresolved_but_allows_a_child() {
-        assert_eq!(verdict(Some(&rec(Role::Primary)), None, "w"), Some("workspace.refuse_primary"));
-        assert_eq!(verdict(Some(&rec(Role::Child)), None, "w"), None);
-        assert_eq!(verdict(Some(&rec(Role::Child)), Some("w"), "w"), Some("workspace.refuse_self"));
-        assert_eq!(verdict(Some(&rec(Role::Unresolved)), None, "w"), Some("workspace.refuse_unresolved"));
-        assert_eq!(verdict(None, None, "w"), Some("workspace.refuse_unresolved"));
+        assert_eq!(verdict(Some(&rec(Role::Primary)), false, "w"), Some("workspace.refuse_primary"));
+        assert_eq!(verdict(Some(&rec(Role::Child)), false, "w"), None);
+        assert_eq!(verdict(Some(&rec(Role::Child)), true, "w"), Some("workspace.refuse_self"));
+        assert_eq!(verdict(Some(&rec(Role::Unresolved)), false, "w"), Some("workspace.refuse_unresolved"));
+        assert_eq!(verdict(Some(&rec(Role::Child)), false, "other"), Some("workspace.refuse_unresolved"));
+        assert_eq!(verdict(None, false, "w"), Some("workspace.refuse_unresolved"));
     }
 }

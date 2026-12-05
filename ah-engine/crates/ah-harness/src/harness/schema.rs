@@ -333,6 +333,8 @@ pub struct Cond {
     /// Holds when the value is present and not blank.
     #[serde(default)]
     pub nonblank: bool,
+    /// Require a JSON boolean and match its value. A non-boolean is missing evidence.
+    pub bool_equals: Option<bool>,
     /// Holds when the value equals this.
     #[serde(default)]
     pub equals: Option<String>,
@@ -522,6 +524,8 @@ pub struct Parse {
     /// A dotted path that must be true for the call to count as ok.
     #[serde(default)]
     pub ok_when: Option<String>,
+    /// Dotted alternatives for the host failure text, preferred over stderr.
+    pub error_text: Option<String>,
     /// A rows path whose `[]` field, when present, must be a list: an object, string, number or `null` there is a malformed answer
     /// (a parse error), not zero rows. The same opt-in also requires `ok_when` to be a real JSON boolean (a string, number, `null` or a missing
     /// field is a malformed envelope, never success). Off by default, so a mapping keeps the lenient reading unless it opts in.

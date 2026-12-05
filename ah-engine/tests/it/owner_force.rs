@@ -614,8 +614,10 @@ fn only_a_resolved_primary_or_main_session_prompt_is_consent() {
 }
 
 /// The answers of the scratch Orca CLI behind the real request path (`orca worktree current --json`).
-const ORCA_PRIMARY: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","repoId":"r","parentWorktreeId":null}}}"#;
-const ORCA_CHILD: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","repoId":"r","parentWorktreeId":"repo::/main"}}}"#;
+const ORCA_PRIMARY: &str =
+    r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","repoId":"r","isMainWorktree":true,"parentWorktreeId":null}}}"#;
+const ORCA_CHILD: &str =
+    r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","repoId":"r","isMainWorktree":false,"parentWorktreeId":"repo::/main"}}}"#;
 
 /// A scratch Orca host CLI whose answer is the content of `<dir>/answer` (`fail` = exit 1, `slow` = sleep past the op timeout),
 /// and the SHIPPED `orca.toml` with only its known location pointed at it (never the host's real install) and its role-lookup op
