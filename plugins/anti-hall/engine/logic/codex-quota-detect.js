@@ -69,13 +69,14 @@ function cxResultObject(value) {
 }
 
 // Scan result text values, preserving structured false error flags as successful metadata.
-function cxResultFailure(value) {
+function cxResultFailure(value, key) {
   if (typeof value === 'string') {
+    if (cxT('recovery_review_keys').indexOf(key) >= 0) return false; // review text is not a failure signal
     var object = cxResultObject(value);
     return object === null ? new RegExp(cxT('recovery_failure_re'), 'i').test(value) : cxResultFailure(object);
   }
-  if (Array.isArray(value)) return value.some(cxResultFailure);
-  if (jx.isObj(value)) return Object.keys(value).some(function (key) { return cxResultFailure(value[key]); });
+  if (Array.isArray(value)) return value.some(function (v) { return cxResultFailure(v, key); });
+  if (jx.isObj(value)) return Object.keys(value).some(function (k) { return cxResultFailure(value[k], k); });
   return false;
 }
 
@@ -83,7 +84,7 @@ function cxResultFailure(value) {
 function cxSuccessfulResult(p) {
   if (p.is_error === true || p.tool_input.run_in_background === true) return false;
   var values = [p.tool_response, p.tool_output], success = false;
-  if (values.some(cxResultFailure)) return false;
+  if (values.some(function (v) { return cxResultFailure(v); })) return false;
   for (var i = 0; i < values.length; i++) {
     var value = values[i];
     if (cxMentions(value)) return false; // a skipped result part must never conceal quota evidence during recovery

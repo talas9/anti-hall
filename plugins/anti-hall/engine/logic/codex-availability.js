@@ -108,11 +108,11 @@ function cxRecoverQuota(home, at) {
   return cxWriteRecord(raw);
 }
 
-// Inspect bounded newest rollouts, skipping the active transcript and files without rate-limit observations.
+// Inspect bounded newest rollouts (the active one included); the newest reading wins, files without rate-limit observations are skipped.
 function cxRolloutRecovery(home, p) {
   var raw = cxReadRaw(home), q = raw && raw.quota;
   if (!jx.isObj(q) || q.available === true || typeof q.until !== 'number' || q.until <= ah.clock.now() || typeof q.recordedAt !== 'number' || !isFinite(q.recordedAt)) return true;
-  var excluded = typeof p.transcript_path === 'string' ? [p.transcript_path] : [];
+  var excluded = [];
   for (var attempt = 0; attempt < cxN('recovery_rollout_count'); attempt++) {
     var newest = ah.fs.newestFile(home + '/' + cxT('recovery_sessions_dir'), cxT('rollout_prefix'), cxT('rollout_suffix'), cxN('recovery_max_depth'), excluded);
     if (newest === null) return true;

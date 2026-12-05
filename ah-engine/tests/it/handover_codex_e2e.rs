@@ -458,7 +458,7 @@ fn codex_quota_flagged_or_other_bucket_keeps_notice() {
 }
 
 #[test]
-fn codex_quota_skips_active_and_empty_rollouts() {
+fn codex_quota_newest_active_rollout_reading_keeps_outage() {
     let e = Env::new("quota-rollout-fallback");
     quota_fixture(&e);
     let old = e.write("home/.codex/sessions/rollout-older.jsonl", &rate_limit_event("2025-01-02T00:00:00Z", serde_json::json!({"used_percent":20}), serde_json::json!({"used_percent":40})));
@@ -468,7 +468,7 @@ fn codex_quota_skips_active_and_empty_rollouts() {
     let payload = serde_json::json!({"session_id":"fallback", "cwd":e.dir, "transcript_path":active, "hook_event_name":"SessionStart"});
     let (code, out, err) = e.run("SessionStart", "codex-availability", true, &payload.to_string(), &[("PATH", "/usr/bin:/bin")]);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert!(!out.contains("Codex unavailable until") && !out.contains("NODE-RAN"), "{out}");
+    assert!(out.contains("Codex unavailable until") && !out.contains("NODE-RAN"), "{out}");
 }
 
 #[test]

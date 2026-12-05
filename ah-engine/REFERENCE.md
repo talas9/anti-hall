@@ -5283,7 +5283,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.recovery_limit_id` | `codex` |  |  | Codex account rate-limit bucket eligible to recover the shared outage. |
 | `codex_handover.recovery_limit_percent` | `100` |  |  | Usage percentage at which a reported Codex quota window is exhausted. |
 | `codex_handover.recovery_max_depth` | `3` |  |  | Maximum directory depth below the Codex sessions root (year/month/day). |
-| `codex_handover.recovery_rollout_count` | `8` |  |  | Maximum completed rollout candidates inspected for rate-limit evidence, excluding the active transcript. |
+| `codex_handover.recovery_review_keys` | `rawOutput, reasoningSummary` |  |  | Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage. |
+| `codex_handover.recovery_rollout_count` | `8` |  |  | Maximum completed rollout candidates inspected for rate-limit evidence, newest first, the active transcript included. |
 | `codex_handover.recovery_sessions_dir` | `.codex/sessions` |  |  | Codex live rollout directory relative to HOME. |
 | `codex_handover.recovery_tail_bytes` | `1048576` |  | bytes | Maximum tail bytes inspected for the newest Codex rate-limit observation. |
 | `codex_handover.recovery_windows` | `primary, secondary` |  |  | Codex rate-limit windows checked for headroom. Every reported window must have headroom. |

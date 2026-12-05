@@ -61,9 +61,14 @@ test('completed wrappers and failures preserve outage, companion success recover
   }
   f.result({ status: 0, rawOutput: 'Review finished.' });
   assert.equal(f.quota().available, false);
-  f.result({ status: 0, threadId: 'thread', rawOutput: 'Network connection failed' });
+  f.result({ status: 0, threadId: 'thread', error: 'Network connection failed' });
   assert.equal(f.quota().available, false);
   f.result({ status: 0, threadId: 'thread', rawOutput: 'Review finished.' });
+  assert.equal(f.quota().available, true);
+});
+test('review text mentioning error does not block recovery', () => {
+  const f = fixture();
+  f.result({ status: 0, threadId: 'thread', rawOutput: 'Found an error handling bug in the diff.', reasoningSummary: 'network error path reviewed' });
   assert.equal(f.quota().available, true);
 });
 test('blocking rate-limit flags and another bucket prevent recovery', () => {
@@ -73,10 +78,15 @@ test('blocking rate-limit flags and another bucket prevent recovery', () => {
     assert.equal(f.quota().available, false);
   }
 });
-test('active rollout is skipped and newest empty rollout falls back to headroom', () => {
+test('newest reading in the active rollout wins over older headroom', () => {
   const f = fixture(); f.rollout('headroom', {}, -3000);
-  const empty = f.rollout('empty', {}, -2000); fs.writeFileSync(empty, '{}\n');
   const active = f.rollout('active', { primary: { used_percent: 100 } });
+  f.context.cxRolloutRecovery(f.home, { transcript_path: active });
+  assert.equal(f.quota().available, false);
+});
+test('newest empty rollout falls back to headroom', () => {
+  const f = fixture(); f.rollout('headroom', {}, -3000);
+  const active = f.rollout('active', {}); fs.writeFileSync(active, '{}\n');
   f.context.cxRolloutRecovery(f.home, { transcript_path: active });
   assert.equal(f.quota().available, true);
 });
