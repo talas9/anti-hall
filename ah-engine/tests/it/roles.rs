@@ -1839,18 +1839,32 @@ fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
     let msg = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
     // the pure check: every listed spelling, the home working directory, a human, a project install
     for form in [&["--global"][..], &["--global", "--root", "/tmp/x"], &["--root", "/tmp/x"], &["--root=/tmp/x"], &["--dry-run", "--global"]] {
-        assert_eq!(roles::check_agent_owner_form("install-codex", &a(form), true, &|| false), Err(msg.clone()), "{form:?}");
-        assert!(roles::check_agent_owner_form("install-codex", &a(form), false, &|| false).is_ok(), "a human keeps {form:?}");
+        assert_eq!(roles::check_agent_owner_form("install-codex", &a(form), true, &|_| false), Err(msg.clone()), "{form:?}");
+        assert!(roles::check_agent_owner_form("install-codex", &a(form), false, &|_| false).is_ok(), "a human keeps {form:?}");
     }
-    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|| true).is_err(), "run from the home directory");
-    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|| false).is_ok(), "a project install");
-    assert!(roles::check_agent_owner_form("install-codex", &a(&["--rooted"]), true, &|| false).is_ok(), "not the flag");
-    assert!(roles::check_agent_owner_form("status", &a(&["--global"]), true, &|| true).is_ok(), "another verb");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|_| true).is_err(), "run from the home directory");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|_| false).is_ok(), "a project install");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--rooted"]), true, &|_| false).is_ok(), "not the flag");
+    assert!(roles::check_agent_owner_form("status", &a(&["--global"]), true, &|_| true).is_ok(), "another verb");
     // the command line, an agent marker (the main session: no child marker), under no harness lock
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-codex-global-{}", std::process::id()));
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     crate::common::host_hooks(&home, &plugin());
+    // a project folder whose `.codex` links to the home's own (the write lands there), and one whose link's target is missing yet
+    let (linked, dangling) = (dir.join("linked"), dir.join("dangling"));
+    for d in [&linked, &dangling] {
+        std::fs::remove_dir_all(d).ok();
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(home.join(".codex"), linked.join(".codex")).unwrap();
+    assert!(roles::writes_owner_home(&linked, &home, ".codex") && !roles::writes_owner_home(&dir, &home, ".codex"));
+    // a link to the home's folder before that folder exists still writes there
+    let bare = dir.join("bare-home");
+    std::fs::create_dir_all(&bare).unwrap();
+    std::os::unix::fs::symlink(bare.join(".codex"), dangling.join(".codex")).unwrap();
+    assert!(roles::writes_owner_home(&dangling, &bare, ".codex"), "a dangling link to the home's folder");
+    assert!(roles::writes_owner_home(&bare, &bare, ".codex") && !roles::writes_owner_home(&linked, &bare, ".codex"));
     let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
     let before = std::fs::read_to_string(&hooks).unwrap();
     let run_in = |cwd: &std::path::Path, argv: &[&str], extra: &[(&str, &str)]| {
@@ -1875,6 +1889,7 @@ fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
         (&dir, &["install-codex", "--root=/tmp/x", "--dry-run"], &[]),
         (&dir, &["install-codex", "--global", "--root", "/tmp/x"], &[("ANTIHALL_ROLE_GUARD", "0")]),
         (&home, &["install-codex"], &[]),
+        (&linked, &["install-codex", "--dry-run"], &[]),
     ] {
         let (code, out) = run_in(cwd, argv, extra);
         assert_eq!(code, 77, "{argv:?} {extra:?} in {}: {out}", cwd.display());
@@ -1915,6 +1930,9 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
         format!("cp /tmp/forged.json {hooks}"),
         "mv /tmp/forged.json ~/.codex/hooks.json".to_string(),
         "rm ~/.codex/hooks.json".to_string(),
+        // a move or removal of a parent folder takes the file along (the hints name the folders)
+        "mv ~/.claude/plugins /tmp/old-plugins".to_string(),
+        "rm -rf ~/.claude/plugins".to_string(),
         format!("sed -i '' 's#a#b#' {hooks}"),
         "echo '{}' > ~/.claude/plugins/installed_plugins.json".to_string(),
         "cp /tmp/x.json ~/.claude/plugins/installed_plugins.json".to_string(),
@@ -1930,6 +1948,8 @@ fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
         "/usr/bin/grep install.sh ~/.codex/hooks.json",
         "cat ~/.claude/plugins/installed_plugins.json",
         "echo x > ~/.codex/notes.txt",
+        "cat ~/.codex/config.toml",
+        "ls ~/.claude/plugins",
     ] {
         if verdict(cmd).contains(record_what) {
             missed.push(cmd.to_string());

@@ -97,8 +97,8 @@ doc = "Per engine verb: the arguments (`--flag`, also as `--flag=value`) that ma
 value = { install-codex = ["--global", "--root"] }
 
 [roles.agent_owner_home_verbs]
-doc = "Verbs of roles.agent_owner_forms that are the owner-only form also when run with the account's home directory as the working directory and none of its arguments (`cd ~ && ah-engine install-codex` writes the same global hook file as `--global`). The command line judges this by the real working directory; the PreToolUse guard sees only the arguments, so such a forced call finds no grant and stays refused (use the flag)."
-value = ["install-codex"]
+doc = "Per verb of roles.agent_owner_forms: the folder it writes under the working directory. The call is the owner-only form also without any listed argument when that folder is the home's own (canonical paths, so a link to `~/.codex` counts, as does a link whose target is missing), or, when the working directory has no such folder, when the working directory is the home (`cd ~ && ah-engine install-codex` writes the same global hook file as `--global`). The command line judges this on the real working directory; the PreToolUse guard sees only the arguments, so such a forced call finds no grant and stays refused (use the flag)."
+value = { install-codex = ".codex" }
 
 [roles.msg_agent_owner_form]
 doc = "The refusal of a roles.agent_owner_forms call to an agent caller; {verb} is the verb. The owner-force hint is appended."

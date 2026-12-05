@@ -361,8 +361,7 @@ pub fn human_output(cmd: &std::process::Command) -> std::process::Output {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("human-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (out, err, code) = (dir.join("out"), dir.join("err"), dir.join("code"));
-    let script =
-        "o=$1; e=$2; c=$3; shift 3; ( sleep 0.3; \"$@\" >\"$o\" 2>\"$e\"; echo $? >\"$c.part\"; mv \"$c.part\" \"$c\" ) </dev/null >/dev/null 2>&1 & exit 0";
+    let script = "o=$1; e=$2; c=$3; shift 3; ( while kill -0 $$ 2>/dev/null; do sleep 0.05; done; \"$@\" >\"$o\" 2>\"$e\"; echo $? >\"$c.part\"; mv \"$c.part\" \"$c\" ) </dev/null >/dev/null 2>&1 & exit 0";
     let mut sh = std::process::Command::new("sh");
     sh.arg("-c").arg(script).arg("sh").arg(&out).arg(&err).arg(&code).arg(cmd.get_program()).args(cmd.get_args());
     for (k, v) in cmd.get_envs() {

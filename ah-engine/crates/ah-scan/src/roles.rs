@@ -365,25 +365,39 @@ pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHar
 }
 
 /// Whether `verb` with `args` is an owner-only form for every agent caller under every harness (`roles.agent_owner_forms`, #1282
-/// R7): one of the verb's listed arguments is present (`--flag` or `--flag=value`), or the verb is listed in
-/// `roles.agent_owner_home_verbs` and `at_home` (asked only then) says the working directory is the account's home.
-pub fn agent_owner_form(verb: &str, args: &[String], at_home: &dyn Fn() -> bool) -> bool {
+/// R7): one of the verb's listed arguments is present (`--flag` or `--flag=value`), or `roles.agent_owner_home_verbs` names the
+/// folder the verb writes under the working directory and `at_home(folder)` (asked only then) says that write lands in the
+/// account's home.
+pub fn agent_owner_form(verb: &str, args: &[String], at_home: &dyn Fn(&str) -> bool) -> bool {
     let Some(listed) = defaults::raw("roles.agent_owner_forms").get(verb).and_then(V::as_array) else { return false };
     let flags: Vec<&str> = listed.iter().filter_map(V::as_str).collect();
     let named = args.iter().any(|a| flags.iter().any(|f| a == f || a.strip_prefix(f).is_some_and(|rest| rest.starts_with('='))));
-    named || (defaults::list("roles.agent_owner_home_verbs").contains(&verb) && at_home())
+    named || defaults::raw("roles.agent_owner_home_verbs").get(verb).and_then(V::as_str).is_some_and(at_home)
 }
 
 /// Refuses an [`agent_owner_form`] call to an agent caller (`agent`: the ancestry walk or an agent marker, whatever the harness); a
 /// human operator keeps it. The refusal goes through owner force like every other ([`forced_gate`]).
-pub fn check_agent_owner_form(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn() -> bool) -> Result<(), String> {
+pub fn check_agent_owner_form(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn(&str) -> bool) -> Result<(), String> {
     if agent && agent_owner_form(verb, args, at_home) { Err(defaults::render("roles.msg_agent_owner_form", &[("verb", &verb)])) } else { Ok(()) }
 }
 
-/// Whether the process's working directory is the account's home ([`crate::bootstrap::owner_home`]).
-fn cwd_is_owner_home() -> bool {
+/// Whether `folder` under the process's working directory is the same directory as `folder` under the account's home
+/// ([`crate::bootstrap::owner_home`]), judged on canonical paths, so a link to the home's folder counts; or, when the working
+/// directory has no such folder yet, whether the working directory is the home itself.
+pub fn writes_owner_home(cwd: &std::path::Path, home: &std::path::Path, folder: &str) -> bool {
+    let here = cwd.join(folder);
+    if std::fs::symlink_metadata(&here).is_ok() {
+        // a link whose target is missing still writes there: compare the link's target too
+        let target = std::fs::read_link(&here).ok().map(|t| if t.is_absolute() { t } else { cwd.join(t) });
+        return crate::bootstrap::same_root(&here, &home.join(folder)) || target.is_some_and(|t| crate::bootstrap::same_root(&t, &home.join(folder)));
+    }
+    crate::bootstrap::same_root(cwd, home)
+}
+
+/// [`writes_owner_home`] for this process.
+fn cwd_writes_owner_home(folder: &str) -> bool {
     let cwd = std::env::current_dir().ok();
-    cwd.zip(crate::bootstrap::owner_home()).is_some_and(|(c, h)| crate::bootstrap::same_root(&c, &h))
+    cwd.zip(crate::bootstrap::owner_home()).is_some_and(|(c, h)| writes_owner_home(&c, &h, folder))
 }
 
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
@@ -536,7 +550,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
     let judged = gate_for_proven(verb, &args, &env, &h, agent, &proven)
-        .and_then(|()| check_agent_owner_form(verb, &args, walked, &cwd_is_owner_home).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m)));
+        .and_then(|()| check_agent_owner_form(verb, &args, walked, &cwd_writes_owner_home).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m)));
     let judged = depth_hint(verb, judged, ancestry, marked);
     forced_gate(verb, &args, forced, child_caller(&env, &h), judged, consume)
 }

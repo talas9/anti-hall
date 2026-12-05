@@ -987,7 +987,7 @@ fn the_global_codex_installer_is_owner_only_for_the_main_agent_and_runs_owner_fo
         let (blocked, text) = guard_in_process(&guard_payload(&format!("{line} --owner-force"), &me, &cwd, extra.clone()), &home);
         assert!(!blocked, "{extra}: {text}");
         let consume = |verb: &str, a: &[String]| ownerforce::consume(verb, a, "", &cwd);
-        let judged = roles::check_agent_owner_form("install-codex", &args, true, &|| false).map_err(|m| (77, m));
+        let judged = roles::check_agent_owner_form("install-codex", &args, true, &|_| false).map_err(|m| (77, m));
         assert!(judged.is_err());
         assert_eq!(roles::forced_gate("install-codex", &args, true, false, judged.clone(), &consume), Ok(()), "{extra}");
         assert!(roles::forced_gate("install-codex", &args, true, false, judged, &consume).is_err(), "{extra}: one shot");
