@@ -6431,7 +6431,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?(?:ah-engine\|ah-hook)(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words). |
+| `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?(?:ah-engine\|ah-hook)(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts unless that text is a known program's text argument (roles.text_programs). |
 | `roles.branch_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable that is non-empty in a DevSwarm workspace child (and empty in a Primary). |
 | `roles.builder_env` | `DEVSWARM_BUILDER_ID` |  |  | Environment variable holding the caller's own workspace id: what a workspace child may act on. |
 | `roles.cli_cmd` | `ah-engine {verb}` |  |  | How a verb is typed, for the skills. |
@@ -6443,6 +6443,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.event_emitted_short` | `emitted_short` |  |  | Counter event: the one-line role note was sent. |
 | `roles.groups` | `16 entries` |  |  | The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`). |
 | `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
+| `roles.help_args` | `--help` |  |  | A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
 | `roles.matrix` | `68 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
@@ -6459,7 +6460,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.note_short_what` | `a subagent is told its role and where the engine guide is, in one line, not t...` |  |  | The registry text of the one-line role note (guard_rules.rules, roles.note_short): what it tells a subagent. |
 | `roles.owner_roles` | `codex, main` |  |  | The roles allowed to run a verb with one of its owner_args. |
 | `roles.refuse_exit` | `77` |  |  | Exit status of the command line when the caller's role may not run the verb. |
-| `roles.script_words` | `eval` |  |  | Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text. |
+| `roles.script_words` | `eval` |  |  | Commands besides the shells of git.shell_verbs whose heredoc is itself a script, so the owner-force normalisation (roles.engineCalls) reads an engine call in it; any other heredoc (`cat > notes.md <<'EOF'`) is text there. The role guard reads quoted text by roles.text_programs instead. |
 | `roles.self_flags` | `--id, --workspace, --builder` |  |  | Command-line flags whose value names a workspace; a workspace child may only name itself there. |
 | `roles.skill_budget` | `3 entries` |  |  | Size limits of the generated skills, in bytes of SKILL.md: the main skill must stay tiny, a sub-skill bounded. A test fails when a generated skill is over its limit; shrink the area (split it into two) rather than raise the number. |
 | `roles.skill_frontmatter` | `---\nname: {name}\ndescription: "{description}"\n---\n\n` |  |  | Front matter of a generated skill. Placeholders: {name}, {description}. |
@@ -6472,6 +6473,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.sw_guard` | `5 entries` |  |  | Switch context.roleGuard (default on): off lets every role run every engine verb (the PreToolUse Bash check and the command-line check step aside). |
 | `roles.sw_note` | `5 entries` |  |  | Switch context.roleNote (default on): off stops the SessionStart / SubagentStart role note. |
 | `roles.sw_note_short` | `5 entries` |  |  | Switch context.roleNoteShort (default on): a role listed in roles.describe_short gets the one-line role note (roles.msg_note_short) instead of the full note with the verb list, but only while every text and limit the full note reads (roles.msg_note, msg_note_more, msg_none, note_max, the skill reference, and that role's roles.describe entry) still holds its stock value (roles.stock_texts, roles.stock_describe); an edit of any of them keeps the full, edited note. Off gives every role the full note (the earlier behaviour). |
+| `roles.text_chain_programs` | `cd` |  |  | #1289: programs that may stand as another simple command on a command line whose quoted text is exempt by roles.text_programs (`cd repo && git commit -m "..."`): they read no quoted text as a script. Any other program there voids the exemption. |
+| `roles.text_flags` | `2 entries` |  |  | #1289: per program of roles.text_programs, per subcommand (the word after the program), the flags whose value is text (`gh issue create --body "..."`, `git commit -m "..."`, also as `--body="..."`, `-m"..."`, and a bundle of single-letter flags ending in a listed short flag, `git commit -am "..."`). A quoted argument of such a program counts as text only as one of these values; a subcommand not listed here voids the exemption for the whole command line. Programs not listed here (echo, printf, grep) take any quoted argument as text. |
+| `roles.text_programs` | `gh, git, echo, printf, grep` |  |  | #1289: the programs whose quoted argument may be plain text naming an engine verb (a gh issue body, a commit message). An allowlist that fails closed: quoted text counts as no engine call ONLY when it is an argument of one of these, written as the plain first word of its simple command (no `$`, backtick, quote, backslash, path, wrapper or assignment), for a program of roles.text_flags only as the value of one of its text flags, and the command line has no heredoc, here-string (`<<<`), pipe, redirect (a file-descriptor duplication such as `2>&1` is none) or command substitution, no `$'...'` quoting anywhere (its escaped quote is not read), and every simple command on it is a plain program of this list (a gh or git one with a subcommand of roles.text_flags) or of roles.text_chain_programs. Any other quoted engine name is a candidate engine call and the role check applies. |
 
 ### owner_force.toml / owner_force
 
@@ -7227,7 +7231,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `482 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `483 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9802,7 +9806,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `498 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `499 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -10561,6 +10565,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `update.changelog_file` | `CHANGELOG.md` |  |  | The changelog at the top of the marketplace clone. |
 | `update.check_flag` | `--check` |  |  | The flag that only compares versions. |
 | `update.claude_bin` | `claude` |  |  | The Claude Code binary the harness registration runs. |
+| `update.client_auto_keys` | `autoUpdate, auto_update` |  |  | Spellings of the engine.autoUpdate key in the settings file, as the scheduled client check reads it (off or empty = nothing runs). |
+| `update.client_auto_section` | `engine` |  |  | Section of the settings file that holds engine.autoUpdate and engine.autoUpdateClient (the scheduled client auto-update of #1289). |
+| `update.client_toggle_keys` | `autoUpdateClient, auto_update_client` |  |  | Spellings of the engine.autoUpdateClient key (boolean, default on): the kill switch of the scheduled client plugin check. |
 | `update.confirm_re` | `(?i)accept-command\|sha256` |  |  | A harness reply that asks for a confirmation (command-source installs); the engine never supplies it. |
 | `update.confirm_shown` | `300` |  |  | How many UTF-16 units of that reply are shown. |
 | `update.default_postpull_budget_ms` | `90000` |  | ms | The post-pull stages' overall budget when the environment does not set one. |
@@ -10656,6 +10663,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `update_msg.cache_no_target` | `no target version` |  |  | Cache sync reason. |
 | `update_msg.cache_unsafe` | `unsafe version string` |  |  | Cache sync reason. |
 | `update_msg.check_failed` | `check failed (offline / no git): {reason}` |  |  | `--check` action when the remote could not be read. |
+| `update_msg.client_auto_report` | `client auto-update: registered {installed}, source {latest}: {detail}\n  Rest...` |  |  | Report line of the scheduled client check after it tried to re-register a newer plugin. Placeholders: {installed}, {latest}, {detail}. |
 | `update_msg.harness_confirm` | `harness update requires confirmation — run manually: {cmd} (see: {text})` |  |  | Detail when the harness asks for a confirmation. |
 | `update_msg.harness_done` | `harness re-registered to {latest} — run /reload-plugins to load it (restart C...` |  |  | Detail after a successful registration. |
 | `update_msg.harness_failed` | `harness update failed — run manually: {cmd}, then run /reload-plugins ({reason})` |  |  | Detail after a failed registration. |
@@ -14295,9 +14303,19 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer. |
+| `engine_update.client_checked_file` | `client-checked` |  |  | File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s. |
+| `engine_update.dry_flag` | `--dry-run` |  |  | A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped). |
 | `engine_update.every_ms` | `21600000` | `AH_ENGINE_UPDATE_MS` | ms | How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off. |
+| `engine_update.log_code_client` | `registered` |  |  | The event-log code of that line. |
+| `engine_update.log_code_failed` | `failed` |  |  | The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand). |
+| `engine_update.log_code_skipped` | `skipped` |  |  | The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error). |
+| `engine_update.log_kind` | `client_update` |  |  | The event-log kind of the line written after the scheduled client plugin check re-registered the client. |
+| `engine_update.msg_client_skipped` | `engine-update --auto: the client plugin check was skipped, the updater refuse...` |  |  | The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}. |
 | `engine_update.msg_no_client` | `engine-update: the thin client is not installed: {path}\n  state: nothing cha...` |  |  | Printed when the thin client (the updater) is not installed. Placeholders: {path}. |
 | `engine_update.msg_spawn_failed` | `engine-update: cannot start the thin client {path}: {why}\n  state: nothing c...` |  |  | Printed when the thin client cannot be started. Placeholders: {path}, {why}. |
+| `engine_update.no_plugin_flag` | `--no-plugin` |  |  | A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped). |
+| `engine_update.usage_exit` | `2` |  |  | The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check. |
 
 ### engine_update.toml / job
 
@@ -16930,6 +16948,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_unverifiable_state` | Placeholder: {unchanged}. |
 | `msg.updater_unverifiable_what` | Placeholder: {name}. |
 | `msg.updater_updated` | Placeholders: {bin}, {version}, {label}, {sha}, {prev_note}. |
+| `msg.updater_usage_auto_force` | Usage error text: --auto and --force together. |
 | `msg.updater_usage_channel` | Usage error text. Placeholders: {channel}, {stable}, {dev}. |
 | `msg.updater_usage_frame` | The frame of a usage error (exit 2). Placeholders: {what}, {usage}. |
 | `msg.updater_usage_hint` | The usage hint. Placeholders: {stable}, {dev}. |

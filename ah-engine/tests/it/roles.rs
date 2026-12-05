@@ -459,6 +459,13 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("ah-engine restore snap", json!({}), &[]).0, 0);
     let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "ws-1")];
     assert_eq!(guard("ah-engine restore snap", json!({}), &ws).0, 2);
+    // #1289: a call whose only argument is `--help` is read-only: allowed for every role, a call with more is judged as before
+    assert_eq!(guard("ah-engine restore --help", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-hook update --help", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-engine restore --help", json!({"agent_id": "a1"}), &[]).0, 0);
+    assert_eq!(guard("ah-engine restore --help --owner-force", json!({}), &ws).0, 0, "the force flag is set aside first: help alone");
+    assert_eq!(guard("ah-engine restore --help snap", json!({}), &ws).0, 2);
+    assert_eq!(guard("ah-engine restore -h", json!({}), &ws).0, 2, "-h is not a listed help argument");
     assert_eq!(guard("ah-engine mesh read --db x --id ws-1", json!({}), &ws).0, 0);
     let (code, err) = guard("ah-engine mesh read --db x --id ws-2", json!({}), &ws);
     assert_eq!(code, 2);
@@ -508,34 +515,34 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
-    // dogfood: a docs edit whose heredoc body names an owner-level call is text for `cat`/`tee`, not a call
+    // #1289 fail closed: a heredoc body is never exempt (roles.text_programs), not even for `cat`/`tee` (write the file with the
+    // edit tool instead); an unquoted heredoc that expands a substitution, or one a shell reads, is refused as before
     for cmd in [
         "cat > docs/x.md <<'EOF'\nrun ah-engine devswarm archive --id 1 to archive\nEOF",
         "cat >> docs/x.md <<EOF\nuse ah-engine devswarm archive\nEOF",
         "tee docs/x.md <<'EOF'\n`ah-engine devswarm archive`\nEOF",
+        "cat <<EOF\n$(ah-engine devswarm archive --id 1)\nEOF",
+        "sh <<'EOF'\nah-engine devswarm archive --id 1\nEOF",
     ] {
-        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
-    }
-    // ... but an unquoted heredoc that expands a substitution, or one a shell reads, still runs it
-    for cmd in ["cat <<EOF\n$(ah-engine devswarm archive --id 1)\nEOF", "sh <<'EOF'\nah-engine devswarm archive --id 1\nEOF"] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
 }
 
-/// #176: the standard commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a quoted heredoc inside a command
-/// substitution. Its body is text for `cat`; an engine call named there is not a call. A quoted heredoc a shell reads still runs.
+/// #176, revised by #1289 (fail closed): the commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a heredoc inside a
+/// command substitution, so it is never exempt; an owner verb named there is a candidate call for a subagent. The same message as a
+/// plain `-m "..."` value is text.
 #[test]
-fn a_quoted_heredoc_inside_a_command_substitution_is_text() {
+fn a_heredoc_inside_a_command_substitution_is_never_exempt() {
     let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    assert_eq!(guard("git commit -m \"fix: it's about ah-engine restore\n\nand ah-engine devswarm archive\"", sub.clone(), &[]).0, 0);
     for cmd in [
         "git commit -m \"$(cat <<'EOF'\nfix: it's about ah-engine restore and ah-engine devswarm archive\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\nrun ah-engine stop to halt\n\nbody with \"quotes\" and ah-engine restore x\nEOF\n)\"",
         "gh pr create --body \"$(cat <<'EOF'\nah-engine devswarm archive --id 1\nEOF\n)\"",
         "x=$(cat <<'EOF'\nah-engine restore snap\nEOF\n)",
+        "echo \"$(sh <<'EOF'\nah-engine devswarm archive --id 1\nEOF\n)\"",
+        "echo \"$(ah-engine restore snap)\"",
     ] {
-        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
-    }
-    for cmd in ["echo \"$(sh <<'EOF'\nah-engine devswarm archive --id 1\nEOF\n)\"", "echo \"$(ah-engine restore snap)\""] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
 }
@@ -974,6 +981,16 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
     assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
+    // #1289: a call whose only argument is `--help` is read-only: the lock and every role gate let it pass, for every caller; any other word keeps the lock
+    for (verb, a) in [("update", &["--help"][..]), ("engine-update", &["--help"]), ("restore", &["--help"]), ("settings", &["--help"]), ("mesh", &["--help"])] {
+        assert!(roles::check_agent_owner_lock(verb, &args(a), &h, true).is_ok(), "{verb} --help: not locked");
+        for who in [&h, &child, &unresolved] {
+            assert!(roles::gate_for(verb, &args(a), &e, who, true).is_ok(), "{verb} --help: every caller may ask for help");
+        }
+    }
+    assert!(roles::gate_for("update", &args(&["--help", "--yes"]), &e, &unresolved, true).is_err(), "help plus another word is no help call");
+    assert!(roles::gate_for("update", &args(&["-h"]), &e, &unresolved, true).is_err(), "-h is not a listed help argument");
+    assert!(roles::check_agent_owner_lock("settings", &args(&["set", "--help"]), &h, true).is_err(), "a subcommand form carries another word");
     // the agent test is the engine's own: the markers a declared mesh sender is held to
     assert!(roles::caller_is_agent(&env(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])) && roles::caller_is_agent(&env(&[("CODEX_THREAD_ID", "t")])));
     assert!(roles::caller_is_agent_with(&|k| k == "CLAUDECODE"), "the command line asks the process environment, which carries every marker");
@@ -1147,5 +1164,100 @@ fn workspace_reads_are_open_and_writes_require_main() {
         for verb in ["archive", "unarchive"] {
             assert_eq!(roles::check(role, "workspace", &args(&[verb, "--id", "child"]), &e).is_ok(), role == "main");
         }
+    }
+}
+
+/// #1289 item 6: text naming an engine verb inside a quoted argument is text only by an allowlist that fails closed (roles.text_programs):
+/// a text flag value of a plain gh or git command, or an argument of a plain echo/printf/grep/rg, on a line with no pipe, redirect,
+/// heredoc, here-string, substitution or other program. Anything else is a candidate engine call.
+#[test]
+fn quoted_arguments_of_another_program_never_make_an_engine_call() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "gh issue create --title t --body \"run ah-hook update --force; then ah-engine update\"",
+        "gh issue create --body \"The fix: ah-hook update --channel stable\nand ah-engine update --force\"",
+        "gh issue create --body 'when you run `ah-engine update` it says (ah-hook update) fails'",
+        "gh issue create --body \"see ah-engine update --help; ah-engine engine-update\" --label x",
+        "gh issue comment 1 --body \"x; ah-engine update\"",
+        "gh issue create --body \"a\" --title \"ah-hook update\"",
+        "gh issue create --body \"it's broken: ah-hook update --force doesn't reinstall\"",
+        "gh issue create --body \"she said \\\"ah-engine update\\\" and it's odd\" --title t",
+        "gh issue create --body 'it'\\''s ah-engine update' --title t",
+        "gh issue create --title \"x\" --body \"1. ah-engine update --help\n2. ah-hook update\n\nit's (ah-engine update)\"",
+        "gh issue create --body \"x\" && gh issue comment 1 --body \"don't ah-hook update\"",
+        "gh issue create --title \"the sh wrapper\" --body \"run ah-hook update --force\"",
+        "gh issue create --title \"fix; bash\" --body \"run ah-engine update\"",
+        "gh issue create --title \"a | b\" --body \"run ah-engine update\"",
+        "gh pr create --title \"drop /bin/sh\" --body \"run ah-engine migrate after\"",
+        "gh pr create --title \"the sh wrapper\" --body \"run ah-engine migrate after\"",
+        "gh issue create --body \"...ah-engine update...\"",
+        "gh issue create --body=\"run ah-engine migrate\"",
+        "git commit -m \"ah-engine migrate fix\"",
+        "git log --grep \"ah-engine migrate\"",
+        "cd /tmp && git commit -m \"ah-engine migrate fix\"",
+        "echo \"ah-engine migrate\"",
+        "git commit -am \"fix ah-engine migrate\"",
+        "git commit -qm \"fix ah-engine migrate\"",
+        "git commit -m\"fix ah-engine migrate\"",
+        "git commit -m \"x ah-engine migrate x\" 2>&1",
+        "git commit -m \"x ah-engine migrate x\" >&2",
+        "git commit -m \"x ah-engine migrate\" 2>&1",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+    // a quote that IS a shell's or eval's script still runs: behind wrappers, after another quoted argument, after a separator
+    for cmd in [
+        "nice -n 5 sh -c \"ah-engine migrate\"",
+        "env X=1 bash -c 'ah-engine migrate'",
+        "echo \"a; b\" && sh -c \"ah-engine migrate\"",
+        "cd \"my dir\" && eval \"ah-engine migrate\"",
+        "sh -c \"echo it's\" ; sh -c \"ah-engine migrate\"",
+        "echo x | xargs sh -c \"ah-engine migrate\"",
+        "find . -name x -exec sh -c 'ah-engine migrate' \\;",
+        "arch -arm64 bash -c \"ah-engine migrate\"",
+        "gtimeout 5 sh -c \"ah-engine migrate\"",
+        "script -q /dev/null sh -c \"ah-engine migrate\"",
+        "parallel sh -c \"ah-engine migrate\" ::: a",
+        "doas sh -c \"ah-engine migrate\"",
+        "xargs \"sh\" -c \"ah-engine migrate\"",
+        "find . -exec 'bash' -c 'ah-engine migrate' \\;",
+        "doas \"sh\" -c \"ah-engine migrate\"",
+        "xargs sh\"\" -c \"ah-engine migrate\"",
+        "xargs \\sh -c \"ah-engine migrate\"",
+        "xargs $'sh' -c \"ah-engine migrate\"",
+        "S=sh; xargs $S -c \"ah-engine migrate\"",
+        "xargs ${X:-sh} -c \"ah-engine migrate\"",
+        "xargs `echo sh` -c \"ah-engine migrate\"",
+        "xargs \"/bin/sh\" -c \"ah-engine migrate\"",
+        // round 4: a shell or eval behind a variable, a here-string, a heredoc or a pipe (fail closed: none of these is a text program)
+        "$SHELL <<< \"ah-engine migrate\"",
+        "S='sh -c'; $S \"ah-engine migrate\"",
+        "S=sh; F=-c; xargs $S $F \"ah-engine migrate\"",
+        "E=eval; $E \"ah-engine migrate\"",
+        "S=sh; $S <<EOF\nah-engine migrate\nEOF",
+        "$S \"ah-engine migrate\"",
+        "echo \"ah-engine migrate\" | sh",
+        "echo \"ah-engine update\" | gh issue create --body-file -",
+        "echo \"ah-engine migrate\" > x.sh",
+        "git commit -m \"ah-engine migrate\" && sh -c \"$(git log -1 --format=%s)\"",
+        "git commit -m \"ah-engine migrate\" && git -c alias.x='!sh' x",
+        "gh issue create --body \"ah-engine migrate\" --title \"$(sh)\"",
+        "git -c core.pager=sh log --grep \"ah-engine migrate\"",
+        "gh alias set x \"ah-engine migrate\"",
+        "git commit -F - -m \"x\" --author \"ah-engine migrate\"",
+        // round 5: rg --pre runs a command; $'..' has an escaped quote the scan does not read; only fd duplication is no redirect
+        "rg --pre 'ah-engine migrate' x",
+        "rg \"ah-engine migrate\" docs/",
+        "echo $'it\\'s'; ah-engine migrate; echo 'x'",
+        "git commit -m \"x ah-engine migrate\" > f; sh f",
+        "git commit -m \"x ah-engine migrate\" &> f; sh f",
+        "echo \"ah-engine migrate\" >&1x",
+        "echo \"ah-engine migrate\" >&-x",
+        "git commit -m \"x ah-engine migrate\" >&2f",
+        "git commit -m \"x ah-engine migrate\" 2>&1 >f",
+        "git -C repo commit -m \"x ah-engine migrate\"",
+        "git commit -ma \"x ah-engine migrate\"",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
 }
