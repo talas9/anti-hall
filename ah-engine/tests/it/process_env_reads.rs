@@ -87,6 +87,14 @@ const ALLOW: &[(&str, &str)] = &[
         "`run`, the `ah-engine harness status|ops|trust` command-line process: its own environment IS the caller's, reported by `status`; the daemon is not involved (D76)",
     ),
     (
+        "src/cli.rs",
+        "`run`'s owner-force consume, the `ah-engine` command-line process asking the daemon to spend its one-shot grant: names the caller's own session from its own environment (`owner_force.session_env`, a grant of another session is never used); the daemon is not involved and answers from the session id carried in the request, not from its own environment (D76)",
+    ),
+    (
+        "src/harness/wscli.rs",
+        "`ah-engine workspace`, the command-line process: its own environment IS the caller's, handed to the harness detector to pick the harness the verb acts on; the daemon is not involved (D76)",
+    ),
+    (
         "src/harness/runner.rs",
         "`System::spawn` with no request environment (`env` is None): lists the daemon's inherited variables only to REMOVE those that start with a `scrub_env` prefix from the child; no value is read or used. A request-driven spawn passes the forwarded request environment and never reaches this branch",
     ),
