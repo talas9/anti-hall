@@ -58,10 +58,7 @@ cargo build --release --locked --target "$target" ${extra[@]+"${extra[@]}"} --me
 
 # Test-only stand-ins (the `test-hooks` feature: e.g. the owner-force harness-process override) must never reach a shipped binary. Tests
 # enable it through dev-dependencies only; a shipped build that carries it (a normal dependency or a default feature naming it) fails here.
-if grep -F '"reason":"compiler-artifact"' "$msgs" | grep -qF '"test-hooks"'; then
-  echo "build.sh: the release build carries the test-hooks feature (crates: $(grep -F '"reason":"compiler-artifact"' "$msgs" | grep -F '"test-hooks"' | sed -n 's/.*"target":{[^}]*"name":"\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' '))" >&2
-  exit 1
-fi
+"$root/scripts/check-test-hooks.sh" "$msgs" || { echo "build.sh: the release build carries the test-hooks feature" >&2; exit 1; }
 
 bin="$(artifact_from_messages "$msgs" ah-engine)" || { echo "build.sh: cargo reported no ah-engine bin artifact" >&2; exit 1; }
 tdir="$(cargo_target_dir "$root")" || { echo "build.sh: cannot resolve the cargo target directory" >&2; exit 1; }

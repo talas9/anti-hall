@@ -632,5 +632,41 @@ fn the_test_hooks_feature_is_enabled_by_dev_dependencies_only() {
     }
     assert!(manifests.len() > 10 && checked > 50, "the manifests were read: {} manifests, {checked} dependencies", manifests.len());
     let build = std::fs::read_to_string(root.join("scripts/build.sh")).unwrap();
-    assert!(build.contains("\"test-hooks\"") && build.contains("compiler-artifact"), "build.sh fails a shipped build that carries test-hooks");
+    assert!(build.contains("scripts/check-test-hooks.sh\" \"$msgs\""), "build.sh runs the test-hooks check on its cargo messages");
+}
+
+/// Review 3 P1: the build check RUNS and fails a build whose cargo messages carry `test-hooks`. The match sits on the first line and
+/// is followed by far more than a pipe buffer of other artifacts: a `grep | grep -q` check under `pipefail` fails open there (the
+/// early `grep -q` exit SIGPIPEs the writer, the pipeline status is non-zero and reads as "no match"). A clean build passes, also
+/// when `"test-hooks"` appears on a line that is no compiler artifact, and an unreadable message file fails.
+#[test]
+fn the_build_check_fails_a_build_carrying_test_hooks_and_passes_a_clean_one() {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/check-test-hooks.sh");
+    let dir = crate::common::testtmp::path(format!("owner-force-buildcheck-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let other: String = (0..6000)
+        .map(|i| format!("{{\"reason\":\"compiler-artifact\",\"target\":{{\"kind\":[\"lib\"],\"name\":\"crate{i}\"}},\"features\":[\"default\",\"std\",\"padding-padding-padding\"]}}\n"))
+        .collect();
+    assert!(other.len() > 512 * 1024, "well past a pipe buffer");
+    let hit = "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"lib\"],\"name\":\"ah-scan\"},\"features\":[\"test-hooks\"]}\n";
+    let note = "{\"reason\":\"compiler-message\",\"message\":{\"rendered\":\"feature \\\"test-hooks\\\" named in a message\"}}\n";
+    let run = |name: &str, body: Option<String>| {
+        let f = dir.join(name);
+        if let Some(b) = body {
+            std::fs::write(&f, b).unwrap();
+        }
+        let out = Command::new("bash").arg("-euo").arg("pipefail").arg(&script).arg(&f).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    for k in 0..3 {
+        let (code, err) = run("carrying.json", Some(format!("{hit}{other}")));
+        assert_eq!(code, Some(1), "run {k}: a build carrying test-hooks fails: {err}");
+        assert!(err.contains("ah-scan"), "the crate is named: {err}");
+    }
+    let (code, err) = run("clean.json", Some(format!("{other}{note}")));
+    assert_eq!(code, Some(0), "a clean build passes: {err}");
+    let (code, _) = run("missing.json", None);
+    assert_eq!(code, Some(1), "an unreadable message file fails");
+    std::fs::remove_dir_all(&dir).ok();
 }
