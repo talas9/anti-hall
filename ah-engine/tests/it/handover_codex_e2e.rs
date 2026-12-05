@@ -343,7 +343,7 @@ fn codex_quota_completed_job_before_outage_keeps_notice() {
 }
 
 fn recent_headroom_and_failed_log(e: &Env) {
-    let output = Command::new("/bin/date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).env_clear().env("HOME", e.dir.join("home")).output().unwrap();
+    let output = Command::new("/bin/date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap();
     assert!(output.status.success());
     let timestamp = String::from_utf8(output.stdout).unwrap();
     e.write(

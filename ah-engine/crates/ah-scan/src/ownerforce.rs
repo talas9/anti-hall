@@ -145,8 +145,8 @@ fn mentions(prompt: &str, verb: &str) -> bool {
     let p = prompt.to_lowercase();
     let v = verb.to_lowercase();
     p.match_indices(&v).any(|(i, _)| {
-        let before = p[..i].chars().next_back();
-        let after = p[i + v.len()..].chars().next();
+        let before = p.get(..i).and_then(|s| s.chars().next_back());
+        let after = p.get(i + v.len()..).and_then(|s| s.chars().next());
         let edge = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '-' || c == '_'));
         edge(before) && edge(after)
     })

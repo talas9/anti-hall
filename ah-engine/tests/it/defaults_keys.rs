@@ -334,6 +334,7 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
             || k.starts_with("client.wrapper_") // the shell wrapper (`hooks/ah-hook.sh`) reads these before Rust starts
             || k == "client.slow_fallback_max_ms" // the shell wrapper's watchdog extension for a call waiting on a slow daemon
             || k.starts_with("client.cold_guard_") // the shell wrapper's cold-start wait for a guard event (the engine reads only the kick event's name)
+            || k == "metric.owner_force_orca_db_unverified" // the counter prompt origin bumps, named by owner_force.origin_db_metric (read by key, not by its own name)
             || k == "files.cold_guard_notice" // the wrapper's once-per-session notice stamp
             || k == "msg.cold_guard_notice" // the wrapper's notice text
             || k == "files.unreachable_notice" // the wrapper's and the launcher's once-per-session stamp of the engine-unreachable notice

@@ -53,6 +53,7 @@ fn runs(scratch: &Path) -> Vec<(&'static str, Vec<String>)> {
         ("telemetry", s(&["summary"])),
         ("harness", s(&["status"])),
         ("harness", s(&["ops"])),
+        ("workspace", s(&["list"])),
         ("fallback", s(&["status"])),
         ("shadow-compare", s(&[])),
         ("schedule", s(&["list"])),

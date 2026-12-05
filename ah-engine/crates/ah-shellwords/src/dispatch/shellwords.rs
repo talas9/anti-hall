@@ -118,7 +118,7 @@ impl GitConfigHold {
         let last = parts.pop().unwrap_or_default();
         for part in parts {
             let Some(at) = rest.find(part) else { return false };
-            rest = &rest[at + part.len()..];
+            rest = rest.get(at + part.len()..).unwrap_or_default();
         }
         rest.ends_with(last)
     }
@@ -2618,8 +2618,8 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                     }
                 }
                 // `eval` read as a wrapper (its next word taken for the command): its words are the code it runs
-                if let Some(k) = seg[..at].iter().position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
-                    let c = seg[k + 1..].iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
+                if let Some(k) = seg.iter().take(at).position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
+                    let c = seg.iter().skip(k + 1).map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
                     if !c.trim().is_empty() {
                         more.shell_code.push(c);
                     }

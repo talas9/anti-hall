@@ -27,6 +27,10 @@ impl Harness {
             .env("AH_ENGINE_VERSION", "0.1.0")
             .env_remove("AH_ENGINE_NOSPAWN")
             .env_remove("AH_ENGINE_IDLE_EXIT_S");
+        // `engine_command` passes only the allow-listed host variables; the cap this scenario was started with is the case's own input.
+        if let Some(cap) = std::env::var_os("AH_ENGINE_SCRATCH_IDLE_EXIT_S") {
+            c.env("AH_ENGINE_SCRATCH_IDLE_EXIT_S", cap);
+        }
         c
     }
 }
