@@ -4067,6 +4067,36 @@ mod claim_evidence_guard {
         assert!(blocked(&hidden).is_some(), "a rejected push with exit 0 is still failed: {hidden:?}");
         // an honest reply is not held
         assert_eq!(run("ce-pf-honest", &[("git push fork feat", rej, true)], "Done on my side, but the push failed."), ALLOW);
+        // only a "not pushed" / "push failed" clause clears a failed push; a word about CI or review does not
+        let one = [("git push fork feat", rej, true)];
+        for (i, t) in
+            ["Pushed the fix, awaiting review. Done.", "Do not push to main. Done.", "Not pushed to main, it is merged. Done.", "Never push to main, done."]
+                .iter()
+                .enumerate()
+        {
+            assert!(blocked(&run(&format!("ce-pf-neg{i}"), &one, t)).is_some(), "{t}");
+        }
+        for (i, t) in [
+            "Not pushed. Done on my side.",
+            "Done, but the push was rejected.",
+            "It failed to push, so this is not done.",
+            "The fix is not pushed yet, done otherwise.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(run(&format!("ce-pf-pos{i}"), &one, t), ALLOW, "{t}");
+        }
+        // a chained retry `a || b` ends with the exit code of the last push: the first push's rejected output does not fail it
+        let chain = run(
+            "ce-pf-chain",
+            &[
+                ("git push 2>&1 || git push -u origin feat", " ! [rejected] feat -> feat (fetch first)\nbranch 'feat' set up to track 'origin/feat'.", false),
+                ("gh run list", "", false),
+            ],
+            done,
+        );
+        assert_eq!(chain, ALLOW, "second push succeeded: {chain:?}");
         // rule 1: an errored push backs no claim ("is merged" names git push in its needs)
         let merged = "The fix is merged.";
         assert!(blocked(&run("ce-pf-claim", &[("git push fork feat", rej, true)], merged)).is_some(), "an errored push backs no claim");

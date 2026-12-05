@@ -462,7 +462,10 @@ function ceCommandsErr(tp, n) {
   for (var i = 0; i < calls.length; i++) {
     var c = calls[i][0];
     cmds.push(c);
-    errs.push(c !== '' && ceAny(push, c) !== null && (calls[i][3] === true || ceAny(bad, calls[i][1]) !== null));
+    // output is read only for a command with ONE push: an `a || b` chain of pushes ends with the exit code of the last, which the host flag carries
+    var pushes = 0;
+    for (var k = 0; c !== '' && k < push.length; k++) pushes += ah.re.findAll(push[k], 'i', c).length;
+    errs.push(pushes > 0 && (calls[i][3] === true || (pushes === 1 && ceAny(bad, calls[i][1]) !== null)));
   }
   return { cmds: cmds, errs: errs };
 }
@@ -537,7 +540,13 @@ function decide(p) {
     ceLogSuppressed(seen);
     ceCountSuppressed(seen);
   }
-  if (r2) done = ceAny(ah.cfg('claim_evidence.done_res'), scan) !== null && ceAny(ah.cfg('claim_evidence.ack_pushed_res'), scan) === null;
+  var ackedState = false, ackedFailed = false;
+  if (r2) {
+    done = ceAny(ah.cfg('claim_evidence.done_res'), scan) !== null;
+    // an honest word about CI or the merge clears an unchecked push; only a "not pushed" / "push failed" word clears a failed push
+    ackedState = ceAny(ah.cfg('claim_evidence.ack_pushed_res'), scan) !== null;
+    ackedFailed = ceAny(ah.cfg('claim_evidence.ack_push_failed_res'), scan) !== null;
+  }
   if (claim === null && !done) return 'allow';
 
   // the transcript, for a hit only
@@ -551,8 +560,8 @@ function decide(p) {
   if (done && tools > 0) {
     cmds = ceCommandsErr(tpOpen, tools);
     var pushState = cmds === null ? null : cePushedUnchecked(cmds.cmds, cmds.errs);
-    if (pushState === 'failed') { what = ah.cfg('claim_evidence.msg_push_failed_what'); pushKind = 'failed'; }
-    else if (pushState === 'unchecked') { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = 'unchecked'; }
+    if (pushState === 'failed' && !ackedFailed) { what = ah.cfg('claim_evidence.msg_push_failed_what'); pushKind = 'failed'; }
+    else if (pushState === 'unchecked' && !ackedState) { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = 'unchecked'; }
   }
   if (what === null && claim !== null) {
     var needs = claim.row.needs;

@@ -486,8 +486,6 @@ doc = "Output of a push call that means the push failed. Regular expressions, ca
 value = [
   '!\s*\[(?:remote\s+)?rejected\]',
   '\berror:\s+failed\s+to\s+push\b',
-  '\bfatal:\s',
-  '\bpermission\s+denied\b',
 ]
 
 [claim_evidence.state_res]
@@ -509,8 +507,15 @@ value = [
   '\b(?:pending|awaiting|waiting\s+(?:for|on))\s+(?:ci|review|merge|checks?|the\s+run)\b',
   '\bpushed\b[^.\n]{0,60}\b(?:not|but|only)\b',
   '\bdo\s+not\s+(?:merge|wait)\b',
-  '\b(?:not|never|failed\s+to)\s+(?:yet\s+)?pushed?\b',
-  '\bpush\w*\s+(?:failed|was\s+rejected|got\s+rejected)\b',
+]
+
+[claim_evidence.ack_push_failed_res]
+doc = "A reply that says the work was NOT pushed or the push failed is never held by rule 2 when the last push of the turn failed. Only these clauses clear that hold; a word about CI or review does not. Regular expressions, case-insensitive (Rust syntax, no lookahead)."
+value = [
+  '\b(?:was|is|has\s+been|were)\s+not\s+(?:yet\s+)?pushed\b',
+  '\bfailed\s+to\s+push\b',
+  '\bnot\s+pushed\b(?:\s+(?:yet|anywhere|at\s+all)\b|\s*(?:[.,;:!]|$))',
+  '\bpush\s+(?:failed|was\s+rejected|got\s+rejected)\b',
 ]
 
 [claim_evidence.msg_pushed_what]
