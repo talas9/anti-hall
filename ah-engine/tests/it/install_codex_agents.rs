@@ -209,3 +209,27 @@ fn install_records_the_plugin_root_only_when_no_usable_root_is_recorded() {
     run(tmp.path(), &["--global"]);
     assert_eq!(std::fs::read_to_string(rec(tmp.path())).unwrap(), text, "a usable recorded root is never replaced");
 }
+
+/// #1282 round 5: `install-codex --root <dir>` naming a plugin that is not the host's OWN root (`bootstrap::is_host_root`: the host's
+/// variables or this binary's checkout) installs the hooks but writes no install record: an override root is never recorded.
+#[test]
+fn install_records_no_root_an_override_names() {
+    let rec = |home: &Path| home.join("eng").join(ah_engine::bootstrap::INSTALL_FILE);
+    let (tmp, _) = setup("rec-override", b"[features]\nhooks = true\n");
+    let copy = tmp.path().join("copy-plugin");
+    let ok = std::process::Command::new("cp").arg("-R").arg(common::plugin_root()).arg(&copy).status().unwrap();
+    assert!(ok.success() && ah_engine::bootstrap::index_path(&copy).is_file(), "a usable plugin copy");
+    let out = crate::common::engine_command(BIN)
+        .args(["install-codex", "--root"])
+        .arg(&copy)
+        .arg("--global")
+        .env("HOME", tmp.path())
+        .env("CODEX_HOME", tmp.path().join(".codex"))
+        .env("AH_ENGINE_DIR", tmp.path().join("eng"))
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(tmp.path().join(".codex").join(ah_engine::defaults::text("codex_install.hooks_file")).is_file(), "the install ran");
+    assert!(!rec(tmp.path()).exists(), "an override root is never recorded");
+}

@@ -423,6 +423,17 @@ fn write_record(tg: &Target, record: &Value) -> std::io::Result<()> {
     ah_installrec::write(&tg.state, &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
 }
 
+/// The plugin root the install record names after an install or a rollback (#1282): the first install root that is the host's OWN
+/// ([`crate::bootstrap::is_host_root`], the role gate's check), else the root the record already names (kept: a run with no host root
+/// writes no root of its own). A root only `routine.env_roots`, `routine.env_primary_root` or a plugin-root override chose is never
+/// recorded. `Null`: no root at all.
+fn record_root(tg: &Target) -> Value {
+    if let Some(r) = tg.roots.iter().find(|r| crate::bootstrap::is_host_root(r)) {
+        return json!(r);
+    }
+    read_record(tg).get(crate::bootstrap::INSTALL_ROOT_FIELD).filter(|v| v.is_string()).cloned().unwrap_or(Value::Null)
+}
+
 fn read_record(tg: &Target) -> Value {
     std::fs::read_to_string(record_path(tg)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
@@ -1309,8 +1320,8 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                 let record = json!({
                     "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
                     "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
-                    (crate::bootstrap::INSTALL_ROOT_FIELD): from.get(crate::bootstrap::INSTALL_ROOT_FIELD).cloned()
-                        .unwrap_or_else(|| json!(tg.roots.first())),
+                    (crate::bootstrap::INSTALL_ROOT_FIELD): from.get(crate::bootstrap::INSTALL_ROOT_FIELD).filter(|v| v.is_string()).cloned()
+                        .unwrap_or_else(|| record_root(&tg)),
                 });
                 if let Err(e) = write_record(&tg, &record) {
                     log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
@@ -1583,7 +1594,7 @@ fn do_install(
         "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
         "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
         "deploy": jdir.display().to_string(),
-        (crate::bootstrap::INSTALL_ROOT_FIELD): tg.roots.first(),
+        (crate::bootstrap::INSTALL_ROOT_FIELD): record_root(tg),
     });
     if let Err(e) = write_record(tg, &record) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));

@@ -213,8 +213,9 @@ fn go(p: &Parsed) -> Result<(), String> {
     let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
     // the install record (#1282): the plugin root these hooks run from, when the record names no usable root yet (an install made by
-    // `update` or `ah-hook install` keeps its own root; the record is account-wide, a project-scoped Codex install never replaces it)
-    if !dry_run {
+    // `update` or `ah-hook install` keeps its own root; the record is account-wide, a project-scoped Codex install never replaces it).
+    // Only the host's OWN root (the role gate's check): a `--root` or plugin-root override names no record
+    if !dry_run && crate::bootstrap::is_host_root(&root) {
         let state = crate::paths::dir();
         if let Err(e) = ah_installrec::ensure_root(&state, &super::routine::record_names(), &root, &crate::bootstrap::has_index) {
             warn(&defaults::render("routine.msg_record_failed", &[("why", &e)]));

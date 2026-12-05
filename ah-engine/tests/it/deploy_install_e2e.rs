@@ -153,8 +153,13 @@ impl Lab {
     }
 
     fn install_at(&self, deploy: &Path) -> (i32, serde_json::Value, String) {
+        self.install_with(deploy, &[])
+    }
+
+    fn install_with(&self, deploy: &Path, extra: &[(&str, &Path)]) -> (i32, serde_json::Value, String) {
         let output = self
             .command()
+            .envs(extra.iter().copied())
             .args(["update", "--from-local"])
             .arg(&self.top)
             .args(["--engine-bin", BIN, "--tree"])
@@ -231,7 +236,8 @@ fn public_install_retires_a_dropped_lib_and_user_files_while_jev_is_unreachable(
 }
 
 /// #1282: the routine's install and its rollback write the install record through the one shared writer, naming the plugin root
-/// they installed (the role gate and the Primary proof read it), atomically (no temporary file left).
+/// they installed (the role gate and the Primary proof read it), atomically (no temporary file left). Only the host's OWN root is
+/// recorded (`bootstrap::is_host_root`): a root only `AH_DEPLOY_ROOTS` names writes no root, and a later run keeps the recorded one.
 #[test]
 fn the_routine_install_and_rollback_record_the_installed_plugin_root() {
     let lab = Lab::new("record");
@@ -246,16 +252,19 @@ fn the_routine_install_and_rollback_record_the_installed_plugin_root() {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with(&format!("{}{}", ah_engine::bootstrap::INSTALL_FILE, ah_engine::bootstrap::TMP_SUFFIX)))
     };
+    // the install root is only the one AH_DEPLOY_ROOTS names (no host variable names it): the record carries no root
     let (code, _, text) = lab.install();
     assert_eq!(code, 0, "{text}");
     let first = record();
-    assert_eq!(root_of(&first), live, "{first}");
+    assert_eq!(root_of(&first), None, "an AH_DEPLOY_ROOTS-only root is never recorded: {first}");
     assert!(first["sha"].is_string() && first["rolled_back_from"].is_null(), "{first}");
     assert!(no_tmp());
-    // a second install, then its rollback: the record says what is installed again, with the root
+    // a second install with the host's own variable naming the root, then its rollback (no host variable): the record says what is
+    // installed again, with the root the host named
     let second = lab.top.join("transaction-2");
-    let (code, _, text) = lab.install_at(&second);
+    let (code, _, text) = lab.install_with(&second, &[("CLAUDE_PLUGIN_ROOT", &lab.root)]);
     assert_eq!(code, 0, "{text}");
+    assert_eq!(root_of(&record()), live, "the host's own root is recorded");
     let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&second).args(["--yes", "--json"]).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{text}");
