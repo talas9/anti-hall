@@ -27,7 +27,7 @@ impl World {
         let map: serde_json::Map<String, serde_json::Value> = node_ids.iter().map(|id| (id.to_string(), "exit 99".into())).collect();
         let map_path = self.dir.join("map.json");
         std::fs::write(&map_path, serde_json::json!({ event: map }).to_string()).unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--fallback-map"])
             .arg(&map_path)
             .env_clear()
@@ -104,7 +104,7 @@ fn dispatch_tier_does_nothing_while_jev_is_off_answers_when_it_is_on_and_defers_
     std::fs::write(&map_path, serde_json::json!({ "PostToolUse": map }).to_string()).unwrap();
     let odd = serde_json::json!({"hook_event_name": "PostToolUse", "tool_name": "TaskCreate", "session_id": "s", "cwd": w.path("proj"), "tool_input": {"subject": {"x": 1}}}).to_string();
     for (jev, want, payload) in [(None, 0, &payload), (Some("1"), 0, &payload), (Some("1"), 0, &odd)] {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "PostToolUse", "--tool", "TaskCreate", "--fallback-map"])
             .arg(&map_path)
             .env_clear()
@@ -146,7 +146,7 @@ fn stop_run_env(w: &World, only: &str, payload: &str, env: &[(&str, &str)]) -> (
     let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), if id == only { "exit 99" } else { "true" }.into())).collect();
     let map_path = w.path("stop-map.json");
     std::fs::write(&map_path, serde_json::json!({ "Stop": map }).to_string()).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", "Stop", "--fallback-map"])
         .arg(&map_path)
         .env_clear()
@@ -370,7 +370,7 @@ fn concurrent_cold_calls_on_guard_events_all_block() {
     let mut kids = Vec::new();
     for i in 0..2 * N {
         let (event, tool, payload) = if i % 2 == 0 { ("Stop", None, stop(i)) } else { ("PreToolUse", Some("Bash"), push.clone()) };
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event]);
         if let Some(t) = tool {
             c.args(["--tool", t]);
@@ -415,7 +415,7 @@ fn a_cold_guard_call_with_spawning_disabled_fails_open_without_waiting_or_runnin
     let map_path = w.path("nospawn-map.json");
     std::fs::write(&map_path, map.to_string()).unwrap();
     let payload = serde_json::json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": w.path("proj"), "transcript_path": w.path("t.jsonl")}).to_string();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", "Stop", "--fallback-map"])
         .arg(&map_path)
         .env_clear()
@@ -1015,7 +1015,7 @@ fn prompt_run_env(w: &World, payload: &str, env: &[(&str, &str)]) -> String {
     let map: serde_json::Map<String, serde_json::Value> = ids_for("UserPromptSubmit", "").iter().map(|id| (id.clone(), "true".into())).collect();
     let map_path = w.path("prompt-map.json");
     std::fs::write(&map_path, serde_json::json!({ "UserPromptSubmit": map }).to_string()).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", "UserPromptSubmit", "--fallback-map"])
         .arg(&map_path)
         .env_clear()

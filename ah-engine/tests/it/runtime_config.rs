@@ -93,19 +93,27 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     std::fs::create_dir_all(&eng).unwrap();
     plugin_copy(&plugin);
     let engine_toml = plugin.join("engine/defaults/engine.toml");
-    for (k, v) in [
+    let fixture_env = [
         ("HOME", root.join("home").to_string_lossy().to_string()),
         ("AH_ENGINE_DIR", eng.to_string_lossy().to_string()),
         ("AH_ENGINE_PLUGIN_ROOT", plugin.to_string_lossy().to_string()),
         ("AH_ENGINE_CONFIG_WATCH_MS", "50".into()),
         ("AH_ENGINE_CONFIG_DEBOUNCE_MS", "100".into()),
         ("AH_ENGINE_NOSPAWN", "1".into()),
-    ] {
+    ];
+    for (k, v) in &fixture_env {
         // SAFETY: this test crate holds a single test, so no other thread of this process reads or writes the environment.
         unsafe { std::env::set_var(k, v) };
     }
     let daemon = crate::common::Daemon::new(
-        crate::common::engine_command(BIN).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+        crate::common::engine_command(BIN)
+            .envs(fixture_env.iter().cloned())
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
     );
     struct Reap(PathBuf, crate::common::Daemon);
     impl Drop for Reap {
@@ -179,7 +187,8 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     let hook = |root_path: &Path| {
         // what the wrapper and the host give a hook client: the plugin root in the engine's own variable and the host's
         let mut c = crate::common::engine_command(BIN);
-        c.args(["hook", "--event", "Stop", "--host", "claude"])
+        c.envs(fixture_env.iter().cloned())
+            .args(["hook", "--event", "Stop", "--host", "claude"])
             .env("AH_ENGINE_PLUGIN_ROOT", root_path)
             .env("CLAUDE_PLUGIN_ROOT", root_path)
             .stdin(Stdio::piped())

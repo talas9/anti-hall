@@ -705,7 +705,7 @@ doc = "Owner-force mints or uses refused, by reason (owner_force.reason_*)."
 value = { kind = "counter", unit = "asks", labels = ["reason"] }
 |AH-END
 |AH-ENTRY-0
-pair_rule.toml	16872	47cb4fbc1fb7dae70514a53124495b9e700c33851fb1a680769d811e9155d7c0
+pair_rule.toml	17993	efd71a979469eb42018ad6cfe04175143f8ab9378aff2efd345c71709ff357af
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
 # switch, number, label and text is here (D88). The task keys it reuses (owner name key, OMC step-aside, open statuses, coordinator owner)
@@ -835,7 +835,7 @@ value = "A task owned by the agent's name shows who works on it and the agent's 
 
 [pair_rule.msg_post_instead]
 doc = "The advisory: the step that clears it; `{name}` is the agent's name."
-value = "TaskUpdate the task it works on with owner \"{name}\" (TaskCreate one first if it has none)."
+value = "Create a task with {name} in its subject, then TaskUpdate owner=\"{name}\"."
 
 [pair_rule.msg_post_instead_full]
 doc = "The advisory's step when the visible line cannot show the agent's name exactly (longer than pair_rule.name_max, or with backticks, emoji or symbols the message cleaning drops): the exact name is only in the saved details, and the step points there."
@@ -850,24 +850,24 @@ doc = "The Stop block: why (saved details)."
 value = "Each task should be owned by the name of the agent working on it."
 
 [pair_rule.msg_stop_instead]
-doc = "The Stop block: the step that clears it, at most 115 characters (a longer one is shown as a pointer to the saved details) and about 78 so the visible line keeps its `(+n more)` tail. An agent short of a task needs a NEW task (changing the owner of a task the name already owns cannot add one); a task owned by an agent's id or description gets the launch name as owner (the listed item shows it)."
-value = "TaskUpdate a task per listed agent to owner=its name (TaskCreate if none)."
+doc = "The Stop block: the step that clears it, at most 115 characters (a longer one is shown as a pointer to the saved details) and about 78 so the visible line keeps its `(+n more)` tail. An agent short of a task needs a NEW task, created with the agent's name in its subject (the task window holds such a create ahead of unrelated work, GH #1277) and then given the owner by TaskUpdate (TaskCreate has no owner field); changing the owner of a task the name already owns cannot add one; a task owned by an agent's id or description gets the launch name as owner (the listed item shows it)."
+value = "Create a task naming each listed agent, then TaskUpdate owner=its name."
 
 [pair_rule.msg_stop_instead_full]
 doc = "The Stop block's step when any listed name is shown cut or cleaned on the visible line, or is left off it (see pair_rule.msg_post_instead_full): the exact names are only in the saved details, which the message links, and the step says to use those."
-value = "TaskCreate or TaskUpdate owner=the exact names in the saved details."
+value = "Create a task naming each agent, then TaskUpdate owner=the exact names in the saved details."
 
 [pair_rule.msg_stop_instead_create]
 doc = "The Stop block's step when only agents are short of a task (no task owner to correct): a missing task slot is supplied only by a NEW task, because changing the owner of a task adds none. At most 66 characters (see msg_stop_instead)."
-value = "TaskCreate (not TaskUpdate) a task per agent, owner = full name."
+value = "Create a task naming the agent, then TaskUpdate owner=its name."
 
 [pair_rule.msg_stop_instead_create_full]
 doc = "The create step when any listed name is shown cut or cleaned on the visible line, or is left off it (see pair_rule.msg_stop_instead_full): the exact names are only in the saved details."
-value = "TaskCreate per agent, owner = exact names in the saved details."
+value = "Create a task naming each agent, then TaskUpdate owner=exact names in the saved details."
 
 [pair_rule.msg_stop_instead_mixed]
 doc = "The Stop block's step when agents are short of a task AND tasks are owned by an agent's id or description: create for the former, correct the owner of the latter."
-value = "TaskCreate per agent owning none, TaskUpdate owner of each #task."
+value = "Create a task naming each agent owning none, TaskUpdate owner of each #task."
 
 [pair_rule.item_agent]
 doc = "A visible item for a live agent that owns no open task; `{name}` is its launch name."
@@ -879,7 +879,7 @@ value = "#{id} owner \"{owner}\" -> \"{name}\""
 
 [pair_rule.detail_agent]
 doc = "The saved-details line for a live agent that owns no open task: names the step. `{name}` is its launch name."
-value = "agent \"{name}\" owns no open task: TaskUpdate the task it works on with owner=\"{name}\", or TaskCreate one and TaskUpdate it with that owner."
+value = "agent \"{name}\" owns no open task: create a task with {name} in its subject, then TaskUpdate owner=\"{name}\" (or TaskUpdate owner on the task it already works on)."
 
 [pair_rule.item_agent_many]
 doc = "A visible item for several live agents sharing one launch name that own fewer open tasks than there are agents: pairing is by name as a multiset (one task of the name per agent); `{name}` is the launch name, `{n}` how many of these agents have no task left."
@@ -887,7 +887,7 @@ value = "{n} agents named \"{name}\" own no task"
 
 [pair_rule.detail_agent_many]
 doc = "The saved-details line for the item_agent_many case: names the step. `{name}` is the launch name, `{n}` the agents left without a task."
-value = "{n} live agents named \"{name}\" own no open task (one open task per agent): TaskCreate a task for each, then TaskUpdate it with owner=\"{name}\" (or TaskUpdate the tasks they work on)."
+value = "{n} live agents named \"{name}\" own no open task (one open task per agent): create a task for each with {name} in its subject, then TaskUpdate owner=\"{name}\" (or TaskUpdate owner on the tasks they work on)."
 
 [pair_rule.item_agent_share]
 doc = "A visible item for a launch name that owns some open tasks but fewer than it has live agents (pairing is by name as a multiset, one open task of the name per agent): only a NEW task clears it, because setting the owner of a task the name already owns adds none. `{name}` is the launch name, `{n}` how many of its agents have no task left."
@@ -895,7 +895,7 @@ value = "{n} of the agents named \"{name}\" own no task"
 
 [pair_rule.detail_agent_share]
 doc = "The saved-details line for the item_agent_share case: names the step. `{name}` is the launch name, `{n}` the agents left without a task, `{agents}` the live agents of that name, `{owned}` the open tasks it already owns."
-value = "{n} of the {agents} live agents called \"{name}\" own no open task ({owned} open tasks already carry that owner, one per agent is needed): TaskCreate a task for each, then TaskUpdate it with owner=\"{name}\"."
+value = "{n} of the {agents} live agents called \"{name}\" own no open task ({owned} open tasks already carry that owner, one per agent is needed): create a task for each with {name} in its subject, then TaskUpdate owner=\"{name}\"."
 
 [pair_rule.detail_task]
 doc = "The saved-details line for an in-progress task whose owner is an agent's id or description. `{id}`, `{owner}`, `{name}` as in item_task."
@@ -920,6 +920,14 @@ value = { kind = "counter", unit = "calls", labels = ["event", "kind"] }
 [metric.pair_rule_suppressed]
 doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent)."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[pair_rule.sw_backlog]
+doc = "Switch guards.pairRuleBacklog (default on, kill switch, GH #1277). On: the Stop check also counts the tasks the task window saved to its backlog store (state backlog or blocked, an owner named) as open tasks, so an agent whose task is parked in the backlog is paired and the guard never orders a second one the window would park again. Needs guards.taskWindow on to read the store; an absent or unreadable store adds nothing. Off: only the native list counts, as before."
+value = { section = "guards", key = "pairRuleBacklog", type = "boolean", env = "ANTIHALL_PAIR_RULE_BACKLOG", option = "", default = true }
+
+[pair_rule.backlog_id_prefix]
+doc = "Prefix of the id the pairing gives a task read from the task-window backlog store (sw_backlog), so it never equals a native task id."
+value = "backlog-"
 |AH-END
 |AH-ENTRY-0
 post_update.toml	9687	897b0bcb092bfce7f5881bbf685fed9e4668114431e9617b087e3d922701ef5d

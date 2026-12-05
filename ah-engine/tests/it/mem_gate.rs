@@ -118,7 +118,7 @@ struct Phase {
 
 impl Phase {
     fn engine(&self) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", plugin_root())
             .env("PATH", "/usr/bin:/bin")

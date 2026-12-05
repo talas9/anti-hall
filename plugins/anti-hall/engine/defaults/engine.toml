@@ -444,13 +444,17 @@ value = "narenas:1,dirty_decay_ms:0,muzzy_decay_ms:0,tcache_max:1024"
 doc = "Environment variables the allocator reads its tuning from (the crate's prefixed name and the plain one)."
 value = ["_RJEM_MALLOC_CONF", "MALLOC_CONF"]
 
+[test.engine_env_allow]
+doc = "Host variables passed to engine test commands and parity replay children. Fixtures supply their own home, plugin root and session settings."
+value = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ"]
+
 [daemon.spawn_env_allow]
 doc = "The only environment variables the daemon (`ah-engine serve`) is started with; everything else of the hook that happened to start it is dropped. A daemon outlives the session that spawned it and serves every later one, so a per-session value left in its environment (the session id, the DevSwarm workspace and role variables, `CLAUDE_PROJECT_DIR`, the git object-store variables of the hook's repository) would be read for all of them: the first session to spawn it would own it. Per-session values reach the checks only with each request (`request_env.allow`). What is kept is what the daemon and the jobs and tools it starts need as the user: the account and search path (HOME, USER, LOGNAME, SHELL, PATH, the temp directory, locale, TZ, XDG_*), the user's git and GitHub credentials (SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_CONFIG_DIR), the engine's own tunables (AH_ENGINE_*, the allocator tuning variables), the plugin root the daemon loads its files from, the user's Jev settings and keys (ANTIHALL_JEV*, CLAUDE_PLUGIN_OPTION_JEV_*, the gateway keys), and the user-level DevSwarm and maintenance tunables. A trailing `*` matches a prefix."
 value = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_*", "TZ", "XDG_*", "SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "AH_ENGINE_*", "_RJEM_MALLOC_CONF", "MALLOC_CONF", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "ANTIHALL_JEV*", "CLAUDE_PLUGIN_OPTION_JEV_*", "AI_GATEWAY_API_KEY", "TYPESAFE_API_KEY", "ANTHROPIC_API_KEY", "ANTIHALL_DEVSWARM_*", "ANTIHALL_RECONCILE_*", "ANTIHALL_ROSTER_*", "ANTIHALL_BROADCAST_*", "ANTIHALL_MARKETPLACE_DIR", "ANTIHALL_INGEST_DRY_RUN", "ANTIHALL_TEST_*", "ANTIHALL_ALLOW_REAL_HOME_TEST", "ANTIHALL_UNITS_ALLOW_TMP_HOME", "ANTI_HALL_LOG_DIR", "MCP_REAP_*"]
 
 [daemon.spawn_env_deny]
 doc = "Variables the daemon never inherits even when `daemon.spawn_env_allow` matches them by prefix: the ones that name the session, the role or the DevSwarm workspace of whoever started it. Deny wins."
-value = ["ANTIHALL_ROLE", "ANTIHALL_SESSION_ID", "ANTIHALL_CALLER", "ANTIHALL_DEVSWARM_SOURCE_BRANCH", "ANTIHALL_JUDGE_CHILD", "ANTIHALL_WAKE_WATCH_HANDED_OFF"]
+value = ["ANTIHALL_ROLE", "ANTIHALL_SESSION_ID", "ANTIHALL_CALLER", "ANTIHALL_DEVSWARM_SOURCE_BRANCH", "ANTIHALL_JUDGE_CHILD", "ANTIHALL_WAKE_WATCH_HANDED_OFF", "AH_ENGINE_REQUEST_PEER_PID"]
 
 [daemon.spawn_cwd_fallback]
 doc = "The working directory of a daemon whose starter has no usable home directory. Otherwise it starts in the home directory: the directory of the hook that spawned it can be a workspace's worktree that is archived and removed while the daemon, and every job it starts, keeps running."

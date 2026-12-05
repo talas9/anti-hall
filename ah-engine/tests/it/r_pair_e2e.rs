@@ -45,7 +45,7 @@ impl World {
         let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         let map_path = self.path("map.json");
         std::fs::write(&map_path, serde_json::json!({ event: map }).to_string()).unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--host", host]);
         if !tool.is_empty() {
             c.args(["--tool", tool]);
@@ -237,7 +237,7 @@ fn post_unpaired_named_agent_gets_the_pair_advisory() {
     let t = transcript(&[task(1, "in_progress", None), task(2, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
     let o = w.post("wake-worker", &t, true);
     assert!(o.1.contains(GUARD) && o.1.contains("agent \\\"wake-worker\\\" is running but no open task names it as owner"), "{o:?}");
-    assert!(o.1.contains("owner \\\"wake-worker\\\""), "names the step: {o:?}");
+    assert!(o.1.contains("owner=\\\"wake-worker\\\""), "names the step: {o:?}");
     let off = w.post("wake-worker", &t, false);
     assert!(!pair_text(&off), "switch off: silent: {off:?}");
 }
@@ -258,7 +258,7 @@ fn stop_live_named_agent_without_task_blocks_and_names_it() {
     let o = w.stop(&t, true, serde_json::json!({}));
     assert!(o.1.contains(GUARD) && o.1.contains("agent \\\"wake-worker\\\" owns no task"), "names the agent: {o:?}");
     assert!(
-        o.1.contains("TaskCreate (not TaskUpdate) a task per agent, owner = full name"),
+        o.1.contains("Create a task naming the agent, then TaskUpdate owner=its name"),
         "names the step that gives the agent a task, on the visible line: {o:?}"
     );
     assert!(!o.1.contains("follow the saved instructions"), "the step is short enough to be shown, not replaced by a pointer: {o:?}");
@@ -391,7 +391,7 @@ fn stop_two_live_agents_with_one_name_pair_with_two_tasks_of_that_owner() {
     let one = transcript(&[task(1, "in_progress", Some("worker"))], &agents);
     let o = w.stop(&one, true, serde_json::json!({}));
     assert!(o.1.contains(GUARD) && o.1.contains("1 of the agents named \\\"worker\\\" own no task"), "one agent is left without a task: {o:?}");
-    assert!(o.1.contains("TaskCreate"), "a new task is what clears it (the one task already has that owner): {o:?}");
+    assert!(o.1.contains("Create a task"), "a new task is what clears it (the one task already has that owner): {o:?}");
     let fixed = transcript(&[task(1, "in_progress", Some("worker")), task(2, "in_progress", Some("worker"))], &agents);
     assert!(!pair_text(&w.stop(&fixed, true, serde_json::json!({}))), "TaskCreate owner=worker clears it");
     // more tasks than agents of the name is not a pairing fact
@@ -452,7 +452,7 @@ fn stop_missing_task_slot_names_the_step_that_creates_the_task() {
     let agents = [("job 1", Some("reviewer-2")), ("job 2", Some("reviewer-2"))];
     let o = w.stop(&transcript(&[task(1, "in_progress", Some("reviewer-2"))], &agents), true, serde_json::json!({}));
     assert!(
-        o.1.contains(GUARD) && o.1.contains("TaskCreate (not TaskUpdate) a task per agent, owner = full name"),
+        o.1.contains(GUARD) && o.1.contains("Create a task naming the agent, then TaskUpdate owner=its name"),
         "the visible block text says to create a task owned by the agent's full name: {o:?}"
     );
     assert!(o.1.contains("reviewer-2"), "the listed item names reviewer-2: {o:?}");
@@ -464,7 +464,7 @@ fn stop_missing_task_slot_names_the_step_that_creates_the_task() {
     let w = World::new("stop-slot-zero");
     w.track(&["job 1"]);
     let o = w.stop(&transcript(&[], &[("job 1", Some("fresh-worker"))]), true, serde_json::json!({}));
-    assert!(o.1.contains(GUARD) && o.1.contains("TaskCreate"), "{o:?}");
+    assert!(o.1.contains(GUARD) && o.1.contains("Create a task"), "{o:?}");
     // the step, done: a second task of the name clears it
     let w = World::new("stop-slot-done");
     w.track(&["job 1", "job 2"]);
@@ -525,7 +525,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let w = World::new("post-name-exact");
     let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
     let o = w.post("wake-worker", &t, true);
-    assert!(pair_text(&o) && o.1.contains("owner \\\"wake-worker\\\""), "the step names the agent whole: {o:?}");
+    assert!(pair_text(&o) && o.1.contains("owner=\\\"wake-worker\\\""), "the step names the agent whole: {o:?}");
     assert!(!o.1.contains("details:"), "an exact name needs no pointer: {o:?}");
     // a long name: the step is the pointer, the saved details hold the whole name, and that name pairs
     let w = World::new("post-name-long");
@@ -533,7 +533,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let o = w.post(long, &t, true);
     assert!(pair_text(&o) && o.1.contains("details:"), "the step points at the saved details: {o:?}");
     assert!(!o.1.contains("delta-diagnostics-maintainer-omega\\\"."), "{o:?}");
-    assert!(saved_details(&w).contains(&format!("owner \"{long}\"")), "the whole name is in the saved details: {}", saved_details(&w));
+    assert!(saved_details(&w).contains(&format!("owner=\"{long}\"")), "the whole name is in the saved details: {}", saved_details(&w));
     let t = transcript(&[task(1, "in_progress", Some(long))], &[("port the wake", Some(long))]);
     assert!(!pair_text(&w.post(long, &t, true)), "the whole name pairs");
     // a name the message cleaning would change (a backtick): same
@@ -541,7 +541,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake`worker"))]);
     let o = w.post("wake`worker", &t, true);
     assert!(pair_text(&o) && o.1.contains("details:"), "{o:?}");
-    assert!(saved_details(&w).contains("owner \"wake`worker\""), "{}", saved_details(&w));
+    assert!(saved_details(&w).contains("owner=\"wake`worker\""), "{}", saved_details(&w));
 }
 
 // ---- an unnamed spawn paired by `#<task id>` in its description (guards.pairRuleByTaskId, task #401 / issue #595) ----

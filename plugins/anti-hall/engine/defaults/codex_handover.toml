@@ -910,4 +910,4 @@ value = '(?:fail(?:ed|ure)?|error|unauthori[sz]ed|unauthenticated|authentication
 
 [codex_handover.recovery_review_keys]
 doc = "Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage."
-value = ["rawOutput", "reasoningSummary"]
+value = ["rawOutput", "reasoningSummary", "touchedFiles"]

@@ -157,7 +157,7 @@ fn base_env(c: &mut Command, home: &Path) {
 }
 
 fn run_engine(check: &str, home: &Path, case: &Case, input: &str) -> (i32, String, String) {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.arg("check").arg(check);
     base_env(&mut c, home);
     c.env("AH_ENGINE_DIR", home.join("engine-state"));

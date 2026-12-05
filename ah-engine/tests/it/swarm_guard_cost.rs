@@ -4,7 +4,7 @@ use super::spawn_budget::{NO_CAP, put, scratch};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Agents launched by the real-shape fixture, and tracker rows kept for them (the shape of the session behind #537).
 pub(crate) const LAUNCHES: usize = 2881;
@@ -70,7 +70,7 @@ fn payload(home: &Path) -> String {
 
 /// `ah-engine <args>` on `stdin` in `home` with a private state directory: (exit code, stdout, stderr).
 fn run(home: &Path, args: &[&str], stdin: &str, extra: &[(&str, &str)]) -> (i32, String, String) {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(args)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

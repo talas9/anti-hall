@@ -68,7 +68,7 @@ test('completed wrappers and failures preserve outage, companion success recover
 });
 test('review text mentioning error does not block recovery', () => {
   const f = fixture();
-  f.result({ status: 0, threadId: 'thread', rawOutput: 'Found an error handling bug in the diff.', reasoningSummary: 'network error path reviewed' });
+  f.result({ status: 0, threadId: 'thread', rawOutput: 'Found an error handling bug in the diff.', reasoningSummary: 'network error path reviewed', touchedFiles: ['src/error.rs'] });
   assert.equal(f.quota().available, true);
 });
 test('blocking rate-limit flags and another bucket prevent recovery', () => {

@@ -191,7 +191,8 @@ var ah = {
   // Linear-time regex (no catastrophic backtracking): flags 'i' ignore case, 'm' multiline, 'r' engine syntax, else JavaScript syntax.
   re: {
     test: function (src, flags, text) { return ahHost.reTest(src, flags || '', text); },
-    find: function (src, flags, text) { return ahHost.reFind(src, flags || '', text); },
+    // [start, end] in UTF-16 units of the first match, or null (the host's `None` reaches JS as `undefined`; callers test `=== null`).
+    find: function (src, flags, text) { return ahNull(ahHost.reFind(src, flags || '', text)); },
     findAll: function (src, flags, text) {
       var flat = ahHost.reFindAll(src, flags || '', text), out = [];
       for (var i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], flat[i + 1]]);
@@ -509,6 +510,14 @@ var spawn = {
     var h = spawn.harness();
     if (h === null) return ah.env.get(legacyEnv);
     var v = h.identity[ah.cfg(cfgKey)];
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
+  },
+  // The caller's OWN workspace id, the one self-identity resolver of the scripts (#1270): when a harness serves the call, its mesh identity
+  // (`ah.harness.workspaceId()`: the field `[role] child_identity_field` names, e.g. Orca's `mesh_workspace_id`, else the uniform
+  // `workspace_id`), which is what roles.rs `own_id`, `mesh inbox pull` and the wake watcher resolve; the legacy variable `legacyEnv` only
+  // when NO harness serves. null when there is none (never a blank or whitespace-only value).
+  selfId: function (legacyEnv) {
+    var v = spawn.harness() === null ? ah.env.get(legacyEnv) : ah.harness.workspaceId();
     return typeof v === 'string' && v.trim() !== '' ? v : null;
   },
   // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.
@@ -877,7 +886,8 @@ var roles = {
       }), viaAllow: false };
     }
     if ((r.self_only || []).indexOf(role) >= 0) {
-      var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
+      // the caller's own id from the one resolver (#1270: an Orca child has no DevSwarm builder variable; its id is the harness's mesh identity)
+      var me = spawn.selfId(ah.cfg('roles.builder_env')) || '';
       var flags = ah.cfg('roles.self_flags');
       for (var i = 0; i < args.length; i++) {
         // `--id ws-2` and `--id=ws-2`

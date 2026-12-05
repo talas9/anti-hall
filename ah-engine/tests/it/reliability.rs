@@ -84,7 +84,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
         // second), and every wrapper-driven call runs the engine through this script. That is the OS scanning a new file, not the
         // wrapper, so it is paid here, before any timed call; the real engine binary is never a new file per call. The engine dir is
         // a throwaway one so the invocation log the tests read stays empty.
-        let warm = Command::new(&bin_wrap)
+        let warm = crate::common::engine_command(&bin_wrap)
             .env("AH_ENGINE_DIR", dir.join("warm"))
             .env("REAL_AH_ENGINE_BIN", "/usr/bin/true")
             .stdin(Stdio::null())

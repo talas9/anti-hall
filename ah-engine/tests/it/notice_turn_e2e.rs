@@ -13,7 +13,7 @@
 use serde_json::json;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const TASK_TRACKER: &str = "task tracker";
 
@@ -39,7 +39,7 @@ impl Rig {
     /// One prompt through `hook --event UserPromptSubmit --host <host>`: (exit code, stdout, stderr).
     fn prompt(&self, host: &str, prompt: &str, on: bool) -> (i32, String, String) {
         let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "notice-s1", "cwd": self.dir.join("proj"), "prompt": prompt});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "UserPromptSubmit", "--host", host])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))

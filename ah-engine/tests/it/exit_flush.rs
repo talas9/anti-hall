@@ -179,7 +179,7 @@ fn a_standalone_command_with_no_plugin_root_exits_normally() {
     let s = Scratch::new("noroot");
     let empty = s.dir.join("empty-root");
     std::fs::create_dir_all(&empty).unwrap();
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .arg("version")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -199,7 +199,7 @@ fn a_marked_process_whose_settings_never_loaded_flushes_nothing_and_exits_normal
     s.prepare_counts();
     let empty = s.dir.join("empty-root");
     std::fs::create_dir_all(&empty).unwrap();
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .arg("version")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")

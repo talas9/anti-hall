@@ -28,7 +28,7 @@ fi
 if [ "$checks" = 1 ]; then
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
   # The tests build their own binary: keep it out of the release target directory.
   CARGO_TARGET_DIR="$(cargo_target_dir "$root")/checks" cargo test --workspace --locked
 fi

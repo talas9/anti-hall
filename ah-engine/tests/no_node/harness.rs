@@ -262,7 +262,7 @@ impl World {
     /// A command with the cleared, no-Node environment of a run tagged `tag`.
     pub fn command(&self, program: impl AsRef<std::ffi::OsStr>, tag: &str) -> Command {
         self.current.replace(tag.to_string());
-        let mut c = Command::new(program);
+        let mut c = crate::common::engine_command(program);
         c.env_clear()
             .env("PATH", self.path_var())
             .env("HOME", &self.home)
@@ -473,7 +473,7 @@ impl World {
         let (engine, home, state) = (self.engine.clone(), self.home.clone(), self.state.clone());
         common::reap(&state, || {
             ah_engine::discard::harmless(
-                Command::new(&engine)
+                crate::common::engine_command(&engine)
                     .arg("stop")
                     .env_clear()
                     .env("HOME", &home)

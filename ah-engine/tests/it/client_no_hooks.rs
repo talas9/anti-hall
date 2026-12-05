@@ -9,7 +9,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 struct Env {
@@ -32,7 +32,7 @@ impl Env {
     }
 
     fn call_bytes_with(&self, input: &[u8], fallback: Option<PathBuf>, node: Option<&str>) -> (String, String, i32) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.arg("hook")
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
