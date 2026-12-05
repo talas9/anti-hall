@@ -46,12 +46,40 @@ pub fn path(state: &Path, n: &Names) -> PathBuf {
     state.join(n.file)
 }
 
-/// The record in `state` as a JSON object, `None` when it is missing, unreadable or the names are empty.
+/// What [`load`] found where the record lives.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Record {
+    /// No record file (or the names are empty).
+    Missing,
+    /// A file is there but could not be read (a permission or I/O error): nothing replaces it.
+    Unreadable,
+    /// A file is there and was read, but it is not a JSON object: broken, and the next installer or migration replaces it (#1282).
+    Unparseable,
+    /// The record.
+    Found(Map<String, Value>),
+}
+
+/// The record in `state`, telling a missing file from one that cannot be read and from one that is not a record.
+pub fn load(state: &Path, n: &Names) -> Record {
+    if n.check().is_err() {
+        return Record::Missing;
+    }
+    let text = match std::fs::read_to_string(path(state, n)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Record::Missing,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return Record::Unparseable, // not text: as broken as bad JSON
+        Err(_) => return Record::Unreadable,
+    };
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(m)) => Record::Found(m),
+        _ => Record::Unparseable,
+    }
+}
+
+/// The record in `state` as a JSON object, `None` when it is missing, unreadable, not a record or the names are empty.
 pub fn read(state: &Path, n: &Names) -> Option<Map<String, Value>> {
-    n.check().ok()?;
-    let text = std::fs::read_to_string(path(state, n)).ok()?;
-    match serde_json::from_str(&text).ok()? {
-        Value::Object(m) => Some(m),
+    match load(state, n) {
+        Record::Found(m) => Some(m),
         _ => None,
     }
 }
@@ -75,10 +103,28 @@ pub fn write(state: &Path, n: &Names, fields: Map<String, Value>, mode: Mode) ->
     let text = serde_json::to_string_pretty(&Value::Object(record)).map_err(std::io::Error::other)?;
     let target = path(state, n);
     let tmp = state.join(format!("{}{}.{}", n.file, n.tmp_suffix, std::process::id()));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &target).inspect_err(|_| {
-        std::fs::remove_file(&tmp).ok(); // keep: the rename failed, the temporary file is all that is left to clean
+    let written = write_new(&tmp, text.as_bytes()).and_then(|()| std::fs::rename(&tmp, &target));
+    written.inspect_err(|_| {
+        std::fs::remove_file(&tmp).ok(); // keep: the write or the rename failed, the temporary file is all that is left to clean
     })
+}
+
+/// Write `bytes` to a NEW file at `tmp` and flush it to disk. The open never follows a link (`create_new` is `O_CREAT|O_EXCL`,
+/// which fails on any existing name, a symbolic link included), so a link planted at the temporary name cannot redirect the write;
+/// a name left by an earlier crash (the same process id) is removed (the name itself, never what a link points at) and the open
+/// tried once more.
+fn write_new(tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let open = || std::fs::OpenOptions::new().write(true).create_new(true).open(tmp);
+    let mut f = match open() {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::remove_file(tmp)?;
+            open()?
+        }
+        r => r?,
+    };
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// Record `root` as the installed plugin root in `state`, keeping the record's other fields (an installer that installed a plugin
@@ -89,12 +135,17 @@ pub fn write_root(state: &Path, n: &Names, root: &Path) -> std::io::Result<()> {
 
 /// The migration of an install made before the record (#1282): record `root` (the plugin root this install runs from) only when the
 /// record names no usable root (`usable` says whether a root is one: it holds the plugin's defaults). A record that names a usable
-/// root is never changed here, an unusable candidate is never recorded, and a record file that is there but cannot be read as one is
-/// left as it is (the migration replaces nothing it cannot read). `Ok(true)` when it wrote.
+/// root is never changed here and an unusable candidate is never recorded. A record file that is there but is not a record (bad
+/// JSON, not an object) is broken and is REPLACED; one that cannot be read at all (a permission error) is left as it is. `Ok(true)`
+/// when it wrote.
 pub fn ensure_root(state: &Path, n: &Names, root: &Path, usable: &dyn Fn(&Path) -> bool) -> std::io::Result<bool> {
     n.check()?;
-    let unreadable = path(state, n).exists() && read(state, n).is_none();
-    if unreadable || self::root(state, n).is_some_and(|r| usable(&r)) || !usable(root) {
+    let keep = match load(state, n) {
+        Record::Unreadable => true,
+        Record::Found(m) => m.get(n.root_field).and_then(Value::as_str).filter(|r| !r.is_empty()).is_some_and(|r| usable(Path::new(r))),
+        Record::Missing | Record::Unparseable => false,
+    };
+    if keep || !usable(root) {
         return Ok(false);
     }
     write_root(state, n, root).map(|()| true)
@@ -139,10 +190,25 @@ mod tests {
         std::fs::remove_file(path(&state, &N)).unwrap();
         assert!(!ensure_root(&state, &N, &state.join("gone"), &usable).unwrap());
         assert!(read(&state, &N).is_none());
-        // a record file that cannot be read is never replaced
+        // a record file that is not a record is broken: the migration replaces it
         std::fs::write(path(&state, &N), "not json").unwrap();
-        assert!(!ensure_root(&state, &N, &a, &usable).unwrap());
-        assert_eq!(std::fs::read_to_string(path(&state, &N)).unwrap(), "not json");
+        assert_eq!(load(&state, &N), Record::Unparseable);
+        assert!(ensure_root(&state, &N, &a, &usable).unwrap());
+        assert_eq!(root(&state, &N), Some(a.clone()));
+        std::fs::write(path(&state, &N), "[1]").unwrap();
+        assert!(ensure_root(&state, &N, &a, &usable).unwrap());
+        assert_eq!(root(&state, &N), Some(a.clone()));
+        // a link planted at the temporary name is never followed: the write replaces the name, the link's target is untouched
+        #[cfg(unix)]
+        {
+            let decoy = state.join("decoy");
+            std::fs::write(&decoy, "keep").unwrap();
+            let tmp = state.join(format!("{}{}.{}", N.file, N.tmp_suffix, std::process::id()));
+            std::os::unix::fs::symlink(&decoy, &tmp).unwrap();
+            write_root(&state, &N, &b).unwrap();
+            assert_eq!((std::fs::read_to_string(&decoy).unwrap(), root(&state, &N)), ("keep".to_string(), Some(b.clone())));
+            std::fs::remove_file(&decoy).unwrap();
+        }
         // no temporary file is left behind
         assert_eq!(std::fs::read_dir(&state).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(N.tmp_suffix)).count(), 0);
         std::fs::remove_dir_all(&state).ok();
