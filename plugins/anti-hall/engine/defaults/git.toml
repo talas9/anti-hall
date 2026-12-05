@@ -808,7 +808,7 @@ max = 100000
 
 [git_audit.msg_published]
 doc = "Block after a commit git stored with an AI credit that a remote already has (committed and pushed in one call). Placeholders: {hits} (short hashes), {remotes} (the remote-tracking refs that have them)."
-value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit. It is published: an amend or new commit leaves it in the remote's history; rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) and refs ({remotes}) to the owner and wait. Commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
+value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
 
 [git_audit.block_reason]
 doc = "The reason label of git_blocked for an audit block."
@@ -1022,7 +1022,7 @@ value = "query"
 
 [git.msg_push_over_cap]
 doc = "Block: more local commits are on no remote than the pre-push credit check reads, so a credit past the cap could not be ruled out. Placeholders: {cap}, {repo} (the repository directory the push runs in) and {count} (the commits counted, read up to one past the cap)."
-value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out; the guard never allows what it did not read.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
+value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
 
 [git.push_unchecked_advisory]
 doc = "Advisory when a git query of the pre-push credit check could not run (unavailable), failed (non-zero exit, e.g. not a repository) or passed push_timeout_ms: the push is let through unchecked."
@@ -1066,7 +1066,7 @@ value = "<<<"
 
 [git.msg_push_same_call]
 doc = "Block: one Bash call creates a commit whose message layer 1 cannot read and pushes. Placeholder: {sub} (the subcommand)."
-value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
+value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in it would be published unchecked, and cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
 
 [git.script_run_verbs]
 doc = "Commands whose first argument is a script file run in the current shell (source, .); the file is scanned like a script run by path (msg_script_credit)."
@@ -1084,7 +1084,7 @@ value = "^[ \\t]*(?:#|(?:(?:e|f)?grep|rg)\\b[^|<>;&`$]*$)"
 
 [git.msg_script_credit]
 doc = "Block: a Bash call runs a script whose text carries an AI credit line. Placeholders: {file} (the script path), {line} (the first line with the credit)."
-value = { what = "this call runs {file}, whose line {line} carries an AI credit line.", why = "The script would commit or publish that line before any check saw the stored message.", instead = "remove the credit line from {file} and run it again; credit lines never go into commits, pushes or PR text." }
+value = { what = "this call runs {file}, whose line {line} carries an AI credit line.", why = "The script would commit or publish that line before any check saw the stored message.", instead = "remove the credit line from {file} and run it again." }
 
 [git.script_redirect_re]
 doc = "A word that is a redirection (2>/dev/null, >out, <in, 2>&1): never a script path. Matched against the word as written."

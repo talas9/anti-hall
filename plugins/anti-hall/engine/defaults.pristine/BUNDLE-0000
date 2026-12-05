@@ -65,7 +65,7 @@ value = 120
 min = 8
 |AH-END
 |AH-ENTRY-0
-advisor.toml	31946	95cd78cd0f16e4aefa0a1f168633829668a2faabd645eef13d18f5b4c205e671
+advisor.toml	31920	529f4fcb4beeb1efd8f535a3bd008f83a3d48a82b98b3ea1fb339c4646f522dd
 # Advisor mode (GH #404, phase 1): keeps the hard decisions on the advisor model when the session has an `advisor` tool.
 # Three rules, each with its own switch (guards.advisorReview, guards.advisorPlan, guards.advisorRetry), each silent unless the
 # session shows the advisor tool (an `advisor` tool_use in its transcript, or the tool listed in the hook payload), each blocking
@@ -399,7 +399,7 @@ value = "A second {type} dispatch from a {model} main, still with no advisor cal
 
 [advisor.msg_thinking_instead]
 doc = "What to do instead for the thinking rule."
-value = "Call the advisor tool now, then dispatch. Blocked once per task; the next dispatch passes."
+value = "Call the advisor tool now, then dispatch. Blocked once per task."
 
 [advisor.msg_say_do_what]
 doc = "Block text of the say-do rule."

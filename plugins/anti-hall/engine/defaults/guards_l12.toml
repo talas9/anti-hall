@@ -32,7 +32,7 @@ value = "Handovers live inside the project, where they are found on resume."
 
 [edit_guard.msg_outside_instead]
 doc = "What to do instead ({path} is the canonical handover path)."
-value = "write it yourself at {path}; no subagent or override is needed."
+value = "write it yourself at {path}."
 
 [edit_guard.msg_new_what]
 doc = "Heading of the block on a new handover document at the wrong place ({tool} is the tool name)."

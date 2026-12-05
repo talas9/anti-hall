@@ -1632,7 +1632,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_hostcmd_focus_instead` | `work headless; ask the owner before bringing a host window to the front.` |  |  | What to do instead of a blocked focus-stealing host command. |
 | `command.msg_hostcmd_focus_what` | ``{cmd}` is blocked.` |  |  | Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase. |
 | `command.msg_hostcmd_focus_why` | `It pulls the host window to the front and interrupts the owner.` |  |  | Why a focus-stealing host command is blocked. |
-| `command.msg_hostcmd_interrupt_instead` | `send the message without the interrupt flag so it queues behind the running t...` |  |  | What to do instead of a blocked interrupting host command. |
+| `command.msg_hostcmd_interrupt_instead` | `send the message without the interrupt flag so it queues, or ask the owner to...` |  |  | What to do instead of a blocked interrupting host command. |
 | `command.msg_hostcmd_interrupt_what` | ``{cmd}` is blocked for this agent.` |  |  | Heading of the interrupt block of the host-command guard (a [guards] interrupt verb run by a caller whose role is not in command.hostcmd_interrupt_roles). {cmd} is the matched verb phrase. |
 | `command.msg_hostcmd_interrupt_why` | `It cuts or steers another session's running turn (the Primary's or the owner'...` |  |  | Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles. |
 | `command.msg_hostcmd_override` | `skip the host-command guard only on the owner's explicit instruction` |  |  | The override of the host-command block. |
@@ -1745,7 +1745,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `docs.external_flags` | `36 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol), to the thin client (`ah-hook`), or to synthetic external wrappers in parser conformance fixtures, so the flag drift test does not ask for a `[flag.*]` entry. |
+| `docs.external_flags` | `39 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol), to the thin client (`ah-hook`), or to synthetic external wrappers in parser conformance fixtures, so the flag drift test does not ask for a `[flag.*]` entry. |
 
 ### telemetry.toml / telemetry
 
@@ -2655,7 +2655,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_row6_why` | `general-purpose carries the Agent tool and can recurse; chains waste tokens.` |  |  | Row-6 advisory reason. |
 | `model_routing.msg_steer_instead` | `spawn {agent}: its tools are fenced to the job and it sets its own model.` |  |  | Role-steer advisory advice. Placeholder: {agent}. |
 | `model_routing.msg_steer_what` | `this brief fits the dedicated role agent {agent}, not {from}.` |  |  | Role-steer advisory headline. Placeholders: {agent}, {from}. |
-| `model_routing.msg_steer_why` | `The shipped role agents carry the right tools and model for this work; a gene...` |  |  | Role-steer advisory reason. |
+| `model_routing.msg_steer_why` | `The role agents carry the right tools and model for this work.` |  |  | Role-steer advisory reason. |
 | `model_routing.msg_update_instead` | `once the owner asks for it in chat, run `ah-engine update ... --owner-force` ...` |  |  | Update-in-session block advice. |
 | `model_routing.msg_update_what` | `a subagent spawn that runs the anti-hall update is blocked.` |  |  | Update-in-session block headline. |
 | `model_routing.msg_update_why` | `update.js runs migrations and the main session must judge the result.` |  |  | Update-in-session block reason. |
@@ -2736,7 +2736,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ship_it.msg_block_instead` | `create PLAN.md (repo root) first.` |  |  | Block advice. |
 | `ship_it.msg_block_override` | `if this is genuinely a smaller change, unset ANTIHALL_SHIPIT_GATE or use the ...` |  |  | Block override hint. |
 | `ship_it.msg_block_what` | `L-risk file {file} edited with no PLAN.md.` |  |  | Block headline; {file} is the first hard-risk file. |
-| `ship_it.msg_block_why` | `This path is a hard-risk trigger (migration / auth / CI-workflow / security);...` |  |  | Block reason. |
+| `ship_it.msg_block_why` | `A hard-risk path (migration / auth / CI-workflow / security): L-tier changes ...` |  |  | Block reason. |
 | `ship_it.non_code_ext` | `\.(md\|mdx\|markdown\|txt\|rst)$` |  |  | Regex source (case-insensitive), tested on the lower-cased base name, for documentation extensions that are never gated. |
 | `ship_it.non_code_name` | `plan.md` |  |  | Lower-cased base name that is never gated (the plan file itself). |
 | `ship_it.non_code_test_dir` | `(^\|[\\/])(tests?\|__tests__\|spec)([\\/]\|$)` |  |  | Regex source (case-insensitive), tested on the whole path, for test directories that are never gated. |
@@ -4928,7 +4928,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_ceiling.join` | `; ` |  |  | The separator between the listed agent names. |
 | `spawn_ceiling.list_max` | `8` |  |  | How many running agents the block message names. |
 | `spawn_ceiling.max_concurrent_setting` | `9 entries` |  |  | Cap on agents running at once (default 6, 0 = no cap). A spawn over it is denied. Unlike the usage-scaled ceiling below, an agent of unknown liveness counts as running until the session proves it ended (GH #484). |
-| `spawn_ceiling.msg_cap_instead` | `wait for one to finish or stop one you no longer need, then spawn. The cap is...` |  |  | What to do instead of spawning past the owner's cap. |
+| `spawn_ceiling.msg_cap_instead` | `wait for one to finish or stop one you no longer need, then spawn. 0 turns th...` |  |  | What to do instead of spawning past the owner's cap. |
 | `spawn_ceiling.msg_cap_what` | `{n} agents are running (limit {cap}, your guards.maxConcurrentAgents cap): {n...` |  |  | What the concurrency-cap block says; {n} running, {cap} the owner's cap, {names} the listed agents, {more} the remainder clause. |
 | `spawn_ceiling.msg_instead` | `wait for a running agent to finish.` |  |  | What to do instead of spawning past the ceiling. |
 | `spawn_ceiling.msg_more` | ` and {n} more` |  |  | The remainder clause when more agents run than are listed; {n} is how many are not listed. |
@@ -5188,7 +5188,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.avail_tier_claude` | `an Opus or Fable agent` |  |  | Where a Claude session routes review while Codex is unavailable (a flagship seat: reviews never run on Sonnet or Haiku). |
 | `codex_handover.avail_tier_codex` | `a lower gpt tier` |  |  | Where a Codex session routes review while Codex is unavailable. |
 | `codex_handover.avail_what` | `Codex binary detected on PATH (per a SessionStart PATH probe).` |  |  | Headline of the availability tip when the Codex binary is on PATH. |
-| `codex_handover.avail_why` | `Necessary, not sufficient: it does not prove Codex is authenticated, only tha...` |  |  | Reason line of the availability tip. |
+| `codex_handover.avail_why` | `Not proof Codex is authenticated, only that a spawn is worth trying. If a spa...` |  |  | Reason line of the availability tip. |
 | `codex_handover.availability_file` | `.anti-hall/codex-availability.json` |  |  | The shared Codex availability and quota file, relative to the home directory. |
 | `codex_handover.branch_prefix` | `## ` |  |  | The prefix of the branch line of `git status --porcelain --branch`. |
 | `codex_handover.branch_unknown` | `(unknown)` |  |  | The branch shown when git gives no branch line. |
@@ -5365,7 +5365,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.snap_ts_sep` | ` · ` |  |  | Separator before a message timestamp. |
 | `codex_handover.snaponly_instead` | `read the snapshot before continuing.` |  |  | Advice line when only a snapshot exists. |
 | `codex_handover.snaponly_what` | `a snapshot exists, but no session handover was saved.` |  |  | Headline when only a snapshot exists; {path} and {written}. |
-| `codex_handover.snaponly_why` | `It holds git state, a task-list snapshot and the last user messages, which ma...` |  |  | Reason line when only a snapshot exists. |
+| `codex_handover.snaponly_why` | `It holds git state, a task-list snapshot and the last user messages. A crash ...` |  |  | Reason line when only a snapshot exists. |
 | `codex_handover.state_dir` | `.anti-hall` |  |  | The per-user state directory, relative to the home directory. |
 | `codex_handover.status_deleted` | `deleted` |  |  | The status that removes a task from the snapshot. |
 | `codex_handover.status_pending` | `pending` |  |  | The status of a task that has none. |
@@ -6796,7 +6796,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.msg_scen_why` | `Plans without failure paths ship broken.` |  |  | Why line of the plan-scenarios rule. |
 | `advisor.msg_second_instead` | `Call the advisor on why the first try missed, then dispatch. Blocked once per...` |  |  | What to do instead for the second-attempt rule. |
 | `advisor.msg_second_what` | `A second fix dispatch for {key} from a non-flagship main, with no advisor cal...` |  |  | Block text of the second-attempt rule. Placeholder: {key}. |
-| `advisor.msg_thinking_instead` | `Call the advisor tool now, then dispatch. Blocked once per task; the next dis...` |  |  | What to do instead for the thinking rule. |
+| `advisor.msg_thinking_instead` | `Call the advisor tool now, then dispatch. Blocked once per task.` |  |  | What to do instead for the thinking rule. |
 | `advisor.msg_thinking_nudge` | `Advisor first: this {type} dispatch runs from a {model} main with no advisor ...` |  |  | Advisory text of the thinking rule's first hit. Placeholders: {type}, {model}. |
 | `advisor.msg_thinking_what` | `A second {type} dispatch from a {model} main, still with no advisor call sinc...` |  |  | Block text of the thinking rule's second hit (once per task). Placeholders: {type}, {model}. |
 | `advisor.msg_why` | `Hard decisions (review, plan, retry after a failure) belong to the advisor mo...` |  |  | The reason line shared by the three rules. |
@@ -10975,7 +10975,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `procwatch.msg_proc_cwd` | ` in {cwd}` |  |  | Appended to a named process when the report knows the directory it runs in (the project that owns it). Placeholder: {cwd}. |
 | `procwatch.msg_stuck_instead` | `check each silent agent for progress.` |  |  | What to do about a stuck agent. |
 | `procwatch.msg_stuck_what` | `{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{more}.` |  |  | Stuck-agent line; {n} agents, {list} the named ones, {more} the remainder note. |
-| `procwatch.msg_stuck_why` | `They may be stuck, waiting for input, or finished without reporting, and keep...` |  |  | Why a stuck agent matters. |
+| `procwatch.msg_stuck_why` | `They may be stuck, waiting for input, or finished without reporting.` |  |  | Why a stuck agent matters. |
 | `procwatch.orphan_cooldown_s` | `3600` |  | s | Least time between two orphan summaries to the same session. |
 | `procwatch.orphan_max_named` | `5` |  |  | The most orphan candidates one advisory names (the rest are counted). |
 | `procwatch.owner_var` | `CLAUDE_PID` |  |  | The environment variable that holds the pid of the Claude session process that started the process. |
@@ -14625,7 +14625,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `api_guard_v1.msg_override` | `only if you target a NEWER version where it exists: write ~/.anti-hall/skip.j...` |  |  | Block message: the override. |
 | `api_guard_v1.msg_timeout` | `anti-hall api-guard: API verification skipped (probe for "{bin}" timed out af...` |  |  | The one stderr line when a probe timed out, was killed or could not run in the time left and nothing was blocked (the edit is allowed unchecked); {bin} is the interpreter, {ms} the asked budget. |
 | `api_guard_v1.msg_what` | `this edit references APIs missing from the installed runtime.` |  |  | Block headline; {versions} lists the interpreters' version lines. |
-| `api_guard_v1.msg_why` | `These attributes are absent from the real module/object; they look like fabri...` |  |  | Block message: why. |
+| `api_guard_v1.msg_why` | `Absent from the real module/object; they look like fabrications.` |  |  | Block message: why. |
 | `api_guard_v1.node_args` | `-e` |  |  | Arguments before the JavaScript probe's source and its two JSON arguments. |
 | `api_guard_v1.node_bin` | `node` |  |  | The JavaScript runtime probed for require() modules and global builtins: the user's own `node` on the request's PATH (when it is not installed, JavaScript references are not checked). |
 | `api_guard_v1.node_probe` | `const mods = JSON.parse(process.argv[1]);\nconst globals = JSON.parse(process...` |  |  | The JavaScript probe: requires each module once and walks each global path, answering 1 (present), 0 (missing) or 2 (unknown) per attribute; it runs in the hook's working directory so installed packages resolve. |
@@ -14873,7 +14873,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.msg_new_override` | `tell the agent "skip edit-guard" (lasts 15 minutes).` |  |  | The override line of the handover redirect ({skip} is the skip command). |
 | `edit_guard.msg_new_what` | `a new handover must be written at the session path.` |  |  | Heading of the block on a new handover document at the wrong place ({tool} is the tool name). |
 | `edit_guard.msg_new_why` | `New handovers belong under .anti-hall/handovers/<date>/<session>/HANDOVER.md.` |  |  | Why a new handover document is redirected. |
-| `edit_guard.msg_outside_instead` | `write it yourself at {path}; no subagent or override is needed.` |  |  | What to do instead ({path} is the canonical handover path). |
+| `edit_guard.msg_outside_instead` | `write it yourself at {path}.` |  |  | What to do instead ({path} is the canonical handover path). |
 | `edit_guard.msg_outside_what` | `{tool} on a handover file outside the project is not allowed.` |  |  | Heading of the block on a handover document outside the project ({tool} is the tool name). |
 | `edit_guard.msg_outside_why` | `Handovers live inside the project, where they are found on resume.` |  |  | Why a handover document outside the project is blocked. |
 | `edit_guard.msg_patch_instead` | `send a well-formed patch.` |  |  | What to do instead for an unparseable patch ({sub} names the worker). |
@@ -14996,7 +14996,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.handover_home_globs` | `.anti-hall/handovers/**, **/.anti-hall/handovers/**` |  |  | anti-hall's own handover folder (relative to the session's directory, case-insensitive): never redirected. |
 | `edit_guard.msg_foreign_instead` | `write it yourself at {path}.` |  |  | What to do instead ({path} is the repository-relative path of this session's next handover; the absolute path is in the saved details). Kept under 115 characters with a full session id, or the visible line falls back to the details link. |
 | `edit_guard.msg_foreign_what` | `{tool} of a new handover outside .anti-hall/handovers/ is not allowed.` |  |  | Heading of the block on a new handover outside anti-hall's handover folder ({tool} is the tool name, {file} the target, kept in the saved details). |
-| `edit_guard.msg_foreign_why` | `Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and...` |  |  | Why a handover outside anti-hall's handover folder is blocked. |
+| `edit_guard.msg_foreign_why` | `Handovers live under .anti-hall/handovers/<date>/<session>/, where resume fin...` |  |  | Why a handover outside anti-hall's handover folder is blocked. |
 
 ### omc_coexist.toml / layers
 

@@ -1460,7 +1460,7 @@ doc = "Ladder state failures (the ladder takes no action on that call), by op: r
 value = { kind = "counter", unit = "failures", labels = ["op"] }
 |AH-END
 |AH-ENTRY-0
-omc_coexist.toml	21588	b80de97175ee3879b26c65436569ac477472c41d828c5250e8f0bb20514c8348
+omc_coexist.toml	21550	74dcb1a9409f7ba51bec80961e34a880daa175828e7b6e01547f442968d1679a
 # ---- Coexistence with OMC / OMX text and plugins (GH #981) ----
 # Instruction text of another orchestration layer (OMC for Claude, OMX for Codex) can stay in a user's global instructions after its
 # plugin is switched off, and keeps steering models: handovers written to its folder, blocking questions, its usage cache, its loops.
@@ -1522,7 +1522,7 @@ value = "{tool} of a new handover outside .anti-hall/handovers/ is not allowed."
 
 [edit_guard.msg_foreign_why]
 doc = "Why a handover outside anti-hall's handover folder is blocked."
-value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and the index find them; no other folder is read."
+value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume finds them."
 
 [edit_guard.msg_foreign_instead]
 doc = "What to do instead ({path} is the repository-relative path of this session's next handover; the absolute path is in the saved details). Kept under 115 characters with a full session id, or the visible line falls back to the details link."
