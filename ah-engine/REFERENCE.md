@@ -8566,12 +8566,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.ingest_owner_engine` | `engine` |  |  | The owner word of that file when the engine owns the ingest. |
 | `mesh_write.ingest_owner_file` | `ingest-owner.json` |  |  | The file under the DevSwarm state directory that says which process owns the ingest of the projects. |
 | `mesh_write.ingest_owner_name` | `engine` |  |  | The `owner` word of that marker while the engine drains ingest. |
+| `mesh_write.instance_destination_busy_sql` | `SELECT EXISTS(SELECT 1 FROM messages WHERE workspace_id = ?1 UNION ALL SELECT...` |  |  | Whether a destination descriptor without this instance's key already holds mail or a read position (a registry row and zero-value cursors do not count); such a destination never merges a legacy identity. |
 | `mesh_write.instance_destination_sql` | `SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM me...` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_from_field` | `migratedFrom` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_id_field` | `id` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_identity` | `workspace_instance` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_key_field` | `workspaceInstance` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_legacy_identity` | `legacy_mesh_workspace_id` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_merge_sql` | `16 items` |  |  | Loss-free merge of a witnessed legacy identity (?1) into a destination this instance already registered (?2), in one transaction and in this order. Read positions merge before mail moves: when the source holds mail or an offset, the per-partition offset becomes the count of merged messages before the first unread message of either side; reader cursors keep the lower value when the destination holds mail; broadcast cursors keep the lower non-zero value. Each source row is copied before it is removed, the destination's own registry row is kept and every message, gate and room row is rekeyed. A statement with one parameter binds ?1 only. |
 | `mesh_write.instance_migration_busy` | `instance identity migration is busy or could not persist its alias; retry reg...` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_owner_field` | `ownerKey` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.instance_protected_status` | `instance-protected` |  |  | An automatic archived-orphan forward is held because path equality does not prove the same Orca instance. |

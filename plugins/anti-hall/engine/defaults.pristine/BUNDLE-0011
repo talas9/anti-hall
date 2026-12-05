@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	132787	d7cf689ffff155d8df44958c4d7ac2e3c339b90a4388c8e7bf23ada0455008d4
+mesh_write.toml	136368	3d4c5abcb603c054df28e4cd73be36bc3965a677a9295c283bd1c0e0fc9e294e
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3267,6 +3267,31 @@ value = ["UPDATE registry SET id = ?2 WHERE id = ?1", "UPDATE messages SET works
 [mesh_write.instance_protected_status]
 doc = "An automatic archived-orphan forward is held because path equality does not prove the same Orca instance."
 value = "instance-protected"
+
+[mesh_write.instance_destination_busy_sql]
+doc = "Whether a destination descriptor without this instance's key already holds mail or a read position (a registry row and zero-value cursors do not count); such a destination never merges a legacy identity."
+value = "SELECT EXISTS(SELECT 1 FROM messages WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM cursors WHERE workspace_id = ?1 AND value <> 0 UNION ALL SELECT 1 FROM reader_cursors WHERE partition = ?1 AND value <> 0)"
+
+[mesh_write.instance_merge_sql]
+doc = "Loss-free merge of a witnessed legacy identity (?1) into a destination this instance already registered (?2), in one transaction and in this order. Read positions merge before mail moves: when the source holds mail or an offset, the per-partition offset becomes the count of merged messages before the first unread message of either side; reader cursors keep the lower value when the destination holds mail; broadcast cursors keep the lower non-zero value. Each source row is copied before it is removed, the destination's own registry row is kept and every message, gate and room row is rekeyed. A statement with one parameter binds ?1 only."
+value = [
+  "INSERT INTO cursors (workspace_id, value, updated_at) SELECT ?2, (SELECT COUNT(*) FROM messages WHERE workspace_id IN (?1, ?2) AND id < MIN(COALESCE((SELECT id FROM messages WHERE workspace_id = ?1 ORDER BY id LIMIT 1 OFFSET COALESCE((SELECT value FROM cursors WHERE workspace_id = ?1), 0)), 9223372036854775807), COALESCE((SELECT id FROM messages WHERE workspace_id = ?2 ORDER BY id LIMIT 1 OFFSET COALESCE((SELECT value FROM cursors WHERE workspace_id = ?2), 0)), 9223372036854775807))), (SELECT MAX(updated_at) FROM cursors WHERE workspace_id IN (?1, ?2)) WHERE EXISTS (SELECT 1 FROM cursors WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM messages WHERE workspace_id = ?1) ON CONFLICT(workspace_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+  "DELETE FROM cursors WHERE workspace_id = ?1",
+  "INSERT INTO broadcast_cursors (workspace_id, value, updated_at) SELECT ?2, value, updated_at FROM broadcast_cursors WHERE workspace_id = ?1 ON CONFLICT(workspace_id) DO UPDATE SET value = CASE WHEN broadcast_cursors.value = 0 THEN excluded.value WHEN excluded.value = 0 THEN broadcast_cursors.value ELSE MIN(broadcast_cursors.value, excluded.value) END",
+  "DELETE FROM broadcast_cursors WHERE workspace_id = ?1",
+  "INSERT INTO reader_cursors (partition, ns, reader, value, retired_line, updated_at) SELECT ?2, ns, reader, value, retired_line, updated_at FROM reader_cursors WHERE partition = ?1 ON CONFLICT(partition, ns, reader) DO UPDATE SET value = CASE WHEN EXISTS (SELECT 1 FROM messages WHERE workspace_id = ?2) THEN MIN(reader_cursors.value, excluded.value) ELSE excluded.value END, retired_line = CASE WHEN EXISTS (SELECT 1 FROM messages WHERE workspace_id = ?2) THEN reader_cursors.retired_line ELSE excluded.retired_line END",
+  "DELETE FROM reader_cursors WHERE partition = ?1",
+  "UPDATE OR IGNORE registry SET id = ?2 WHERE id = ?1",
+  "DELETE FROM registry WHERE id = ?1",
+  "UPDATE OR IGNORE mesh_room_members SET member = ?2 WHERE member = ?1",
+  "DELETE FROM mesh_room_members WHERE member = ?1",
+  "UPDATE messages SET workspace_id = ?2 WHERE workspace_id = ?1",
+  "UPDATE messages SET sender = ?2 WHERE sender = ?1",
+  "UPDATE messages SET recipient = ?2 WHERE recipient = ?1",
+  "UPDATE gates SET workspace_id = ?2 WHERE workspace_id = ?1",
+  "UPDATE gates SET set_by = ?2 WHERE set_by = ?1",
+  "UPDATE mesh_rooms SET created_by = ?2 WHERE created_by = ?1",
+]
 |AH-END
 |AH-ENTRY-0
 messages.toml	93839	e6194de5951cc9c0242ae81b1e1dc748b506129f6e62731478fc9905cb5f19e3

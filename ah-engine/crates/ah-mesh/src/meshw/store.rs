@@ -361,6 +361,29 @@ impl MeshStore {
         Ok(())
     }
 
+    /// Merge a witnessed legacy identity into a destination this instance already registered, loss-free and atomically
+    /// (`mesh_write.instance_merge_sql`). A destination not `owned` by the instance merges only while it holds no mail or read
+    /// position; otherwise nothing changes and the answer is false.
+    pub fn merge_instance_id(&self, old: &str, new: &str, owned: bool) -> Res<bool> {
+        let merged = retry_busy(|| {
+            let tx = self.conn().unchecked_transaction()?;
+            if !owned && tx.query_row(defaults::text("mesh_write.instance_destination_busy_sql"), [new], |r| r.get::<_, bool>(0))? {
+                return Ok(false);
+            }
+            for statement in defaults::list("mesh_write.instance_merge_sql") {
+                let mut st = tx.prepare(statement)?;
+                if st.parameter_count() == 1 {
+                    st.execute([old])?;
+                } else {
+                    st.execute(params![old, new])?;
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        })?;
+        Ok(merged)
+    }
+
     /// `setGate({ workspaceId, name, value, setBy })`: one more row of the gate history (`set_at` is the clock).
     pub fn set_gate(&self, id: &str, name: &str, value: bool, set_by: &str, now: i64) -> Res<()> {
         retry_busy(|| self.conn().prepare_cached(sql::MESHW_SET_GATE)?.execute(params![id, name, i64::from(value), now, set_by]))?;

@@ -6,8 +6,13 @@ use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
 
 pub(super) fn migrate(inv: &Inv, id: &str) -> R<Option<String>> {
-    let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
-    let mailbox = super::pull::env_mailbox(inv);
+    #[cfg(test)]
+    let (caller, mailbox) = match seam::take() {
+        Some(fixed) => fixed,
+        None => (crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd)), super::pull::env_mailbox(inv)),
+    };
+    #[cfg(not(test))]
+    let (caller, mailbox) = (crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd)), super::pull::env_mailbox(inv));
     migrate_with(inv, id, &caller, mailbox.as_deref())?;
     Ok((caller.workspace_id() == Some(id)).then(|| caller.identity.get(defaults::text("mesh_write.instance_identity")).cloned().flatten()).flatten())
 }
@@ -43,6 +48,18 @@ fn alias_document(inv: &Inv, old: &str, id: &str, worktree: Option<&str>) -> R<(
     );
     doc.set(key, aliases);
     Ok((path, Some(format!("{}\n", doc.stringify_pretty()))))
+}
+
+// Every field the legacy descriptor carries and the destination lacks (a mailbox handle, an inbox or cursor path) is kept.
+fn union_descriptor(mut dest: OVal, legacy: &OVal) -> OVal {
+    if let OVal::Obj(fields) = legacy {
+        for (k, v) in fields {
+            if k != defaults::text("mesh_write.instance_to_field") && dest.get(k).is_none() {
+                dest.set(k, v.clone());
+            }
+        }
+    }
+    dest
 }
 
 fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHarness, mailbox: Option<&str>) -> R<()> {
@@ -86,15 +103,22 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
         }
         let root = idlock::devswarm_root(&inv.home);
         let target = root.join(defaults::text("mesh_write.dir_workspaces")).join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
-        let mut migrated = match ident::read_descriptor(&inv.home, id) {
-            Some(d)
-                if d.get(defaults::text("mesh_write.instance_from_field")) == Some(&OVal::Str(old.clone()))
-                    && d.get(key) == Some(&OVal::Str(instance.clone())) =>
-            {
-                d
+        // A destination this instance already registered (register before the witness arrived) merges loss-free: its own
+        // instance key, or no key and no mail or read position yet. Another instance's or another source's destination refuses.
+        let from_key = defaults::text("mesh_write.instance_from_field");
+        let (mut migrated, merge) = match ident::read_descriptor(&inv.home, id) {
+            Some(d) => {
+                if d.get(from_key).is_some_and(|from| from != &OVal::Str(old.clone())) {
+                    return Ok(());
+                }
+                let owned = match d.get(key) {
+                    Some(OVal::Str(saved)) if saved == &instance => true,
+                    Some(_) => return Ok(()),
+                    None => false,
+                };
+                (union_descriptor(d, &legacy), Some(owned))
             }
-            Some(_) => return Ok(()),
-            None => legacy.clone(),
+            None => (legacy.clone(), None),
         };
         migrated.set(defaults::text("mesh_write.instance_id_field"), OVal::Str(id.into()));
         migrated.set(defaults::text("mesh_write.instance_from_field"), OVal::Str(old.clone()));
@@ -114,7 +138,13 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
         // SQL rekeys atomically before publishing the descriptor. A crash replays from the retained source.
         // Legacy files and mailbox paths stay intact, including on a failed or retried migration.
         let store = common::open_store(inv, &repo)?;
-        store.migrate_instance_id(&old, id).map_err(|e| ident::Defer(e.to_string()))?;
+        let moved = match merge {
+            Some(owned) => store.merge_instance_id(&old, id, owned),
+            None => store.migrate_instance_id(&old, id).map(|()| true),
+        };
+        if !moved.map_err(|e| ident::Defer(e.to_string()))? {
+            return Ok(());
+        }
         crate::atomic::write(&target, format!("{}\n", migrated.stringify_pretty())).map_err(|e| ident::Defer(e.to_string()))?;
         legacy.set(to_key, OVal::Str(id.into()));
         legacy.set(key, OVal::Str(instance));
@@ -127,6 +157,25 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
     })();
     _lock.release();
     result
+}
+
+/// Test plumbing: the caller and mailbox `migrate` would resolve through the host CLI.
+#[cfg(test)]
+pub(super) mod seam {
+    use crate::harness::detect::RequestHarness;
+    use std::cell::RefCell;
+    thread_local! {
+        static FIXED: RefCell<Option<(RequestHarness, Option<String>)>> = const { RefCell::new(None) };
+    }
+    pub fn set(caller: RequestHarness, mailbox: Option<&str>) {
+        FIXED.with(|f| *f.borrow_mut() = Some((caller, mailbox.map(str::to_string))));
+    }
+    pub fn take() -> Option<(RequestHarness, Option<String>)> {
+        FIXED.with(|f| f.borrow().clone())
+    }
+    pub fn clear() {
+        FIXED.with(|f| *f.borrow_mut() = None);
+    }
 }
 
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -224,5 +273,84 @@ mod tests {
         store.migrate_instance_id("orphan", "orphan-new").unwrap();
         store.migrate_instance_id("orphan", "orphan-new").unwrap();
         assert_eq!(store.reader().last_messages("orphan-new", 10).unwrap().len(), 1);
+    }
+
+    /// #1263 review: a new chat registers its instance id before the legacy mailbox witness is seen (`register` writes the
+    /// destination descriptor, registry row and zero cursors, and receives its own mail); the later matching witness still
+    /// merges the legacy partition loss-free through the same `register` path, and replays change nothing.
+    #[test]
+    fn register_before_witness_then_migration_merges_legacy_mail_loss_free() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("instance-register-first-{}", std::process::id()));
+        let repo = home.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").args(args).output().unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        let wt = std::fs::canonicalize(&repo).unwrap().display().to_string();
+        let inv = Inv {
+            home: home.clone(),
+            write_home: home.clone(),
+            env: HashMap::new(),
+            cwd: wt.clone(),
+            now: 1_795_000_000_000,
+            stdin: None,
+            store_override: None,
+        };
+        let repo_key = ident::resolve_context(&wt, true).unwrap().repo_key.unwrap();
+        common::init_new_store(&inv, &repo_key).unwrap();
+        let store = common::open_store(&inv, &repo_key).unwrap();
+        let (old, new) = ("legacy-reg", "instance-reg");
+        store.upsert_registry(&RegistryRow { id: old.into(), worktree_path: Some(wt.clone()), ..RegistryRow::default() }, inv.now, |_, _| true).unwrap();
+        store.append_message(old, inv.now, Some("legacy-read"), "legacy read mail").unwrap();
+        store.append_message(old, inv.now, Some("legacy-unread"), "legacy unread mail").unwrap();
+        store.set_cursor(old, 1, inv.now).unwrap();
+        let desc = serde_json::json!({"id":old,"worktreePath":wt,"ownerKey":repo_key,"mailboxHandle":"mail-one","inboxPath":"/legacy/inbox"});
+        super::super::pull::write_descriptor(&inv, old, &OVal::parse(&desc.to_string()).unwrap()).unwrap();
+        let mut caller = RequestHarness::default();
+        caller.child_identity_field = Some("mesh_workspace_id".into());
+        caller.identity.insert("mesh_workspace_id".into(), Some(new.into()));
+        caller.identity.insert("legacy_mesh_workspace_id".into(), Some(old.into()));
+        caller.identity.insert("workspace_instance".into(), Some("wt2:local:reg".into()));
+        let register = || {
+            let argv: Vec<String> = ["register", new, "--worktree", &wt, "--session", "chat-two"].iter().map(|s| s.to_string()).collect();
+            super::super::lifeverbs::register(&inv, &super::super::args::parse(&argv)).unwrap()
+        };
+        // 1. register first: the new chat's own mailbox is no witness, so the legacy partition stays where it is
+        seam::set(caller.clone(), Some("mail-two"));
+        register();
+        let dest = ident::read_descriptor(&home, new).expect("register wrote the destination");
+        assert_eq!(dest.get("workspaceInstance"), Some(&OVal::Str("wt2:local:reg".into())));
+        assert!(dest.get("migratedFrom").is_none());
+        assert_eq!(store.reader().last_messages(old, 10).unwrap().len(), 2);
+        store.append_message(new, inv.now, Some("dest-own"), "mail sent to the new id").unwrap();
+        // 2. the matching witness arrives later: migration runs over the existing destination and merges
+        seam::set(caller.clone(), Some("mail-one"));
+        register();
+        let merged = ident::read_descriptor(&home, new).unwrap();
+        assert_eq!(merged.get("migratedFrom"), Some(&OVal::Str(old.into())));
+        assert_eq!(merged.get("mailboxHandle"), Some(&OVal::Str("mail-one".into())));
+        let mail: Vec<_> = store.reader().last_messages(new, 10).unwrap();
+        assert_eq!(mail.len(), 3, "every legacy and destination message is kept");
+        assert!(store.reader().last_messages(old, 10).unwrap().is_empty());
+        assert_eq!(store.reader().cursor(new).unwrap(), 1, "only the legacy message already read stays read");
+        assert!(store.registry_row(old).unwrap().is_none());
+        assert_eq!(store.registry_row(new).unwrap().unwrap().session_id.as_deref(), Some("chat-two"));
+        let legacy = ident::read_descriptor(&home, old).expect("legacy descriptor retained");
+        assert_eq!(legacy.get("migratedTo"), Some(&OVal::Str(new.into())));
+        assert_eq!(legacy.get("inboxPath"), Some(&OVal::Str("/legacy/inbox".into())));
+        // 3. replay is harmless
+        register();
+        assert_eq!(store.reader().last_messages(new, 10).unwrap().len(), 3);
+        assert_eq!(store.reader().cursor(new).unwrap(), 1);
+        // 4. a destination owned by another instance never merges
+        caller.identity.insert("workspace_instance".into(), Some("wt2:local:other".into()));
+        store.append_message(old, inv.now, Some("late-legacy"), "late legacy mail").unwrap();
+        seam::set(caller, Some("mail-one"));
+        let _ = super::migrate(&inv, new);
+        assert_eq!(store.reader().last_messages(old, 10).unwrap().len(), 1);
+        seam::clear();
     }
 }
