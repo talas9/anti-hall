@@ -4,7 +4,7 @@ use super::spawn_budget::{put, scratch};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// One spawn with `prompt` through the real hook: stdout. Another async writer is running in the transcript; the cap is off.
 fn spawn_prompt(home: &Path, switch: bool, prompt: &str) -> String {
@@ -17,7 +17,7 @@ fn spawn_prompt(home: &Path, switch: bool, prompt: &str) -> String {
     put(home, "t.jsonl", &format!("{launch}\n{result}\n"));
     let payload = json!({"hook_event_name":"PreToolUse","tool_name":"Agent","session_id":"s","cwd":proj,"transcript_path":home.join("t.jsonl"),
         "tool_input":{"subagent_type":"general-purpose","model":"sonnet","prompt":prompt}});
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", "PreToolUse", "--host", "claude"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

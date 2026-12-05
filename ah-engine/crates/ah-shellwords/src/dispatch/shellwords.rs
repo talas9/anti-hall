@@ -32,26 +32,76 @@ pub struct GitHold {
     pub unless: Vec<String>,
     /// Options consuming a value that must not be mistaken for a flag or action.
     pub value_opts: Vec<String>,
+    /// Long options git spells exactly that are also a proper prefix of a longer option of this row (`--prune` of `--prune-tags`):
+    /// an exact spelling wins over prefix expansion, so it is never read as an abbreviation of the longer one.
+    pub exact: Vec<String>,
+    /// When set, the row also needs a refspec among the arguments (a word `src:dst` that is no option) whose destination is NOT under
+    /// one of these prefixes (`refs/remotes/`) or holds one of `dest_deny` (`..`): `fetch --prune` deletes what the refspec
+    /// maps onto, which is harmless under `refs/remotes/` and a local branch anywhere else. A plain `fetch --prune origin` has no
+    /// refspec and passes.
+    pub unless_dest: Vec<String>,
+    /// Text a destination must not contain (`..`: it climbs out of the prefix).
+    pub dest_deny: Vec<String>,
+    /// When set, only a refspec whose destination also contains one of these (`*`: a pattern refspec that can write many refs) counts
+    /// for `unless_dest`.
+    pub dest_has: Vec<String>,
 }
 
 impl GitHold {
+    /// Git accepts any unambiguous prefix of a long option (`--forc` is `--force`, `--refm=x` is `--refmap=x`). `word` is a long
+    /// option, optionally with `=value`; this returns its spelling under each long option of the row (its `any`, `all`, `unless`
+    /// and `value_opts` entries) that the option name is a proper prefix of. A prefix two options share is ambiguous: git refuses
+    /// it, and every candidate is returned here, so a refused spelling is held rather than passed. Short options, `--`, an exact
+    /// option name and an option the row lists under `exact` return nothing (the word matches as itself).
+    fn expand_long(&self, word: &str) -> Vec<String> {
+        let Some(body) = word.strip_prefix("--").filter(|b| !b.is_empty()) else { return Vec::new() };
+        let (name, tail) = body.split_once('=').map_or((body, ""), |(n, _)| (n, &word[2 + n.len()..]));
+        if self.exact.iter().any(|e| e.strip_prefix("--") == Some(name)) {
+            return Vec::new();
+        }
+        let mut found: Vec<String> = Vec::new();
+        for pattern in self.any.iter().chain(&self.all).chain(&self.unless).chain(&self.value_opts) {
+            let Some(long) = pattern.strip_prefix("--") else { continue };
+            let long = long.split_once('=').map_or(long, |(n, _)| n).trim_end_matches('*');
+            if long.len() > name.len() && long.starts_with(name) {
+                let full = format!("--{long}{tail}");
+                if !found.contains(&full) {
+                    found.push(full);
+                }
+            }
+        }
+        found
+    }
+
     fn matches(&self, args: &[(String, bool, String)]) -> bool {
         let mut skip = false;
         let mut words = Vec::new();
         // A long option's operand stays data (it never matches as a flag), but its `--opt=operand` spelling is matched, so a row can
-        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form.
+        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form. The spellings of an
+        // abbreviated option ([`Self::expand_long`]) are matched the same way.
         let mut joined: Vec<String> = Vec::new();
-        let mut pending: Option<&str> = None;
+        let mut pending: Option<String> = None;
+        // the words after `--`: never a switch, but still the positional words a refspec check reads (`fetch --prune -- origin a:b`)
+        let mut after: Vec<&str> = Vec::new();
+        let mut past_dashes = false;
         for (word, ..) in args {
+            if past_dashes {
+                after.push(word);
+                continue;
+            }
             if std::mem::take(&mut skip) {
                 if let Some(opt) = pending.take() {
                     joined.push(format!("{opt}={word}"));
                 }
                 continue;
             }
-            if self.value_opts.contains(word) {
+            let full = self.expand_long(word);
+            joined.extend(full.iter().cloned());
+            // an option that takes its value as the next word, spelled in full or abbreviated (`--refm +x:y`)
+            let value_opt = if self.value_opts.contains(word) { Some(word.clone()) } else { full.iter().find(|f| self.value_opts.contains(f)).cloned() };
+            if let Some(opt) = value_opt.filter(|_| !word.contains('=')) {
                 skip = true;
-                pending = word.starts_with("--").then_some(word.as_str());
+                pending = opt.starts_with("--").then_some(opt);
                 continue;
             }
             // In a short cluster, an option taking a value consumes its suffix (-ef, -qef).
@@ -66,19 +116,18 @@ impl GitHold {
                 skip = at + 1 == cluster.len();
             }
             words.push(flags);
-            if word == "--" {
-                break;
-            }
+            past_dashes = word == "--";
         }
         let has = |pattern: &String| {
-            words.iter().copied().chain(joined.iter().map(String::as_str)).any(|word| {
+            let tail = if pattern.starts_with('-') { &[][..] } else { &after[..] };
+            words.iter().copied().chain(joined.iter().map(String::as_str)).chain(tail.iter().copied()).any(|word| {
                 word == pattern
                     || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
                     || (pattern.len() == 2
                         && pattern != "--"
                         && pattern.strip_prefix('-').is_some_and(|short| {
                             word.strip_prefix('-')
-                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains(short))
+                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphanumeric()) && flags.contains(short))
                         }))
             })
         };
@@ -86,6 +135,20 @@ impl GitHold {
             && (self.any.is_empty() || self.any.iter().any(has))
             && self.all.iter().all(has)
             && !self.unless.iter().any(has)
+            // the first positional word is the repository (`git@host:o/r` has a colon and is no refspec)
+            && (self.unless_dest.is_empty() || words.iter().copied().filter(|w| !w.starts_with('-')).chain(after.iter().copied()).skip(1).any(|w| self.unsafe_refspec(w)))
+    }
+
+    /// Whether `word` is a refspec (`[+]src:dst`) that may write outside `unless_dest`: a destination that is not exactly one
+    /// `:`-separated part under an allowed prefix, or one that climbs out of it.
+    fn unsafe_refspec(&self, word: &str) -> bool {
+        if !word.contains(':') {
+            return false;
+        }
+        let mut parts = word.split(':');
+        let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return true };
+        (self.dest_has.is_empty() || self.dest_has.iter().any(|h| dest.contains(h.as_str())))
+            && (!self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str())))
     }
 }
 
@@ -102,9 +165,78 @@ pub struct GitConfigHold {
     pub values: Vec<String>,
     /// Values that prove the setting cannot enable the destructive behavior (the same patterns as `values`).
     pub unless_values: Vec<String>,
+    /// A refspec value (`[+]src:dst`) is exempt when it has exactly one `:` and its destination (the text after it) starts with one
+    /// of these prefixes (`refs/remotes/`) and holds none of `dest_deny`. A glob over the whole value is not enough: `+a:refs/remotes/x:refs/heads/main`
+    /// and `+refs/heads/*:refs/remotes/../heads/*` both contain the prefix and still write a local branch.
+    pub unless_dest: Vec<String>,
+    /// Text a destination must not contain (`..`: it climbs out of the prefix).
+    pub dest_deny: Vec<String>,
+    /// When set, the command line must also carry one of these switches (`--prune`, `-p`: a short one may sit in a cluster, a long
+    /// one may be abbreviated to at least `--pru`), because the setting is only destructive together with it.
+    pub with_any: Vec<String>,
+    /// Key patterns of settings that enable the same behavior as `with_any` (`fetch.prune`): one of them among the invocation's own
+    /// `-c`, `--config-env` or environment settings, with a value outside `with_off`, satisfies `with_any` too.
+    pub with_keys: Vec<String>,
+    /// Values of a `with_keys` setting that leave it off (`false`, `no`, `off`, `0`; any integer zero is off too).
+    pub with_off: Vec<String>,
+    /// When set, the command line must also carry a refspec (a positional word after the repository) that `unless_dest` and
+    /// `dest_deny` do not clear: a prune setting deletes what an explicit refspec maps onto.
+    pub arg_refspec: bool,
 }
 
 impl GitConfigHold {
+    /// Whether `value` is off for git's boolean parsing beyond the named words: any integer that is zero (`0`, `00`, `+0`, `0x0`, `0k`).
+    fn is_zero_int(value: &str) -> bool {
+        let v = value.trim_start_matches(['+', '-']);
+        let v = v.strip_suffix(['k', 'K', 'm', 'M', 'g', 'G']).unwrap_or(v);
+        let v = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")).map_or(v, |h| if h.is_empty() { "x" } else { h });
+        !v.is_empty() && v.bytes().all(|b| b == b'0')
+    }
+
+    /// Whether config key `key` matches `pattern` (case-insensitive, one `*` between a prefix and a suffix).
+    fn key_is(pattern: &str, key: &str) -> bool {
+        let key = key.to_ascii_lowercase();
+        match pattern.to_ascii_lowercase().split_once('*') {
+            Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
+            None => key.eq_ignore_ascii_case(pattern),
+        }
+    }
+
+    /// Whether the words after the subcommand carry one of `with_any` (or the invocation's own settings hold a `with_keys` one that is
+    /// on) and, with `arg_refspec`, an unsafe refspec.
+    fn command_line_matches(&self, rest: &[ShellArg], pairs: &[(String, String)]) -> bool {
+        let words: Vec<&str> = rest.iter().map(|(w, ..)| w.as_str()).take_while(|w| *w != "--").collect();
+        let switch = |p: &String| {
+            words.iter().any(|w| {
+                *w == p
+                    || (p.len() == 2 && p.strip_prefix('-').is_some_and(|c| w.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains(c))))
+                    // a long switch is matched exactly or with `=value`: git refuses a shorter abbreviation of it as ambiguous
+                    || (p.starts_with("--") && w.split_once('=').is_some_and(|(name, _)| name == p))
+            })
+        };
+        let configured = || {
+            pairs.iter().any(|(k, v)| {
+                self.with_keys.iter().any(|pattern| Self::key_is(pattern, k))
+                    && !self.with_off.iter().any(|off| Self::value_is(off, v))
+                    && !Self::is_zero_int(v)
+            })
+        };
+        if (!self.with_any.is_empty() || !self.with_keys.is_empty()) && !self.with_any.iter().any(switch) && !configured() {
+            return false;
+        }
+        !self.arg_refspec
+            || rest.iter().map(|(w, ..)| w.as_str()).filter(|w| *w != "--" && !w.starts_with('-')).skip(1).any(|w| {
+                let mut parts = w.split(':');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (_, None, _) => false,
+                    (_, Some(dest), None) => {
+                        !self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
+                    }
+                    _ => true,
+                }
+            })
+    }
+
     /// Whether `value` matches `pattern`: `*` stands for any text (a glob, case-sensitive); a pattern without one is an exact,
     /// case-insensitive word.
     fn value_is(pattern: &str, value: &str) -> bool {
@@ -118,22 +250,28 @@ impl GitConfigHold {
         let last = parts.pop().unwrap_or_default();
         for part in parts {
             let Some(at) = rest.find(part) else { return false };
-            rest = &rest[at + part.len()..];
+            rest = rest.get(at + part.len()..).unwrap_or_default();
         }
         rest.ends_with(last)
     }
 
     /// `sub` is the git subcommand and `action` its first positional word. A `subs` entry is a subcommand (`fetch`) or a subcommand
     /// and action (`remote update`).
-    fn matches(&self, sub: &str, action: &str, key: &str, value: &str) -> bool {
-        let key = key.to_ascii_lowercase();
+    fn matches(&self, sub: &str, action: &str, key: &str, value: &str, rest: &[ShellArg], pairs: &[(String, String)]) -> bool {
         self.subs.iter().any(|s| s == sub || s.split_once(' ').is_some_and(|(s, a)| s == sub && a == action))
-            && self.keys.iter().any(|pattern| match pattern.to_ascii_lowercase().split_once('*') {
-                Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
-                None => key.eq_ignore_ascii_case(pattern),
-            })
+            && self.keys.iter().any(|pattern| Self::key_is(pattern, key))
             && self.values.iter().any(|pattern| Self::value_is(pattern, value))
             && !self.unless_values.iter().any(|safe| Self::value_is(safe, value))
+            && !(!self.unless_values.is_empty() && Self::is_zero_int(value))
+            && !self.dest_is_safe(value)
+            && self.command_line_matches(rest, pairs)
+    }
+
+    /// Whether `value` is a refspec whose only possible destination lies under one of `unless_dest` (see the field).
+    fn dest_is_safe(&self, value: &str) -> bool {
+        let mut parts = value.split(':');
+        let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return false };
+        self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) && !self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
     }
 }
 
@@ -1382,11 +1520,12 @@ fn git_config_commands(
 ) -> bool {
     let mut readable = true;
     let (sub, action) = sub_argv(argv, &cfg.git_opts_with_arg).map_or(("", ""), |(sub, rest)| (sub, sub_argv(rest, &[]).map_or("", |(a, _)| a)));
+    let rest: &[ShellArg] = sub_argv(argv, &cfg.git_opts_with_arg).map_or(&[], |(_, rest)| rest);
+    // every setting of this invocation is collected first: a hold may need another one beside it (`fetch.prune` with a refspec setting)
+    let mut pairs: Vec<(String, String)> = Vec::new();
     let mut command = |key: &str, value: &str| {
         nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
-        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value)) {
-            hold.get_or_insert_with(|| row.rule.clone());
-        }
+        pairs.push((key.to_owned(), value.to_owned()));
     };
     let assignments = || prefix.iter().filter_map(|(_, _, raw)| raw.split_once('='));
     for (key, value) in assignments() {
@@ -1442,9 +1581,15 @@ fn git_config_commands(
             }
         }
     }
+    for (key, value) in &pairs {
+        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value, rest, &pairs)) {
+            hold.get_or_insert_with(|| row.rule.clone());
+        }
+    }
     for (_, _, raw) in argv {
         if let Some((name, value)) = raw.split_once('=')
-            && cfg.git_shell_values.iter().any(|k| name == k)
+            // git accepts any unambiguous prefix of a long option, so `--upl=cmd` runs `cmd` like `--upload-pack=cmd`
+            && cfg.git_shell_values.iter().any(|k| name == k || name.strip_prefix("--").is_some_and(|n| !n.is_empty() && k.starts_with(name)))
         {
             nested.push(value.to_owned());
         }
@@ -2618,8 +2763,8 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                     }
                 }
                 // `eval` read as a wrapper (its next word taken for the command): its words are the code it runs
-                if let Some(k) = seg[..at].iter().position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
-                    let c = seg[k + 1..].iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
+                if let Some(k) = seg.iter().take(at).position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
+                    let c = seg.iter().skip(k + 1).map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
                     if !c.trim().is_empty() {
                         more.shell_code.push(c);
                     }
@@ -2781,6 +2926,22 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1257: git runs the value of `--upload-pack` / `--exec` as a command and takes any unambiguous prefix of a long option, so the
+    /// attached `--opt=value` spelling gives the value as a nested command, abbreviated or not. A separate-word value gives none here
+    /// (the holds rows judge it: `--upload-pack=*` is matched for both spellings).
+    #[test]
+    fn git_config_commands_reads_the_attached_value_of_a_shell_option_and_its_abbreviations() {
+        let cfg = Cfg { git_shell_values: vec!["--upload-pack".into(), "--exec".into()], ..cfg() };
+        let nested = |c: &str| once(c, &cfg, 0).unwrap().1;
+        assert_eq!(nested("git ls-remote --u=x origin"), ["x"], "a one-letter prefix");
+        assert_eq!(nested("git ls-remote --upl=x origin"), ["x"]);
+        assert_eq!(nested("git ls-remote --upload-pack=x origin"), ["x"]);
+        assert_eq!(nested("git ls-remote --exe=x origin"), ["x"]);
+        assert!(nested("git ls-remote --upload-pack x origin").is_empty(), "a separate-word value is an operand, left to the holds rows");
+        assert!(nested("git ls-remote --heads origin").is_empty());
+        assert!(nested("git fetch --unshallow origin").is_empty(), "not a prefix of an option that runs a command");
+    }
 
     fn cfg() -> Cfg {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();

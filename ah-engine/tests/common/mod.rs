@@ -32,20 +32,22 @@ pub fn plugin_root() -> std::path::PathBuf {
 
 /// Build an engine (or wrapper) command before applying the fixture's own environment.
 pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    use ah_engine::{defaults, harness};
-    static HOST_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
-        let registry = harness::load::load_readonly(&plugin_root(), None);
-        let mut names = harness::detect::forward_names(&registry);
-        names.extend(defaults::list("mesh_identity.agent_env_markers").into_iter().map(str::to_owned));
-        names.extend(defaults::list("guardkit.skip_session_env").into_iter().map(str::to_owned));
-        names.extend(defaults::list("mesh_write.roles_guarded_env").into_iter().map(str::to_owned));
-        names.push(defaults::text("roles.declared_env").into());
-        names
+    use std::sync::LazyLock;
+    static HOME: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
+        let path = testtmp::path(format!("ah-engine-child-home-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    });
+    // Read the checkout policy even when a test deliberately breaks or overrides the runtime defaults.
+    static ALLOWED: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let policy: toml::Value = toml::from_str(include_str!("../../../plugins/anti-hall/engine/defaults/engine.toml")).unwrap();
+        policy["test"]["engine_env_allow"]["value"].clone().try_into().unwrap()
     });
     let mut cmd = std::process::Command::new(program);
-    for (key, _) in std::env::vars_os() {
-        if key.to_str().is_some_and(|k| HOST_NAMES.iter().any(|p| p.strip_suffix('*').map_or(k == p, |prefix| k.starts_with(prefix)))) {
-            cmd.env_remove(key);
+    cmd.env_clear().env("HOME", &*HOME).env("AH_ENGINE_PLUGIN_ROOT", plugin_root());
+    for key in ALLOWED.iter() {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
         }
     }
     cmd

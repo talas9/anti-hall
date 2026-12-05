@@ -25,6 +25,7 @@ pub mod install;
 pub mod layers;
 pub mod load;
 pub mod ownerforce;
+pub mod promptorigin;
 pub mod roles;
 pub mod rules;
 pub mod setup;

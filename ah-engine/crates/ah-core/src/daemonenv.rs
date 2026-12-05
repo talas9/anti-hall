@@ -53,6 +53,7 @@ mod tests {
             "ANTIHALL_ROLE",
             "ANTIHALL_SESSION_ID",
             "ANTIHALL_DEVSWARM_SOURCE_BRANCH",
+            "AH_ENGINE_REQUEST_PEER_PID",
             "GIT_DIR",
             "GIT_WORK_TREE",
             "GIT_INDEX_FILE",

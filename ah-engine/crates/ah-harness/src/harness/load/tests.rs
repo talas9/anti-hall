@@ -50,6 +50,10 @@ fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_ships_active() 
     let orca = reg.get("orca").expect("the Orca draft parses under the schema");
     assert!(orca.file.harness.active, "orca.toml ships active");
     assert!(orca.file.ops.len() >= 15, "{}", orca.file.ops.len());
+    // #1259: the owner-force store check reads both variables from the forwarded request environment
+    for key in ["owner_force.origin_db_session_env", "owner_force.origin_db_dir_env"] {
+        assert!(orca.file.env_forward.names.iter().any(|n| n == crate::defaults::text(key)), "{key} is forwarded");
+    }
 }
 
 #[test]
@@ -353,7 +357,8 @@ fn the_validator_checks_the_guards_vocabulary_entries_safe_flags_and_cli_verbs()
     assert!(bad("cli_verbs = [\"tcli\"]\nconsuming_read_safe_flags = [\"peek\"]").contains("not a flag"));
     assert!(bad("cli_verbs = [\"tcli\"]\ndestructive = [\"a;b\"]").contains("plain words"));
     assert!(bad("cli_verbs = [\"tcli\"]\ndestructive = [\"\"]").contains("plain words"));
-    assert!(read_text("t", &file("cli_verbs = [\"tcli\"]\nconsuming_read = [\"inbox check --ack\", \"inbox check\"]\nconsuming_read_safe_flags = [\"--peek\", \"--all\"]\ndestructive = [\"wt rm\"]\nfocus_steal = [\"open\"]")).is_ok());
+    assert!(read_text("t", &file("cli_verbs = [\"tcli\"]\nconsuming_read = [\"inbox check --ack\", \"inbox check\"]\nconsuming_read_safe_flags = [\"--peek\", \"--all\"]\ndestructive = [\"wt rm\"]\nfocus_steal = [\"open\"]\ninterrupt = [\"send --interrupt\"]")).is_ok());
+    assert!(bad("cli_verbs = [\"tcli\"]\ninterrupt = [\"a;b\"]").contains("plain words"));
 }
 
 #[test]

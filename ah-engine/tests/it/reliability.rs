@@ -84,7 +84,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
         // second), and every wrapper-driven call runs the engine through this script. That is the OS scanning a new file, not the
         // wrapper, so it is paid here, before any timed call; the real engine binary is never a new file per call. The engine dir is
         // a throwaway one so the invocation log the tests read stays empty.
-        let warm = Command::new(&bin_wrap)
+        let warm = crate::common::engine_command(&bin_wrap)
             .env("AH_ENGINE_DIR", dir.join("warm"))
             .env("REAL_AH_ENGINE_BIN", "/usr/bin/true")
             .stdin(Stdio::null())
@@ -3094,6 +3094,72 @@ fn a_queue_only_busy_heartbeat_never_marks_the_daemon_down() {
         ah_engine::discard::harmless(stand_in.kill());
         ah_engine::discard::harmless(stand_in.wait());
     }
+}
+
+/// #1257: a stuck queue (a live daemon that answers its beats, accepted work, no reply) holds risky calls only for
+/// `client.queue_hold_max_ms`: past it the run marks the daemon down (counted hold_expired) and the call passes, in both clients. Under
+/// the cap a queued request is still held (the test above).
+#[test]
+fn a_queue_that_outlasts_queue_hold_max_ms_stops_holding_risky_calls() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "stuckqd" } else { "stuckqv" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "qqqqqqqqqq\n");
+        fake_server(&e, || None); // accepts, never answers
+        let now = ah_engine::health::now_ms();
+        let max = ah_engine::defaults::num("client.queue_hold_max_ms");
+        std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+        let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"stuck", "tool_input":{"command":"git stash clear"}})
+            .to_string();
+        let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+        assert_eq!(code, 0, "a queue past client.queue_hold_max_ms no longer holds the call: {}", e.health_log());
+        assert!(e.health_log().contains("hold_expired") || e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists(), "{}", e.health_log());
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
+/// #1257: a `queued` beat counts as queue depth only while it is fresh. One older than `client.heartbeat_stale_ms` (a stopped or
+/// wedged daemon that stopped rewriting it) says nothing about the queue, so a call whose whole window passes unanswered is
+/// `Exch::Slow` (the load cap, which marks the daemon down), never `Exch::QueueIdle` (the longer queue cap that holds risky calls).
+/// `exchange` gives the window the deadline's length, so the window ends on the first read timeout and the stale-beat check in
+/// `window_expired` is what decides the class; the control run with a fresh beat must still be `QueueIdle`.
+#[test]
+fn a_stale_queued_heartbeat_is_slow_not_queue_idle() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("stalequeued", &[("AH_ENGINE_NOSPAWN", "1")]);
+    let stale = ah_engine::defaults::num("client.heartbeat_stale_ms");
+    assert!(stale != 0 && stale < 60_000, "the fixture beat (60 s old) must be older than client.heartbeat_stale_ms ({stale} ms)");
+    /// Points AH_ENGINE_DIR at the test's state dir and restores the old value on drop, also when an assertion fails.
+    struct DirGuard(Option<std::ffi::OsString>);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            // SAFETY: serialised by the reliability env lock, which the test holds for the guard's whole life.
+            unsafe {
+                match self.0.take() {
+                    Some(d) => std::env::set_var("AH_ENGINE_DIR", d),
+                    None => std::env::remove_var("AH_ENGINE_DIR"),
+                }
+            }
+        }
+    }
+    let _dir_guard = DirGuard(std::env::var_os("AH_ENGINE_DIR"));
+    // SAFETY: serialised by the reliability env lock; restored by the guard, and the daemon-facing calls here read the variable per call.
+    unsafe { std::env::set_var("AH_ENGINE_DIR", e.eng()) };
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    fake_heartbeat_line(&e, stand_in.id(), false, "qqqqqqqqqq\n"); // queued marker, mtime 60 s old, never rewritten
+    fake_server(&e, || None); // accepts, never answers
+    let sock = e.eng().join("e.sock");
+    let stale_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
+    // control: the same beat made fresh is queue depth
+    let hb = e.eng().join("daemon.heartbeat");
+    std::fs::File::options().write(true).open(&hb).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    let fresh_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
+    ah_engine::discard::harmless(stand_in.kill());
+    ah_engine::discard::harmless(stand_in.wait());
+    assert!(matches!(stale_class, ah_engine::client::Exch::Slow(_)), "a stale queued beat is not queue depth: {stale_class:?}");
+    assert!(matches!(fresh_class, ah_engine::client::Exch::QueueIdle(_)), "a fresh queued beat is queue depth: {fresh_class:?}");
 }
 
 /// #684 (review of #690, P1-1): an idle beat written BEFORE a worker picked the request up must not fail the call open. The beat is

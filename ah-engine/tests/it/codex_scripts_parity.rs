@@ -54,9 +54,9 @@ fn exec(cmd: &mut Command, home: &Home, env: &[(&str, &str)]) -> Run {
 fn activate_overwrites_an_older_marker_and_creates_the_directory() {
     let h = Home::new();
     h.put(".anti-hall/codex-activated.json", "old");
-    assert_eq!(exec(Command::new(env!("CARGO_BIN_EXE_ah-engine")).arg("codex-activate"), &h, &[]).code, 0);
+    assert_eq!(exec(crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine")).arg("codex-activate"), &h, &[]).code, 0);
     assert!(fs::read_to_string(h.path().join(".anti-hall/codex-activated.json")).unwrap().contains("activatedAt"));
     let fresh = Home::new();
-    assert_eq!(exec(Command::new(env!("CARGO_BIN_EXE_ah-engine")).arg("codex-activate"), &fresh, &[]).code, 0);
+    assert_eq!(exec(crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine")).arg("codex-activate"), &fresh, &[]).code, 0);
     assert!(fresh.path().join(".anti-hall/codex-activated.json").is_file());
 }

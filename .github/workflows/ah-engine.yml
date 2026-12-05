@@ -352,7 +352,7 @@ jobs:
           path: ${{ runner.temp }}/ah-engine-generated-reference.md
           retention-days: 7
           if-no-files-found: ignore
-      - run: cargo doc --no-deps
+      - run: cargo doc --workspace --no-deps
         if: matrix.os == 'macos-latest'
         env:
           RUSTDOCFLAGS: -D warnings

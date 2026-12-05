@@ -176,10 +176,11 @@ fn indexing_slicing_count_only_goes_down() {
         let text = code_only(&non_test_text(&file));
         count += indexing_sites(&text);
     }
-    // Rebaselined after the code_only lifetime fix: 1738 -> 2111 is the TRUE count.
+    // Rebaselined after the code_only lifetime fix: 1738 -> 2111 is the TRUE count; 2111 -> 2108 by `.get()`/`take`/`skip` at the
+    // sites a later change added.
     // The old scanner mis-handled lifetimes and under-counted by 373 sites (hidden
     // debt, not new code). The ratchet only goes down from here.
-    assert!(count <= 2111, "indexing/slicing ratchet is {count}, expected <= 2111");
+    assert!(count <= 2108, "indexing/slicing ratchet is {count}, expected <= 2108");
 }
 
 fn indexing_sites(text: &str) -> usize {

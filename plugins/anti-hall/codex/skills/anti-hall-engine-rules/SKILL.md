@@ -21,7 +21,8 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `burn.msg` (skill): this tool call is paused after work with no recorded outcome. Why: Tokens spent with nothing to show are wasted; parallel agents are fine. Instead: save a report of the outcome and stop.
 - `burn.waste` (skill): this tool call is paused after repeated work with no outcome.
 - `claim_evidence.claim` (skill, `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show the result, or say it was not verified.
-- `claim_evidence.pushed` (skill, `guards.claimEvidence`): pushed this turn, then called done, but CI and merge state were never checked. Instead: check the run (gh run list, gh pr checks), or report it as pushed, not done.
+- `claim_evidence.push_failed` (skill, `guards.claimEvidence`): the last push failed, but the reply calls the work done. Instead: push again, or report it as not pushed.
+- `claim_evidence.pushed` (skill, `guards.claimEvidence`): pushed this turn, then called done, but CI and merge state were never checked. Instead: gh run list or gh pr checks; no CI workflows: git ls-remote <remote> <branch>. Or report pushed, not done.
 - `codex_handover.avail_note` (skill): Codex unavailable until ... (...). Instead: route correctness review to ... until then.
 - `codex_handover.avail` (skill): Codex binary detected on PATH (per a SessionStart PATH probe). Why: Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback. Instead: use Codex for correctness review.
 - `codex_handover.neg` (skill): No session handover found under .anti-hall/handovers/. Why: If one was written this session, it may be misplaced. Instead: the handover skill writes under .anti-hall/handovers/; check there.
@@ -39,6 +40,7 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `command.hostcmd_consuming` (skill): `...` consumes the host's message queue. Why: It marks messages read, losing them from the durable inbox. Instead: read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`).
 - `command.hostcmd_destructive` (skill): `...` is blocked. Why: It removes or interrupts live work and cannot be undone. Instead: leave live work running; ask the owner before removing or interrupting it.
 - `command.hostcmd_focus` (skill): `...` is blocked. Why: It pulls the host window to the front and interrupts the owner. Instead: work headless; ask the owner before bringing a host window to the front.
+- `command.hostcmd_interrupt` (skill): `...` is blocked for this agent. Why: It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action. Instead: send the message without the interrupt flag so it queues behind the running turn, or ask the owner to interrupt.
 - `ctxbudget.lc` (skill): limit conservation is active (...). Why: Usage is near a plan limit. Instead: route routine execution to Codex or cheaper Claude helpers.
 - `ctxbudget.ah_tokens` (skill): context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 - `ctxbudget.ah_pct` (skill): context is at ~...%...: write a handover now.

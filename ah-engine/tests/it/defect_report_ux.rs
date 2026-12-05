@@ -2,7 +2,6 @@
 //! `--body` are accepted, and `--help` lists the classes and severities (field reports from a live install).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
@@ -13,7 +12,7 @@ fn plugin_src() -> PathBuf {
 fn run(tag: &str, args: &[&str]) -> (String, String, i32) {
     let home = crate::common::testtmp::path(format!("ah-defect-ux-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let o = Command::new(BIN)
+    let o = crate::common::engine_command(BIN)
         .arg("defect")
         .args(args)
         .env_clear()

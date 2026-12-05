@@ -143,15 +143,19 @@ fn host_session_is_not_inherited_by_the_test_daemon_or_client() {
             .env("ORCA_AGENT_SESSION_ID", "test-host")
             .env("CLAUDE_CODE_SESSION_ID", "test-host")
             .env("CODEX_THREAD_ID", "test-host")
+            .env("CLAUDE_CONFIG_DIR", "test-host")
+            .env("CLAUDE_PROJECT_DIR", "test-host")
             .output()
             .unwrap();
         assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"), "{result:?}");
         return;
     }
     let e = Env::new("host-session");
-    let cmd = e.cmd();
-    for key in ["ORCA_STRUCTURED_SESSION", "ORCA_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
-        assert!(std::env::var_os(key).is_some() && cmd.get_envs().any(|(k, v)| k == key && v.is_none()), "{key}");
+    let output = common::engine_command("/usr/bin/env").output().unwrap();
+    assert!(output.status.success());
+    let child = std::str::from_utf8(&output.stdout).unwrap();
+    for key in ["ORCA_STRUCTURED_SESSION", "ORCA_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR"] {
+        assert!(std::env::var_os(key).is_some() && !child.lines().any(|line| line.split_once('=').is_some_and(|(name, _)| name == key)), "{key}");
     }
     e.hook("git status");
     assert!(e.up(), "ctl ping must reach the fixture daemon");

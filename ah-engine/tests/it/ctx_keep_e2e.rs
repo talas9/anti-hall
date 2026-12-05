@@ -25,7 +25,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Rig {
     dir: PathBuf,
@@ -95,7 +95,7 @@ impl Rig {
         } else {
             payload["prompt"] = json!("please fix the failing build");
         }
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--host", host])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", plugin)

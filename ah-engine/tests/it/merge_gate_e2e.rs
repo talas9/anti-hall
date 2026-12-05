@@ -10,7 +10,7 @@
 use serde_json::json;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Rig {
     dir: PathBuf,
@@ -39,7 +39,7 @@ impl Rig {
             "hook_event_name": "PreToolUse", "session_id": "mg-s1", "cwd": self.dir.join("proj"), "tool_name": "Bash",
             "tool_input": {"command": "gh pr merge 5"}, "transcript_path": tp,
         });
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "PreToolUse", "--host", host])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))

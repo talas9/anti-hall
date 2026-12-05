@@ -111,6 +111,10 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
                 all: strs(row.get("all")),
                 unless: strs(row.get("unless")),
                 value_opts: strs(row.get("value_opts")),
+                exact: strs(row.get("exact")),
+                unless_dest: strs(row.get("unless_dest")),
+                dest_deny: strs(row.get("dest_deny")),
+                dest_has: strs(row.get("dest_has")),
             })
             .collect(),
         git_config_holds: git
@@ -124,6 +128,12 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
                 keys: strs(row.get("keys")),
                 values: strs(row.get("values")),
                 unless_values: strs(row.get("unless_values")),
+                unless_dest: strs(row.get("unless_dest")),
+                dest_deny: strs(row.get("dest_deny")),
+                with_any: strs(row.get("with_any")),
+                with_keys: strs(row.get("with_keys")),
+                with_off: strs(row.get("with_off")),
+                arg_refspec: row.get("arg_refspec").and_then(|v| v.as_bool()).unwrap_or(false),
             })
             .collect(),
         git_config_env_safe: strs(git.and_then(|g| g.get("config_env_safe"))),

@@ -65,7 +65,7 @@ impl World {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Value {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.arg("mcp-reaper")
             .args(args)
             .env_clear()

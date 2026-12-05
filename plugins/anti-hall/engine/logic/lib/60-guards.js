@@ -917,6 +917,170 @@ var tk = {
   // ended (an in-process teammate the tracker has no row for). Holding a stop is only an order to keep working: unknown is covered.
   runningOrUnknown: function (r) { return r.live === true || (r.scanned === true && r.live !== false); },
   attendedOwner: function (owner, rows) { return tk.matchingOwners(owner, rows).some(tk.runningOrUnknown); },
+  // ---- GH #1277: ONE reading of "which live agents own no task", shared by task-pair-guard (Stop) and tasklist-hygiene (the pair create), so
+  // the two guards cannot disagree on who is unpaired: pairRows (the launched agents and their names), pairAdopt (an agent whose description
+  // starts with `#<id>` of an unowned task owns it), pairStoreRows (parked backlog rows) and pairFacts (the pairing by launch name).
+  // The pairing key of an owner or an agent name: control characters and white space runs read as one space, trimmed, case-insensitive.
+  pairLc: function (s) { return tk.oneLine(String(s === undefined || s === null ? '' : s), Number.MAX_SAFE_INTEGER).toLowerCase(); },
+  // The key of a name in a lookup table: prefixed, so no name (`__proto__`, `constructor`, ...) can be an inherited member of the table.
+  pairKey: function (s) { return 'n:' + tk.pairLc(s); },
+  // The launch name of an Agent/Task call input in the form every message shows ('' when there is none).
+  pairName: function (inp) {
+    var v = inp !== null && typeof inp === 'object' && !Array.isArray(inp) ? inp[ah.cfg('task_guard.owner_name_key')] : undefined;
+    return typeof v === 'string' ? tk.oneLine(v, Number.MAX_SAFE_INTEGER) : '';
+  },
+  // The loose reading of an owner without the launch name: the agent's id, its whole description or a description substring of at least
+  // task_guard.owner_match_min characters.
+  pairLoose: function (owner, row) {
+    var o = tk.pairLc(owner), id = tk.pairLc(row.id), d = tk.pairLc(row.description);
+    return o === id || (d !== '' && o === d) || (o.length >= ah.cfgNum('task_guard.owner_match_min') && d.indexOf(o) >= 0);
+  },
+  pairRules: function () {
+    var inProgress = ah.cfg('taskstate.in_progress_statuses');
+    return {
+      coordinator: function (owner) { return new RegExp(ah.cfg('task_guard.coordinator_owner_re'), 'i').test(owner); },
+      loose: tk.pairLoose,
+      // F3 speaks only for an in-progress task; a task in another open status that names the agent loosely does not attend it (F2 fires)
+      inProgress: function (t) { return inProgress.indexOf(tk.statusLc(t)) >= 0; },
+    };
+  },
+  // The reference of an Agent/Task call's description (a bounded LINEAR scan, no regex): skip leading characters of pair_rule.ref_lead_chars,
+  // then pair_rule.ref_sigil, then a run of ASCII digits, then the end of the FULL description or a character of pair_rule.ref_end_chars.
+  // Only the first pair_rule.description_scan_max characters are read. {id} the digits; {none: true} the description has no leading reference;
+  // {unclear: true} it starts like one but the scan cannot be sure (the first token lies at or after the scan limit, the digits touch the end
+  // of the scan window so a cut may have made them, or anything but the end/a delimiter follows them): denied. A leading no-break space, byte
+  // order mark or zero-width character is not in ref_lead_chars: such a description has no reference (denied), never a guessed one.
+  pairRef: function (inp) {
+    var d = (inp !== null && typeof inp === 'object' && !Array.isArray(inp)) && typeof inp.description === 'string' ? inp.description : '';
+    var cap = ah.cfgNum('pair_rule.description_scan_max'), lead = ah.cfg('pair_rule.ref_lead_chars'), sigil = ah.cfg('pair_rule.ref_sigil');
+    var ends = ah.cfg('pair_rule.ref_end_chars'), len = d.length, win = Math.min(len, cap), i = 0;
+    while (i < win && lead.indexOf(d.charAt(i)) >= 0) i++;
+    if (i >= len) return { none: true }; // nothing but leading characters
+    if (i >= cap) return { unclear: true }; // the first token lies beyond what is scanned
+    if (d.charAt(i) !== sigil) return { none: true };
+    var j = i + 1;
+    while (j < win && d.charCodeAt(j) >= 48 && d.charCodeAt(j) <= 57) j++;
+    if (j === i + 1) return { none: true }; // a sigil with no digits
+    if (j >= cap && j < len) return { unclear: true }; // the digit run reaches the end of the window: more digits may follow
+    if (j < len && ends.indexOf(d.charAt(j)) < 0) return { unclear: true }; // `#400a`, `#400,#401`, `#400#401`
+    return { id: d.slice(i + 1, j) };
+  },
+  // GH #794: the task a leading `#<id>` of an agent's description names is that agent's task. With guards.pairRuleByTaskId on, an open task with
+  // no owner that a live named agent's description names reads as owned by that agent's name (the first agent that names it; a task already
+  // owned stays as it is). Returns the tasks with that owner filled in (copies; the list given is not changed). `agents`: [{description, name}].
+  pairAdopt: function (tasks, agents) {
+    if (!ah.settings.bool('pair_rule.sw_by_id')) return tasks;
+    var taken = {}, byId = {};
+    tasks.forEach(function (t) { if (tk.pairLc(t.owner) === '') byId['i:' + t.id] = t; });
+    agents.forEach(function (a) {
+      if (a.name === '') return;
+      var ref = tk.pairRef({ description: a.description });
+      var t = ref.id !== undefined ? byId['i:' + ref.id] : undefined;
+      if (t !== undefined && taken['i:' + t.id] !== true) taken['i:' + t.id] = a.name;
+    });
+    return tasks.map(function (t) { return taken['i:' + t.id] === undefined ? t : Object.assign({}, t, { owner: taken['i:' + t.id] }); });
+  },
+  // The launched agents of the transcript with their launch name and liveness: [{id, description, name, live}] (null when unreadable). Only
+  // agents whose Agent/Task launch was seen count: adopted rows (a task_status attachment: a Workflow agent, a background shell) carry no
+  // launch input and are left out. A name below pair_rule.name_min_chars is no name when pair_rule.sw_by_id is on.
+  pairRows: function (p) {
+    var own = ah.transcript.agents(p.transcript_path);
+    if (own === null || own.unsure) return null;
+    var tracked = ah.transcript.trackedAgents(p), out = [];
+    own.rows.forEach(function (r) {
+      if (r.adopted === true || r.spawnInput === null || typeof r.spawnInput !== 'object' || Array.isArray(r.spawnInput)) return;
+      out.push({ id: String(r.id || ''), description: String(r.description || ''), name: tk.pairName(r.spawnInput), live: ah.transcript.trackedLiveness(r.id, tracked) });
+    });
+    if (ah.settings.bool('pair_rule.sw_by_id')) out.forEach(function (r) { if (r.name.length < ah.cfgNum('pair_rule.name_min_chars')) r.name = ''; });
+    return out;
+  },
+  // The rows of the session's task-window store that wait in the backlog (or blocked) under an owner, as open tasks the pairing counts
+  // (pair_rule.sw_backlog): a parked task is not a missing one. `st`: the parsed store; `session`: the asking session (a row another session
+  // created is not this session's pairing).
+  pairStoreRows: function (st, session) {
+    if (!ah.settings.bool('pair_rule.sw_backlog') || st === null || typeof st !== 'object' || !Array.isArray(st.tasks)) return [];
+    var states = ah.cfg('task_window.states'), out = [];
+    st.tasks.forEach(function (it) {
+      if (it === null || typeof it !== 'object' || it.archived === true || it.recoveryStore || (it.state !== states.backlog && it.state !== states.blocked)) return;
+      if (typeof it.createdBy === 'string' && it.createdBy !== session) return;
+      var owner = typeof it.owner === 'string' ? it.owner.trim() : '';
+      if (owner === '') return;
+      out.push({
+        id: ah.cfg('pair_rule.backlog_id_prefix') + String(it.n),
+        content: text.render(ah.cfg('task_window.subject_form'), { n: String(it.n), p: String(it.p), title: String(it.title || '') }),
+        status: ah.cfg('taskstate.open_statuses')[0], owner: owner,
+      });
+    });
+    return out;
+  },
+  // ---- the pairing: a pure function of (tasks, agents) ----
+  // Pairing is by agent NAME, as a multiset: an open task owned by a name pairs with ONE live agent of that name and a live agent with ONE
+  // task of its name (a name's pairs = min(tasks owned by it, live agents launched with it); tasks and agents are matched one to one, the
+  // surplus of either side is the unpaired rest). A name is compared by prgLc. What is left over:
+  //   f2: per name, the live agents with no task of their name left (n of them), after the loose attendance below;
+  //   f3: the in-progress tasks whose owner is not any named agent's name but loosely names a live agent (its id or description): the owner
+  //       must become that agent's name. A task that names an agent of its launch name (live or not, whatever its liveness) is never f3;
+  //       a coordinator-like owner never matches loosely (an agent literally named like it pairs by name, above).
+  // An f3 task attends an unpaired agent (fixing the task pairs it), by a maximum matching of the f3 tasks onto the unpaired agents, so a
+  // block's stated step (TaskUpdate owner to the listed name, TaskCreate/TaskUpdate one task per listed agent) always clears it: the next
+  // Stop over the fixed list is clean. Open tasks with no owner, surplus tasks and owners naming no live agent are not this check's facts.
+  // tasks: [{id, owner, status}] (open tasks); agents: [{id, description, name, live}] (live: true | false | null = unknown);
+  // The rules are tk.pairRules(). Returns {f2: [{name, n, agents, owned}], f3: [{task, row}]}.
+  pairFacts: function (tasks, agents) {
+    var rules = tk.pairRules();
+    // Every map below is keyed by tk.pairKey (a prefixed name), never by the bare name: a name is data, and a plain object resolves `__proto__` and
+    // `constructor` to inherited members (a throw in `.push`, or a phantom count), so no name may ever be a bare property key.
+    var seenId = {}, rows = [], known = {}, live = [];
+    agents.forEach(function (r) {
+      if (r.name === '') return; // an unnamed agent cannot be paired (the spawn check's fact)
+      if (r.id !== '') { if (seenId['id:' + r.id] === true) return; seenId['id:' + r.id] = true; } // one agent seen twice is one agent
+      rows.push(r);
+      known[tk.pairKey(r.name)] = true;
+      if (r.live === true) live.push(r);
+    });
+    var taskCount = {}, byName = {}, names = [];
+    tasks.forEach(function (t) { var k = tk.pairKey(t.owner); if (tk.pairLc(t.owner) !== '') taskCount[k] = (taskCount[k] || 0) + 1; });
+    live.forEach(function (r) {
+      var k = tk.pairKey(r.name);
+      if (byName[k] === undefined) { byName[k] = []; names.push(k); }
+      byName[k].push(r);
+    });
+    var slots = []; // one per unpaired agent: the name key it belongs to
+    names.forEach(function (k) { for (var i = byName[k].length - (taskCount[k] || 0); i > 0; i--) slots.push(k); });
+    var cand = []; // the f3 tasks with the names of the live agents each loosely names
+    tasks.forEach(function (t) {
+      if (tk.pairLc(t.owner) === '' || known[tk.pairKey(t.owner)] === true || rules.coordinator(t.owner) || !rules.inProgress(t)) return;
+      var near = live.filter(function (r) { return rules.loose(t.owner, r); });
+      if (near.length > 0) cand.push({ task: t, near: near });
+    });
+    var slotOf = []; // slot -> index of the f3 task attending it (-1 free)
+    slots.forEach(function () { slotOf.push(-1); });
+    function attend(ci, seen) {
+      for (var si = 0; si < slots.length; si++) {
+        if (seen[si] === true || !cand[ci].near.some(function (r) { return tk.pairKey(r.name) === slots[si]; })) continue;
+        seen[si] = true;
+        if (slotOf[si] < 0 || attend(slotOf[si], seen)) { slotOf[si] = ci; return true; }
+      }
+      return false;
+    }
+    cand.forEach(function (c, ci) { attend(ci, {}); });
+    var left = {}, f3 = [];
+    slots.forEach(function (k, si) { if (slotOf[si] < 0) left[k] = (left[k] || 0) + 1; });
+    cand.forEach(function (c, ci) {
+      var row = c.near[0]; // listed with the agent it attends; an unattending one (its agents are paired) with the first it names
+      for (var si = 0; si < slots.length; si++) {
+        if (slotOf[si] !== ci) continue;
+        for (var j = 0; j < c.near.length; j++) if (tk.pairKey(c.near[j].name) === slots[si]) { row = c.near[j]; break; }
+        break;
+      }
+      f3.push({ task: c.task, row: row });
+    });
+    // f2: per name, n agents have no task of their name; `agents` live agents bear the name and `owned` open tasks are owned by it (owned > 0:
+    // the name has tasks, but fewer than agents, so only a NEW task clears it: changing the owner of a task the name already owns cannot).
+    var f2 = [];
+    names.forEach(function (k) { if (left[k] > 0) f2.push({ name: byName[k][0].name, n: left[k], agents: byName[k].length, owned: taskCount[k] || 0 }); });
+    return { f2: f2, f3: f3 };
+  },
   // A live background shell or Monitor among the rows (the transcript scan's shellKind; a tracker job row is kind
   // agent_tracker.guard_job_kind): the work an in-progress task waits on.
   bgLive: function (rows) {

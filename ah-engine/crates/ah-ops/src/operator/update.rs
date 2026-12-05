@@ -613,6 +613,105 @@ fn harness_action(h: Option<&J>, updated: bool, latest: &str, key: &str) -> Stri
     if updated { t("update_msg.reload").into() } else { t("update_msg.up_to_date").into() }
 }
 
+/// What the scheduled client check did (#1289).
+#[derive(Debug, PartialEq, Eq)]
+pub enum ClientStep {
+    /// `engine.autoUpdate` is off or not an allowed value, or `engine.autoUpdateClient` is off.
+    Off,
+    /// The run was a dry run or asked for no plugin work: nothing was registered.
+    Skipped,
+    /// The registry is not behind the source marketplace (or a version does not read).
+    NotDue,
+    /// A registration was attempted: the report line (it says to restart to apply) and whether the harness accepted it.
+    Done(String, bool),
+}
+
+/// The scheduled client check (#1289): with `engine.autoUpdate` on (and `engine.autoUpdateClient` not off), re-register the
+/// harness's client plugin when the source marketplace is newer than the registry's version, the same way `update` does
+/// ([`harness_register`]). `args` are the `engine-update` arguments: a dry run or `--no-plugin` registers nothing.
+///
+/// Codex has no client registry (it installs the plugin by copy: `ah-engine install-codex`), so this step is the Claude port only.
+pub fn client_auto_update(args: &[String]) -> ClientStep {
+    let env = Env::process();
+    let Some(home) = crate::setup::home_dir(&env) else { return ClientStep::NotDue };
+    let home = home.to_string_lossy().into_owned();
+    let Ok(rx) = Rx::new() else { return ClientStep::NotDue };
+    let stamp = crate::paths::dir().join(defaults::text("engine_update.client_checked_file"));
+    client_run(&rx, &env, &home, args, &stamp, epoch_s(), &|key, installed, latest| {
+        let h = harness_register(&rx, &env, key, Some(installed), Some(latest));
+        (matches!(h.get("ok"), Some(J::Bool(true))), str_of(h.get("detail")).unwrap_or_default().to_string())
+    })
+}
+
+fn epoch_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// [`client_auto_update`] with the stamp file, the clock and the registration given (`register(key, registered, source)` answers
+/// whether the harness accepted it and the detail text). Order, cheapest first: the setting (no I/O beyond the settings file), the
+/// dry-run and `--no-plugin` skips (nothing else runs, not even the stamp), the daily limit (`updater.auto_interval_s`, the stamp is
+/// written before the version lookup so a failing `git fetch` is not retried every run), then the version comparison.
+fn client_run(rx: &Rx, env: &Env, home: &str, args: &[String], stamp: &Path, now: u64, register: &dyn Fn(&str, &str, &str) -> (bool, String)) -> ClientStep {
+    if !client_enabled(env, home) {
+        return ClientStep::Off;
+    }
+    if args.iter().any(|a| a == defaults::text("engine_update.dry_flag") || a == defaults::text("engine_update.no_plugin_flag")) {
+        return ClientStep::Skipped;
+    }
+    let last: u64 = std::fs::read_to_string(stamp).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    if now > 0 && now.saturating_sub(last) < defaults::num("updater.auto_interval_s") {
+        return ClientStep::NotDue;
+    }
+    if std::fs::write(stamp, format!("{now}\n")).is_err() {
+        // keep: no stamp means no daily limit, never a reason to skip the check
+    }
+    let Some((key, registered, latest)) = client_due(rx, env, home) else { return ClientStep::NotDue };
+    let (ok, detail) = register(&key, &registered, &latest);
+    ClientStep::Done(defaults::render("update_msg.client_auto_report", &[("installed", &registered), ("latest", &latest), ("detail", &detail)]), ok)
+}
+
+/// Whether `engine.autoUpdate` names an allowed value (`stable`, `dev`, or a word of `updater.words_on`: the launcher's own
+/// allowlist) and `engine.autoUpdateClient` is not off.
+fn client_enabled(env: &Env, home: &str) -> bool {
+    let file = read_json(&join(home, t("update.settings_file")));
+    let section = file.as_ref().and_then(|f| f.get(t("update.client_auto_section")));
+    let pick = |keys: &str| defaults::list(keys).iter().find_map(|k| section.and_then(|s| s.get(k))).cloned();
+    let level = match env.get(defaults::text("env.auto_update")).filter(|v| !v.is_empty()) {
+        Some(v) => v.to_string(),
+        None => match pick("update.client_auto_keys") {
+            Some(J::Str(s)) => s,
+            Some(J::Bool(b)) => b.to_string(),
+            _ => String::new(),
+        },
+    };
+    let level = js_trim(&level).to_lowercase();
+    let allowed = level == defaults::text("updater.channel_stable")
+        || level == defaults::text("updater.channel_dev")
+        || defaults::list("updater.words_on").iter().any(|w| *w == level);
+    let toggle_on = match pick("update.client_toggle_keys") {
+        Some(J::Bool(b)) => b,
+        Some(J::Str(s)) => bool_token(js_trim(&s)).unwrap_or(true),
+        _ => true,
+    };
+    allowed && toggle_on
+}
+
+/// What the scheduled client check would re-register: `(install key, registered version, source version)`, or `None` when the
+/// setting is off or the registry is not behind the source. The source is the marketplace clone's plugin.json for a `directory`
+/// marketplace (it is the source tree) and the remote branch's for a git one ([`remote_version`], as `--check` does): the clone on
+/// disk is only as new as the last pull.
+fn client_due(rx: &Rx, env: &Env, home: &str) -> Option<(String, String, String)> {
+    if !client_enabled(env, home) {
+        return None;
+    }
+    let paths = resolve_paths(env, home);
+    let chan = resolve_chan(&paths, env);
+    let registered = version_from_installed_json(rx, &paths.installed_json, &paths.settings_json, Some(&chan.key))?;
+    let latest = if chan.local { version_from_marketplace(rx, &paths.plugin_json) } else { remote_version(&chan.marketplace).ok().flatten() }
+        .filter(|v| is_semver(rx, v))?;
+    (compare(rx, &registered, &latest) < 0).then_some((chan.key, registered, latest))
+}
+
 // ---- the update -------------------------------------------------------------------------------------------------------------
 
 /// The engine's own part of a run, before the Node stages are merged in.
@@ -1067,5 +1166,136 @@ mod tests {
         assert!(at("anti-hall · update") < at("reload now"), "the head precedes the action");
         assert_eq!(lines.last().copied(), Some(stringify(&status).as_str()), "the JSON status line is last");
         assert!(lines.len() - 1 - at("reload now") <= 1, "nothing but the JSON line follows the action");
+    }
+
+    /// #1289: the scheduled client check re-registers only when engine.autoUpdate is an allowed value, engine.autoUpdateClient is not
+    /// off and the source marketplace is newer than the registry; a dry run or --no-plugin registers nothing; a malformed version is
+    /// not due. A scratch home only; the registration is a stub.
+    #[test]
+    fn the_client_check_is_due_only_when_on_and_the_source_is_newer() {
+        let home = crate::testtmp::path(format!("ah-client-auto-{}", std::process::id()));
+        let market = home.join(".claude/plugins/marketplaces/m");
+        let src = market.join("plugins/anti-hall/.claude-plugin");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        std::fs::write(src.join("plugin.json"), r#"{"version":"0.310.0"}"#).unwrap();
+        let reg = |v: &str| {
+            std::fs::write(
+                home.join(".claude/plugins/installed_plugins.json"),
+                format!(r#"{{"version":2,"plugins":{{"anti-hall@m":[{{"scope":"user","version":"{v}"}}]}}}}"#),
+            )
+            .unwrap()
+        };
+        reg("0.300.1");
+        std::fs::write(home.join(".claude/settings.json"), r#"{"enabledPlugins":{"anti-hall@m":true}}"#).unwrap();
+        // a `directory` marketplace: its own tree is the source
+        std::fs::write(
+            home.join(".claude/plugins/known_marketplaces.json"),
+            format!(r#"{{"m":{{"source":{{"source":"directory","path":"{}"}}}}}}"#, market.display()),
+        )
+        .unwrap();
+        let env = Env::from_pairs([(defaults::text("env.update_marketplace_dir"), market.display().to_string())]);
+        let h = home.to_string_lossy().into_owned();
+        let rx = Rx::new().unwrap();
+        let set = |body: &str| std::fs::write(home.join(".anti-hall/settings.json"), body).unwrap();
+        let none: Vec<String> = Vec::new();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let reg_fn = |k: &str, i: &str, l: &str| {
+            seen.borrow_mut().push((k.to_string(), i.to_string(), l.to_string()));
+            (true, "stub".to_string())
+        };
+        let stamp = home.join(".anti-hall/client-checked");
+        // each call is its own day unless a test says otherwise
+        let go = |a: &[String]| {
+            std::fs::remove_file(&stamp).ok();
+            client_run(&rx, &env, &h, a, &stamp, 1_000_000, &reg_fn)
+        };
+        set(r#"{"engine":{"autoUpdate":"off"}}"#);
+        assert_eq!(go(&none), ClientStep::Off, "autoUpdate off");
+        set("{}");
+        assert_eq!(go(&none), ClientStep::Off, "autoUpdate unset");
+        set(r#"{"engine":{"autoUpdate":"nonsense"}}"#);
+        assert_eq!(go(&none), ClientStep::Off, "not an allowed value");
+        set(r#"{"engine":{"autoUpdate":"stable","autoUpdateClient":false}}"#);
+        assert_eq!(go(&none), ClientStep::Off, "client toggle off");
+        assert!(seen.borrow().is_empty());
+        for on in ["stable", "dev", "true", "on"] {
+            set(&format!(r#"{{"engine":{{"autoUpdate":"{on}"}}}}"#));
+            assert!(matches!(go(&none), ClientStep::Done(..)), "allowed value {on}");
+        }
+        set(r#"{"engine":{"autoUpdate":"stable"}}"#);
+        seen.borrow_mut().clear();
+        let ClientStep::Done(report, true) = go(&none) else { panic!("source newer: due") };
+        assert_eq!(seen.borrow().as_slice(), [("anti-hall@m".to_string(), "0.300.1".to_string(), "0.310.0".to_string())]);
+        assert!(report.contains("0.300.1") && report.contains("0.310.0") && report.contains("Restart"), "{report}");
+        seen.borrow_mut().clear();
+        for flag in ["--dry-run", "--no-plugin"] {
+            assert_eq!(go(&["--auto".to_string(), flag.to_string()]), ClientStep::Skipped, "{flag}");
+        }
+        assert!(seen.borrow().is_empty(), "a dry run or --no-plugin registers nothing");
+        reg("not-a-version");
+        assert_eq!(go(&none), ClientStep::NotDue, "a malformed registry version");
+        reg("0.300.1");
+        std::fs::write(src.join("plugin.json"), r#"{"version":"garbage"}"#).unwrap();
+        assert_eq!(go(&none), ClientStep::NotDue, "a malformed source version");
+        std::fs::write(src.join("plugin.json"), r#"{"version":"0.300.1"}"#).unwrap();
+        assert_eq!(go(&none), ClientStep::NotDue, "equal versions");
+        // the daily limit: a second check inside updater.auto_interval_s does nothing, the stamp is written once the check ran
+        std::fs::write(src.join("plugin.json"), r#"{"version":"0.310.0"}"#).unwrap();
+        std::fs::remove_file(&stamp).ok();
+        assert!(matches!(client_run(&rx, &env, &h, &none, &stamp, 1_000_000, &reg_fn), ClientStep::Done(..)));
+        assert_eq!(client_run(&rx, &env, &h, &none, &stamp, 1_000_060, &reg_fn), ClientStep::NotDue, "inside the interval");
+        let later = 1_000_000 + defaults::num("updater.auto_interval_s");
+        assert!(matches!(client_run(&rx, &env, &h, &none, &stamp, later, &reg_fn), ClientStep::Done(..)), "after the interval");
+        // a dry run never writes the stamp (and never looks up a version)
+        std::fs::remove_file(&stamp).ok();
+        assert_eq!(client_run(&rx, &env, &h, &["--dry-run".to_string()], &stamp, 1_000_000, &reg_fn), ClientStep::Skipped);
+        assert!(!stamp.exists(), "a skipped run leaves no stamp");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// #1289: a git marketplace's source version is the REMOTE branch's, not the (possibly stale) clone's own file.
+    #[test]
+    fn the_client_check_reads_a_git_marketplaces_remote_branch() {
+        let home = crate::testtmp::path(format!("ah-client-git-{}", std::process::id()));
+        let (origin, market) = (home.join("origin"), home.join(".claude/plugins/marketplaces/m"));
+        std::fs::create_dir_all(&origin).unwrap();
+        let git = |dir: &Path, a: &[&str]| {
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(a)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        let manifest = |dir: &Path, v: &str| {
+            let d = dir.join("plugins/anti-hall/.claude-plugin");
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("plugin.json"), format!(r#"{{"version":"{v}"}}"#)).unwrap();
+        };
+        git(&origin, &["init", "-q", "-b", "main"]);
+        manifest(&origin, "0.300.1");
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-q", "-m", "a"]);
+        std::fs::create_dir_all(market.parent().unwrap()).unwrap();
+        git(&home, &["clone", "-q", origin.to_str().unwrap(), market.to_str().unwrap()]);
+        manifest(&origin, "0.310.0"); // the remote moves on; the clone on disk stays at 0.300.1
+        git(&origin, &["commit", "-q", "-a", "-m", "b"]);
+        std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        std::fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            r#"{"version":2,"plugins":{"anti-hall@m":[{"scope":"user","version":"0.300.1"}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(home.join(".claude/settings.json"), r#"{"enabledPlugins":{"anti-hall@m":true}}"#).unwrap();
+        std::fs::write(home.join(".anti-hall/settings.json"), r#"{"engine":{"autoUpdate":"stable"}}"#).unwrap();
+        let env = Env::from_pairs([(defaults::text("env.update_marketplace_dir"), market.display().to_string())]);
+        let rx = Rx::new().unwrap();
+        let due = client_due(&rx, &env, &home.to_string_lossy());
+        assert_eq!(due.map(|d| (d.1, d.2)), Some(("0.300.1".to_string(), "0.310.0".to_string())), "the remote branch is the source");
+        std::fs::remove_dir_all(&home).ok();
     }
 }

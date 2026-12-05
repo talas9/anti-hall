@@ -42,7 +42,7 @@ impl Fx {
     }
 
     fn raw(&self, argv: &[&str]) -> (i32, String) {
-        let o = Command::new(BIN)
+        let o = crate::common::engine_command(BIN)
             .arg("mesh")
             .args(argv)
             .current_dir(&self.repo)

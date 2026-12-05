@@ -345,7 +345,7 @@ impl Lab {
         ah_engine::paths::socket_in(&self.eng())
     }
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.home())
