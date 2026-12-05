@@ -80,6 +80,10 @@ value = "(?:^|[\\s;&|(\"'`])(?:\\S*/)?(?:ah-engine|ah-hook)(?:[\\s\"'`)]|$)"
 doc = "Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text."
 value = ["eval"]
 
+[roles.help_args]
+doc = "A call whose ONLY arguments are in this list is a help request: read-only, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help`: `-h` means something else for some verbs, so it is not listed. A subcommand form such as `defect rule --help` carries another word and is not exempt."
+value = ["--help"]
+
 [roles.refuse_exit]
 doc = "Exit status of the command line when the caller's role may not run the verb."
 value = 77

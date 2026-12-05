@@ -459,6 +459,12 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("ah-engine restore snap", json!({}), &[]).0, 0);
     let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "ws-1")];
     assert_eq!(guard("ah-engine restore snap", json!({}), &ws).0, 2);
+    // #1289: a call whose only argument is `--help` is read-only: allowed for every role, a call with more is judged as before
+    assert_eq!(guard("ah-engine restore --help", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-hook update --help", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-engine restore --help", json!({"agent_id": "a1"}), &[]).0, 0);
+    assert_eq!(guard("ah-engine restore --help snap", json!({}), &ws).0, 2);
+    assert_eq!(guard("ah-engine restore -h", json!({}), &ws).0, 2, "-h is not a listed help argument");
     assert_eq!(guard("ah-engine mesh read --db x --id ws-1", json!({}), &ws).0, 0);
     let (code, err) = guard("ah-engine mesh read --db x --id ws-2", json!({}), &ws);
     assert_eq!(code, 2);
@@ -974,6 +980,16 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
     assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
+    // #1289: a call whose only argument is `--help` is read-only: the lock and every role gate let it pass, for every caller; any other word keeps the lock
+    for (verb, a) in [("update", &["--help"][..]), ("engine-update", &["--help"]), ("restore", &["--help"]), ("settings", &["--help"]), ("mesh", &["--help"])] {
+        assert!(roles::check_agent_owner_lock(verb, &args(a), &h, true).is_ok(), "{verb} --help: not locked");
+        for who in [&h, &child, &unresolved] {
+            assert!(roles::gate_for(verb, &args(a), &e, who, true).is_ok(), "{verb} --help: every caller may ask for help");
+        }
+    }
+    assert!(roles::gate_for("update", &args(&["--help", "--yes"]), &e, &unresolved, true).is_err(), "help plus another word is no help call");
+    assert!(roles::gate_for("update", &args(&["-h"]), &e, &unresolved, true).is_err(), "-h is not a listed help argument");
+    assert!(roles::check_agent_owner_lock("settings", &args(&["set", "--help"]), &h, true).is_err(), "a subcommand form carries another word");
     // the agent test is the engine's own: the markers a declared mesh sender is held to
     assert!(roles::caller_is_agent(&env(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])) && roles::caller_is_agent(&env(&[("CODEX_THREAD_ID", "t")])));
     assert!(roles::caller_is_agent_with(&|k| k == "CLAUDECODE"), "the command line asks the process environment, which carries every marker");

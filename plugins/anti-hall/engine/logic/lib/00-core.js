@@ -853,11 +853,16 @@ var roles = {
   },
   // null when the role may run it, else the refusal text.
   refusal: function (role, verb, args) { return roles.judge(role, verb, args).why; },
+  // A call whose only arguments are help requests (roles.help_args) is read-only: no role and no owner-verb lock refuses it.
+  helpOnly: function (args) {
+    var help = ah.cfg('roles.help_args');
+    return args.length > 0 && args.every(function (a) { return help.indexOf(a) >= 0; });
+  },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   judge: function (role, verb, args) {
     var r = roles.row(verb);
-    if (r === null) return { why: null, viaAllow: false };
+    if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
     var owner;
