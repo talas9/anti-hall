@@ -26,3 +26,7 @@ value = "engine-update: the thin client is not installed: {path}\n  state: nothi
 [engine_update.msg_spawn_failed]
 doc = "Printed when the thin client cannot be started. Placeholders: {path}, {why}."
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
+
+[engine_update.auto_flag]
+doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
+value = "--auto"

@@ -3250,7 +3250,7 @@ doc = "Engine currency: compare the running engine's commit and plugin files wit
 value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-engine_update.toml	2500	df00dd194b76c68415da764067f9ce775698746cb8b823997b9dc25800599678
+engine_update.toml	2763	0051da4e69ac5bd3da162d840ba3b0422d277fb5c4f4bc8046f2195cb394805c
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
 # The engine has no network code. `engine-update` only hands its arguments to the thin client's updater (`ah-engine update`), so a
@@ -3279,6 +3279,10 @@ value = "engine-update: the thin client is not installed: {path}\n  state: nothi
 [engine_update.msg_spawn_failed]
 doc = "Printed when the thin client cannot be started. Placeholders: {path}, {why}."
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
+
+[engine_update.auto_flag]
+doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
+value = "--auto"
 |AH-END
 |AH-ENTRY-0
 entry_audit.toml	21476	22a458811f4a9e3c02273d019f716cccee8019a3f00c3e5d74955faf3f1f40f5

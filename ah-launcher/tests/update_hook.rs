@@ -1045,3 +1045,25 @@ fn live_rollback_uses_go_live_when_the_departing_operator_is_broken() {
         "{log}"
     );
 }
+
+/// #1289: `--force` is a real reinstall: with the same sha installed a plain run stops at "already current", a forced one installs.
+#[test]
+fn force_reinstalls_when_the_installed_sha_equals_the_new_one() {
+    let (e, engine, hook, real) = setup("uh-force");
+    let (tgz, sha) = archive(&e, &real);
+    let args = ["--from", tgz.to_str().unwrap(), "--sha256", &sha, "--no-restart"];
+    let (code, out) = update(&e, &args);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(std::fs::read_to_string(&engine).unwrap(), ENGINE);
+    let prev = engine.with_extension("prev");
+    let _ = std::fs::remove_file(&prev);
+    let (code, out) = update(&e, &args);
+    assert_eq!(code, 0, "{out}");
+    assert!(!prev.exists(), "an equal sha is not reinstalled without --force\n{out}");
+    let mut forced = args.to_vec();
+    forced.push("--force");
+    let (code, out) = update(&e, &forced);
+    assert_eq!(code, 0, "{out}");
+    assert!(prev.exists(), "--force reinstalled (the previous engine is kept again)\n{out}");
+    assert_eq!(std::fs::read(&hook).unwrap(), real);
+}

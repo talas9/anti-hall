@@ -393,6 +393,7 @@ once if the new one fails its own self-test. Every URL, timeout, channel name an
 | `ah-hook update --channel stable` | The latest `ah-engine-v*` release, checked against its `SHA256SUMS`, this plugin's lock when the versions match, and the GitHub build attestation when `gh` is installed and logged in (skipped with a note otherwise). |
 | `ah-hook update --channel dev` | The latest `ah-engine-dev-<sha8>` pre-release (built and attested by CI on each `engine-proto` push that changes `ah-engine/`). With the live kit installed it also syncs the plugin files at the commit the pre-release records, so engine and plugin do not drift. |
 | `ah-hook update --rollback` | Restores the previous binaries (`bin/ah-engine.prev`, `bin/ah-hook.prev`); run again to toggle. With the live kit, restores the previous bundle and re-applies it. |
+| `ah-hook update ... --force` | A real reinstall: installs even when the installed sha already equals the new one (without it the run stops at "already current"), and passes `--force` to the install routine so it also lifts the dirty-tree, version-mismatch and downgrade refusals. |
 
 Each update smoke-tests the new binary (`version`), swaps it in atomically (the old one is kept as `.prev`), then restarts the daemon with
 the engine's own `stop` and `serve`; any failure keeps the old binary. `--dry-run` checks everything and installs nothing. With the live
@@ -401,7 +402,7 @@ own rollback keeps working. Setting `engine.autoUpdate` = `stable` or `dev` (def
 once a day. The updater's only network requests are the GitHub release API and downloads, and `git fetch` of one commit for the dev plugin sync;
 `ah-engine engine-update <same arguments>` runs the same script (the engine itself does no network access, and a broken engine is still
 updated with the script by hand). The scheduler job `engine_update` (defaults file `engine_update.toml`) runs `engine-update --auto`
-every 6 hours; the script does nothing unless `engine.autoUpdate` is set and limits itself to one check a day.
+every 6 hours; the script does nothing unless `engine.autoUpdate` is set and limits itself to one check a day. With `engine.autoUpdate` on (and `engine.autoUpdateClient` not off, default on) the same scheduled run first checks the client plugin: when the source marketplace's plugin.json is newer than the version the harness registry records, it re-registers it with the harness's own `claude plugin update <key>` (the same step as `/anti-hall:update`) and the report says to restart Claude Code or run `/reload-plugins` to apply it.
 
 Engine currency (issue #541, defaults file `engine_currency.toml`). The scheduler job `engine_currency` (hourly) tells you when the running
 engine lags the source checkout it came from. It only reports: it never fetches, rebuilds or deploys. It compares the commit in the engine's

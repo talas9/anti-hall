@@ -7221,7 +7221,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `482 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `483 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9796,7 +9796,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `498 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `499 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -10555,6 +10555,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `update.changelog_file` | `CHANGELOG.md` |  |  | The changelog at the top of the marketplace clone. |
 | `update.check_flag` | `--check` |  |  | The flag that only compares versions. |
 | `update.claude_bin` | `claude` |  |  | The Claude Code binary the harness registration runs. |
+| `update.client_auto_keys` | `autoUpdate, auto_update` |  |  | Spellings of the engine.autoUpdate key in the settings file, as the scheduled client check reads it (off or empty = nothing runs). |
+| `update.client_auto_section` | `engine` |  |  | Section of the settings file that holds engine.autoUpdate and engine.autoUpdateClient (the scheduled client auto-update of #1289). |
+| `update.client_off_words` | `off, false, no, 0, ` |  |  | Values of engine.autoUpdate that mean off. |
+| `update.client_toggle_keys` | `autoUpdateClient, auto_update_client` |  |  | Spellings of the engine.autoUpdateClient key (boolean, default on): the kill switch of the scheduled client plugin check. |
 | `update.confirm_re` | `(?i)accept-command\|sha256` |  |  | A harness reply that asks for a confirmation (command-source installs); the engine never supplies it. |
 | `update.confirm_shown` | `300` |  |  | How many UTF-16 units of that reply are shown. |
 | `update.default_postpull_budget_ms` | `90000` |  | ms | The post-pull stages' overall budget when the environment does not set one. |
@@ -10650,6 +10654,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `update_msg.cache_no_target` | `no target version` |  |  | Cache sync reason. |
 | `update_msg.cache_unsafe` | `unsafe version string` |  |  | Cache sync reason. |
 | `update_msg.check_failed` | `check failed (offline / no git): {reason}` |  |  | `--check` action when the remote could not be read. |
+| `update_msg.client_auto_report` | `client auto-update: registered {installed}, source {latest}: {detail}\n  Rest...` |  |  | Report line of the scheduled client check after it tried to re-register a newer plugin. Placeholders: {installed}, {latest}, {detail}. |
 | `update_msg.harness_confirm` | `harness update requires confirmation — run manually: {cmd} (see: {text})` |  |  | Detail when the harness asks for a confirmation. |
 | `update_msg.harness_done` | `harness re-registered to {latest} — run /reload-plugins to load it (restart C...` |  |  | Detail after a successful registration. |
 | `update_msg.harness_failed` | `harness update failed — run manually: {cmd}, then run /reload-plugins ({reason})` |  |  | Detail after a failed registration. |
@@ -14289,6 +14294,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer. |
 | `engine_update.every_ms` | `21600000` | `AH_ENGINE_UPDATE_MS` | ms | How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off. |
 | `engine_update.msg_no_client` | `engine-update: the thin client is not installed: {path}\n  state: nothing cha...` |  |  | Printed when the thin client (the updater) is not installed. Placeholders: {path}. |
 | `engine_update.msg_spawn_failed` | `engine-update: cannot start the thin client {path}: {why}\n  state: nothing c...` |  |  | Printed when the thin client cannot be started. Placeholders: {path}, {why}. |

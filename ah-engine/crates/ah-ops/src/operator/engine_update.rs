@@ -16,6 +16,12 @@ pub fn run(p: &Parsed) -> i32 {
         super::warn(&defaults::render("engine_update.msg_no_client", &[("path", &shown)]));
         return 1;
     }
+    // the client plugin first: the engine update below may restart the daemon this job runs under
+    if p.raw.iter().any(|a| a == defaults::text("engine_update.auto_flag"))
+        && let Some(line) = super::update::client_auto_update()
+    {
+        super::out(&format!("{line}\n")).ok();
+    }
     let env = crate::envsnap::env_snapshot();
     let mut cmd = Command::new(&client);
     if let Some(root) = crate::envsnap::plugin_root(&env) {

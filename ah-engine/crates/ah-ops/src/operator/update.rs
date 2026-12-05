@@ -613,6 +613,55 @@ fn harness_action(h: Option<&J>, updated: bool, latest: &str, key: &str) -> Stri
     if updated { t("update_msg.reload").into() } else { t("update_msg.up_to_date").into() }
 }
 
+/// The scheduled client check (#1289): with `engine.autoUpdate` on (and `engine.autoUpdateClient` not off), re-register the
+/// harness's client plugin when the source marketplace is newer than the registry's version, the same way `update` does
+/// ([`harness_register`]). Returns the report line when a registration was attempted; `None` when nothing was due.
+pub fn client_auto_update() -> Option<String> {
+    let env = Env::process();
+    let home = crate::setup::home_dir(&env)?.to_string_lossy().into_owned();
+    let (key, registered, latest) = client_due(&env, &home)?;
+    let rx = Rx::new().ok()?;
+    let h = harness_register(&rx, &env, &key, Some(&registered), Some(&latest));
+    let detail = str_of(h.get("detail")).unwrap_or_default().to_string();
+    Some(defaults::render("update_msg.client_auto_report", &[("installed", &registered), ("latest", &latest), ("detail", &detail)]))
+}
+
+/// What the scheduled client check would re-register: `(install key, registered version, source version)`, or `None` when the
+/// setting is off or the registry is not behind the source marketplace.
+fn client_due(env: &Env, home: &str) -> Option<(String, String, String)> {
+    let file = read_json(&join(home, t("update.settings_file")));
+    let section = file.as_ref().and_then(|f| f.get(t("update.client_auto_section")));
+    let pick = |keys: &str| {
+        let keys = defaults::list(keys);
+        keys.iter().find_map(|k| section.and_then(|s| s.get(k))).cloned()
+    };
+    let level = match env.get(defaults::text("env.auto_update")).filter(|v| !v.is_empty()) {
+        Some(v) => v.to_string(),
+        None => match pick("update.client_auto_keys") {
+            Some(J::Str(s)) => s,
+            Some(J::Bool(b)) => b.to_string(),
+            _ => String::new(),
+        },
+    };
+    if defaults::list("update.client_off_words").iter().any(|w| w.eq_ignore_ascii_case(js_trim(&level))) {
+        return None;
+    }
+    let toggle_on = match pick("update.client_toggle_keys") {
+        Some(J::Bool(b)) => b,
+        Some(J::Str(s)) => bool_token(js_trim(&s)).unwrap_or(true),
+        _ => true,
+    };
+    if !toggle_on {
+        return None;
+    }
+    let rx = Rx::new().ok()?;
+    let paths = resolve_paths(env, home);
+    let chan = resolve_chan(&paths, env);
+    let registered = version_from_installed_json(&rx, &paths.installed_json, &paths.settings_json, Some(&chan.key))?;
+    let latest = version_from_marketplace(&rx, &paths.plugin_json)?;
+    (compare(&rx, &registered, &latest) < 0).then_some((chan.key, registered, latest))
+}
+
 // ---- the update -------------------------------------------------------------------------------------------------------------
 
 /// The engine's own part of a run, before the Node stages are merged in.
@@ -1067,5 +1116,38 @@ mod tests {
         assert!(at("anti-hall · update") < at("reload now"), "the head precedes the action");
         assert_eq!(lines.last().copied(), Some(stringify(&status).as_str()), "the JSON status line is last");
         assert!(lines.len() - 1 - at("reload now") <= 1, "nothing but the JSON line follows the action");
+    }
+
+    /// #1289: the scheduled client check re-registers only when engine.autoUpdate is on, engine.autoUpdateClient is not off and the
+    /// source marketplace is newer than the registry. A scratch home only.
+    #[test]
+    fn the_client_check_is_due_only_when_on_and_the_source_is_newer() {
+        let home = crate::testtmp::path(format!("ah-client-auto-{}", std::process::id()));
+        let market = home.join(".claude/plugins/marketplaces/m");
+        let src = market.join("plugins/anti-hall/.claude-plugin");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        std::fs::write(src.join("plugin.json"), r#"{"version":"0.310.0"}"#).unwrap();
+        std::fs::write(
+            home.join(".claude/plugins/installed_plugins.json"),
+            r#"{"version":2,"plugins":{"anti-hall@m":[{"scope":"user","version":"0.300.1"}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(home.join(".claude/settings.json"), r#"{"enabledPlugins":{"anti-hall@m":true}}"#).unwrap();
+        let env = Env::from_pairs([(defaults::text("env.update_marketplace_dir"), market.display().to_string())]);
+        let h = home.to_string_lossy().into_owned();
+        let set = |body: &str| std::fs::write(home.join(".anti-hall/settings.json"), body).unwrap();
+        set(r#"{"engine":{"autoUpdate":"off"}}"#);
+        assert!(client_due(&env, &h).is_none(), "autoUpdate off");
+        set("{}");
+        assert!(client_due(&env, &h).is_none(), "autoUpdate unset");
+        set(r#"{"engine":{"autoUpdate":"stable","autoUpdateClient":false}}"#);
+        assert!(client_due(&env, &h).is_none(), "client toggle off");
+        set(r#"{"engine":{"autoUpdate":"stable"}}"#);
+        let due = client_due(&env, &h).expect("source newer: due");
+        assert_eq!((due.1.as_str(), due.2.as_str()), ("0.300.1", "0.310.0"));
+        std::fs::write(src.join("plugin.json"), r#"{"version":"0.300.1"}"#).unwrap();
+        assert!(client_due(&env, &h).is_none(), "equal versions: not due");
+        std::fs::remove_dir_all(&home).ok();
     }
 }
