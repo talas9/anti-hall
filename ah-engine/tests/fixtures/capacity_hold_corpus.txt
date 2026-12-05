@@ -907,3 +907,32 @@ P git fetch --unshallow
 P git ls-remote origin
 P git ls-remote --heads origin
 P git log --grep=ls-remote --until=x
+
+# #1257 round 6: a refspec after --, --stdin, config-enabled prune, URL remotes, pull
+H git fetch --prune -- origin 'refs/heads/*:refs/heads/*'
+H git fetch -- origin +a:refs/heads/a
+H git fetch --prune --stdin origin
+H git fetch -p --stdin
+H git fetch --force --stdin origin
+P git fetch --stdin origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch -p origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch --prune
+P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch -p origin
+P git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+H git -c fetch.prune=true fetch origin 'refs/heads/*:refs/heads/*'
+H git -c remote.origin.prune=true fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune fetch origin 'refs/heads/*:refs/heads/*'
+P git -c fetch.prune=true fetch origin
+P git -c fetch.prune=false fetch origin 'refs/heads/*:refs/heads/*'
+P git -c fetch.prune=true fetch origin 'refs/heads/*:refs/remotes/origin/*'
+P git fetch -p git@host:o/r
+P git fetch -p https://github.com/o/r
+P git fetch -p ssh://host:22/x
+H git fetch -p git@host:o/r 'refs/heads/*:refs/heads/*'
+H git pull -p origin 'refs/heads/*:refs/heads/*'
+H git pull --upload-pack 'git push' origin
+H git pull --upl='git push' origin
+P git pull
+P git pull origin main
+P git fetch --all
+P git fetch origin main

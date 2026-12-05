@@ -78,7 +78,14 @@ impl GitHold {
         // abbreviated option ([`Self::expand_long`]) are matched the same way.
         let mut joined: Vec<String> = Vec::new();
         let mut pending: Option<String> = None;
+        // the words after `--`: never a switch, but still the positional words a refspec check reads (`fetch --prune -- origin a:b`)
+        let mut after: Vec<&str> = Vec::new();
+        let mut past_dashes = false;
         for (word, ..) in args {
+            if past_dashes {
+                after.push(word);
+                continue;
+            }
             if std::mem::take(&mut skip) {
                 if let Some(opt) = pending.take() {
                     joined.push(format!("{opt}={word}"));
@@ -106,12 +113,11 @@ impl GitHold {
                 skip = at + 1 == cluster.len();
             }
             words.push(flags);
-            if word == "--" {
-                break;
-            }
+            past_dashes = word == "--";
         }
         let has = |pattern: &String| {
-            words.iter().copied().chain(joined.iter().map(String::as_str)).any(|word| {
+            let tail = if pattern.starts_with('-') { &[][..] } else { &after[..] };
+            words.iter().copied().chain(joined.iter().map(String::as_str)).chain(tail.iter().copied()).any(|word| {
                 word == pattern
                     || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
                     || (pattern.len() == 2
@@ -126,7 +132,8 @@ impl GitHold {
             && (self.any.is_empty() || self.any.iter().any(has))
             && self.all.iter().all(has)
             && !self.unless.iter().any(has)
-            && (self.unless_dest.is_empty() || words.iter().any(|w| !w.starts_with('-') && self.unsafe_refspec(w)))
+            // the first positional word is the repository (`git@host:o/r` has a colon and is no refspec)
+            && (self.unless_dest.is_empty() || words.iter().copied().filter(|w| !w.starts_with('-')).chain(after.iter().copied()).skip(1).any(|w| self.unsafe_refspec(w)))
     }
 
     /// Whether `word` is a refspec (`[+]src:dst`) that may write outside `unless_dest`: a destination that is not exactly one
@@ -160,9 +167,41 @@ pub struct GitConfigHold {
     pub unless_dest: Vec<String>,
     /// Text a destination must not contain (`..`: it climbs out of the prefix).
     pub dest_deny: Vec<String>,
+    /// When set, the command line must also carry one of these switches (`--prune`, `-p`: a short one may sit in a cluster, a long
+    /// one may be abbreviated to at least `--pru`), because the setting is only destructive together with it.
+    pub with_any: Vec<String>,
+    /// When set, the command line must also carry a refspec (a positional word after the repository) that `unless_dest` and
+    /// `dest_deny` do not clear: a prune setting deletes what an explicit refspec maps onto.
+    pub arg_refspec: bool,
 }
 
 impl GitConfigHold {
+    /// Whether the words after the subcommand carry one of `with_any` (and, with `arg_refspec`, an unsafe refspec).
+    fn command_line_matches(&self, rest: &[ShellArg]) -> bool {
+        let words: Vec<&str> = rest.iter().map(|(w, ..)| w.as_str()).take_while(|w| *w != "--").collect();
+        let switch = |p: &String| {
+            words.iter().any(|w| {
+                *w == p
+                    || (p.len() == 2 && p.strip_prefix('-').is_some_and(|c| w.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains(c))))
+                    || (p.starts_with("--") && w.starts_with("--") && w.len() >= 5 && p.starts_with(w.split('=').next().unwrap_or(w)))
+            })
+        };
+        if !self.with_any.is_empty() && !self.with_any.iter().any(switch) {
+            return false;
+        }
+        !self.arg_refspec
+            || rest.iter().map(|(w, ..)| w.as_str()).filter(|w| *w != "--" && !w.starts_with('-')).skip(1).any(|w| {
+                let mut parts = w.split(':');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (_, None, _) => false,
+                    (_, Some(dest), None) => {
+                        !self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
+                    }
+                    _ => true,
+                }
+            })
+    }
+
     /// Whether `value` matches `pattern`: `*` stands for any text (a glob, case-sensitive); a pattern without one is an exact,
     /// case-insensitive word.
     fn value_is(pattern: &str, value: &str) -> bool {
@@ -183,7 +222,7 @@ impl GitConfigHold {
 
     /// `sub` is the git subcommand and `action` its first positional word. A `subs` entry is a subcommand (`fetch`) or a subcommand
     /// and action (`remote update`).
-    fn matches(&self, sub: &str, action: &str, key: &str, value: &str) -> bool {
+    fn matches(&self, sub: &str, action: &str, key: &str, value: &str, rest: &[ShellArg]) -> bool {
         let key = key.to_ascii_lowercase();
         self.subs.iter().any(|s| s == sub || s.split_once(' ').is_some_and(|(s, a)| s == sub && a == action))
             && self.keys.iter().any(|pattern| match pattern.to_ascii_lowercase().split_once('*') {
@@ -193,6 +232,7 @@ impl GitConfigHold {
             && self.values.iter().any(|pattern| Self::value_is(pattern, value))
             && !self.unless_values.iter().any(|safe| Self::value_is(safe, value))
             && !self.dest_is_safe(value)
+            && self.command_line_matches(rest)
     }
 
     /// Whether `value` is a refspec whose only possible destination lies under one of `unless_dest` (see the field).
@@ -1448,9 +1488,10 @@ fn git_config_commands(
 ) -> bool {
     let mut readable = true;
     let (sub, action) = sub_argv(argv, &cfg.git_opts_with_arg).map_or(("", ""), |(sub, rest)| (sub, sub_argv(rest, &[]).map_or("", |(a, _)| a)));
+    let rest: &[ShellArg] = sub_argv(argv, &cfg.git_opts_with_arg).map_or(&[], |(_, rest)| rest);
     let mut command = |key: &str, value: &str| {
         nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
-        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value)) {
+        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value, rest)) {
             hold.get_or_insert_with(|| row.rule.clone());
         }
     };

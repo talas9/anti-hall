@@ -129,6 +129,8 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
                 unless_values: strs(row.get("unless_values")),
                 unless_dest: strs(row.get("unless_dest")),
                 dest_deny: strs(row.get("dest_deny")),
+                with_any: strs(row.get("with_any")),
+                arg_refspec: row.get("arg_refspec").and_then(|v| v.as_bool()).unwrap_or(false),
             })
             .collect(),
         git_config_env_safe: strs(git.and_then(|g| g.get("config_env_safe"))),
