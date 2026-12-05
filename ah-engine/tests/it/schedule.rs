@@ -39,7 +39,7 @@ impl Env {
         self.dir.join("eng")
     }
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.dir.join("eng"))
             .env("AH_ENGINE_RULES", self.dir.join("rules.json"))

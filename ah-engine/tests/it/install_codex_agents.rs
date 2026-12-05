@@ -5,13 +5,12 @@
 use crate::common;
 
 use std::path::Path;
-use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 const SAMPLE: &str = "# my notes\nmodel = \"x\"\n\n[agents]\nmax_threads = 3\n\n[agents.reviewer]\ndescription = \"mine\"\nconfig_file = \"agents/reviewer.toml\"\n\n[projects.\"/a b\"]\ntrust_level = \"trusted\"\n";
 
 fn run(home: &Path, args: &[&str]) -> String {
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .args(["install-codex", "--root"])
         .arg(common::plugin_root())
         .args(args)
@@ -101,7 +100,7 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
 }
 
 fn run_raw(home: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(BIN)
+    crate::common::engine_command(BIN)
         .args(["install-codex", "--root"])
         .arg(common::plugin_root())
         .args(args)

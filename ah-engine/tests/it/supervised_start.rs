@@ -19,7 +19,7 @@ fn root(name: &str) -> PathBuf {
 }
 
 fn cmd(root: &Path) -> Command {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.env("HOME", root.join("home")).env("AH_ENGINE_DIR", root.join("eng")).env("AH_ENGINE_NOSPAWN", "1");
     c
 }

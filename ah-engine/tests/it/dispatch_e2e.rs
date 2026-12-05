@@ -198,7 +198,11 @@ impl Env {
         let st = self.state();
         common::reap(&st, || {
             ah_engine::discard::harmless(
-                Command::new(env!("CARGO_BIN_EXE_ah-engine")).arg("stop").env("AH_ENGINE_DIR", &st).env("HOME", self.dir.join("home")).output(),
+                crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
+                    .arg("stop")
+                    .env("AH_ENGINE_DIR", &st)
+                    .env("HOME", self.dir.join("home"))
+                    .output(),
             );
         });
     }

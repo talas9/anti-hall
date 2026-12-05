@@ -71,8 +71,8 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           set -eu
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
           cargo doc --no-deps
           ./test.sh
       - name: Open the pull request

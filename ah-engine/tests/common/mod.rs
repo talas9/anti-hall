@@ -30,6 +30,27 @@ pub fn plugin_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
 }
 
+/// Build an engine (or wrapper) command before applying the fixture's own environment.
+pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    use ah_engine::{defaults, harness};
+    static HOST_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let registry = harness::load::load_readonly(&plugin_root(), None);
+        let mut names = harness::detect::forward_names(&registry);
+        names.extend(defaults::list("mesh_identity.agent_env_markers").into_iter().map(str::to_owned));
+        names.extend(defaults::list("guardkit.skip_session_env").into_iter().map(str::to_owned));
+        names.extend(defaults::list("mesh_write.roles_guarded_env").into_iter().map(str::to_owned));
+        names.push(defaults::text("roles.declared_env").into());
+        names
+    });
+    let mut cmd = std::process::Command::new(program);
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(|k| HOST_NAMES.iter().any(|p| p.strip_suffix('*').map_or(k == p, |prefix| k.starts_with(prefix)))) {
+            cmd.env_remove(key);
+        }
+    }
+    cmd
+}
+
 /// Locate pristine bytes through the same SHA verification as the runtime.
 pub fn pristine_bytes(root: &std::path::Path, file: &str) -> Vec<u8> {
     ah_engine::defaults::Manifest::load(root).unwrap().verified_twin(file).unwrap_or_else(|| panic!("no verified pristine {file}"))

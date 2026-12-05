@@ -26,11 +26,11 @@ if [ -z "$target" ]; then
 fi
 
 if [ "$checks" = 1 ]; then
-  cargo fmt --check
-  cargo clippy --all-targets --locked -- -D warnings
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
   RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
   # The tests build their own binary: keep it out of the release target directory.
-  CARGO_TARGET_DIR="$(cargo_target_dir "$root")/checks" cargo test --locked
+  CARGO_TARGET_DIR="$(cargo_target_dir "$root")/checks" cargo test --workspace --locked
 fi
 
 # Build-path independence: strip the checkout and cargo home from embedded paths.
