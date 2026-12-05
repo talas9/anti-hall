@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	36823	1f8d69b1baad7475e97a52111added1996162556361dd4da03c2056184d87f1f
+harness.toml	35074	fe27b899ebb54fb7e95e708df504ac87543ce387be25f36d4dbc3439bc1f9470
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -322,16 +322,16 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards (interrupt = a verb that cuts or steers another session's running turn, refused unless the caller's role is one of command.hostcmd_interrupt_roles), the safe flags of a consuming read, the flags that take a separate value, the CLI verbs a guarded command starts with, the destructive verbs a resolved Primary may still run on a target it owns (coordinator_allow) and the flags that make one of them refused again (coordinator_deny_flags)."
-value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "interrupt", "cli_verbs", "coordinator_allow", "coordinator_deny_flags"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards (interrupt = a verb that cuts or steers another session's running turn, refused unless the caller's role is one of command.hostcmd_interrupt_roles), the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "interrupt", "cli_verbs"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
 value = "cli_verbs"
 
 [harness.guard_flag_keys]
-doc = "The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read, the flags that take a separate value and the flags that void a coordinator allowance."
-value = ["consuming_read_safe_flags", "value_flags", "coordinator_deny_flags"]
+doc = "The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value."
+value = ["consuming_read_safe_flags", "value_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
@@ -520,42 +520,6 @@ value = "session_id"
 [harness.own_mailbox_cli]
 doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
 value = "orca"
-
-[harness.coordinator_target_flag]
-doc = "The flag that names the target of a coordinator_allow verb (the Dispatch a worker verb acts on); the verb runs only when that target resolves to the caller's own Run."
-value = "--dispatch"
-
-[harness.coordinator_scoped_flags]
-doc = "The only flags a scoped coordinator_allow command may carry; any other flag (a remote server, a different selector) leaves the target unproven and the verb held."
-value = ["--dispatch", "--json", "--full", "--retry-request"]
-
-[harness.coordinator_scoped_value_flags]
-doc = "The flags of coordinator_scoped_flags that take a value."
-value = ["--dispatch", "--retry-request"]
-
-[harness.coordinator_op_own_run]
-doc = "The read op that answers the Run bound to the calling coordinator (row field coordinator_run_field)."
-value = "run.current"
-
-[harness.coordinator_op_target_run]
-doc = "The read op that answers the Run a target Dispatch belongs to (row field coordinator_run_field)."
-value = "worker.run"
-
-[harness.coordinator_run_field]
-doc = "The row field of the two Run ops that holds the Run id."
-value = "run_id"
-
-[harness.coordinator_from_arg]
-doc = "The arg of the own-Run op that carries the caller's terminal handle."
-value = "from"
-
-[harness.coordinator_target_arg]
-doc = "The arg of the target-Run op that carries the target id."
-value = "id"
-
-[harness.coordinator_probe_timeout_ms]
-doc = "The time bound of one Run lookup of the coordinator ownership check, in ms."
-value = 5000
 
 [harness.mailbox_cli_aliases]
 doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
@@ -938,7 +902,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	20130	985f35ba1a8694ce480b47e895e7cd02b9ec8aec9562a5963837c98450374e29
+harness/orca.toml	18331	6587c5e4e39d48f765542d30b8d5261c7f0231c76a259970dbbac4513c9065df
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -1180,19 +1144,6 @@ body_via = "stdin"
 timeout_ms = 15000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
 
-# --- coordinator scope (#1261): the two read ops that prove a worker verb's target belongs to the caller's own Run ---
-[ops."run.current"]
-argv = ["orchestration", "run-current", "--from", "{from?}", "--json"]
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { run_id = "runId" } }
-# LIVE (1.4.x): {"ok":true,"result":{"runId":null}} for a caller bound to no Run (a null id never matches a target).
-
-[ops."worker.run"]
-argv = ["orchestration", "worker-show", "--dispatch", "{id}", "--json"]
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.dispatch", map = { run_id = "runId" } }
-# LIVE: result.dispatch.runId is the Run the Dispatch was created in.
-
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
 parse = { format = "json", error_text = "error.message|error.code", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
@@ -1209,11 +1160,7 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
-# #1261: the worker-lifecycle verbs of `destructive` that Orca's own coordination loop runs (its `orchestration` skill: "stop if needed, then retry"). A RESOLVED Primary (ah.harness.role = primary: neither a child nor an unresolved caller) may run them ONLY on a Dispatch of the Run bound to that caller (the `run.current` and `worker.run` read ops, compared by the engine); a foreign Run's worker, an unresolvable target and a child or unresolved caller stay refused. Role alone is forgeable from a child's cwd (#1173/#1141), so the target is what is scoped. `terminal close` is NOT listed: no Orca read op proves who created a terminal (a tab of the owner or a co-Primary looks the same), so it stays refused for everyone, as do `worktree rm`, `workspace cleanup run`, `orchestration reset` and `terminal send --interrupt`.
-coordinator_allow = ["orchestration worker-stop", "orchestration worker-abandon"]
-# A coordinator_allow verb carrying one of these flags is still refused.
-coordinator_deny_flags = ["--all"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
 # Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
 # command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
 # `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary
@@ -1234,7 +1181,7 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3412	cff99ea04e9a5d1eb292a0f4d50e5282fe8f87a095879e0139d0cd8d2f9a3816
+harness_ops.toml	3341	6e16358ecfacc74cb36c7d4436e821e6f30b5c12f5a9d8b9dd0b396af850f58a
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
@@ -1242,7 +1189,7 @@ harness_ops.toml	3412	cff99ea04e9a5d1eb292a0f4d50e5282fe8f87a095879e0139d0cd8d2f
 
 [harness_ops.ops]
 doc = "Per uniform op (`by_harness` overrides the class for the named host): `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
-value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" }, "run.current" = { class = "read" }, "worker.run" = { class = "read" } }
+value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."

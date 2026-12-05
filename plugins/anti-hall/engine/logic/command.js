@@ -1178,7 +1178,7 @@ function detectHivectlMessageSend(command, depth) {
 // then matched in order: each entry of `destructive`, `focus_steal` and `consuming_read` is a phrase whose words must follow the cli word
 // directly, separated only by flags (`orca --json orchestration check`), so words inside a message body or later arguments never match. An entry
 // word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
-// present, except an entry that itself names a flag, which holds whatever else is there. A `destructive` entry listed in `coordinator_allow` does not hold a RESOLVED Primary (harness.role() = primary) on a target it owns (ownRunTarget) unless a `coordinator_deny_flags` flag is present (#1261). A flag counts only before a `--` separator, never as the
+// present, except an entry that itself names a flag, which holds whatever else is there. A flag counts only before a `--` separator, never as the
 // value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
 // An `interrupt` entry (a verb that cuts or steers another session's running turn, #1260) holds only when `opts.interruptAllowed()` is not
 // true: the caller asks for the role lazily, after a hit, since resolving it may run a host lookup.
@@ -1237,38 +1237,6 @@ function ownOrcaCheck(command, cliName, toks, harness) {
   return !!session && terminal === ah.cfg('harness.mailbox_session_prefix') + session;
 }
 
-// #1261: a coordinator_allow verb runs only on a target the caller owns. The target (the value of `harness.coordinator_target_flag`) is resolved
-// through the harness's read ops to the Run it belongs to and compared with the Run bound to the caller; a foreign, unresolved or unprovable
-// target (a forged Primary role, a missing flag, a shell expansion, a remote server, an unlisted flag) is NOT owned and the verb stays held.
-function ownRunTarget(command, toks, harness, entry) {
-  if (!harness || typeof harness.run !== 'function' || /[^a-zA-Z0-9_./:=,@'" \t-]/.test(command)) return false;
-  const flag = ah.cfg('harness.coordinator_target_flag'), known = ah.cfg('harness.coordinator_scoped_flags'), withValue = ah.cfg('harness.coordinator_scoped_value_flags');
-  let target = null;
-  const verb = hostGuardSplit(entry).pos.map((w) => w.toLowerCase());
-  for (let i = 0; i < toks.length; i++) {
-    const word = toks[i];
-    if (word[0] !== '-') { if (verb.indexOf(word.toLowerCase()) >= 0) continue; return false; }
-    const eq = word.indexOf('='), name = eq < 0 ? word : word.slice(0, eq);
-    if (known.indexOf(name) < 0) return false;
-    if (withValue.indexOf(name) < 0) continue;
-    const value = eq < 0 ? toks[++i] : word.slice(eq + 1);
-    if (!value || value[0] === '-') return false;
-    if (name === flag) { if (target !== null) return false; target = value; }
-  }
-  if (target === null) return false;
-  const field = ah.cfg('harness.coordinator_run_field'), timeoutMs = ah.cfgNum('harness.coordinator_probe_timeout_ms');
-  const runOf = (op, a) => {
-    const r = harness.run(op, a, { timeoutMs });
-    const row = r && r.ok && !r.truncated && Array.isArray(r.rows) && r.rows.length === 1 ? r.rows[0] : null;
-    const v = row && typeof row === 'object' ? row[field] : null;
-    return typeof v === 'string' && v ? v : null;
-  };
-  const own = {}, handle = harness.envIdentity(ah.cfg('harness.field_terminal_handle'));
-  if (handle) own[ah.cfg('harness.coordinator_from_arg')] = handle;
-  const mine = runOf(ah.cfg('harness.coordinator_op_own_run'), own);
-  return mine !== null && mine === runOf(ah.cfg('harness.coordinator_op_target_run'), { [ah.cfg('harness.coordinator_target_arg')]: target });
-}
-
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
@@ -1294,11 +1262,6 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
             if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
             if (kind === 'interrupt' && opts && typeof opts.interruptAllowed === 'function' && opts.interruptAllowed() === true) continue;
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
-            // #1261: a resolved Primary may run the allowed worker-lifecycle verbs (a child or an unresolved caller never); a deny flag voids it
-            if (kind === 'destructive' && list('coordinator_allow').indexOf(entry) >= 0
-              && !list('coordinator_deny_flags').some((f) => hostGuardHasFlag(toks, f, valueFlags))
-              && guarded(() => !!harness && typeof harness.role === 'function' && harness.role() === ah.cfg('harness.role_primary'))
-              && guarded(() => ownRunTarget(command, toks, harness, entry))) continue;
             if (kind === 'consuming_read' && entry === 'orchestration check' && d === 0 && cand.idx === 0
               && guarded(() => ownOrcaCheck(command, basename(all[0]), toks, harness))) continue;
             return { kind, entry, flagged: m.flags.length > 0 };
@@ -1308,12 +1271,12 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
     }
     if (d < T.maxDepth) {
       for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg), extractEnvSplitPayload(seg)]) {
-        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1, harness, opts); if (found) return found; }
+        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1, undefined, opts); if (found) return found; }
       }
     }
   }
   if (d < T.maxDepth) {
-    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1, harness, opts); if (found) return found; }
+    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1, undefined, opts); if (found) return found; }
   }
   return null;
 }
@@ -1324,8 +1287,7 @@ function wrapperGrammarCases(args) {
 }
 function hostGuardCases(args) {
   cmdTables();
-  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field], role: () => args.role,
-    run: (op, a) => { const row = ((args.runs || {})[op] || {})[a[ah.cfg('harness.coordinator_target_arg')] || '']; return row === undefined ? { ok: false, rows: [] } : { ok: true, rows: [row], truncated: false }; } };
+  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field], role: () => args.role };
   return args.cmds.map((c) => detectHostCommandGuard(c, args.rules, 0, harness, hostGuardOpts(harness)));
 }
 

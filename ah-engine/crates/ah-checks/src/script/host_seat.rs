@@ -369,6 +369,8 @@ mod tests {
             ("orca terminal close --all", Some("destructive")),
             ("orca orchestration reset", Some("destructive")),
             ("orca orchestration worker-stop --dispatch a", Some("destructive")),
+            ("orca orchestration run-use --run r1", Some("destructive")),
+            ("orca orchestration run-create --spec x", Some("destructive")),
             ("orca terminal switch", Some("focus_steal")),
             ("orca terminal focus", Some("focus_steal")),
             ("orca worktree create --focus", Some("focus_steal")),
@@ -448,53 +450,6 @@ mod tests {
         let other = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["orca orchestration check"], "rules": guards, "name": "other"}))
             .expect("answered");
         assert_eq!(other[0]["kind"], "consuming_read");
-        // #1261: a resolved Primary runs Orca's own worker lifecycle on a Dispatch of ITS OWN Run only (role alone is forgeable from a child's cwd);
-        // a foreign Run's worker, an unresolvable target, `terminal close` (no read op proves who created a terminal) and everything else outside
-        // `coordinator_allow` is refused for the Primary too. The fake read ops answer: own Run = run_mine; ctx_mine -> run_mine, ctx_other -> run_other.
-        let runs = json!({"run.current": {"": {"run_id": "run_mine"}, "h": {"run_id": "run_mine"}}, "worker.run": {"ctx_mine": {"run_id": "run_mine"}, "ctx_other": {"run_id": "run_other"}}});
-        let no_run = json!({"run.current": {"": {"run_id": null}}, "worker.run": {"ctx_mine": {"run_id": "run_mine"}}});
-        let role_table: [(&str, &str, Option<&str>); 31] = [
-            ("primary", "orca orchestration worker-stop --dispatch ctx_mine", None),
-            ("primary", "orca orchestration worker-abandon --dispatch ctx_mine", None),
-            ("primary", "orca --json orchestration worker-stop --dispatch ctx_mine --retry-request r1", None),
-            ("primary", "orca orchestration worker-stop --dispatch=ctx_mine", None),
-            ("primary", "bash -c 'orca orchestration worker-stop --dispatch ctx_mine'", None),
-            // another Run's worker, an unknown dispatch and a missing target are refused
-            ("primary", "orca orchestration worker-stop --dispatch ctx_other", Some("destructive")),
-            ("primary", "orca orchestration worker-abandon --dispatch ctx_other", Some("destructive")),
-            ("primary", "orca orchestration worker-stop --dispatch ctx_unknown", Some("destructive")),
-            ("primary", "orca orchestration worker-stop", Some("destructive")),
-            ("primary", "orca orchestration worker-stop --dispatch", Some("destructive")),
-            ("primary", "orca orchestration worker-stop --dispatch ctx_mine --dispatch ctx_other", Some("destructive")),
-            ("primary", "orca orchestration worker-stop --dispatch $T", Some("destructive")),
-            ("primary", "orca orchestration worker-stop --dispatch ctx_mine; orca orchestration worker-stop --dispatch ctx_other", Some("destructive")),
-            ("primary", "orca orchestration worker-stop --dispatch ctx_mine --environment other", Some("destructive")),
-            // terminals (the owner's tab, a co-Primary's tab) are never provably the caller's: refused whoever the Primary is
-            ("primary", "orca terminal close --terminal x", Some("destructive")),
-            ("primary", "orca terminal close --terminal term_owner --tab", Some("destructive")),
-            ("primary", "orca terminal close --all", Some("destructive")),
-            ("primary", "orca terminal close --terminal x --all", Some("destructive")),
-            ("primary", "orca worktree rm --worktree x", Some("destructive")),
-            ("primary", "orca workspace cleanup run", Some("destructive")),
-            ("primary", "orca orchestration reset", Some("destructive")),
-            ("primary", "orca terminal send --interrupt --terminal x", Some("destructive")),
-            ("primary", "orca orchestration check --run other", Some("consuming_read")),
-            ("unresolved", "orca orchestration worker-stop --dispatch ctx_mine", Some("destructive")),
-            ("unresolved", "orca terminal close --terminal x", Some("destructive")),
-            ("child", "orca orchestration worker-abandon --dispatch ctx_mine", Some("destructive")),
-            ("child", "orca terminal close --terminal x", Some("destructive")),
-            ("child", "bash -c 'orca orchestration worker-stop --dispatch ctx_mine'", Some("destructive")),
-            ("", "orca orchestration worker-stop --dispatch ctx_mine", Some("destructive")),
-            // a Primary bound to no Run owns nothing
-            ("primary-norun", "orca orchestration worker-stop --dispatch ctx_mine", Some("destructive")),
-            ("primary", "orca orchestration worker-abandon --dispatch ctx_mine --all", Some("destructive")),
-        ];
-        for (role, cmd, want) in role_table {
-            let (r, ops) = if role == "primary-norun" { ("primary", &no_run) } else { (role, &runs) };
-            let args = json!({"cmds": [cmd], "rules": guards, "name": serving.name, "role": r, "runs": ops});
-            let got = crate::script::call_fn("command", "hostGuardCases", &args).expect("answered");
-            assert_eq!(got[0]["kind"].as_str(), want, "{role}: {cmd}: {}", got[0]);
-        }
         // #1260: no agent role may interrupt, the Primary included (command.hostcmd_interrupt_roles ships empty until #1141/#1173 land: a child that
         // cd's into the main checkout resolves as Primary). terminal send --interrupt is a full destructive block; the other two are the gated kind.
         let interrupts = [

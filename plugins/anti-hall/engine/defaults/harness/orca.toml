@@ -239,19 +239,6 @@ body_via = "stdin"
 timeout_ms = 15000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
 
-# --- coordinator scope (#1261): the two read ops that prove a worker verb's target belongs to the caller's own Run ---
-[ops."run.current"]
-argv = ["orchestration", "run-current", "--from", "{from?}", "--json"]
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { run_id = "runId" } }
-# LIVE (1.4.x): {"ok":true,"result":{"runId":null}} for a caller bound to no Run (a null id never matches a target).
-
-[ops."worker.run"]
-argv = ["orchestration", "worker-show", "--dispatch", "{id}", "--json"]
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.dispatch", map = { run_id = "runId" } }
-# LIVE: result.dispatch.runId is the Run the Dispatch was created in.
-
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
 parse = { format = "json", error_text = "error.message|error.code", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
@@ -268,11 +255,7 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
-# #1261: the worker-lifecycle verbs of `destructive` that Orca's own coordination loop runs (its `orchestration` skill: "stop if needed, then retry"). A RESOLVED Primary (ah.harness.role = primary: neither a child nor an unresolved caller) may run them ONLY on a Dispatch of the Run bound to that caller (the `run.current` and `worker.run` read ops, compared by the engine); a foreign Run's worker, an unresolvable target and a child or unresolved caller stay refused. Role alone is forgeable from a child's cwd (#1173/#1141), so the target is what is scoped. `terminal close` is NOT listed: no Orca read op proves who created a terminal (a tab of the owner or a co-Primary looks the same), so it stays refused for everyone, as do `worktree rm`, `workspace cleanup run`, `orchestration reset` and `terminal send --interrupt`.
-coordinator_allow = ["orchestration worker-stop", "orchestration worker-abandon"]
-# A coordinator_allow verb carrying one of these flags is still refused.
-coordinator_deny_flags = ["--all"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
 # Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
 # command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
 # `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary
