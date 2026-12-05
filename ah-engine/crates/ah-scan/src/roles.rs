@@ -8,6 +8,7 @@
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
 use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli, for_request_current_in};
+pub use ah_harness::harness::lineage::ChainHarness;
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,7 +348,7 @@ pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bo
                 return None;
             }
             let reg = ah_harness::harness::load::current_readonly();
-            ah_harness::harness::lineage::harness_of_chain(&reg, &ah_harness::harness::lineage::Live, std::process::id())
+            Some(ah_harness::harness::lineage::harness_of_chain(&reg, &ah_harness::harness::lineage::Live, std::process::id()))
         },
         &|name| ah_harness::harness::detect::for_named_current_cli(name, &env.to_map()),
     );
@@ -365,17 +366,32 @@ fn chain_detect_active() -> bool {
     defaults::text("primary_proof.chain_detect") == defaults::text("primary_proof.chain_detect_on") || !cfg!(debug_assertions)
 }
 
-/// The harness whose role rules judge an agent caller: the one its real process chain runs under (`chain`, asked only for an agent)
-/// when that differs from what the environment resolved (`env_h`), built by `named`; otherwise `env_h`. A human (no agent ancestor)
-/// keeps the environment's answer.
-pub fn chain_harness(agent: bool, env_h: RequestHarness, chain: &dyn Fn() -> Option<String>, named: &dyn Fn(&str) -> Option<RequestHarness>) -> RequestHarness {
+/// The harness whose role rules judge an agent caller (`chain` is asked only for an agent; `None` = not asked, see
+/// `primary_proof.chain_detect`): the one its real process chain runs under when that differs from what the environment resolved
+/// (`env_h`), built by `named`. When the chain could not be read to the end, the environment's answer stands but with the owner lock
+/// held (fail closed: a chain an agent made unreadable, or deeper than the walk, never lifts the lock). A chain under no harness, and
+/// a human (no agent ancestor), keep the environment's answer.
+pub fn chain_harness(
+    agent: bool,
+    env_h: RequestHarness,
+    chain: &dyn Fn() -> Option<ChainHarness>,
+    named: &dyn Fn(&str) -> Option<RequestHarness>,
+) -> RequestHarness {
     if !agent {
         return env_h;
     }
+    let locked = |mut h: RequestHarness| {
+        h.owner_agent_lock = true;
+        h
+    };
     match chain() {
-        Some(name) if env_h.name.as_deref() != Some(name.as_str()) => {
+        Some(ChainHarness::Hosted(name)) if env_h.name.as_deref() != Some(name.as_str()) => {
             crate::metrics::bump("role_chain_harness", &[("harness", &name)]);
-            named(&name).unwrap_or(env_h)
+            named(&name).unwrap_or_else(|| locked(env_h))
+        }
+        Some(ChainHarness::Unknown(name)) => {
+            crate::metrics::bump("role_chain_harness", &[("harness", &name)]);
+            locked(env_h)
         }
         _ => env_h,
     }

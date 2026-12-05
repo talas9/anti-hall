@@ -163,19 +163,8 @@ fn nearest_agent(view: &dyn View, start: u32) -> Result<(u32, Hop, Probe), Refus
 /// The chain shape of `start` against `chain`: A, P, H matched by signature, ppid(H) = `host_ppid`. No session or uniqueness check
 /// (the daemon proves the rest).
 pub fn chain_of(view: &dyn View, start: u32, chain: &ProofChain, host_ppid: u32) -> Result<Chain, Refusal> {
-    shape(view, start, chain, host_ppid, true)
-}
-
-/// [`chain_of`] with A any agent harness (`mesh_identity.agent_ancestor_*`, by signature, path or argument): which harness's role rules
-/// and lock apply to an agent, whatever its environment says. A Codex agent (or a Claude by path only) never proves, but its lock is
-/// never lifted by stripping its environment either.
-pub fn hosted_by(view: &dyn View, start: u32, chain: &ProofChain, host_ppid: u32) -> Result<Chain, Refusal> {
-    shape(view, start, chain, host_ppid, false)
-}
-
-fn shape(view: &dyn View, start: u32, chain: &ProofChain, host_ppid: u32, signed_agent: bool) -> Result<Chain, Refusal> {
     let (a, a_hop, a_probe) = nearest_agent(view, start)?;
-    if signed_agent && !signed(&a_probe, &chain.agent) {
+    if !signed(&a_probe, &chain.agent) {
         return Err(Refusal::AgentUnsigned);
     }
     let (p_hop, p_probe) = read(view, a_hop.ppid, a_hop.start)?;
@@ -190,6 +179,45 @@ fn shape(view: &dyn View, start: u32, chain: &ProofChain, host_ppid: u32, signed
         return Err(Refusal::HostParent);
     }
     Ok(Chain { agent: (a, a_hop.start), provider: (a_hop.ppid, p_hop.start), host: (p_hop.ppid, h_hop.start) })
+}
+
+/// Whether `start` runs anywhere under a host's session: some ancestor is a signed provider whose parent is the signed host with
+/// ppid `host_ppid`. Every ancestor is checked, not only the nearest agent's parent, so nothing inserted between the caller and the
+/// host's session (a nested `claude -p`, a copy of a shell named like an agent, a forking wrapper) takes it out. Which harness's role
+/// rules and lock apply to an agent comes from here, whatever its environment says; a Codex agent or a Claude by path only is hosted
+/// too (it never proves). A walk that cannot finish (unreadable, vanished, too deep, a reused pid) is [`Hosting::Unknown`]: the caller
+/// decides fail-closed.
+pub fn hosted_by(view: &dyn View, start: u32, chain: &ProofChain, host_ppid: u32) -> Hosting {
+    let Some(mut child) = view.hop(start) else { return Hosting::Unknown };
+    for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
+        match child.ppid {
+            0 => return Hosting::Unknown,
+            1 => return Hosting::NotHosted,
+            _ => {}
+        }
+        let Ok((hop, seen)) = read(view, child.ppid, child.start) else { return Hosting::Unknown };
+        if signed(&seen, &chain.provider) {
+            match read(view, hop.ppid, hop.start) {
+                Ok((h_hop, h_probe)) if signed(&h_probe, &chain.host) && h_hop.ppid == host_ppid => return Hosting::Hosted,
+                // a provider the caller ran itself (not the host's): keep walking
+                Ok(_) => {}
+                Err(_) => return Hosting::Unknown,
+            }
+        }
+        child = hop;
+    }
+    Hosting::Unknown
+}
+
+/// What [`hosted_by`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hosting {
+    /// Under the host's session.
+    Hosted,
+    /// A fully read chain that reached init/launchd without one.
+    NotHosted,
+    /// The chain could not be read to the end.
+    Unknown,
 }
 
 /// The full process proof of `start` under `role`: [`chain_of`], the session from P's spawn environment, and (with
@@ -230,13 +258,30 @@ fn shared(view: &dyn View, found: &Chain, chain: &ProofChain, sid_env: &str, ses
     Ok(false)
 }
 
-/// The loaded harness whose lineage chain the process `start` runs under (an active harness file with an active proof on this system
-/// whose [`chain_of`] matches), whatever the caller's environment detects, chooses or switches off. The first match in load order.
-pub fn harness_of_chain(reg: &super::Registry, view: &dyn View, start: u32) -> Option<String> {
-    reg.harnesses.iter().filter(|h| h.file.harness.active).find_map(|h| {
-        let chain = active(&h.file.role)?;
-        hosted_by(view, start, chain, h.file.role.proof_host_ppid?).ok().map(|_| h.name.clone())
-    })
+/// Which loaded harness the process `start` runs under by its real process chain ([`hosted_by`] over every active harness file whose
+/// lineage proof is active on this system), whatever the caller's environment detects, chooses or switches off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainHarness {
+    /// Under this harness's session (the first in load order).
+    Hosted(String),
+    /// Under none: every chain was read to the end.
+    NotHosted,
+    /// A chain could not be read to the end: the named harness (the first with an active proof) is the one whose lock must hold.
+    Unknown(String),
+}
+
+/// [`ChainHarness`] of `start` over `reg`. `NotHosted` when no harness has an active proof.
+pub fn harness_of_chain(reg: &super::Registry, view: &dyn View, start: u32) -> ChainHarness {
+    let mut unknown = None;
+    for h in reg.harnesses.iter().filter(|h| h.file.harness.active) {
+        let (Some(chain), Some(ppid)) = (active(&h.file.role), h.file.role.proof_host_ppid) else { continue };
+        match hosted_by(view, start, chain, ppid) {
+            Hosting::Hosted => return ChainHarness::Hosted(h.name.clone()),
+            Hosting::Unknown => unknown = unknown.or_else(|| Some(h.name.clone())),
+            Hosting::NotHosted => {}
+        }
+    }
+    unknown.map_or(ChainHarness::NotHosted, ChainHarness::Unknown)
 }
 
 /// A read op's rows: `(op, target id)` -> the rows, `None` when it failed.

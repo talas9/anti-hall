@@ -51,3 +51,10 @@ value = "auto"
 [primary_proof.chain_detect_on]
 doc = "The primary_proof.chain_detect value that applies the chain harness in every build."
 value = "on"
+
+[primary_proof.ctl_timeout_ms]
+doc = "How long the command line waits for the daemon's Primary proof answer (the daemon scans the process table and runs two read-only host CLI calls, about 0.7 s on an idle machine, Orca 1.4.291). A late answer is not proven: the owner lock stands and owner force still works."
+value = 8000
+unit = "ms"
+min = 500
+max = 60000

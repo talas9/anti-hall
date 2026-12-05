@@ -123,9 +123,15 @@ pub fn ctl_answer(body: &str, peer: Option<u32>) -> &'static str {
     let reg = ah_harness::harness::load::current_readonly();
     let table = safety::Table::current();
     let runner = ah_harness::harness::runner::System::configured();
+    // each host call is bounded by its op's timeout; a beat before and after each keeps the watchdog (daemon.stuck_ms) from taking the
+    // worker for a hung one
     let rows = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| {
-        ah_harness::harness::op::lookup_rows(h, &table, op, id, &runner, &ah_harness::harness::tele::FileSink)
+        crate::deadline::beat();
+        let out = ah_harness::harness::op::lookup_rows(h, &table, op, id, &runner, &ah_harness::harness::tele::FileSink);
+        crate::deadline::beat();
+        out
     };
+    crate::deadline::beat();
     let alive = |g: Generation| crate::procid::start(g.0) == Some(g.1);
     let out = answer_with(peer, harness, &reg, &lineage::Live, &rows, &mut book(), &alive);
     match out {

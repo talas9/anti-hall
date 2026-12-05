@@ -213,11 +213,11 @@ fn an_unsigned_or_invalid_hop_or_a_wrong_host_parent_fails_closed() {
     assert_eq!(prove(&t, 70000, &role()), Err(Refusal::AgentUnsigned), "an agent by path only (npm claude, a renamed copy)");
     // ... which is still hosted by the chain: its lock applies under `env -i` (a Codex agent under the host likewise)
     let c = role().proof_chain.unwrap();
-    assert!(hosted_by(&t, 70000, &c, 1).is_ok());
+    assert_eq!(hosted_by(&t, 70000, &c, 1), Hosting::Hosted);
     t.procs.get_mut(&8655).unwrap().path = "/opt/homebrew/Caskroom/codex/0.172.0/bin/codex".into();
     t.procs.get_mut(&8655).unwrap().sig = Some(("2DC432GLL2", "codex"));
     assert_eq!(prove(&t, 70000, &role()), Err(Refusal::AgentUnsigned), "Codex never proves (unverified under the host)");
-    assert!(hosted_by(&t, 70000, &c, 1).is_ok(), "but is judged by the host's rules");
+    assert_eq!(hosted_by(&t, 70000, &c, 1), Hosting::Hosted, "but is judged by the host's rules");
     let mut t = primary();
     t.procs.get_mut(&8654).unwrap().valid = false;
     assert_eq!(prove(&t, 70000, &role()), Err(Refusal::NotProvider), "a provider whose signature no longer holds");
@@ -255,14 +255,40 @@ fn the_chain_names_its_harness_whatever_the_environment_and_nothing_for_a_human(
         rejected: None,
     };
     let reg = crate::harness::Registry { harnesses: vec![h], ..crate::harness::Registry::default() };
+    let hosted = ChainHarness::Hosted("host".into());
     let t = primary();
-    assert_eq!(harness_of_chain(&reg, &t, 70000).as_deref(), Some("host"), "no environment is read: env -i and OFF=1 change nothing");
+    assert_eq!(harness_of_chain(&reg, &t, 70000), hosted, "no environment is read: env -i and OFF=1 change nothing");
     let mut human = primary();
     human.add(503, 1, 13, "/x/ah-engine", None);
-    assert_eq!(harness_of_chain(&reg, &human, 503), None);
+    assert_eq!(harness_of_chain(&reg, &human, 503), ChainHarness::NotHosted, "reparented to launchd (V15)");
     let mut off = reg.clone();
     off.harnesses[0].file.harness.active = false;
-    assert_eq!(harness_of_chain(&off, &t, 70000), None, "a harness file switched off (owner config) is not applied");
+    assert_eq!(harness_of_chain(&off, &t, 70000), ChainHarness::NotHosted, "a harness file switched off (owner config) is not applied");
+    // anything inserted between the caller and the host's session keeps it hosted: a nested `claude -p` under `env -i`, a shell copy
+    // named like an agent (the nearest "agent" is not the provider's child), a forking wrapper
+    let mut nested = primary();
+    nested.add(72000, 65062, 500, CLAUDE, Some(AGENT));
+    nested.add(72001, 72000, 501, "/tmp/claude", None);
+    nested.add(72002, 72001, 502, "/x/ah-engine", None);
+    assert_eq!(harness_of_chain(&reg, &nested, 72002), hosted);
+    // more shells than the walk reads (agent_ancestor_depth) under the Primary: unknown, and the host's lock must hold
+    let mut deep = primary();
+    let depth = crate::defaults::num("mesh_identity.agent_ancestor_depth") as u32;
+    let mut parent = 70000;
+    for i in 0..=depth {
+        deep.add(80000 + i, parent, 401 + u64::from(i), "/bin/sh", None);
+        parent = 80000 + i;
+    }
+    assert_eq!(harness_of_chain(&reg, &deep, parent), ChainHarness::Unknown("host".into()));
+    // an unreadable hop is unknown too, never "not hosted"
+    let mut gone = primary();
+    gone.procs.remove(&65062);
+    assert_eq!(harness_of_chain(&reg, &gone, 70000), ChainHarness::Unknown("host".into()));
+    // a provider the caller ran itself under its own shell: not the host's session, the walk goes on and finds the real one above
+    let mut selfrun = primary();
+    selfrun.add(7796, 65062, 310, "/Applications/Orca.app/Contents/MacOS/orca-provider-exec", Some(PROVIDER)).env = vec![("SID", S)];
+    selfrun.add(7797, 7796, 311, "/x/ah-engine", None);
+    assert_eq!(harness_of_chain(&reg, &selfrun, 7797), hosted);
 }
 
 #[test]
