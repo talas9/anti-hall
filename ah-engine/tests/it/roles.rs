@@ -1031,3 +1031,112 @@ fn the_command_line_refuses_an_orca_agent_dump_whatever_its_own_cli_override_cla
         }
     }
 }
+
+/// Exercise the CLI, including the protected identity lookup, using a trusted scratch host.
+#[cfg(unix)]
+#[test]
+fn workspace_archive_checks_the_requested_orca_checkout_before_writing() {
+    use std::os::unix::fs::PermissionsExt;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = crate::common::testtmp::path(format!("workspace-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("plugin");
+    assert!(Command::new("cp").arg("-R").arg(plugin()).arg(&root).status().unwrap().success());
+    let stub = dir.join("orca");
+    std::fs::write(
+        &stub,
+        r#"#!/bin/sh
+case "$1 $2" in
+"worktree current") echo '{"ok":true,"result":{"worktree":{"id":"caller","isMainWorktree":true,"parentWorktreeId":null}}}';;
+"worktree show")
+    id=$4
+    case "$id" in
+    missing) fields='"parentWorktreeId":"parent"';;
+    protected) fields='"isMainWorktree":true';;
+    mismatch) id=other; fields='"isMainWorktree":false';;
+    lookup-error) echo '{"ok":false,"error":{"message":"lookup refused by Orca"}}'; exit 1;;
+    *) fields='"isMainWorktree":false,"parentWorktreeId":null,"lineage":null';;
+    esac
+    printf '{"ok":true,"result":{"worktree":{"id":"%s",%s}}}\n' "$id" "$fields";;
+"worktree set")
+    echo "$*" >> "$0.writes"
+    if [ "$4" = write-error ]; then echo '{"ok":false,"error":{"code":"archive_denied","message":"archive refused by Orca"}}'; exit 1; fi
+    echo '{"ok":true}';;
+*) exit 2;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (edited, _) = ah_engine::harness::load::dirs(&root);
+    let file = edited.join("orca.toml");
+    let adapter = std::fs::read_to_string(&file).unwrap();
+    let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
+    std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", json!(stub)))).unwrap();
+    // The owner guard must still require an id if the editable id_verbs list omits writes.
+    let settings = root.join("engine/defaults/harness.toml");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    let updated = text.replace(r#"value = ["info", "archive", "unarchive"]"#, r#"value = ["info"]"#);
+    assert_ne!(updated, text);
+    std::fs::write(settings, updated).unwrap();
+    let reg = ah_engine::harness::load::load_from(&root, None);
+    let state = dir.join("state");
+    let trust = state.join(ah_engine::defaults::text("harness.trust_file"));
+    std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+    std::fs::write(trust, json!({"orca": reg.get("orca").unwrap().sha256}).to_string()).unwrap();
+    let env = [
+        ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
+        ("AH_ENGINE_DIR", state.to_str().unwrap()),
+        ("ORCA_AGENT_SESSION_ID", "test"),
+        ("ORCA_CLI_COMMAND", stub.to_str().unwrap()),
+    ];
+    for words in [vec!["workspace"], vec!["workspace", "unknown"], vec!["workspace", "info"], vec!["workspace", "archive"], vec!["workspace", "unarchive"]] {
+        let (code, out, err) = run(&words, &env, "");
+        assert_eq!(code, 64, "{words:?}: {out} {err}");
+    }
+    let (code, _, err) = run(&["workspace", "unarchive", "--id", "child"], &[("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_BUILDER_ID", "caller")], "");
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("unavailable on devswarm"), "{err}");
+    for (args, op) in [
+        (vec!["workspace", "--json", "archive", "--id", "child"], "workspace.archive"),
+        (vec!["workspace", "unarchive", "--id", "child", "--json"], "workspace.unarchive"),
+    ] {
+        let (code, out, err) = run(&args, &env, "");
+        assert_eq!(code, 0, "{out} {err}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["op"], op);
+    }
+    for (id, why) in [
+        ("protected", "Primary workspace"),
+        ("caller", "own workspace"),
+        ("missing", "lookup unresolved"),
+        ("mismatch", "lookup unresolved"),
+        ("lookup-error", "lookup refused by Orca"),
+        ("write-error", "archive refused by Orca"),
+        ("--all", "--all"),
+    ] {
+        let (code, out, err) = run(&["workspace", "archive", "--json", "--id", id], &env, "");
+        assert_ne!(code, 0);
+        let body: Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out} {err}"));
+        assert!(body["error"].as_str().unwrap().contains(why), "{body}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(stub.with_extension("writes")).unwrap().lines().collect::<Vec<_>>(),
+        [
+            "worktree set --worktree child --workspace-status completed --json",
+            "worktree set --worktree child --workspace-status in-progress --json",
+            "worktree set --worktree write-error --workspace-status completed --json",
+        ]
+    );
+}
+
+#[test]
+fn workspace_reads_are_open_and_writes_require_main() {
+    let e = env(&[]);
+    for role in ["main", "workspace", "subagent"] {
+        assert!(roles::check(role, "workspace", &args(&["list"]), &e).is_ok());
+        for verb in ["archive", "unarchive"] {
+            assert_eq!(roles::check(role, "workspace", &args(&[verb, "--id", "child"]), &e).is_ok(), role == "main");
+        }
+    }
+}
