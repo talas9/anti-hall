@@ -438,11 +438,32 @@ function ceAnyCmd(list, cmds) {
 }
 
 // Rule 2 on the commands of the turn: true when something was pushed and nothing after the last push looked at CI or the merge state.
-function cePushedUnchecked(cmds) {
+// A repo with no CI workflow (GH #1276): from the session cwd up to the first directory holding .git, claim_evidence.workflows_dir has no
+// claim_evidence.workflow_file_re file. 'gh run list' is empty there, so rule 2 also takes claim_evidence.state_res_no_ci as the look.
+// Unknown cwd or no repo found: false (the strict list stays).
+function ceNoCi(cwd) {
+  if (typeof cwd !== 'string' || cwd === '') return false;
+  var dir = cwd.replace(/\/+$/, ''), depth = ah.cfgNum('claim_evidence.workflow_root_depth');
+  for (var d = 0; d <= depth && dir !== ''; d++) {
+    if (ah.fs.kind(dir + '/.git') !== null) {
+      var names = ah.fs.listDir(dir + '/' + ah.cfg('claim_evidence.workflows_dir'));
+      var re = ah.cfg('claim_evidence.workflow_file_re');
+      return names === null || !names.some(function (n) { return ah.re.test(re, 'i', n); });
+    }
+    var cut = dir.lastIndexOf('/');
+    if (cut < 0) break;
+    dir = dir.slice(0, cut);
+  }
+  return false;
+}
+
+function cePushedUnchecked(cmds, cwd) {
   var push = ah.cfg('claim_evidence.push_res'), last = -1, i;
   for (i = 0; i < cmds.length; i++) if (cmds[i] !== '' && ceAny(push, cmds[i]) !== null) last = i;
   if (last < 0) return false;
-  return !ceAnyCmd(ah.cfg('claim_evidence.state_res'), cmds.slice(last + 1));
+  var after = cmds.slice(last + 1);
+  if (ceAnyCmd(ah.cfg('claim_evidence.state_res'), after)) return false;
+  return !(ceNoCi(cwd) && ceAnyCmd(ah.cfg('claim_evidence.state_res_no_ci'), after));
 }
 
 // The cells of one markdown table row (the outer pipes dropped).
@@ -523,7 +544,7 @@ function decide(p) {
   var cmds = null, what = null;
   if (done && tools > 0) {
     cmds = ceCommands(tpOpen, tools);
-    if (cmds !== null && cePushedUnchecked(cmds)) what = ah.cfg('claim_evidence.msg_pushed_what');
+    if (cmds !== null && cePushedUnchecked(cmds, p.cwd)) what = ah.cfg('claim_evidence.msg_pushed_what');
   }
   if (what === null && claim !== null) {
     var needs = claim.row.needs;

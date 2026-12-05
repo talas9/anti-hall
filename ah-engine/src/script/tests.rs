@@ -4022,6 +4022,56 @@ mod claim_evidence_guard {
         assert_eq!(stop("ce-push-none", &mk(&["ls"], reply), reply, &[], json!({})).0, ALLOW);
     }
 
+    /// GH #1276 item 3: a repo with no CI workflow can never show a run, so `git status` (in sync with origin) or a remote look after the push counts.
+    #[test]
+    fn a_push_to_a_repo_with_no_ci_workflow_is_looked_at_by_git_status_but_a_repo_with_workflows_still_needs_a_run() {
+        let reply = "Done, it is all in.";
+        let mk = |cmds: &[&str]| {
+            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
+            for (i, c) in cmds.iter().enumerate() {
+                v.push(assistant(&format!("a{i}"), "", &[c]));
+                v.push(result("ok"));
+            }
+            v.push(assistant("z", reply, &[]));
+            v
+        };
+        let repo = |tag: &str, workflow: Option<&str>| {
+            let r = home(tag);
+            std::fs::create_dir_all(format!("{r}/.git")).unwrap();
+            std::fs::create_dir_all(format!("{r}/sub/dir")).unwrap();
+            if let Some(f) = workflow {
+                std::fs::create_dir_all(format!("{r}/.github/workflows")).unwrap();
+                std::fs::write(format!("{r}/.github/workflows/{f}"), "on: push\n").unwrap();
+            }
+            r
+        };
+        let run = |tag: &str, r: &str, cmds: &[&str]| stop(tag, &mk(cmds), reply, &[], json!({"cwd": format!("{r}/sub/dir")})).0;
+        let none = repo("ce-nowf-a", None);
+        assert_eq!(run("ce-nowf-1", &none, &["git push", "git status -sb"]), ALLOW, "git status after the push backs a no-CI repo");
+        assert_eq!(run("ce-nowf-2", &none, &["git push", "git diff origin/main --stat"]), ALLOW, "a look at origin backs it too");
+        assert!(blocked(&run("ce-nowf-3", &none, &["git push"])).is_some(), "no look at all is still held");
+        assert!(blocked(&run("ce-nowf-4", &none, &["git status", "git push"])).is_some(), "a look before the push does not count");
+        let empty = repo("ce-nowf-b", None);
+        std::fs::create_dir_all(format!("{empty}/.github/workflows")).unwrap();
+        std::fs::write(format!("{empty}/.github/workflows/README.md"), "x").unwrap();
+        assert_eq!(run("ce-nowf-5", &empty, &["git push", "git status"]), ALLOW, "a workflows dir with no yaml is no CI");
+        let ci = repo("ce-nowf-c", Some("ci.yml"));
+        assert!(blocked(&run("ce-nowf-6", &ci, &["git push", "git status"])).is_some(), "a repo with a workflow needs the run, not git status");
+        assert_eq!(run("ce-nowf-7", &ci, &["git push", "gh run list"]), ALLOW);
+    }
+
+    /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
+    #[test]
+    fn a_gcloud_describe_of_this_turn_backs_a_deployed_claim_and_an_unrelated_command_does_not() {
+        let reply = "The service is deployed and live.";
+        let mk = |cmd: &str| {
+            vec![json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("a0", "", &[cmd]), result("ok"), assistant("z", reply, &[])]
+        };
+        assert_eq!(stop("ce-gcloud-1", &mk("gcloud run services describe api --region us-east1 --format='value(status.latestReadyRevisionName)'"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
+        assert!(blocked(&stop("ce-gcloud-3", &mk("gcloud auth list"), reply, &[], json!({})).0).is_some(), "an unrelated gcloud call backs nothing");
+    }
+
     #[test]
     fn each_rule_has_its_own_switch_and_log_mode_never_blocks() {
         let push = "Done.";

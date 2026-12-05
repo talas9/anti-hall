@@ -627,7 +627,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	48725	e91c55722b5b85549027e0f259be12f3fd5dc37131a96c4e2b9fcdf7b4ad74f8
+claim_evidence.toml	49966	bf6b833db2638149dac9b1f68ccef5eb7291d682cd41e4e2191fce836288853b
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -995,7 +995,7 @@ doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust 
 value = [
   { id = "tests pass", re = '\b(?:all\s+)?(?:\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test runner, gh pr checks or a log read showing it", needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
   { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
-  { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of the live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
+  { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of the live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|gcloud\s+(?:run\s+(?:services|revisions)|functions|app\s+(?:versions|services))\s+(?:describe|list)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "verified", re = '\b(?:(?:i|we|it|they|all|now|has|have|is|are|was|were|been|got|fully|also|personally|independently|just|successfully)(?:\x27ve|\x27s|\x27re)?\s+)+(?:verified|confirmed)\b|\b(?:verified|confirmed)\s+(?:that|working|fixed|green|passing|merged|deployed|successful(?:ly)?|every|each|the|it|this|all|both)\b|^\W*(?:verified|confirmed)\b|(?:^|\s)(?:verified|confirmed)\s*(?:[:\u2014-]|$)', check = "any tool call that shows it", needs = [] },
   { id = "fixed", re = '\b(?:is|are|now|been)\s+(?:now\s+)?fixed\b|\bfixed\s+and\s+(?:verified|working|tested)\b', check = "any tool call that shows it", needs = [] },
   { id = "all done", re = '\ball\s+(?:the\s+)?(?:tasks?\s+|items?\s+|work\s+|steps?\s+)?(?:are\s+)?(?:done|complete[d]?|finished)\b', check = "any tool call that shows it", needs = [] },
@@ -1120,6 +1120,25 @@ value = [
   '\bgh\s+release\s+(?:view|list)\b',
   '\bgit\s+(?:ls-remote|fetch)\b',
 ]
+
+[claim_evidence.state_res_no_ci]
+doc = "Extra commands that count as the look at the push of rule 2 when the repo has no CI workflow (claim_evidence.workflows_dir holds no claim_evidence.workflow_file_re file, so 'gh run list' is empty and can never be satisfied; GH #1276). Matched against the commands run AFTER the last push, like claim_evidence.state_res: git status (in sync with origin), a remote look. Rust syntax."
+value = [
+  '\bgit\s+status\b',
+  '\bgit\s+(?:log|diff|rev-parse|rev-list|branch)\b[^\n]*(?:origin|@\{u(?:pstream)?\})',
+]
+
+[claim_evidence.workflows_dir]
+doc = "Directory under the repo root that holds its CI workflow files (a repo without one has no CI: rule 2 then also accepts claim_evidence.state_res_no_ci)."
+value = ".github/workflows"
+
+[claim_evidence.workflow_file_re]
+doc = "A file name in claim_evidence.workflows_dir that is a CI workflow. Rust regular expression, case-insensitive."
+value = '\.ya?ml$'
+
+[claim_evidence.workflow_root_depth]
+doc = "Most parent directories searched upward from the session cwd for the repo root (the first directory holding .git) when looking for CI workflows."
+value = 12
 
 [claim_evidence.ack_pushed_res]
 doc = "A reply that states the CI or merge state honestly is never held by rule 2 (CI pending or unchecked, not merged, awaiting review). Regular expressions, case-insensitive."
