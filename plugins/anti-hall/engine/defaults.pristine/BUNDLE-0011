@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	132788	a793e14c91759a834b06b1e2a1cd0a907042822382877800af35424bd4fcb9c8
+mesh_write.toml	132785	6eac3708cae1949822d73f2875e2b6de1f3f46fd26e945d584a739bb975ab8ec
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3225,7 +3225,7 @@ doc = "Engine command-line flags an engine call may not carry under a harness wi
 value = ["--plugin-root"]
 
 [mesh_write.roles_installer_verbs]
-doc = "Verbs that write the engine's install record from the plugin root their caller names (`ah-hook install`, `ah-engine update`, `ah-engine install-codex`; `ah-hook <verb>` counts as `ah-engine <verb>`). An agent's Bash call to one is refused when it assigns or unsets a `roles_guarded_env` variable or carries a `roles_guarded_flags` flag under EVERY harness, not only one with `owner_agent_lock`, so no agent plants its own root in the record (#1282). A plain installer call stays allowed. The same defence in depth: a text check on the command."
+doc = "Verbs that write the engine's install record from the plugin root their caller names (the thin client's `install`, `ah-engine update` and `ah-engine install-codex`, called through either program). An agent's Bash call to one is refused when it assigns or unsets a `roles_guarded_env` variable or carries a `roles_guarded_flags` flag under EVERY harness, not only one with `owner_agent_lock`, so no agent plants its own root in the record (#1282). A plain installer call stays allowed. The same defence in depth: a text check on the command."
 value = ["install", "update", "install-codex"]
 
 [mesh_write.roles_msg_flag_refused]
