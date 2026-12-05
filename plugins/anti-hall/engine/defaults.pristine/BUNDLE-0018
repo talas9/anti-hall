@@ -2448,7 +2448,7 @@ doc = "Environment variable a watcher sets (to the time, seconds since the epoch
 value = "AH_WAKE_WATCH_REBIN"
 |AH-END
 |AH-ENTRY-0
-web.toml	44002	eb00977c58d08a785966b4c2974bd9168b811031359ddc3f37d0fa3f23fe12d1
+web.toml	44467	5974c00ed6cf3c51244b88d32e2e6c0233603307a7662e3a345cb7e46f256f89
 # ah-engine shipped defaults for the Command Center web dashboard (`ah-engine web`, binary ah-web; GH #266). Format: see the
 # header of engine.toml. The dashboard is a local page: it binds to the loopback address only, on a random free port, behind a
 # per-session token (web.require_token = false drops the token; the Host and Origin checks stay on), and exits when nobody has used it for web.idle_exit_s. Nothing runs until `ah-engine web` is called.
@@ -2671,16 +2671,16 @@ doc = "Engine CPU (parts per thousand of one core) at which the CPU pill turns a
 value = 100
 
 [web.pulse_cpu_bad_permille]
-doc = "Engine CPU (parts per thousand of one core) at which the CPU pill turns red."
-value = 200
+doc = "Engine CPU (parts per thousand of one core) at which the CPU pill turns red (250 = the engine's hard CPU limit diagnostics.budget_cpu_hard_pct, 25 percent; was 200 until 2026-12-06, measured 24 h CPU n=1431 p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent)."
+value = 250
 
 [web.pulse_mem_warn_mb]
-doc = "Engine memory footprint (MB) at which the MEM pill turns amber (the engine's soft memory limit, mem.global_soft_bytes)."
-value = 150
+doc = "Engine memory footprint (MB) at which the MEM pill turns amber (the engine's soft memory limit, mem.global_soft_bytes; 200, was 150 until 2026-12-06: 24 h footprint n=57115 p50 170.6, p95 183.2, p99 187.3 MB)."
+value = 200
 
 [web.pulse_mem_bad_mb]
-doc = "Engine memory footprint (MB) at which the MEM pill turns red (the engine's hard memory limit)."
-value = 200
+doc = "Engine memory footprint (MB) at which the MEM pill turns red (the engine's hard memory limit, mem.global_hard_bytes; 300, was 200 until 2026-12-06)."
+value = 300
 
 [web.pulse_err_warn]
 doc = "Failed engine requests at which the ERR pill turns amber."
@@ -3183,12 +3183,12 @@ doc = "For an engine whose pulse has no footprint, the header reads it from the 
 value = 15000
 
 [web.health_cpu_soft_permille]
-doc = "Engine CPU soft bar, parts per thousand of one core: the engine's own soft budget diagnostics.budget_cpu_pct (10 percent). It was 2 percent while the engine warned at 5, so the Health screen and the engine disagreed about the same CPU reading."
-value = 100
+doc = "Engine CPU soft bar, parts per thousand of one core: the engine's own soft budget diagnostics.budget_cpu_pct (15 percent; 10 until 2026-12-06, when 24 h CPU n=1431 gave p50 3.8, p90 10.6, p95 13.3, p99 18.1). It was 2 percent while the engine warned at 5, so the Health screen and the engine disagreed about the same CPU reading."
+value = 150
 
 [web.health_cpu_hard_permille]
-doc = "Engine CPU hard bar, parts per thousand of one core: the engine's own hard limit diagnostics.budget_cpu_hard_pct (20 percent), where it starts shedding pure-advice checks. It was 4 percent, so the banner showed DEGRADED at a load the engine treats as normal."
-value = 200
+doc = "Engine CPU hard bar, parts per thousand of one core: the engine's own hard limit diagnostics.budget_cpu_hard_pct (25 percent; 20 until 2026-12-06, above the 24 h p99 of 18.1, n=1431), where it starts shedding pure-advice checks. It was 4 percent, so the banner showed DEGRADED at a load the engine treats as normal."
+value = 250
 
 [web.health_holders_max]
 doc = "Most memory holders listed on the Health screen."
