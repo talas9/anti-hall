@@ -20,7 +20,8 @@ the update.
 - ah-engine version bumped to 0.3.49.
 - Engine fixes folded into ah-engine 0.3.50: nudges for ghost and compiling agents can be cleared (#1323, #1327); push-cadence guard (#1297, #1304); engine-guards skill size trim (#1326).
 - ah-engine version bumped to 0.3.50.
-
+- Engine fixes folded into ah-engine 0.3.51: the Orca Primary proof is now process-based (#1272); the install record moves only on owner-run commands; the manifest pin.
+- ah-engine version bumped to 0.3.51.
 - A resolved Orca Primary agent may now run `ah-engine devswarm archive` despite the owner-verb lock. The new `[role] agent_owner_allow` key in `harness/orca.toml` lists the reversible `"verb subverb"` owner forms that the lock lets through; every other owner verb, a child and an unresolved caller stay refused (#1141).
 - An Orca terminal handle now makes the caller a child only when an agent harness is also among its ancestor processes (new `agent_ancestor` field on a `child_when_any` entry). The owner's own terminal tab sets the same handle and now resolves as the main session, so owner commands such as `codex-activate` work there again.
 
