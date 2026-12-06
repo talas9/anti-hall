@@ -545,8 +545,8 @@ fn comments_in_the_shared_scanner_hide_no_owner_verb() {
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
-    // text in a quoted-delimiter heredoc stays text, comment or not
-    assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub, &[]).0, 0);
+    // #1289 (fail closed): a heredoc body is never exempt, quoted delimiter or not, comment or not
+    assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub, &[]).0, 2);
 }
 
 /// One normaliser (shellScan.normalize) deletes every unescaped backslash-newline before any scanner reads the command, so a line
@@ -568,10 +568,12 @@ fn a_line_continuation_hides_no_owner_verb_from_any_scanner() {
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
-    // a continuation inside single quotes, or in a quoted heredoc body, stays literal text
-    for cmd in ["echo '$\\\n#'", "echo 'ah-eng\\\nine stop'", "cat > x <<'EOF'\nah-eng\\\nine stop\nEOF"] {
+    // a continuation inside single quotes stays literal text
+    for cmd in ["echo '$\\\n#'", "echo 'ah-eng\\\nine stop'"] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
+    // #1289 (fail closed): a quoted heredoc body is never exempt either
+    assert_eq!(guard("cat > x <<'EOF'\nah-eng\\\nine stop\nEOF", sub, &[]).0, 2);
 }
 
 /// Round 8: a fail-closed UNION OF READINGS (shellScan.readings): the context-aware reading, the reading with every backslash-newline
