@@ -381,15 +381,20 @@ var cb = {
   readLatch: function (tag) { return cb.readObj(cb.latchRel(tag)) || {}; },
   writeLatch: function (tag, obj) { cb.atomic(cb.latchRel(tag), obj); },
   // ---- the context reading ----
+  // A record the hook writer made (`ctxbudget.pct_source_key` = `ctxbudget.pct_source_hook`) is an estimate from this same transcript, so it is
+  // never the exact reading and never a stored window (#1310): the callers below recompute it from the transcript.
+  isHookRecord: function (raw) { return !!raw && raw[cb.c('ctxbudget.pct_source_key')] === cb.c('ctxbudget.pct_source_hook'); },
   readStore: function (tag, maxAge) {
     var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
-    if (!raw || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
+    if (!raw || cb.isHookRecord(raw) || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
     var ts = typeof raw.ts === 'number' ? raw.ts : 0;
     if (!ts || (ah.clock.now() - ts) > maxAge) return null;
     return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null };
   },
   readSticky: function (tag) {
     var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
+    // a hook record's window counts only when it was itself carried over from a statusline reading (label `sticky`), never a guess
+    if (cb.isHookRecord(raw) && raw[cb.c('ctxbudget.pct_hook_label_key')] !== 'sticky') return null;
     return raw && typeof raw.maxTokens === 'number' && isFinite(raw.maxTokens) && raw.maxTokens > 0 ? { maxTokens: raw.maxTokens } : null;
   },
   inferredRel: function (tag) { return cb.rel(cb.c('ctxbudget.pct_dir'), tag + cb.c('ctxbudget.inferred_suffix')); },
@@ -454,6 +459,11 @@ var cb = {
       var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
       if (stored) return { pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null };
     }
+    return cb.estimate(tp, tag, writes);
+  },
+  // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
+  // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
+  estimate: function (tp, tag, writes) {
     if (typeof tp !== 'string' || !tp) return null;
     var size = ah.fs.size(tp);
     if (size === null || size <= 0) return null;

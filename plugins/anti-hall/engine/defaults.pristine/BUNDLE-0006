@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	103694	8a1f18a4940d48e103cbe98b3a2cd17bfe87cb65621a2fc912e695e0606fe0e5
+dispatch.toml	104240	e7b95ee97560f102f3f8e611d460a8ddf085a7559f6b9b4817af575c3f9e4c9f
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -558,6 +558,7 @@ value = [
   { id = "gh-rt-advisory", matcher = "", timeout = 10, check = "gh-rt-advisory" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
   { id = "afk-mode", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_TaskCreated]
@@ -631,6 +632,7 @@ value = [
   { id = "sibling-sweep", matcher = "", timeout = 10, check = "sibling-sweep" },
   { id = "advisor-guard:stop", matcher = "", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:stop", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_PreToolUse]
@@ -690,6 +692,7 @@ value = [
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "advisor-guard:pass", matcher = "Bash", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_PostToolUseFailure]
@@ -760,6 +763,7 @@ value = [
   { id = "gh-rt-advisory", matcher = "", timeout = 10, check = "gh-rt-advisory" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
   { id = "afk-mode", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_codex_PreToolUse]
@@ -803,6 +807,7 @@ value = [
   { id = "compact-advice-guard", matcher = "", timeout = 30, check = "compact-advice-guard" },
   { id = "sibling-sweep", matcher = "", timeout = 10, check = "sibling-sweep" },
   { id = "afk-mode:stop", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_codex_SubagentStop]
@@ -826,6 +831,7 @@ value = [
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.msg_unparsed]

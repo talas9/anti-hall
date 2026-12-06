@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-settings_cli.toml	173058	4225fd076dc3cb48d738d93718f67e47406fa7004d102451af06f04c10385829
+settings_cli.toml	173512	6459d938aaf604eb650a0cf9206ebc3b402f6978e181135ffa3a6b99e0e0efb8
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -47,6 +47,7 @@ value = [
   "{\"section\":\"autoHandover\",\"key\":\"pct\",\"type\":\"number\",\"default\":93,\"description\":\"Context-usage percent that triggers an automatic handover.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":500000,\"description\":\"Absolute context-token ceiling that also triggers the handover, whichever of pct/maxTokens fires first; 500000 (the default) only bites on 1M-window sessions, so 200k models are governed by pct alone; 0 = no ceiling.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"workspaceMaxTokens\",\"type\":\"number\",\"default\":150000,\"min\":0,\"description\":\"Context-token ceiling of a DevSwarm workspace (child) session (GH #884): past it the workspace is ordered to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. 0 = off. Main sessions are not affected.\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"contextPctFromHooks\",\"type\":\"boolean\",\"default\":true,\"description\":\"Keep the session's context reading (the file auto-handover and the Orca panel read) current from the hook payloads' transcript when no fresh statusline reading exists, so it works without anti-hall owning the host statusLine (GH #1310). A fresh exact statusline reading is never overwritten; throttled per session. false = off.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nag\",\"type\":\"boolean\",\"default\":true,\"description\":\"Nag (remind) the user when a handover is due but not yet written.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nagStepPct\",\"type\":\"number\",\"default\":5,\"description\":\"Percent increments between successive handover nags.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nagQuietMin\",\"type\":\"number\",\"default\":15,\"description\":\"Minutes to wait before repeating a handover nag.\"}",

@@ -353,3 +353,162 @@ fn a_workspace_past_its_context_ceiling_is_ordered_to_a_fresh_session_and_a_main
     let (_, out, _) = e.run("UserPromptSubmit", &map, &prompt(&tr), &[BIG_WINDOW, child, ("ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", "0")]);
     assert!(!out.contains("handover:"), "ceiling off: {out:?}");
 }
+
+// ---- GH #1310: the hook writer keeps the context reading current without the statusline ----
+
+fn pct_file(e: &Env) -> PathBuf {
+    e.dir.join("home/.anti-hall/context-pct/e2e.json")
+}
+
+fn read_pct(e: &Env) -> Option<serde_json::Value> {
+    std::fs::read_to_string(pct_file(e)).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
+fn write_pct(e: &Env, v: serde_json::Value) {
+    std::fs::create_dir_all(pct_file(e).parent().unwrap()).unwrap();
+    std::fs::write(pct_file(e), v.to_string()).unwrap();
+}
+
+fn post_tool(tr: &str) -> String {
+    serde_json::json!({"session_id":"e2e","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{},"tool_response":{},"cwd":"/tmp","transcript_path":tr}).to_string()
+}
+
+fn ms_ago(ms: u128) -> u128 {
+    now_ms() - ms
+}
+
+/// A fake transcript gives the expected percent on each of the three events, with the writer's source marker and window flags.
+#[test]
+fn the_hook_writer_stores_the_transcript_estimate_on_every_event() {
+    for (event, payload) in [("UserPromptSubmit", prompt as fn(&str) -> String), ("Stop", stop), ("PostToolUse", post_tool)] {
+        let e = Env::new(&format!("pctw-{event}"));
+        let map = e.map(event, &[], "true");
+        let tr = e.transcript(100_000);
+        let (code, out, err) = e.run(event, &map, &payload(&tr), &[WINDOW]);
+        assert_eq!(code, 0, "{event}: {out:?} {err:?}");
+        let v = read_pct(&e).unwrap_or_else(|| panic!("{event}: no reading written: {out:?} {err:?}"));
+        assert!((v["pct"].as_f64().unwrap() - 50.0).abs() < 1e-9, "{event}: {v}");
+        assert_eq!((v["usedTokens"].as_u64(), v["maxTokens"].as_u64()), (Some(100_000), Some(200_000)), "{event}: {v}");
+        assert_eq!((v["source"].as_str(), v["windowKnown"].as_bool(), v["windowLabel"].as_str()), (Some("hook"), Some(true), Some("env")), "{event}: {v}");
+    }
+}
+
+/// A Codex rollout carries its own window, so the same writer covers Codex: the last request's tokens over the model's window.
+#[test]
+fn the_hook_writer_reads_a_codex_rollout() {
+    let e = Env::new("pctw-codex");
+    let map = e.map("Stop", &[], "true");
+    let line = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":9_000_000u64},"last_token_usage":{"total_tokens":50_000},"model_context_window":200_000}}});
+    let p = e.dir.join("rollout-x.jsonl");
+    std::fs::write(&p, format!("{line}\n")).unwrap();
+    e.run("Stop", &map, &stop(&p.to_string_lossy()), &[]);
+    let v = read_pct(&e).expect("a reading");
+    assert!((v["pct"].as_f64().unwrap() - 25.0).abs() < 1e-9, "{v}");
+    assert_eq!(v["source"].as_str(), Some("hook"));
+}
+
+/// The statusline reading is exact: a fresh one is left untouched, byte for byte.
+#[test]
+fn a_fresh_statusline_reading_is_not_overwritten() {
+    let e = Env::new("pctw-fresh");
+    let map = e.map("PostToolUse", &[], "true");
+    write_pct(&e, serde_json::json!({"pct": 12.0, "usedTokens": 120_000, "maxTokens": 1_000_000, "ts": ms_ago(60_000)}));
+    let before = std::fs::read(pct_file(&e)).unwrap();
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(180_000)), &[]);
+    assert_eq!(std::fs::read(pct_file(&e)).unwrap(), before);
+}
+
+/// A stale statusline reading is replaced, and the exact window it stated stays the session's window (a 1M session is not shrunk to 200k).
+#[test]
+fn a_stale_statusline_reading_is_replaced_and_keeps_its_window() {
+    let e = Env::new("pctw-stale");
+    let map = e.map("PostToolUse", &[], "true");
+    write_pct(&e, serde_json::json!({"pct": 12.0, "usedTokens": 120_000, "maxTokens": 1_000_000, "ts": ms_ago(1_200_000)}));
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(250_000)), &[]);
+    let v = read_pct(&e).unwrap();
+    assert!((v["pct"].as_f64().unwrap() - 25.0).abs() < 1e-9, "{v}");
+    assert_eq!((v["source"].as_str(), v["maxTokens"].as_u64(), v["windowLabel"].as_str()), (Some("hook"), Some(1_000_000), Some("sticky")), "{v}");
+    // a later pass, past the throttle, still uses that window
+    let mut again = v.clone();
+    again["ts"] = serde_json::json!(ms_ago(60_000));
+    write_pct(&e, again);
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(300_000)), &[]);
+    let v = read_pct(&e).unwrap();
+    assert!((v["pct"].as_f64().unwrap() - 30.0).abs() < 1e-9, "{v}");
+}
+
+/// At most one write per interval and session: inside it the file is not even rewritten; past it the figure follows the transcript.
+#[test]
+fn the_hook_writer_is_throttled_per_session() {
+    let e = Env::new("pctw-throttle");
+    let map = e.map("PostToolUse", &[], "true");
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(100_000)), &[WINDOW]);
+    let first = read_pct(&e).unwrap();
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(150_000)), &[WINDOW]);
+    assert_eq!(read_pct(&e).unwrap(), first, "inside the interval nothing is written");
+    let mut aged = first.clone();
+    aged["ts"] = serde_json::json!(ms_ago(60_000));
+    write_pct(&e, aged);
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(150_000)), &[WINDOW]);
+    let v = read_pct(&e).unwrap();
+    assert!((v["pct"].as_f64().unwrap() - 75.0).abs() < 1e-9, "{v}");
+}
+
+/// The guess the writer stores for a session of unknown window (200k) is never taken as that session's stated window: past 200k tokens
+/// the session is inferred to hold 1M, as before, instead of sticking at 200k and clamping at 100 percent.
+#[test]
+fn a_hook_written_default_window_never_becomes_a_stored_window() {
+    let e = Env::new("pctw-trap");
+    let map = e.map("PostToolUse", &[], "true");
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(100_000)), &[]);
+    let first = read_pct(&e).unwrap();
+    assert_eq!(
+        (first["maxTokens"].as_u64(), first["windowKnown"].as_bool(), first["windowLabel"].as_str()),
+        (Some(200_000), Some(false), Some("default")),
+        "{first}"
+    );
+    let mut aged = first.clone();
+    aged["ts"] = serde_json::json!(ms_ago(60_000));
+    write_pct(&e, aged);
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(250_000)), &[]);
+    let v = read_pct(&e).unwrap();
+    assert_eq!((v["maxTokens"].as_u64(), v["windowLabel"].as_str()), (Some(1_000_000), Some("inferred-1m")), "{v}");
+    assert!((v["pct"].as_f64().unwrap() - 25.0).abs() < 1e-9, "{v}");
+}
+
+/// autoHandover.contextPctFromHooks = false: no reading is written.
+#[test]
+fn the_hook_writer_can_be_switched_off() {
+    let e = Env::new("pctw-off");
+    std::fs::write(e.dir.join("home/.anti-hall/settings.json"), r#"{"autoHandover":{"pct":85,"contextPctFromHooks":false}}"#).unwrap();
+    let map = e.map("PostToolUse", &[], "true");
+    e.run("PostToolUse", &map, &post_tool(&e.transcript(100_000)), &[WINDOW]);
+    assert!(read_pct(&e).is_none());
+}
+
+/// The statusline writer replaces a hook reading at once (the hook record never throttles it), and its record carries no hook marker.
+#[test]
+fn the_statusline_writer_replaces_a_hook_reading_at_once() {
+    let e = Env::new("pctw-sl");
+    write_pct(
+        &e,
+        serde_json::json!({"pct": 50.0, "usedTokens": 100_000, "maxTokens": 200_000, "ts": now_ms(), "source": "hook", "windowKnown": true, "windowLabel": "env"}),
+    );
+    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    c.arg("statusline")
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", e.dir.join("home"))
+        .env("AH_ENGINE_DIR", e.dir.join("state"))
+        .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+        .current_dir(&e.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut ch = c.spawn().unwrap();
+    let input = serde_json::json!({"session_id":"e2e","context_window":{"used_percentage":50.5,"used_tokens":505_000,"max_tokens":1_000_000}}).to_string();
+    ch.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    ch.wait_with_output().unwrap();
+    let v = read_pct(&e).unwrap();
+    assert_eq!((v["pct"].as_f64(), v["maxTokens"].as_u64(), v.get("source")), (Some(50.5), Some(1_000_000), None), "{v}");
+}
