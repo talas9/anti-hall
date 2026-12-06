@@ -174,6 +174,7 @@ value = [
   { id = "sweep-send-receipts", dir = "send-receipts", devswarm = true, suffix = ".json", env = "ANTIHALL_DEVSWARM_SEND_RECEIPT_RETENTION_DAYS", key = "sendReceiptRetentionDays", days = 7 },
   { id = "sweep-auto-handover-state", dir = "auto-handover", devswarm = false, suffix = ".json", env = "ANTIHALL_AUTO_HANDOVER_STATE_RETENTION_DAYS", key = "", days = 30 },
   { id = "sweep-context-pct-state", dir = "context-pct", devswarm = false, suffix = ".json", env = "ANTIHALL_CONTEXT_PCT_STATE_RETENTION_DAYS", key = "", days = 30 },
+  { id = "sweep-context-pct-tmp", dir = "context-pct", devswarm = false, suffix = ".tmp", env = "ANTIHALL_CONTEXT_PCT_TMP_RETENTION_DAYS", key = "", days = 1 },
   { id = "sweep-child-gate", dir = "child-gate", devswarm = true, suffix = ".json", env = "ANTIHALL_DEVSWARM_CHILD_GATE_RETENTION_DAYS", key = "childGateRetentionDays", days = 14 },
 ]
 

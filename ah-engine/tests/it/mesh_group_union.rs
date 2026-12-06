@@ -395,3 +395,15 @@ fn twin_rows_with_a_superseded_archive_marker_and_an_app_session_seat_answer_rea
     let (code, out) = fx.raw_env(&["inbox", "tick", "tick-w", "--quiet"], &envs);
     assert_eq!(code, 0, "{out}");
 }
+
+/// GH #1314: `mesh unread` in a project whose store was never created is an empty result in the normal shape (exit 0), not `mesh_missing`.
+#[test]
+fn unread_with_no_store_file_is_empty_not_an_error() {
+    let fx = Fx::new("unread-nostore");
+    let (code, out) = fx.raw(&["unread", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(serde_json::from_str::<Value>(out.trim()).unwrap(), Value::Array(Vec::new()), "{out}");
+    let (code, out) = fx.raw(&["unread"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("mesh_missing") && !out.contains("no such store file"), "{out}");
+}

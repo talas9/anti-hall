@@ -156,7 +156,7 @@ value = "{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{
 
 [procwatch.msg_stuck_why]
 doc = "Why a stuck agent matters."
-value = "They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with."
+value = "They may be stuck, waiting for input, or finished without reporting."
 
 [procwatch.msg_stuck_instead]
 doc = "What to do about a stuck agent."

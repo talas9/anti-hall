@@ -1,5 +1,16 @@
 {
   "hooks": {
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" PostCompact || exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" PostCompact",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "hooks": [
@@ -259,17 +270,6 @@
           {
             "type": "command",
             "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" FileChanged || exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" FileChanged",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" PostCompact || exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" PostCompact",
             "timeout": 10
           }
         ]

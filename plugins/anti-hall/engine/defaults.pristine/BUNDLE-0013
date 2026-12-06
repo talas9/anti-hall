@@ -1336,7 +1336,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-procwatch.toml	18769	7fdb71a1623e5bf965f11a00d384f90d2f0684e82d097b4850761f3b3688a1f4
+procwatch.toml	18731	1438a89cfb7fc62cb58b7dfdc99b6ef1cc3a5e6bdfed59c84ad00d9fa1ac483a
 # ah-engine shipped defaults for the process watch: orphan reaper and stuck-agent warning (docs/AH-ENGINE.md, "Process watch").
 # Format: see the header of engine.toml. The resource watch and the disk watch have their own files (resource_watch.toml,
 # disk_watch.toml) and share only the process-scan code.
@@ -1495,7 +1495,7 @@ value = "{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{
 
 [procwatch.msg_stuck_why]
 doc = "Why a stuck agent matters."
-value = "They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with."
+value = "They may be stuck, waiting for input, or finished without reporting."
 
 [procwatch.msg_stuck_instead]
 doc = "What to do about a stuck agent."
@@ -1703,7 +1703,7 @@ doc = "Appended to a stop command whose pid list was cut at the bound."
 value = " (list cut at {max} pids; run again for the rest)"
 |AH-END
 |AH-ENTRY-0
-prompt_emit.toml	39685	9cd0e474f9f6773e03e30884566c9911ce1333591af51d75b8cb7b64d73a22ea
+prompt_emit.toml	42034	9aa1e767fa0cffac9bdadd0e1036f7b593351969c46a6ae20413fba68fc5624a
 # ah-engine shipped defaults for the prompt-emission checks ported from Node: verify-first, idle-agent-sweep and
 # emit-dedupe-reset, and the per-session emit-dedupe store they share.
 #
@@ -2433,15 +2433,47 @@ doc = "Appended to the idle-workspace order when some idle children are verified
 value = " Merged and idle, archive now: {list} (`{cli} archive {id}`; it refuses when work is uncommitted or unpushed)."
 
 [idle_order.sw_stall]
-doc = "Where the on/off switch of the stalled-delivery orders is read from (guards.stallOrder, default on). A workspace that reports working but has made no commit for guards.stallOrderAfterMin minutes is named to the Primary on the idle-order schedule (idle_order.steps_min, idle_order.max_orders): the first time as a status check, then as an order to converge or be archived. Off: no stalled-delivery order."
+doc = "Where the on/off switch of the stalled-delivery orders is read from (guards.stallOrder, default on). A workspace that reports working but has made no progress for guards.stallOrderAfterMin minutes (GH #1297: a completed task or PR progress, see idle_order.sw_stall_tasks and idle_order.sw_stall_pr; the newest commit only when neither has data) is named to the Primary on the idle-order schedule (idle_order.steps_min, idle_order.max_orders): the first time as a status check, then as an order to converge or be archived. Off: no stalled-delivery order."
 value = { section = "guards", key = "stallOrder", env = "ANTIHALL_STALL_ORDER", default = true }
 
 [idle_order.sw_stall_pushed]
-doc = "Where the switch that exempts a delivered workspace from the stalled-delivery order is read from (guards.stallSkipPushed, default on). A workspace whose own newest commit (one made after its checkout was created) is pushed, nothing ahead of its upstream, has delivered: it waits on review or CI, not on itself. Off: only a new commit restarts the stall clock."
-value = { section = "guards", key = "stallSkipPushed", env = "ANTIHALL_STALL_SKIP_PUSHED", default = true }
+doc = "Where the switch that exempts a pushed workspace from the stalled-delivery order is read from (guards.stallSkipPushed, default OFF since GH #1297: a push alone is not progress, and the exemption taught \"commit and push to go quiet\"). On: on the commit-clock fallback only (no task and no PR data), a workspace whose own newest commit (one made after its checkout was created) is pushed, nothing ahead of its upstream, is counted as delivered."
+value = { section = "guards", key = "stallSkipPushed", env = "ANTIHALL_STALL_SKIP_PUSHED", default = false }
+
+[idle_order.sw_stall_tasks]
+doc = "Where the switch of the task progress signal of the stalled-delivery order is read from (guards.stallProgressTasks, default on, GH #1297). A task the workspace completed (a TaskCompleted row of its history ledger, task_lifecycle_log.*) restarts the stall clock; while the ledger holds any task row for the newest idle_order.stall_task_days days, a commit does not. Off: tasks are not read."
+value = { section = "guards", key = "stallProgressTasks", env = "ANTIHALL_STALL_PROGRESS_TASKS", default = true }
+
+[idle_order.sw_stall_pr]
+doc = "Where the switch of the PR progress signal of the stalled-delivery order is read from (guards.stallProgressPr, default on, GH #1297). PR progress (a pull request opened, new review activity, merged or closed: a change of the number, state and review that GitHub realtime records for the workspace's repos) restarts the stall clock; while the workspace has a pull request, a commit or a push does not. CI results are not progress. Off: pull requests are not read."
+value = { section = "guards", key = "stallProgressPr", env = "ANTIHALL_STALL_PROGRESS_PR", default = true }
+
+[idle_order.stall_task_done_event]
+doc = "The ledger event (task_lifecycle_log.events) that counts as a completed task for the stall clock."
+value = "TaskCompleted"
+
+[idle_order.stall_task_days]
+doc = "How many UTC days of the history ledger (today and the days before) the stall clock reads for task rows."
+value = 2
+min = 1
+
+[idle_order.stall_task_day_ms]
+doc = "Milliseconds in one ledger day (the ledger's date directories are UTC days)."
+value = 86400000
+min = 1
+
+[idle_order.stall_task_files_max]
+doc = "Most ledger files the stall clock reads for one workspace in one turn."
+value = 20
+min = 1
+
+[idle_order.stall_pr_state_bytes]
+doc = "Most bytes of GitHub realtime's state file (github_rt.files) the stall clock reads; a larger file gives no PR signal."
+value = 4194304
+min = 1
 
 [idle_order.num_stall_after_min]
-doc = "Where the minutes without a commit before a working workspace counts as stalled are read from (guards.stallOrderAfterMin, default 60). Progress is the later of the worktree's newest commit and the worktree's creation, so a fresh workspace cut from an old commit is not stalled. A commit restarts the schedule."
+doc = "Where the minutes without progress before a working workspace counts as stalled are read from (guards.stallOrderAfterMin, default 60). Progress (GH #1297) is the latest of when the workspace was first seen working, its newest completed task and its newest PR progress; without task or PR data it is the later of the worktree's newest commit and when it was first seen working. Progress restarts the schedule."
 value = { section = "guards", key = "stallOrderAfterMin", env = "ANTIHALL_STALL_ORDER_AFTER_MIN", default = 60, min = 1 }
 
 [idle_order.kind_stall]
@@ -2453,8 +2485,8 @@ doc = "The kind label of the record of when each working workspace was first see
 value = "since"
 
 [idle_order.item_stall]
-doc = "One stalled workspace in the order. Placeholders: {name} its title (or id), {min} minutes without a commit."
-value = "{name} (no commit {min}m)"
+doc = "One stalled workspace in the order. Placeholders: {name} its title (or id), {min} minutes without progress (a completed task or PR progress; a commit only when neither has data)."
+value = "{name} (no progress {min}m)"
 
 [idle_order.msg_stall_advise]
 doc = "The first order for working workspaces with no commit past the stall threshold. Placeholders: {n}, {list}, {cli} the DevSwarm CLI, {id} the first listed workspace's id."
@@ -2462,7 +2494,7 @@ value = "⚠️ Do now: {n} workspace(s) report working but delivered nothing: {
 
 [idle_order.msg_stall_order]
 doc = "The repeat order for workspaces still stalled after the first. Placeholders: {n}, {list}, {cli}, {id} as for idle_order.msg_stall_advise."
-value = "⚠️ Do now: {n} workspace(s) still stalled, no commit or PR progress: {list}. Each must converge (finish and open its PR; give it a concrete next step and a deadline) or be archived once its PRs are pushed and nothing is in flight (`{cli} archive-request {id}`; archive refuses uncommitted or unpushed work)."
+value = "⚠️ Do now: {n} workspace(s) still stalled, no completed task or PR progress: {list}. Each must converge (finish and open its PR; give it a concrete next step and a deadline) or be archived once its PRs are pushed and nothing is in flight (`{cli} archive-request {id}`; archive refuses uncommitted or unpushed work)."
 
 [metric.archive_submodule_drift_passed]
 doc = "Archives that passed because the only uncommitted entries were submodule checkout drift (clean submodule, HEAD on a remote branch; #943, devswarm.archiveIgnoreSubmoduleDrift), by verb."
