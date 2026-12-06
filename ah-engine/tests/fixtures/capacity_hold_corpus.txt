@@ -1017,3 +1017,9 @@ P sed -n '/w/p' f
 P sed -n -e 1p -e 3p f
 P sed -n '/x;w out;/p' f
 H gh issue create --title t --body "only text: git push"
+# #1305 round 5: a word the shell expands before passing it on is no plain read
+H sed -n /{x',/e rm -rf build\n/'}/p f
+H sh -c 'echo {; git -c a.b=x,y push origin main; echo }'{}' status'
+P sed -n 1p f
+P awk '{print $1}' f
+P grep -E '(a|b)' f

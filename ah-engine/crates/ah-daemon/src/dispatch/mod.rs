@@ -1504,6 +1504,15 @@ mod tests {
         assert!(held >= 288 && passed >= 149, "corpus read: {held} held, {passed} pass");
     }
 
+    /// #1305 round 5: the brace-expanded value of a shell word is no longer read: `sh -c` code behind a brace list is read as on dev,
+    /// so the push in it holds.
+    #[test]
+    fn capacity_holds_git_push_in_sh_c_behind_a_brace_list() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let c = "sh -c 'echo {; git -c a.b=x,y push origin main; echo }'{}' status'";
+        assert_eq!(d(c).rule.as_deref(), Some("git-push"), "{c}");
+    }
+
     /// #1305: a list of plain reads passes the busy path when each element is a listed reader: a quoted `(` or `|` in a pattern is
     /// data, a redirection to /dev/null or an fd copy is no write, a reader spelled /usr/bin/grep is the system's program (never a
     /// script read by path), and `ah-engine diag` is a local verb. Mutations stay out of the read exemption: gh issue create, git
@@ -1602,6 +1611,14 @@ mod tests {
             "awk --fil=evil.awk f",
             "awk --exec evil.awk f",
             "awk -f evil.awk f",
+            // round 5: any word the shell expands first (brace list, glob, tilde, backslash, `$'..'`) is no plain read
+            "sed -n 1p {a,b}.txt",
+            "sed -n 1p *.txt",
+            "sed -n 1p ~/x",
+            "sed -n /{x',/e rm -rf build\n/'}/p f",
+            "sed -n /{x\\,/e rm -rf build\n/}/p f",
+            "sed -n /{x$'\\x2c'/e rm -rf build\n/}/p f",
+            "sort {-o,x} f",
             "awk {-f/dev/stdin,x}",
             "sed -n {1p,-i} f",
             "sed {-n,-i} 1p f",
@@ -1638,7 +1655,6 @@ mod tests {
             "sed -n '$p' notes.txt",
             "sed -n '/w/p' f",
             "sed -n -e 1p -e 3p f",
-            "sed -n 1p {a,b}.txt",
             "sed -n '/x;w out;/p' f",
             "sed -n '/a/,/b/p' f",
             "sed -n -r '/a|b/p' notes.txt | head -2",

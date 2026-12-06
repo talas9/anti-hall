@@ -685,6 +685,36 @@ fn bare_meta(raw: &[char], skip: usize) -> bool {
     false
 }
 
+/// #1305 round 5: whether a word as written (`raw`, quotes included) holds an expansion the shell applies before it passes the word
+/// on: outside quotes a backslash, a glob char (`*` `?` `[`), a tilde, a brace (`{`), or a `$'..'` / `$".."` (quoted text, a
+/// double-quoted escape included, is read the way the shell reads it). A `$NAME` or a substitution is judged by `ro_expand` (the known variables), not here. Such a word is never a plain
+/// read: what the reading resolves of it is not the argv the shell builds (a quoted or escaped `,` `{` `}` is no brace, a glob is
+/// a file list), so a reader holding one exempts nothing. A quote it reads differently from the shell only ever leaves a char unquoted.
+fn written_expands(raw: &[char]) -> bool {
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            '\\' | '*' | '?' | '[' | '~' | '{' => return true,
+            '$' if matches!(raw.get(i + 1), Some('\'' | '"')) => return true,
+            '\'' => {
+                i += 1;
+                while i < raw.len() && raw[i] != '\'' {
+                    i += 1;
+                }
+            }
+            '"' => {
+                i += 1;
+                while i < raw.len() && raw[i] != '"' {
+                    i += if raw[i] == '\\' { 2 } else { 1 };
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 /// #971 review: an assignment the plain form misses (`NAME+=..`, `NAME[..]=..`): an append, or an element of an array or a hash
 /// (zsh `commands[x]=`, `functions[x]=`, `fpath+=`), can rebind the name a later command runs.
 fn assign_ext(word: &str) -> bool {
@@ -734,12 +764,15 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
         pipe: Vec<Vec<(String, Exp)>>,
         /// #1305: each word's value as the shell passes it on (nothing blanked), element by element as `pipe`
         vals: Vec<Vec<String>>,
+        /// #1305 round 5: whether each word as written holds an expansion ([`written_expands`]), element by element as `pipe`
+        exps: Vec<Vec<bool>>,
         before: &'static str,
         after: &'static str,
         span: Option<Span>,
         meta: bool,
     }
-    let fresh = |before: &'static str| Item { pipe: vec![Vec::new()], vals: vec![Vec::new()], before, after: "", span: None, meta: false };
+    let fresh =
+        |before: &'static str| Item { pipe: vec![Vec::new()], vals: vec![Vec::new()], exps: vec![Vec::new()], before, after: "", span: None, meta: false };
     let chars: Vec<char> = cmd.chars().collect();
     let mut lists: Vec<Item> = vec![fresh("")];
     let (toks, spans) = split_at(cmd, cfg)?;
@@ -755,6 +788,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
                 let item = lists.last_mut()?;
                 item.pipe.push(Vec::new());
                 item.vals.push(Vec::new());
+                item.exps.push(Vec::new());
             }
             Tok::Sep(_) => return None,
             Tok::Word(w, _, value, exp) => {
@@ -768,6 +802,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
                 item.meta |= bare_meta(raw, skip);
                 item.pipe.last_mut()?.push((w, exp));
                 item.vals.last_mut()?.push(value);
+                item.exps.last_mut()?.push(written_expands(raw));
             }
         }
     }
@@ -779,7 +814,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
     let mut vars: Vec<Var> = Vec::new();
     let mut parts = Vec::new();
     let mut tainted = false;
-    for Item { pipe, vals, before, after, span, meta } in lists {
+    for Item { pipe, vals, exps, before, after, span, meta } in lists {
         if pipe.len() == 1 && pipe[0].is_empty() {
             continue;
         }
@@ -872,7 +907,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
         // (`ro_inert`, an allow list: zsh's `print -v`, `integer` assign too) keeps the variables known; any other pipeline is kept for
         // the rules and leaves every variable unknown
         let inert = || pipe.iter().all(|el| cfg.ro_inert.iter().any(|x| *x == base(&el[0].0)));
-        match ro_pipeline(&pipe, &vals, &vars, cfg, home) {
+        match ro_pipeline(&pipe, &vals, &exps, &vars, cfg, home) {
             Some(Part::Read { .. }) if lenient && inert() => {}
             Some(Part::Read { .. }) if lenient => vars.clear(),
             Some(part) => parts.push((span, part)),
@@ -887,7 +922,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
 /// ([`Part::Local`]: its pipe tail and redirections; the value of a `ro_text_opts` option read as data when nothing in it runs or is
 /// split), or any other command as text with its expansions resolved ([`Part::Read`]; a reader spelled by a `ro_bin_dirs` path reads
 /// as its name). `None` when a word can not be resolved or the engine verb is not a local one.
-fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vals: &[Vec<String>], vars: &[Var], cfg: &Cfg, home: Option<&std::ffi::OsStr>) -> Option<Part> {
+fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vals: &[Vec<String>], exps: &[Vec<bool>], vars: &[Var], cfg: &Cfg, home: Option<&std::ffi::OsStr>) -> Option<Part> {
     let bin = |w: String| -> String {
         let short = cfg.ro_bin_dirs.iter().find_map(|d| w.strip_prefix(d.as_str()).filter(|r| !r.is_empty() && !r.contains('/')));
         short.map_or(w.clone(), str::to_string)
@@ -896,7 +931,7 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vals: &[Vec<String>], vars: &[Var], 
     let (w0, e0) = first.first()?;
     let prog = ro_expand(w0, *e0, vars, cfg, home, At::Command)?;
     if !cfg.ro_programs.contains(&prog) {
-        return ro_read(pipe, vals, vars, cfg, home, &bin);
+        return ro_read(pipe, vals, exps, vars, cfg, home, &bin);
     }
     let mut tail = Vec::new();
     for el in pipe.iter().skip(1) {
@@ -952,6 +987,7 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vals: &[Vec<String>], vars: &[Var], 
 fn ro_read(
     pipe: &[Vec<(String, Exp)>],
     vals: &[Vec<String>],
+    exps: &[Vec<bool>],
     vars: &[Var],
     cfg: &Cfg,
     home: Option<&std::ffi::OsStr>,
@@ -967,6 +1003,11 @@ fn ro_read(
         let mut k = 1;
         while k < el.len() {
             let (w, exp) = el.get(k)?;
+            // #1305 round 5: a word the shell expands before passing it on (brace list, glob, tilde, backslash, `$'..'`) is no plain
+            // read: the reading cannot know the argv that results, so it exempts nothing
+            if *exps.get(n)?.get(k)? {
+                return None;
+            }
             // a reader whose program no expansion may reach: any expanding word makes the list unreadable (exempts nothing)
             if no_expand && *exp != Exp::Lit {
                 return None;
@@ -1314,14 +1355,8 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                         && syntax
                         && ((command_start && cfg.cmd_keyword_prefixes.contains(&w)) || matches!(w.as_str(), "(" | "{"));
                 if brace && cfg.brace_cap > 0 {
-                    // the value is expanded in step with the word: each alternative carries its own value, as the shell passes it on
-                    // (`w` and `r` differ only in blanked separators, never in `{`, `}` or `,`, so the lists align one to one)
-                    let (words, values) = (braces(&w, cfg.brace_cap), braces(&r, cfg.brace_cap));
-                    if words.len() != values.len() {
-                        return None;
-                    }
-                    for (w, r) in words.into_iter().zip(values) {
-                        toks.push(Tok::Word(w, live, r, exp));
+                    for (k, w) in braces(&w, cfg.brace_cap).into_iter().enumerate() {
+                        toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp));
                         spans.push((wstart, i));
                     }
                 } else {
@@ -3257,6 +3292,17 @@ mod tests {
     /// #1305 round 3: a reader is judged word by word: a space inside one quoted script word never reads as a boundary. The patterns
     /// here are stand-ins (the real ones are config): `script` = digits then `p`, `files` = no leading dash.
     #[test]
+    fn written_expands_flags_what_the_shell_expands_first() {
+        let e = |w: &str| written_expands(&w.chars().collect::<Vec<_>>());
+        for w in ["{a,b}", "x\\,y", "*.txt", "a?", "[a-z]", "~/x", "$'\\x2c'", "$\"x\"", "/{x',/e rm\n/'}/p"] {
+            assert!(e(w), "{w}");
+        }
+        for w in ["1p", "'/Error/p'", "'{print $1}'", "'(a|b)'", "\"a\\\"b\"", "\"{a,b}\"", "'*.txt'", "-n", "/usr/bin/grep"] {
+            assert!(!e(w), "{w}");
+        }
+    }
+
+    #[test]
     fn reader_words_ok_judges_each_word() {
         let sed = Reader {
             name: "sed".into(),
@@ -3603,13 +3649,6 @@ mod tests {
             assert_eq!(n(c).git_unknown.as_deref(), Some("pf"), "{c}");
         }
         assert!(n("bash -c 'g\"i\"t reset --hard'").extra.iter().any(|t| t.contains("git reset --hard")));
-        // #1305 round 4: a brace list gives each alternative its own value, so a nested shell and `eval` read the argv the shell passes
-        assert!(n("sh -c {'git push origin main',x}").extra.iter().any(|t| t.contains("git push origin main")), "sh -c code read after the expansion");
-        let evalcfg = Cfg { ro_shells: vec!["bash".into(), "sh".into(), "eval".into()], ..cfg() };
-        let ev = normalise("eval {ah-engine,} agents stop x", &evalcfg).unwrap();
-        assert!(ev.cmds.contains(&"ah-engine".to_string()), "eval words read after the expansion: {:?}", ev.cmds);
-        let sc = normalise("sh -c {'ah-engine agents stop x',y}", &evalcfg).unwrap();
-        assert!(sc.cmds.contains(&"ah-engine".to_string()), "sh -c code read after the expansion: {:?}", sc.cmds);
         for c in ["echo $(git log -1 --format=%H)", "echo \"$(git status)\"", "x=$(git log -1)", "x=git ls"] {
             assert_eq!(n(c).git_unknown, None, "{c}");
         }
