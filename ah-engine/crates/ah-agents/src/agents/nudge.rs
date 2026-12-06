@@ -180,8 +180,9 @@ fn budget_num(k: &str) -> u64 {
 
 /// Why a snooze or `other` hold for this nudge is refused (the suffix of its message key), or None when it stands (#862): the agent is past
 /// the hard token budget (`hard`), used all its snoozes (`capped`), or it produced no outcome and no commit since the nudge was raised or its last snooze while not inside a
-/// build or test run (`no_progress`).
-fn snooze_refusal(st: &State, n: &Nudge, a: &Agent, now: u64) -> Option<(&'static str, &'static str)> {
+/// build or test run (`no_progress`). A snooze or `other` hold that states a reason is never refused for `no_progress` (GH #1323; `budget.reason_holds`): a
+/// stated reason is the evidence a compiling or replying agent can give, and it holds only for its TTL.
+fn snooze_refusal(st: &State, n: &Nudge, a: &Agent, now: u64, reason: &str) -> Option<(&'static str, &'static str)> {
     // past the hard token budget no snooze stands, whichever way the answer came (verb, ref:, tool or prose)
     if over_hard(a) {
         return Some(("hard", "msg.agent_nudge_snooze_hard"));
@@ -192,7 +193,8 @@ fn snooze_refusal(st: &State, n: &Nudge, a: &Agent, now: u64) -> Option<(&'stati
     }
     // an agent inside a build or test run (a call of burn.doubt.classes in flight, or a background build with no end notice) is working with
     // no outcome yet: that is exactly when the runtime order or block offers a snooze, so refusing it would punish valid long work
-    if a.progress <= n.prog_mark && a.commits <= n.commit_mark && !super::signals::building(a, now) {
+    let reasoned = budget_num("reason_holds") > 0 && !reason.trim().is_empty();
+    if !reasoned && a.progress <= n.prog_mark && a.commits <= n.commit_mark && !super::signals::building(a, now) {
         return Some(("no_progress", "msg.agent_nudge_snooze_no_progress"));
     }
     None
@@ -1094,6 +1096,52 @@ fn publish_escalations(env: &Env, st: &State) {
     }
 }
 
+/// Retire a ghost subagent the host no longer runs (GH #1323): a running subagent with no live transcript writer past `ghost.silent_ms`
+/// (its start time stands in for output it never wrote), or past `ghost.stop_silent_ms` once a stop was answered for the CURRENT nudge (a
+/// cancelled agent the host no longer knows: its stop can never be seen to take effect, so the reminders would never end). Work is not
+/// silence: a build in flight (`signals::building`) or any open tool call younger than `agent_tracker.limits.hung_pending_ms` (a long
+/// `cargo test`, `sleep`, Monitor or `gh pr checks --watch` writes nothing while it runs) keeps the child. Teammates are never retired
+/// (a teammate revives only on inbound mail, which a retirement would hide). The retirement is the tracker's kept stop (`stopped_at`, as a
+/// host `TaskStop` leaves it): the nudge closes, and fresh output past `limits.stop_resume_ms` revives the subagent.
+pub fn retire_ghosts(env: &Env, st: &mut State) {
+    let now = env.now_ms;
+    let g = defaults::raw("agent_nudge.ghost");
+    let num = |k: &str| g.get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    let (any, after_stop) = (num("silent_ms"), num("stop_silent_ms"));
+    if any == 0 && after_stop == 0 {
+        return;
+    }
+    let (stop, acted) = (ans("stop"), ans("acted"));
+    // only a stop answered for the nudge that is open now: said_not_done persists past a stop that did not take effect
+    let stopped: std::collections::HashSet<String> =
+        st.nudges.values().filter(|n| n.answer_class == stop || n.answer_class == acted).map(|n| n.child.clone()).collect();
+    let open_call_ms = super::lim("hung_pending_ms");
+    let subagent = super::kind_name("subagent");
+    for a in st.agents.values_mut().filter(|a| a.kind == subagent && a.stopped_at == 0 && !a.finished && !a.dead) {
+        if state_of(a) != state_name("running") || super::signals::building(a, now) {
+            continue;
+        }
+        // an open tool call is not a ghost's mark: the child is waiting on it, not silent
+        if a.pending.values().any(|p| now.saturating_sub(p.ts) < open_call_ms) {
+            continue;
+        }
+        let since = if a.last_output_ms > 0 { a.last_output_ms } else { a.first_seen };
+        if since == 0 {
+            continue;
+        }
+        let silent = now.saturating_sub(since);
+        let limit = if stopped.contains(&a.id) && after_stop > 0 { after_stop } else { any };
+        if limit == 0 || silent < limit {
+            continue;
+        }
+        a.stopped_at = now;
+        a.finished = true;
+        a.running = false;
+        let how = g.get(if stopped.contains(&a.id) { "how_stopped" } else { "how_silent" }).and_then(V::as_str).unwrap_or_default();
+        crate::metrics::bump("agent_ghost_retired", &[("how", how)]);
+    }
+}
+
 /// Follow every open nudge: verify, resolve, remind, escalate, act.
 fn follow(env: &Env, st: &mut State) {
     follow_nudges(env, st);
@@ -1427,7 +1475,7 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         return; // an unclassified reply counts as no answer
     }
     if (class == ans("snooze") || class == ans("other"))
-        && let Some((why, msg_key)) = snooze_refusal(st, &n, &a, now)
+        && let Some((why, msg_key)) = snooze_refusal(st, &n, &a, now, &text)
     {
         // #862: a snooze is not free: no progress since the nudge (or the last snooze), or the agent's snoozes are used up
         crate::metrics::bump("agent_nudge_snooze_refused", &[("why", why)]);
@@ -1746,6 +1794,7 @@ pub fn tick(env: &Env, st: &mut State) {
     }
     take_answers(env, st);
     take_turns(env, st);
+    retire_ghosts(env, st);
     follow(env, st);
     dead_notices(env, st);
     if env.switch("agent_nudge.scope_setting") {
@@ -1837,7 +1886,7 @@ pub fn run_answer(p: &Parsed) -> i32 {
         let st = super::load_state(&env);
         if let Some((key, n)) = answer_key(&st, child) {
             let a = st.agents.get(key).cloned().unwrap_or_default();
-            if let Some((_, msg)) = snooze_refusal(&st, n, &a, env.now_ms) {
+            if let Some((_, msg)) = snooze_refusal(&st, n, &a, env.now_ms, &text) {
                 eprintln!("{}", refusal_text(n, msg));
                 return 1;
             }

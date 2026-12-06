@@ -98,7 +98,7 @@ function decide(p, opts) {
   for (i = 0; i < fr.length; i++) { var f = wsResolve(fr[i], null, home); if (f !== null) forbidden.push(f); }
   for (i = 0; i < ar.length; i++) { var a = wsResolve(ar[i], null, home); if (a !== null) allowed.push(a); }
   var specs = ah.cfg('wide_search.commands'), cdCmds = ah.cfg('wide_search.cd_commands');
-  var cmds = laneWaste.commands(cmd, 0);
+  var cmds = laneWaste.commandsAll(cmd, 0);
   if (cmds.overflow) return wsBlock(text.render(ah.cfg('lane_waste.msg_wrapper_ambiguous'), { cmd: laneWaste.shown([cmd]) }), ah.cfg('wide_search.msg_instead'));
   for (var c = 0; c < cmds.length; c++) {
     var words = cmds[c].words, base = shellScan.basename(words[0]);

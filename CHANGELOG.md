@@ -18,6 +18,8 @@ the update.
 - ah-engine version bumped to 0.3.48.
 - Engine fixes folded into ah-engine 0.3.49: engine-rules skill size budget and external flag registry (#1313); two undocumented metrics documented (#1320); CPU and memory budgets re-based on measured data (#1308); wake-watch re-arm no longer re-announces old broadcast mail and a bare mesh inbox works in Orca (#1307, #1306); Orca archive state, mesh identity and poke sessions isolated (#1268); archived-workspace mail no longer counts unread and owed replies settle (#1314, #1303); context reading from hook payloads instead of the statusline (#1317, #1310); stall progress follows the task or PR, with uncommitted-file nudges and push-only-when-ready texts (#1301, #1297); busy-path read exemption reads quoted data, `/dev/null` redirects and system paths (#1315, #1305).
 - ah-engine version bumped to 0.3.49.
+- Engine fixes folded into ah-engine 0.3.50: nudges for ghost and compiling agents can be cleared (#1323, #1327); push-cadence guard (#1297, #1304); engine-guards skill size trim (#1326).
+- ah-engine version bumped to 0.3.50.
 
 - A resolved Orca Primary agent may now run `ah-engine devswarm archive` despite the owner-verb lock. The new `[role] agent_owner_allow` key in `harness/orca.toml` lists the reversible `"verb subverb"` owner forms that the lock lets through; every other owner verb, a child and an unresolved caller stay refused (#1141).
 - An Orca terminal handle now makes the caller a child only when an agent harness is also among its ancestor processes (new `agent_ancestor` field on a `child_when_any` entry). The owner's own terminal tab sets the same handle and now resolves as the main session, so owner commands such as `codex-activate` work there again.

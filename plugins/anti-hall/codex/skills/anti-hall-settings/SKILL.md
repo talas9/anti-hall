@@ -343,3 +343,7 @@ Every subcommand takes `--json`:
   legacy file in place.
 - Never invents a setting or value not in the schema — `ah-engine settings show`
   is the source of truth.
+
+## Push cadence switches
+
+`guards.pushCadence` (default on) warns when a push to a branch with an open PR is past `push_cadence.max_pushes_per_pr` (5) or within `push_cadence.min_gap_s` (120) seconds of the last; `guards.prSizeWarn` (default on) warns at `gh pr create` / `gh pr ready` above `push_cadence.pr_size_max_lines` (700) changed non-test lines; `guards.branchPushRate` (default on) applies the `push_cadence.branch_rules` list (entries `"<branch glob> <max pushes> <window seconds>"`, shipped empty); `guards.pushDenylist` (default on) holds an agent push to a branch matching the `push_cadence.deny_branches` globs (shipped empty); `guards.pushCadenceMetrics` (default on) counts them. A project file `<root>/.anti-hall/engine.toml` may only tighten the numbers and add list entries; skip entry `push-cadence`;
