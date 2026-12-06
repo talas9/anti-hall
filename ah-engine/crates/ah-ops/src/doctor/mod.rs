@@ -328,13 +328,19 @@ fn audit_section(doc: &mut Doc) {
     }
 }
 
-/// The install record's root against the host's live hook root (#1282 R10): a Claude plugin update moves the versioned plugin folder, so
-/// the record goes stale and the role gate fails closed (`role_gate_installed_root{outcome=stale_record}`) until the owner's engine
-/// update records the new root. A warning line says so; nothing is repaired here.
+/// The install record against the host (#1282 R10, #1272): a Claude plugin update moves the versioned plugin folder, so the record goes
+/// stale and the role gate fails closed (`role_gate_installed_root{outcome=stale_record}`); a missing record, an old record with no
+/// manifest pin and a pin that no longer matches fail closed the same way. Each warning tells the owner to run the update in a
+/// terminal; nothing is repaired here.
 fn install_record_line(doc: &mut Doc) {
-    if crate::bootstrap::owner_installed() == crate::bootstrap::Installed::Stale {
-        doc.warnl(defaults::text("doctor_msg.install_record_stale").to_string());
-    }
+    use crate::bootstrap::{Installed, StaleWhy};
+    let key = match crate::bootstrap::owner_installed_why() {
+        (Installed::Trusted(_), _) => return,
+        (Installed::NoRecord, _) => "doctor_msg.install_record_missing",
+        (Installed::Stale, Some(StaleWhy::NoPin | StaleWhy::Manifest)) => "doctor_msg.install_record_manifest",
+        (Installed::Stale, _) => "doctor_msg.install_record_stale",
+    };
+    doc.warnl(defaults::text(key).to_string());
 }
 
 /// The entry-path audit's summary line (`ah-engine audit entry-paths` has the table): a warning when the plugin tree or the machine has a

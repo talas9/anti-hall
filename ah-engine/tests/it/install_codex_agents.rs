@@ -203,4 +203,25 @@ fn install_records_only_the_live_hook_root() {
     assert_eq!(root_of(tmp.path()), std::fs::canonicalize(common::plugin_root()).ok(), "the live hook root replaces a planted one");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(rec(tmp.path())).unwrap()).unwrap();
     assert_eq!(v["source"], "release", "the other fields stay");
+    assert_eq!(
+        v[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD].as_str(),
+        ah_engine::bootstrap::manifest_pin(&common::plugin_root()).as_deref(),
+        "the manifest pin of the recorded root is written"
+    );
+}
+
+/// #1272: only the owner's `--global` form records the plugin root; a project-scope install (the working directory's `.codex`) writes no
+/// record, whether or not one exists, and leaves a planted one as it is.
+#[test]
+fn a_project_scope_install_writes_no_record() {
+    let rec = |home: &Path| home.join("eng").join(ah_engine::bootstrap::INSTALL_FILE);
+    let (tmp, _) = setup("rec-project", b"[features]\nhooks = true\n");
+    run(tmp.path(), &[]);
+    assert!(tmp.path().join(".codex/hooks.json").exists(), "the project install ran");
+    assert!(!rec(tmp.path()).exists(), "a project-scope install writes no record");
+    let planted = r#"{"plugin_root":"/nowhere","source":"release"}"#;
+    std::fs::create_dir_all(tmp.path().join("eng")).unwrap();
+    std::fs::write(rec(tmp.path()), planted).unwrap();
+    run(tmp.path(), &[]);
+    assert_eq!(std::fs::read_to_string(rec(tmp.path())).unwrap(), planted, "and leaves an existing record as it is");
 }

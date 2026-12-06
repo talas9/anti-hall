@@ -2392,8 +2392,9 @@ fn doctor_names_a_configured_check_whose_script_is_missing() {
     diagnostic.has("warn", &["guard scripts failed to load", &format!("{name}: {}", ah_engine::defaults::text("script.msg_no_script"))]);
 }
 
-/// #1282 round 10: a record naming a plugin folder the host no longer runs hooks from (a plugin update moved it) gets a doctor warning
-/// that says to refresh it; a record naming the live root, and no record at all, get none. Nothing is repaired.
+/// #1282 round 10, #1272: a record naming a plugin folder the host no longer runs hooks from (a plugin update moved it), a record whose
+/// manifest pin is missing or wrong, and no record at all each get their own doctor warning telling the owner to run the update in a
+/// terminal; a pinned record naming the live root gets none. Nothing is repaired.
 #[test]
 fn install_record_stale_after_a_plugin_update_is_reported() {
     let mut sc = Sc::new();
@@ -2403,19 +2404,32 @@ fn install_record_stale_after_a_plugin_update_is_reported() {
     let state = sc.home.join(".anti-hall/ah-engine");
     fs::create_dir_all(&state).unwrap();
     let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
-    let line = ah_engine::defaults::text("doctor_msg.install_record_stale");
-    let needle = line.split(':').next().unwrap();
-    // a record naming the live root: no warning
-    fs::write(&rec, serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: fs::canonicalize(&live).unwrap() }).to_string()).unwrap();
-    sc.doctor(&[]).lacks(needle);
-    // a record naming the previous version's folder: the warning, and the record is left as it was
+    let (root, pin) = (ah_engine::bootstrap::INSTALL_ROOT_FIELD, ah_engine::bootstrap::INSTALL_MANIFEST_FIELD);
+    let (stale, manifest, missing) = ("no longer runs hooks from", "plugin manifest pin", "install record is missing");
+    for key in ["doctor_msg.install_record_stale", "doctor_msg.install_record_manifest", "doctor_msg.install_record_missing"] {
+        assert!(ah_engine::defaults::text(key).contains("ah-engine update"), "{key} tells the owner what to run");
+    }
+    assert!(ah_engine::defaults::text("doctor_msg.install_record_manifest").contains("before the pin existed"), "old records are named");
+    let canon = fs::canonicalize(&live).unwrap();
+    // a pinned record naming the live root: no warning
+    fs::write(&rec, serde_json::json!({ root: canon, pin: ah_engine::bootstrap::manifest_pin(&live) }).to_string()).unwrap();
+    let report = sc.doctor(&[]);
+    report.lacks(stale);
+    report.lacks(manifest);
+    report.lacks(missing);
+    // a record naming the previous version's folder: the stale warning, and the record is left as it was
     let old = sc.root.join("old-version");
     fs::create_dir_all(&old).unwrap();
-    let body = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: old }).to_string();
+    let body = serde_json::json!({ root: old }).to_string();
     fs::write(&rec, &body).unwrap();
-    sc.doctor(&[]).has("warn", &[needle, "ah-engine update"]);
+    sc.doctor(&[]).has("warn", &[stale, "ah-engine update"]);
     assert_eq!(fs::read_to_string(&rec).unwrap(), body, "nothing is repaired automatically");
-    // no record at all: not this warning
+    // a record with no pin (written before the pin existed), and one whose pin no longer matches
+    fs::write(&rec, serde_json::json!({ root: canon }).to_string()).unwrap();
+    sc.doctor(&[]).has("warn", &[manifest, "ah-engine update"]);
+    fs::write(&rec, serde_json::json!({ root: canon, pin: "0".repeat(64) }).to_string()).unwrap();
+    sc.doctor(&[]).has("warn", &[manifest, "ah-engine update"]);
+    // no record at all: its own warning
     fs::remove_file(&rec).unwrap();
-    sc.doctor(&[]).lacks(needle);
+    sc.doctor(&[]).has("warn", &[missing, "ah-engine update"]);
 }

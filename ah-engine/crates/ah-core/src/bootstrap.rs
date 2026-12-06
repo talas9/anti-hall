@@ -67,6 +67,9 @@ pub const ERROR_FILE: &str = "defaults.error";
 pub const INSTALL_FILE: &str = "install.json";
 /// The install record field shared by the bootstrap reader and install writer.
 pub const INSTALL_ROOT_FIELD: &str = "plugin_root";
+/// The install record field holding the manifest pin: the SHA-256 of the recorded root's `defaults.pristine/index.sha256`, written
+/// only by an owner install or update and recomputed at every read ([`owner_installed`]); equals `routine.manifest_field`.
+pub const INSTALL_MANIFEST_FIELD: &str = "manifest_sha256";
 /// The temporary-file suffix of an atomic write made before any defaults are loaded (the same as the shipped
 /// `atomic.tmp_suffix`; a test keeps them equal).
 pub const TMP_SUFFIX: &str = ".tmp";
@@ -191,7 +194,7 @@ pub fn owner_lkg_dir() -> Option<PathBuf> {
 /// it cannot come from settings a caller's plugin root chose; each value equals its shipped setting (`routine.live_hook_files`'s
 /// global entry, `routine.live_hook_command_key`, `routine.live_hook_marker`, `routine.live_hook_home_vars`,
 /// `routine.live_hook_tilde`, `routine.live_hook_depth`, `routine.installed_json`, `routine.plugin_key`'s plugin name), which a
-/// test keeps true. The thin client carries the same value (its own test keeps them equal).
+/// test keeps true. (The thin client no longer carries a copy: only an owner-run engine command writes the record, #1272.)
 pub const LIVE_HOOKS: ah_installrec::LiveHooks<'static> = ah_installrec::LiveHooks {
     hook_files: &[".codex/hooks.json"],
     command_key: "command",
@@ -242,22 +245,66 @@ pub fn registry_conflict() -> Vec<PathBuf> {
 /// What the account's own install record says about the installed plugin, judged at read time (#1282).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Installed {
-    /// The record names a plugin root and it is still [`recorded_root`] (canonical).
+    /// The record names a plugin root, it is still [`recorded_root`] (canonical) and its manifest pin still matches.
     Trusted(PathBuf),
-    /// No record names a root (missing, unreadable, broken, or no root field).
+    /// No record names a root (missing, unreadable, broken, or no root field). Untrusted for agents.
     NoRecord,
-    /// The record names a root that is not [`recorded_root`] now (or nothing resolves, or it has no defaults index): planted or out of
-    /// date, never trusted (the next installer or thin-client start replaces it).
+    /// The record names a root that is not [`recorded_root`] now (or nothing resolves, or it has no defaults index), or its manifest
+    /// pin is missing or does not match the root's manifest: planted, out of date or edited, never trusted. Only an owner-run
+    /// install or update refreshes it ([`StaleWhy`] says which).
     Stale,
+}
+
+/// Why a record read as [`Installed::Stale`], for the doctor's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleWhy {
+    /// The recorded root is not the host's live hook root (a plugin update moved the folder, or the record was planted).
+    Root,
+    /// The record has no manifest pin (a record written before the pin existed): stale for agents until the next owner update.
+    NoPin,
+    /// The manifest pin does not match the recorded root's manifest now (the trusted tree or its manifest was edited).
+    Manifest,
+}
+
+/// The manifest pin of the plugin at `root`: the SHA-256 of its `defaults.pristine/index.sha256`. `None`: no manifest there.
+pub fn manifest_pin(root: &Path) -> Option<String> {
+    let manifest = root.join(PRISTINE_DIR).join(INDEX_FILE).with_extension("sha256");
+    std::fs::read(manifest).ok().map(|b| crate::hex::sha256_hex(&b))
+}
+
+/// [`Installed`] for the account's own install record ([`owner_state_dir`]), with why a stale one is stale.
+pub fn owner_installed_why() -> (Installed, Option<StaleWhy>) {
+    let Some(state) = owner_state_dir() else { return (Installed::NoRecord, None) };
+    let Some(rec) = ah_installrec::root(&state, &INSTALL_NAMES) else { return (Installed::NoRecord, None) };
+    let live = match recorded_root() {
+        Some(live) if has_index(&rec) && same_root(&rec, &live) => live,
+        _ => return (Installed::Stale, Some(StaleWhy::Root)),
+    };
+    let pinned = ah_installrec::read(&state, &INSTALL_NAMES).and_then(|m| m.get(INSTALL_MANIFEST_FIELD).and_then(|v| v.as_str().map(str::to_string)));
+    match (pinned, manifest_pin(&live)) {
+        (None, _) => (Installed::Stale, Some(StaleWhy::NoPin)),
+        (Some(p), Some(now)) if p == now => (Installed::Trusted(live), None),
+        _ => (Installed::Stale, Some(StaleWhy::Manifest)),
+    }
 }
 
 /// [`Installed`] for the account's own install record ([`owner_state_dir`]).
 pub fn owner_installed() -> Installed {
-    let Some(rec) = owner_state_dir().and_then(|d| ah_installrec::root(&d, &INSTALL_NAMES)) else { return Installed::NoRecord };
-    match recorded_root() {
-        Some(live) if has_index(&rec) && same_root(&rec, &live) => Installed::Trusted(live),
-        _ => Installed::Stale,
-    }
+    owner_installed_why().0
+}
+
+static OWNER_CALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record whether THIS process was started by the owner (a human terminal caller, or a call that consumed an owner-force grant): set
+/// once by the command line's role gate. Nothing but an owner call may move the install record's plugin root (#1272); a process the
+/// gate never judged (a hook, the daemon, a library caller) stays not-owner.
+pub fn set_owner_call(owner: bool) {
+    OWNER_CALL.store(owner, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this process is an owner call ([`set_owner_call`]).
+pub fn owner_call() -> bool {
+    OWNER_CALL.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// The INSTALLED plugin root (#1282): the root the account's own install record names, only while it still equals [`recorded_root`]
@@ -298,6 +345,7 @@ mod tests {
     #[test]
     fn the_install_record_names_match_the_shipped_settings() {
         assert_eq!(crate::defaults::text("routine.state_file"), INSTALL_FILE);
+        assert_eq!(crate::defaults::text("routine.manifest_field"), INSTALL_MANIFEST_FIELD);
         assert_eq!(crate::defaults::text("updater.install_record_file"), INSTALL_FILE);
     }
 

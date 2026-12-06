@@ -62,7 +62,10 @@ fn host_home(state: &std::path::Path) -> PathBuf {
 /// the isolated state directory and HOME for the account's own). A run passes `HOME` = [`host_home`].
 fn install_record(state: &std::path::Path, root: &std::path::Path) {
     std::fs::create_dir_all(state).unwrap();
-    let record = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: root.display().to_string() });
+    let record = serde_json::json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: root.display().to_string(),
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(root),
+    });
     std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
     crate::common::host_hooks(&host_home(state), root);
 }
@@ -1622,11 +1625,11 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
     let (code, _, err) =
         run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str()), ("CLAUDE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
     assert_eq!(code, 77, "no record, a host variable names the copy: stays locked: {err}");
-    // control: the live hook root (the host's hook settings name it) keeps the pre-proof gate with no record, so the named file's own
-    // (off) lock answers, as before the proof (the thin client's start and every installer write the record, which closes it)
+    // #1272: even the live hook root gets no pre-proof gate without a record: a missing record is untrusted for agents (only an
+    // owner-run update writes one), so the lock stays on
     crate::common::host_hooks(&host_home(&state), &attacker);
     let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
-    assert_ne!(code, 77, "no record, the live hook root: the pre-proof gate: {err}");
+    assert_eq!(code, 77, "no record, the live hook root: still untrusted: {err}");
 }
 
 /// #1282 fail closed: when the install record names a plugin that cannot be loaded, the gate still runs, but the served harness's
@@ -1649,44 +1652,21 @@ fn with_an_unloadable_installed_plugin_the_role_gate_holds_the_served_harness_lo
     assert!(!none.owner_agent_lock, "a call no harness serves keeps its answer");
 }
 
-/// #1282 with NO install record: only the lineage proof is switched off. A harness whose proof was active drops it and its allow
-/// lists and keeps its own lock; a harness with no proof (DevSwarm) keeps its lock setting and its allow list, exactly as before.
+/// #1272, end to end: a DevSwarm Primary agent runs an owner-level verb with a pinned install record, and is refused with none (a missing
+/// record is untrusted for agents: no pre-proof gate, no carve-out for DevSwarm).
 #[test]
-fn with_no_install_record_only_the_proof_is_off_and_each_harness_keeps_its_own_lock() {
-    use ah_engine::harness::detect::RequestHarness;
-    let mut orca = RequestHarness::default();
-    orca.name = Some("orca".into());
-    orca.owner_agent_lock = true;
-    orca.proof_active = true;
-    orca.proven_primary_verbs = vec!["devswarm archive".into()];
-    orca.agent_owner_allow = vec!["devswarm archive".into()];
-    let h = roles::without_record(orca);
-    assert!(h.owner_agent_lock && !h.proof_active && h.proven_primary_verbs.is_empty() && h.agent_owner_allow.is_empty());
-    let mut devswarm = RequestHarness::default();
-    devswarm.name = Some("devswarm".into());
-    devswarm.agent_owner_allow = vec!["workspace archive".into()];
-    let h = roles::without_record(devswarm);
-    assert!(!h.owner_agent_lock && !h.proof_active && h.agent_owner_allow == ["workspace archive"], "DevSwarm unchanged");
-    let mut locked = RequestHarness::default();
-    locked.name = Some("devswarm".into());
-    locked.owner_agent_lock = true;
-    assert!(roles::without_record(locked).owner_agent_lock, "a harness's own lock is never lifted");
-}
-
-/// #1282, end to end: a DevSwarm Primary agent with no install record runs an owner-level verb exactly as before the proof existed
-/// (the gate does not force DevSwarm's lock on).
-#[test]
-fn a_devswarm_primary_agent_with_no_install_record_behaves_as_before() {
+fn a_devswarm_primary_agent_without_an_install_record_is_locked() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-norecord-db-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("primary.db");
     drop(ah_engine::meshw::store::MeshStore::open(&db).unwrap());
     let primary = [("DEVSWARM_BUILDER_ID", "primary"), ("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_SOURCE_BRANCH", ""), ("CLAUDECODE", "1")];
-    for record in [true, false] {
-        let (code, output, message) = run_recorded(record, &["mesh", "dump", "--db", db.to_str().unwrap()], &primary, "");
-        assert_eq!(code, 0, "record={record}: DevSwarm Primary agent dump: {message}");
-        assert!(output.contains("\"k\":\"registry\""), "record={record}: {output}");
-    }
+    let (code, output, message) = run_recorded(true, &["mesh", "dump", "--db", db.to_str().unwrap()], &primary, "");
+    assert_eq!(code, 0, "with a record: DevSwarm Primary agent dump: {message}");
+    assert!(output.contains("\"k\":\"registry\""), "{output}");
+    let (code, _, message) = run_recorded(false, &["mesh", "dump", "--db", db.to_str().unwrap()], &primary, "");
+    assert_eq!(code, 77, "no record: untrusted for agents: {message}");
+    assert!(message.contains("owner-level verb"), "{message}");
 }
 
 /// #1282, daemon side: owner-force consent resolves the sender by the INSTALLED plugin's harness files whenever the daemon's
@@ -1851,6 +1831,13 @@ fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     crate::common::host_hooks(&home, &plugin());
+    // the owner installed this plugin (a pinned record), so the gate is trusted and names the form (a missing record names none)
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    let record = json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: plugin().display().to_string(),
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(&plugin()),
+    });
+    std::fs::write(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
     // a project folder whose `.codex` links to the home's own (the write lands there), and one whose link's target is missing yet
     let (linked, dangling) = (dir.join("linked"), dir.join("dangling"));
     for d in [&linked, &dangling] {
@@ -1969,6 +1956,67 @@ fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_list
     let (code, out) = agent(&home, &old);
     assert_eq!(code, 77, "a stale record, a caller-chosen old plugin: {out}");
     assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched (stale record)");
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+}
+
+/// #1272: who may move the install record's plugin root: a call that ran and either has no agent evidence (a human terminal) or consumed
+/// an owner-force grant. A refused call and an unforced agent call are never owner calls.
+#[test]
+fn only_a_human_or_a_forced_call_is_an_owner_call() {
+    assert!(roles::is_owner_call(true, false, false), "a human terminal");
+    assert!(roles::is_owner_call(true, true, true), "an agent with a consumed grant");
+    assert!(!roles::is_owner_call(true, true, false), "an unforced agent");
+    assert!(!roles::is_owner_call(false, false, false) && !roles::is_owner_call(false, true, true), "a refused call");
+}
+
+/// #1272: the role gate trusts the install record only while its manifest pin still matches the recorded plugin's
+/// `defaults.pristine/index.sha256`: a mismatch and an old record with no pin are stale, and a missing record is untrusted, for an
+/// agent. A trusted gate names the owner form in its refusal; an untrusted one names none.
+#[test]
+fn a_manifest_mismatch_an_unpinned_record_and_a_missing_record_are_untrusted_for_agents() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-pin-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let state = dir.join("state");
+    let home = host_home(&state);
+    std::fs::create_dir_all(&state).unwrap();
+    crate::common::host_hooks(&home, &plugin());
+    let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
+    let trusted = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
+    let untrusted = ah_engine::defaults::render("roles.msg_agent_owner_form_untrusted", &[("verb", &"install-codex")]);
+    let agent = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+            .args(["install-codex", "--global"])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("AH_ENGINE_DIR", &state)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+            .env("CLAUDECODE", "1")
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let root = plugin().display().to_string();
+    let field = ah_engine::bootstrap::INSTALL_ROOT_FIELD;
+    let pin = ah_engine::bootstrap::INSTALL_MANIFEST_FIELD;
+    std::fs::write(&rec, json!({ field: root, pin: ah_engine::bootstrap::manifest_pin(&plugin()) }).to_string()).unwrap();
+    let (code, out) = agent();
+    assert!(code == 77 && out.contains(&trusted) && !out.contains(&untrusted), "a pinned record is trusted: {out}");
+    for (what, record) in
+        [("an old record with no pin", json!({ field: root })), ("a pin that does not match the manifest", json!({ field: root, pin: "0".repeat(64) }))]
+    {
+        std::fs::write(&rec, record.to_string()).unwrap();
+        let (code, out) = agent();
+        assert!(code == 77 && out.contains(&untrusted), "{what} is stale for agents: {out}");
+    }
+    std::fs::remove_file(&rec).unwrap();
+    let (code, out) = agent();
+    assert!(code == 77 && out.contains(&untrusted), "a missing record is untrusted for agents: {out}");
     std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
 }
 

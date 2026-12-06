@@ -2141,6 +2141,10 @@ value = "--source"
 doc = "The engine flag that makes the routine act (without it, it only plans)."
 value = "--yes"
 
+[updater.engine_flag_auto]
+doc = "The engine flag that marks an automatic run (passed through from `ah-hook update --auto`): the routine then never moves the install record's plugin root (#1272). Equals `routine.flag_auto`."
+value = "--auto"
+
 [updater.engine_flag_force]
 doc = "The engine flag that allows a downgrade (passed through from `ah-hook update --force`)."
 value = "--force"

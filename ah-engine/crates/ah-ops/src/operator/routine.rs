@@ -55,6 +55,8 @@ struct Opts {
     yes: bool,
     force: bool,
     leftovers: bool,
+    /// A scheduled or session-start run (`--auto`): it never moves the install record's plugin root, whoever started it (#1272).
+    auto: bool,
     json: bool,
 }
 
@@ -89,6 +91,7 @@ fn parse(p: &Parsed) -> Result<Opts, String> {
             x if x == flag("yes") => o.yes = true,
             x if x == flag("force") => o.force = true,
             x if x == flag("allow_leftovers") => o.leftovers = true,
+            x if x == flag("auto") => o.auto = true,
             "--json" => {}
             other => return Err(defaults::render("routine.msg_bad_arg", &[("arg", &other)])),
         }
@@ -332,8 +335,15 @@ fn sha_of(p: &Path) -> Option<String> {
 
 // ---- the install record -----------------------------------------------------------------------------------------------------
 
-fn record_path(tg: &Target) -> PathBuf {
-    tg.state.join(t("routine.state_file"))
+/// The directory the install record lives in: the account's own engine state directory ([`crate::bootstrap::owner_state_dir`]), the
+/// one the role gate READS it from, so every writer and the reader always agree (#1272). Falls back to the engine's state directory
+/// only when no account home resolves.
+fn record_dir() -> PathBuf {
+    crate::bootstrap::owner_state_dir().unwrap_or_else(paths::dir)
+}
+
+fn record_path() -> PathBuf {
+    record_dir().join(t("routine.state_file"))
 }
 
 /// The install record's names for the one shared writer (#1282): the shipped file name and atomic-write suffix, and the plugin-root
@@ -343,8 +353,8 @@ pub(crate) fn record_names() -> ah_installrec::Names<'static> {
 }
 
 /// Write `record` (a JSON object) as the whole install record of `tg` through the one writer every install path shares (#1282).
-fn write_record(tg: &Target, record: &Value) -> std::io::Result<()> {
-    ah_installrec::write(&tg.state, &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
+fn write_record(record: &Value) -> std::io::Result<()> {
+    ah_installrec::write(&record_dir(), &record_names(), record.as_object().cloned().unwrap_or_default(), ah_installrec::Mode::Replace)
 }
 
 /// What an install or rollback may record as the plugin root (#1282 R10).
@@ -353,15 +363,15 @@ enum RootChoice {
     Set(PathBuf),
     /// Nothing resolves: record no root of its own (the record's current root, if any, stays).
     Keep,
-    /// Two enabled registry entries name two roots and the record names neither: refuse, with the owner's message.
-    Refuse(String),
+    /// Two enabled registry entries name two roots and the record names neither: an install refuses, a rollback warns.
+    Conflict { roots: String, record: String },
 }
 
-/// The plugin root the install record names after an install or a rollback (#1282): [`crate::bootstrap::recorded_root_source`], the root
-/// the host's own hook configuration runs hooks from, and nothing a variable, flag or the record itself says. A registry root replaces
-/// the recorded one only while exactly one entry is enabled; with several enabled the record is kept when it names one of them, else
-/// the install is refused (printing every root and how to settle it).
-fn root_choice(tg: &Target) -> RootChoice {
+/// The plugin root the host says is live after an install or a rollback (#1282): [`crate::bootstrap::recorded_root_source`], the root
+/// the host's own hook configuration runs hooks from, and nothing a variable, flag or the record itself says. A registry root is
+/// taken only while exactly one entry is enabled; with several enabled the record is kept when it names one of them, else it is a
+/// conflict. WHETHER the record moves onto it is [`with_recorded_root`]'s call, never this one's.
+fn root_choice() -> RootChoice {
     if let Some((r, _)) = crate::bootstrap::recorded_root_source() {
         return RootChoice::Set(r);
     }
@@ -369,37 +379,73 @@ fn root_choice(tg: &Target) -> RootChoice {
     if roots.is_empty() {
         return RootChoice::Keep;
     }
-    let current = ah_installrec::root(&tg.state, &record_names());
+    let current = ah_installrec::root(&record_dir(), &record_names());
     if current.as_ref().is_some_and(|c| roots.iter().any(|r| ah_installrec::same_dir(c, r))) {
         return RootChoice::Keep;
     }
     let list = roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ");
     let rec = current.map_or_else(|| t("routine.word_none").to_string(), |c| c.display().to_string());
-    RootChoice::Refuse(defaults::render("routine.msg_root_ambiguous", &[("roots", &list), ("record", &rec)]))
+    RootChoice::Conflict { roots: list, record: rec }
 }
 
-/// `record` with the plugin root [`root_choice`] settled: the chosen root, else (`Keep`/`Refuse`) the root the record names now.
-fn with_recorded_root(tg: &Target, mut record: Value) -> Value {
-    let root = match root_choice(tg) {
-        RootChoice::Set(r) => Some(r),
-        RootChoice::Keep | RootChoice::Refuse(_) => ah_installrec::root(&tg.state, &record_names()),
+/// `record` with its plugin root and manifest pin settled. THE ONLY code that moves the root (#1272): it moves onto the host's live
+/// root only for an owner call ([`crate::bootstrap::owner_call`]: a human terminal caller, or a call that consumed an owner-force
+/// grant) that is not an `--auto` run, and then pins the new root's manifest ([`crate::bootstrap::manifest_pin`]) and prints
+/// `recorded root: X (was Y)`. Any other caller keeps the recorded root and pin (so the record only goes stale, which fails closed),
+/// still writes the version fields, and prints the conflict when the host's live root differs.
+fn with_recorded_root(mut record: Value, auto: bool, log: &mut Log) -> Value {
+    let before = ah_installrec::read(&record_dir(), &record_names()).unwrap_or_default();
+    let current = ah_installrec::root(&record_dir(), &record_names());
+    let current_pin = before.get(crate::bootstrap::INSTALL_MANIFEST_FIELD).cloned();
+    let owner = crate::bootstrap::owner_call() && !auto;
+    let none = || t("routine.word_none").to_string();
+    let (root, pin) = match root_choice() {
+        RootChoice::Set(live) if owner => {
+            if !current.as_ref().is_some_and(|c| ah_installrec::same_dir(c, &live)) {
+                let was = current.as_ref().map_or_else(none, |c| c.display().to_string());
+                log.say(defaults::render("routine.msg_root_moved", &[("root", &live.display()), ("was", &was)]));
+            }
+            let pin = crate::bootstrap::manifest_pin(&live).map(Value::String);
+            (Some(live), pin)
+        }
+        RootChoice::Set(live) => {
+            if !current.as_ref().is_some_and(|c| ah_installrec::same_dir(c, &live)) {
+                let kept = current.as_ref().map_or_else(none, |c| c.display().to_string());
+                log.say(defaults::render("routine.msg_root_kept", &[("kept", &kept), ("live", &live.display())]));
+            }
+            (current, current_pin)
+        }
+        RootChoice::Keep | RootChoice::Conflict { .. } => (current, current_pin),
     };
-    if let (Some(r), Some(o)) = (root, record.as_object_mut()) {
-        o.insert(crate::bootstrap::INSTALL_ROOT_FIELD.to_string(), json!(r));
+    if let Some(o) = record.as_object_mut() {
+        if let Some(r) = root {
+            o.insert(crate::bootstrap::INSTALL_ROOT_FIELD.to_string(), json!(r));
+        }
+        if let Some(p) = pin {
+            o.insert(crate::bootstrap::INSTALL_MANIFEST_FIELD.to_string(), p);
+        }
     }
     record
 }
 
-/// The refusal text when an install or rollback must not run because the recorded root cannot be settled (see [`RootChoice::Refuse`]).
-fn root_refusal(tg: &Target) -> Option<String> {
-    match root_choice(tg) {
-        RootChoice::Refuse(m) => Some(m),
+/// The refusal text when an install must not run because the recorded root cannot be settled (see [`RootChoice::Conflict`]).
+fn root_refusal() -> Option<String> {
+    match root_choice() {
+        RootChoice::Conflict { roots, record } => Some(defaults::render("routine.msg_root_ambiguous", &[("roots", &roots), ("record", &record)])),
         _ => None,
     }
 }
 
-fn read_record(tg: &Target) -> Value {
-    std::fs::read_to_string(record_path(tg)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+/// The warning a rollback prints for the same conflict: it proceeds, and the record keeps the root it names.
+fn root_warning() -> Option<String> {
+    match root_choice() {
+        RootChoice::Conflict { roots, record } => Some(defaults::render("routine.msg_rollback_root_conflict", &[("roots", &roots), ("record", &record)])),
+        _ => None,
+    }
+}
+
+fn read_record() -> Value {
+    std::fs::read_to_string(record_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
 
 fn mtime_s(p: &Path) -> u64 {
@@ -415,7 +461,7 @@ struct Running {
 }
 
 fn running(tg: &Target, scratch: &Path) -> Running {
-    let rec = read_record(tg);
+    let rec = read_record();
     let sha = sha_of(&tg.engine);
     let same_as_record = sha.is_some() && rec["sha"].as_str() == sha.as_deref();
     let status = client::status_value();
@@ -1249,9 +1295,8 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(t("routine.line_dry").to_string());
         return (Done::Ok, json!({"action": "rollback", "dry_run": true, "deploy": dir.display().to_string()}));
     }
-    if let Some(m) = root_refusal(&tg) {
-        log.say(m.clone());
-        return (Done::Failed, json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": [m]}));
+    if let Some(m) = root_warning() {
+        log.say(m); // a rollback restores files and the version fields: a root conflict is told, never a reason to leave a broken install
     }
     // An explicitly identified install can be interrupted before it prepares its commit. No live files changed in that state.
     if o.deploy.is_some() {
@@ -1286,13 +1331,14 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
                     .map(|m| m["from"].clone())
                     .unwrap_or(Value::Null);
                 let record = with_recorded_root(
-                    &tg,
                     json!({
                         "version": from["version"], "sha": sha, "source": from["source"].as_str().unwrap_or(t("routine.source_manual")),
                         "time": now_s(), "built_at": mtime_s(&tg.engine), "rolled_back_from": dir.display().to_string(),
                     }),
+                    o.auto,
+                    log,
                 );
-                if let Err(e) = write_record(&tg, &record) {
+                if let Err(e) = write_record(&record) {
                     log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
                 }
                 log.say(defaults::render("routine.line_rollback_ok", &[("sha", &short(&sha))]));
@@ -1338,7 +1384,7 @@ fn install(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(t("routine.line_check_failed").to_string());
         return (Done::Failed, json!({"action": "install", "problems": pre.problems}));
     }
-    if let Some(m) = root_refusal(&tg) {
+    if let Some(m) = root_refusal() {
         log.say(m.clone());
         return (Done::Failed, json!({"action": "install", "problems": [m]}));
     }
@@ -1564,14 +1610,15 @@ fn do_install(
     }
     let kept = prune_deploys(tg, &jdir);
     let record = with_recorded_root(
-        tg,
         json!({
             "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
             "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
             "deploy": jdir.display().to_string(),
         }),
+        o.auto,
+        log,
     );
-    if let Err(e) = write_record(tg, &record) {
+    if let Err(e) = write_record(&record) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
     }
     log.say(sweep::retained_summary(&tg.state));
@@ -1644,7 +1691,7 @@ pub fn engine_facts() -> Value {
     let scratch = std::env::temp_dir().join(format!("{}{}", t("routine.scratch_prefix"), std::process::id()));
     let made = std::fs::create_dir_all(scratch.join("home")).is_ok();
     let cur = running(&tg, &scratch);
-    let rec = read_record(&tg);
+    let rec = read_record();
     let latest = if tg.hook.is_file() && made {
         let args: Vec<&str> = defaults::list("routine.release_check_args");
         let root = tg.roots.first().cloned().or_else(defaults::root);
@@ -1673,6 +1720,53 @@ pub fn engine_facts() -> Value {
         "build_version": cur.version, "sha": cur.sha, "source": cur.source, "release_newer": release_newer,
         "installed_at": rec["time"], "previous": rec["previous"], "latest_release": latest,
     })
+}
+
+/// The owner's `install-codex --global`: record the host's live hook root and pin its manifest, the one write besides
+/// [`with_recorded_root`] (#1272; the global form is owner-only, a project-scope install never calls this). A root only the Claude
+/// plugin registry chose never replaces a record that names another one; a record that cannot be read is left alone. Returns the
+/// `recorded root: X (was Y)` line when the root changed, `None` when nothing was written or nothing changed.
+pub(crate) fn record_live_root_for_owner() -> std::io::Result<Option<String>> {
+    if !crate::bootstrap::owner_call() {
+        return Ok(None);
+    }
+    let Some((live, source)) = crate::bootstrap::recorded_root_source() else { return Ok(None) };
+    let (dir, names) = (record_dir(), record_names());
+    let current = match ah_installrec::load(&dir, &names) {
+        ah_installrec::Record::Unreadable => return Ok(None),
+        ah_installrec::Record::Found(m) => m.get(names.root_field).and_then(Value::as_str).filter(|r| !r.is_empty()).map(PathBuf::from),
+        ah_installrec::Record::Missing | ah_installrec::Record::Unparseable => None,
+    };
+    let moved = !current.as_ref().is_some_and(|c| ah_installrec::same_dir(c, &live));
+    if moved && current.is_some() && source == ah_installrec::Source::Registry {
+        return Ok(None);
+    }
+    let mut fields = serde_json::Map::new();
+    fields.insert(names.root_field.to_string(), json!(live));
+    if let Some(pin) = crate::bootstrap::manifest_pin(&live) {
+        fields.insert(crate::bootstrap::INSTALL_MANIFEST_FIELD.to_string(), Value::String(pin));
+    }
+    ah_installrec::write(&dir, &names, fields, ah_installrec::Mode::Merge)?;
+    Ok(moved.then(|| {
+        let was = current.map_or_else(|| t("routine.word_none").to_string(), |c| c.display().to_string());
+        defaults::render("routine.msg_root_moved", &[("root", &live.display()), ("was", &was)])
+    }))
+}
+
+/// The owner's plain `update` (the plugin update; no new binary to install): bring the install record's root and manifest pin in step
+/// with the host's live hook root, keeping every other field (#1272). This is how a stale record is refreshed after a Claude plugin
+/// update moved the plugin folder, with the engine build unchanged. It goes through [`with_recorded_root`], so only an owner call
+/// moves anything; any other caller changes nothing. Prints the `recorded root: X (was Y)` line when the root changed.
+pub fn refresh_record_for_owner() {
+    if !crate::bootstrap::owner_call() {
+        return;
+    }
+    let fields = read_record().as_object().cloned().map_or_else(|| json!({}), Value::Object);
+    let mut log = Log { json: false, lines: Vec::new() };
+    let record = with_recorded_root(fields, false, &mut log);
+    if let Err(e) = write_record(&record) {
+        log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
+    }
 }
 
 #[cfg(test)]

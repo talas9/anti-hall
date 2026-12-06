@@ -439,32 +439,28 @@ fn cwd_writes_owner_home(folder: &str) -> bool {
 /// afterwards. The harness files, the matrix, the lock and proof keys, the owner-force and proof reply texts and the pristine twins
 /// are all read from it. The record is trusted only while it still names the host's live hook root ([`crate::bootstrap::recorded_root`],
 /// read at every gate call); a record naming any other root fails closed. With no install record (missing or broken; a broken one is
-/// warned about on every read) the gate runs on the active snapshot as it did before the proof existed ONLY when that snapshot is the
-/// live hook root ([`without_record`]: only a lineage proof is switched off, with its allow lists; every harness keeps its own lock, so
-/// DevSwarm is unchanged); a root a flag, a plugin-root variable or the cache chose fails closed. An install record whose plugin cannot
-/// be loaded fails closed too ([`fail_closed`]: the served harness's lock on, its proof off).
+/// warned about on every read) the gate fails closed too ([`fail_closed`]: the served harness's lock on, its proof off): a record is
+/// only ever written by an owner-run install or update (#1272), and a record with no manifest pin (an older one) or a pin that no
+/// longer matches the root's manifest is stale, so it fails closed as well. An install record whose plugin cannot
+/// be loaded fails closed too.
 pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
     let root = match crate::bootstrap::owner_installed() {
         crate::bootstrap::Installed::Trusted(root) => root,
-        // a record naming a root that is no longer the host's live hook root (planted, or out of date until the next installer or
-        // thin-client start): never trusted, the served harness fails closed
+        // a record naming a root that is no longer the host's live hook root, or whose manifest pin does not match (planted, edited,
+        // or out of date until the owner's next update): never trusted, the served harness fails closed
         crate::bootstrap::Installed::Stale => {
             crate::metrics::bump("role_gate_installed_root", &[("outcome", "stale_record")]);
             return gate_on(verb, args, consume, proven, Trust::Untrusted);
         }
+        // no record names the installed plugin (missing, unreadable or broken; a broken one is warned about on every read): untrusted for
+        // agents, never the pre-proof gate. Only an owner-run engine update writes the record (#1272), so a host that has none fails
+        // closed until the owner runs it.
         crate::bootstrap::Installed::NoRecord => {
             if crate::bootstrap::owner_record_unparseable() {
                 warn_record_broken();
             }
-            // no record names the installed plugin: only the host's live hook root keeps the pre-proof gate; a root a flag, a plugin-root
-            // variable or a cache chose could carry any lock switch, so the served harness fails closed
-            let live = crate::bootstrap::recorded_root();
-            if !defaults::root().zip(live).is_some_and(|(r, l)| crate::bootstrap::same_root(&r, &l)) {
-                crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record_override")]);
-                return gate_on(verb, args, consume, proven, Trust::Untrusted);
-            }
             crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record")]);
-            return gate_on(verb, args, consume, proven, Trust::NoRecord);
+            return gate_on(verb, args, consume, proven, Trust::Untrusted);
         }
     };
     if on_installed_root(&root) {
@@ -515,26 +511,11 @@ pub fn fail_closed(mut h: RequestHarness) -> RequestHarness {
     h
 }
 
-/// The served harness of a gate with NO install record (#1282: an install made before the record, until the thin client's start or
-/// an installer writes it): the gate as it was before the lineage proof. A harness whose proof was active loses the proof and its
-/// allow lists (no proof can be trusted without the installed files, and no role lookup replaces it); every harness keeps its own
-/// owner lock, and a harness with no proof (DevSwarm) keeps its allow list, so it behaves exactly as before.
-pub fn without_record(mut h: RequestHarness) -> RequestHarness {
-    if h.proof_active {
-        h.proof_active = false;
-        h.proven_primary_verbs.clear();
-        h.agent_owner_allow.clear();
-    }
-    h
-}
-
 /// Which files [`gate`] judges a call with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trust {
     /// The installed plugin's.
     Installed,
-    /// No install record names a plugin ([`without_record`]).
-    NoRecord,
     /// A record names a plugin that could not be loaded ([`fail_closed`]).
     Untrusted,
 }
@@ -562,7 +543,6 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     );
     let h = match trust {
         Trust::Installed => h,
-        Trust::NoRecord => without_record(h),
         Trust::Untrusted => fail_closed(h),
     };
     let agent = h.owner_agent_lock && walked;
@@ -577,7 +557,23 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
             .map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
     });
     let judged = depth_hint(verb, judged, ancestry, marked);
-    forced_gate(verb, &args, forced, child_caller(&env, &h), judged, consume)
+    // who is the owner for the install record (#1272): a caller no agent ancestry or marker names (a human terminal), or one whose
+    // forced call consumed the owner-force grant. Nothing else may move the record's plugin root.
+    let granted = std::cell::Cell::new(false);
+    let consume_noting = |v: &str, a: &[String]| {
+        let ok = consume(v, a);
+        granted.set(ok);
+        ok
+    };
+    let verdict = forced_gate(verb, &args, forced, child_caller(&env, &h), judged, &consume_noting);
+    crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get()));
+    verdict
+}
+
+/// Whether a call the gate judged is an OWNER call for the install record (#1272): it ran (`ok`), and either no agent evidence names
+/// the caller (`walked` false: a human terminal) or its forced call consumed the owner-force grant (`granted`).
+pub fn is_owner_call(ok: bool, walked: bool, granted: bool) -> bool {
+    ok && (!walked || granted)
 }
 
 /// A refusal of a caller whose ONLY agent evidence is an ancestry walk that ran out of depth (more than

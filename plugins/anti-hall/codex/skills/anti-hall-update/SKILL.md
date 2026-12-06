@@ -64,9 +64,15 @@ Do not force-pull, rebase, or delete plugin cache directories. If the update hel
 
 A Claude plugin update installs into a new versioned folder, so the engine's install record (the plugin root the role gate reads its
 harness files from) names a folder the host no longer runs. The gate then fails closed (agents are refused owner verbs) and
-`ah-engine doctor` shows an "install record is stale" warning. Nothing heals it automatically: the owner runs `ah-engine update`
-from a terminal, which records the new root. With two enabled `anti-hall@*` plugin entries naming two roots, the update refuses
-and prints both roots: disable the entry you do not run (or register the one you run in `~/.codex/hooks.json`), then run it again.
+`ah-engine doctor` shows an "install record is stale" warning. Nothing heals it automatically, and nothing an agent or a hook can run moves it: only an update the owner runs in a terminal (or
+with owner force) records the new root and pins the plugin's manifest (`defaults.pristine/index.sha256`). A record with no manifest pin
+(one written before the pin existed), a pin that no longer matches the plugin on disk, and a missing record all fail closed the same
+way until then; `ah-engine doctor` says which. The owner runs `ah-engine update` from a terminal, which records the new root and
+prints `recorded root: X (was Y)`. A scheduled `--auto` update, a session start and an agent-run update never move it (they keep
+the root, write the version fields and print why). With two enabled `anti-hall@*` plugin entries naming two roots, an install refuses
+and prints both roots (a rollback only warns): disable the entry you do not run (or register the one you run in `~/.codex/hooks.json`), then run it again.
+Known residual: a human terminal caller is judged by the process ancestry, so a process an agent detaches from its harness reads as a
+human (owner-force consent is the other route); the manifest pin stops an agent from editing the trusted tree plus its own manifest.
 
 ## DevSwarm ingest daemon durability (auto-heal, gated, fail-open)
 

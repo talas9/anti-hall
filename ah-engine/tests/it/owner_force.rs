@@ -146,7 +146,10 @@ fn run(argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     std::fs::create_dir_all(dir.join("home")).unwrap();
     // the engine's install record naming the plugin under test (#1282: the role gate reads the installed plugin)
     std::fs::create_dir_all(dir.join("state")).unwrap();
-    let record = serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: plugin().display().to_string() });
+    let record = serde_json::json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: plugin().display().to_string(),
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(&plugin()),
+    });
     std::fs::write(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
     let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)

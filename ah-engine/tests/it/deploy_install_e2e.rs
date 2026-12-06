@@ -162,22 +162,65 @@ impl Lab {
     }
 
     fn install_with(&self, deploy: &Path, extra: &[(&str, &Path)]) -> (i32, serde_json::Value, String) {
-        let output = self
-            .command()
-            .envs(extra.iter().copied())
-            .args(["update", "--from-local"])
-            .arg(&self.top)
-            .args(["--engine-bin", BIN, "--tree"])
-            .arg(&self.source)
-            .arg("--deploy-dir")
-            .arg(deploy)
-            .args(["--yes", "--force", "--json"])
-            .output()
-            .unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        let report = String::from_utf8_lossy(&output.stdout).lines().rev().find_map(|line| serde_json::from_str(line).ok()).unwrap_or_default();
-        (output.status.code().unwrap_or(-1), report, text)
+        self.install_as(Who::Plain, deploy, extra, &[])
     }
+
+    /// The install routine run by `who` (see [`Who`]), with more routine flags.
+    fn install_as(&self, who: Who, deploy: &Path, extra: &[(&str, &Path)], flags: &[&str]) -> (i32, serde_json::Value, String) {
+        let mut args: Vec<std::ffi::OsString> = vec!["update".into(), "--from-local".into(), self.top.clone().into(), "--engine-bin".into(), BIN.into()];
+        args.extend(["--tree".into(), self.source.clone().into(), "--deploy-dir".into(), deploy.into(), "--yes".into(), "--force".into(), "--json".into()]);
+        args.extend(flags.iter().map(Into::into));
+        let (code, stdout, text) = self.run_as(who, extra, &args);
+        let report = stdout.lines().rev().find_map(|line| serde_json::from_str(line).ok()).unwrap_or_default();
+        (code, report, text)
+    }
+
+    /// `update --rollback` of `deploy`, run by `who`.
+    fn rollback_as(&self, who: Who, deploy: &Path) -> (i32, String) {
+        let args: Vec<std::ffi::OsString> = vec!["update".into(), "--rollback".into(), "--deploy-dir".into(), deploy.into(), "--yes".into(), "--json".into()];
+        let (code, _, text) = self.run_as(who, &[], &args);
+        (code, text)
+    }
+
+    /// Run the engine with `args` as `who`: the exit code, stdout, and stdout plus stderr.
+    fn run_as(&self, who: Who, extra: &[(&str, &Path)], args: &[std::ffi::OsString]) -> (i32, String, String) {
+        match who {
+            Who::Plain | Who::Agent => {
+                let mut cmd = self.command();
+                cmd.envs(extra.iter().copied());
+                if who == Who::Agent {
+                    // an agent marker (the walk counts it), with the role guard's switch off so the gate lets the call through unforced
+                    cmd.env("CLAUDECODE", "1").env("ANTIHALL_ROLE_GUARD", "0");
+                }
+                let output = cmd.args(args).output().unwrap();
+                let out = String::from_utf8_lossy(&output.stdout).into_owned();
+                let text = format!("{out}{}", String::from_utf8_lossy(&output.stderr));
+                (output.status.code().unwrap_or(-1), out, text)
+            }
+            Who::Human => {
+                let mut cmd = self.command();
+                cmd.envs(extra.iter().copied()).args(args);
+                self.detached(cmd)
+            }
+        }
+    }
+
+    /// Run `cmd` as a plain terminal user would ([`common::human_output`]: detached, so no agent harness is among its ancestors, whatever
+    /// started this test). Returns the exit code, stdout, and stdout plus stderr.
+    fn detached(&self, cmd: Command) -> (i32, String, String) {
+        let o = common::human_output(&cmd);
+        let (stdout, stderr) = (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned());
+        (o.status.code().unwrap_or(-1), stdout.clone(), format!("{stdout}{stderr}"))
+    }
+}
+
+/// Who runs an engine call in a test: `Plain` (whatever starts the test, the walk judges it), `Human` (a detached terminal user: no agent
+/// ancestor), `Agent` (a harness marker in the environment, the role guard off so the unforced call is let through).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Who {
+    Plain,
+    Human,
+    Agent,
 }
 
 impl Drop for Lab {
@@ -240,9 +283,10 @@ fn public_install_retires_a_dropped_lib_and_user_files_while_jev_is_unreachable(
     assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(BIN).unwrap());
 }
 
-/// #1282: the routine's install and its rollback write the install record through the one shared writer, atomically (no temporary
-/// file left), naming ONLY the root the host's own hook settings run hooks from (`bootstrap::recorded_root`): no hook settings, no root
-/// (whatever `AH_DEPLOY_ROOTS` or a plugin-root variable names); a planted root is replaced by the live one on the next write.
+/// #1282, #1272: the routine's install and its rollback write the install record through the one shared writer, atomically (no
+/// temporary file left), naming ONLY the root the host's own hook settings run hooks from (`bootstrap::recorded_root`) and only for an
+/// owner-run call (here a detached terminal user): no hook settings, no root (whatever `AH_DEPLOY_ROOTS` or a plugin-root variable
+/// names); a planted root is replaced by the live one on the owner's next write, which also pins the root's manifest.
 #[test]
 fn the_routine_install_and_rollback_record_only_the_live_hook_root() {
     let lab = Lab::new("record");
@@ -258,29 +302,108 @@ fn the_routine_install_and_rollback_record_only_the_live_hook_root() {
             .any(|e| e.file_name().to_string_lossy().starts_with(&format!("{}{}", ah_engine::bootstrap::INSTALL_FILE, ah_engine::bootstrap::TMP_SUFFIX)))
     };
     // no host hook settings: the install root AH_DEPLOY_ROOTS and the host variable name is never recorded
-    let (code, _, text) = lab.install_with(&lab.top.join("transaction"), &[("CLAUDE_PLUGIN_ROOT", &lab.root)]);
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[("CLAUDE_PLUGIN_ROOT", &lab.root)], &[]);
     assert_eq!(code, 0, "{text}");
     let first = record();
     assert_eq!(root_of(&first), None, "no hook settings, no root: {first}");
     assert!(first["sha"].is_string() && first["rolled_back_from"].is_null(), "{first}");
     assert!(no_tmp());
-    // the host's hook settings name the live root: recorded, whatever plugin-root variable the call carries
+    // the host's hook settings name the live root: recorded and pinned, whatever plugin-root variable the call carries
     common::host_hooks(&lab.home, &lab.root);
     let second = lab.top.join("transaction-2");
-    let (code, _, text) = lab.install_with(&second, &[("CLAUDE_PLUGIN_ROOT", &lab.source)]);
+    let (code, _, text) = lab.install_as(Who::Human, &second, &[("CLAUDE_PLUGIN_ROOT", &lab.source)], &[]);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(root_of(&record()), live, "the live hook root is recorded");
-    // a planted root is replaced by the rollback's write (the record's own root is never carried over)
+    let rec = record();
+    assert_eq!(root_of(&rec), live, "the live hook root is recorded");
+    assert_eq!(
+        rec[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD].as_str(),
+        ah_engine::bootstrap::manifest_pin(&lab.root).as_deref(),
+        "the manifest pin of the recorded root is written: {rec}"
+    );
+    // a planted root is replaced by the owner's rollback write (the record's own root is never carried over)
     let mut planted = record();
     planted[ah_engine::bootstrap::INSTALL_ROOT_FIELD] = serde_json::json!(lab.source);
     std::fs::write(lab.state.join(ah_engine::bootstrap::INSTALL_FILE), planted.to_string()).unwrap();
-    let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&second).args(["--yes", "--json"]).output().unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success(), "{text}");
+    let (code, text) = lab.rollback_as(Who::Human, &second);
+    assert_eq!(code, 0, "{text}");
     let rolled = record();
     assert!(rolled["rolled_back_from"].is_string(), "{rolled}");
     assert_eq!(root_of(&rolled), live, "{rolled}");
     assert!(no_tmp());
+}
+
+/// #1272: an owner-run update moves the root, prints `recorded root: X (was Y)` and pins the manifest; the same update run by an agent
+/// (unforced) or by an `--auto` run keeps the recorded root and the pin, still writes the version fields, and prints the conflict.
+#[test]
+fn only_an_owner_run_update_moves_the_recorded_root() {
+    let lab = Lab::new("owner-moves");
+    let rec_path = lab.state.join(ah_engine::bootstrap::INSTALL_FILE);
+    let record = || -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(&rec_path).unwrap_or_default()).unwrap_or_default() };
+    let field = ah_engine::bootstrap::INSTALL_ROOT_FIELD;
+    let root_of = |r: &serde_json::Value| r[field].as_str().and_then(|p| std::fs::canonicalize(p).ok());
+    let (live, old) = (std::fs::canonicalize(&lab.root).unwrap(), lab.top.join("old-root"));
+    copy_tree(&lab.runtime, &old);
+    common::host_hooks(&lab.home, &lab.root);
+    let plant = |pin: &str| {
+        std::fs::write(&rec_path, serde_json::json!({ field: old, ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: pin, "version": "0" }).to_string()).unwrap()
+    };
+    let kept = old.display().to_string(); // the record names it as planted
+    // an agent (unforced): the root and the pin stay, the version fields are written, the conflict is printed
+    plant("pin-before");
+    let (code, _, text) = lab.install_as(Who::Agent, &lab.top.join("t-agent"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    let rec = record();
+    assert_eq!(root_of(&rec), std::fs::canonicalize(&old).ok(), "an agent run keeps the root: {rec}");
+    assert_eq!(rec[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD], "pin-before", "and the pin: {rec}");
+    assert!(rec["sha"].is_string(), "the version fields are still written: {rec}");
+    assert!(text.contains(&kept) && text.contains(&live.display().to_string()) && text.contains("keeps its plugin root"), "the conflict is printed: {text}");
+    // an `--auto` run, even by a terminal user: the same
+    plant("pin-before");
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("t-auto"), &[], &["--auto"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(root_of(&record()), std::fs::canonicalize(&old).ok(), "an --auto run keeps the root");
+    // the owner (a terminal user): the root moves, the line is printed, the manifest is pinned
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("t-owner"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    let rec = record();
+    assert_eq!(root_of(&rec), Some(live.clone()), "{rec}");
+    assert!(text.contains("recorded root: ") && text.contains(&format!("(was {kept})")), "the line is printed: {text}");
+    assert_eq!(rec[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD].as_str(), ah_engine::bootstrap::manifest_pin(&lab.root).as_deref(), "{rec}");
+    // an agent on a host with no record: no root is invented
+    std::fs::remove_file(&rec_path).unwrap();
+    let (code, _, text) = lab.install_as(Who::Agent, &lab.top.join("t-first"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(root_of(&record()), None, "a first install by an agent records no root");
+}
+
+/// #1272: a rollback under a root conflict (two enabled registry entries, the record naming neither) warns and proceeds.
+#[test]
+fn a_rollback_under_a_root_conflict_warns_and_proceeds() {
+    let lab = Lab::new("rollback-conflict");
+    let other = lab.top.join("other-root");
+    copy_tree(&lab.runtime, &other);
+    let first = lab.top.join("t-one");
+    let (code, _, text) = lab.install_as(Who::Human, &first, &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    let second = lab.top.join("t-two");
+    let (code, _, text) = lab.install_as(Who::Human, &second, &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    let l = ah_engine::bootstrap::LIVE_HOOKS;
+    let write = |p: std::path::PathBuf, v: serde_json::Value| {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, v.to_string()).unwrap();
+    };
+    let plugins = serde_json::json!({ "anti-hall@a": [{ (l.registry_path): lab.root }], "anti-hall@b": [{ (l.registry_path): other }] });
+    write(lab.home.join(l.registry), serde_json::json!({ (l.registry_plugins): plugins }));
+    write(lab.home.join(l.enabled_file), serde_json::json!({ (l.enabled_key): { "anti-hall@a": true, "anti-hall@b": true } }));
+    let planted = lab.source.display().to_string();
+    write(lab.state.join(ah_engine::bootstrap::INSTALL_FILE), serde_json::json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: planted, "version": "0" }));
+    let (code, text) = lab.rollback_as(Who::Human, &second);
+    assert_eq!(code, 0, "a rollback warns and proceeds: {text}");
+    assert!(text.contains("warning") && text.contains(&std::fs::canonicalize(&other).unwrap().display().to_string()), "{text}");
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(lab.state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap()).unwrap();
+    assert!(rec["rolled_back_from"].is_string(), "the rollback ran: {rec}");
+    assert_eq!(rec[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str(), Some(planted.as_str()), "the record keeps its root: {rec}");
 }
 
 /// #1282 round 10: a root the Claude plugin registry chose replaces a different recorded root only while exactly ONE `anti-hall@*`
@@ -315,29 +438,29 @@ fn a_registry_root_is_recorded_only_while_one_entry_is_enabled() {
     registry(&[("anti-hall@a", &lab.root, true), ("anti-hall@b", &other, false)]);
     plant(&lab.source);
     let first = lab.top.join("t-one");
-    let (code, _, text) = lab.install_at(&first);
+    let (code, _, text) = lab.install_as(Who::Human, &first, &[], &[]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(recorded(), live, "one enabled entry: the registry root is recorded");
     // two enabled entries, a record naming neither: refused, both roots printed, the record untouched
     registry(&[("anti-hall@a", &lab.root, true), ("anti-hall@b", &other, true)]);
     plant(&lab.source);
-    let (code, _, text) = lab.install_at(&lab.top.join("t-two"));
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("t-two"), &[], &[]);
     assert_ne!(code, 0, "{text}");
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
     assert!(text.contains(&canon(&lab.root)) && text.contains(&canon(&other)), "both roots are printed: {text}");
     assert_eq!(recorded(), std::fs::canonicalize(&lab.source).ok(), "the record is untouched");
-    // the same for a rollback
-    let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&first).args(["--yes", "--json"]).output().unwrap();
-    assert!(!output.status.success(), "a rollback is refused too");
-    assert_eq!(recorded(), std::fs::canonicalize(&lab.source).ok(), "the record is untouched by the rollback");
+    // a rollback only warns about the same conflict (#1272) and proceeds; the record keeps the root it names
+    let (_, text) = lab.rollback_as(Who::Human, &first); // (it restores the lab's stub engine, so its own daemon check fails: not what is judged)
+    assert!(text.contains("warning") && text.contains("restored"), "a rollback warns and proceeds: {text}");
+    assert_eq!(recorded(), std::fs::canonicalize(&lab.source).ok(), "the record keeps its root through the rollback");
     // a first install (no record) with two enabled entries is refused: no record is written
     std::fs::remove_file(&rec_path).unwrap();
-    let (code, _, text) = lab.install_at(&lab.top.join("t-three"));
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("t-three"), &[], &[]);
     assert_ne!(code, 0, "{text}");
     assert!(!rec_path.exists(), "no record is written");
     // a record that names one of the two enabled roots is kept
     plant(&other);
-    let (code, _, text) = lab.install_at(&lab.top.join("t-four"));
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("t-four"), &[], &[]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(recorded(), std::fs::canonicalize(&other).ok(), "a record naming an enabled root is kept");
 }
@@ -356,8 +479,8 @@ fn the_deploy_script_never_records_the_checkout() {
     std::fs::copy(BIN, &bin).unwrap();
     common::host_hooks(&lab.home, &lab.root);
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh");
-    let output = lab
-        .command_for("sh")
+    let mut deploy = lab.command_for("sh");
+    deploy
         .env_remove("AH_ENGINE_PLUGIN_ROOT")
         .env_remove("AH_DEPLOY_ROOTS")
         .env("AH_DEPLOY_HOME", &lab.home)
@@ -367,11 +490,10 @@ fn the_deploy_script_never_records_the_checkout() {
         .arg(&bin)
         .arg("--dir")
         .arg(&checkout)
-        .args(["--yes", "--force"])
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success(), "{text}");
+        .args(["--yes", "--force"]);
+    // the owner's terminal: only an owner-run update records the root
+    let (code, _, text) = lab.detached(deploy);
+    assert_eq!(code, 0, "{text}");
     let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(lab.state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap()).unwrap();
     let got = rec[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().and_then(|p| std::fs::canonicalize(p).ok());
     assert_ne!(got, std::fs::canonicalize(checkout.join("plugins/anti-hall")).ok(), "the checkout is never recorded: {rec}");

@@ -106,6 +106,7 @@ struct Uc {
     flag_source: String,
     flag_yes: String,
     flag_force: String,
+    flag_auto: String,
     source_release: String,
     source_file: String,
     stage_dir: String,
@@ -223,6 +224,7 @@ impl Uc {
             flag_source: t("engine_flag_source")?,
             flag_yes: t("engine_flag_yes")?,
             flag_force: t("engine_flag_force")?,
+            flag_auto: t("engine_flag_auto")?,
             source_release: t("install_source_release")?,
             source_file: t("install_source_file")?,
             stage_dir: t("stage_dir")?,
@@ -2544,6 +2546,8 @@ impl U<'_> {
             cmd.arg(&self.c.flag_force);
         }
         if self.o.auto {
+            // an automatic run never moves the install record's plugin root (#1272), whoever started it
+            cmd.arg(&self.c.flag_auto);
             // the job runs under the daemon being replaced: the routine finishes detached, its output goes to the update log
             let log = fs::OpenOptions::new()
                 .create(true)

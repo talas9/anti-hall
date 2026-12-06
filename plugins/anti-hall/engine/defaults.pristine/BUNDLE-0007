@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	162997	98bb35bc9215f7b2add52cf265eebcd24bf7fdeddcf722579cf0dfff519f404a
+engine.toml	163240	c856cc79d6d6f35cf719f1ac17349ffd3fd6a9d3f8195c1e61557354ddca28d9
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -2144,6 +2144,10 @@ value = "--source"
 [updater.engine_flag_yes]
 doc = "The engine flag that makes the routine act (without it, it only plans)."
 value = "--yes"
+
+[updater.engine_flag_auto]
+doc = "The engine flag that marks an automatic run (passed through from `ah-hook update --auto`): the routine then never moves the install record's plugin root (#1272). Equals `routine.flag_auto`."
+value = "--auto"
 
 [updater.engine_flag_force]
 doc = "The engine flag that allows a downgrade (passed through from `ah-hook update --force`)."

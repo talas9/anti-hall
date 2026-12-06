@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	122760	77079bb497d3d8562583e6b893ccc9160971e64c14e70a66b963e14e9940aab6
+doctor.toml	123800	70083c2446871dc8a8e2b2b098a13a4cbc7e30a7b15d401ee26e49084bc0d989
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -1082,8 +1082,16 @@ doc = "The engine daemon is not running, which is normal until the first hook ca
 value = "the engine daemon is not running (it starts on the first hook call)"
 
 [doctor_msg.install_record_stale]
-doc = "The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically."
-value = "install record is stale: it names a plugin folder the host no longer runs hooks from (a plugin update moves it), so the role gate refuses owner verbs to agents. Run `ah-engine update` from a terminal to record the new one."
+doc = "The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically: only an owner-run update moves the record (#1272)."
+value = "install record is stale: it names a plugin folder the host no longer runs hooks from (a plugin update moves it), so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to record the new one."
+
+[doctor_msg.install_record_missing]
+doc = "The account has no install record (or it names no plugin root): the role gate treats every agent as untrusted until the owner records the plugin (#1272). Nothing writes it automatically."
+value = "install record is missing: the role gate refuses owner verbs to agents until you record the plugin. Run `ah-engine update` in a terminal."
+
+[doctor_msg.install_record_manifest]
+doc = "The install record's manifest pin does not match the recorded plugin's defaults.pristine/index.sha256 now (the trusted tree or its manifest was edited), or the record has no pin (it was written before the pin existed): stale for agents until the owner's next update (#1272)."
+value = "install record is stale: its plugin manifest pin is missing or does not match the plugin on disk (records written before the pin existed read this way until the next owner update), so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to re-pin it."
 
 [doctor_msg.no_plugin_root]
 doc = "The doctor could not find the plugin root, so the checks that read the plugin's files were skipped."

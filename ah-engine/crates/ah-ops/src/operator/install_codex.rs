@@ -212,12 +212,13 @@ fn go(p: &Parsed) -> Result<(), String> {
     // Everything that can fail on its content (hooks JSON, config markers, duplicate tables) has been checked by now: write last.
     let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
-    // the install record (#1282): brought in step with the ONE source of truth, the root the host's own hook configuration runs hooks
-    // from (`bootstrap::recorded_root`; a global install just rewrote it). Never the `--root` this call named.
-    if !dry_run {
-        let live = crate::bootstrap::recorded_root_source();
-        if let Err(e) = ah_installrec::sync_root_from(&crate::paths::dir(), &super::routine::record_names(), live.as_ref().map(|(r, s)| (r.as_path(), *s))) {
-            warn(&defaults::render("routine.msg_record_failed", &[("why", &e)]));
+    // the install record (#1272): only the owner's `--global` form records the host's live hook root (which this call just rewrote) and
+    // pins its manifest; a project-scope install never touches it. Never the `--root` this call named.
+    let mut root_line = None;
+    if global && !dry_run {
+        match super::routine::record_live_root_for_owner() {
+            Ok(line) => root_line = line,
+            Err(e) => warn(&defaults::render("routine.msg_record_failed", &[("why", &e)])),
         }
     }
 
@@ -235,6 +236,10 @@ fn go(p: &Parsed) -> Result<(), String> {
     }
     for n in defaults::list("codex_install.notes") {
         text.push_str(n);
+    }
+    if let Some(line) = root_line {
+        text.push_str(&line);
+        text.push('\n');
     }
     out(&text)?;
     Ok(())

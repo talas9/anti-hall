@@ -1124,6 +1124,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.download_base` | `https://github.com/talas9/anti-hall/releases/download` |  |  | Base URL of the release downloads: <base>/<tag>/<file>. |
 | `updater.download_timeout_s` | `180` |  | s | Total time limit of a download. |
 | `updater.download_url` | `{base}/{tag}/{name}` |  |  | URL of one release file. Placeholders: {base}, {tag}, {name}. |
+| `updater.engine_flag_auto` | `--auto` |  |  | The engine flag that marks an automatic run (passed through from `ah-hook update --auto`): the routine then never moves the install record's plugin root (#1272). Equals `routine.flag_auto`. |
 | `updater.engine_flag_force` | `--force` |  |  | The engine flag that allows a downgrade (passed through from `ah-hook update --force`). |
 | `updater.engine_flag_from_local` | `--from-local` |  |  | The engine flag that names the directory holding the binaries to install. |
 | `updater.engine_flag_source` | `--source` |  |  | The engine flag that names where the build came from (recorded in the install record). |
@@ -7736,7 +7737,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.install_inventory_bad` | `Cannot inventory {root}: {why}` |  |  | The install check cannot read the release or installed inventory. |
 | `doctor_msg.install_inventory_ok` | `Release inventory matches ({count} files)` |  |  | The installed file inventory matches the release. |
 | `doctor_msg.install_missing` | `Missing release file: {path}` |  |  | A promised release file is absent from the installed tree. |
-| `doctor_msg.install_record_stale` | `install record is stale: it names a plugin folder the host no longer runs hoo...` |  |  | The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically. |
+| `doctor_msg.install_record_manifest` | `install record is stale: its plugin manifest pin is missing or does not match...` |  |  | The install record's manifest pin does not match the recorded plugin's defaults.pristine/index.sha256 now (the trusted tree or its manifest was edited), or the record has no pin (it was written before the pin existed): stale for agents until the owner's next update (#1272). |
+| `doctor_msg.install_record_missing` | `install record is missing: the role gate refuses owner verbs to agents until ...` |  |  | The account has no install record (or it names no plugin root): the role gate treats every agent as untrusted until the owner records the plugin (#1272). Nothing writes it automatically. |
+| `doctor_msg.install_record_stale` | `install record is stale: it names a plugin folder the host no longer runs hoo...` |  |  | The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically: only an owner-run update moves the record (#1272). |
 | `doctor_msg.install_script_bad` | `Cannot load {name}: {why}` |  |  | A library set or scripted guard failed to load. |
 | `doctor_msg.install_script_ok` | `Loaded {name}` |  |  | A library set or scripted guard loaded without invoking its handler. |
 | `doctor_msg.jev_fail` | `Jev call failed via {transport}: {why} (after {ms} ms)` |  |  | Finding: the Jev test call failed. Placeholders: {why}, {ms}, {transport}. |
@@ -14442,6 +14445,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.failed_job_codes` | `failed, timeout` |  |  | The outcome codes of that kind that count as a failed job. |
 | `routine.files_dir` | `files` |  |  | Sub-directory of a saved copy that holds the replaced plugin files. |
 | `routine.flag_allow_leftovers` | `--allow-entry-leftovers` |  |  | Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed). |
+| `routine.flag_auto` | `--auto` |  |  | Marks a scheduled or session-start run (the thin client's `--auto` passes it): such a run never moves the install record's plugin root, whoever started it (#1272). |
 | `routine.flag_check` | `--check` |  |  | Pre-check only: the same checks as an install, nothing changed. |
 | `routine.flag_deploy` | `--deploy-dir` |  |  | Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback. |
 | `routine.flag_engine_bin` | `--engine-bin` |  |  | The engine binary to install, when it is not at one of routine.engine_candidates under the --from-local directory. |
@@ -14507,6 +14511,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.live_hook_marker` | `/hooks/install.sh` |  |  | Text that marks a hook command as running the plugin hook wrapper; a command that holds it but cannot be parsed is reported as unresolved. |
 | `routine.live_hook_root_rx` | `^(.+)/hooks/install\.sh$` |  |  | Matched against each shell word of a live hook command (after quote decoding and $HOME expansion); group 1 is the plugin root (the directory above hooks/install.sh). |
 | `routine.live_hook_tilde` | `~` |  |  | A leading tilde in a live hook path stands for the home directory. |
+| `routine.manifest_field` | `manifest_sha256` |  |  | The install record field holding the manifest pin: the SHA-256 of the recorded plugin root's `engine/defaults.pristine/index.sha256`, written only by an owner install or update (`routine`, `install-codex --global`, the plain `update`) and recomputed at every role-gate read: a mismatch, or a record without the field, makes the record stale for agents until the owner's next update (#1272). Equals `bootstrap::INSTALL_MANIFEST_FIELD` (a test keeps them equal). |
 | `routine.manifest_file` | `manifest.json` |  |  | File name of an install's manifest inside its saved-copy directory. |
 | `routine.msg_backup_missing` | `update: the saved copy {path} is missing` |  |  | The saved copy of a file is gone. {path}. |
 | `routine.msg_bad_arg` | `update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bi...` |  |  | Unknown argument. {arg}. |
@@ -14524,7 +14529,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.msg_not_file` | `update: {path} is not a file` |  |  | A named file is missing. {path}. |
 | `routine.msg_record_failed` | `update: installed, but the install record could not be written: {why}` |  |  | The install record could not be written. {why}. |
 | `routine.msg_restore_failed` | `update: cannot restore {path}: {why}` |  |  | A saved file could not be put back. {path}, {why}. |
+| `routine.msg_rollback_root_conflict` | `rollback: warning: two enabled anti-hall plugin entries name two plugin roots...` |  |  | Printed by a rollback when two enabled Claude plugin entries name two plugin roots and the install record names neither. The rollback proceeds (it restores files and version fields) and the record keeps its root. {roots} lists every enabled root, {record} the root the record names now. |
 | `routine.msg_root_ambiguous` | `update: refused. Two enabled anti-hall plugin entries name two plugin roots (...` |  |  | An install or rollback is refused because two enabled Claude plugin entries name two plugin roots and the install record names neither. {roots} lists every enabled root, {record} the root the record names now. |
+| `routine.msg_root_kept` | `update: the install record keeps its plugin root ({kept}); the host runs hook...` |  |  | Printed when a caller that is not the owner (an agent, or a scheduled `--auto` run) installed or rolled back while the host's live hook root differs from the record's root: the record keeps its root, so it is stale (the role gate fails closed) until the owner runs the update. {kept} is the root the record names (`none` when none), {live} the host's live hook root. |
+| `routine.msg_root_moved` | `recorded root: {root} (was {was})` |  |  | Printed by an owner-run install, rollback, update or `install-codex --global` when the install record's plugin root changed. {root} is the new root, {was} the root it named before (the word `none` when it named none). |
 | `routine.msg_scratch` | `update: cannot make the scratch directory {path}` |  |  | The scratch directory cannot be made. {path}. |
 | `routine.msg_stage_failed` | `update: cannot stage {path}: {why}; nothing was changed` |  |  | Staging a file failed. {path}, {why}. |
 | `routine.msg_stop_failed` | `update: the running daemon would not stop; nothing was changed` |  |  | The running daemon could not be stopped. |
