@@ -1587,6 +1587,12 @@ mod tests {
             "sed -s -n 1p notes.txt",
             "sed -n -f script.sed notes.txt",
             "sed -n '1p;e' notes.txt",
+            "sed -n '1p ;e' f",
+            "sed -n '1p\nw /tmp/out' f",
+            "sed -n -e '1p ;e' f",
+            "grep x f | sed -n '1p ;w /tmp/out'",
+            "sed -n -e 1p -e '3p ;e' f",
+            "sed -n '/a\\/,/e id;\\/p' f",
             "sed -n '/x/w out' notes.txt",
             "R='>'; awk \"BEGIN{print \\\"x\\\" $R \\\"/tmp/f\\\"; }\"",
             "P='|'; awk \"BEGIN{print \\\"x\\\" $P \\\"sh\\\"}\"",
@@ -1613,6 +1619,9 @@ mod tests {
             "date --se=12:00",
             "date -u -s 12:00",
             "date -us 12:00",
+            "date 010112002026",
+            "date 0101120020.30",
+            "date -u 01011200",
         ] {
             assert!(!read_exempt(escape), "not exempted as a read: {escape}");
         }
@@ -1623,6 +1632,10 @@ mod tests {
             "sed -n '/Error/p' notes.txt",
             "sed -n -e '1p' -e '3p' notes.txt",
             "sed -n '$p' notes.txt",
+            "sed -n '/w/p' f",
+            "sed -n -e 1p -e 3p f",
+            "sed -n '/x;w out;/p' f",
+            "sed -n '/a/,/b/p' f",
             "sed -n -r '/a|b/p' notes.txt | head -2",
             "awk '{print $1}' f",
             "awk -F: -v n=1 '{print $1}' f",

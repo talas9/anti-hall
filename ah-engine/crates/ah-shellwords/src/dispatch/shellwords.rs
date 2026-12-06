@@ -398,6 +398,83 @@ pub struct Cfg {
     /// that expands (a variable, even a quoted one) is no read at all, since the value could hide a `|`, a `>` or a `;e` the
     /// patterns look for. Empty = none.
     pub ro_no_expand: Vec<String>,
+    /// #1305 round 3: the readers (`sed`, `awk`) judged word by word ([`reader_words_ok`]), never from their joined text, in which
+    /// a space inside a quoted script reads as a word boundary. From `parsed.readers`.
+    pub ro_readers: Vec<Reader>,
+}
+
+/// #1305 round 3: how one reader's argv is judged word by word, from `parsed.readers.<name>`: every pattern must match a whole
+/// word. A reader the config does not list has no word-level reading and is never a read by this route.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct Reader {
+    /// The command word.
+    pub name: String,
+    /// Option words that take no value, spelled whole (`-n`).
+    pub opts: Vec<String>,
+    /// Option words whose value is the next word (`-F`); that word must match `value`.
+    pub opts_value: Vec<String>,
+    /// A pattern an option word with its value attached must match (`-F,`); empty = none.
+    pub opt_attached: String,
+    /// The pattern the next word of an `opts_value` option must match.
+    pub value: String,
+    /// Words that introduce a script (`-e`): the next word is a script and must match `script`.
+    pub script_opts: Vec<String>,
+    /// The pattern a script word must match: the first word that is no option when no `script_opts` word came earlier.
+    pub script: String,
+    /// The pattern every word after the script must match (a file operand).
+    pub files: String,
+}
+
+impl Reader {
+    /// A reader named `name` from its config table: `list(key)` gives a string-list key, `text(key)` a string key (empty when absent).
+    pub fn from_config(name: &str, list: &dyn Fn(&str) -> Vec<String>, text: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            name: name.to_string(),
+            opts: list("opts"),
+            opts_value: list("opts_value"),
+            opt_attached: text("opt_attached"),
+            value: text("value"),
+            script_opts: list("script_opts"),
+            script: text("script"),
+            files: text("files"),
+        }
+    }
+}
+
+/// #1305 round 3: whether `words` (a reader's argv, command word first, each word with its boundaries as the shell passes it on)
+/// is a read of a reader in `readers`: options from its lists only, at least one script that matches `script` as a whole word, and
+/// file operands that match `files`. `is_match(pattern, word)` is the caller's regular-expression match; a pattern it can not
+/// compile must answer false, so a broken config refuses. A reader not in `readers` is no read.
+pub fn reader_words_ok(words: &[String], readers: &[Reader], is_match: &dyn Fn(&str, &str) -> bool) -> bool {
+    let Some(r) = words.first().and_then(|h| readers.iter().find(|r| &r.name == h)) else { return false };
+    let (mut have_script, mut i) = (false, 1);
+    while let Some(w) = words.get(i) {
+        i += 1;
+        if r.script_opts.contains(w) {
+            let Some(script) = words.get(i) else { return false };
+            i += 1;
+            if !is_match(&r.script, script) {
+                return false;
+            }
+            have_script = true;
+        } else if r.opts.contains(w) {
+        } else if r.opts_value.contains(w) {
+            let Some(val) = words.get(i) else { return false };
+            i += 1;
+            if !is_match(&r.value, val) {
+                return false;
+            }
+        } else if !r.opt_attached.is_empty() && is_match(&r.opt_attached, w) {
+        } else if !have_script {
+            if !is_match(&r.script, w) {
+                return false;
+            }
+            have_script = true;
+        } else if !is_match(&r.files, w) {
+            return false;
+        }
+    }
+    have_script
 }
 
 impl Cfg {
@@ -421,6 +498,9 @@ pub enum Part {
         /// The redirections of every element (operator and target joined, the target's variables resolved), which the caller's
         /// redirection pattern must match.
         redirs: Vec<String>,
+        /// Each element's words as the shell passes them on (command word first, redirections out, nothing blanked or masked), so
+        /// a reader can be judged word by word ([`reader_words_ok`]).
+        words: Vec<Vec<String>>,
     },
     /// An engine verb of `ro_verbs`, the rest of its pipeline (`head -5 | grep x`, empty = none), which the caller's read
     /// pattern must match, and its redirections (`2>&1`, `>/dev/null`, `>>/tmp/x`: operator and target joined, the target's
@@ -878,7 +958,7 @@ fn ro_read(
     bin: &dyn Fn(String) -> String,
 ) -> Option<Part> {
     let mask = |w: &str| -> String { w.chars().map(|c| if cfg.ro_data_chars.contains(c) { cfg.ro_placeholder.clone() } else { c.to_string() }).collect() };
-    let (mut texts, mut elems, mut redirs) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut texts, mut elems, mut redirs, mut argv) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (n, el) in pipe.iter().enumerate() {
         let (w0, e0) = el.first()?;
         let head = bin(ro_expand(w0, *e0, vars, cfg, home, if n == 0 { At::Command } else { At::Arg })?);
@@ -916,8 +996,9 @@ fn ro_read(
         }
         texts.push(text.join(" "));
         elems.push(raw.join(" "));
+        argv.push(raw);
     }
-    Some(Part::Read { texts, elems, redirs })
+    Some(Part::Read { texts, elems, redirs, words: argv })
 }
 
 /// A command read the shell's way.
@@ -3081,8 +3162,12 @@ mod tests {
         let c = ro_cfg();
         let home = Some(std::ffi::OsStr::new("/Users/me"));
         let parts = |cmd: &str| read_only_parts(cmd, &c, home);
-        let read =
-            |t: &str| Part::Read { texts: t.split(" | ").map(String::from).collect(), elems: t.split(" | ").map(String::from).collect(), redirs: Vec::new() };
+        let read = |t: &str| Part::Read {
+            texts: t.split(" | ").map(String::from).collect(),
+            elems: t.split(" | ").map(String::from).collect(),
+            redirs: Vec::new(),
+            words: t.split(" | ").map(|e| e.split_whitespace().map(String::from).collect()).collect(),
+        };
         let local = |t: &str| Part::Local(t.to_string(), Vec::new());
         assert_eq!(parts("cd \"$HOME/x\" && grep -rn memo . | head -15"), Some(vec![read("grep -rn memo . | head -15")]));
         assert_eq!(parts("grep x \"${TMPDIR}/y\" $HOME"), Some(vec![read("grep x _/y _")]));
@@ -3094,23 +3179,43 @@ mod tests {
         assert_eq!(parts("ah-engine doctor"), Some(vec![local("")]), "the read-only form of a verb that can also write");
         assert_eq!(parts("ah-engine doctor --json --quiet"), Some(vec![local("")]));
         assert_eq!(parts("cd x; ls -la"), Some(vec![read("ls -la")]), "the caller's read pattern judges what is left");
-        let cd_redir = Part::Read { texts: vec!["cd /tmp".into()], elems: vec!["cd /tmp".into()], redirs: vec![">f".into()] };
+        let cd_redir = Part::Read {
+            texts: vec!["cd /tmp".into()],
+            elems: vec!["cd /tmp".into()],
+            redirs: vec![">f".into()],
+            words: vec![vec!["cd".into(), "/tmp".into()]],
+        };
         assert_eq!(
             parts("cd /tmp > f && ls"),
             Some(vec![cd_redir, read("ls")]),
             "a cd with a redirection is not dropped: its redirection is kept for the caller"
         );
         // #1305: a quoted ( | > in a reader's argument reads as the placeholder for the read pattern and stays in the element as read
-        let data = Part::Read { texts: vec!["grep a_b c f".into()], elems: vec!["grep a(b|c f".into()], redirs: vec!["2>/dev/null".into()] };
+        let data = Part::Read {
+            texts: vec!["grep a_b c f".into()],
+            elems: vec!["grep a(b|c f".into()],
+            redirs: vec!["2>/dev/null".into()],
+            words: vec![vec!["grep".into(), "a(b|c".into(), "f".into()]],
+        };
         assert_eq!(parts("grep \"a(b|c\" f 2>/dev/null"), Some(vec![data]));
         // #1305 round 2: a program reader (`ro_no_expand`) is read as written: a quoted `;` stays in its text (masked), and any
         // expanding word, even a quoted variable that holds a `|`, makes the list unreadable
-        let sed = Part::Read { texts: vec!["sed -n 1p_e f".into()], elems: vec!["sed -n 1p;e f".into()], redirs: Vec::new() };
+        let sed = Part::Read {
+            texts: vec!["sed -n 1p_e f".into()],
+            elems: vec!["sed -n 1p;e f".into()],
+            redirs: Vec::new(),
+            words: vec![vec!["sed".into(), "-n".into(), "1p;e".into(), "f".into()]],
+        };
         assert_eq!(parts("sed -n '1p;e' f"), Some(vec![sed]), "a quoted ; is not read as a space");
         for cmd in ["P='|'; awk \"BEGIN{print 1 $P 2}\" f", "R='>'; awk \"BEGIN{print 1 $R 2}\" f", "S=p; sed -n \"1$S\" f", "awk \"{print $HOME}\" f"] {
             assert_eq!(parts(cmd), None, "an expanding word of an awk or sed program is unreadable: {cmd}");
         }
-        let awk = Part::Read { texts: vec!["awk {print _1} f".into()], elems: vec!["awk {print $1} f".into()], redirs: Vec::new() };
+        let awk = Part::Read {
+            texts: vec!["awk {print _1} f".into()],
+            elems: vec!["awk {print $1} f".into()],
+            redirs: Vec::new(),
+            words: vec![vec!["awk".into(), "{print $1}".into(), "f".into()]],
+        };
         assert_eq!(parts("awk '{print $1}' f"), Some(vec![awk]), "a literal program still reads");
         assert_eq!(parts("cd -P /tmp && ls"), Some(vec![read("cd -P /tmp"), read("ls")]), "only a bare cd <dir> is dropped");
         assert_eq!(parts("A=1 grep x"), Some(vec![read("A=1 grep x")]), "an assignment in front of a command is left for the read pattern to refuse");
@@ -3143,6 +3248,34 @@ mod tests {
         assert_eq!(read_only_parts("cd x; ls", &cfg(), home), None, "no separators = off");
     }
 
+    /// #1305 round 3: a reader is judged word by word: a space inside one quoted script word never reads as a boundary. The patterns
+    /// here are stand-ins (the real ones are config): `script` = digits then `p`, `files` = no leading dash.
+    #[test]
+    fn reader_words_ok_judges_each_word() {
+        let sed = Reader {
+            name: "sed".into(),
+            opts: vec!["-n".into()],
+            script_opts: vec!["-e".into()],
+            script: "script".into(),
+            files: "files".into(),
+            ..Reader::default()
+        };
+        let m = |pat: &str, w: &str| match pat {
+            "script" => w.strip_suffix('p').is_some_and(|d| d.chars().all(|c| c.is_ascii_digit())),
+            "files" => !w.is_empty() && !w.starts_with('-'),
+            _ => false,
+        };
+        let ok = |a: &[&str]| reader_words_ok(&a.iter().map(|x| x.to_string()).collect::<Vec<_>>(), std::slice::from_ref(&sed), &m);
+        assert!(ok(&["sed", "-n", "1p", "f"]));
+        assert!(ok(&["sed", "-n", "-e", "1p", "-e", "3p", "f"]));
+        assert!(!ok(&["sed", "-n", "1p ;e", "f"]), "one word holding a space is no script");
+        assert!(!ok(&["sed", "-n", "-e", "1p", "-e", "3p ;e", "f"]));
+        assert!(!ok(&["sed", "-n", "1p", "f", "-i"]), "an option after the files is no file");
+        assert!(!ok(&["sed", "-n", "f"]), "no script");
+        assert!(!ok(&["sed", "-n", "1p", "-e"]), "-e without a script");
+        assert!(!ok(&["awk", "1p"]), "a reader the config does not list");
+    }
+
     /// #971: redirections of an engine-local verb come back for the caller to judge (operator and target, the target's assigned
     /// variables resolved); a literal message is data whatever it holds; a literal variable resolves in an argument; a reader spelled
     /// by a system path reads as its name; an assignment that may not run, or a command that may assign, leaves the variable unknown.
@@ -3158,8 +3291,12 @@ mod tests {
         let home = Some(std::ffi::OsStr::new("/Users/me"));
         let parts = |cmd: &str| read_only_parts(cmd, &c, home);
         let local = |t: &str, r: &[&str]| Part::Local(t.to_string(), r.iter().map(|x| x.to_string()).collect());
-        let read =
-            |t: &str| Part::Read { texts: t.split(" | ").map(String::from).collect(), elems: t.split(" | ").map(String::from).collect(), redirs: Vec::new() };
+        let read = |t: &str| Part::Read {
+            texts: t.split(" | ").map(String::from).collect(),
+            elems: t.split(" | ").map(String::from).collect(),
+            redirs: Vec::new(),
+            words: t.split(" | ").map(|e| e.split_whitespace().map(String::from).collect()).collect(),
+        };
         assert_eq!(parts("ah-engine status 2>&1 | head -3"), Some(vec![local("head -3", &["2>&1"])]));
         assert_eq!(parts("ah-engine status > /dev/null 2>/dev/null"), Some(vec![local("", &[">/dev/null", "2>/dev/null"])]));
         assert_eq!(parts("ah-engine status &>>/tmp/x 1>&2"), Some(vec![local("", &["&>>/tmp/x", "1>&2"])]));
@@ -3257,8 +3394,13 @@ mod tests {
         assert_eq!(
             parts("X=1 | git push; ls"),
             Some(vec![
-                Part::Read { texts: vec!["X=1".into(), "git push".into()], elems: vec!["X=1".into(), "git push".into()], redirs: Vec::new() },
-                Part::Read { texts: vec!["ls".into()], elems: vec!["ls".into()], redirs: Vec::new() },
+                Part::Read {
+                    texts: vec!["X=1".into(), "git push".into()],
+                    elems: vec!["X=1".into(), "git push".into()],
+                    redirs: Vec::new(),
+                    words: vec![vec!["X=1".into()], vec!["git".into(), "push".into()]]
+                },
+                Part::Read { texts: vec!["ls".into()], elems: vec!["ls".into()], redirs: Vec::new(), words: vec![vec!["ls".into()]] },
             ])
         );
         // what stays data: a quoted ( > or $NAME, a positional, a redirection's own operator

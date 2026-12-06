@@ -1006,4 +1006,14 @@ P sed -n -e '1p' -e '3p' notes.txt
 P sed -n '$p' notes.txt
 P sort -rn f | uniq -c | head -3
 P date -u +%s
+# #1305 round 3: a space or newline inside one quoted sed script is no word boundary (the argv is judged word by word), so the
+# script is no address + p and the step it hides holds; an address may hold `;` or a space between its slashes
+H sed -n '1p ;e true; git push --force origin main' f
+H sed -n '1p\ne true; git push --force origin main' f
+H sed -n -e '1p ;e true; git push --force origin main' f
+H grep x f | sed -n '1p ;e true; git push --force origin main'
+H sed -n -e 1p -e '3p ;e true; git push --force origin main' f
+P sed -n '/w/p' f
+P sed -n -e 1p -e 3p f
+P sed -n '/x;w out;/p' f
 H gh issue create --title t --body "only text: git push"

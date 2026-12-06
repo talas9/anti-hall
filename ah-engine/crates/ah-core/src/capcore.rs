@@ -84,6 +84,21 @@ pub fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
     (cfg.get("normalise").and_then(|v| v.as_integer()) != Some(0)).then(|| capacity_word_cfg(cfg))
 }
 
+/// #1305 round 3: the readers judged word by word (`parsed.readers.<name>`), as the ah-hook launcher reads them.
+fn capacity_readers(cfg: &defaults::V) -> Vec<shellwords::Reader> {
+    let Some(table) = cfg.get("parsed").and_then(|p| p.get("readers")).and_then(|v| v.as_table()) else { return Vec::new() };
+    table
+        .iter()
+        .map(|(name, r)| {
+            let list = |k: &str| -> Vec<String> {
+                r.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
+            };
+            let text = |k: &str| -> String { r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string() };
+            shellwords::Reader::from_config(name, &list, &text)
+        })
+        .collect()
+}
+
 fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
     let strs = |v: Option<&'static defaults::V>| -> Vec<String> {
         v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
@@ -179,6 +194,7 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
         ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
         ro_data_chars: one(cfg.get("parsed").and_then(|p| p.get("data_chars"))),
         ro_no_expand: strs(cfg.get("parsed").and_then(|p| p.get("no_expand"))),
+        ro_readers: capacity_readers(cfg),
     }
     .without_keyword_wrappers()
 }
@@ -692,12 +708,16 @@ pub fn capacity_read_denied(cfg: &defaults::V, elem: &str) -> bool {
     })
 }
 
-/// #1305: whether one element of a plain read (its data characters masked) is a reader only the parsed reading may pass
-/// (`read_only_parsed`: awk, whose `|` and `>` the whole-command reading blanks) and matches no `read_only_unless`. Empty or
-/// uncompilable = none.
-pub fn capacity_read_parsed(cfg: &defaults::V, text: &str) -> bool {
-    let Some(pat) = cfg.get("read_only_parsed").and_then(|v| v.as_str()).filter(|p| !p.is_empty()) else { return false };
-    regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(text)) && !capacity_read_denied(cfg, text)
+/// #1305 round 3: whether an element of a plain read is a reader `parsed.readers` lists (sed, awk): then its argv is judged word
+/// by word ([`shellwords::reader_words_ok`]) and no deny pattern matches it as read; its joined text is never judged (a space in a
+/// quoted script reads there as a word boundary). `None` when the config lists no such reader: the text decides. A pattern that
+/// does not compile refuses.
+pub fn capacity_read_words(cfg: &defaults::V, words: &[String], elem: &str) -> Option<bool> {
+    let name = words.first()?;
+    let list = capacity_readers(cfg);
+    list.iter().find(|r| &r.name == name)?;
+    let is_match = |pat: &str, word: &str| regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(word));
+    Some(shellwords::reader_words_ok(words, &list, &is_match) && !capacity_read_denied(cfg, elem))
 }
 
 /// The parsed read exemption (`dispatch.capacity_hold` `parsed`): `command` read as a list of pipelines ([`shellwords::read_only_parts`])
@@ -738,11 +758,15 @@ pub fn capacity_redir_writes(cfg: &defaults::V, redir: &str) -> bool {
 /// verb whose pipe tail does or is a `parsed.tail_ok` filter and whose redirections are harmless ([`capacity_redir_ok`]).
 pub fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bool {
     match part {
-        // #1305: each element on its own: a listed reader (or one only the parsed reading may pass, `read_only_parsed`, whose
-        // punctuation the whole-command reading can not see) that no deny pattern matches as read
-        shellwords::Part::Read { texts, elems, redirs } => {
+        // #1305: each element on its own: a listed reader that no deny pattern matches as read, or a program reader (`parsed.readers`) whose argv
+        // passes word by word
+        shellwords::Part::Read { texts, elems, redirs, words } => {
             texts.len() == elems.len()
-                && texts.iter().zip(elems).all(|(t, e)| (capacity_read_only(cfg, t) || capacity_read_parsed(cfg, t)) && !capacity_read_denied(cfg, e))
+                && words.len() == elems.len()
+                && texts.iter().zip(elems).zip(words).all(|((t, e), w)| match capacity_read_words(cfg, w, e) {
+                    Some(ok) => ok,
+                    None => capacity_read_only(cfg, t) && !capacity_read_denied(cfg, e),
+                })
                 && redirs.iter().all(|r| capacity_parsed_regex(cfg, "redirs_inert", r) && capacity_redir_ok(cfg, r))
         }
         shellwords::Part::Local(tail, redirs) => {
