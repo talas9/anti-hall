@@ -1057,8 +1057,20 @@ var roles = {
     var list = calls.map(function (c) { return [c.verb, c.args]; });
     try { return ahHost.ownerForceMintBatch(session, JSON.stringify(list), cwd) === true; } catch (e) { return false; }
   },
+  // The union of calls over every reading of the command (shellScan.readings); a call a later reading adds is judged like any other.
   invocations: function (cmd) {
-    cmd = shellScan.normalize(cmd);
+    return roles.unionCalls(shellScan.readings(cmd).map(function (r) { return roles.invocationsOf(r); }));
+  },
+  // The lists joined: the first in full (duplicates kept: the caller counts them), each later one adding only calls not yet seen.
+  unionCalls: function (lists) {
+    var out = lists[0].slice(), seen = {};
+    out.forEach(function (c) { seen[JSON.stringify([c.verb, c.args, c.program, c.hook, c.dynamic])] = true; });
+    for (var l = 1; l < lists.length; l++) {
+      lists[l].forEach(function (c) { var k = JSON.stringify([c.verb, c.args, c.program, c.hook, c.dynamic]); if (!seen[k]) { seen[k] = true; out.push(c); } });
+    }
+    return out;
+  },
+  invocationsOf: function (cmd) {
     var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, progs = ah.cfg('owner_force.engine_programs');
     for (var i = 0; i < hits.length; i++) {
       // where the program name of this match starts (`ah-engine`, or `ah-hook` which runs it)
@@ -1132,7 +1144,10 @@ var roles = {
     var shells = ah.cfg('lane_waste.shells'), evals = ah.cfg('lane_waste.eval_words'), flagRe = ah.cfg('lane_waste.script_flag_re');
     var visit = function (raw, depth, vars) {
       if (depth > maxDepth || typeof raw !== 'string' || raw.trim() === '') return;
-      raw = shellScan.normalize(raw);
+      // every reading of this text (a nested body too) is followed; calls any reading finds count
+      shellScan.readings(raw).forEach(function (r) { visitOne(r, depth, vars); });
+    };
+    var visitOne = function (raw, depth, vars) {
       var hd = roles.heredocSplit(raw), text = hd.text;
       vars = roles.assignedVars(text, vars);
       var cmds = laneWaste.commands(text, 0);
@@ -1308,6 +1323,31 @@ var shellScan = (function () {
   // The scan state resumes from where the last call for this exact `cmd` left off (calls come at non-decreasing positions).
   var scanState = null;
 
+  // true when text[from, to) (the rest of a heredoc opener line) ends inside a quote, `$(` or backtick, or with a backslash that continues the line.
+  function openerLineOpen(cmd, from, to) {
+    var stack = [], j = from;
+    while (j < to) {
+      var c = cmd[j], top = stack[stack.length - 1];
+      if (top === 'S') { if (c === "'") stack.pop(); j++; continue; }
+      if (c === '\\') { if (j + 1 >= to) return true; j += 2; continue; }
+      if (top === 'D') {
+        if (c === '"') stack.pop();
+        else if (c === '$' && cmd[j + 1] === '(') { stack.push('C'); j += 2; continue; }
+        else if (c === '`') stack.push('B');
+        j++; continue;
+      }
+      if (c === '#' && commentAt(cmd, j)) { j = to; break; }
+      if (c === "'") stack.push('S');
+      else if (c === '"') stack.push('D');
+      else if (c === '$' && cmd[j + 1] === '(') { stack.push('C'); j += 2; continue; }
+      else if (c === '$' && cmd[j + 1] === "'") { var k = j + 2; while (k < to && cmd[k] !== "'") k += cmd[k] === '\\' ? 2 : 1; if (k >= to) return true; j = k + 1; continue; }
+      else if (c === '`') { if (top === 'B') stack.pop(); else stack.push('B'); }
+      else if (c === ')' && top === 'C') stack.pop();
+      j++;
+    }
+    return stack.length > 0;
+  }
+
   function parseHeredocRaw(cmd, i) {
     var n = cmd.length;
     if (cmd[i] !== '<' || cmd[i + 1] !== '<') return null;
@@ -1345,6 +1385,9 @@ var shellScan = (function () {
     }
     if (!word.join('')) return null;
     var openerEnd = j, lineEnd = cmd.indexOf('\n', openerEnd);
+    // a quote, `$(` or backtick the rest of the opener line leaves open runs the command on into the next line: where the body starts
+    // cannot be told, so no body is skipped (fail closed)
+    if (lineEnd !== -1 && openerLineOpen(cmd, openerEnd, lineEnd)) return null;
     if (lineEnd === -1) return { end: n, openerText: cmd.slice(i, n), openerEnd: openerEnd, word: word.join(''), quoted: quoted, dashStrip: dashStrip, body: '', terminated: false };
     var openerText = cmd.slice(i, lineEnd), idx = lineEnd + 1, bodyLines = [], terminated = false;
     while (idx <= n) {
@@ -1363,10 +1406,13 @@ var shellScan = (function () {
   // that previous character is not itself escaped (`a\ #b` is one word). The one reading of a comment start; push-cadence reads it too.
   function commentAt(cmd, at) {
     if (cmd.charAt(at) !== '#') return false;
-    // callers pass text with line continuations already removed (shellScan.normalize)
+    // the shell deletes every unescaped backslash-newline before parsing, so step back over those pairs first (`a \<NL># x` is `a # x`);
+    // several callers still pass raw text
     function escapedAt(p) { var k = 0; while (p - 1 - k >= 0 && cmd.charAt(p - 1 - k) === '\\') k++; return k % 2 === 1; }
-    if (at === 0) return true;
-    return !escapedAt(at - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(at - 1));
+    var p = at;
+    while (p >= 2 && cmd.charAt(p - 1) === '\n' && cmd.charAt(p - 2) === '\\' && !escapedAt(p - 2)) p -= 2;
+    if (p === 0) return true;
+    return !escapedAt(p - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(p - 1));
   }
 
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
@@ -1477,7 +1523,32 @@ var shellScan = (function () {
     return out;
   }
 
-  return { HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt, commentAt: commentAt, normalize: normalize,
+  // The texts a guard that decides a hold or deny reads: a fail-closed UNION OF READINGS, so a context the scanner misjudges in one reading
+  // cannot hide a command from all of them (each reading only ADDS holds). (a) normalize(cmd). (b) every backslash-newline deleted with no
+  // context tracking (over-approximates the shell). (d) see below. (c) with a heredoc AND a continuation, no delimiter quoted: the heredoc operators removed so every body is read as CODE
+  // (a false hold on prose is acceptable there). A command with no backslash-newline and no heredoc has one reading.
+  function readings(cmd) {
+    if (typeof cmd !== 'string') return [cmd];
+    var a = normalize(cmd), hasNl = cmd.indexOf('\\\n') >= 0, hasHd = /<<(?!<)/.test(cmd);
+    if (!hasNl && !hasHd) return [a];
+    var out = [a];
+    var add = function (t) { if (out.indexOf(t) < 0) out.push(t); };
+    var b = hasNl ? cmd.replace(/\\\n/g, '') : cmd;
+    add(b);
+    // (d) with a continuation next to a construct whose quoting the scanners model weakly (a backtick, `#`, parenthesis or `case`): every quote
+    // character removed, so a quote opened in a comment or a pattern hides nothing. A command with a continuation and none of those keeps its
+    // quotes (`echo 'ah-eng\<NL>ine stop'` is text).
+    if (hasNl && /[`#(]|\bcase\b/.test(cmd)) add(b.replace(/['"]/g, ''));
+    // (c) only where a continuation and a heredoc meet (the scanners' models can disagree there) and no delimiter is quoted: a quoted body
+    // is literal text for the shell, never code (`cat <<'EOF'` prose that names a verb stays allowed)
+    if (hasHd && hasNl && !/<<-?\s*['"\\]/.test(cmd)) {
+      var code = function (t) { return t.replace(/(^|[^<])<<(?!<)/g, '$1  '); };
+      add(code(b)); add(code(a));
+    }
+    return out;
+  }
+
+  return { readings: readings, HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt, commentAt: commentAt, normalize: normalize,
     // a fresh call starts from a clean scan state
     reset: function () { scanState = null; } };
 })();
@@ -1495,6 +1566,17 @@ var laneWaste = {
   // command inside `sh -c '...'`, those of the shell too); `bound` is the part of `pre` a caller may read as a `timeout N` limit.
   // `det` says a detach token sits inside the timeout-wrapped segment (see laneWaste.segDetach), so no wrapper bounds that command;
   // whether the limit really holds is the caller's call (queued-wait-guard).
+  // `commands` over every reading of `cmd` (shellScan.readings), a command a later reading adds appended once: for a guard that decides a hold.
+  commandsAll: function (cmd, depth) {
+    var rs = shellScan.readings(cmd), out = laneWaste.commands(rs[0], depth), seen = {};
+    out.forEach(function (c) { seen[JSON.stringify(c)] = true; });
+    for (var r = 1; r < rs.length; r++) {
+      var more = laneWaste.commands(rs[r], depth);
+      out.overflow = out.overflow || more.overflow;
+      more.forEach(function (c) { var k = JSON.stringify(c); if (!seen[k]) { seen[k] = true; out.push(c); } });
+    }
+    return out;
+  },
   commands: function (cmd, depth) {
     var out = [];
     if (depth > ah.cfgNum('lane_waste.max_depth') || typeof cmd !== 'string' || cmd.trim() === '') return out;

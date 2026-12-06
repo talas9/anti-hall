@@ -306,7 +306,7 @@ function pcExpand(words, depth, out) {
   if (ah.cfg('lane_waste.shells').indexOf(base) >= 0) {
     for (var a = 1; a + 1 < words.length; a++) {
       if (!ah.re.test(ah.cfg('lane_waste.script_flag_re'), 'r', words[a])) continue;
-      laneWaste.commands(words[a + 1], 1).forEach(function (c) { sub.push(c.words); });
+      laneWaste.commandsAll(words[a + 1], 1).forEach(function (c) { sub.push(c.words); });
     }
   }
   sub.forEach(function (w) { pcExpand(w, depth + 1, out); });
@@ -323,13 +323,16 @@ function pcDenyHold(rest, lim, scope) {
 
 function decide(p, opts, event) {
   if (!isObj(p) || p.tool_name !== 'Bash') return null;
-  var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? shellScan.normalize(ti.command) : '';
+  var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? ti.command : '';
   if (cmd === '' || ah.settings.skipped(pcCfg('guard_name'))) return 'allow';
   var sw = { cadence: ah.settings.bool('push_cadence.sw_cadence'), size: ah.settings.bool('push_cadence.sw_pr_size'),
     rate: ah.settings.bool('push_cadence.sw_branch_rate'), deny: ah.settings.bool('push_cadence.sw_deny') };
   if (!sw.cadence && !sw.size && !sw.rate && !sw.deny) return 'allow';
   if (!ah.sessionState.homeOk()) return 'allow';
   var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? ah.sessionState.key(p.session_id.trim()) : '';
+  // Every reading of the command (shellScan.readings) is judged; a hold on any one holds. Only the first counts pushes and PRs: the others
+  // are probes that can only add a hold (`probe`), so a push is never counted twice.
+  var probe = false;
   var limsBy = Object.create(null), until = ah.clock.now() + (+pcCfg('size_budget_ms')), notes = [], sizeNotes = [];
   var limFor = function (d) { var k = d === '' ? cwd : d; return limsBy[k] || (limsBy[k] = pcLimits(k)); };
   var hasDeny = function (l) { return sw.deny && Array.isArray(l.deny) && l.deny.length > 0; };
@@ -338,7 +341,7 @@ function decide(p, opts, event) {
     var grouped = ah.re.test(pcCfg('group_re'), '', masked), dirs = from.slice(), dir = dirs[0], maxDirs = +pcCfg('max_dirs');
     var addDir = function (d) { var t = dirs.length < maxDirs ? d : ''; if (dirs.indexOf(t) < 0) dirs.push(t); };
     if (hasDeny(limFor('')) && masked.indexOf(pcCfg('push_word')) >= 0 && pcQuoteOpen(masked)) return { hold: pcHold(pcCfg('fact_deny_unclosed')), dirs: dirs };
-    var cmds = laneWaste.commands(masked, 0);
+    var cmds = laneWaste.commandsAll(masked, 0);
     for (var i = 0; i < cmds.length; i++) {
       var c = cmds[i], units = [];
       if (c.words.length === 0) continue;
@@ -380,10 +383,10 @@ function decide(p, opts, event) {
         if (hold !== null) return hold;
       }
       var info = pcPushInfo(gp.rest, scope.branch);
-      if (scope.gitdir !== '' && !info.unknown && (sw.cadence || sw.rate)) {
+      if (scope.gitdir !== '' && !info.unknown && (sw.cadence || sw.rate) && !probe) {
         info.names.forEach(function (b) { pcOnPush(scope, b, lim, sw, sid).forEach(function (n) { notes.push(n); }); });
       }
-    } else if (scope.gitdir !== '' && scope.branch !== '') {
+    } else if (scope.gitdir !== '' && scope.branch !== '' && !probe) {
       var key = pcKey(scope.common, scope.branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key)), now = ah.clock.now();
       if (gh === 'end') { st.pr = 0; st.count = 0; st.lastOpen = 0; pcSave(key, st); }
       else {
@@ -399,15 +402,24 @@ function decide(p, opts, event) {
 
     return null;
   };
-  var main = roles.heredocSplit(cmd), res = scan(main.text, [cwd]);
-  if (res.hold !== null) return res.hold;
-  // a heredoc fed to a shell is code: its body is scanned as commands too (nested ones likewise), from every directory the text may have ended in
-  var todo = main.runs.slice(), depthCap = +pcCfg('expand_depth'), guard = 0;
-  while (todo.length > 0 && guard++ < depthCap * 64) {
-    var run = roles.heredocSplit(todo.shift());
-    res = scan(run.text, res.dirs);
+  var readingsOf = shellScan.readings(cmd);
+  for (var ri = 0; ri < readingsOf.length; ri++) {
+    probe = ri > 0;
+    var main = roles.heredocSplit(readingsOf[ri]), res = scan(main.text, [cwd]);
     if (res.hold !== null) return res.hold;
-    run.runs.forEach(function (r) { todo.push(r); });
+    // a heredoc fed to a shell and every `$(...)`/backtick substitution is code: scanned as commands too (nested ones likewise, each under every one of its readings),
+    // from every directory the text may have ended in
+    var todo = main.runs.concat(ahHost.shellSubstitutions(main.text)), depthCap = +pcCfg('expand_depth'), guard = 0;
+    while (todo.length > 0 && guard++ < depthCap * 64) {
+      var body = todo.shift(), bodyReadings = shellScan.readings(body);
+      for (var bi = 0; bi < bodyReadings.length; bi++) {
+        var run = roles.heredocSplit(bodyReadings[bi]);
+        res = scan(run.text, res.dirs);
+        if (res.hold !== null) return res.hold;
+        run.runs.forEach(function (r) { todo.push(r); });
+        ahHost.shellSubstitutions(run.text).forEach(function (r) { todo.push(r); });
+      }
+    }
   }
   if (notes.length === 0 && sizeNotes.length === 0) return 'allow';
   var action = notes.length > 0 ? pcCfg('msg_count_instead') : pcCfg('msg_size_instead');

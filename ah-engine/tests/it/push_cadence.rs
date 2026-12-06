@@ -181,6 +181,35 @@ fn a_line_continuation_does_not_hide_a_push() {
 }
 
 #[test]
+fn a_union_of_readings_hides_no_push() {
+    let h = home("union");
+    let deny = "[push_cadence]\ndeny_branches = [\"release/**\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    let held = |v: &str| v.contains("a push to release/1 is held") || v.contains("agents never push");
+    for cmd in [
+        "echo `# '`; git pu\\\nsh origin release/1 #'",
+        "\"`echo \"'\"`\"; git pu\\\nsh origin release/1 #'",
+        "echo \"$(case a in a) echo \"'$(git pu\\\nsh origin release/1)'\";; esac)\"",
+        "cat <<E\nx\nE\\\n\ngit push origin release/1\nE",
+        "cat <<E\nfoo\\\nE\ncat <<F\nE\ngit push origin release/1\nF",
+        "cat <<E\n$\\\n(git push origin release/1)\nE",
+        "sh <<'S'\ncat <<E \\\n; git push origin release/1\nx\nE\nS",
+        "cat <<E \"a\nb\"; git push origin release/1\nbody\nE",
+    ] {
+        assert!(held(&run(&h, &r, cmd)), "{cmd}");
+    }
+    // ordinary commands with no continuation are not held
+    for cmd in [
+        "git commit -F- <<EOF\nfix: stop pushing to release\nEOF",
+        "cat <<EOF\nnever git push origin release/1 by hand\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nwhy we push late\nEOF\n)\"",
+    ] {
+        assert!(!held(&run(&h, &r, cmd)), "{cmd}");
+    }
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
 fn with_no_denylist_nothing_is_held() {
     let h = home("nodeny");
     let r = repo(&h, "release/1", None);

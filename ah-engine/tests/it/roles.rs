@@ -568,6 +568,35 @@ fn a_line_continuation_hides_no_owner_verb_from_any_scanner() {
     }
 }
 
+/// Round 8: a fail-closed UNION OF READINGS (shellScan.readings): the context-aware reading, the reading with every backslash-newline
+/// deleted, and (with a continuation and an unquoted heredoc) the bodies read as code. Contexts the scanner models wrongly in one reading
+/// (backticks, `case` patterns, heredoc bodies that join lines, quotes spanning a heredoc opener line) hide no owner verb from all of them.
+#[test]
+fn a_union_of_readings_hides_no_owner_verb() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "echo `# '`; ah-eng\\\nine stop #'",
+        "\"`echo \"'\"`\"; ah-eng\\\nine stop #'",
+        "echo \"$(case a in a) echo \"'$(ah-eng\\\nine stop)'\";; esac)\"",
+        "cat <<E\nx\nE\\\n\nah-engine stop\nE",
+        "cat <<E\nfoo\\\nE\ncat <<F\nE\nah-engine stop\nF",
+        "cat <<E\n$\\\n(ah-engine stop)\nE",
+        "sh <<'S'\ncat <<E \\\n; ah-engine stop\nx\nE\nS",
+        "cat <<E \"a\nb\"; ah-engine stop\nbody\nE",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+    // ordinary commands with no continuation: prose that mentions a verb in a heredoc is not a call
+    for cmd in [
+        "git commit -F- <<EOF\nfix: stop the retry loop\nEOF",
+        "cat <<EOF\nplease stop and look\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nstop the restart loop\nEOF\n)\"",
+        "cat > notes.txt <<EOF\nthe engine stop path\nEOF",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+}
+
 /// #176: the standard commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a quoted heredoc inside a command
 /// substitution. Its body is text for `cat`; an engine call named there is not a call. A quoted heredoc a shell reads still runs.
 #[test]
