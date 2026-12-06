@@ -1096,12 +1096,14 @@ fn publish_escalations(env: &Env, st: &State) {
     }
 }
 
-/// Follow every open nudge: verify, resolve, remind, escalate, act.
-/// Retire a child the host no longer runs (GH #1323): a running child with no live transcript writer past `ghost.silent_ms`, or past
-/// `ghost.stop_silent_ms` once a stop was answered for it (a cancelled agent the host no longer knows: its stop can never be seen to take
-/// effect, so the reminders would never end). A build in flight (`signals::building`) is work, not silence. The retirement is the tracker's
-/// kept stop (`stopped_at`, as a host `TaskStop` leaves it): the nudge closes, and fresh output past `limits.stop_resume_ms` revives the agent.
-fn retire_ghosts(env: &Env, st: &mut State) {
+/// Retire a ghost subagent the host no longer runs (GH #1323): a running subagent with no live transcript writer past `ghost.silent_ms`
+/// (its start time stands in for output it never wrote), or past `ghost.stop_silent_ms` once a stop was answered for the CURRENT nudge (a
+/// cancelled agent the host no longer knows: its stop can never be seen to take effect, so the reminders would never end). Work is not
+/// silence: a build in flight (`signals::building`) or any open tool call younger than `agent_tracker.limits.hung_pending_ms` (a long
+/// `cargo test`, `sleep`, Monitor or `gh pr checks --watch` writes nothing while it runs) keeps the child. Teammates are never retired
+/// (a teammate revives only on inbound mail, which a retirement would hide). The retirement is the tracker's kept stop (`stopped_at`, as a
+/// host `TaskStop` leaves it): the nudge closes, and fresh output past `limits.stop_resume_ms` revives the subagent.
+pub fn retire_ghosts(env: &Env, st: &mut State) {
     let now = env.now_ms;
     let g = defaults::raw("agent_nudge.ghost");
     let num = |k: &str| g.get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64;
@@ -1110,13 +1112,24 @@ fn retire_ghosts(env: &Env, st: &mut State) {
         return;
     }
     let (stop, acted) = (ans("stop"), ans("acted"));
+    // only a stop answered for the nudge that is open now: said_not_done persists past a stop that did not take effect
     let stopped: std::collections::HashSet<String> =
-        st.nudges.values().filter(|n| n.answer_class == stop || n.answer_class == acted || n.said_not_done > 0).map(|n| n.child.clone()).collect();
-    for a in st.agents.values_mut().filter(|a| super::is_child(a) && a.stopped_at == 0 && !a.finished && !a.dead && a.last_output_ms > 0) {
+        st.nudges.values().filter(|n| n.answer_class == stop || n.answer_class == acted).map(|n| n.child.clone()).collect();
+    let open_call_ms = super::lim("hung_pending_ms");
+    let subagent = super::kind_name("subagent");
+    for a in st.agents.values_mut().filter(|a| a.kind == subagent && a.stopped_at == 0 && !a.finished && !a.dead) {
         if state_of(a) != state_name("running") || super::signals::building(a, now) {
             continue;
         }
-        let silent = now.saturating_sub(a.last_output_ms);
+        // an open tool call is not a ghost's mark: the child is waiting on it, not silent
+        if a.pending.values().any(|p| now.saturating_sub(p.ts) < open_call_ms) {
+            continue;
+        }
+        let since = if a.last_output_ms > 0 { a.last_output_ms } else { a.first_seen };
+        if since == 0 {
+            continue;
+        }
+        let silent = now.saturating_sub(since);
         let limit = if stopped.contains(&a.id) && after_stop > 0 { after_stop } else { any };
         if limit == 0 || silent < limit {
             continue;
@@ -1124,10 +1137,12 @@ fn retire_ghosts(env: &Env, st: &mut State) {
         a.stopped_at = now;
         a.finished = true;
         a.running = false;
-        crate::metrics::bump("agent_ghost_retired", &[("how", if stopped.contains(&a.id) { "stopped" } else { "silent" })]);
+        let how = g.get(if stopped.contains(&a.id) { "how_stopped" } else { "how_silent" }).and_then(V::as_str).unwrap_or_default();
+        crate::metrics::bump("agent_ghost_retired", &[("how", how)]);
     }
 }
 
+/// Follow every open nudge: verify, resolve, remind, escalate, act.
 fn follow(env: &Env, st: &mut State) {
     follow_nudges(env, st);
     publish_escalations(env, st);

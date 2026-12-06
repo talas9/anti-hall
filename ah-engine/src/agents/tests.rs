@@ -7957,3 +7957,102 @@ fn n1323_a_silent_child_is_retired_but_a_building_one_is_not() {
     assert!(st.agents.get("abc").expect("tracked").finished, "silent past the TTL with no build in flight: retired");
     assert_eq!(crate::metrics::bumped_on_this_thread("agent_ghost_retired", &[("how", "silent")]), 1);
 }
+
+/// #1323 (P2): a stopped subagent whose host no longer runs it is retired only when it is truly silent. A long tool call that is not a
+/// build (a `sleep`, a watch) writes nothing while it runs: it is an open call, not a ghost's silence.
+#[test]
+fn n1323_a_stopped_child_silently_running_a_non_build_call_is_not_retired() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1323-opencall");
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    let path = e.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"));
+    let sent_at = st.nudges.get("abc").expect("open").sent_at;
+    sinks::append(&path, &json!({"ts": e.now_ms, "child": "abc", "answer": "stop", "text": "", "min": 0, "session": "parent", "nudge_at": sent_at})).unwrap();
+    append(&child, &[tool(n + 46 * MIN + 10_000, "sl", 10, "gsl", "Bash", json!({"command": "sleep 3000"}))]); // no result: still open
+    quiet_tick(&h, &mut st, n + 48 * MIN);
+    let t = n + 46 * MIN + ghost_num("stop_silent_ms") + MIN;
+    quiet_tick(&h, &mut st, t);
+    quiet_tick(&h, &mut st, t + MIN);
+    let a = st.agents.get("abc").expect("tracked");
+    assert!(!a.pending.is_empty(), "control: the call is open");
+    assert!(!a.finished && a.stopped_at == 0, "silent past stop_silent_ms but inside an open call: not a ghost");
+    assert_eq!(crate::metrics::bumped_on_this_thread("agent_ghost_retired", &[("how", "stopped")]), 0);
+}
+
+fn ghost_agent(id: &str, kind: &str, first_seen: u64) -> Agent {
+    Agent { id: id.into(), kind: kind_name(kind).into(), running: true, first_seen, ..Default::default() }
+}
+
+/// #1323 (P2): only a subagent is retired; a teammate revives on inbound mail alone, so its silence is no proof the host dropped it.
+#[test]
+fn n1323_a_silent_teammate_is_never_retired_a_silent_subagent_is() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let h = home("n1323-teammate");
+    let n = now0();
+    let e = nudge_env(&h, n, &[]);
+    let old = n - ghost_num("silent_ms") - MIN;
+    let mut st = State::default();
+    for (id, kind) in [("tm", "teammate"), ("sa", "subagent")] {
+        let mut a = ghost_agent(id, kind, old);
+        a.last_output_ms = old;
+        st.agents.insert(id.into(), a);
+    }
+    nudge::retire_ghosts(&e, &mut st);
+    assert!(!st.agents["tm"].finished && st.agents["tm"].stopped_at == 0, "the teammate stays");
+    assert!(st.agents["sa"].finished && st.agents["sa"].stopped_at > 0, "the subagent is retired");
+}
+
+/// #1323 (P3): a subagent that never wrote a line is aged from its start time, and an open call still spares it.
+#[test]
+fn n1323_a_child_with_no_output_is_retired_from_its_start_time_unless_a_call_is_open() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let h = home("n1323-nooutput");
+    let n = now0();
+    let e = nudge_env(&h, n, &[]);
+    let old = n - ghost_num("silent_ms") - MIN;
+    let mut st = State::default();
+    st.agents.insert("young".into(), ghost_agent("young", "subagent", n - MIN));
+    st.agents.insert("old".into(), ghost_agent("old", "subagent", old));
+    let mut busy = ghost_agent("busy", "subagent", old);
+    busy.pending.insert("c1".into(), Pending { name: "Bash".into(), ts: n - MIN, label: "sleep 3000".into(), ..Default::default() });
+    st.agents.insert("busy".into(), busy);
+    nudge::retire_ghosts(&e, &mut st);
+    assert!(!st.agents["young"].finished, "started a minute ago");
+    assert!(st.agents["old"].finished, "no output past silent_ms since its start");
+    assert!(!st.agents["busy"].finished, "an open call is not silence");
+}
+
+/// #1323 (P2): a retired subagent revives on later output written past `limits.stop_resume_ms` after the retirement.
+#[test]
+fn n1323_a_retired_subagent_revives_on_later_output() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1323-revive");
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    let path = e.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"));
+    let sent_at = st.nudges.get("abc").expect("open").sent_at;
+    sinks::append(&path, &json!({"ts": e.now_ms, "child": "abc", "answer": "stop", "text": "", "min": 0, "session": "parent", "nudge_at": sent_at})).unwrap();
+    quiet_tick(&h, &mut st, n + 48 * MIN);
+    let t = n + 46 * MIN + ghost_num("stop_silent_ms") + MIN;
+    quiet_tick(&h, &mut st, t);
+    quiet_tick(&h, &mut st, t + MIN);
+    assert!(st.agents["abc"].stopped_at > 0, "control: retired");
+    let resume = defaults::raw("agent_tracker.limits").get("stop_resume_ms").and_then(V::as_integer).unwrap() as u64;
+    let at = t + MIN + resume + 2 * MIN;
+    append(&child, &[asst(at, "rv1", 100, 10, json!([{"type": "text", "text": "back at it"}]), None)]);
+    quiet_tick(&h, &mut st, at + MIN);
+    let a = st.agents.get("abc").expect("tracked");
+    assert!(a.stopped_at == 0 && !a.finished, "output past stop_resume_ms revives it");
+}
+
+/// #1323 (P2): `primary` is a lead name in `agent_tracker.report_to.names`: a report to it is an outcome, like one to `main`.
+#[test]
+fn n1323_a_report_to_the_primary_is_an_outcome() {
+    let n = now0();
+    let h = home("n1323-primary");
+    let report = "Findings, round 3: P1 the hold clock restarts on a same-text save; P2 the owner notice shows 0s; P2 drift quotes old text.";
+    sub_with_calls(&h, n, &[("SendMessage", json!({"to": "Primary", "message": report}))]);
+    let mut st = State::default();
+    ticks(&h, &mut st, &[n]);
+    let a = agent(&st, "w1");
+    assert_eq!((a.reports, a.progress), (1, weight("report")), "a report to the primary counts (case-insensitive)");
+}
