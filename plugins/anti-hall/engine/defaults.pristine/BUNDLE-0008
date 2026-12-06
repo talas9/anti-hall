@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93814	e8cc4135b261dfe45b2bcb5e3fe4a4703583977ea66e4954098056edada5b215
+git.toml	93668	869497ffa0743c085a0906d7633a542a8881077bc05523e6021601a98dd750cf
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -812,7 +812,7 @@ max = 100000
 
 [git_audit.msg_published]
 doc = "Block after a commit git stored with an AI credit that a remote already has (committed and pushed in one call). Placeholders: {hits} (short hashes), {remotes} (the remote-tracking refs that have them)."
-value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit. It is published: an amend or new commit leaves it in the remote's history; rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) and refs ({remotes}) to the owner and wait. Commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
+value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, an amend or new commit leaves it in the remote's history, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
 
 [git_audit.block_reason]
 doc = "The reason label of git_blocked for an audit block."
@@ -1026,7 +1026,7 @@ value = "query"
 
 [git.msg_push_over_cap]
 doc = "Block: more local commits are on no remote than the pre-push credit check reads, so a credit past the cap could not be ruled out. Placeholders: {cap}, {repo} (the repository directory the push runs in) and {count} (the commits counted, read up to one past the cap)."
-value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out; the guard never allows what it did not read.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
+value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
 
 [git.push_unchecked_advisory]
 doc = "Advisory when a git query of the pre-push credit check could not run (unavailable), failed (non-zero exit, e.g. not a repository) or passed push_timeout_ms: the push is let through unchecked."
@@ -1070,7 +1070,7 @@ value = "<<<"
 
 [git.msg_push_same_call]
 doc = "Block: one Bash call creates a commit whose message layer 1 cannot read and pushes. Placeholder: {sub} (the subcommand)."
-value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
+value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in it would be published unchecked, and cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
 
 [git.script_run_verbs]
 doc = "Commands whose first argument is a script file run in the current shell (source, .); the file is scanned like a script run by path (msg_script_credit)."
@@ -1088,7 +1088,7 @@ value = "^[ \\t]*(?:#|(?:(?:e|f)?grep|rg)\\b[^|<>;&`$]*$)"
 
 [git.msg_script_credit]
 doc = "Block: a Bash call runs a script whose text carries an AI credit line. Placeholders: {file} (the script path), {line} (the first line with the credit)."
-value = { what = "this call runs {file}, whose line {line} carries an AI credit line.", why = "The script would commit or publish that line before any check saw the stored message.", instead = "remove the credit line from {file} and run it again; credit lines never go into commits, pushes or PR text." }
+value = { what = "this call runs {file}, whose line {line} carries an AI credit line.", why = "The script would commit or publish that line before any check saw the stored message.", instead = "remove the credit line from {file} and run it again." }
 
 [git.script_redirect_re]
 doc = "A word that is a redirection (2>/dev/null, >out, <in, 2>&1): never a script path. Matched against the word as written."
@@ -2373,7 +2373,7 @@ doc = "One-line description of the session-summary check in the generated refere
 value = "SessionEnd: one user-visible line with this session's blocks and the rules that fired most; ui.sessionSummary = off turns it off."
 |AH-END
 |AH-ENTRY-0
-guards_l12.toml	13207	6e5a8792c12322daffce64d0597594df969a658bb5ca066a87c19661e5a38bda
+guards_l12.toml	13172	6eca3d189f2f8caa066ed6b8e9cac847519a4ea6523f30df790444b498a60cac
 # Lane L12 (v1.0): the keys the main-thread half of edit-guard and the pending-marker half of orch-on-spawn read beyond small_guards.toml
 # (edit_guard.*), spawn_context.toml (orch_on_spawn.*, orch_state.*) and command.toml (command.eg_*, command.msg_edit_*), whose texts and
 # tables they share with the Bash edit parity of command-guard.
@@ -2408,7 +2408,7 @@ value = "Handovers live inside the project, where they are found on resume."
 
 [edit_guard.msg_outside_instead]
 doc = "What to do instead ({path} is the canonical handover path)."
-value = "write it yourself at {path}; no subagent or override is needed."
+value = "write it yourself at {path}."
 
 [edit_guard.msg_new_what]
 doc = "Heading of the block on a new handover document at the wrong place ({tool} is the tool name)."
@@ -2659,7 +2659,7 @@ doc = "What to do instead ({max} the limit, {resets} the reset text). It never p
 value = "split the change into edits of {max} lines or fewer, or wait for the reset ({resets})."
 |AH-END
 |AH-ENTRY-0
-guards_v1.toml	14060	ba7ca63a7f6868c28a2dddfe3b14467670269a6f3b74acce20f0d840de9fdfc1
+guards_v1.toml	14039	9cfc5db629dc5b29573d990806a5cfa9182eda560ee2dbd77a60afdd6efcaf0c
 # ah-engine defaults of the v1.0 lane L07 (PreToolUse guards answered without the Node hook): the bounded host spawn primitive,
 # api-guard's interpreter probes and texts, the shell-write parser's limits, and the stand-ins for what only the Node hook
 # process could see (its working directory). Format: see the header of engine.toml.
@@ -2868,7 +2868,7 @@ value = "Verify API names against the installed runtime before writing calls to 
 
 [api_guard_v1.msg_why]
 doc = "Block message: why."
-value = "These attributes are absent from the real module/object; they look like fabrications."
+value = "Absent from the real module/object; they look like fabrications."
 
 [api_guard_v1.msg_instead]
 doc = "Block message: what to do instead."
