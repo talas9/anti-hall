@@ -3223,3 +3223,76 @@ value = "pull refused: the caller's mailbox does not match the mailbox handle re
 [mesh_write.native_harness]
 doc = "The harness whose pulls read a native mailbox bound to the caller (the one `native_message_op` binds and a pull refuses a foreign mailbox for)."
 value = "orca"
+
+[mesh_write.instance_legacy_identity]
+doc = "Loss-free instance identity migration configuration."
+value = "legacy_mesh_workspace_id"
+
+[mesh_write.instance_identity]
+doc = "Loss-free instance identity migration configuration."
+value = "workspace_instance"
+
+[mesh_write.instance_from_field]
+doc = "Loss-free instance identity migration configuration."
+value = "migratedFrom"
+
+[mesh_write.instance_to_field]
+doc = "Loss-free instance identity migration configuration."
+value = "migratedTo"
+
+[mesh_write.instance_key_field]
+doc = "Loss-free instance identity migration configuration."
+value = "workspaceInstance"
+
+[mesh_write.instance_id_field]
+doc = "Loss-free instance identity migration configuration."
+value = "id"
+
+[mesh_write.instance_owner_field]
+doc = "Loss-free instance identity migration configuration."
+value = "ownerKey"
+
+[mesh_write.instance_migration_busy]
+doc = "Loss-free instance identity migration configuration."
+value = "instance identity migration is busy or could not persist its alias; retry registration"
+
+[mesh_write.instance_source_sql]
+doc = "Loss-free instance identity migration configuration."
+value = "SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM messages WHERE workspace_id = ?1 OR sender = ?1 OR recipient = ?1 UNION ALL SELECT 1 FROM cursors WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM gates WHERE workspace_id = ?1 OR set_by = ?1 UNION ALL SELECT 1 FROM broadcast_cursors WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM reader_cursors WHERE partition = ?1 UNION ALL SELECT 1 FROM mesh_room_members WHERE member = ?1 UNION ALL SELECT 1 FROM mesh_rooms WHERE created_by = ?1)"
+
+[mesh_write.instance_destination_sql]
+doc = "Loss-free instance identity migration configuration."
+value = "SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM messages WHERE workspace_id = ?1 OR sender = ?1 OR recipient = ?1 UNION ALL SELECT 1 FROM cursors WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM gates WHERE workspace_id = ?1 OR set_by = ?1 UNION ALL SELECT 1 FROM broadcast_cursors WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM reader_cursors WHERE partition = ?1 UNION ALL SELECT 1 FROM mesh_room_members WHERE member = ?1 UNION ALL SELECT 1 FROM mesh_rooms WHERE created_by = ?1)"
+
+[mesh_write.instance_rekey_sql]
+doc = "Loss-free instance identity migration configuration."
+value = ["UPDATE registry SET id = ?2 WHERE id = ?1", "UPDATE messages SET workspace_id = ?2 WHERE workspace_id = ?1", "UPDATE messages SET sender = ?2 WHERE sender = ?1", "UPDATE messages SET recipient = ?2 WHERE recipient = ?1", "UPDATE cursors SET workspace_id = ?2 WHERE workspace_id = ?1", "UPDATE gates SET workspace_id = ?2 WHERE workspace_id = ?1", "UPDATE gates SET set_by = ?2 WHERE set_by = ?1", "UPDATE broadcast_cursors SET workspace_id = ?2 WHERE workspace_id = ?1", "UPDATE reader_cursors SET partition = ?2 WHERE partition = ?1", "UPDATE mesh_rooms SET created_by = ?2 WHERE created_by = ?1", "UPDATE mesh_room_members SET member = ?2 WHERE member = ?1"]
+
+[mesh_write.instance_protected_status]
+doc = "An automatic archived-orphan forward is held because path equality does not prove the same Orca instance."
+value = "instance-protected"
+
+[mesh_write.instance_destination_busy_sql]
+doc = "Whether a destination descriptor without this instance's key already holds mail or a read position (a registry row and zero-value cursors do not count); such a destination never merges a legacy identity."
+value = "SELECT EXISTS(SELECT 1 FROM messages WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM cursors WHERE workspace_id = ?1 AND value <> 0 UNION ALL SELECT 1 FROM reader_cursors WHERE partition = ?1 AND value <> 0)"
+
+[mesh_write.instance_merge_sql]
+doc = "Loss-free merge of a witnessed legacy identity (?1) into a destination this instance already registered (?2), in one transaction and in this order. Read positions merge before mail moves: when the source holds mail or an offset, the per-partition offset becomes the count of merged messages before the first unread message of either side; a store-namespace reader row, when the destination holds mail, is recomputed the same way from message ids (the legacy offset is never copied as-is); NDJSON-namespace rows stay under the legacy id because their offsets index the legacy inbox file, which does not move; broadcast cursors keep the lower non-zero value. Each source row is copied before it is removed, the destination's own registry row is kept and every message, gate and room row is rekeyed. A statement with one parameter binds ?1 only."
+value = [
+  "INSERT INTO cursors (workspace_id, value, updated_at) SELECT ?2, (SELECT COUNT(*) FROM messages WHERE workspace_id IN (?1, ?2) AND id < MIN(COALESCE((SELECT id FROM messages WHERE workspace_id = ?1 ORDER BY id LIMIT 1 OFFSET COALESCE((SELECT value FROM cursors WHERE workspace_id = ?1), 0)), 9223372036854775807), COALESCE((SELECT id FROM messages WHERE workspace_id = ?2 ORDER BY id LIMIT 1 OFFSET COALESCE((SELECT value FROM cursors WHERE workspace_id = ?2), 0)), 9223372036854775807))), (SELECT MAX(updated_at) FROM cursors WHERE workspace_id IN (?1, ?2)) WHERE EXISTS (SELECT 1 FROM cursors WHERE workspace_id = ?1 UNION ALL SELECT 1 FROM messages WHERE workspace_id = ?1) ON CONFLICT(workspace_id) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+  "DELETE FROM cursors WHERE workspace_id = ?1",
+  "INSERT INTO broadcast_cursors (workspace_id, value, updated_at) SELECT ?2, value, updated_at FROM broadcast_cursors WHERE workspace_id = ?1 ON CONFLICT(workspace_id) DO UPDATE SET value = CASE WHEN broadcast_cursors.value = 0 THEN excluded.value WHEN excluded.value = 0 THEN broadcast_cursors.value ELSE MIN(broadcast_cursors.value, excluded.value) END",
+  "DELETE FROM broadcast_cursors WHERE workspace_id = ?1",
+  "INSERT INTO reader_cursors (partition, ns, reader, value, retired_line, updated_at) SELECT ?2, s.ns, s.reader, CASE WHEN EXISTS (SELECT 1 FROM messages WHERE workspace_id = ?2) THEN (SELECT COUNT(*) FROM messages WHERE workspace_id IN (?1, ?2) AND id < MIN(COALESCE((SELECT MIN(id) FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY id) - 1 AS n FROM messages WHERE workspace_id = ?1) WHERE n >= s.value), 9223372036854775807), COALESCE((SELECT MIN(id) FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY id) - 1 AS n FROM messages WHERE workspace_id = ?2) WHERE n >= COALESCE((SELECT d.value FROM reader_cursors d WHERE d.partition = ?2 AND d.ns = s.ns AND d.reader = s.reader), 0)), 9223372036854775807))) ELSE s.value END, s.retired_line, s.updated_at FROM reader_cursors s WHERE s.partition = ?1 AND s.ns <> 'nd' ON CONFLICT(partition, ns, reader) DO UPDATE SET value = excluded.value, retired_line = CASE WHEN EXISTS (SELECT 1 FROM messages WHERE workspace_id = ?2) THEN reader_cursors.retired_line ELSE excluded.retired_line END",
+  "DELETE FROM reader_cursors WHERE partition = ?1 AND ns <> 'nd'",
+  "UPDATE OR IGNORE registry SET id = ?2 WHERE id = ?1",
+  "DELETE FROM registry WHERE id = ?1",
+  "UPDATE OR IGNORE mesh_room_members SET member = ?2 WHERE member = ?1",
+  "DELETE FROM mesh_room_members WHERE member = ?1",
+  "UPDATE messages SET workspace_id = ?2 WHERE workspace_id = ?1",
+  "UPDATE messages SET sender = ?2 WHERE sender = ?1",
+  "UPDATE messages SET recipient = ?2 WHERE recipient = ?1",
+  "UPDATE gates SET workspace_id = ?2 WHERE workspace_id = ?1",
+  "UPDATE gates SET set_by = ?2 WHERE set_by = ?1",
+  "UPDATE mesh_rooms SET created_by = ?2 WHERE created_by = ?1",
+]

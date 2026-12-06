@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	35074	fe27b899ebb54fb7e95e708df504ac87543ce387be25f36d4dbc3439bc1f9470
+harness.toml	40007	3746b8bd5d5fecae81ad447c90939a10b3e142e270218a6f00840ea8ef00ec34
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -734,6 +734,118 @@ value = "refused: could not confirm {id} is a child workspace (lookup unresolved
 [workspace.refuse_lookup]
 doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
 value = "refused: could not confirm {id} is a child workspace: {detail}"
+
+[harness.err_resolve]
+doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
+value = "refused: {op} could not resolve {arg} from exactly one matching host row"
+
+[harness.field_alternatives]
+doc = "The separator of alternative field paths in a harness file (`identity.key|instanceId`, `error.message|error.code`): tried in order, the first that yields a value wins."
+value = "|"
+
+[harness.retire_id_arg]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "id"
+
+[harness.retire_git_bin]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "git"
+
+[harness.retire_git_timeout_ms]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 5000
+
+[harness.retire_git_cap_bytes]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 65536
+
+[harness.retire_git_root]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--show-toplevel"]
+
+[harness.retire_git_status]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
+
+[harness.retire_git_upstream]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--symbolic-full-name", "@{upstream}"]
+
+[harness.retire_git_head]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--verify", "HEAD"]
+
+[harness.retire_git_pushed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
+
+[harness.retire_remote_prefix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refs/remotes/"
+
+[harness.retire_marker_suffix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ".jsonl"
+
+[harness.retire_pending]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "pending"
+
+[harness.retire_removed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "removed"
+
+[harness.retire_in_doubt]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "in_doubt"
+
+[harness.err_retire_eligibility]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refused: retirement requires the owner's request, a child checkout, exact instance identity, clean Git status (ignored files only in regenerable build directories) and all HEAD commits on a confirmed remote upstream"
+
+[harness.err_retire_marker]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "retirement marker could not be persisted: {detail}"
+
+[harness.retire_git_ignored]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-files", "--others", "--ignored", "--exclude-standard", "--"]
+
+[harness.retire_regenerable_ignored]
+doc = "Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal."
+value = ["target", "node_modules", ".gradle", ".next", "__pycache__", ".pytest_cache", "DerivedData"]
+
+[harness.retire_regenerable_pathspec]
+doc = "The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name)."
+value = ":(exclude,glob)**/{name}/**"
+
+[harness.retire_git_submodules]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none && git ls-files --others --ignored --exclude-standard"]
+
+[harness.retire_git_head_ref]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["symbolic-ref", "--quiet", "HEAD"]
+
+[harness.retire_git_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "{ref}"]
+
+[harness.retire_git_advertised]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-remote", "--exit-code", "{remote}", "{ref}"]
+
+[harness.retire_git_cached]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["rev-parse", "--verify", "@{upstream}"]
+
+[harness.retire_local_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "."
+
+[harness.retire_branch_prefix]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "refs/heads/"
 |AH-END
 |AH-ENTRY-0
 harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
@@ -902,7 +1014,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	18331	6587c5e4e39d48f765542d30b8d5261c7f0231c76a259970dbbac4513c9065df
+harness/orca.toml	18581	f9db69c0b6c8769ef23d28c5ceb53c93fd074e1978c5a42d6cbdc9186d1edeb3
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -946,7 +1058,10 @@ names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "O
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
-mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
+mesh_workspace_id = { op = "self.workspace", field = "identity.key|instanceId|id", encoding = "sha256" }
+legacy_mesh_workspace_id = { op = "self.workspace", field = "id", encoding = "sha256" }
+workspace_instance = { op = "self.workspace", field = "identity.key|instanceId" }
+# Keep the CLI address separate. The instance digest changes when a path is reused.
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -958,14 +1073,15 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
-agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchive"]
+# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
+agent_owner_allow = ["devswarm archive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
 # Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
+workspace_address_field = "worktree_id"
 child_when_any = [
   { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
   # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
@@ -994,13 +1110,12 @@ pr        = "linkedPR"
 # The derive script reads the configured main-worktree boolean as the protected workspace role.
 # Parent metadata is independent of whether this checkout can be archived.
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
-# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# lifecycle: archived only on the host archive flag. Board columns are owner-managed. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"
 
 [record_words]
 main_worktree = "isMainWorktree"
-archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
 branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
@@ -1039,18 +1154,19 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
+# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
+# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
+# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
+timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.unarchive"]
-target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "in-progress" }    # LIVE (orca 1.4.x `worktree set --help`): --workspace-status takes a board status id (todo, in-progress, in-review, completed); archive sets completed, this sets it back to in-progress.
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }
+# Removed checkouts cannot be revived. Old mesh archive records remain readable.
+unavailable = true
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -1072,7 +1188,10 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."workspace.poke"]
 target = "{id}"
-argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+argv = ["agent", "send", "{session_id}", "{prompt}", "--json"]
+resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches = { kind = "chat", worktree_id = "{id}" }, field = "session_id" }
+# Exactly one chat in this workspace is required. The action template stays unwired pending the consent fix.
+# Queued delivery only. --now steers an active turn and must never be used.
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."agent.wait"]
@@ -1088,7 +1207,7 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -1181,7 +1300,7 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3341	6e16358ecfacc74cb36c7d4436e821e6f30b5c12f5a9d8b9dd0b396af850f58a
+harness_ops.toml	3395	b545249e43304766fe727dbf766b8b64c71c74fdff4cdcf712c33e9b4f66d508
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
@@ -1189,11 +1308,11 @@ harness_ops.toml	3341	6e16358ecfacc74cb36c7d4436e821e6f30b5c12f5a9d8b9dd0b396af8
 
 [harness_ops.ops]
 doc = "Per uniform op (`by_harness` overrides the class for the named host): `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
-value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
+value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", by_harness = { orca = "owner_destructive" }, auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."
-value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt"]
+value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt", "--now"]
 |AH-END
 |AH-ENTRY-0
 hooks.toml	15936	c9bb7783b304e88fa14480c0d27ae0491be5890de3feb5fd60d496d8fb64facb

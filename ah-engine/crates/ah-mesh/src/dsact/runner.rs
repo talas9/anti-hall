@@ -131,8 +131,8 @@ pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner, 
 }
 
 /// The admission of an argv the ENGINE built (the poke template `devswarm_act.argv_poke`, not a harness op yet): the safety table
-/// row of `op` for `caller` (and its trust gate) and the deny-list on the whole argv. TODO(#1106): the poke becomes a declared
-/// harness op once a host's poke verb is verified; until then no shipped harness file declares `workspace.poke`.
+/// row of `op` for `caller` (and its trust gate) and the deny-list on the whole argv. Orca declares `workspace.poke` with a
+/// read-only session lookup. The engine poke template remains empty until the owner-consent delivery issue is resolved.
 pub fn admit_engine_argv(env: &EnvMap, state_dir: Option<&std::path::Path>, op: &str, argv: &[String], caller: &Caller) -> Result<(), String> {
     let h = harness_for(env, state_dir)?;
     let table = Table::current();
