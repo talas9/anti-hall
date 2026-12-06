@@ -21,7 +21,7 @@ function cwBash(input, limit) {
   if (cmd === '' || input[ah.cfg('cache_wait.bg_field')] === true) return null; // a background command returns at once: no wait in this call
   var toolBound = cwDeadlineS(input, ah.cfg('cache_wait.bash_timeout_field'));
   var sleepers = ah.cfg('queued_wait.sleep_commands'), watches = ah.cfg('queued_wait.watch_res'), kinds = ah.cfg('cache_wait.metric_kinds');
-  var cmds = laneWaste.commands(cmd, 0), worst = null;
+  var cmds = laneWaste.commandsAll(cmd, 0), worst = null;
   for (var c = 0; c < cmds.length; c++) {
     var words = cmds[c].words, joined = words.join(' ');
     var isSleep = sleepers.indexOf(shellScan.basename(words[0])) >= 0, isWatch = false;

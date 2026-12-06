@@ -22,7 +22,7 @@ function decide(p, opts) {
   var input = p && p.tool_input;
   var cmd = input && typeof input.command === 'string' ? input.command : '';
   if (cmd === '' || !coordinator.subagentByPayload(p)) return 'allow';
-  var cmds = laneWaste.commands(cmd, 0);
+  var cmds = laneWaste.commandsAll(cmd, 0);
   if (cmds.overflow) return qwBlock(text.render(ah.cfg('lane_waste.msg_wrapper_ambiguous'), { cmd: laneWaste.shown([cmd]) }), ah.cfg('queued_wait.msg_instead_bg'));
   var background = input[ah.cfg('queued_wait.bg_field')] === true, heavy = ah.cfg('queued_wait.heavy_res');
   var sleepers = ah.cfg('queued_wait.sleep_commands');

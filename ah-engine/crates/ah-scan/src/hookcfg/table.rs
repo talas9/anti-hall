@@ -382,6 +382,7 @@ mod tests {
                 "command-guard",
                 "coordinator-work-guard",
                 "merge-side-pick",
+                "push-cadence",
                 "merge-gate",
                 "scan-throttle",
                 "api-guard",

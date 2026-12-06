@@ -181,6 +181,9 @@ pub static HANDOVER_HYGIENE: Scripted = Scripted::new("handover-hygiene", "hando
 /// `merge-side-pick` (PreToolUse and PostToolUse on Bash; advisory only).
 pub static MERGE_SIDE_PICK: Scripted = Scripted::new("merge-side-pick", "merge_side_pick.summary");
 
+/// `push-cadence` (PreToolUse on Bash; warns on push churn and PR size, holds a push to a denylisted branch; GH #1297).
+pub static PUSH_CADENCE: Scripted = Scripted::new("push-cadence", "push_cadence.summary");
+
 /// `scan-throttle` (PreToolUse on Bash; advisory only).
 pub static SCAN_THROTTLE: Scripted = Scripted::new("scan-throttle", "scan_throttle.summary");
 

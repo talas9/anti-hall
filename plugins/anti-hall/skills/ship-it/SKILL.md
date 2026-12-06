@@ -578,6 +578,15 @@ inherit these guards; a background agent cannot bypass a gate the main thread co
 
 ---
 
+## Push cadence and CI cost
+
+Every push to an open PR starts CI. Commit per item locally; push when the PR is ready, to fix CI, or for review comments.
+The `push-cadence` guard warns past `push_cadence.max_pushes_per_pr` pushes (default 5) or a push within `push_cadence.min_gap_s` seconds (default 120)
+of the last, warns at `gh pr create` / `gh pr ready` above `push_cadence.pr_size_max_lines` changed non-test lines (default 700),
+and holds a push to a branch in `push_cadence.deny_branches`. A repo tightens these in `<root>/.anti-hall/engine.toml`
+(a project file may only tighten). Each push is judged on its own directory (`cd X`, `git -C X`) and a branch it cannot read is held when a denylist is set;
+known limits: a git alias or a push through `gh api` is not detected. Re-run CI only on the latest head, and merge the base branch into a PR only when GitHub reports it CONFLICTING.
+
 ## What this depends on
 
 - **Plan mode** (Claude Code built-in) — `EnterPlanMode` for Steps 1-3, `ExitPlanMode` as

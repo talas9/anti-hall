@@ -528,6 +528,96 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
     }
 }
 
+/// The shared scanner reads a comment as text: a quote, `((` or `<<` in one opens nothing, so a later owner verb is still seen; and an
+/// escaped space before a `#` keeps it a word, not a comment.
+#[test]
+fn comments_in_the_shared_scanner_hide_no_owner_verb() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "# don't\nah-engine stop",
+        "# <<X\nah-engine stop",
+        "echo $((1<<X))\nah-engine stop",
+        "# fix ((x\ngit commit -F- <<EOF\ndon't\nEOF\nah-engine stop",
+        "git log --format=%h\\ #%s <<EOF\ndon't\nEOF\nah-engine stop",
+        "true \\\n# \"\nah-engine stop",
+        "true \\\n# ((x\ngit commit -F- <<EOF\ndon't\nEOF\nah-engine stop",
+        "true \\\n\\\n# \"\nah-engine stop",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+    // #1289 (fail closed): a heredoc body is never exempt, quoted delimiter or not, comment or not
+    assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub, &[]).0, 2);
+}
+
+/// One normaliser (shellScan.normalize) deletes every unescaped backslash-newline before any scanner reads the command, so a line
+/// continuation hides no owner verb: after a heredoc opener, inside `$(`/`(` before `((`, inside double quotes, in a word.
+#[test]
+fn a_line_continuation_hides_no_owner_verb_from_any_scanner() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "cat <<E \\\n; ah-engine stop\nbody\nE",
+        "cat <<E ; ah-engine stop\nbody\nE",
+        "cat <<E\\\n; ah-engine stop\nbody\nE",
+        "echo $(\\\n(1<<true))\nah-engine stop\ntrue",
+        "echo (\\\n(1<<true))\nah-engine stop\ntrue",
+        "ah-engine \"st\\\nop\"",
+        "\"ah-eng\\\nine\" stop",
+        "ah-eng\\\nine stop",
+        "\\\\\n# \"\nah-engine stop",
+        "ah-engine \\\nstop",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+    // a continuation inside single quotes stays literal text
+    for cmd in ["echo '$\\\n#'", "echo 'ah-eng\\\nine stop'"] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+    // #1289 (fail closed): a quoted heredoc body is never exempt either
+    assert_eq!(guard("cat > x <<'EOF'\nah-eng\\\nine stop\nEOF", sub, &[]).0, 2);
+}
+
+/// Round 8: a fail-closed UNION OF READINGS (shellScan.readings): the context-aware reading, the reading with every backslash-newline
+/// deleted, and (with a continuation and an unquoted heredoc) the bodies read as code. Contexts the scanner models wrongly in one reading
+/// (backticks, `case` patterns, heredoc bodies that join lines, quotes spanning a heredoc opener line) hide no owner verb from all of them.
+#[test]
+fn a_union_of_readings_hides_no_owner_verb() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "echo `# '`; ah-eng\\\nine stop #'",
+        "\"`echo \"'\"`\"; ah-eng\\\nine stop #'",
+        "echo \"$(case a in a) echo \"'$(ah-eng\\\nine stop)'\";; esac)\"",
+        "cat <<E\nx\nE\\\n\nah-engine stop\nE",
+        "cat <<E\nfoo\\\nE\ncat <<F\nE\nah-engine stop\nF",
+        "cat <<E\n$\\\n(ah-engine stop)\nE",
+        "sh <<'S'\ncat <<E \\\n; ah-engine stop\nx\nE\nS",
+        "cat <<E \"a\nb\"; ah-engine stop\nbody\nE",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+    // ordinary commands with no continuation: prose that mentions a verb in a heredoc is not a call
+    for cmd in [
+        "git commit -F- <<EOF\nfix: stop the retry loop\nEOF",
+        "cat <<EOF\nplease stop and look\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nstop the restart loop\nEOF\n)\"",
+        "cat > notes.txt <<EOF\nthe engine stop path\nEOF",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+}
+
+/// Round 9: reading (d) (every quote removed) is gated on a backtick or the word `case` outside single quotes only; a conventional-commit
+/// title or a `#12` ref next to a continuation is ordinary text, so a multi-line `gh pr create` whose body names a verb stays allowed.
+#[test]
+fn a_multi_line_gh_pr_create_is_not_held_by_the_role_guard() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "gh pr create --title \"fix(engine): x\" \\\n --body 'Run ah-engine stop first.'",
+        "gh pr create --title \"fix: #12 refs\" \\\n --body 'Run ah-engine stop first.'",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+}
+
 /// #176, revised by #1289 (fail closed): the commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a heredoc inside a
 /// command substitution, so it is never exempt; an owner verb named there is a candidate call for a subagent. The same message as a
 /// plain `-m "..."` value is text.
