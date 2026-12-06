@@ -1490,14 +1490,14 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
     ah_engine::init();
     ah_engine::defaults::init().unwrap();
     const MAIN: &str = "5820072a-b31b-4f57-b860-0bef3245b502::/Users/u/Projects/anti-hall";
-    const WS: &str = "9d0f2c1e-0000-4000-8000-000000000001::/Users/u/orca/workspaces/skycrew/x-autoban";
+    const WS: &str = "9d0f2c1e-0000-4000-8000-000000000001::/Users/u/orca/workspaces/demo/x-autoban";
     struct Live;
     impl Runner for Live {
         fn run(&self, spec: &RunSpec) -> RunResult {
             let stdout = match spec.args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
                 ["agent", "list", "--json"] => json!({"id": "x", "ok": true, "result": {"agents": [
                     {"orcaSessionId": "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p1", "title": "t", "updatedAt": 1},
-                    {"orcaSessionId": "b30b2f79-deca-448f-bad4-1888d9a69bdc", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": WS, "repo": "skycrew", "paneKey": "p2", "title": "t", "updatedAt": 2},
+                    {"orcaSessionId": "b30b2f79-deca-448f-bad4-1888d9a69bdc", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": WS, "repo": "demo", "paneKey": "p2", "title": "t", "updatedAt": 2},
                     {"orcaSessionId": "58f81627-0000-4000-8000-000000000000", "kind": "chat", "agent": "claude", "state": "waiting", "worktreeId": "folder:6322a71c", "repo": "", "paneKey": "p3", "title": "t", "updatedAt": 3},
                     {"orcaSessionId": "d0e1a2b3-0000-4000-8000-000000000004", "kind": "chat", "agent": "claude", "state": "done", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p4", "title": "t", "updatedAt": 4}
                 ]}}),
