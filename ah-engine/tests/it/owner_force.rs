@@ -455,7 +455,7 @@ fn owner_allowlist_case(require_lookup: bool) {
     let lib = home.join(".anti-hall/logic/lib");
     std::fs::create_dir_all(&lib).unwrap();
     let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true,
-        "requireResolvedLookup": require_lookup, "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
+        "requireResolvedLookup": require_lookup, "agentOwnerAllow": ["devswarm archive"]});
     std::fs::write(lib.join("zz-allowlist-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
     let cwd = home.display().to_string();
     let me = format!("of-allowlist-{}", std::process::id());

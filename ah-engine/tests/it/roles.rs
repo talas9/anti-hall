@@ -377,7 +377,7 @@ fn run_recorded(record: bool, argv: &[&str], extra: &[(&str, &str)], stdin: &str
     } else {
         std::fs::remove_file(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE)).ok();
     }
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
