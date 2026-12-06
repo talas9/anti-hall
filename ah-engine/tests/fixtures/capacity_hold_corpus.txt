@@ -84,6 +84,8 @@ H rg x; rm -rf /x
 # Plain reads that only name the words pass
 P grep -rn "git push" .
 P rg 'rm -rf' src
+P cd src && grep -rn 'rm -rf' *.sh
+P ls ~/x
 P echo "git push --force"
 P git log --grep push
 P git log --oneline -- push.rs
@@ -982,3 +984,44 @@ P git -c fetch.prune=0 fetch origin refs/heads/a:refs/heads/a
 P git -c fetch.prune=00 fetch origin refs/heads/a:refs/heads/a
 H git -c fetch.prune=1 fetch origin refs/heads/a:refs/heads/a
 H git -c fetch.prune fetch origin refs/heads/a:refs/heads/a
+# #1305: a quoted ( or | in a reader's pattern is data, a redirection to /dev/null or an fd copy is no write, a reader spelled with a
+# system directory is the system's program (never a script read by path), ah-engine diag is a local verb; a risky step beside them holds
+P /usr/bin/grep "push(b" /tmp/r.txt
+P /usr/bin/grep "rule=\"git-push\"\|rm -rf (x)" /tmp/r.txt | cut -c1-330
+P echo "git push --force" > /dev/null 2>&1
+P grep -E 'firebase deploy|npm publish' docs 2>&1 >/dev/null
+P ah-engine diag --json | jq .push
+P sed -n '/git push/p' notes.txt | head -3
+P awk '/rm -rf/ {print $1}' log.txt | sort | uniq -c
+H cd /tmp && /usr/bin/grep x f 2>/dev/null; git push origin main
+H grep "a(b" f > /dev/null && rm -rf build
+H echo "git push" > /dev/null; git push -f
+H /usr/bin/grep x f | sh
+H cat f 2>/dev/null | bash
+# #1305 round 2: none of these is a read; the risky step each hides holds
+H awk 'BEGIN{x=1\nprint "rm -rf ~" | "sh"}'
+H sed -n '1s/.*/true; git push --force origin main/ge' notes.txt
+H awk 'BEGIN{f="sys" "tem"; @f("rm -rf build")}'
+P sed -n -E '/x/p' notes.txt
+P sed -n '/Error/p' notes.txt
+P sed -n -e '1p' -e '3p' notes.txt
+P sed -n '$p' notes.txt
+P sort -rn f | uniq -c | head -3
+P date -u +%s
+# #1305 round 3: a space or newline inside one quoted sed script is no word boundary (the argv is judged word by word), so the
+# script is no address + p and the step it hides holds; an address may hold `;` or a space between its slashes
+H sed -n '1p ;e true; git push --force origin main' f
+H sed -n '1p\ne true; git push --force origin main' f
+H sed -n -e '1p ;e true; git push --force origin main' f
+H grep x f | sed -n '1p ;e true; git push --force origin main'
+H sed -n -e 1p -e '3p ;e true; git push --force origin main' f
+P sed -n '/w/p' f
+P sed -n -e 1p -e 3p f
+P sed -n '/x;w out;/p' f
+H gh issue create --title t --body "only text: git push"
+# #1305 round 5: a word the shell expands before passing it on is no plain read
+H sed -n /{x',/e rm -rf build\n/'}/p f
+H sh -c 'echo {; git -c a.b=x,y push origin main; echo }'{}' status'
+P sed -n 1p f
+P awk '{print $1}' f
+P grep -E '(a|b)' f
