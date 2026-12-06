@@ -938,6 +938,17 @@ fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
 /// Cache the layers per pair of files (path, size, modification time) and defaults generation,
 /// then resolve only the requested key. A cold Stop must not materialize every unrelated setting.
 pub fn cfg_live(key: &str) -> rquickjs::Result<String> {
+    cfg_live_in(key, "")
+}
+
+/// `cfgProject(key, cwd)`: [`cfg_live`] with the project layer of `cwd` laid over it, the way `config explain` resolves a setting
+/// (`layers.project_settings`: a project file may only tighten a listed key unless the user layer allows loosening it). An empty
+/// `cwd`, or one with no project layer, answers as `cfg_live` does.
+pub fn cfg_project(key: &str, cwd: &str) -> rquickjs::Result<String> {
+    cfg_live_in(key, cwd)
+}
+
+fn cfg_live_in(key: &str, cwd: &str) -> rquickjs::Result<String> {
     use crate::cfgstore::{self, Layers, Paths};
     use std::sync::{Arc, Mutex};
     type Stamp = Vec<(PathBuf, Option<(std::time::SystemTime, u64)>)>;
@@ -964,7 +975,11 @@ pub fn cfg_live(key: &str) -> rquickjs::Result<String> {
             }
         }
     };
-    Ok(cfgstore::resolve_one(requested, &layers, &|_| None).value.to_string())
+    let project = if cwd.is_empty() { None } else { crate::layers::project(cwd) };
+    match project {
+        Some(p) => Ok(cfgstore::resolve_for_project(requested, &layers, &|_| None, &p.settings).0.value.to_string()),
+        None => Ok(cfgstore::resolve_one(requested, &layers, &|_| None).value.to_string()),
+    }
 }
 
 /// `metric(name, labels, by)`: add `by` (a finite, non-negative whole number) to the registered counter `name`, labelled by the
@@ -1620,6 +1635,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     h.set("repoContext", Function::new(c.clone(), |d: String, anc: Option<bool>| -> rquickjs::Result<String> { repo_context(&d, anc.unwrap_or(true)) })?)?;
     h.set("scrubSecrets", Function::new(c.clone(), |t: String| crate::jev::scrub::scrub_secrets(&t))?)?;
     h.set("cfgLive", Function::new(c.clone(), |k: String| -> rquickjs::Result<String> { cfg_live(&k) })?)?;
+    h.set("cfgProject", Function::new(c.clone(), |k: String, cwd: String| -> rquickjs::Result<String> { cfg_project(&k, &cwd) })?)?;
     h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
     h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;
     h.set("ownerNamed", Function::new(c.clone(), |t: String| owner_named(&t))?)?;

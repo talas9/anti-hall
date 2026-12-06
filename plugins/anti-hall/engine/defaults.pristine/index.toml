@@ -52,6 +52,7 @@ files = [
     "owner_approval.toml",
     "transcript_protect.toml",
     "pair_rule.toml",
+    "push_cadence.toml",
     "advisory.toml",
     "inference.toml",
     "devswarm_role.toml",

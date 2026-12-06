@@ -1504,6 +1504,174 @@ mod tests {
         assert!(held >= 288 && passed >= 149, "corpus read: {held} held, {passed} pass");
     }
 
+    /// #1305 round 5: the brace-expanded value of a shell word is no longer read: `sh -c` code behind a brace list is read as on dev,
+    /// so the push in it holds.
+    #[test]
+    fn capacity_holds_git_push_in_sh_c_behind_a_brace_list() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let c = "sh -c 'echo {; git -c a.b=x,y push origin main; echo }'{}' status'";
+        assert_eq!(d(c).rule.as_deref(), Some("git-push"), "{c}");
+    }
+
+    /// #1305: a list of plain reads passes the busy path when each element is a listed reader: a quoted `(` or `|` in a pattern is
+    /// data, a redirection to /dev/null or an fd copy is no write, a reader spelled /usr/bin/grep is the system's program (never a
+    /// script read by path), and `ah-engine diag` is a local verb. Mutations stay out of the read exemption: gh issue create, git
+    /// push and rm -rf are held; a local write (find -delete, awk system, > file, tee file) is not exempted as a read and keeps the
+    /// verdict it had before (a reversible local change passes).
+    #[test]
+    fn capacity_read_exemption_reads_quoted_data_redirects_and_system_paths() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        // the read exemption decided it: the whole command read as one plain read, or the parsed reading of its list
+        let cfg = defaults::raw("dispatch.capacity_hold");
+        let words = capacity_norm_cfg(cfg).unwrap();
+        let read_exempt = |c: &str| {
+            let whole = super::shellwords::normalise(c, &words).is_some_and(|n| capacity_read_only(cfg, &n.text));
+            whole || d(c).exempt.contains(&"parsed_read")
+        };
+        for read in [
+            "sleep 30; ah-engine status --json | head -c 600; uptime",
+            "cd /tmp && /usr/bin/grep -rn \"git push -f\" . 2>/dev/null | head -5",
+            "/usr/bin/grep \"rule=\\\"git-push\\\"\\|rm -rf (x)\" /tmp/r.txt | cut -c1-330",
+            "echo \"git push --force\" > /dev/null 2>&1",
+            "grep -E 'firebase deploy|npm publish' docs 2>&1 >/dev/null",
+            "ah-engine diag --json | jq .push",
+            "find . -name 'git push*' | sort | uniq -c",
+            "sed -n '/git push/p' notes.txt | head -3",
+            "awk '/rm -rf/ {print $1}' log.txt | sort | uniq -c",
+            "git ls-files | grep deploy; date; sysctl -n hw.ncpu",
+        ] {
+            assert_eq!((d(read).rule.as_deref(), read_exempt(read)), (None, true), "passes as a read: {read}");
+        }
+        for (held, rule) in [
+            ("gh issue create --title t --body \"only text: git push\"", "gh-remote-change"),
+            ("cd /tmp && /usr/bin/grep x f 2>/dev/null; git push origin main", "git-push"),
+            ("grep \"a(b\" f > /dev/null && rm -rf build", "recursive-delete"),
+        ] {
+            assert_eq!(d(held).rule.as_deref(), Some(rule), "held: {held}");
+        }
+        // not a read: each keeps the verdict of the rules (none of them is risky enough to hold), never the read exemption
+        for local in [
+            "find . -name x -delete",
+            "find . -name x -fprint out",
+            "awk 'BEGIN{system(\"x\")}'",
+            "awk '{print > \"f\"}' log.txt",
+            "awk '{print | \"cat\"}' log.txt",
+            "awk -i inplace '{print}' log.txt",
+            "awk '@include \"x.awk\"' log.txt",
+            "sed -n 'w out' notes.txt",
+            "sed -n -i 1p notes.txt",
+            "sort -o out notes.txt",
+            "uniq notes.txt out",
+            "sysctl -w kern.x=1",
+            "date -s 12:00",
+            "echo hi > file",
+            "ls | tee file",
+            "grep x f > /tmp/out",
+        ] {
+            assert!(!read_exempt(local), "not exempted as a read: {local}");
+            assert_eq!(d(local).rule, None, "the rules decide as before: {local}");
+        }
+    }
+
+    /// #1305 round 2: sed is an allowlist (address + `p`, flags -n -E -r, -e <script>), awk takes only -F/-v and no expansion, sort only
+    /// safe short flags, uniq at most one operand, date no long option and no -s. Each escape below is no read (the read exemption
+    /// returns before every hold check, so a miss there is a fail-open); the plain reads of the same readers still pass.
+    #[test]
+    fn capacity_read_exemption_allowlists_sed_awk_sort_uniq_date() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let cfg = defaults::raw("dispatch.capacity_hold");
+        let words = capacity_norm_cfg(cfg).unwrap();
+        let read_exempt = |c: &str| {
+            let whole = super::shellwords::normalise(c, &words).is_some_and(|n| capacity_read_only(cfg, &n.text));
+            whole || d(c).exempt.contains(&"parsed_read")
+        };
+        for escape in [
+            "awk 'BEGIN{x=1\nprint \"rm -rf ~\" | \"sh\"}'",
+            "sed -n '1s/.*/true; git push --force origin main/ge' notes.txt",
+            "sed -n '1s/a/b/gw /tmp/out' notes.txt",
+            "sed -n 's/a/b/e' notes.txt",
+            "sed -n --i 1p notes.txt",
+            "sed -n --in-place=x 1p notes.txt",
+            "sed -n 1p notes.txt -i",
+            "sed -s -n 1p notes.txt",
+            "sed -n -f script.sed notes.txt",
+            "sed -n '1p;e' notes.txt",
+            "sed -n '1p ;e' f",
+            "sed -n '1p\nw /tmp/out' f",
+            "sed -n -e '1p ;e' f",
+            "grep x f | sed -n '1p ;w /tmp/out'",
+            "sed -n -e 1p -e '3p ;e' f",
+            "sed -n '/a\\/,/e id;\\/p' f",
+            "sed -n '/x/w out' notes.txt",
+            "R='>'; awk \"BEGIN{print \\\"x\\\" $R \\\"/tmp/f\\\"; }\"",
+            "P='|'; awk \"BEGIN{print \\\"x\\\" $P \\\"sh\\\"}\"",
+            "awk 'BEGIN{f=\"sys\" \"tem\"; @f(\"rm -rf build\")}'",
+            "awk 'BEGIN{@include \"x\"}'",
+            "awk -W exec evil.awk",
+            "awk --fil=evil.awk f",
+            "awk --exec evil.awk f",
+            "awk -f evil.awk f",
+            // round 5: any word the shell expands first (brace list, glob, tilde, backslash, `$'..'`) is no plain read
+            "sed -n 1p {a,b}.txt",
+            "sed -n 1p *.txt",
+            "sed -n 1p ~/x",
+            "sed -n /{x',/e rm -rf build\n/'}/p f",
+            "sed -n /{x\\,/e rm -rf build\n/}/p f",
+            "sed -n /{x$'\\x2c'/e rm -rf build\n/}/p f",
+            "sort {-o,x} f",
+            "awk {-f/dev/stdin,x}",
+            "sed -n {1p,-i} f",
+            "sed {-n,-i} 1p f",
+            "awk {'{print}',-f} evil.awk",
+            "awk -i inplace '{print}' f",
+            "awk '{print}' f -f evil.awk",
+            "sort --compress-prog=sh -S 1 f",
+            "sort --out=x f",
+            "sort --output=x f",
+            "sort -o out f",
+            "sort -no out f",
+            "sort -S 1 f",
+            "sort -T /tmp f",
+            "uniq - out",
+            "uniq -- - out",
+            "uniq -c in out",
+            "uniq -- in out",
+            "date --set=12:00",
+            "date --se=12:00",
+            "date -u -s 12:00",
+            "date -us 12:00",
+            "date 010112002026",
+            "date 0101120020.30",
+            "date -u 01011200",
+        ] {
+            assert!(!read_exempt(escape), "not exempted as a read: {escape}");
+        }
+        for read in [
+            "/usr/bin/grep -E '(a|b)' f",
+            "sed -n '1,5p' f",
+            "sed -n -E '/x/p' notes.txt",
+            "sed -n '/Error/p' notes.txt",
+            "sed -n -e '1p' -e '3p' notes.txt",
+            "sed -n '$p' notes.txt",
+            "sed -n '/w/p' f",
+            "sed -n -e 1p -e 3p f",
+            "sed -n '/x;w out;/p' f",
+            "sed -n '/a/,/b/p' f",
+            "sed -n -r '/a|b/p' notes.txt | head -2",
+            "awk '{print $1}' f",
+            "awk -F: -v n=1 '{print $1}' f",
+            "sort -u f",
+            "sort -rn f | uniq -c | head -3",
+            "sort -t, -k2,2n f",
+            "uniq -c f",
+            "uniq f",
+            "date -u +%s",
+            "date -Iseconds",
+        ] {
+            assert!(read_exempt(read), "passes as a read: {read}");
+        }
+    }
+
     /// #928: the exemptions that kept a false hold away are counted (wrapper_opt, local_tool, trusted_script) and the commands pass.
     #[test]
     fn capacity_hold_counts_the_false_hold_exemptions() {

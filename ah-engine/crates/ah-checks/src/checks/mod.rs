@@ -70,9 +70,10 @@ fn run_env_unmeasured(check: &dyn Check, subject: &Subject<'_>, payload: &Value,
 
 /// Every built-in check, in a fixed order.
 pub fn registry() -> &'static [&'static dyn Check] {
-    static ALL: [&dyn Check; 89] = [
+    static ALL: [&dyn Check; 90] = [
         &scripted::GIT_GUARD,
         &scripted::MERGE_SIDE_PICK,
+        &scripted::PUSH_CADENCE,
         &scripted::SHIP_IT_GUARD,
         &scripted::SCAN_THROTTLE,
         &scripted::COORDINATOR_WORK_GUARD,

@@ -89,7 +89,7 @@ function decide(p, opts) {
   if (ah.settings.skipped(ah.cfg('lane_test.guard_name'))) return 'allow';
   var cmd = p && p.tool_input && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
   if (cmd === '') return 'allow';
-  var policy = ah.settings.enum('lane_test.sw_policy'), sub = coordinator.subagentByPayload(p), cmds = laneWaste.commands(cmd, 0), c;
+  var policy = ah.settings.enum('lane_test.sw_policy'), sub = coordinator.subagentByPayload(p), cmds = laneWaste.commandsAll(cmd, 0), c;
   // guards.testPolicy none: every test runner is blocked for a subagent (and for the main session when the second switch is on)
   if (policy === ah.cfg('lane_test.policy_none') && (sub || ah.settings.bool('lane_test.sw_policy_main'))) {
     if (cmds.overflow) return ltBlock([cmd], '', 'lane_waste.msg_wrapper_ambiguous', 'lane_test.msg_policy_why', 'lane_test.msg_policy_instead', 'lane_test.msg_policy_override');

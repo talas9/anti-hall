@@ -193,6 +193,7 @@ spawned without `isolation:"worktree"` while another write-capable agent runs in
 `guards.usageAwareDispatch` (default on) advises cheaper models and fewer agents at the soft usage threshold and blocks new spawns at the hard one (skip entry `spawn-usage`);
 `guards.mergeSidePickAdvisory` (default on) adds one advisory to a push when a conflict was resolved by
 taking one side wholesale (`--ours`/`--theirs`, `-X ours|theirs`) and no test run followed;
+`guards.pushCadence` (default on) warns when a push to a branch with an open PR is past `push_cadence.max_pushes_per_pr` (5) or within `push_cadence.min_gap_s` (120) seconds of the last; `guards.prSizeWarn` (default on) warns at `gh pr create` / `gh pr ready` above `push_cadence.pr_size_max_lines` (700) changed non-test lines; `guards.branchPushRate` (default on) applies the `push_cadence.branch_rules` list (entries `"<branch glob> <max pushes> <window seconds>"`, shipped empty); `guards.pushDenylist` (default on) holds an agent push to a branch matching the `push_cadence.deny_branches` globs (shipped empty); `guards.pushCadenceMetrics` (default on) counts them. A project file `<root>/.anti-hall/engine.toml` may only tighten the numbers and add list entries; skip entry `push-cadence`;
 `guards.idleAgentSweep` (default on) lists, once per prompt, agents that finished but were never stopped
 (teammates: TaskStop; Codex: close_agent), when `guards.idleAgentSweepCount` (3) are idle or one has been
 idle `guards.idleAgentSweepMin` (15) minutes;
