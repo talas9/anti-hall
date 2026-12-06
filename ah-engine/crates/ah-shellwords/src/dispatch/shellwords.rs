@@ -398,6 +398,10 @@ pub struct Cfg {
     /// that expands (a variable, even a quoted one) is no read at all, since the value could hide a `|`, a `>` or a `;e` the
     /// patterns look for. Empty = none.
     pub ro_no_expand: Vec<String>,
+    /// #1305 round 6: the readers (besides `ro_no_expand`) whose words are checked as written ([`written_expands`]): a glob, brace
+    /// list, tilde, backslash or `$'..'` in one makes the read no plain read. An entry is a command (`sort`) or a command and a
+    /// subcommand word (`git ls-files`). The readers the base read pattern already exempted keep their behaviour, so they are not here.
+    pub ro_expand_checked: Vec<String>,
     /// #1305 round 3: the readers (`sed`, `awk`) judged word by word ([`reader_words_ok`]), never from their joined text, in which
     /// a space inside a quoted script reads as a word boundary. From `parsed.readers`.
     pub ro_readers: Vec<Reader>,
@@ -999,13 +1003,18 @@ fn ro_read(
         let (w0, e0) = el.first()?;
         let head = bin(ro_expand(w0, *e0, vars, cfg, home, if n == 0 { At::Command } else { At::Arg })?);
         let no_expand = cfg.ro_no_expand.contains(&head);
+        let checked = no_expand
+            || cfg.ro_expand_checked.iter().any(|c| match c.split_once(' ') {
+                Some((cmd, sub)) => cmd == head && el.iter().skip(1).any(|(w, _)| w == sub),
+                None => *c == head,
+            });
         let (mut text, mut raw) = (vec![head.clone()], vec![head]);
         let mut k = 1;
         while k < el.len() {
             let (w, exp) = el.get(k)?;
             // #1305 round 5: a word the shell expands before passing it on (brace list, glob, tilde, backslash, `$'..'`) is no plain
             // read: the reading cannot know the argv that results, so it exempts nothing
-            if *exps.get(n)?.get(k)? {
+            if checked && *exps.get(n)?.get(k)? {
                 return None;
             }
             // a reader whose program no expansion may reach: any expanding word makes the list unreadable (exempts nothing)
@@ -3189,6 +3198,7 @@ mod tests {
             ro_placeholder: "_".into(),
             ro_data_chars: ";&|`$()<>\r\n".into(),
             ro_no_expand: vec!["awk".into(), "sed".into()],
+            ro_expand_checked: v(&["sort", "uniq", "date", "find", "tr", "cut", "sysctl", "git ls-files"]),
             ro_home: "HOME".into(),
             ro_programs: v(&["ah-engine", "~/.anti-hall/ah-engine/bin/ah-engine"]),
             ro_verbs: v(&["mesh send", "status", "config set --check", "agents nudge * msg", "--version", "doctor !--repair !--fix"]),
@@ -3258,6 +3268,14 @@ mod tests {
             words: vec![vec!["awk".into(), "{print $1}".into(), "f".into()]],
         };
         assert_eq!(parts("awk '{print $1}' f"), Some(vec![awk]), "a literal program still reads");
+        // #1305 round 6: the written-expansion check holds only for the sed/awk family and the readers of `ro_expand_checked`; a reader the
+        // base pattern exempted before (grep, cat, ls) keeps reading a glob or tilde word, as it did
+        for cmd in ["cd src && grep -rn 'rm -rf' *.sh", "ls ~/x", "cat *.txt | head -2", "grep x {a,b}.txt"] {
+            assert!(parts(cmd).is_some(), "a dev-era reader keeps reading an expanding word: {cmd}");
+        }
+        for cmd in ["sed -n 1p *.txt", "sort {-o,x} f", "sort *.txt", "git ls-files *.sh", "find ~/x -name y", "cd src && cut -d, -f1 *.csv"] {
+            assert_eq!(parts(cmd), None, "an expanding word of a round 1-5 reader is no plain read: {cmd}");
+        }
         assert_eq!(parts("cd -P /tmp && ls"), Some(vec![read("cd -P /tmp"), read("ls")]), "only a bare cd <dir> is dropped");
         assert_eq!(parts("A=1 grep x"), Some(vec![read("A=1 grep x")]), "an assignment in front of a command is left for the read pattern to refuse");
         for (cmd, why) in [

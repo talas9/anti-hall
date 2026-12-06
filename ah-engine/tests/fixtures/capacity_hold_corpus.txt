@@ -84,6 +84,8 @@ H rg x; rm -rf /x
 # Plain reads that only name the words pass
 P grep -rn "git push" .
 P rg 'rm -rf' src
+P cd src && grep -rn 'rm -rf' *.sh
+P ls ~/x
 P echo "git push --force"
 P git log --grep push
 P git log --oneline -- push.rs

@@ -1331,6 +1331,7 @@ impl L {
             ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
             ro_data_chars: one(cfg.get("parsed").and_then(|p| p.get("data_chars"))),
             ro_no_expand: strs(cfg.get("parsed").and_then(|p| p.get("no_expand"))),
+            ro_expand_checked: strs(cfg.get("parsed").and_then(|p| p.get("expand_checked"))),
             ro_readers: Self::capacity_readers(cfg),
         }
         .without_keyword_wrappers()
