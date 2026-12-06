@@ -480,9 +480,16 @@ fn tick_core(state: &State, snap: &Snapshot) -> (State, Vec<String>) {
         // from an outstanding set (the old count above 0): a row that reappears under the watermark after a drain is a stale write,
         // and eligibility that widens from nothing waits for the next arrival or re-arm (documented limit)
         let widened = st.last_bc_pending.is_some_and(|was| was > 0.0 && pending > was);
+        let woke_before = st.woke_broadcast;
         if st.bc_seq_missing || st.bc_arm_due {
+            // GH #1306: the arm print is owed for mail the workspace was never told about. A trusted watermark that was saved with
+            // the count it announced (`last_bc_pending`, loaded from the cursor file) already told it of that many unread
+            // broadcasts, so a re-arm prints only when more wake the workspace now, never `0 -> N` for mail it has been woken for.
+            // The count alone is not enough: a read plus new arrivals can leave it at or under the saved one, so a message past the
+            // watermark is never covered by an old announcement.
+            let announced = !st.bc_seq_missing && st.last_bc_pending.is_some_and(|was| pending <= was) && seq.is_none_or(|s| s <= st.last_bc_seq);
             st.bc_arm_due = false;
-            if pending > 0.0 {
+            if pending > 0.0 && !announced {
                 lines.push(line());
                 st.woke_broadcast += 1;
             }
@@ -496,7 +503,12 @@ fn tick_core(state: &State, snap: &Snapshot) -> (State, Vec<String>) {
             lines.push(line());
             st.woke_broadcast += 1;
         }
-        st.last_bc_pending = Some(pending);
+        // GH #1306: the saved count is what the workspace was last TOLD (a re-arm compares against it), so it is kept only from a tick
+        // that printed a broadcast line, or that printed nothing while the count fell (a drain). A rise that printed nothing (more
+        // rows became eligible mid-run, no new seq) stays unannounced and is spoken at the next arm.
+        if st.woke_broadcast > woke_before || st.last_bc_pending.is_some_and(|was| pending < was) {
+            st.last_bc_pending = Some(pending);
+        }
         if snap.bc_cursor.is_some() {
             st.last_bc_cursor = snap.bc_cursor;
         }

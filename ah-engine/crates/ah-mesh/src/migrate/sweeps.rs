@@ -553,6 +553,29 @@ mod tests {
         assert_eq!(parse_int(""), None);
     }
 
+    /// #1299: the statusline writer's scratch files (`<tag>.json.<pid>.<hex>.tmp`) were never swept (the json row matches `.json`
+    /// only). An old one goes, a fresh one (a write that may still be running) and the readings themselves stay.
+    #[test]
+    fn the_context_pct_scratch_sweep_removes_old_temp_files_only() {
+        let home = std::env::temp_dir().join(format!("ah-sweep-1299-{}", std::process::id()));
+        let dir = home.join(defaults::text("paths.base_dir")).join("context-pct");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let old = dir.join("s1.json.1.abcd1234.tmp");
+        let fresh = dir.join("s2.json.2.abcd1234.tmp");
+        let reading = dir.join("s1.json");
+        for f in [&old, &fresh, &reading] {
+            std::fs::write(f, "").expect("write");
+        }
+        let week_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 86_400);
+        std::fs::File::options().write(true).open(&old).and_then(|f| f.set_modified(week_ago)).expect("age");
+        let ctx = Ctx::new(home.to_string_lossy().into_owned(), home.to_string_lossy().into_owned(), Default::default(), false, None, None);
+        let mut rows = Vec::new();
+        all(&ctx, &mut rows);
+        let removed = (!old.exists(), fresh.exists(), reading.exists());
+        std::fs::remove_dir_all(&home).expect("cleanup of the test's own scratch directory");
+        assert_eq!(removed, (true, true, true));
+    }
+
     #[test]
     fn safe_ids_refuse_traversal_and_separators() {
         for ok in ["abc", "a.b-c_d", "x1"] {

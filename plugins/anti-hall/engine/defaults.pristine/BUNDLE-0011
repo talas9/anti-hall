@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	137085	9f5b0f3717175290941ed4effb2d1b4901fbf1172b0795621dc338a02700f44b
+mesh_write.toml	137547	4d12228d9af494f71c0613f5a98127b5b6b48ed7a25079569c6d7b7a9567a32c
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3148,6 +3148,14 @@ max = 125
 [mesh_write.inbox_self_id_subs]
 doc = "The `inbox` subcommands that take a workspace id and read the calling session's own when none is given."
 value = ["count", "read", "ack", "pull", "tick", "messages", "read-primary", "ack-primary", "peek-primary", "drain-primary-legacy"]
+
+[mesh_write.inbox_bare_sub]
+doc = "The `inbox` subcommand a bare `inbox` (no sub-verb, no id) runs against the calling session's own box (GH #1306); read-only, one of mesh_write.inbox_self_id_subs."
+value = "read"
+
+[mesh_write.inbox_bare_sub_allowed]
+doc = "The read-only `inbox` subcommands a bare `inbox` may run (GH #1306). A mesh_write.inbox_bare_sub outside this list is ignored and the first entry runs instead."
+value = ["read", "count", "peek-primary"]
 
 [mesh_write.msg_inbox_needs_id]
 doc = "The error of an `inbox` subcommand given no workspace id by a caller that has none of its own. Placeholder: {sub}."

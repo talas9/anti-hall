@@ -23,6 +23,7 @@
 //! verdicts, app-database view, delivery log, wake monitor; the report says so), the default repair rows that install or reap
 //! scheduler units, the leaked-unit and other store reports, and the flags `--prune-cache` and `--reclaim-ingest-lock` (each is
 //! reported when given; the Node doctor stays in place for them).
+mod ctxpct;
 mod detect;
 mod devswarm;
 pub(crate) mod facts;
@@ -604,6 +605,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     } else {
         crate::metrics::bump_shared("doctor_statusline_skipped", &[]);
     }
+    ctxpct::check(&mut doc, &ctx.home);
     devswarm::section(&mut doc, &ctx, root_path);
     system::harness_section(&mut doc);
     let absent: Vec<&str> = [detect::omc_section(&mut doc, &ctx), detect::codex_section(&mut doc, &ctx, root_path)].into_iter().flatten().collect();

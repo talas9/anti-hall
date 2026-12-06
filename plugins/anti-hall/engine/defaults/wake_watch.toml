@@ -265,7 +265,11 @@ value = '�'
 
 [wake_watch.seen_owned_keys]
 doc = "The members of a cursor file this build owns and always rewrites; any other member (a newer build's) is carried through untouched."
-value = ["lastTotal", "lastTotal2", "lastBroadcastUnread", "lastBroadcastWakeSeq", "seenVersion", "meshTotal", "ndjsonTotal"]
+value = ["lastTotal", "lastTotal2", "lastBroadcastUnread", "lastBroadcastWakeSeq", "lastBroadcastWakePending", "seenVersion", "meshTotal", "ndjsonTotal"]
+
+[wake_watch.seen_key_bc_pending]
+doc = "The cursor-file member that keeps the unread broadcast count the last wake announced (GH #1306): a re-armed watcher prints its arm line for pending broadcast mail only when more wake the workspace than this."
+value = "lastBroadcastWakePending"
 
 [wake_watch.field_broadcast]
 doc = "The summary member that counts the unread broadcasts of others (heartbeats and the workspace's own sends excluded): the legacy broadcast channel, read only when the row has no wake_watch.field_broadcast_seq (a writer that predates GH #845)."
