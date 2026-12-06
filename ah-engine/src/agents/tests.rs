@@ -7542,7 +7542,7 @@ fn n862_a_snooze_without_progress_is_refused_with_a_commit_it_stands() {
     let (h, n, child, mut st) = rt_open_nudge("n862-progress");
     let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
     let before = wake_rows(&h, "parent");
-    answer_snooze_reason(&e, 30, "still working on it");
+    answer_snooze_reason(&e, 30, "");
     rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
     assert!(rt_texts(&h).iter().any(|text| text.contains("request stop") && !text.contains("stop ends it")), "the nudge describes a host stop request");
     // the refusal itself reached the parent's session queue (the assertion above also passes on the nudge's own text)
@@ -7705,7 +7705,7 @@ fn n862_a_snooze_stands_while_the_agent_is_inside_a_build_but_not_otherwise() {
     let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let (h, n, child, mut st) = rt_open_nudge("b7-build");
     let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
-    answer_snooze_reason(&e, 30, "still working on it");
+    answer_snooze_reason(&e, 30, "");
     rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
     assert_eq!(st.nudges.get("abc").expect("still open").snoozes, 0, "control: no outcome and no build: refused");
     append(&child, &[tool(n + 48 * MIN + 1000, "bk", 10, "gb", "Bash", json!({"command": "cargo build --release"}))]);
@@ -7733,7 +7733,7 @@ fn n1235_a_refused_snooze_leaves_a_refused_note_in_the_ledger() {
     let (h, n, child, mut st) = rt_open_nudge("n1235-ledger");
     let mut e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
     e.now_ms = n + 48 * MIN + 1; // the verb appended after the tick sampled its clock
-    answer_snooze_reason(&e, 30, "still working on it");
+    answer_snooze_reason(&e, 30, "");
     rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
     assert_eq!(st.nudges.get("abc").expect("open").snoozes, 0, "no progress: refused");
     let rows = ledger_rows(&e);
@@ -7870,4 +7870,90 @@ fn the_hard_burn_advice_and_line_are_role_aware() {
     let (code, read) = (signals::text_for_tests(&implementer, "burn_hard", &f, n), signals::text_for_tests(&reviewer, "burn_hard", &f, n));
     assert!(code.contains("commit what works"), "{code}");
     assert!(read.contains("report findings") && !read.contains("commit"), "{read}");
+}
+
+// ---- GH #1323: nudges of ghost and compiling agents can be cleared -------------------------------------------------------------
+
+/// `other` with a stated reason through the CLI verb path: the row the verb appends.
+fn answer_other_reason(e: &Env, reason: &str) {
+    let path = e.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"));
+    sinks::append(&path, &json!({"ts": e.now_ms, "child": "abc", "answer": "other", "text": reason, "min": 0})).unwrap();
+}
+
+/// #1323 (a): a snooze or `other` hold with a stated reason is accepted with no outcome and no commit since the nudge, and holds for its
+/// TTL; the same snooze with no reason stays refused.
+#[test]
+fn n1323_a_snooze_or_other_with_a_reason_is_accepted_without_progress() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1323-reason");
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    answer_snooze_reason(&e, 30, "");
+    rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
+    assert_eq!(st.nudges.get("abc").expect("open").snoozes, 0, "control: no reason and no progress is refused");
+    let e = rt_tick(&h, &child, &mut st, n + 49 * MIN, 5);
+    answer_other_reason(&e, "cargo test is running in a scratch clone");
+    rt_tick(&h, &child, &mut st, n + 50 * MIN, 6);
+    let nd = st.nudges.get("abc").expect("open");
+    assert_eq!(nd.snoozes, 1, "other with a reason stands");
+    assert!(nd.snooze_until > n + 50 * MIN, "and holds for its TTL");
+    let e = rt_tick(&h, &child, &mut st, n + 51 * MIN, 7);
+    answer_snooze_reason(&e, 30, "waiting on the integrator");
+    rt_tick(&h, &child, &mut st, n + 52 * MIN, 8);
+    assert_eq!(st.nudges.get("abc").expect("open").snoozes, 2, "a snooze with a reason stands too");
+}
+
+/// A tick at `t` where the child writes nothing (a ghost: the host no longer runs it).
+fn quiet_tick(h: &Path, st: &mut State, t: u64) -> Env {
+    let e = nudge_env(h, t, &[("ANTIHALL_AGENT_NUDGE_RUNTIME", "true")]);
+    arm_wake(&e, "parent");
+    tick(&e, st);
+    e
+}
+
+fn ghost_num(k: &str) -> u64 {
+    defaults::raw("agent_nudge.ghost").get(k).and_then(V::as_integer).unwrap() as u64
+}
+
+/// #1323 (b)+(c): a ghost child (running in the tracker, no live transcript writer) that was answered `stop` is retired once its
+/// transcript stayed silent past `ghost.stop_silent_ms`: its nudge closes and no further reminder is sent.
+#[test]
+fn n1323_a_stopped_ghost_is_retired_and_its_reminders_end() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1323-ghost");
+    let _ = child;
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    let path = e.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"));
+    let sent_at = st.nudges.get("abc").expect("open").sent_at;
+    sinks::append(&path, &json!({"ts": e.now_ms, "child": "abc", "answer": "stop", "text": "", "min": 0, "session": "parent", "nudge_at": sent_at})).unwrap();
+    quiet_tick(&h, &mut st, n + 48 * MIN);
+    assert!(st.nudges.contains_key("abc"), "the stop is recorded and the agent is still read as running");
+    let t = n + 46 * MIN + ghost_num("stop_silent_ms") + MIN; // the last output was at n + 46 min
+    quiet_tick(&h, &mut st, t);
+    quiet_tick(&h, &mut st, t + MIN);
+    assert!(!st.nudges.contains_key("abc"), "the ghost's nudge is closed");
+    let a = st.agents.get("abc").expect("tracked");
+    assert!(a.finished && a.stopped_at > 0, "retired through the tracker's kept stop");
+    assert_eq!(crate::metrics::bumped_on_this_thread("agent_ghost_retired", &[("how", "stopped")]), 1);
+    let sig = defaults::raw("agent_nudge.words").str_field("signal");
+    let nudges = |h: &Path| queue(h, "parent").into_iter().chain(wake_rows(h, "parent")).filter(|r| r["signal"] == sig).count();
+    let before = nudges(&h);
+    quiet_tick(&h, &mut st, t + 120 * MIN);
+    let after: Vec<usize> = (nudges(&h) > before).then_some(nudges(&h)).into_iter().collect();
+    assert!(after.is_empty(), "no reminder after retirement: {after:?}");
+}
+
+/// #1323 (c): a child silent past `ghost.silent_ms` is retired without any stop; one with a build in flight is not.
+#[test]
+fn n1323_a_silent_child_is_retired_but_a_building_one_is_not() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("n1323-silent");
+    let silent = ghost_num("silent_ms");
+    let max = defaults::raw("burn.doubt").get("max_ms").and_then(V::as_integer).unwrap() as u64;
+    append(&child, &[tool(n + 48 * MIN, "bk", 10, "gb", "Bash", json!({"command": "cargo build --release"}))]);
+    quiet_tick(&h, &mut st, n + 49 * MIN);
+    quiet_tick(&h, &mut st, n + 48 * MIN + silent.min(max) / 2);
+    assert!(!st.agents.get("abc").expect("tracked").finished, "a build in flight is work, not silence");
+    quiet_tick(&h, &mut st, n + 48 * MIN + silent.max(max) + 5 * MIN);
+    assert!(st.agents.get("abc").expect("tracked").finished, "silent past the TTL with no build in flight: retired");
+    assert_eq!(crate::metrics::bumped_on_this_thread("agent_ghost_retired", &[("how", "silent")]), 1);
 }
