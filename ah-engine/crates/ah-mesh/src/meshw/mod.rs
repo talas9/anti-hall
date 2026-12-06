@@ -42,6 +42,7 @@ pub mod ident;
 pub mod idlock;
 pub mod inbox;
 pub mod inboxcmd;
+mod instance;
 pub mod lifeverbs;
 pub mod mailstate;
 pub mod mboxtool;
@@ -456,15 +457,28 @@ fn unsupported(json: bool, a: &args::Args) -> i32 {
     code
 }
 
-/// An `inbox <sub>` that takes a workspace id, run from a workspace session without one, reads the session's own: the id DevSwarm
-/// handed it (`DEVSWARM_BUILDER_ID`), else the id its checkout derives. (devswarm.js refused such a call with `invalid or missing
-/// workspace id`; the wake directives teach `inbox tick <id>` with the id spelled out, and a missing one is almost always a session
-/// that has its own.) A session with neither is told what is missing.
+/// The sub a bare `inbox` runs: the configured one when it is in the read-only allowed list (`mesh_write.inbox_bare_sub_allowed`), else
+/// the list's first entry, so a bare call (which takes no argument to confirm it) can never run a mutating sub.
+fn bare_inbox_sub<'a>(configured: &'a str, allowed: &[&'a str]) -> &'a str {
+    if allowed.contains(&configured) { configured } else { allowed.first().copied().unwrap_or(configured) }
+}
+
+/// An `inbox <sub>` that takes a workspace id, run from a workspace session without one, reads the session's own: the id the serving
+/// harness resolved (DevSwarm's `DEVSWARM_BUILDER_ID`, Orca's mesh digest of the worktree id), else the id its checkout derives. A bare
+/// `inbox` (no sub-verb either) is the same call with the configured default sub (`mesh_write.inbox_bare_sub`, a read-only one).
+/// (devswarm.js refused such a call with `invalid or missing workspace id`; the wake directives teach `inbox tick <id>` with the id
+/// spelled out, and a missing one is almost always a session that has its own.) A session with neither is told what is missing.
 fn with_self_id(inv: &Inv, a: args::Args) -> Result<args::Args, send::Answer> {
-    let sub = a.positionals.get(1).map(String::as_str);
-    let takes_id = a.positionals.first().map(String::as_str) == Some(defaults::text("mesh_write.verb_inbox"))
-        && a.positionals.len() == 2
-        && sub.is_some_and(|s| defaults::list("mesh_write.inbox_self_id_subs").contains(&s))
+    let is_inbox = a.positionals.first().map(String::as_str) == Some(defaults::text("mesh_write.verb_inbox"));
+    let bare = is_inbox && a.positionals.len() == 1 && !a.is_help();
+    let sub = if bare {
+        Some(bare_inbox_sub(defaults::text("mesh_write.inbox_bare_sub"), &defaults::list("mesh_write.inbox_bare_sub_allowed")).to_string())
+    } else {
+        a.positionals.get(1).cloned()
+    };
+    let takes_id = is_inbox
+        && (bare || a.positionals.len() == 2)
+        && sub.as_deref().is_some_and(|s| defaults::list("mesh_write.inbox_self_id_subs").contains(&s))
         && !a.is_help();
     if !takes_id {
         return Ok(a);
@@ -478,6 +492,9 @@ fn with_self_id(inv: &Inv, a: args::Args) -> Result<args::Args, send::Answer> {
     match own {
         Some(id) => {
             let mut b = a;
+            if bare {
+                b.positionals.push(sub.unwrap_or_default());
+            }
             b.positionals.push(id);
             Ok(b)
         }
@@ -750,5 +767,73 @@ mod tests {
             assert!(matches!(n, Next::Print(_)));
             assert_eq!(result, defaults::text("mesh_write.on_native"));
         }
+    }
+    /// An invocation from an Orca terminal of a non-main worktree: the fixture `orca` answers `worktree current` for the cwd, so the
+    /// serving harness gives the caller's own mesh workspace id (the digest of the host worktree id).
+    fn orca_inv(tag: &str) -> Inv {
+        let home = crate::testtmp::path(format!("self-id-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        Inv {
+            env: [("HOME".to_string(), home.display().to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "term-1".to_string())].into(),
+            cwd: home.display().to_string(),
+            write_home: home.clone(),
+            home,
+            now: 0,
+            stdin: None,
+            store_override: None,
+        }
+    }
+
+    fn argv(words: &[&str]) -> args::Args {
+        args::parse(&words.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    /// GH #1306: `mesh inbox` with no id (and no sub-verb) answered `invalid or missing workspace id` in an Orca workspace. A bare `inbox`
+    /// is the caller's own box: it reads it (the configured default sub), with the id the serving harness resolved.
+    #[test]
+    fn a_bare_inbox_reads_the_callers_own_box_in_an_orca_workspace() {
+        if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let inv = orca_inv("bare");
+        let own = ident::caller_workspace_id(&inv.env).expect("the Orca harness resolves the caller's own workspace id");
+        let sub = defaults::text("mesh_write.inbox_bare_sub");
+        for words in [&["inbox"][..], &["inbox", "--json"][..]] {
+            let a = with_self_id(&inv, argv(words)).unwrap_or_else(|e| panic!("{}", e.stdout));
+            assert_eq!(a.positionals, ["inbox", sub, own.as_str()], "{words:?}");
+            assert!(matches!(verb_of(&a), Some(Verb::InboxRead)), "{words:?}");
+        }
+        // a sub-verb with no id keeps resolving the caller's own box, and an id that was given is never replaced
+        let a = with_self_id(&inv, argv(&["inbox", "count"])).unwrap();
+        assert_eq!(a.positionals, ["inbox", "count", own.as_str()]);
+        let given = with_self_id(&inv, argv(&["inbox", "count", "someone-else"])).unwrap();
+        assert_eq!(given.positionals, ["inbox", "count", "someone-else"]);
+    }
+
+    /// A configured bare sub outside the read-only allowed list never runs: the list's first entry does.
+    #[test]
+    fn a_bare_inbox_sub_outside_the_read_only_list_falls_back() {
+        crate::defaults::init().unwrap();
+        let allowed = defaults::list("mesh_write.inbox_bare_sub_allowed");
+        assert!(allowed.contains(&defaults::text("mesh_write.inbox_bare_sub")), "the shipped default is in the list");
+        for ok in &allowed {
+            assert_eq!(bare_inbox_sub(ok, &allowed), *ok);
+        }
+        for bad in ["ack", "pull", "drain-primary-legacy", "ack-primary", "nonsense"] {
+            assert_eq!(bare_inbox_sub(bad, &allowed), allowed[0], "{bad}");
+        }
+    }
+
+    /// A bare `inbox` from a caller with no identity of its own is told what is missing, not `invalid or missing workspace id`.
+    #[test]
+    fn a_bare_inbox_without_any_identity_says_what_is_missing() {
+        crate::defaults::init().unwrap();
+        let mut inv = orca_inv("noid");
+        inv.env.remove("ORCA_TERMINAL_HANDLE");
+        inv.cwd = inv.home.join("not-a-checkout").display().to_string();
+        let Err(ans) = with_self_id(&inv, argv(&["inbox"])) else { panic!("no identity: refused") };
+        assert_eq!(ans.code, 2);
+        assert!(ans.stdout.contains("needs a workspace id") && !ans.stdout.contains("invalid or missing"), "{}", ans.stdout);
     }
 }

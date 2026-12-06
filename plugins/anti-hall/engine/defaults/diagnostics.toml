@@ -146,14 +146,14 @@ unit = "ms"
 # ---- resource budgets (reported in `status`, the health event and the health log) ---------------------------------------------------------
 
 [diagnostics.budget_cpu_pct]
-doc = "SOFT CPU limit of the daemon (10 percent of one core; was 5 until 2026-11-21, when a day of engine-log windows (n=729, 30 s each) showed p50 6.7, p90 16.2, p95 19.3, p99 25.8 percent, so 5 sat inside normal load; the 20 percent hard bar is web.pulse_cpu_bad_permille). A limit, not a target. CPU budget of the daemon, percent of one core. A breach is reported when the CPU over diagnostics.budget_cpu_windows consecutive daemon.cpu_check_ms windows stays at or above it; 0 turns the CPU budget off."
-value = 10
+doc = "SOFT CPU limit of the daemon (15 percent of one core; was 10 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 15 sits just above the 24 h p95 and near the post-0.3.48 p90. Was 5 until 2026-11-21, when a day of engine-log windows (n=729, 30 s each) showed p50 6.7, p90 16.2, p95 19.3, p99 25.8 percent, so 5 sat inside normal load; the 25 percent hard bar is web.pulse_cpu_bad_permille). A limit, not a target. CPU budget of the daemon, percent of one core. A breach is reported when the CPU over diagnostics.budget_cpu_windows consecutive daemon.cpu_check_ms windows stays at or above it; 0 turns the CPU budget off."
+value = 15
 min = 0
 unit = "%"
 
 [diagnostics.budget_cpu_hard_pct]
-doc = "HARD CPU limit of the daemon, percent of one core (20; was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: scheduled and background duties are delayed (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (10). 0 turns the hard limit off."
-value = 20
+doc = "HARD CPU limit of the daemon, percent of one core (25; was 20 until 2026-12-06. 2026-12-06 re-base: 1431 one-minute daemon snapshots over the last 24 h gave CPU p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent (max 33.1); after 0.3.48 (n=41) p50 10.3, p90 16.2, p95 16.7. 25 is above the 24 h p99. Was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: scheduled and background duties are delayed (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (15). 0 turns the hard limit off."
+value = 25
 min = 0
 unit = "%"
 
@@ -274,13 +274,13 @@ min = 1
 max = 100
 
 [diagnostics.budget_mem_mb]
-doc = "SOFT memory limit of the daemon (150 MB, the same figure as mem.global_soft_bytes; hard is mem.global_hard_bytes). Memory budget of the daemon in MB, measured with the figure daemon.mem_metric selects. A breach is reported while the daemon is over it; 0 turns the memory budget off."
-value = 150
+doc = "SOFT memory limit of the daemon (200 MB, the same figure as mem.global_soft_bytes; was 150 until 2026-12-06: footprint over the last 24 h n=57115 p50 170.6, p90 180.9, p95 183.2, p99 187.3 MB, after 0.3.48 n=4753 p50 152.1, p95 158.4, max 183.4; hard is mem.global_hard_bytes). Memory budget of the daemon in MB, measured with the figure daemon.mem_metric selects. A breach is reported while the daemon is over it; 0 turns the memory budget off."
+value = 200
 min = 0
 unit = "MB"
 
 [diagnostics.mem_target_mb]
-doc = "The owner's memory target of the daemon in MB (footprint, the figure daemon.mem_metric selects). It is only REPORTED (status budget: mem_target_mb and over_target); nothing is shrunk or restarted at it, the enforced limits are diagnostics.budget_mem_mb and mem.global_hard_bytes. 0 hides it."
+doc = "The owner's memory target of the daemon in MB (kept at 100 on 2026-12-06 while the limits moved: measured footprint p50 is 152.1 MB after 0.3.48, n=4753, so the target is still unmet and over_target reads true; footprint, the figure daemon.mem_metric selects). It is only REPORTED (status budget: mem_target_mb and over_target); nothing is shrunk or restarted at it, the enforced limits are diagnostics.budget_mem_mb and mem.global_hard_bytes. 0 hides it."
 value = 100
 min = 0
 unit = "MB"
