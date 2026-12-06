@@ -165,7 +165,8 @@ pub fn locate_root(cache_root: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn installed_root() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(state_dir()?.join(INSTALL_FILE)).ok()?;
+    // the record's one directory ([`owner_state_dir`]), the same every writer and the role gate use: never the `AH_ENGINE_DIR` one
+    let text = std::fs::read_to_string(owner_state_dir()?.join(INSTALL_FILE)).ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let root = PathBuf::from(record.get(INSTALL_ROOT_FIELD)?.as_str()?);
     (!root.as_os_str().is_empty() && has_index(&root)).then_some(root)
@@ -229,7 +230,7 @@ pub fn recorded_root() -> Option<PathBuf> {
 }
 
 /// [`recorded_root`] with the source that resolved it, for a writer that must not let a registry choice replace a recorded root
-/// ([`ah_installrec::sync_root_from`]).
+/// (`routine::record_live_root_for_owner`).
 pub fn recorded_root_source() -> Option<(PathBuf, ah_installrec::Source)> {
     ah_installrec::live_root_source(&LIVE_HOOKS, &owner_home()?, &has_index)
 }
@@ -262,14 +263,14 @@ pub enum StaleWhy {
     Root,
     /// The record has no manifest pin (a record written before the pin existed): stale for agents until the next owner update.
     NoPin,
-    /// The manifest pin does not match the recorded root's manifest now (the trusted tree or its manifest was edited).
+    /// The manifest pin does not match the recorded root's `defaults.pristine/index.sha256` now. The pin covers that one file only:
+    /// the owner-editable `defaults/*.toml` and the last-known-good copies are NOT covered (a known limit, #1319).
     Manifest,
 }
 
 /// The manifest pin of the plugin at `root`: the SHA-256 of its `defaults.pristine/index.sha256`. `None`: no manifest there.
 pub fn manifest_pin(root: &Path) -> Option<String> {
-    let manifest = root.join(PRISTINE_DIR).join(INDEX_FILE).with_extension("sha256");
-    std::fs::read(manifest).ok().map(|b| crate::hex::sha256_hex(&b))
+    std::fs::read(crate::defaults::Manifest::path(root)).ok().map(|b| crate::hex::sha256_hex(&b))
 }
 
 /// [`Installed`] for the account's own install record ([`owner_state_dir`]), with why a stale one is stale.
@@ -347,6 +348,15 @@ mod tests {
         assert_eq!(crate::defaults::text("routine.state_file"), INSTALL_FILE);
         assert_eq!(crate::defaults::text("routine.manifest_field"), INSTALL_MANIFEST_FIELD);
         assert_eq!(crate::defaults::text("updater.install_record_file"), INSTALL_FILE);
+    }
+
+    /// The thin client resolves the record's directory with its own copy of the passwd lookup (`ah-launcher`, `install::record_dir`);
+    /// its buffer sizes are the engine's (#1272).
+    #[test]
+    fn the_thin_clients_passwd_lookup_uses_the_engines_buffer_sizes() {
+        for (launcher, engine) in [("launcher.passwd_buf_bytes", "limits.passwd_buf_bytes"), ("launcher.passwd_buf_cap_bytes", "limits.passwd_buf_cap_bytes")] {
+            assert_eq!(crate::defaults::num(launcher), crate::defaults::num(engine), "{launcher}");
+        }
     }
 
     #[test]

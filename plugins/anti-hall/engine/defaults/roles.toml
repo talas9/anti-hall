@@ -186,6 +186,10 @@ value = "---\nname: {name}\ndescription: \"{description}\"\n---\n\n"
 doc = "Labels the generated skills use. `roles_head` heads the role table, `verbs_head` the verb table, `guards_head` the guard list, `settings_head` the switches, `none` marks an empty cell, `yes` an allowed role, `self` a self-only role."
 value = { roles_head = "Roles", verbs_head = "Verbs", guards_head = "Guards", settings_head = "Switches", areas_head = "Feature areas", none = "-", table_head = "| Verb | What it does | Roles |\n|---|---|---|", yes = "yes", self_only = "self only", owner = "owner args", generated = "Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand.", roles_note = "Your role is in the note injected at session start. A role marked `*` in a Roles cell may only name its own workspace; owner args need the main session (or the Codex main seat).", more = "Details: the area skills above; the full reference is `ah-engine docs`." }
 
+[roles.tty_device]
+doc = "The device a process opens to prove it has a controlling terminal: the positive signal that a HUMAN (not a daemon or scheduled job, which have none) runs an owner call that may move the install record's plugin root (#1272). Absence of agent evidence alone never grants it."
+value = "/dev/tty"
+
 [metric.role_note_emitted]
 doc = "Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list)."
 value = { kind = "counter", unit = "notes", labels = ["form"] }

@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	123800	70083c2446871dc8a8e2b2b098a13a4cbc7e30a7b15d401ee26e49084bc0d989
+doctor.toml	124255	46c671e7047a605cd298f9a144282b5532ee0b7f5c704524ab9c1711c6ca7861
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -1090,8 +1090,12 @@ doc = "The account has no install record (or it names no plugin root): the role 
 value = "install record is missing: the role gate refuses owner verbs to agents until you record the plugin. Run `ah-engine update` in a terminal."
 
 [doctor_msg.install_record_manifest]
-doc = "The install record's manifest pin does not match the recorded plugin's defaults.pristine/index.sha256 now (the trusted tree or its manifest was edited), or the record has no pin (it was written before the pin existed): stale for agents until the owner's next update (#1272)."
-value = "install record is stale: its plugin manifest pin is missing or does not match the plugin on disk (records written before the pin existed read this way until the next owner update), so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to re-pin it."
+doc = "The install record's manifest pin does not match the recorded plugin's `engine/defaults.pristine/index.sha256` now (that release manifest file changed since it was pinned, for example a plugin update that kept the folder): stale for agents until the owner's next update (#1272). It does not say the owner-editable `engine/defaults/*.toml` were edited: the pin does not cover them (a known limit, #1319)."
+value = "install record is stale: the plugin's release manifest (engine/defaults.pristine/index.sha256) no longer matches the pin recorded for it, so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to re-pin it."
+
+[doctor_msg.install_record_nopin]
+doc = "The install record has no manifest pin (it was written before the pin existed): stale for agents until the owner's next update pins it (#1272)."
+value = "install record has no manifest pin (it was written before the pin existed), so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to pin it."
 
 [doctor_msg.no_plugin_root]
 doc = "The doctor could not find the plugin root, so the checks that read the plugin's files were skipped."

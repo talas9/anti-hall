@@ -389,10 +389,15 @@ fn root_choice() -> RootChoice {
 }
 
 /// `record` with its plugin root and manifest pin settled. THE ONLY code that moves the root (#1272): it moves onto the host's live
-/// root only for an owner call ([`crate::bootstrap::owner_call`]: a human terminal caller, or a call that consumed an owner-force
-/// grant) that is not an `--auto` run, and then pins the new root's manifest ([`crate::bootstrap::manifest_pin`]) and prints
-/// `recorded root: X (was Y)`. Any other caller keeps the recorded root and pin (so the record only goes stale, which fails closed),
-/// still writes the version fields, and prints the conflict when the host's live root differs.
+/// root only for an owner call ([`crate::bootstrap::owner_call`]: a positive signal, a consumed owner-force grant or a human holding a
+/// controlling terminal, never the mere absence of agent evidence or of `--auto`) that is not an `--auto` run, and then pins the new
+/// root's manifest ([`crate::bootstrap::manifest_pin`]), printing `recorded root: X (was Y)` when the root moved and
+/// `manifest pin: A (was B)` whenever the pin changed. Any other caller keeps the recorded root and pin (so the record only goes
+/// stale, which fails closed), still writes the version fields, and prints the conflict when the host's live root differs.
+///
+/// Accepted residual (owner threat model, #1311): the guards stop negligent or confused agents, not a deliberately adversarial agent
+/// of the same user id. A double-forked process that escapes the ancestry walk (V15) and deliberate edits of the plugin tree or the
+/// record are out of scope here; closing them needs a separate user id or an OS sandbox.
 fn with_recorded_root(mut record: Value, auto: bool, log: &mut Log) -> Value {
     let before = ah_installrec::read(&record_dir(), &record_names()).unwrap_or_default();
     let current = ah_installrec::root(&record_dir(), &record_names());
@@ -405,8 +410,11 @@ fn with_recorded_root(mut record: Value, auto: bool, log: &mut Log) -> Value {
                 let was = current.as_ref().map_or_else(none, |c| c.display().to_string());
                 log.say(defaults::render("routine.msg_root_moved", &[("root", &live.display()), ("was", &was)]));
             }
-            let pin = crate::bootstrap::manifest_pin(&live).map(Value::String);
-            (Some(live), pin)
+            let pin = crate::bootstrap::manifest_pin(&live);
+            if let Some(line) = pin_change_line(current_pin.as_ref().and_then(Value::as_str), pin.as_deref()) {
+                log.say(line);
+            }
+            (Some(live), pin.map(Value::String))
         }
         RootChoice::Set(live) => {
             if !current.as_ref().is_some_and(|c| ah_installrec::same_dir(c, &live)) {
@@ -426,6 +434,16 @@ fn with_recorded_root(mut record: Value, auto: bool, log: &mut Log) -> Value {
         }
     }
     record
+}
+
+/// The `manifest pin: A (was B)` line when a re-pin changed the pin (`None`: nothing changed, nothing to say). Each side is shortened
+/// to `post_update.sha_chars` characters; a missing pin reads as `none`.
+fn pin_change_line(was: Option<&str>, now: Option<&str>) -> Option<String> {
+    if was == now {
+        return None;
+    }
+    let shown = |p: Option<&str>| p.map_or_else(|| t("routine.word_none").to_string(), short);
+    Some(defaults::render("routine.msg_pin_changed", &[("pin", &shown(now)), ("was", &shown(was))]))
 }
 
 /// The refusal text when an install must not run because the recorded root cannot be settled (see [`RootChoice::Conflict`]).
@@ -1741,28 +1759,38 @@ pub(crate) fn record_live_root_for_owner() -> std::io::Result<Option<String>> {
     if moved && current.is_some() && source == ah_installrec::Source::Registry {
         return Ok(None);
     }
+    let was_pin = ah_installrec::read(&dir, &names).and_then(|m| m.get(crate::bootstrap::INSTALL_MANIFEST_FIELD).and_then(Value::as_str).map(str::to_string));
     let mut fields = serde_json::Map::new();
     fields.insert(names.root_field.to_string(), json!(live));
-    if let Some(pin) = crate::bootstrap::manifest_pin(&live) {
-        fields.insert(crate::bootstrap::INSTALL_MANIFEST_FIELD.to_string(), Value::String(pin));
+    let pin = crate::bootstrap::manifest_pin(&live);
+    if let Some(pin) = &pin {
+        fields.insert(crate::bootstrap::INSTALL_MANIFEST_FIELD.to_string(), Value::String(pin.clone()));
     }
     ah_installrec::write(&dir, &names, fields, ah_installrec::Mode::Merge)?;
-    Ok(moved.then(|| {
+    let mut lines = Vec::new();
+    if moved {
         let was = current.map_or_else(|| t("routine.word_none").to_string(), |c| c.display().to_string());
-        defaults::render("routine.msg_root_moved", &[("root", &live.display()), ("was", &was)])
-    }))
+        lines.push(defaults::render("routine.msg_root_moved", &[("root", &live.display()), ("was", &was)]));
+    }
+    lines.extend(pin_change_line(was_pin.as_deref(), pin.as_deref()));
+    Ok((!lines.is_empty()).then(|| lines.join("\n")))
 }
 
 /// The owner's plain `update` (the plugin update; no new binary to install): bring the install record's root and manifest pin in step
 /// with the host's live hook root, keeping every other field (#1272). This is how a stale record is refreshed after a Claude plugin
 /// update moved the plugin folder, with the engine build unchanged. It goes through [`with_recorded_root`], so only an owner call
-/// moves anything; any other caller changes nothing. Prints the `recorded root: X (was Y)` line when the root changed.
-pub fn refresh_record_for_owner() {
+/// moves anything; any other caller changes nothing. Prints the `recorded root: X (was Y)` line when the root changed, the
+/// `manifest pin: A (was B)` line whenever the pin did, and the conflict ([`root_warning`]) when two enabled plugin entries name two
+/// roots and the record names neither (the record keeps its root, so the plain update says why it did not move).
+pub fn refresh_record_for_owner(json: bool) {
     if !crate::bootstrap::owner_call() {
         return;
     }
+    let mut log = Log { json, lines: Vec::new() };
+    if let Some(w) = root_warning() {
+        log.say(w);
+    }
     let fields = read_record().as_object().cloned().map_or_else(|| json!({}), Value::Object);
-    let mut log = Log { json: false, lines: Vec::new() };
     let record = with_recorded_root(fields, false, &mut log);
     if let Err(e) = write_record(&record) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
@@ -1783,6 +1811,29 @@ mod tests {
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    /// #1272 round 12: ONE directory for the install record. The engine's writers and readers (`record_dir`) are the role gate's
+    /// (`bootstrap::owner_state_dir`), and the settings name the file and the field the thin client and the doctor read.
+    #[test]
+    fn the_record_has_one_directory_and_one_file_for_every_reader_and_writer() {
+        assert_eq!(record_dir(), crate::bootstrap::owner_state_dir().unwrap());
+        assert_eq!(record_path(), crate::bootstrap::owner_state_dir().unwrap().join(crate::bootstrap::INSTALL_FILE));
+        assert_eq!(record_names().file, crate::bootstrap::INSTALL_FILE);
+        assert_eq!(record_names().root_field, crate::bootstrap::INSTALL_ROOT_FIELD);
+    }
+
+    /// A re-pin says what changed (shortened, `none` for a missing pin) and says nothing when the pin did not change.
+    #[test]
+    fn a_pin_change_line_names_both_pins_and_is_silent_when_nothing_changed() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let n = defaults::num("post_update.sha_chars") as usize;
+        assert_eq!(pin_change_line(Some(&a), Some(&a)), None);
+        assert_eq!(pin_change_line(None, None), None);
+        let line = pin_change_line(Some(&a), Some(&b)).unwrap();
+        assert!(line.contains(&format!("manifest pin: {} (was {})", &b[..n], &a[..n])), "{line}");
+        let first = pin_change_line(None, Some(&b)).unwrap();
+        assert!(first.contains(&format!("(was {})", t("routine.word_none"))), "{first}");
     }
 
     #[test]

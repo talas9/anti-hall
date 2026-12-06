@@ -82,6 +82,10 @@ value = "AH_ENGINE_NOSPAWN"
 doc = "When set, the daemon accepts the test-only control verbs (sleep, stall, panic). Never set in production."
 value = "AH_ENGINE_TEST_HOOKS"
 
+[env.test_terminal]
+doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): when set, the process counts as run from a human's terminal for the install record (a test cannot own a controlling terminal). A shipped build reads the real controlling terminal ([roles.tty_device]) and ignores this variable."
+value = "AH_ENGINE_TEST_TERMINAL"
+
 [env.plugin_root]
 doc = "Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins)."
 value = "AH_ENGINE_PLUGIN_ROOT"
@@ -2414,6 +2418,18 @@ value = 50
 min = 1
 unit = "ms"
 
+[launcher.passwd_buf_bytes]
+doc = "The thin client's initial getpwuid_r buffer size when sysconf(_SC_GETPW_R_SIZE_MAX) reports no positive size, for the install record's directory (the user database's home, never HOME: the engine's own limits.passwd_buf_bytes, which a test keeps equal). ERANGE retries double it up to launcher.passwd_buf_cap_bytes."
+value = 16384
+min = 1024
+unit = "bytes"
+
+[launcher.passwd_buf_cap_bytes]
+doc = "The thin client's getpwuid_r buffer cap (the engine's limits.passwd_buf_cap_bytes, which a test keeps equal): the initial size is capped here and ERANGE retries stop here, failing closed."
+value = 1048576
+min = 1024
+unit = "bytes"
+
 [launcher.spawn_retry_max]
 doc = "How many times the launcher retries starting the engine when the start itself failed for a transient reason (resource exhaustion, binary busy). Never after the engine was started."
 value = 2
@@ -3042,12 +3058,12 @@ doc = "Staging subdirectory retaining release copies replaced while preserving o
 value = "owner-release-copies"
 
 [updater.live_install_cmd]
-doc = "Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy. JSON reports installed.deploy for exact rollback."
-value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "--deploy-dir", "{deploy}", "--json"]
+doc = "Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy, auto (`--auto` for an automatic run, which never moves the install record's plugin root, #1272; an owner's run drops it). JSON reports installed.deploy for exact rollback."
+value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "{auto}", "--deploy-dir", "{deploy}", "--json"]
 
 [updater.live_rollback_cmd]
-doc = "Restore the exact native deployment journal after a later live verification failure. Placeholders: engine, deploy."
-value = ["{engine}", "update", "--rollback", "--deploy-dir", "{deploy}", "--yes"]
+doc = "Restore the exact native deployment journal after a later live verification failure. Placeholders: engine, deploy, auto (as in updater.live_install_cmd)."
+value = ["{engine}", "update", "--rollback", "--deploy-dir", "{deploy}", "--yes", "{auto}"]
 
 [updater.defaults_path]
 doc = "Owner-editable defaults directory relative to the plugin root, used to identify unchanged defaults by their prior release manifest."
@@ -3058,8 +3074,8 @@ doc = "The prior release SHA manifest used to distinguish owner defaults edits f
 value = "engine/defaults.pristine/index.sha256"
 
 [updater.live_restore_cmd]
-doc = "Transactional application of a previous bundle for an explicit live rollback. Placeholders: engine, stage, tree, deploy. The explicit rollback permits the older engine version."
-value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "--force", "--deploy-dir", "{deploy}", "--json"]
+doc = "Transactional application of a previous bundle for an explicit live rollback. Placeholders: engine, stage, tree, deploy, auto (as in updater.live_install_cmd). The explicit rollback permits the older engine version."
+value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "{auto}", "--force", "--deploy-dir", "{deploy}", "--json"]
 
 [updater.pristine_path]
 doc = "The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent."

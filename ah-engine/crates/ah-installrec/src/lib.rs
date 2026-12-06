@@ -139,36 +139,6 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
     canon(a) == canon(b)
 }
 
-/// Bring the record's plugin root in step with `live` (the ONE source of truth, [`live_root`]), keeping the other fields (#1282):
-/// a record that names another root, none, or is broken (not a JSON object) gets `live`; one that already names it, and one that
-/// cannot be read at all (a permission error), are left as they are. `None` (nothing resolves) writes nothing. `Ok(true)` when it
-/// wrote. `live` is taken as a hook file's answer ([`Source::Hook`]); see [`sync_root_from`] for a root of either source.
-pub fn sync_root(state: &Path, n: &Names, live: Option<&Path>) -> std::io::Result<bool> {
-    sync_root_from(state, n, live.map(|l| (l, Source::Hook)))
-}
-
-/// [`sync_root`] for a live root with its [`Source`] ([`live_root_source`]). A root the Claude plugin registry chose never REPLACES
-/// a root the record already names (#1282 R9): which registry entry is on is a switch in `settings.json` (`enabledPlugins`) that an
-/// agent edits for other reasons, so flipping entries must not move the record onto a second registry root at the next installer
-/// or thin-client start. Such a root is written only into a record that names none (a first install, or a broken record); a
-/// record left on another root stays stale, which the role gate fails closed on, until an owner's installer run records the new
-/// plugin. A hook file's root replaces as before.
-pub fn sync_root_from(state: &Path, n: &Names, live: Option<(&Path, Source)>) -> std::io::Result<bool> {
-    let Some((live, source)) = live else { return Ok(false) };
-    n.check()?;
-    let current = match load(state, n) {
-        Record::Unreadable => return Ok(false),
-        Record::Found(m) => m.get(n.root_field).and_then(Value::as_str).filter(|r| !r.is_empty()).map(PathBuf::from),
-        Record::Missing | Record::Unparseable => None,
-    };
-    match current {
-        Some(c) if same_dir(&c, live) => return Ok(false),
-        Some(_) if source == Source::Registry => return Ok(false),
-        _ => {}
-    }
-    write_root(state, n, live).map(|()| true)
-}
-
 // ---- the live hook root: the one source of truth for the recorded plugin root (#1282) ----------------------------------------
 
 /// Where the hosts keep the hook configuration that names the plugin root their hooks really run from, supplied by the caller
@@ -404,30 +374,27 @@ mod tests {
     }
 
     #[test]
-    fn replace_merge_and_the_sync() {
+    fn replace_and_merge_keep_exactly_what_each_mode_says() {
         let state = scratch("modes");
         let (a, b) = (state.join("a"), state.join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        // nothing resolves: nothing is written
-        assert!(!sync_root(&state, &N, None).unwrap());
         assert!(read(&state, &N).is_none());
-        // no record: the sync writes one; the same root again writes nothing
-        assert!(sync_root(&state, &N, Some(&a)).unwrap());
+        // a merge into no record writes one
+        write_root(&state, &N, &a).unwrap();
         assert_eq!(root(&state, &N), Some(a.clone()));
-        assert!(!sync_root(&state, &N, Some(&a)).unwrap());
-        // another recorded root is REPLACED by the live one (a root planted earlier heals), the other fields kept
+        // a merge keeps the other fields and replaces the root
         write(&state, &N, Map::from_iter([("version".to_string(), Value::from("1"))]), Mode::Merge).unwrap();
-        assert!(sync_root(&state, &N, Some(&b)).unwrap());
+        write_root(&state, &N, &b).unwrap();
         let rec = read(&state, &N).unwrap();
         assert_eq!((rec.get("version"), root(&state, &N)), (Some(&Value::from("1")), Some(b.clone())));
         // replace drops the other fields
         write(&state, &N, Map::from_iter([("sha".to_string(), Value::from("x"))]), Mode::Replace).unwrap();
         assert!(read(&state, &N).unwrap().get("version").is_none() && root(&state, &N).is_none());
-        // a record file that is not a record is broken: the sync replaces it
+        // a record file that is not a record is broken: the next write replaces it
         for broken in ["not json", "[1]"] {
             std::fs::write(path(&state, &N), broken).unwrap();
-            assert!(sync_root(&state, &N, Some(&a)).unwrap());
+            write_root(&state, &N, &a).unwrap();
             assert_eq!(root(&state, &N), Some(a.clone()));
         }
         // a link planted at the temporary name is never followed: the write replaces the name, the link's target is untouched
@@ -443,29 +410,6 @@ mod tests {
         }
         // no temporary file is left behind
         assert_eq!(std::fs::read_dir(&state).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(N.tmp_suffix)).count(), 0);
-        std::fs::remove_dir_all(&state).ok();
-    }
-
-    #[test]
-    fn a_registry_chosen_root_never_replaces_a_recorded_root() {
-        let state = scratch("registry");
-        let (a, b) = (state.join("a"), state.join("b"));
-        std::fs::create_dir_all(&a).unwrap();
-        std::fs::create_dir_all(&b).unwrap();
-        // a record naming none takes a registry root (a first install)
-        assert!(sync_root_from(&state, &N, Some((&a, Source::Registry))).unwrap());
-        assert_eq!(root(&state, &N), Some(a.clone()));
-        // a second registry root (an `enabledPlugins` flip) leaves the record alone; the same root writes nothing
-        assert!(!sync_root_from(&state, &N, Some((&b, Source::Registry))).unwrap());
-        assert!(!sync_root_from(&state, &N, Some((&a, Source::Registry))).unwrap());
-        assert_eq!(root(&state, &N), Some(a.clone()));
-        // a hook file's root still replaces
-        assert!(sync_root_from(&state, &N, Some((&b, Source::Hook))).unwrap());
-        assert_eq!(root(&state, &N), Some(b.clone()));
-        // a broken record is healed from the registry
-        std::fs::write(path(&state, &N), "not json").unwrap();
-        assert!(sync_root_from(&state, &N, Some((&a, Source::Registry))).unwrap());
-        assert_eq!(root(&state, &N), Some(a.clone()));
         std::fs::remove_dir_all(&state).ok();
     }
 

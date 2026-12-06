@@ -55,7 +55,9 @@ fn panic_is_caught_and_fails_open_with_one_stderr_line() {
 fn no_event_argument_fails_open() {
     let env = Env::new("noevent");
     let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_ah-hook"));
-    c.env_clear().env("HOME", &env.home);
+    c.env_clear()
+        .env("HOME", &env.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1");
     let o = env.run_with(c, |_| {});
     assert_eq!(o.code, 0);
     assert!(o.out.is_empty());
@@ -536,6 +538,7 @@ fn many_concurrent_cold_start_hooks_ask_for_one_daemon_start() {
             c.env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &home)
+                .env("AH_ENGINE_TEST_HOOKS", "1")
                 .env("AH_WRAPPER_TEST", "1")
                 .env("AH_ENGINE_BIN", &engine_path)
                 .arg("PreToolUse")
@@ -832,7 +835,7 @@ fn selftest_fails_for_each_kind_of_insanity() {
         None,
         &[],
     );
-    c.env("HOME", &long);
+    c.env("HOME", &long).env("AH_ENGINE_TEST_HOOKS", "1");
     let o = e3.run_with(c, |_| {});
     assert_eq!(o.code, 1);
     assert!(o.err.contains("FAIL socket"), "{}", o.err);
@@ -1101,6 +1104,7 @@ fn plugin_root_reaches_the_engine_in_canonical_form() {
     c.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &env.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
         .env("AH_HOOK_TIMEOUT_MS", "8000")
         .env("AH_ENGINE_BIN", &e)
@@ -1136,7 +1140,9 @@ fn an_unusable_home_without_tmpdir_keeps_the_slow_reply_and_done_mark() {
         Some(&e),
         &[("AH_HOOK_TIMEOUT_MS", "500")],
     );
-    c.env("HOME", &home).env_remove("TMPDIR");
+    c.env("HOME", &home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
+        .env_remove("TMPDIR");
     let o = env.run_with(c, |mut si| si.write_all(PAYLOAD).unwrap());
     assert_eq!(
         (o.code, o.out.as_slice()),
@@ -1203,6 +1209,7 @@ fn the_cold_start_wait_also_runs_for_a_state_dir_with_a_long_socket_path() {
     c.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &env.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
         .env("AH_ENGINE_BIN", &e)
         .arg("PreToolUse")

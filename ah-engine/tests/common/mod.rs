@@ -356,6 +356,17 @@ impl Drop for Daemon {
 /// and working directory of `cmd` are carried over.
 #[allow(dead_code)] // not every test binary that includes this module runs a command as a human
 pub fn human_output(cmd: &std::process::Command) -> std::process::Output {
+    detached_output(cmd, true)
+}
+
+/// [`human_output`] for a caller no agent harness is above AND no terminal is behind: the shape of a command the daemon (or a scheduled
+/// job) spawns. It has no agent ancestor, and it is not the owner for the install record (#1272).
+#[allow(dead_code)] // only the install-record tests run a command as the daemon would
+pub fn daemon_output(cmd: &std::process::Command) -> std::process::Output {
+    detached_output(cmd, false)
+}
+
+fn detached_output(cmd: &std::process::Command, terminal: bool) -> std::process::Output {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("human-{}-{n}", std::process::id()));
@@ -364,6 +375,13 @@ pub fn human_output(cmd: &std::process::Command) -> std::process::Output {
     let script = "o=$1; e=$2; c=$3; shift 3; ( while kill -0 $$ 2>/dev/null; do sleep 0.05; done; \"$@\" >\"$o\" 2>\"$e\"; echo $? >\"$c.part\"; mv \"$c.part\" \"$c\" ) </dev/null >/dev/null 2>&1 & exit 0";
     let mut sh = std::process::Command::new("sh");
     sh.arg("-c").arg(script).arg("sh").arg(&out).arg(&err).arg(&code).arg(cmd.get_program()).args(cmd.get_args());
+    // a human at a terminal holds a controlling terminal; the detached shell cannot, so the test-build seam stands for it (a daemon-shaped
+    // call, which has none, is run through `Command` directly and never sets this)
+    if terminal {
+        sh.env("AH_ENGINE_TEST_TERMINAL", "1");
+    } else {
+        sh.env_remove("AH_ENGINE_TEST_TERMINAL");
+    }
     for (k, v) in cmd.get_envs() {
         match v {
             Some(v) => sh.env(k, v),

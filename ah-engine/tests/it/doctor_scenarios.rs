@@ -2405,17 +2405,21 @@ fn install_record_stale_after_a_plugin_update_is_reported() {
     fs::create_dir_all(&state).unwrap();
     let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
     let (root, pin) = (ah_engine::bootstrap::INSTALL_ROOT_FIELD, ah_engine::bootstrap::INSTALL_MANIFEST_FIELD);
-    let (stale, manifest, missing) = ("no longer runs hooks from", "plugin manifest pin", "install record is missing");
-    for key in ["doctor_msg.install_record_stale", "doctor_msg.install_record_manifest", "doctor_msg.install_record_missing"] {
+    let (stale, manifest, missing, nopin) = ("no longer runs hooks from", "release manifest", "install record is missing", "no manifest pin");
+    for key in ["doctor_msg.install_record_stale", "doctor_msg.install_record_manifest", "doctor_msg.install_record_nopin", "doctor_msg.install_record_missing"]
+    {
         assert!(ah_engine::defaults::text(key).contains("ah-engine update"), "{key} tells the owner what to run");
     }
-    assert!(ah_engine::defaults::text("doctor_msg.install_record_manifest").contains("before the pin existed"), "old records are named");
+    assert!(ah_engine::defaults::text("doctor_msg.install_record_nopin").contains("before the pin existed"), "old records are named");
+    // the manifest message makes no claim about edits it cannot see (the pin covers the one manifest file, not the editable defaults)
+    assert!(!ah_engine::defaults::text("doctor_msg.install_record_manifest").contains("edited"));
     let canon = fs::canonicalize(&live).unwrap();
     // a pinned record naming the live root: no warning
     fs::write(&rec, serde_json::json!({ root: canon, pin: ah_engine::bootstrap::manifest_pin(&live) }).to_string()).unwrap();
     let report = sc.doctor(&[]);
     report.lacks(stale);
     report.lacks(manifest);
+    report.lacks(nopin);
     report.lacks(missing);
     // a record naming the previous version's folder: the stale warning, and the record is left as it was
     let old = sc.root.join("old-version");
@@ -2426,9 +2430,13 @@ fn install_record_stale_after_a_plugin_update_is_reported() {
     assert_eq!(fs::read_to_string(&rec).unwrap(), body, "nothing is repaired automatically");
     // a record with no pin (written before the pin existed), and one whose pin no longer matches
     fs::write(&rec, serde_json::json!({ root: canon }).to_string()).unwrap();
-    sc.doctor(&[]).has("warn", &[manifest, "ah-engine update"]);
+    let old_record = sc.doctor(&[]);
+    old_record.has("warn", &[nopin, "ah-engine update"]);
+    old_record.lacks(manifest);
     fs::write(&rec, serde_json::json!({ root: canon, pin: "0".repeat(64) }).to_string()).unwrap();
-    sc.doctor(&[]).has("warn", &[manifest, "ah-engine update"]);
+    let changed = sc.doctor(&[]);
+    changed.has("warn", &[manifest, "ah-engine update"]);
+    changed.lacks(nopin);
     // no record at all: its own warning
     fs::remove_file(&rec).unwrap();
     sc.doctor(&[]).has("warn", &[missing, "ah-engine update"]);

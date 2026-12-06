@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-routine.toml	35111	da91a88f585aa90674a6d8857b5d8999a2dcf9034b91fa8766b51f26c5c3a79f
+routine.toml	36178	36b3a836cd58a5e3b783267e086db16f63808debb9407bbb3572e2fb946d66cb
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -125,11 +125,11 @@ doc = "More plugin roots to keep in step (used when they exist)."
 value = ["{home}/.anti-hall/ah-engine-live/state/marketplace/plugins/anti-hall"]
 
 [routine.state_file]
-doc = "The install record in the state directory: {version, sha, source, time, built_at, previous, plugin_root}. The Updates page and `update --check --json` read it. Its plugin_root is the host's live hook root (`bootstrap::LIVE_HOOKS`: the Codex global hook file first, then the enabled Claude plugin registry entry), whichever host serves the call. Known limit (#1282 R7): the account has ONE record root, so when the Codex hook file and the Claude registry name different plugin roots, both hosts resolve the Codex one (the hook file wins), and a per-host root would need one record root per host (follow-up). The plant is closed instead: agents may not write either host file (transcript_protect.record_globs), and `install-codex --global` is owner-only for every agent (roles.agent_owner_forms)."
+doc = "The install record, in the account's own engine state directory (`bootstrap::owner_state_dir`: the user database's home, never `HOME` or `AH_ENGINE_DIR`; the launcher's readers resolve the same directory): {version, sha, source, time, built_at, previous, deploy, plugin_root, manifest_sha256}. The Updates page and `update --check --json` read it. Its plugin_root is the host's live hook root (`bootstrap::LIVE_HOOKS`: the Codex global hook file first, then the enabled Claude plugin registry entry), whichever host serves the call. Known limit (#1282 R7): the account has ONE record root, so when the Codex hook file and the Claude registry name different plugin roots, both hosts resolve the Codex one (the hook file wins), and a per-host root would need one record root per host (follow-up). The plant is closed instead: agents may not write either host file (transcript_protect.record_globs), and `install-codex --global` is owner-only for every agent (roles.agent_owner_forms). Threat model (#1311): the guards stop negligent or confused agents, not a deliberately adversarial agent of the same user id. Accepted residuals: the double-fork ancestry escape (V15, #1141), deliberate edits of the plugin tree, and owner-force consent resolving on the running snapshot while it is stale; closing them needs a separate user id or an OS sandbox."
 value = "install.json"
 
 [routine.manifest_field]
-doc = "The install record field holding the manifest pin: the SHA-256 of the recorded plugin root's `engine/defaults.pristine/index.sha256`, written only by an owner install or update (`routine`, `install-codex --global`, the plain `update`) and recomputed at every role-gate read: a mismatch, or a record without the field, makes the record stale for agents until the owner's next update (#1272). Equals `bootstrap::INSTALL_MANIFEST_FIELD` (a test keeps them equal)."
+doc = "The install record field holding the manifest pin: the SHA-256 of the recorded plugin root's `engine/defaults.pristine/index.sha256` (the release manifest file ONLY: the owner-editable `engine/defaults/*.toml` and the last-known-good copies the daemon refreshes on its own are NOT covered, a known limit, #1319), written only by an owner install or update (`routine`, `install-codex --global`, the plain `update`) and recomputed at every role-gate read: a mismatch, or a record without the field, makes the record stale for agents until the owner's next update (#1272). Equals `bootstrap::INSTALL_MANIFEST_FIELD` (a test keeps them equal)."
 value = "manifest_sha256"
 
 [routine.deploys_dir]
@@ -381,6 +381,10 @@ value = "update: installed, but the install record could not be written: {why}"
 [routine.msg_root_moved]
 doc = "Printed by an owner-run install, rollback, update or `install-codex --global` when the install record's plugin root changed. {root} is the new root, {was} the root it named before (the word `none` when it named none)."
 value = "recorded root: {root} (was {was})"
+
+[routine.msg_pin_changed]
+doc = "Printed by an owner-run install, rollback, update or `install-codex --global` whenever it re-pins the manifest and the pin changed (even with the root unchanged). {pin} is the new pin and {was} the old one, each shortened (the word `none` when there was none)."
+value = "manifest pin: {pin} (was {was})"
 
 [routine.msg_root_kept]
 doc = "Printed when a caller that is not the owner (an agent, or a scheduled `--auto` run) installed or rolled back while the host's live hook root differs from the record's root: the record keeps its root, so it is stale (the role gate fails closed) until the owner runs the update. {kept} is the root the record names (`none` when none), {live} the host's live hook root."

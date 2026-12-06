@@ -1045,6 +1045,23 @@ impl U<'_> {
             .unwrap_or_else(|| self.s.text("updater.live_select_default"))
     }
 
+    /// The argv of a live-kit routine command (`key`): its placeholders filled, and `{auto}` the `--auto` flag of an automatic run (a
+    /// scheduled or session-start update) or nothing for an owner's run, whose empty element is dropped. The routine never moves the
+    /// install record's plugin root for an `--auto` run (#1272), so the live-kit path must pass it exactly as the routine path does.
+    fn live_argv(&self, key: &str, subs: &[(&str, &str)]) -> Vec<String> {
+        let auto = if self.o.auto {
+            self.c.flag_auto.as_str()
+        } else {
+            ""
+        };
+        let mut all = subs.to_vec();
+        all.push(("auto", auto));
+        subst(&self.s.list(key), &all)
+            .into_iter()
+            .filter(|a| !a.is_empty())
+            .collect()
+    }
+
     fn install_live_roots(
         &self,
         engine: &Path,
@@ -1077,12 +1094,12 @@ impl U<'_> {
             return Err(deploy);
         }
         let tree = bundle.join(&self.c.kit_plugin);
-        let argv = subst(
-            &self.s.list(if restoring {
+        let argv = self.live_argv(
+            if restoring {
                 "updater.live_restore_cmd"
             } else {
                 "updater.live_install_cmd"
-            }),
+            },
             &[
                 ("engine", &engine.display().to_string()),
                 ("stage", &bundle.display().to_string()),
@@ -1138,8 +1155,8 @@ impl U<'_> {
         deploy: &Path,
         out: &Path,
     ) -> bool {
-        let argv = subst(
-            &self.s.list("updater.live_rollback_cmd"),
+        let argv = self.live_argv(
+            "updater.live_rollback_cmd",
             &[
                 ("engine", &engine.display().to_string()),
                 ("deploy", &deploy.display().to_string()),
@@ -2574,10 +2591,11 @@ impl U<'_> {
     /// Automatic updates only: true (after saying why) when the release is not strictly newer than what runs, and what runs is a
     /// local/manual build (the install record says so, or its version carries `+branch.sha` build metadata).
     fn auto_not_newer(&mut self, channel: &str, want: &str, tag: &str) -> bool {
-        let rec = fs::read_to_string(self.dir.join(&self.c.record_file))
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .unwrap_or_default();
+        let rec =
+            fs::read_to_string(crate::install::record_dir(&self.dir).join(&self.c.record_file))
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .unwrap_or_default();
         let out = self.tmp.join("running.out");
         let argv = vec![
             self.bin.display().to_string(),

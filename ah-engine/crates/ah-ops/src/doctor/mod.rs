@@ -337,7 +337,8 @@ fn install_record_line(doc: &mut Doc) {
     let key = match crate::bootstrap::owner_installed_why() {
         (Installed::Trusted(_), _) => return,
         (Installed::NoRecord, _) => "doctor_msg.install_record_missing",
-        (Installed::Stale, Some(StaleWhy::NoPin | StaleWhy::Manifest)) => "doctor_msg.install_record_manifest",
+        (Installed::Stale, Some(StaleWhy::NoPin)) => "doctor_msg.install_record_nopin",
+        (Installed::Stale, Some(StaleWhy::Manifest)) => "doctor_msg.install_record_manifest",
         (Installed::Stale, _) => "doctor_msg.install_record_stale",
     };
     doc.warnl(defaults::text(key).to_string());

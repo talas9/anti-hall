@@ -6,6 +6,8 @@
 //! table cannot drift unseen. Tuning the launcher is editing the plugin's TOML, never this file.
 
 pub const NUMS: &[(&str, u64)] = &[
+    ("launcher.passwd_buf_bytes", 16384),
+    ("launcher.passwd_buf_cap_bytes", 1048576),
     ("launcher.stdin_idle_ms", 1000),
     ("launcher.stale_notice_on", 1),
     ("launcher.write_timeout_ms", 1000),
@@ -293,6 +295,7 @@ pub const STRS: &[(&str, &str)] = &[
     ),
     ("msg.launcher_selftest_fail", "FAIL {check}: {why}"),
     ("env.dir", "AH_ENGINE_DIR"),
+    ("env.test_hooks", "AH_ENGINE_TEST_HOOKS"),
     ("env.config", "AH_ENGINE_CONFIG"),
     ("env.settings", "AH_ENGINE_SETTINGS"),
     ("env.done_file", "AH_ENGINE_DONE_FILE"),
@@ -429,6 +432,7 @@ pub const LISTS: &[(&str, &[&str])] = &[
             "--source",
             "release",
             "--yes",
+            "{auto}",
             "--force",
             "--deploy-dir",
             "{deploy}",
@@ -447,6 +451,7 @@ pub const LISTS: &[(&str, &[&str])] = &[
             "--source",
             "release",
             "--yes",
+            "{auto}",
             "--deploy-dir",
             "{deploy}",
             "--json",
@@ -461,6 +466,7 @@ pub const LISTS: &[(&str, &[&str])] = &[
             "--deploy-dir",
             "{deploy}",
             "--yes",
+            "{auto}",
         ],
     ),
     ("install.doctor_args", &["doctor", "--install-check"]),

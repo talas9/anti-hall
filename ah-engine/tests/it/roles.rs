@@ -1963,10 +1963,11 @@ fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_list
 /// an owner-force grant. A refused call and an unforced agent call are never owner calls.
 #[test]
 fn only_a_human_or_a_forced_call_is_an_owner_call() {
-    assert!(roles::is_owner_call(true, false, false), "a human terminal");
-    assert!(roles::is_owner_call(true, true, true), "an agent with a consumed grant");
-    assert!(!roles::is_owner_call(true, true, false), "an unforced agent");
-    assert!(!roles::is_owner_call(false, false, false) && !roles::is_owner_call(false, true, true), "a refused call");
+    assert!(roles::is_owner_call(true, false, false, true), "a human at a terminal");
+    assert!(!roles::is_owner_call(true, false, false, false), "no agent evidence and no terminal (a daemon or scheduled job) is no owner");
+    assert!(roles::is_owner_call(true, true, true, false), "an agent with a consumed grant");
+    assert!(!roles::is_owner_call(true, true, false, true), "an unforced agent, terminal or not");
+    assert!(!roles::is_owner_call(false, false, false, true) && !roles::is_owner_call(false, true, true, true), "a refused call");
 }
 
 /// #1272: the role gate trusts the install record only while its manifest pin still matches the recorded plugin's

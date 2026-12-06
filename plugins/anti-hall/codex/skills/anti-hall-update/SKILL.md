@@ -71,8 +71,12 @@ way until then; `ah-engine doctor` says which. The owner runs `ah-engine update`
 prints `recorded root: X (was Y)`. A scheduled `--auto` update, a session start and an agent-run update never move it (they keep
 the root, write the version fields and print why). With two enabled `anti-hall@*` plugin entries naming two roots, an install refuses
 and prints both roots (a rollback only warns): disable the entry you do not run (or register the one you run in `~/.codex/hooks.json`), then run it again.
-Known residual: a human terminal caller is judged by the process ancestry, so a process an agent detaches from its harness reads as a
-human (owner-force consent is the other route); the manifest pin stops an agent from editing the trusted tree plus its own manifest.
+Who may move the record: only a positive signal, a consumed owner-force grant or a human at a terminal (no agent ancestor AND a
+controlling terminal). A caller with no agent ancestor but no terminal (the daemon, a scheduled job) is not the owner.
+Threat model: the guards stop negligent or confused agents, not a deliberately adversarial agent of the same user id. Accepted
+residuals: a process an agent double-forks away from its harness escapes the ancestry walk (V15, #1141), and deliberate edits of the
+plugin tree (the manifest pin covers `defaults.pristine/index.sha256` only, not the owner-editable `defaults/*.toml` or the
+last-known-good copies) are not stopped; closing them needs a separate user id or an OS sandbox (#1311).
 
 ## DevSwarm ingest daemon durability (auto-heal, gated, fail-open)
 

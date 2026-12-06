@@ -566,14 +566,26 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
         ok
     };
     let verdict = forced_gate(verb, &args, forced, child_caller(&env, &h), judged, &consume_noting);
-    crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get()));
+    crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get(), has_terminal()));
     verdict
 }
 
-/// Whether a call the gate judged is an OWNER call for the install record (#1272): it ran (`ok`), and either no agent evidence names
-/// the caller (`walked` false: a human terminal) or its forced call consumed the owner-force grant (`granted`).
-pub fn is_owner_call(ok: bool, walked: bool, granted: bool) -> bool {
-    ok && (!walked || granted)
+/// Whether a call the gate judged is an OWNER call for the install record (#1272): it ran (`ok`), and a POSITIVE signal says so: its
+/// forced call consumed the owner-force grant (`granted`), or no agent evidence names the caller (`walked` false) AND it holds a
+/// controlling terminal (`terminal`: a human at a terminal). Absence of agent evidence alone never grants it: a daemon or a scheduled
+/// job has none either, and it has no terminal.
+pub fn is_owner_call(ok: bool, walked: bool, granted: bool, terminal: bool) -> bool {
+    ok && (granted || (!walked && terminal))
+}
+
+/// Whether this process holds a controlling terminal (`roles.tty_device` opens): a human's shell has one, the daemon and what it
+/// spawns have none. A test build (the `test-hooks` feature) reads `env.test_terminal` instead, so a test is the same on a machine with
+/// or without a terminal.
+fn has_terminal() -> bool {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return defaults::env_var("test_terminal").is_some();
+    }
+    std::fs::OpenOptions::new().read(true).open(defaults::text("roles.tty_device")).is_ok()
 }
 
 /// A refusal of a caller whose ONLY agent evidence is an ancestry walk that ran out of depth (more than

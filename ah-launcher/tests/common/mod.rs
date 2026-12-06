@@ -156,6 +156,7 @@ impl Env {
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
             .env("AH_ENGINE_WRAPPER_DIAG", self.dir.join("diag"))
             // a generous default budget: the tests run next to builds on a loaded machine; tests about time set their own

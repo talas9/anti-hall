@@ -3839,7 +3839,7 @@ doc = "Settings prefix whose values the agent-scan digests depend on: a change o
 value = "agent_scan."
 |AH-END
 |AH-ENTRY-0
-transcript_protect.toml	22280	7bf784c69f7b1d990d2a119ae9a51201f6e655243345f7367bfa48484a56c828
+transcript_protect.toml	22371	826d0cc7c6b78554b4ab5833055b6c02c11ac4f9e8db2491e68493f30c9ffa37
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
 # human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
@@ -4012,9 +4012,9 @@ value = { kind = "counter", unit = "blocks", labels = ["kind"] }
 
 # ---- The engine's install record (#1282): no agent writes, moves or deletes it ----
 # The command line's role gate and the daemon's Primary proof read their harness files from the plugin root this record names, so an
-# agent that rewrites it (or deletes it, so the gate falls back) picks the files that judge its own owner verbs. The engine's installers
-# (`ah-engine update`, `ah-hook install`/`update`, the thin client's start) write it from their own process, never through a tool
-# call, so they are untouched. The same parser as the transcript check runs a second time on the lists below (the `record_` twins of
+# agent that rewrites it (or deletes it, so the gate falls back) picks the files that judge its own owner verbs. Only an owner-run
+# engine command writes it (`ah-engine update`, `install-codex --global`: a consumed owner-force grant or a human at a terminal, #1272),
+# from its own process, never through a tool call, so those are untouched; the thin client and the hooks never write it. The same parser as the transcript check runs a second time on the lists below (the `record_` twins of
 # globs, hints, anchors and probe_name; every other key is shared); `{state_file}` in them is the record's file name, routine.state_file.
 # Switch guards.transcriptProtect covers both.
 

@@ -61,6 +61,7 @@ fn update_env(e: &Env, args: &[&str], envs: &[(&str, &Path)]) -> (i32, String) {
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &e.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
         .envs(envs.iter().copied())
         .arg("--plugin-root")
@@ -327,6 +328,7 @@ fn ah_hook_install_never_writes_the_install_record() {
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
             .env("AH_BOOTSTRAP_UNAME_S", "Linux")
             .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
@@ -380,6 +382,7 @@ fn the_launcher_start_never_changes_the_install_record() {
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1");
         if host {
             c.env("CLAUDE_PLUGIN_ROOT", &e.root);
@@ -432,6 +435,7 @@ fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
             .env("AH_ENGINE_AUTO_UPDATE", "off")
             .arg("--plugin-root")
@@ -505,6 +509,7 @@ set -e
 journal='{}'
 actual='{}'
 engine='{}'
+printf '%s\n' "$*" >> '{}'
 if [ "$1" = install ]; then
   journal="$4"
   mkdir -p "$journal"
@@ -524,26 +529,30 @@ fi
 "#,
             journal.display(),
             actual.display(),
-            engine.display()
+            engine.display(),
+            e.path("native-argv.log").display()
         ),
     );
     e.set(
         "updater.live_install_cmd",
         &format!(
-            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\"]",
+            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\", \"{{auto}}\"]",
             script.display()
         ),
     );
     e.set(
         "updater.live_restore_cmd",
         &format!(
-            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\"]",
+            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\", \"{{auto}}\"]",
             script.display()
         ),
     );
     e.set(
         "updater.live_rollback_cmd",
-        &format!("[\"{}\", \"rollback\", \"{{deploy}}\"]", script.display()),
+        &format!(
+            "[\"{}\", \"rollback\", \"{{deploy}}\", \"{{auto}}\"]",
+            script.display()
+        ),
     );
     script
 }
@@ -820,6 +829,89 @@ fn failed_live_activation_restores_bundle_and_binaries() {
             std::fs::read_to_string(kit.join("bundle/plugin/owner")).unwrap(),
             "retained"
         );
+    }
+}
+
+/// #1272: the live-kit native transaction (install and rollback) gets `--auto` exactly when the update is automatic (a scheduled or
+/// session-start run), so the engine routine it runs never moves the install record's plugin root for it; an owner's run passes
+/// nothing (its empty `{auto}` element is dropped, not passed as an empty argument).
+#[test]
+fn a_live_kit_update_passes_auto_to_the_native_transaction_only_when_automatic() {
+    for auto in [true, false] {
+        let (e, engine, _, real) = setup("uh-live-auto");
+        let kit = e.home.join(".anti-hall/ah-engine-live");
+        std::fs::create_dir_all(kit.join("state")).unwrap();
+        std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+        let old = kit.join("bundle/plugin");
+        std::fs::create_dir_all(old.join("engine/defaults")).unwrap();
+        std::fs::copy(&engine, kit.join("bundle/ah-engine")).unwrap();
+        let actual = e.path("actual-live-plugin");
+        std::fs::create_dir_all(&actual).unwrap();
+        live_transaction(&e, &actual, &engine);
+        // the live activation fails, so the transaction is installed and then rolled back: both calls are logged
+        exe(&kit.join("go-live.sh"), b"#!/bin/sh\nexit 1\n");
+        let (tgz, sha) = archive(&e, &real);
+        let files = e.path("downloads");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::copy(&tgz, files.join("release.tar.gz")).unwrap();
+        std::fs::write(
+            files.join("releases"),
+            r#"[{"tag_name":"ah-engine-dev-abc12345"}]"#,
+        )
+        .unwrap();
+        std::fs::write(files.join("SHA256SUMS"), format!("{sha}  release.tar.gz\n")).unwrap();
+        std::fs::write(files.join("COMMIT"), "a".repeat(40)).unwrap();
+        let fetch = e.script("fetch", &format!("cp '{}/'\"$1\" \"$2\"", files.display()));
+        e.set(
+            "updater.curl_cmd_test",
+            &format!("[\"{}\", \"{{url}}\", \"{{out}}\"]", fetch.display()),
+        );
+        e.set("updater.releases_url", "\"releases\"");
+        e.set("updater.download_url", "\"{name}\"");
+        e.set("updater.asset_name", "\"release.tar.gz\"");
+        e.set("updater.attest_cmd", "[\"true\"]");
+        e.set("updater.git_init_cmd", "[\"true\"]");
+        e.set("updater.git_fetch_cmd", "[\"true\"]");
+        let src = e.path("release-source/plugins/anti-hall");
+        std::fs::create_dir_all(src.join("engine/defaults")).unwrap();
+        std::fs::write(src.join("engine/defaults/index.toml"), "release index").unwrap();
+        let source_tar = e.path("source.tar");
+        assert!(
+            Command::new("tar")
+                .arg("-cf")
+                .arg(&source_tar)
+                .arg("-C")
+                .arg(e.path("release-source"))
+                .arg("plugins")
+                .status()
+                .unwrap()
+                .success()
+        );
+        e.set(
+            "updater.git_archive_cmd",
+            &format!("[\"cp\", \"{}\", \"{{out}}\"]", source_tar.display()),
+        );
+        let (code, out) = if auto {
+            update_env(
+                &e,
+                &["--auto", "--no-restart"],
+                &[("AH_ENGINE_AUTO_UPDATE", Path::new("dev"))],
+            )
+        } else {
+            update(&e, &["--channel", "dev", "--no-restart"])
+        };
+        assert_eq!(code, 1, "auto={auto}: {out}");
+        let log = std::fs::read_to_string(e.path("native-argv.log")).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(
+            lines.iter().any(|l| l.starts_with("install "))
+                && lines.iter().any(|l| l.starts_with("rollback ")),
+            "auto={auto}: the install and the rollback both ran: {log}\n{out}"
+        );
+        for l in &lines {
+            assert_eq!(l.ends_with(" --auto"), auto, "auto={auto}: {l}");
+            assert!(!l.ends_with(' '), "no empty argument is passed: {l:?}");
+        }
     }
 }
 
