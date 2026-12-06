@@ -1964,7 +1964,7 @@ doc = "Do-instead line of the availability message."
 value = "pass args.fableAvailable=true to the review workflow."
 |AH-END
 |AH-ENTRY-0
-wake_watch.toml	25225	f8f3d0a0fa1fc5f4b4be6e287893b9b47617796b0fa56489da69ae74dc466839
+wake_watch.toml	25538	241b18ed3df7d3f1fcbfe3efc96617967f79d3d5007d6c822204fd8c0126d4ce
 # ah-engine shipped defaults for the DevSwarm idle-wake Monitor (`ah-engine devswarm wake-watch [--auto]`, `src/wakew/`), the
 # engine's port of `companion/lib/devswarm-wake-watch.js`. Format: see the header of engine.toml.
 #
@@ -2232,7 +2232,11 @@ value = '�'
 
 [wake_watch.seen_owned_keys]
 doc = "The members of a cursor file this build owns and always rewrites; any other member (a newer build's) is carried through untouched."
-value = ["lastTotal", "lastTotal2", "lastBroadcastUnread", "lastBroadcastWakeSeq", "seenVersion", "meshTotal", "ndjsonTotal"]
+value = ["lastTotal", "lastTotal2", "lastBroadcastUnread", "lastBroadcastWakeSeq", "lastBroadcastWakePending", "seenVersion", "meshTotal", "ndjsonTotal"]
+
+[wake_watch.seen_key_bc_pending]
+doc = "The cursor-file member that keeps the unread broadcast count the last wake announced (GH #1306): a re-armed watcher prints its arm line for pending broadcast mail only when more wake the workspace than this."
+value = "lastBroadcastWakePending"
 
 [wake_watch.field_broadcast]
 doc = "The summary member that counts the unread broadcasts of others (heartbeats and the workspace's own sends excluded): the legacy broadcast channel, read only when the row has no wake_watch.field_broadcast_seq (a writer that predates GH #845)."

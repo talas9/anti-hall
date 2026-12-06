@@ -375,7 +375,7 @@ struct Run<'a> {
     start_ppid: i32,
     poll: Duration,
     /// The cursors as last written, so an idle watcher writes nothing.
-    saved: (f64, f64, f64, f64),
+    saved: (f64, f64, f64, f64, f64),
     notified_update: Option<String>,
     archived_checked: Option<Instant>,
     own_archived: bool,
@@ -644,7 +644,7 @@ pub fn run(rest: &[String]) -> i32 {
 mod tests;
 
 /// The state whose change makes the cursor file worth rewriting: the three counters and the GH #845 broadcast watermark (`-1` while it is
-/// still unknown, so learning it is a change).
-fn saved_key(st: &edge::State) -> (f64, f64, f64, f64) {
-    (st.last_total, st.last_total2, st.last_broadcast, if st.bc_seq_missing { -1.0 } else { st.last_bc_seq })
+/// still unknown, so learning it is a change) and the unread broadcast count it announced (`-1` while none is known; GH #1306).
+fn saved_key(st: &edge::State) -> (f64, f64, f64, f64, f64) {
+    (st.last_total, st.last_total2, st.last_broadcast, if st.bc_seq_missing { -1.0 } else { st.last_bc_seq }, st.last_bc_pending.unwrap_or(-1.0))
 }
