@@ -260,11 +260,7 @@ fn bound_literal(line: &str) -> bool {
 /// Items allowed as a WHOLE by an entry of their own: (file suffix, the item's first line, reason). Every line from that first line
 /// to the item's closing `};` is judged ONLY against this entry: a blanket entry of the same file (an empty substring) never covers
 /// it, so the item cannot ride one, and `trust_anchor_items_are_their_own_entries` fails when an entry is dropped.
-const ITEM_ALLOW: &[(&str, &str, &str)] = &[(
-    "src/builtin.rs",
-    "pub const LIVE_HOOKS",
-    "trust anchor: the hook-config locations cannot come from config the anchor validates (#1282: they decide which plugin's settings are trusted, so no plugin's settings may name them; a test keeps them equal to the shipped settings)",
-)];
+const ITEM_ALLOW: &[(&str, &str, &str)] = &[];
 
 /// The 1-based line numbers of `text` inside an [`ITEM_ALLOW`] item of the file `name`.
 fn item_lines(name: &str, text: &str) -> Vec<usize> {
@@ -643,10 +639,4 @@ fn trust_anchor_items_are_their_own_entries() {
             "{head}: nothing in it needs the entry:\n{seeded}"
         );
     }
-    // the trust anchor itself is listed (a dropped entry fails here, not silently under a blanket one)
-    assert!(
-        ITEM_ALLOW
-            .iter()
-            .any(|(f, h, _)| *f == "src/builtin.rs" && *h == "pub const LIVE_HOOKS")
-    );
 }
