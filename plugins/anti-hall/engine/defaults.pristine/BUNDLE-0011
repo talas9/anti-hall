@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	137547	4d12228d9af494f71c0613f5a98127b5b6b48ed7a25079569c6d7b7a9567a32c
+mesh_write.toml	137641	745181cc90dded4c937de06e9e3cd51ee9eb5ebc985914b20728f8aefa98f399
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -30,8 +30,8 @@ doc = "Prefix of a store-direct mesh message's dedupe hash (Node's meshMessageHa
 value = "mesh:"
 
 [mesh_write.messages_added_columns]
-doc = "The additive `messages` columns Node's ensureMessagesMeshColumns adds to an older table, in Node's order, as `name TYPE`, then the engine's own (chat_kind, wake_audience and sender_kind, GH #845: Node never writes them)."
-value = ["sender TEXT", "recipient TEXT", "mtype TEXT", "urgency TEXT", "is_heartbeat INTEGER", "seq INTEGER", "needs_reply INTEGER", "orig_hash TEXT", "instance_nonce TEXT", "chat_kind TEXT", "wake_audience TEXT", "sender_kind TEXT"]
+doc = "The additive `messages` columns Node's ensureMessagesMeshColumns adds to an older table, in Node's order, as `name TYPE`, then the engine's own (chat_kind, wake_audience and sender_kind, GH #845: Node never writes them; reply_to_seq, GH #1303: the mesh seq a `send --reply-to` row answers)."
+value = ["sender TEXT", "recipient TEXT", "mtype TEXT", "urgency TEXT", "is_heartbeat INTEGER", "seq INTEGER", "needs_reply INTEGER", "orig_hash TEXT", "instance_nonce TEXT", "chat_kind TEXT", "wake_audience TEXT", "sender_kind TEXT", "reply_to_seq INTEGER"]
 
 [mesh_write.write_seq_column]
 doc = "The registry's per-row write counter column (Node's ensureRegistryWriteSeqColumn)."

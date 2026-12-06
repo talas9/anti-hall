@@ -170,6 +170,7 @@ impl MeshStore {
                 }
             }
         }
+        crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_REPLY_TO_INDEX)); // keep: an index is a performance aid (GH #1303)
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_NEEDS_REPLY_INDEX)); // keep: an index is a performance aid; Node ignores a failure
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_SEQ_INDEX)); // keep: an index is a performance aid (GH #845 P2-12)
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_HEARTBEAT_INDEX)); // keep: same
@@ -189,6 +190,15 @@ impl MeshStore {
         let has_write_seq =
             table_columns(&conn, sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
         Ok(MeshStore { reader: MeshReader::from_conn(conn), has_write_seq })
+    }
+
+    /// Open the store file `db` read-only for a verb that must not write (`mesh unread`): nothing is created, altered or migrated, so a
+    /// store from before a column simply reads without it.
+    pub fn open_read_only(db: &Path) -> Res<MeshStore> {
+        let reader = MeshReader::open(db)?;
+        let has_write_seq =
+            table_columns(reader.conn(), sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
+        Ok(MeshStore { reader, has_write_seq })
     }
 
     /// The read methods, on this connection.
@@ -230,8 +240,15 @@ impl MeshStore {
     /// [`append_mesh_row`](Self::append_mesh_row) with the GH #845 columns (`chat_kind`, `wake_audience`, `sender_kind`) set in the SAME
     /// transaction, so no reader ever sees the row without them. A store whose ALTER at open failed has no such columns: the row is
     /// kept (the extras are dropped, counted as `mesh_extras_dropped`), as a legacy row every reader classifies on read.
-    pub fn append_mesh_row_with(&self, m: &MeshRow, chat_kind: Option<&str>, audience: Option<&str>, sender_kind: Option<&str>) -> Res<Appended> {
-        if chat_kind.is_none() && audience.is_none() && sender_kind.is_none() {
+    pub fn append_mesh_row_with(
+        &self,
+        m: &MeshRow,
+        chat_kind: Option<&str>,
+        audience: Option<&str>,
+        sender_kind: Option<&str>,
+        reply_to_seq: Option<i64>,
+    ) -> Res<Appended> {
+        if chat_kind.is_none() && audience.is_none() && sender_kind.is_none() && reply_to_seq.is_none() {
             return self.append_mesh_row(m);
         }
         let c = self.conn();
@@ -261,6 +278,13 @@ impl MeshStore {
                     Ok(_) => {}
                     Err(e) if is_busy(&e) => return Err(e),
                     Err(_) => crate::metrics::bump_shared("mesh_extras_dropped", &[]),
+                }
+                if let Some(to) = reply_to_seq {
+                    match c.prepare_cached(sql::MESHW_SET_REPLY_TO).and_then(|mut s| s.execute(params![to, id])) {
+                        Ok(_) => {}
+                        Err(e) if is_busy(&e) => return Err(e),
+                        Err(_) => crate::metrics::bump_shared("mesh_extras_dropped", &[]),
+                    }
                 }
                 let seq: Option<i64> = c.prepare_cached(sql::MESHW_SEQ_OF_ID)?.query_row(params![id], |r| r.get(0)).ok();
                 Ok(Appended { inserted: true, seq })

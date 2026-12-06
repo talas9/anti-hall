@@ -8280,6 +8280,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh.js_safe_int` | `9007199254740991` |  |  | The largest integer JavaScript represents exactly (2^53 - 1). Node's sqlite binding throws on a larger value, so the reader fails the same way instead of rounding, which keeps the two readers byte-equal. |
 | `mesh.last_default` | `5` |  |  | How many of a workspace's newest messages `mesh read --last` returns when no count is given. |
 | `mesh.last_max` | `100` |  |  | The most messages `mesh read --last` returns whatever count is asked for; the reader never holds more message bodies than this at once. |
+| `mesh.mail_clear_archived` | `1` |  |  | 1 (default): `mesh unread` does not count a needs-reply row as owed when its recipient's or its sender's workspace is archived (nobody is left to answer or to wait). 0 leaves such rows owed. The row itself is never altered. |
+| `mesh.mail_clear_replied` | `1` |  |  | 1 (default): `mesh unread` does not count a needs-reply row as owed once a later row answers it by an explicit `send --reply-to <seq>` link (the answering row stores the seq it replies to). 0 keeps it owed. An unrelated message between the same two boxes never answers a question. |
+| `mesh.mail_exclude_archived` | `1` |  |  | 1 (default): `mesh unread` does not count the unread mail of a box whose workspace is archived (the roster's archived row, or the app's `appArchived` true; the app saying false means live and outranks a stale archive marker); the count is reported apart as `archivedUnread` and the row says `archived: true`. 0 counts it as unread again. |
 | `mesh.missing_table_error` | `no such table` |  |  | Lower-cased text of the SQLite error for a table the store does not have yet (an older Node schema); a reader that meets it answers with no rows, as Node does. |
 | `mesh.preview_chars` | `120` |  |  | Characters of a pending question's body the reader returns as its preview; the same 120 Node's PREVIEW_MAX keeps. |
 | `mesh.read_byte_cap` | `4194304` |  |  | Most message-body bytes one `mesh read` call prints before it stops and reports where to resume (D45 section 7: bodies are never cached and a batch is capped). |
@@ -8678,7 +8681,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.mesh_never_read_hint` | `withheld {withheld} row(s) from {n} sibling partition(s) (cap {cap}); read th...` |  |  | The hint of a read that withheld rows of sibling partitions over the cap. Placeholders: {withheld}, {n} (partitions), {cap}, {reads} (the commands). |
 | `mesh_write.mesh_never_read_read_cmd` | `inbox messages {pid}` |  |  | The command that reads one sibling partition directly. Placeholder: {pid}. |
 | `mesh_write.mesh_never_read_read_sep` | ` ; ` |  |  | The separator of the direct-read commands in the never-read hint. |
-| `mesh_write.messages_added_columns` | `12 items` |  |  | The additive `messages` columns Node's ensureMessagesMeshColumns adds to an older table, in Node's order, as `name TYPE`, then the engine's own (chat_kind, wake_audience and sender_kind, GH #845: Node never writes them). |
+| `mesh_write.messages_added_columns` | `13 items` |  |  | The additive `messages` columns Node's ensureMessagesMeshColumns adds to an older table, in Node's order, as `name TYPE`, then the engine's own (chat_kind, wake_audience and sender_kind, GH #845: Node never writes them; reply_to_seq, GH #1303: the mesh seq a `send --reply-to` row answers). |
 | `mesh_write.min_plausible_start_ms` | `1000000000000` |  |  | A recorded reader start time below this is not an epoch-milliseconds value, so no pid-reuse conclusion is drawn from it. |
 | `mesh_write.mm_log_interval_ms` | `60000` |  | ms | The least time between two log lines of the read/peek mismatch (#615), per reason: a loop that keeps reading an empty mailbox that reports unread mail logs one line per interval; the counter mesh_read_peek_mismatch still counts every one. 0 logs every one. |
 | `mesh_write.mm_msg` | `read printed no message but the unread count is not zero` |  |  | The message of that log entry; the entry's context carries the id, the reason, the unread count, the printed count (0) and the time. |
@@ -16350,6 +16353,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_identity.rank_child` | `10` |  |  | The rank of a child workspace (and of any sender that is not declared or a Primary). |
 | `mesh_identity.rank_primary` | `50` |  |  | The rank of a Primary workspace. |
 | `mesh_identity.reason_reply_unknown` | `reply-unknown` |  |  | `reason` of a refusal for a `--reply-to` seq that names no message. |
+| `mesh_identity.reply_link_not_addressee` | `not-addressee` |  |  | The `reason` label of metric mesh_reply_link_refused: a `send --reply-to` from an identity the question was not addressed to. The message is sent, but no answer link is stored, so the question stays owed to its addressee. |
 | `mesh_identity.row_kind_field` | `senderKind` |  |  | The member of a store row read that carries its stored sender_kind (attached only for a declared identity's kind). |
 | `mesh_identity.sender_env` | `AH_MESH_SENDER` |  |  | The environment variable that declares the sender of a send (an id of `identities` with `cli = true`), e.g. the owner's chat room sets it to `admin`; refused for an agent caller. `--as` wins over it. |
 | `mesh_identity.suppressed_mailbox` | `mailbox` |  |  | The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody. |
@@ -17552,6 +17556,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `mesh_wake_lines` | counter | lines | channel, role | Wake lines the wake-watch printed, by channel (mail or broadcast) and watcher role: each is a woken turn (GH #845 baseline). |
 | `mesh_wake_suppressed` | counter | wakes | reason | Native wakes (DevSwarm reactivate) a send skipped, by reason (GH #845). |
 | `mesh_chat_ack` | counter | messages |  | Sends stored as an explicit ack (chat_kind = ack). |
+| `mesh_reply_link_refused` | counter | sends | reason | `send --reply-to` links not stored because the sender is not the addressee of the replied-to message (GH #1303), by reason. |
 | `mesh_room_ops` | counter | ops | op, outcome | `mesh room` commands, by subcommand and outcome (changed, unchanged, refused). |
 | `mesh_room_sends` | counter | messages | wake | Room messages stored, by whether the body narrowed the wake to mentioned members (mentions) or woke every member (members). |
 | `harness_lookup_cache` | counter | lookups | result | Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup. |

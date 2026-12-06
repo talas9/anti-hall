@@ -2139,7 +2139,7 @@ min = 1
 max = 100
 |AH-END
 |AH-ENTRY-0
-mesh.toml	3601	add8e84c26507485b94a391c20fbb2c7d2ffd7878e9ed6720644934295326067
+mesh.toml	4920	c7c13b7bf88888f561fca878683dd15f13da220df1a2ed7f020f94a39ec8f57b
 # ah-engine shipped mesh defaults (D45, stage S0): the read-only reader of the per-repo DevSwarm stores Node writes
 # (`~/.anti-hall/devswarm/store/<repoKey>/devswarm.db`). Format: see the header of engine.toml.
 
@@ -2214,6 +2214,22 @@ value = "--db"
 [mesh.store_reader_verbs]
 doc = "The words of the read-only store reader (`ah-engine mesh unread|read|dump [--db <file>]`). Without `--db` the reader opens the store of the project the working directory is in (and, for `read <id>`, the one store that holds the id when this project does not). `roster` is not here: it is the mesh verb of that name."
 value = ["unread", "read", "dump"]
+
+# ---- mail of archived workspaces (GH #1303) ----------------------------------------------------------------------------
+# A read-time filter only: nothing is deleted, marked or written, and unarchiving a workspace restores its counts and owed replies.
+# Every switch is 1 (on) by default; 0 restores the old behaviour for that part.
+
+[mesh.mail_exclude_archived]
+doc = "1 (default): `mesh unread` does not count the unread mail of a box whose workspace is archived (the roster's archived row, or the app's `appArchived` true; the app saying false means live and outranks a stale archive marker); the count is reported apart as `archivedUnread` and the row says `archived: true`. 0 counts it as unread again."
+value = 1
+
+[mesh.mail_clear_archived]
+doc = "1 (default): `mesh unread` does not count a needs-reply row as owed when its recipient's or its sender's workspace is archived (nobody is left to answer or to wait). 0 leaves such rows owed. The row itself is never altered."
+value = 1
+
+[mesh.mail_clear_replied]
+doc = "1 (default): `mesh unread` does not count a needs-reply row as owed once a later row answers it by an explicit `send --reply-to <seq>` link (the answering row stores the seq it replies to). 0 keeps it owed. An unrelated message between the same two boxes never answers a question."
+value = 1
 |AH-END
 |AH-ENTRY-0
 mesh_chat.toml	1502	16333c62655fb38ba127cdd8328fe9e293dadae18c1d6789483996744a67e85d
@@ -2251,7 +2267,7 @@ doc = "Sends stored as an explicit ack (chat_kind = ack)."
 value = { kind = "counter", unit = "messages", labels = [] }
 |AH-END
 |AH-ENTRY-0
-mesh_identity.toml	10635	46f5d8f23becffb1998cba5e195a53a7fe7c051cc54b351df0c0db53d2903549
+mesh_identity.toml	11163	45ad62af6f65b217cc0e4b38352ebe5a66b1712281374bd0770bd93b3c418a53
 # ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
 #
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
@@ -2415,6 +2431,14 @@ value = "reply-unknown"
 [mesh_identity.suppressed_mailbox]
 doc = "The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody."
 value = "mailbox"
+
+[mesh_identity.reply_link_not_addressee]
+doc = "The `reason` label of metric mesh_reply_link_refused: a `send --reply-to` from an identity the question was not addressed to. The message is sent, but no answer link is stored, so the question stays owed to its addressee."
+value = "not-addressee"
+
+[metric.mesh_reply_link_refused]
+doc = "`send --reply-to` links not stored because the sender is not the addressee of the replied-to message (GH #1303), by reason."
+value = { kind = "counter", unit = "sends", labels = ["reason"] }
 |AH-END
 |AH-ENTRY-0
 mesh_report.toml	14810	b3a34834a7585d45684ce0a45d907661eb73ca1a80ecf80abe083b21ea3d27d2
