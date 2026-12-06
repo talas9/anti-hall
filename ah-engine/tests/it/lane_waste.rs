@@ -525,6 +525,18 @@ fn wide_guard(cmd: &str, who: &str, env_pairs: &[(&str, &str)]) -> (i32, String,
     run(&["check", "wide-search-guard"], env_pairs, &payload(cmd, who).to_string())
 }
 
+/// Round 9: a multi-line `gh pr create` (continuation, conventional-commit title) whose single-quoted body has prose lines starting with
+/// a sleep, a recursive grep or a test runner is text for every lane-waste guard: reading (d) is not added for it.
+#[test]
+fn a_multi_line_gh_pr_create_body_is_prose_for_every_lane_waste_guard() {
+    let cmd = "gh pr create --title \"fix(engine): x #12\" \\\n --body 'Notes\nsleep 600\ngrep -r foo /\ncargo test --workspace\nfind / -name x'";
+    for who in ["subagent", "codex-subagent"] {
+        assert_eq!(test_guard(cmd, who, &[]).0, 0, "lane-test-guard held prose: {who}");
+        assert_eq!(wait_guard(cmd, who, true, &[]).0, 0, "queued-wait-guard held prose: {who}");
+        assert_eq!(wide_guard(cmd, who, &[]).0, 0, "wide-search-guard held prose: {who}");
+    }
+}
+
 #[test]
 fn a_depth_limited_whole_disk_search_is_allowed_and_an_unbounded_one_blocked() {
     let allow = [

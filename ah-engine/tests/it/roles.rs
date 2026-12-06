@@ -597,6 +597,19 @@ fn a_union_of_readings_hides_no_owner_verb() {
     }
 }
 
+/// Round 9: reading (d) (every quote removed) is gated on a backtick or the word `case` outside single quotes only; a conventional-commit
+/// title or a `#12` ref next to a continuation is ordinary text, so a multi-line `gh pr create` whose body names a verb stays allowed.
+#[test]
+fn a_multi_line_gh_pr_create_is_not_held_by_the_role_guard() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "gh pr create --title \"fix(engine): x\" \\\n --body 'Run ah-engine stop first.'",
+        "gh pr create --title \"fix: #12 refs\" \\\n --body 'Run ah-engine stop first.'",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+}
+
 /// #176: the standard commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a quoted heredoc inside a command
 /// substitution. Its body is text for `cat`; an engine call named there is not a call. A quoted heredoc a shell reads still runs.
 #[test]

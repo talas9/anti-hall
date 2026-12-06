@@ -6212,6 +6212,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.sw_metrics` | `6 entries` |  |  | Switch guards.pushCadenceMetrics (default on): count pushes, warnings, holds, the n-th push of a PR and PR size at create (the metric_* names below). |
 | `push_cadence.sw_pr_size` | `6 entries` |  |  | Switch guards.prSizeWarn (default on): warn at gh pr create / gh pr ready when the branch diff has more than pr_size_max_lines changed non-test lines. |
 | `push_cadence.test_globs` | `9 items` |  |  | Globs of test files, left out of the PR size. A star matches within one path part, two stars across parts, and the form two-stars-slash also matches no part. |
+| `push_cadence.todo_factor` | `64` |  |  | Per level of expand_depth, how many heredoc bodies and substitutions one command line may queue to be scanned as code before the scan stops (a bound on work). |
 | `push_cadence.wrapper_words` | `xargs` |  |  | Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar. |
 
 ### advisory.toml / advisory

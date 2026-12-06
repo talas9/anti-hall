@@ -2473,7 +2473,7 @@ doc = "Archives refused because the workspace's worktree held uncommitted change
 value = { kind = "counter", unit = "archives", labels = ["verb"] }
 |AH-END
 |AH-ENTRY-0
-push_cadence.toml	15816	fc85835b9afbef29e8043cf4be5a0f9d65c0b6b381d0f85f53d3a8067e7aa15d
+push_cadence.toml	16041	eee79ddb3444a0aec972fe5168e46850944afd2e3a51205da3b31c0c5efedd39
 # ah-engine shipped defaults for the "push-cadence" check (GH #1297 part B): PreToolUse on Bash. Warns about push churn on an open PR,
 # about a large PR at "gh pr create" / "gh pr ready", and about a branch pushed faster than a configured rate; holds a push to a
 # branch an agent must never push. Format: see the header of engine.toml. The shell-grammar keys (git_prefix, push_tail, masks, HEAD
@@ -2660,6 +2660,12 @@ doc = "Most levels of wrapper, find -exec or shell -c nesting followed to reach 
 value = 4
 min = 1
 max = 16
+
+[push_cadence.todo_factor]
+doc = "Per level of expand_depth, how many heredoc bodies and substitutions one command line may queue to be scanned as code before the scan stops (a bound on work)."
+value = 64
+min = 1
+max = 4096
 
 [push_cadence.max_dirs]
 doc = "Most directories one command line tracks as places a later push might run in (every cd may fail or run in a subshell, so each adds candidates); past it a candidate is the unknown directory."

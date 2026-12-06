@@ -307,6 +307,42 @@ fn compound_pushes_are_counted_for_the_cadence_warning() {
 }
 
 #[test]
+fn a_push_inside_a_shell_script_is_counted_once() {
+    let h = home("wrapcount");
+    let r = repo(&h, "feat", None);
+    run(&h, &r, "gh pr create --fill");
+    for n in 1..=5 {
+        let v = run(&h, &r, "bash -c 'git push origin feat'");
+        assert!(!v.contains("push #"), "push {n} inside bash -c was counted twice: {v}");
+    }
+    let v = run(&h, &r, "bash -c 'git push origin feat'");
+    assert!(count_warned(&v, 6), "the 6th push inside bash -c is not push #6: {v}");
+    // two real pushes in one line still count twice
+    let two = run(&h, &r, "git push origin feat; git push origin feat");
+    assert!(count_warned(&two, 8), "two pushes on one line are not both counted: {two}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn an_exempt_push_is_neither_rate_warned_nor_counted() {
+    let h = home("exemptrate");
+    std::fs::write(format!("{h}/.anti-hall/settings.json"), r#"{"push_cadence":{"exempt_markers":["order-{session}.flag 600"]}}"#).unwrap();
+    let r = repo(&h, "release", Some("[push_cadence]\nbranch_rules = [\"release 1 3600\"]\n"));
+    std::fs::write(format!("{h}/order-s1.flag"), "x").unwrap();
+    for _ in 0..4 {
+        let v = run(&h, &r, "git push origin release");
+        assert!(!v.contains("per 60 min"), "an exempt push was rate-warned: {v}");
+    }
+    std::fs::remove_file(format!("{h}/order-s1.flag")).unwrap();
+    // the exempt pushes were not counted: the first counted push is inside the rate, the second is not
+    let first = run(&h, &r, "git push origin release");
+    assert!(!first.contains("per 60 min"), "exempt pushes were counted toward the rate: {first}");
+    let second = run(&h, &r, "git push origin release");
+    assert!(second.contains("per 60 min"), "a counted push past the rate drew no warning: {second}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
 fn two_worktrees_pushing_one_branch_share_one_count() {
     let h = home("wt");
     let r = repo(&h, "feat", None);

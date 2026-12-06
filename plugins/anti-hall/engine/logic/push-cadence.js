@@ -203,7 +203,10 @@ function pcFill(k, vars) { return text.render(pcCfg(k), vars); }
 
 // One counted push to `branch`: the warnings it earns (strings), state saved.
 function pcOnPush(scope, branch, lim, sw, sid) {
-  var notes = [], now = ah.clock.now(), key = pcKey(scope.common, branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key));
+  var notes = [], now = ah.clock.now(), key = pcKey(scope.common, branch);
+  // an exempt session's push is neither warned nor counted
+  if (pcExempt(sid)) { pcMetric('push_cadence_push', ['kind', 'exempt']); return notes; }
+  var st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key));
   st.pushes.push(now);
   if (sw.rate && Array.isArray(lim.rules)) {
     lim.rules.forEach(function (raw) {
@@ -215,7 +218,6 @@ function pcOnPush(scope, branch, lim, sw, sid) {
   }
   var open = pcPrOpen(scope, branch, st, now);
   if (!open) { pcMetric('push_cadence_push', ['kind', 'no_pr']); pcSave(key, st); return notes; }
-  if (pcExempt(sid)) { pcMetric('push_cadence_push', ['kind', 'exempt']); pcSave(key, st); return notes; }
   st.count += 1;
   pcMetric('push_cadence_push', ['kind', 'counted']);
   pcMetric('push_cadence_pr_pushes', ['n', pcBucket(st.count, pcCfg('push_buckets'))]);
@@ -341,7 +343,7 @@ function decide(p, opts, event) {
     var grouped = ah.re.test(pcCfg('group_re'), '', masked), dirs = from.slice(), dir = dirs[0], maxDirs = +pcCfg('max_dirs');
     var addDir = function (d) { var t = dirs.length < maxDirs ? d : ''; if (dirs.indexOf(t) < 0) dirs.push(t); };
     if (hasDeny(limFor('')) && masked.indexOf(pcCfg('push_word')) >= 0 && pcQuoteOpen(masked)) return { hold: pcHold(pcCfg('fact_deny_unclosed')), dirs: dirs };
-    var cmds = laneWaste.commandsAll(masked, 0);
+    var cmds = laneWaste.commandsAll(masked, 0), ownWords = cmds.map(function (x) { return JSON.stringify(x.words); });
     for (var i = 0; i < cmds.length; i++) {
       var c = cmds[i], units = [];
       if (c.words.length === 0) continue;
@@ -356,6 +358,8 @@ function decide(p, opts, event) {
       }
       pcExpand(c.words, 0, units);
       for (var ui = 0; ui < units.length; ui++) {
+        // an expanded unit that is also a command of its own (`bash -c 'git push'` is read again as the inner command) is judged and counted there only
+        if (ui > 0 && ownWords.indexOf(JSON.stringify(units[ui])) >= 0) continue;
         var r = unit(units[ui], c, dir, dirs);
         if (r !== null) return { hold: r, dirs: dirs };
       }
@@ -410,7 +414,7 @@ function decide(p, opts, event) {
     // a heredoc fed to a shell and every `$(...)`/backtick substitution is code: scanned as commands too (nested ones likewise, each under every one of its readings),
     // from every directory the text may have ended in
     var todo = main.runs.concat(ahHost.shellSubstitutions(main.text)), depthCap = +pcCfg('expand_depth'), guard = 0;
-    while (todo.length > 0 && guard++ < depthCap * 64) {
+    while (todo.length > 0 && guard++ < depthCap * +pcCfg('todo_factor')) {
       var body = todo.shift(), bodyReadings = shellScan.readings(body);
       for (var bi = 0; bi < bodyReadings.length; bi++) {
         var run = roles.heredocSplit(bodyReadings[bi]);

@@ -1535,10 +1535,11 @@ var shellScan = (function () {
     var add = function (t) { if (out.indexOf(t) < 0) out.push(t); };
     var b = hasNl ? cmd.replace(/\\\n/g, '') : cmd;
     add(b);
-    // (d) with a continuation next to a construct whose quoting the scanners model weakly (a backtick, `#`, parenthesis or `case`): every quote
-    // character removed, so a quote opened in a comment or a pattern hides nothing. A command with a continuation and none of those keeps its
-    // quotes (`echo 'ah-eng\<NL>ine stop'` is text).
-    if (hasNl && /[`#(]|\bcase\b/.test(cmd)) add(b.replace(/['"]/g, ''));
+    // (d) with a continuation next to a construct whose quoting the scanners model weakly (a backtick or the word `case`, outside single
+    // quotes in reading (a)): every quote character removed, so a quote opened in a pattern hides nothing. `#` and `(` are not gates: a
+    // conventional-commit title or a `#12` ref is ordinary text. A command with a continuation and none of those keeps its quotes
+    // (`echo 'ah-eng\<NL>ine stop'` is text).
+    if (hasNl && /`|\bcase\b/.test(a.replace(/'[^']*'/g, ''))) add(b.replace(/['"]/g, ''));
     // (c) only where a continuation and a heredoc meet (the scanners' models can disagree there) and no delimiter is quoted: a quoted body
     // is literal text for the shell, never code (`cat <<'EOF'` prose that names a verb stays allowed)
     if (hasHd && hasNl && !/<<-?\s*['"\\]/.test(cmd)) {
