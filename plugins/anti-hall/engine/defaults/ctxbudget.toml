@@ -63,6 +63,31 @@ value = ".inferred-1m.json"
 doc = "Environment variable that overrides the context window size, in tokens (always wins over the other window sources)."
 value = "ANTIHALL_CONTEXT_WINDOW_TOKENS"
 
+[ctxbudget.pct_source_key]
+doc = "Field of a context reading that names who wrote it. The statusline writer leaves it out (an exact reading); the hook writer (context-pct-writer, GH #1310) sets it to ctxbudget.pct_source_hook (an estimate from the transcript)."
+value = "source"
+
+[ctxbudget.pct_source_hook]
+doc = "The value of ctxbudget.pct_source_key on a reading the hook writer made."
+value = "hook"
+
+[ctxbudget.pct_hook_known_key]
+doc = "Field of a hook-written reading that says whether its window size was stated by a source (true) or guessed from the default (false)."
+value = "windowKnown"
+
+[ctxbudget.pct_hook_label_key]
+doc = "Field of a hook-written reading that names where its window size came from (env, sticky, inferred-1m or default)."
+value = "windowLabel"
+
+[ctxbudget.pct_reset_event]
+doc = "The hook event after which the hook writer drops its stored context figure (a marker with no percent): right after a compaction the transcript's newest usage row is still the pre-compact one."
+value = "PostCompact"
+
+[ctxbudget.pct_hook_interval_ms]
+doc = "Least time between two writes of the context reading by the hook writer for one session, in milliseconds. Within it the writer does not even open the transcript."
+value = 30000
+unit = "ms"
+
 [ctxbudget.pct_fresh_ms]
 doc = "How old a statusline context reading may be and still be used before the transcript is consulted instead."
 value = 600000
@@ -251,6 +276,14 @@ value = { section = "autoHandover", key = "nagStepPct", kind = "num", env = "", 
 [ctxbudget.set_ah_nag_quiet]
 doc = "The autoHandover.nagQuietMin setting: the minutes between two nags at a quiet pause."
 value = { section = "autoHandover", key = "nagQuietMin", kind = "num", env = "", aliases = [], option = "auto_handover_nag_quiet_min", manifest_default = "15", default = 15, min = 1 }
+
+[ctxbudget.set_ah_pct_hooks]
+doc = "The autoHandover.contextPctFromHooks setting (GH #1310): keep the session's context reading (context-pct/<session>.json) current from the hook payloads' transcript when no fresh statusline reading exists (the host statusLine belongs to another tool). A fresh exact statusline reading is never overwritten."
+value = { section = "autoHandover", key = "contextPctFromHooks", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.summary_pct_writer]
+doc = "One-line description of the context-pct-writer check in the generated reference."
+value = "UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing."
 
 [ctxbudget.ah_guard]
 doc = "The guard name every auto-handover message carries."
@@ -586,6 +619,10 @@ value = "Carrying one PR's context on costs tokens every turn."
 [ctxbudget.ah_instead_workspace]
 doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
 value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace or cleared). Fires once per session."
+
+[metric.context_pct_hook_writes]
+doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript."
+value = { kind = "counter", unit = "writes", labels = ["source"] }
 
 [metric.auto_handover_fired]
 doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."

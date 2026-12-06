@@ -259,6 +259,7 @@
   "engine/logic/command.js",
   "engine/logic/compact-advice-guard.js",
   "engine/logic/compact-declaration-guard.js",
+  "engine/logic/context-pct-writer.js",
   "engine/logic/coordinator-work-guard.js",
   "engine/logic/defect-nudge.js",
   "engine/logic/devswarm-child-drain.js",
