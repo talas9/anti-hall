@@ -48,10 +48,20 @@ function decide(p, opts) {
     var judged = roles.judge(role, calls[i].verb, args);
     refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: judged.why, viaAllow: judged.viaAllow });
   }
-  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent)
+  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent).
+  // Defence in depth on the command TEXT only (quoting, variables and script files get past it): the command line's role gate reads the
+  // installed plugin whatever root a call names (#1282), which is what holds
+  // Every harness applies the same text checks to an installer call (mesh_write.roles_installer_verbs, through ah-hook or ah-engine):
+  // it records the plugin root its caller names, and every Bash call this hook sees is an agent's (#1282 R7)
   var hh = calls.length > 0 ? spawn.harness() : null;
-  var envUsed = hh !== null && hh.ownerAgentLock === true ? roles.guardedEnvUse(cmd) : null;
-  var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed }) : null;
+  var installers = ah.cfg('mesh_write.roles_installer_verbs');
+  var installer = calls.concat(norm).some(function (k) { return k.verb !== null && installers.indexOf(k.verb) >= 0; });
+  var textCheck = installer || (hh !== null && hh.ownerAgentLock === true);
+  var envUsed = textCheck ? roles.guardedEnvUse(cmd) : null;
+  // and one that carries a flag choosing which plugin's files the command runs on (--plugin-root; the same defence in depth)
+  var flagUsed = textCheck && envUsed === null ? roles.guardedFlagUse(cmd) : null;
+  var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed })
+    : flagUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_flag_refused'), { name: flagUsed }) : null;
   // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window).
   // Every refusal is judged before anything is minted: a refused call without the flag, or a child (it asks its Primary), blocks the
   // command and spends nothing. The variable refusal stands aside only when every engine call is forced. Then ONE mint covers every
@@ -63,6 +73,8 @@ function decide(p, opts) {
   // one consent (owner_force.mints_per_prompt) even when the command line would have resolved it: the hook cannot know that. If the
   // combined mint fails, the needed calls are minted again without it.
   if (envWhy !== null) {
+    // an installer call only normalisation finds (`"ah-hook" install`): no literal call to judge, refused as it stands
+    if (refusals.length === 0) return block(envWhy + ' ' + tail(false));
     for (var e = 0; e < refusals.length; e++) if (child || !refusals[e].forced) return block(envWhy + ' ' + tail(forced > 0));
   }
   var need = [], lifted = [];

@@ -568,6 +568,8 @@ ah.harness = {
   ownerAgentLock: function () { return JSON.parse(ahHost.harnessInfo()).ownerAgentLock === true; },
   agentOwnerAllow: function () { var a = JSON.parse(ahHost.harnessInfo()).agentOwnerAllow; return Array.isArray(a) ? a : []; },
   requireResolvedLookup: function () { return JSON.parse(ahHost.harnessInfo()).requireResolvedLookup === true; },
+  // Whether the harness's lineage Primary proof is active on this system (#1141): agentOwnerAllow() then carries `[role] proven_primary_verbs`.
+  proofActive: function () { return JSON.parse(ahHost.harnessInfo()).proofActive === true; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
@@ -1639,6 +1641,27 @@ var sess = {
 // Bash write targets come from the shared parser (wd.bashWrites, lib/72-workdetect.js), so write detection is one definition.
 'use strict';
 var tp = {
+  // which protected set the lists below come from: '' the session transcripts, 'record' the engine's install record (#1282: the
+  // `record_` twins of globs, hints, anchors and probe_name, with `{state_file}` the record's file name, routine.state_file)
+  set: '',
+  keys: {
+    '': { globs: 'transcript_protect.globs', hints: 'transcript_protect.hints', anchors: 'transcript_protect.anchors', probe_name: 'transcript_protect.probe_name' },
+    record: { globs: 'transcript_protect.record_globs', hints: 'transcript_protect.record_hints', anchors: 'transcript_protect.record_anchors', probe_name: 'transcript_protect.record_probe_name' }
+  },
+  list: function (name) {
+    var v = ah.cfg(tp.keys[tp.set][name]);
+    if (!tp.set) return v;
+    // `{base_dir}` / `{state_dir}`: the record's parent folders (paths.base_dir, paths.state_dir), so a move of a parent is parsed too
+    var file = ah.cfg('routine.state_file'), base = ah.cfg('paths.base_dir'), state = ah.cfg('paths.state_dir');
+    var sub = function (x) { return String(x).split('{state_file}').join(file).split('{base_dir}').join(base).split('{state_dir}').join(state); };
+    return Array.isArray(v) ? v.map(sub) : sub(v);
+  },
+  // run f with the set `set` in force (always restored)
+  within: function (set, f) {
+    var was = tp.set;
+    tp.set = set;
+    try { return f(); } finally { tp.set = was; }
+  },
   homes: function () {
     var h = ah.home() || '', out = [];
     if (h) {
@@ -1666,7 +1689,7 @@ var tp = {
   },
   // {res: [RegExp], roots: [dir], exact: [path]} for this payload: the protected globs under every spelling of the home, and the payload's own transcript
   build: function (payload) {
-    var homes = tp.homes(), globs = ah.cfg('transcript_protect.globs'), f = tp.flags(), pat = { res: [], roots: [], exact: [] };
+    var homes = tp.homes(), globs = tp.list('globs'), f = tp.flags(), pat = { res: [], roots: [], exact: [] };
     globs.forEach(function (g) {
       var variants = [];
       if (g.charAt(0) === '~') homes.forEach(function (h) { variants.push(h + g.slice(1)); }); else variants.push(g);
@@ -1677,7 +1700,7 @@ var tp = {
         if (pre) pat.roots.push(tp.fold(pre.replace(/\/+$/, '')));
       });
     });
-    var t = payload && typeof payload.transcript_path === 'string' ? payload.transcript_path : '';
+    var t = !tp.set && payload && typeof payload.transcript_path === 'string' ? payload.transcript_path : ''; // the payload's own transcript: the transcript set only
     if (t && t.charAt(0) === '/') {
       var abs = ah.path.resolveAbs(t), r = tp.real(abs);
       pat.exact.push(tp.fold(abs));
@@ -1810,7 +1833,7 @@ var tp = {
     parsed = parsed || tp.parts(seg);
     if (parsed.overflow) return true;
     return parsed.cands.some(function (p) {
-      var probe = w.abs + '/' + ah.cfg('transcript_protect.probe_name'), joined = [p.verb].concat(p.args).join(' ');
+      var probe = w.abs + '/' + tp.list('probe_name'), joined = [p.verb].concat(p.args).join(' ');
       if (ah.cfg('transcript_protect.extract_res').some(function (r) { return new RegExp(r).test(joined); })) return tp.isProtected(probe, pat);
       if (ah.cfg('transcript_protect.copy_verbs').indexOf(p.verb) < 0 || p.plain.length < 2) return false;
       // `cp -t DIR files`: the parser already names each file under DIR
@@ -1829,11 +1852,14 @@ var tp = {
   // A write whose target the parser cannot name (`perl -pi`, `find -delete`, `truncate $(...)`): blocked when a word of its command part
   // names a protected folder mention (transcript_protect.anchors) that is, or holds, a protected path, or cannot be resolved (a glob, an
   // unknown variable). A part whose every such word is a plain non-protected path (`perl -pi -e .. <memory note>`) is allowed.
-  unnamedHit: function (seg, pat, vars) {
-    var ws = wd.words(seg).words;
+  // A relative word that holds a transcript_protect.cwd_relative_anchors fragment (a name that is also a project's own file) is resolved
+  // against the directory the part runs in (`cwd`, after any `cd` of the command; null when unknown, which refuses it).
+  unnamedHit: function (seg, pat, vars, cwd) {
+    var ws = wd.words(seg).words, rel = ah.cfg('transcript_protect.cwd_relative_anchors').map(tp.fold);
     for (var i = 0; i < ws.length; i++) {
       if (tp.anchorAt(ws[i]) < 0) continue;
       var e = /[*?[]/.test(ws[i]) ? null : wd.expand(ws[i], vars);
+      if (e !== null && e.charAt(0) !== '/' && typeof cwd === 'string' && cwd.charAt(0) === '/' && rel.some(function (r) { return tp.fold(e).indexOf(r) >= 0; })) e = ah.path.resolve(cwd, e);
       if (e === null || e.charAt(0) !== '/') return true;
       var abs = ah.path.resolveAbs(e);
       if (tp.isProtected(abs, pat) || tp.isParent(abs, pat)) return true;
@@ -1852,7 +1878,7 @@ var tp = {
   // where an anchor fragment (transcript_protect.anchors) starts in a word, or -1 (an anchor glued to a name, an escape or a pattern
   // delimiter, transcript_protect.anchor_glued_re, is no folder mention)
   anchorAt: function (w) {
-    var f = tp.fold(w), anchors = ah.cfg('transcript_protect.anchors').map(tp.fold), glued = new RegExp(ah.cfg('transcript_protect.anchor_glued_re'));
+    var f = tp.fold(w), anchors = tp.list('anchors').map(tp.fold), glued = new RegExp(ah.cfg('transcript_protect.anchor_glued_re'));
     for (var j = 0; j < anchors.length; j++) {
       var x = f.indexOf(anchors[j]);
       while (x >= 0) {
@@ -1911,9 +1937,10 @@ var tp = {
     }
     return out;
   },
-  // Does a piece of code (a write call's own target argument, a receiver chain, a value a variable is assigned) hold a protected path LITERAL?
+  // Does a piece of code (a write call's own target argument, a receiver chain, a value a variable is assigned) hold a protected path LITERAL,
+  // or a folder holding one (`shutil.move('<the protected file's folder>', ..)`, `rmtree`, `renameSync`: the protected file goes along)?
   litHit: function (text, pat, ctx) {
-    return tp.litPaths(text, ctx, 0).some(function (p) { return tp.isProtected(p, pat); });
+    return tp.litPaths(text, ctx, 0).some(function (p) { return tp.isProtected(p, pat) || tp.isParent(p, pat); });
   },
   // the values the code assigns a variable (`name = <value>`, to the end of the line or statement)
   assigned: function (id, code) {
@@ -2047,7 +2074,7 @@ var tp = {
     var cwd = payload && typeof payload.cwd === 'string' && payload.cwd.charAt(0) === '/' ? payload.cwd : null;
     // the parse is for a command that can name a protected path (a long commit message or script that never does is not parsed): it holds one of transcript_protect.hints, or runs inside a protected folder
     var low = tp.fold(command);
-    if (!ah.cfg('transcript_protect.hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
+    if (!tp.list('hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
     var sv = tp.shellVars(command), ws = wd.bashWrites(tp.bodies(command).shell, { cwd: cwd }), destr = new RegExp(ah.cfg('transcript_protect.destructive_re'), 'i'), i;
     var link = new RegExp(ah.cfg('transcript_protect.link_re'), 'i');
     var lastSegs = [], lastWrites = [], parts = new Map();
@@ -2058,7 +2085,7 @@ var tp = {
     for (i = 0; i < ws.length; i++) {
       var w = ws[i];
       if (w.abs === null) {
-        if (tp.unnamedHit(w.seg, pat, sv)) return kinds.unnamed;
+        if (tp.unnamedHit(w.seg, pat, sv, w.cwd)) return kinds.unnamed;
         continue;
       }
       if (tp.isProtected(w.abs, pat)) return kinds.write;
@@ -2670,7 +2697,7 @@ var wd = {
         named++;
       }
       nestedWrites.forEach(function (w) { out.push(w); });
-      if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown' });
+      if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown', cwd: dir || null });
     }
     return out;
   },

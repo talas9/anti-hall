@@ -395,7 +395,8 @@ mod tests {
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     // `qos_class_t` is an unsigned int in the C ABI; the class value comes from config (`daemon.qos_classes`).
-    fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: libc::c_int) -> libc::c_int;
+    fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: libc::c_int)
+    -> libc::c_int;
 }
 
 /// Put the calling thread in `class` (`None` = leave it). Returns whether the class was set.

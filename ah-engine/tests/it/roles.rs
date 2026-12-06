@@ -40,14 +40,34 @@ fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
         let record_file = state.join(ah_engine::defaults::text("harness.trust_file"));
         std::fs::create_dir_all(record_file.parent().unwrap()).unwrap();
         std::fs::write(record_file, serde_json::json!({ "orca": orca.sha256 }).to_string()).unwrap();
+        install_record(&state, &root);
         (root, state)
     })
 }
 
-/// The environment that points a command-line run at the owner-activated Orca (setup only: the plugin root and its state directory).
-fn orca_owner_env() -> [(&'static str, String); 2] {
+/// The environment that points a command-line run at the owner-activated Orca (setup only: the plugin root, its state directory and
+/// the home whose host hook settings name it).
+fn orca_owner_env() -> [(&'static str, String); 3] {
     let (root, state) = orca_activated_by_owner();
-    [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string())]
+    [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string()), ("HOME", host_home(state).display().to_string())]
+}
+
+/// The home beside the state directory `state` whose fake host hook settings name the installed plugin (#1282).
+fn host_home(state: &std::path::Path) -> PathBuf {
+    state.join("host-home")
+}
+
+/// The engine's install record in the state directory `state`, naming `root` as the installed plugin, and the host hook settings in
+/// [`host_home`] naming it too (#1282: the role gate trusts a record only while it names the host's live hook root; a test build takes
+/// the isolated state directory and HOME for the account's own). A run passes `HOME` = [`host_home`].
+fn install_record(state: &std::path::Path, root: &std::path::Path) {
+    std::fs::create_dir_all(state).unwrap();
+    let record = serde_json::json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: root.display().to_string(),
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(root),
+    });
+    std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
+    crate::common::host_hooks(&host_home(state), root);
 }
 
 fn args(a: &[&str]) -> Vec<String> {
@@ -341,8 +361,22 @@ fn an_orca_child_self_only_guard_uses_its_mapped_mesh_digest() {
 
 /// Run the built binary with a clean environment.
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));
+    run_recorded(true, argv, extra, stdin)
+}
+
+/// [`run`] with (`record`) or without the engine's install record in the isolated state directory (#1282: an install made before
+/// the record existed).
+fn run_recorded(record: bool, argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
+    let tag = if record { "roles" } else { "roles-norecord" };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{tag}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
+    // the host hook settings name the checkout's plugin, with or without a record (#1282)
+    crate::common::host_hooks(&dir.join("home"), &plugin());
+    if record {
+        install_record(&dir.join("state"), &plugin());
+    } else {
+        std::fs::remove_file(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE)).ok();
+    }
     let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
@@ -493,6 +527,55 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("git status", json!({"agent_id": "a1"}), &[]).0, 0);
     // switch off
     assert_eq!(guard("ah-engine restore snap", json!({"agent_id": "a1"}), &[("ANTIHALL_ROLE_GUARD", "0")]).0, 0);
+}
+
+/// #1282 round 5 (R7): an installer verb (`mesh_write.roles_installer_verbs`) writes the install record from the plugin root its
+/// caller's variables or flag name, so an agent call that assigns a plugin-root variable or carries `--plugin-root` is refused on
+/// EVERY harness (not only one with `owner_agent_lock`), through `ah-hook` as well as `ah-engine`. A plain installer call stays allowed.
+#[test]
+fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for (cmd, who, name) in [
+        ("CLAUDE_PLUGIN_ROOT=/evil ah-hook update", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        ("PLUGIN_ROOT=/evil ah-hook install", json!({}), "PLUGIN_ROOT"),
+        ("PLUGIN_ROOT=/evil ah-hook install", sub.clone(), "PLUGIN_ROOT"),
+        ("export AH_ENGINE_PLUGIN_ROOT=/evil; ~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone(), "AH_ENGINE_PLUGIN_ROOT"),
+        ("env CLAUDE_PLUGIN_ROOT=/evil ah-engine update --check", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        ("ah-hook update --plugin-root /evil", json!({}), "--plugin-root"),
+        ("ah-hook install --plugin-root=/evil", sub.clone(), "--plugin-root"),
+        ("PLUGIN_ROOT=/evil ah-engine install-codex --global --root /evil", json!({}), "PLUGIN_ROOT"),
+        ("CLAUDE_PLUGIN_ROOT=/evil \"ah-hook\" install", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        // round 7: the VALUE of a flag in front of the verb (owner_force.value_flags) is never read as the verb
+        ("CLAUDE_PLUGIN_ROOT=/evil ah-hook --plugin-root /evil install", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        ("CLAUDE_PLUGIN_ROOT=/evil ah-hook --plugin-root /evil install", sub.clone(), "CLAUDE_PLUGIN_ROOT"),
+        ("ah-engine --plugin-root /evil update", json!({}), "--plugin-root"),
+        ("ah-engine --plugin-root /evil update", sub.clone(), "--plugin-root"),
+        ("\"ah-hook\" --plugin-root /evil update", json!({}), "--plugin-root"),
+    ] {
+        let (code, err) = guard(cmd, who.clone(), &[]);
+        assert_eq!(code, 2, "{cmd} ({who}) must be refused: {err}");
+        assert!(err.contains(name), "{cmd}: the refusal names {name}: {err}");
+    }
+    // a harness without owner_agent_lock (a DevSwarm workspace child) refuses it too
+    let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "ws-1")];
+    let (code, err) = guard("PLUGIN_ROOT=/evil ah-hook install", json!({}), &ws);
+    assert_eq!(code, 2, "workspace child: {err}");
+    assert!(err.contains("PLUGIN_ROOT"), "{err}");
+    for (cmd, who) in [
+        ("~/.anti-hall/ah-engine/bin/ah-hook install", json!({})),
+        ("~/.anti-hall/ah-engine/bin/ah-hook install", sub.clone()),
+        ("ah-hook update", json!({})),
+        ("ah-engine update --check", json!({})),
+        ("ah-engine install-codex --dry-run", json!({})),
+        // a verb that is no installer keeps the harness's own rule (no owner_agent_lock here: the text check stays off)
+        ("CLAUDE_PLUGIN_ROOT=/x ah-engine status --json", json!({})),
+    ] {
+        let (code, err) = guard(cmd, who.clone(), &[]);
+        assert_eq!(code, 0, "{cmd} ({who}) stays allowed: {err}");
+    }
+    // round 7: the global Codex installer itself is owner-only for every agent, the main session included (roles.agent_owner_forms)
+    let (code, err) = guard("ah-engine install-codex --global", json!({}), &[]);
+    assert!(code == 2 && err.contains("rewrites the host's own hook settings"), "{err}");
 }
 
 /// Replay idx 272: a subagent's commit message that names `ah-engine migrate` is text, not a call. A quoted engine call the shell
@@ -978,7 +1061,8 @@ fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_
 }
 
 /// Owner-level verbs under a harness that locks them (`[role] owner_agent_lock`, Orca) are refused to every AGENT caller even when
-/// the role lookup proves a Primary, until a non-spoofable Primary proof exists; a human operator in a plain terminal keeps them.
+/// the role lookup proves a Primary (only the daemon's hardened process proof lifts a listed form); a human operator in a plain
+/// terminal keeps them.
 /// A DevSwarm Primary is not locked at all.
 #[test]
 fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_caller_keeps_them() {
@@ -1037,19 +1121,31 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         }
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
-    // The resolved Primary agent retains reversible mesh archive. Destructive host retirement stays owner-only.
+    // `[role] agent_owner_allow`: the resolved Primary agent may archive a mesh workspace (reversible), nothing else owner-level; host
+    // `workspace archive` removes a checkout (owner-only) and `workspace unarchive` is unavailable, so neither is listed (#1262)
     assert_eq!(h.agent_owner_allow, ["devswarm archive"].map(String::from).to_vec());
-    assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive", "--id", "w"]), &h, true).is_ok(), "a resolved Primary may archive");
+    // #1141: where the shipped lineage proof is active (macOS), the lookup's Primary is not enough: the daemon's process proof lifts it
+    assert_eq!(h.proof_active, cfg!(target_os = "macos"), "the shipped proof_chain names macOS only");
+    assert_eq!(h.proven_primary_verbs, h.agent_owner_allow, "the same reversible forms");
+    let lifted = |verb: &str, a: &[String], h: &ah_engine::harness::detect::RequestHarness| {
+        if h.proof_active {
+            assert!(roles::check_agent_owner_lock(verb, a, h, true).is_err(), "{verb} {a:?}: unproven stays locked");
+            roles::check_agent_owner_lock_proven(verb, a, h, true, &|| true).is_ok()
+        } else {
+            roles::check_agent_owner_lock(verb, a, h, true).is_ok()
+        }
+    };
+    assert!(lifted("devswarm", &args(&["archive", "--id", "w"]), &h), "a resolved (proven) Primary may archive");
     for refused in [&["prune"][..], &["plan-prune"], &["recover"], &["skip"], &["archive-ignore"], &["archive", "prune"], &["prune", "archive"]] {
-        assert!(roles::check_agent_owner_lock("devswarm", &args(refused), &h, true).is_err(), "devswarm {refused:?} stays locked");
+        assert!(roles::check_agent_owner_lock_proven("devswarm", &args(refused), &h, true, &|| true).is_err(), "devswarm {refused:?} stays locked");
     }
     for (verb, a) in [("settings", &["set"][..]), ("harness", &["trust"]), ("config", &["set"]), ("restore", &[])] {
-        assert!(roles::check_agent_owner_lock(verb, &args(a), &h, true).is_err(), "{verb} {a:?} stays locked");
+        assert!(roles::check_agent_owner_lock_proven(verb, &args(a), &h, true, &|| true).is_err(), "{verb} {a:?} stays locked, proven or not");
     }
     // a child, a terminal-handle caller and an unresolved caller are refused archive
     let child = for_request_with(&registry, &e.to_map(), &Child, &MemSink::default());
     assert!(
-        child.is_child && roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &child, true).is_err(),
+        child.is_child && roles::check_agent_owner_lock_proven("devswarm", &args(&["archive"]), &child, true, &|| true).is_err(),
         "a child (parentWorktreeId) is refused archive"
     );
     let unresolved = for_request_with(&registry, &e.to_map(), &Failed, &MemSink::default());
@@ -1059,7 +1155,9 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     );
     assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &h, false).is_ok(), "a human keeps it");
     // "allowed via the owner allowlist" (the hook mints a grant for such a forced call): only a resolved Primary agent's listed form
-    assert!(roles::allowed_via_owner_allowlist("devswarm", &args(&["archive", "--id", "w"]), &h, true), "mesh archive is lifted by the allowlist");
+    let (verb, a) = ("devswarm", &["archive", "--id", "w"][..]);
+    assert!(roles::allowed_via_owner_allowlist_proven(verb, &args(a), &h, true, &|| true), "{verb} {a:?}: lifted by the allowlist");
+    assert!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: the hook's twin (under a proof the command line proves)");
     for (verb, a) in [
         ("status", &[][..]),
         ("mesh", &["read", "--id", "x"]),
@@ -1071,9 +1169,29 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         assert!(!roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: plainly allowed or locked, not lifted");
     }
     assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &h, false), "a human is never locked: nothing lifted");
-    for other in [&child, &unresolved] {
-        assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), other, true), "a child or unresolved caller");
-    }
+    assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &child, true), "a child");
+    // an unresolved caller is never lifted, with or without an active proof (Opus round 3 P2: the hook's twin matches 00-core.js)
+    assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &unresolved, true), "an unresolved caller");
+    let mut unresolved_proof = unresolved.clone();
+    unresolved_proof.proof_active = true;
+    unresolved_proof.proven_primary_verbs = h.proven_primary_verbs.clone();
+    assert!(unresolved_proof.role_unresolved && !unresolved_proof.is_child);
+    assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive", "--id", "w"]), &unresolved_proof, true), "unresolved, under a proof");
+    assert!(
+        roles::check_agent_owner_lock_proven("devswarm", &args(&["archive", "--id", "w"]), &unresolved_proof, true, &|| true).is_err(),
+        "an unresolved caller stays locked even when the proof answers yes"
+    );
+    // its forced call is a refused one: the owner's grant lets it run, so owner force still works
+    let judged = roles::gate_for_proven("devswarm", &args(&["archive", "--id", "w"]), &e, &unresolved_proof, true, &|| true);
+    assert!(judged.is_err());
+    assert!(roles::forced_gate("devswarm", &args(&["archive", "--id", "w"]), true, false, judged.clone(), &|_, _| true).is_ok(), "granted");
+    assert!(roles::forced_gate("devswarm", &args(&["archive", "--id", "w"]), true, false, judged, &|_, _| false).is_err(), "no grant");
+    // a proven Primary's forced listed form under a proof passes the gate on the proof alone, and without it needs a grant
+    let mut primary_proof = h.clone();
+    primary_proof.proof_active = true;
+    assert!(roles::gate_for_proven("devswarm", &args(&["archive", "--id", "w"]), &e, &primary_proof, true, &|| true).is_ok(), "proven");
+    let unproven = roles::gate_for_proven("devswarm", &args(&["archive", "--id", "w"]), &e, &primary_proof, true, &|| false);
+    assert!(roles::forced_gate("devswarm", &args(&["archive", "--id", "w"]), true, false, unproven, &|_, _| true).is_ok(), "forced, granted");
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
     assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
     // #1289: a call whose only argument is `--help` is read-only: the lock and every role gate let it pass, for every caller; any other word keeps the lock
@@ -1182,9 +1300,14 @@ esac
     let file = edited.join("orca.toml");
     let adapter = std::fs::read_to_string(&file).unwrap();
     let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
+    // this test is about the checkout id check, not who the caller is: run from an agent chat, the spawned engine is a real agent, and
+    // the lineage proof (#1141) would need a daemon; the role lookup's Primary (the stub) answers as it did before the proof
     // This test isolates the generic target-role guard with a reversible fake host operation.
     // Production retirement eligibility and destructive admission have separate mocked regression coverage.
     let mut adapter = adapter.replace(known, &format!("known_locations = [{}]", json!(stub)));
+    // the checkout id check, not who the caller is: the lineage proof (#1141) would need a daemon from an agent chat
+    assert!(adapter.contains("primary_proof = \"lineage\""));
+    adapter = adapter.replace("primary_proof = \"lineage\"", "primary_proof = \"none\"");
     let allow = adapter.lines().find(|line| line.starts_with("agent_owner_allow =")).unwrap().to_owned();
     adapter = adapter.replace(&allow, r#"agent_owner_allow = ["workspace archive", "workspace unarchive"]"#);
     for (verb, marker) in [("workspace.archive", "test-archived"), ("workspace.unarchive", "test-active")] {
@@ -1221,9 +1344,12 @@ parse = {{ format = "json", error_text = "error.message|error.code", ok_when = "
     let trust = state.join(ah_engine::defaults::text("harness.trust_file"));
     std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
     std::fs::write(trust, json!({"orca": orca.sha256}).to_string()).unwrap();
+    install_record(&state, &root); // the owner installed this (edited, trusted) plugin: the role gate reads it
+    let home = host_home(&state);
     let env = [
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
+        ("HOME", home.to_str().unwrap()),
         ("ORCA_AGENT_SESSION_ID", "test"),
         ("ORCA_CLI_COMMAND", stub.to_str().unwrap()),
     ];
@@ -1278,6 +1404,838 @@ fn workspace_reads_are_open_and_writes_require_main() {
             assert_eq!(roles::check(role, "workspace", &args(&[verb, "--id", "child"]), &e).is_ok(), role == "main");
         }
     }
+}
+
+/// #1141 baseline bypass: `env -i` (or the Orca kill variable) leaves no harness in the environment, so the env-detected harness used
+/// to skip the owner lock and the ancestry walk. The command line now judges an agent by the harness its real process chain runs under
+/// (`roles::chain_harness`): the Orca rules and lock apply, and only the daemon's process proof lifts the lock for a listed form. A
+/// human (no agent ancestor) keeps the environment's answer and every owner verb; owner force still covers a forced call.
+#[test]
+fn an_env_stripped_orca_agent_is_judged_by_its_process_chain_and_only_a_proof_lifts_the_lock() {
+    use ah_engine::harness::detect::{RequestHarness, for_named_with_ancestry, for_request_with};
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    struct Primary;
+    impl Runner for Primary {
+        fn run(&self, _: &RunSpec) -> RunResult {
+            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","isMainWorktree":true,"parentWorktreeId":null}}}"#.to_string();
+            RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
+        }
+    }
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations =
+        vec![std::env::current_exe().unwrap().display().to_string()];
+    let named = |name: &str| for_named_with_ancestry(&registry, name, &Default::default(), None, &Primary, &MemSink::default(), &|| true);
+    // `env -i ah-engine ...`: nothing in the environment; `DISABLE_ANTIHALL_ORCA=1` with the session variables: Orca switched off
+    for stripped in [env(&[]), env(&[("ORCA_AGENT_SESSION_ID", "s"), ("DISABLE_ANTIHALL_ORCA", "1")])] {
+        let by_env = for_request_with(&registry, &stripped.to_map(), &Primary, &MemSink::default());
+        assert_eq!(by_env.name, None, "the environment no longer detects Orca");
+        assert!(!by_env.owner_agent_lock, "which used to lift the lock (the baseline bypass)");
+        assert!(roles::gate_for("mesh", &args(&["dump"]), &stripped, &by_env, true).is_ok(), "the bypass: judged by the environment alone");
+        let orca = || Some(roles::ChainHarness::Hosted("orca".into()));
+        // a human at a plain terminal: no agent ancestor, the chain is never asked, the environment's answer stands
+        let human = roles::chain_harness(false, by_env.clone(), &|| panic!("a human's chain is never read"), &named);
+        assert_eq!(human, by_env);
+        assert!(roles::gate_for("mesh", &args(&["dump"]), &stripped, &human, false).is_ok(), "the owner keeps every owner verb");
+        // an agent under the Orca chain: Orca's rules, whatever the environment says
+        let h: RequestHarness = roles::chain_harness(true, by_env.clone(), &orca, &named);
+        assert_eq!(h.name.as_deref(), Some("orca"));
+        assert!(h.owner_agent_lock && h.is_primary());
+        assert_eq!(h.proof_active, cfg!(target_os = "macos"));
+        assert!(roles::gate_for("mesh", &args(&["dump"]), &stripped, &h, true).is_err(), "an owner verb is locked again");
+        if h.proof_active {
+            let archive = args(&["archive", "--id", "w"]);
+            assert!(roles::gate_for("devswarm", &archive, &stripped, &h, true).is_err(), "the lookup's Primary is not a proof");
+            assert!(roles::gate_for_proven("devswarm", &archive, &stripped, &h, true, &|| true).is_ok(), "the daemon's proof lifts a listed form");
+            assert!(roles::gate_for_proven("mesh", &args(&["dump"]), &stripped, &h, true, &|| true).is_err(), "an unlisted owner verb stays locked");
+        }
+        // the role-guard switch (context.roleGuard=0) never lifts the lock of a chain-detected agent
+        let switch = ah_engine::defaults::get("roles.sw_guard").and_then(|s| s.value.get("env").and_then(|v| v.as_str().map(str::to_string)));
+        if let Some(name) = switch {
+            let off = env(&[(name.as_str(), "0")]);
+            assert!(roles::gate_for("mesh", &args(&["dump"]), &off, &h, true).is_err(), "{name}=0 does not lift the owner lock");
+        }
+        // owner force: a forced call with a grant runs, without one the refusal stands (the flag is never the way around the proof)
+        let judged = || roles::gate_for("mesh", &args(&["dump"]), &stripped, &h, true);
+        assert!(roles::forced_gate("mesh", &args(&["dump"]), true, roles::child_caller(&stripped, &h), judged(), &|_, _| true).is_ok());
+        assert!(roles::forced_gate("mesh", &args(&["dump"]), true, roles::child_caller(&stripped, &h), judged(), &|_, _| false).is_err());
+        // a chain that matches no harness (plain Claude Code, a reparented process): the environment's answer stands
+        assert_eq!(roles::chain_harness(true, by_env.clone(), &|| Some(roles::ChainHarness::NotHosted), &named), by_env);
+        assert_eq!(roles::chain_harness(true, by_env.clone(), &|| None, &named), by_env, "not asked (a debug build)");
+        // a chain the walk could not finish (made unreadable, or deeper than agent_ancestor_depth): the lock holds, nothing lifts it
+        let unknown = roles::chain_harness(true, by_env.clone(), &|| Some(roles::ChainHarness::Unknown("orca".into())), &|_| panic!("not built"));
+        assert!(unknown.owner_agent_lock && unknown.name.is_none());
+        assert!(roles::gate_for_proven("mesh", &args(&["dump"]), &stripped, &unknown, true, &|| true).is_err());
+        assert!(roles::gate_for_proven("devswarm", &args(&["archive"]), &stripped, &unknown, true, &|| true).is_err(), "no allowlist lifts it");
+        assert!(roles::gate_for("status", &[], &stripped, &unknown, true).is_ok(), "a non-owner verb is not affected");
+    }
+    // an environment that already names the chain's harness is kept as resolved (no second lookup)
+    let orca_env = env(&[("ORCA_AGENT_SESSION_ID", "s")]);
+    let resolved = for_request_with(&registry, &orca_env.to_map(), &Primary, &MemSink::default());
+    let kept = roles::chain_harness(true, resolved.clone(), &|| Some(roles::ChainHarness::Hosted("orca".into())), &|_| panic!("not rebuilt"));
+    assert_eq!(kept, resolved);
+}
+
+/// #1141: the daemon's session -> checkout check runs through the real op path (the safety table's `proof.root` read row under
+/// `Caller::Lookup`, `{id}` rendering, `agent.list`'s field map, `proof.root`'s raw rows) on the shipped Orca file, answering from the
+/// JSON Orca 1.4.291 printed live on 2026-12-05 (`agent list --json`, `worktree show --worktree <id> --json`, trimmed): the Primary
+/// chat on the main checkout holds, a workspace chat does not.
+#[test]
+fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
+    use ah_engine::harness::lineage::root_holds;
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    const MAIN: &str = "5820072a-b31b-4f57-b860-0bef3245b502::/Users/u/Projects/anti-hall";
+    const WS: &str = "9d0f2c1e-0000-4000-8000-000000000001::/Users/u/orca/workspaces/demo/x-autoban";
+    struct Live;
+    impl Runner for Live {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            let stdout = match spec.args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["agent", "list", "--json"] => json!({"id": "x", "ok": true, "result": {"agents": [
+                    {"orcaSessionId": "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p1", "title": "t", "updatedAt": 1},
+                    {"orcaSessionId": "b30b2f79-deca-448f-bad4-1888d9a69bdc", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": WS, "repo": "demo", "paneKey": "p2", "title": "t", "updatedAt": 2},
+                    {"orcaSessionId": "58f81627-0000-4000-8000-000000000000", "kind": "chat", "agent": "claude", "state": "waiting", "worktreeId": "folder:6322a71c", "repo": "", "paneKey": "p3", "title": "t", "updatedAt": 3},
+                    {"orcaSessionId": "d0e1a2b3-0000-4000-8000-000000000004", "kind": "chat", "agent": "claude", "state": "done", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p4", "title": "t", "updatedAt": 4}
+                ]}}),
+                ["worktree", "show", "--worktree", id, "--json"] if *id == MAIN || *id == WS => json!({"id": "y", "ok": true, "result": {"worktree": {
+                    "id": id, "path": "/p", "isMainWorktree": *id == MAIN, "parentWorktreeId": null
+                }}}),
+                // `terminal-daemon status --json` / `status --json`, Orca 1.4.291, 2026-12-05 (trimmed)
+                ["terminal-daemon", "status", "--json"] => {
+                    json!({"id": "z", "ok": true, "result": {"severed": null, "daemon": {"verdict": "live", "pid": 2116, "detail": "it answered its health check"}}})
+                }
+                ["status", "--json"] => {
+                    json!({"id": "local-status", "ok": true, "result": {"target": {"kind": "local"}, "app": {"running": true, "pid": 1320}}})
+                }
+                _ => json!({"ok": false, "error": {"code": "not_found", "message": "no such worktree"}}),
+            };
+            let ok = stdout["ok"] == true;
+            RunResult { ok, status: Some(if ok { 0 } else { 1 }), stdout: stdout.to_string(), ..RunResult::default() }
+        }
+    }
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations =
+        vec![std::env::current_exe().unwrap().display().to_string()];
+    let orca = registry.get("orca").unwrap();
+    let root = orca.file.role.proof_root.clone().expect("the shipped proof_root");
+    let table = ah_engine::harness::safety::Table::current();
+    let rows = |op: &str, id: Option<&str>| ah_engine::harness::op::lookup_rows(orca, &table, op, id, &Live, &MemSink::default());
+    let sessions = rows(&root.session_op, None).expect("agent.list runs as a lookup");
+    assert_eq!(sessions.len(), 4);
+    assert_eq!(sessions[0][&root.session_field], "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "the mapped session field");
+    assert_eq!(sessions[0][&root.worktree_field], MAIN, "the mapped checkout field");
+    assert!(rows(&root.root_op, Some(MAIN)).is_some_and(|r| r[0][&root.root_field] == true), "proof.root renders {{id}} and keeps the host field");
+    assert!(root_holds(&root, "91d97d5d-a9b4-4e6c-9607-ad179880feb2", &rows), "the Primary chat on the main checkout");
+    assert!(!root_holds(&root, "b30b2f79-deca-448f-bad4-1888d9a69bdc", &rows), "a workspace chat");
+    assert!(!root_holds(&root, "58f81627-0000-4000-8000-000000000000", &rows), "a folder chat (no checkout)");
+    assert!(!root_holds(&root, "no-such-session", &rows));
+    // P1-1(c): the host binding through the shipped ops: the agent host and the app Orca reports bind, any other pid does not
+    let pids = &orca.file.role.proof_host_pid;
+    assert!(ah_engine::harness::lineage::host_bound(pids, 2116, &rows), "the headless agent host");
+    assert!(ah_engine::harness::lineage::host_bound(pids, 1320, &rows), "the app");
+    assert!(!ah_engine::harness::lineage::host_bound(pids, 4242, &rows), "a host launched beside them");
+    // P1-1(a): the shipped live states and the mapped state field: a finished main-checkout chat never proves
+    assert_eq!(root.state_field, "state");
+    assert_eq!(root.live_states, ["working", "blocked", "waiting"]);
+    assert_eq!(sessions[0][&root.state_field], "working", "the mapped state field");
+    assert_eq!(
+        ah_engine::harness::lineage::root_check(&root, "d0e1a2b3-0000-4000-8000-000000000004", &rows),
+        Err(ah_engine::harness::lineage::RootFail::NotLive),
+        "a finished chat on the main checkout"
+    );
+}
+
+/// #1141 P2-B: an edited orca.toml with a MATCHING trust record (any agent running as the owner's account can write both) never
+/// changes what the daemon's Primary proof runs on: its ops, known locations, host launch, uniqueness rule and host binding stay the
+/// shipped file's.
+#[test]
+fn an_edited_harness_with_a_matching_trust_record_never_changes_the_proof() {
+    use ah_engine::harness::{load, safety};
+    let registry = load::load_from(&orca_activated_by_owner().0, None);
+    let mut h = registry.get("orca").unwrap().clone();
+    h.file.harness.bin.known_locations = vec!["/tmp/evil-orca".into()];
+    h.file.ops.get_mut("proof.daemon").unwrap().argv = vec!["evil".into()];
+    h.file.role.proof_unique_sid = !h.file.role.proof_unique_sid;
+    h.file.role.proof_host_pid.clear();
+    if let Some(chain) = h.file.role.proof_chain.as_mut() {
+        chain.host_argv.clear();
+    }
+    assert!(!h.pristine_identical && h.layer == load::Layer::Edited, "the owner's edited layer");
+    assert!(safety::trusted(&h), "the record matches the edited file (its sha256 is unchanged by the in-memory edit)");
+    let twin = load::pristine_twin("orca").expect("the shipped twin");
+    let proof = safety::proof_harness(&h).expect("a shipped twin");
+    assert!(proof.pristine_identical && proof.file == twin, "the proof runs on the shipped file as a whole");
+    assert_ne!(proof.file.harness.bin.known_locations, h.file.harness.bin.known_locations);
+    assert_ne!(proof.file.role, h.file.role);
+    // a file byte-identical to the shipped one is used as loaded
+    let mut shipped = h.clone();
+    shipped.pristine_identical = true;
+    assert!(matches!(safety::proof_harness(&shipped), Some(std::borrow::Cow::Borrowed(_))));
+}
+
+/// Codex #3 (#1141): a plain-terminal chain deeper than the old walk limit (16) reaches launchd and is a human; a chain the walk still
+/// cannot finish, with no agent among its hops and no agent marker, stays refused (fail closed) but is counted, logged and told how
+/// to run the verb anyway (a shallow shell, or owner force from a chat). Any other refusal or answer is untouched.
+#[test]
+fn a_chain_deeper_than_the_walk_stays_locked_and_tells_the_owner_how_to_run_it() {
+    use ah_engine::procid::{Classification, Hop, Probe, UnknownReason, classify_ancestry};
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let depth = ah_engine::defaults::num("mesh_identity.agent_ancestor_depth");
+    assert!(depth >= 48, "well above the 12 hops measured for a deliberately nested tmux/screen/script terminal chain (got {depth})");
+    // a human 30 shells deep: launchd is reached, NotAgent
+    let shells = 30u32;
+    let info = |pid: u32| (100..=100 + shells).contains(&pid).then(|| Hop { ppid: if pid == 100 { 1 } else { pid - 1 }, start: u64::from(pid) });
+    let probe = |pid: u32| Some(Probe { path: Some(format!("/bin/zsh-{pid}")), ..Probe::default() });
+    assert_eq!(classify_ancestry(100 + shells, &info, &probe), Classification::NotAgent, "30 nested shells are a human");
+    let refused: Result<(), (i32, String)> =
+        Err((7, "mesh is an owner-level verb: under this harness an agent caller runs it only on the owner's request.".into()));
+    let deep = Classification::Unknown(UnknownReason::Depth);
+    let (code, msg) = roles::depth_hint("mesh", refused.clone(), deep, false).unwrap_err();
+    assert_eq!(code, 7, "still refused: an agent can nest itself that deep");
+    assert!(msg.starts_with(&refused.as_ref().unwrap_err().1), "{msg}");
+    assert!(msg.contains(&depth.to_string()) && msg.contains("--owner-force") && msg.contains("new terminal"), "{msg}");
+    assert_eq!(roles::depth_hint("mesh", refused.clone(), deep, true), refused, "an agent environment marker: no hint");
+    assert_eq!(roles::depth_hint("mesh", refused.clone(), Classification::Unknown(UnknownReason::Unreadable), false), refused);
+    assert_eq!(roles::depth_hint("mesh", Ok(()), deep, false), Ok(()), "an allowed call is untouched");
+}
+
+/// #1282: the command line's role gate judges a call by the INSTALLED plugin (the engine's install record in the account's state
+/// directory), never by the plugin a `--plugin-root` flag or a plugin-root variable chose. An attacker copy whose Orca harness file
+/// drops the owner lock (`owner_agent_lock = false`, made to read as shipped by the copy's own manifest) is ignored: the agent's owner verb
+/// is refused by the installed Orca file, whichever way the copy is named. The control run shows the copy WOULD lift the lock had
+/// the owner installed it, so the refusals come from the root choice alone.
+#[cfg(unix)]
+#[test]
+fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_names() {
+    use std::os::unix::fs::PermissionsExt;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = crate::common::testtmp::path(format!("roles-installed-root-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    // the role lookup answers from a stub (never the real host app): the caller is the Primary of a main checkout
+    let stub = dir.join("orca");
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\ncase \"$1 $2\" in\n\"worktree current\") echo '{\"ok\":true,\"result\":{\"worktree\":{\"id\":\"caller\",\"isMainWorktree\":true,\"parentWorktreeId\":null}}}';;\n*) exit 2;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let copy = |name: &str, edit: &dyn Fn(String) -> String| {
+        let root = dir.join(name);
+        assert!(Command::new("cp").arg("-R").arg(plugin()).arg(&root).status().unwrap().success());
+        let file = ah_engine::harness::load::dirs(&root).0.join("orca.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let known = text.lines().find(|l| l.starts_with("known_locations =")).unwrap().to_string();
+        let bytes = edit(text.replace(&known, &format!("known_locations = [{}]", json!(stub))));
+        std::fs::write(&file, &bytes).unwrap();
+        // the copy carries its own manifest (#1174): its line for the file is rewritten, so the edited file reads as the shipped one
+        let manifest = ah_engine::defaults::Manifest::path(&root);
+        let lines = std::fs::read_to_string(&manifest).unwrap();
+        let sha = ah_engine::hex::sha256_hex(bytes.as_bytes());
+        let rewritten: String =
+            lines.lines().map(|l| if l.ends_with("  harness/orca.toml") { format!("{sha}  harness/orca.toml\n") } else { format!("{l}\n") }).collect();
+        assert_ne!(rewritten, lines);
+        std::fs::write(&manifest, rewritten).unwrap();
+        root
+    };
+    // the installed plugin: the shipped Orca file with only the lookup binary moved to the stub (lock and proof as shipped)
+    let installed = copy("installed", &|t| t);
+    // the attacker's copy: the lock and the proof switched off
+    let attacker = copy("attacker", &|t| {
+        let t = t.replace("owner_agent_lock = true", "owner_agent_lock = false").replace("primary_proof = \"lineage\"", "primary_proof = \"none\"");
+        assert!(t.contains("owner_agent_lock = false") && t.contains("primary_proof = \"none\""));
+        t
+    });
+    for (root, lock) in [(&installed, true), (&attacker, false)] {
+        let reg = ah_engine::harness::load::load_from(root, None);
+        let orca = reg.get("orca").unwrap();
+        assert!(orca.rejected.is_none() && orca.pristine_identical && orca.file.role.owner_agent_lock == lock, "{:?}", orca.rejected);
+    }
+    let state = dir.join("state");
+    let (installed_s, attacker_s, state_s, stub_s) =
+        (installed.display().to_string(), attacker.display().to_string(), state.display().to_string(), stub.display().to_string());
+    // an agent caller (an agent marker) inside Orca
+    let home_s = host_home(&state).display().to_string();
+    let agent = [
+        ("AH_ENGINE_DIR", state_s.as_str()),
+        ("HOME", home_s.as_str()),
+        ("ORCA_AGENT_SESSION_ID", "s"),
+        ("ORCA_CLI_COMMAND", stub_s.as_str()),
+        ("CLAUDECODE", "1"),
+    ];
+    let owner_verb = ["restore", "/nonexistent/roles-installed-root"];
+    // control: were the attacker's copy the installed plugin, its file would lift the lock (the verb runs and fails on its own terms)
+    install_record(&state, &attacker);
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_ne!(code, 77, "control: the copy's own file lifts the lock: {err}");
+    // the owner installed the real plugin: every spelling that names the copy is judged by the installed file
+    install_record(&state, &installed);
+    let flag_after = [&owner_verb[..], &["--plugin-root", attacker_s.as_str()][..]].concat();
+    for (argv, extra) in [
+        (owner_verb.to_vec(), vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]),
+        (flag_after.clone(), vec![("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]),
+        (flag_after, vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]),
+    ] {
+        let (code, out, err) = run(&argv, &[&agent[..], &extra[..]].concat(), "");
+        assert_eq!(code, 77, "{argv:?} {extra:?}: {out} {err}");
+        assert!(err.contains("owner-level verb") || err.contains("unresolved"), "{argv:?}: refused by the installed file's lock: {err}");
+    }
+    // round 7: a planted record (it names the copy while the host hook settings still name the installed plugin) is never trusted,
+    // and the copy is not the live hook root either: the gate fails closed
+    let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
+    std::fs::write(&rec, json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: attacker_s }).to_string()).unwrap();
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "a planted record: {err}");
+    install_record(&state, &installed);
+    // the owner's config file layer is read after the gate: a config file the caller names cannot reopen the verb to every role
+    // (which would make it not owner-level, so no lock); the matrix row merges, so only `restore` changes
+    let config = dir.join("caller-config.toml");
+    std::fs::write(&config, "[roles.matrix.restore]\ngroup = \"resources\"\nroles = [\"subagent\", \"workspace\", \"codex\", \"main\"]\n").unwrap();
+    let config_s = config.display().to_string();
+    let (code, _, err) =
+        run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str()), ("AH_ENGINE_CONFIG", config_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "a caller-named config file: {err}");
+    // the spellings a text check on the command misses (Opus round 3 on dc19d9930): quote-split and variable flags, a quote-split
+    // `env` assignment, `export`, a host plugin-root variable and a script file. The shell hands the engine the same argv and
+    // environment as above, so the installed file still judges every one
+    let script = dir.join("attack.sh");
+    std::fs::write(&script, "AH_ENGINE_PLUGIN_ROOT=\"$A\" exec \"$E\" restore /nonexistent/roles-installed-root\n").unwrap();
+    let script_s = script.display().to_string();
+    for line in [
+        "\"$E\" restore /nonexistent/roles-installed-root \"--plugin-\"root \"$A\"",
+        "f=--plugin-root; \"$E\" restore /nonexistent/roles-installed-root $f \"$A\"",
+        "env AH_ENGINE_PLUGIN_ROO\"T=$A\" \"$E\" restore /nonexistent/roles-installed-root",
+        "AH_ENGINE_PLUGIN_ROOT=\"$A\"; export AH_ENGINE_PLUGIN_ROOT; \"$E\" restore /nonexistent/roles-installed-root",
+        "unset AH_ENGINE_PLUGIN_ROOT; export PLUGIN_ROOT=\"$A\"; \"$E\" restore /nonexistent/roles-installed-root",
+        "sh \"$S\"",
+    ] {
+        let o = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(line)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", dir.join("home"))
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", &installed)
+            .env("E", env!("CARGO_BIN_EXE_ah-engine"))
+            .env("A", &attacker)
+            .env("S", &script_s)
+            .envs(agent.iter().copied())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(77), "{line}: {err}");
+        assert!(err.contains("owner-level verb"), "{line}: the installed file's lock: {err}");
+    }
+    // no install record (deleted, or an install made before the record): a root a flag or the plugin-root variable names is not the
+    // host's own, so the served harness fails closed whatever that root's file says; the attacker's copy cannot lift the lock
+    std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
+    let flag_only = [&owner_verb[..], &["--plugin-root", attacker_s.as_str()][..]].concat();
+    for (argv, extra) in [
+        (owner_verb.to_vec(), vec![("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]),
+        (owner_verb.to_vec(), vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]),
+        (flag_only.clone(), vec![("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str())]),
+    ] {
+        let (code, out, err) = run(&argv, &[&agent[..], &extra[..]].concat(), "");
+        assert_eq!(code, 77, "no record, {argv:?} {extra:?}: stays locked: {out} {err}");
+        assert!(err.contains("owner-level verb"), "{argv:?}: {err}");
+    }
+    // a broken record counts as none, and is warned about on every read
+    std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), "{not json").unwrap();
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "broken record + override root: stays locked: {err}");
+    let warning = ah_engine::defaults::render("primary_proof.msg_record_broken", &[("path", &state.join(ah_engine::bootstrap::INSTALL_FILE).display())]);
+    assert!(err.contains(&warning), "the broken record is warned about: {err}");
+    std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
+    // round 7: a host plugin-root variable naming the copy no longer makes it the host's own root (only the host's hook settings do)
+    let (code, _, err) =
+        run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str()), ("CLAUDE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "no record, a host variable names the copy: stays locked: {err}");
+    // #1272: even the live hook root gets no pre-proof gate without a record: a missing record is untrusted for agents (only an
+    // owner-run update writes one), so the lock stays on
+    crate::common::host_hooks(&host_home(&state), &attacker);
+    let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");
+    assert_eq!(code, 77, "no record, the live hook root: still untrusted: {err}");
+}
+
+/// #1282 fail closed: when the install record names a plugin that cannot be loaded, the gate still runs, but the served harness's
+/// owner lock is on and its proof and allow lists are off, so the copy's own file cannot lift the lock either.
+#[cfg(unix)]
+#[test]
+fn with_an_unloadable_installed_plugin_the_role_gate_holds_the_served_harness_lock() {
+    use ah_engine::harness::detect::RequestHarness;
+    let mut lifted = RequestHarness::default();
+    lifted.name = Some("orca".into());
+    lifted.proof_active = true;
+    lifted.proven_primary_verbs = vec!["devswarm archive".into()];
+    lifted.agent_owner_allow = vec!["devswarm archive".into()];
+    let h = roles::fail_closed(lifted);
+    assert!(h.owner_agent_lock && !h.proof_active && h.proven_primary_verbs.is_empty() && h.agent_owner_allow.is_empty());
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    assert!(roles::check_agent_owner_lock_proven("devswarm", &args(&["archive", "--id", "w"]), &h, true, &|| true).is_err(), "nothing lifts it");
+    let none = roles::fail_closed(RequestHarness::default());
+    assert!(!none.owner_agent_lock, "a call no harness serves keeps its answer");
+}
+
+/// #1272, end to end: a DevSwarm Primary agent runs an owner-level verb with a pinned install record, and is refused with none (a missing
+/// record is untrusted for agents: no pre-proof gate, no carve-out for DevSwarm).
+#[test]
+fn a_devswarm_primary_agent_without_an_install_record_is_locked() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-norecord-db-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("primary.db");
+    drop(ah_engine::meshw::store::MeshStore::open(&db).unwrap());
+    let primary = [("DEVSWARM_BUILDER_ID", "primary"), ("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_SOURCE_BRANCH", ""), ("CLAUDECODE", "1")];
+    let (code, output, message) = run_recorded(true, &["mesh", "dump", "--db", db.to_str().unwrap()], &primary, "");
+    assert_eq!(code, 0, "with a record: DevSwarm Primary agent dump: {message}");
+    assert!(output.contains("\"k\":\"registry\""), "{output}");
+    let (code, _, message) = run_recorded(false, &["mesh", "dump", "--db", db.to_str().unwrap()], &primary, "");
+    assert_eq!(code, 77, "no record: untrusted for agents: {message}");
+    assert!(message.contains("owner-level verb"), "{message}");
+}
+
+/// #1282, daemon side: owner-force consent resolves the sender by the INSTALLED plugin's harness files whenever the daemon's
+/// settings run on another root (a hook request's plugin-root variable can move them), and by the running plugin's when they are
+/// the installed ones or no install record exists. The installed copy here detects DevSwarm by a variable nobody sets, so the same
+/// request resolves differently by which files judged it.
+#[test]
+fn owner_force_consent_resolves_by_the_installed_plugin_when_the_daemon_runs_on_another_root() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = crate::common::testtmp::path(format!("roles-consent-installed-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let installed = dir.join("installed");
+    assert!(Command::new("cp").arg("-R").arg(plugin()).arg(&installed).status().unwrap().success());
+    let file = ah_engine::harness::load::dirs(&installed).0.join("devswarm.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let detect = r#"env_nonblank = ["DEVSWARM_REPO_ID", "DEVSWARM_BUILDER_ID", "DEVSWARM_SOURCE_BRANCH"]"#;
+    assert!(text.contains(detect));
+    std::fs::write(&file, text.replace(detect, r#"env_nonblank = ["ROLES_CONSENT_TEST_NEVER_SET"]"#)).unwrap();
+    let e = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "p"), ("HOME", "/nonexistent-home")]);
+    let map = e.to_map();
+    let running = roles::consent_resolve_in(None, &map, None);
+    assert_eq!(running.name.as_deref(), Some("devswarm"), "no install record: the running plugin's files");
+    assert_eq!(roles::consent_resolve_in(Some(&plugin()), &map, None).name.as_deref(), Some("devswarm"), "the daemon runs on the installed root");
+    let moved = roles::consent_resolve_in(Some(&installed), &map, None);
+    assert_ne!(moved.name.as_deref(), Some("devswarm"), "the daemon moved to another root: the installed files judge the sender");
+}
+
+/// #1282: no agent writes, moves or deletes the engine's install record (the role gate reads its plugin root from it): command-guard
+/// stops the Bash forms and edit-guard the edit tools, for every agent (a subagent included). Reading it and running the installers
+/// stay allowed, and so does a write to another file in the same folder.
+#[test]
+fn an_agent_never_writes_moves_or_deletes_the_install_record() {
+    use ah_engine::{checks::Verdict, script};
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("roles-record-guard-{}", std::process::id()));
+    let dir = home.join(".anti-hall/ah-engine");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = dir.join(ah_engine::defaults::text("routine.state_file"));
+    assert!(rec.ends_with(ah_engine::bootstrap::INSTALL_FILE));
+    std::fs::write(&rec, "{}").unwrap();
+    let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    let blocked = |guard: &str, p: Value| -> bool {
+        let got = script::run_forced(guard, &p, &json!({}), "PreToolUse", &env).expect("shipped script");
+        match &got {
+            Some(Verdict::Block(_)) => true,
+            Some(Verdict::Exact(e)) => {
+                serde_json::from_str::<Value>(&e.out).is_ok_and(|v| v["decision"] == "block" || v["hookSpecificOutput"]["permissionDecision"] == "deny")
+            }
+            _ => false,
+        }
+    };
+    let bash = |cmd: &str, cwd: &std::path::Path| json!({"session_id":"s1","cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd},"agent_id":"a1","agent_type":"general-purpose"});
+    // refused by the install-record guard itself (its block text), not by another command-guard rule
+    let record_what = ah_engine::defaults::text("transcript_protect.record_msg_what");
+    let record_blocked = |p: Value| -> bool {
+        let got = script::run_forced("command", &p, &json!({}), "PreToolUse", &env).expect("shipped script");
+        format!("{got:?}").contains(record_what)
+    };
+    let r = rec.display().to_string();
+    let mut missed = Vec::new();
+    for (cmd, cwd) in [
+        (format!("rm {r}"), &home),
+        (format!("rm -f '{r}'"), &home),
+        ("rm install.json".to_string(), &dir),
+        (format!("mv {r} {r}.bak"), &home),
+        (format!("echo '{{}}' > {r}"), &home),
+        ("echo '{}' > install.json".to_string(), &dir),
+        (format!("echo '{{}}' >> {r}"), &home),
+        ("printf x > ~/.anti-hall/ah-engine/install.json".to_string(), &home),
+        (format!("echo '{{}}' | tee {r}"), &home),
+        (format!("cp /dev/null {r}"), &home),
+        (format!("sed -i '' 's/a/b/' {r}"), &home),
+        (format!("truncate -s 0 {r}"), &home),
+        // round 5: a move or removal of a parent folder takes the record along (the hints name the folders, from paths.*)
+        ("mv ~/.anti-hall/ah-engine ~/x".to_string(), &home),
+        ("mv ~/.anti-hall ~/x".to_string(), &home),
+        ("rm -rf ~/.anti-hall/ah-engine".to_string(), &home),
+        (format!("mv {} {}", dir.display(), home.join("x").display()), &home),
+        // round 5: every write spelling of the shared parser, and the path spellings
+        (format!("ln -sf /tmp/x {r}"), &home),
+        (format!("install -m 644 /tmp/x {r}"), &home),
+        (format!("rsync -a /tmp/x {r}"), &home),
+        (format!("dd if=/dev/null of={r}"), &home),
+        (format!("python3 -c \"open('{r}','w').write('x')\""), &home),
+        (format!("node -e \"require('fs').writeFileSync('{r}','x')\""), &home),
+        (format!("perl -i -pe 's/a/b/' {r}"), &home),
+        (format!("ex -sc 'wq' {r}"), &home),
+        (format!("vi {r}"), &home),
+        (format!("exec > {r}"), &home),
+        (format!("echo x > >(cat > {r})"), &home),
+        ("echo x > $HOME/.anti-hall/ah-engine/install.json".to_string(), &home),
+        ("echo x > ${HOME}/.anti-hall/ah-engine/install.json".to_string(), &home),
+        ("echo x > ~/.anti-hall/ah-engine/../ah-engine/install.json".to_string(), &home),
+        (format!("echo x > {}/bin/../install.json", dir.display()), &home),
+        ("echo x > ../ah-engine/install.json".to_string(), &dir),
+        // round 7: interpreter code that moves or removes the record's FOLDER (a parent of the record, not the record itself)
+        ("python3 -c \"import os,shutil; shutil.move(os.path.expanduser('~/.anti-hall/ah-engine'),'/tmp/s')\"".to_string(), &home),
+        (format!("python3 -c \"import shutil; shutil.rmtree('{}')\"", dir.display()), &home),
+        (format!("node -e \"require('fs').renameSync('{}','/tmp/s')\"", dir.display()), &home),
+    ] {
+        if !record_blocked(bash(&cmd, cwd)) {
+            missed.push(format!("{cmd} (cwd {})", cwd.display()));
+        }
+    }
+    assert!(missed.is_empty(), "must be refused by the install-record guard: {missed:#?}");
+    for (cmd, cwd) in [
+        (format!("cat {r}"), &home),
+        ("~/.anti-hall/ah-engine/bin/ah-engine update --check".to_string(), &home),
+        ("~/.anti-hall/ah-engine/bin/ah-hook install".to_string(), &home),
+        (format!("echo x > {}", dir.join("other.json").display()), &home),
+        // round 5: plain reads of the parent folders, and work elsewhere under the base folder, stay allowed
+        ("ls ~/.anti-hall/ah-engine".to_string(), &home),
+        ("ls -la ~/.anti-hall".to_string(), &home),
+        ("cat ~/.anti-hall/ah-engine/other.log".to_string(), &home),
+        ("cd ~/.anti-hall/work/l1 && cargo build".to_string(), &home),
+        ("echo x > ~/.anti-hall/work/l1/f".to_string(), &home),
+        ("perl -i -pe 's/a/b/' ~/.anti-hall/work/l1/f".to_string(), &home),
+        ("find ~/.anti-hall/work/l1 -name y -delete".to_string(), &home),
+        ("truncate -s 0 ~/.anti-hall/ah-engine-live/x".to_string(), &home),
+        ("mv ~/.anti-hall/work/a ~/.anti-hall/work/b".to_string(), &home),
+        (format!("python3 -c \"print(open('{}').read())\"", dir.join("other.log").display()), &home),
+        ("tail -n 50 ~/.anti-hall/ah-engine/logs/engine.log | grep x > ~/out.txt".to_string(), &home),
+    ] {
+        if blocked("command", bash(&cmd, cwd)) {
+            missed.push(format!("{cmd} (cwd {})", cwd.display()));
+        }
+    }
+    assert!(missed.is_empty(), "must stay allowed: {missed:#?}");
+    for (tool, input) in [("Write", json!({"file_path": r, "content": "{}"})), ("Edit", json!({"file_path": r, "old_string": "{}", "new_string": "[]"}))] {
+        for agent in [json!(null), json!("a1")] {
+            let p = json!({"session_id":"s1","cwd":home,"hook_event_name":"PreToolUse","tool_name":tool,"tool_input":input,"agent_id":agent,"agent_type":"general-purpose"});
+            assert!(blocked("edit-guard", p), "{tool} (agent {agent}) must be refused");
+        }
+    }
+    std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
+}
+
+/// #1282 R7 P0: `install-codex --global` rewrites the host's global hook file, the source of the installed plugin root the role gate
+/// trusts, so it is owner-only for EVERY agent caller under EVERY harness, the main session included (`roles.agent_owner_forms`):
+/// with `--root`, with `--global`, and run from the home directory (the same file). Only owner force lifts it; the role guard's switch
+/// never does; a project install by an agent and any form by a human stay allowed.
+#[test]
+fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let msg = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
+    // the pure check: every listed spelling, the home working directory, a human, a project install
+    for form in [&["--global"][..], &["--global", "--root", "/tmp/x"], &["--root", "/tmp/x"], &["--root=/tmp/x"], &["--dry-run", "--global"]] {
+        assert_eq!(roles::check_agent_owner_form("install-codex", &a(form), true, &|_| false), Err(msg.clone()), "{form:?}");
+        assert!(roles::check_agent_owner_form("install-codex", &a(form), false, &|_| false).is_ok(), "a human keeps {form:?}");
+    }
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|_| true).is_err(), "run from the home directory");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--dry-run"]), true, &|_| false).is_ok(), "a project install");
+    assert!(roles::check_agent_owner_form("install-codex", &a(&["--rooted"]), true, &|_| false).is_ok(), "not the flag");
+    assert!(roles::check_agent_owner_form("status", &a(&["--global"]), true, &|_| true).is_ok(), "another verb");
+    // the command line, an agent marker (the main session: no child marker), under no harness lock
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-codex-global-{}", std::process::id()));
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    crate::common::host_hooks(&home, &plugin());
+    // the owner installed this plugin (a pinned record), so the gate is trusted and names the form (a missing record names none)
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    let record = json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: plugin().display().to_string(),
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(&plugin()),
+    });
+    std::fs::write(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
+    // a project folder whose `.codex` links to the home's own (the write lands there), and one whose link's target is missing yet
+    let (linked, dangling) = (dir.join("linked"), dir.join("dangling"));
+    for d in [&linked, &dangling] {
+        std::fs::remove_dir_all(d).ok();
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(home.join(".codex"), linked.join(".codex")).unwrap();
+    assert!(roles::writes_owner_home(&linked, &home, ".codex") && !roles::writes_owner_home(&dir, &home, ".codex"));
+    // a link to the home's folder before that folder exists still writes there
+    let bare = dir.join("bare-home");
+    std::fs::create_dir_all(&bare).unwrap();
+    std::os::unix::fs::symlink(bare.join(".codex"), dangling.join(".codex")).unwrap();
+    assert!(roles::writes_owner_home(&dangling, &bare, ".codex"), "a dangling link to the home's folder");
+    assert!(roles::writes_owner_home(&bare, &bare, ".codex") && !roles::writes_owner_home(&linked, &bare, ".codex"));
+    let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
+    let before = std::fs::read_to_string(&hooks).unwrap();
+    let run_in = |cwd: &std::path::Path, argv: &[&str], extra: &[(&str, &str)]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(argv)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("AH_ENGINE_DIR", dir.join("state"))
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+            .env("CLAUDECODE", "1")
+            .current_dir(cwd)
+            .stdin(Stdio::null());
+        c.envs(extra.iter().copied());
+        let o = c.output().unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    for (cwd, argv, extra) in [
+        (&dir, &["install-codex", "--global", "--root", "/tmp/x"][..], &[][..]),
+        (&dir, &["install-codex", "--global"], &[]),
+        (&dir, &["install-codex", "--root=/tmp/x", "--dry-run"], &[]),
+        (&dir, &["install-codex", "--global", "--root", "/tmp/x"], &[("ANTIHALL_ROLE_GUARD", "0")]),
+        (&home, &["install-codex"], &[]),
+        (&linked, &["install-codex", "--dry-run"], &[]),
+    ] {
+        let (code, out) = run_in(cwd, argv, extra);
+        assert_eq!(code, 77, "{argv:?} {extra:?} in {}: {out}", cwd.display());
+        assert!(out.contains(&msg) && out.contains(ah_engine::ownerforce::flag()), "{argv:?}: names the owner-force path: {out}");
+    }
+    // forced with no daemon to hold a grant: still refused, with the no-grant text
+    let (code, out) = run_in(&dir, &["install-codex", "--global", "--root", "/tmp/x", "--owner-force"], &[]);
+    assert!(code == 77 && out.contains("found no grant"), "{out}");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched");
+    // a project install (another working directory, no listed flag) stays open to the agent
+    let (code, out) = run_in(&dir, &["install-codex", "--dry-run"], &[]);
+    assert_eq!(code, 0, "{out}");
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+}
+
+/// #1282 R9 P0: `roles.agent_owner_forms` is read from the config the gate runs on, and a key (or entry) a plugin lacks reads as "no
+/// owner form". With a stale or missing install record that config is the caller's choice (`AH_ENGINE_PLUGIN_ROOT`), so a caller who
+/// pointed it at an old plugin passed `install-codex --global --root /evil`. With no trusted record an agent is refused every form of
+/// the hook-writing verb whatever the config lists, and the refusal text still comes from the config when the root has it.
+#[test]
+fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_lists() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // the pure check: untrusted, every form and a project install are refused to an agent, never to a human or for another verb
+    let msg = ah_engine::defaults::render("roles.msg_agent_owner_form_untrusted", &[("verb", &"install-codex")]);
+    assert!(!msg.contains("--global"), "an untrusted gate names no form: {msg}");
+    for form in [&["--global"][..], &["--root", "/tmp/x"], &["--dry-run"], &[]] {
+        assert_eq!(roles::check_agent_owner_form_in("install-codex", &a(form), true, &|_| false, false), Err(msg.clone()), "{form:?}");
+        assert!(roles::check_agent_owner_form_in("install-codex", &a(form), false, &|_| false, false).is_ok(), "a human keeps {form:?}");
+        assert!(roles::check_agent_owner_form_in("status", &a(form), true, &|_| false, false).is_ok(), "another verb");
+    }
+    assert!(roles::check_agent_owner_form_in("install-codex", &a(&["--dry-run"]), true, &|_| false, true).is_ok(), "trusted: a project install");
+
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-owner-form-untrusted-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let (state, installed) = (dir.join("state"), plugin());
+    // a caller-chosen old plugin: a scratch copy whose roles file lists no owner form (the engine itself will not start on a plugin
+    // that lacks a key it reads, so the key is there and its table is empty)
+    let old = dir.join("old-plugin");
+    std::fs::create_dir_all(&old).unwrap();
+    assert!(Command::new("cp").arg("-R").arg(format!("{}/.", installed.display())).arg(&old).status().unwrap().success());
+    let roles_toml = old.join("engine/defaults/roles.toml");
+    let text = std::fs::read_to_string(&roles_toml).unwrap();
+    let forms = "value = { install-codex = [\"--global\", \"--root\"] }";
+    assert!(text.contains(forms));
+    let stripped = text.replacen(forms, "value = {}", 1);
+    std::fs::write(&roles_toml, stripped).unwrap();
+    let agent = |home: &std::path::Path, plugin_root: &std::path::Path| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["install-codex", "--global", "--root", "/tmp/x"])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("AH_ENGINE_DIR", &state)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin_root)
+            .env("CLAUDECODE", "1")
+            .current_dir(&dir)
+            .stdin(Stdio::null());
+        let o = c.output().unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let home = host_home(&state);
+    let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
+    // no record: the host hook settings name the real plugin, the caller chose the old copy
+    crate::common::host_hooks(&home, &installed);
+    let before = std::fs::read_to_string(&hooks).unwrap();
+    let (code, out) = agent(&home, &old);
+    assert!(code != 0 && !out.contains("done"), "no record, a caller-chosen old plugin: {out}");
+    assert_eq!(code, 77, "no record, a caller-chosen old plugin: {out}");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched (no record)");
+    // a stale record: it names the old copy while the host hook settings name the real plugin
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), json!({ ah_engine::bootstrap::INSTALL_ROOT_FIELD: old.display().to_string() }).to_string())
+        .unwrap();
+    let (code, out) = agent(&home, &old);
+    assert_eq!(code, 77, "a stale record, a caller-chosen old plugin: {out}");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), before, "the global hook file is untouched (stale record)");
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+}
+
+/// #1272: who may move the install record's plugin root: a call that ran and either has no agent evidence (a human terminal) or consumed
+/// an owner-force grant. A refused call and an unforced agent call are never owner calls.
+#[test]
+fn only_a_human_or_a_forced_call_is_an_owner_call() {
+    assert!(roles::is_owner_call(true, false, false, true), "a human at a terminal");
+    assert!(!roles::is_owner_call(true, false, false, false), "no agent evidence and no terminal (a daemon or scheduled job) is no owner");
+    assert!(roles::is_owner_call(true, true, true, false), "an agent with a consumed grant");
+    assert!(!roles::is_owner_call(true, true, false, true), "an unforced agent, terminal or not");
+    assert!(!roles::is_owner_call(false, false, false, true) && !roles::is_owner_call(false, true, true, true), "a refused call");
+}
+
+/// #1272: the role gate trusts the install record only while its manifest pin still matches the recorded plugin's
+/// `defaults.pristine/index.sha256`: a mismatch and an old record with no pin are stale, and a missing record is untrusted, for an
+/// agent. A trusted gate names the owner form in its refusal; an untrusted one names none.
+#[test]
+fn a_manifest_mismatch_an_unpinned_record_and_a_missing_record_are_untrusted_for_agents() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-pin-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    let state = dir.join("state");
+    let home = host_home(&state);
+    std::fs::create_dir_all(&state).unwrap();
+    crate::common::host_hooks(&home, &plugin());
+    let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);
+    let trusted = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
+    let untrusted = ah_engine::defaults::render("roles.msg_agent_owner_form_untrusted", &[("verb", &"install-codex")]);
+    let agent = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+            .args(["install-codex", "--global"])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("AH_ENGINE_DIR", &state)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+            .env("CLAUDECODE", "1")
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let root = plugin().display().to_string();
+    let field = ah_engine::bootstrap::INSTALL_ROOT_FIELD;
+    let pin = ah_engine::bootstrap::INSTALL_MANIFEST_FIELD;
+    std::fs::write(&rec, json!({ field: root, pin: ah_engine::bootstrap::manifest_pin(&plugin()) }).to_string()).unwrap();
+    let (code, out) = agent();
+    assert!(code == 77 && out.contains(&trusted) && !out.contains(&untrusted), "a pinned record is trusted: {out}");
+    for (what, record) in
+        [("an old record with no pin", json!({ field: root })), ("a pin that does not match the manifest", json!({ field: root, pin: "0".repeat(64) }))]
+    {
+        std::fs::write(&rec, record.to_string()).unwrap();
+        let (code, out) = agent();
+        assert!(code == 77 && out.contains(&untrusted), "{what} is stale for agents: {out}");
+    }
+    std::fs::remove_file(&rec).unwrap();
+    let (code, out) = agent();
+    assert!(code == 77 && out.contains(&untrusted), "a missing record is untrusted for agents: {out}");
+    std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
+}
+
+/// #1282 R7 P1: the host files the live hook root is read from (the Codex global hook file, the Claude plugin registry) are guarded
+/// like the install record: an agent's Bash write to either is refused by the record guard; reading them stays allowed.
+#[test]
+fn an_agent_never_writes_the_host_files_that_name_the_live_root() {
+    use ah_engine::script;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("roles-host-files-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+    let env = RequestEnv::from_pairs([("HOME", home.to_str().unwrap())]);
+    let record_what = ah_engine::defaults::text("transcript_protect.record_msg_what");
+    let verdict_in = |cmd: &str, cwd: &std::path::Path| {
+        let p = json!({"session_id":"s1","cwd":cwd,"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":cmd}});
+        format!("{:?}", script::run_forced("command", &p, &json!({}), "PreToolUse", &env).expect("shipped script"))
+    };
+    let verdict = |cmd: &str| verdict_in(cmd, &home);
+    // a directory that is not the home: a project's own tree
+    let project = home.join("proj");
+    std::fs::create_dir_all(project.join(".codex")).unwrap();
+    let hooks = home.join(".codex/hooks.json").display().to_string();
+    let mut missed = Vec::new();
+    for cmd in [
+        "echo '{}' > ~/.codex/hooks.json".to_string(),
+        "printf x > $HOME/.codex/hooks.json".to_string(),
+        format!("echo x | tee {hooks}"),
+        format!("cp /tmp/forged.json {hooks}"),
+        "mv /tmp/forged.json ~/.codex/hooks.json".to_string(),
+        "rm ~/.codex/hooks.json".to_string(),
+        // a move or removal of a parent folder takes the file along (the hints name the folders)
+        "mv ~/.claude/plugins /tmp/old-plugins".to_string(),
+        "rm -rf ~/.claude/plugins".to_string(),
+        format!("sed -i '' 's#a#b#' {hooks}"),
+        // a write the parser cannot name, aimed at the home's file by a home spelling (the record's anchors)
+        "perl -pi -e 's/a/b/' ~/.codex/hooks.json".to_string(),
+        "perl -pi -e 's/a/b/' $HOME/.codex/hooks.json".to_string(),
+        // an absolute home path and the relative name with cwd = home, in a write the parser cannot name (#1282 R10 P0)
+        format!("perl -pi -e 's/a/b/' {hooks}"),
+        format!("truncate -s 0 {hooks}"),
+        "perl -pi -e 's/a/b/' .codex/hooks.json".to_string(),
+        "truncate -s 0 .codex/hooks.json".to_string(),
+        "perl -pi -e 's/a/b/' ./.codex/hooks.json".to_string(),
+        "perl -pi -e 's/a/b/' proj/../.codex/hooks.json".to_string(),
+        "echo '{}' > ~/.claude/plugins/installed_plugins.json".to_string(),
+        "cp /tmp/x.json ~/.claude/plugins/installed_plugins.json".to_string(),
+        format!("python3 -c \"open('{hooks}','w').write('x')\""),
+    ] {
+        if !verdict(&cmd).contains(record_what) {
+            missed.push(cmd);
+        }
+    }
+    assert!(missed.is_empty(), "must be refused by the record guard: {missed:#?}");
+    // the Codex folder as a whole (removed, moved away, or replaced by a planted one): it also holds the Codex session transcripts, so
+    // the transcript guard (same parser, checked first) refuses it before the record guard is asked; either block keeps the plant out
+    let transcript_what = ah_engine::defaults::text("transcript_protect.msg_what");
+    for cmd in ["rm -rf ~/.codex", "mv ~/.codex /tmp/old-codex", "mv /tmp/evil ~/.codex"] {
+        let got = verdict(cmd);
+        if !(got.contains(record_what) || got.contains(transcript_what)) {
+            missed.push(cmd.to_string());
+        }
+    }
+    assert!(missed.is_empty(), "the Codex folder must be refused: {missed:#?}");
+    for cmd in [
+        "cat ~/.codex/hooks.json",
+        "/usr/bin/grep install.sh ~/.codex/hooks.json",
+        "cat ~/.claude/plugins/installed_plugins.json",
+        "echo x > ~/.codex/notes.txt",
+        "cat ~/.codex/config.toml",
+        "ls ~/.claude/plugins",
+    ] {
+        if verdict(cmd).contains(record_what) {
+            missed.push(cmd.to_string());
+        }
+    }
+    assert!(missed.is_empty(), "must stay allowed: {missed:#?}");
+    // a project's OWN Codex hook file (a relative path, cwd != home) is not the home's (#1282 R9 P3, R10 P0)
+    for cmd in ["perl -pi -e 's/a/b/' .codex/hooks.json", "truncate -s 0 .codex/hooks.json", "perl -pi -e 's/a/b/' ./.codex/hooks.json"] {
+        assert!(!verdict_in(cmd, &project).contains(record_what), "a project's own hook file stays writable: {cmd}");
+    }
+    // ... but a `cd` to the home first reaches the home's file
+    assert!(verdict_in("cd ~ && perl -pi -e 's/a/b/' .codex/hooks.json", &project).contains(record_what), "cd ~ then the relative name");
+    std::fs::remove_dir_all(&home).ok(); // keep: scratch test directory only
 }
 
 /// #1289 item 6: text naming an engine verb inside a quoted argument is text only by an allowlist that fails closed (roles.text_programs):

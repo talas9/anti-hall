@@ -58,6 +58,7 @@ files = [
     "devswarm_role.toml",
     "roles.toml",
     "owner_force.toml",
+    "primary_proof.toml",
     "lane_waste.toml",
     "channel_ratchet.toml",
     "advisor.toml",

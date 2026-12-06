@@ -1018,6 +1018,10 @@ fn go(p: &Parsed) -> Result<i32, String> {
         return Ok(0);
     }
     let core = run_core(&rx, &env, &home, &paths, post_pull_only);
+    if !post_pull_only {
+        // the owner's run also re-records the plugin root the host runs now (a plugin update moves the folder); anyone else changes nothing
+        super::routine::refresh_record_for_owner(p.json);
+    }
     let status = assemble(&core);
     if post_pull_only {
         out(&format!("{}\n", stringify(&obj(vec![("status", status)]))))?;

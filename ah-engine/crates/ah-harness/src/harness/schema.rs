@@ -192,8 +192,8 @@ pub struct Role {
     /// Keep the caller unresolved when an op-backed role condition cannot be evaluated.
     #[serde(default)]
     pub require_resolved_lookup: bool,
-    /// Owner-level engine verbs are refused to every agent caller of this harness until a non-spoofable Primary proof exists
-    /// (a human operator in a plain terminal keeps them).
+    /// Owner-level engine verbs are refused to every agent caller of this harness; only a Primary the daemon's hardened process
+    /// proof names runs the listed forms (`proven_primary_verbs`). A human operator in a plain terminal keeps them.
     #[serde(default)]
     pub owner_agent_lock: bool,
     /// Owner-level `"verb subverb"` forms (e.g. `"devswarm archive"`) a RESOLVED Primary agent may run although `owner_agent_lock` is on:
@@ -201,6 +201,30 @@ pub struct Role {
     /// form not listed stay locked. Empty means no exception.
     #[serde(default)]
     pub agent_owner_allow: Vec<String>,
+    /// `primary_proof = "lineage"`: the signed process chain a Primary agent runs under (agent -> provider -> host), and the operating
+    /// systems the proof runs on. Elsewhere the role resolution and `agent_owner_allow` apply as before.
+    #[serde(default)]
+    pub proof_chain: Option<ProofChain>,
+    /// The parent pid the chain's host process must have (launchd / init).
+    #[serde(default)]
+    pub proof_host_ppid: Option<u32>,
+    /// Refuse the proof when another host-spawned provider process carries the same session.
+    #[serde(default)]
+    pub proof_unique_sid: bool,
+    /// The variable of the provider's SPAWN environment (read from the kernel, never from the agent's own environment) naming the session.
+    #[serde(default)]
+    pub proof_sid_env: Option<String>,
+    /// Owner-level `"verb subverb"` forms a PROVEN Primary agent may run under `owner_agent_lock` (replaces `agent_owner_allow` while the
+    /// proof is active on this system). Reversible forms only; everything else goes through owner force.
+    #[serde(default)]
+    pub proven_primary_verbs: Vec<String>,
+    /// How the daemon maps a proven session to its checkout and checks it is the main one.
+    #[serde(default)]
+    pub proof_root: Option<ProofRoot>,
+    /// Where the host app reports its OWN host processes (each a read op and the pid field of its first row): the proven chain's host
+    /// must be one of them. Empty = no host is bound, nothing proves.
+    #[serde(default)]
+    pub proof_host_pid: Vec<ProofHostPid>,
     /// Request variables excluded as direct identity sources. A denied source uses its declared lookup fallback.
     /// Lookup ops receive only the engine lookup environment, independent of this list.
     #[serde(default)]
@@ -235,6 +259,100 @@ pub struct ProofSignature {
     pub team: String,
     /// Signing identifier.
     pub identifier: String,
+}
+
+/// The process chain of a `lineage` Primary proof. Every hop is matched by the code-signing identity the kernel holds for the running
+/// process (with a valid signature), never by path: a path under the account's own directories is writable by any agent.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ProofChain {
+    /// `std::env::consts::OS` names the proof runs on; elsewhere the earlier resolution applies.
+    #[serde(default)]
+    pub os: Vec<String>,
+    /// The agent harness (the caller's nearest agent ancestor).
+    #[serde(default)]
+    pub agent: Vec<ProofSignature>,
+    /// The host's per-session launcher, the agent's parent.
+    #[serde(default)]
+    pub provider: Vec<ProofSignature>,
+    /// The host process, the provider's parent (the app or its headless daemon).
+    #[serde(default)]
+    pub host: Vec<ProofSignature>,
+    /// How the host must have been launched (its exec path and full argument list, one shape must match; empty = no host proves).
+    /// A signed host that runs any script it is given (a Node or Electron binary) is the host only with its own script.
+    #[serde(default)]
+    pub host_argv: Vec<HostArgv>,
+    /// Environment names whose PRESENCE in the host's spawn environment (even empty) refuses it: they make the signed binary run
+    /// other code (`NODE_OPTIONS=--require`, `ELECTRON_RUN_AS_NODE`). An entry ending in `*` matches by prefix (`DYLD_*`).
+    #[serde(default)]
+    pub host_deny_env: Vec<String>,
+}
+
+/// One allowed launch shape of a proof host. Every pattern is a regular expression matched against the WHOLE string, except
+/// `script_like`, which is searched.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct HostArgv {
+    /// The exec path the kernel recorded.
+    pub exec: String,
+    /// `argv[0]` (the host app passes its exec path). Required: none configured, or an empty `argv[0]` (which reads like exec-path
+    /// padding and shifts every argument), refuses.
+    #[serde(default)]
+    pub argv0: Option<String>,
+    /// The arguments allowed before the script (the runtime's own options): every one must match one of these.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The script, the first argument that is not an allowed option. Absent: no script and no argument besides the options.
+    #[serde(default)]
+    pub script: Option<String>,
+    /// After the script: an argument this finds something in (another script) refuses, unless it is the value of a `flag_values` flag.
+    #[serde(default)]
+    pub script_like: Option<String>,
+    /// After the script: a flag (`--flag value` or `--flag=value`) whose value must match its pattern.
+    #[serde(default)]
+    pub flag_values: std::collections::BTreeMap<String, String>,
+}
+
+/// The daemon's session -> checkout check of a `lineage` proof: `session_op` (a read op) lists sessions, the row whose `session_field`
+/// equals the proven session names its checkout in `worktree_field`; `root_op` (a read op, target `{id}`) shows it, and `root_field`
+/// must be true (the main checkout). Host lineage fields are agent-writable and never used.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProofRoot {
+    /// Read op listing the host's sessions.
+    pub session_op: String,
+    /// Session id field of its rows.
+    pub session_field: String,
+    /// Checkout id field of its rows.
+    pub worktree_field: String,
+    /// Read op showing one checkout (`{id}`).
+    pub root_op: String,
+    /// Boolean field of that row: the main checkout.
+    pub root_field: String,
+    /// State field of the `session_op` rows.
+    #[serde(default)]
+    pub state_field: String,
+    /// The `state_field` values of a LIVE session (an allowlist: a missing or unlisted state fails, empty = nothing is live). A
+    /// finished session has no caller, so a process carrying its id was not spawned for it.
+    #[serde(default)]
+    pub live_states: Vec<String>,
+}
+
+/// One read op the host app answers with a pid of its own host process (`[role] proof_host_pid`).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProofHostPid {
+    /// The read op (no target).
+    pub op: String,
+    /// The numeric pid field of its first row.
+    pub field: String,
+    /// The row field that says the reported process is live, and the value it must equal (`verdict = "live"`, `running = true`):
+    /// a pid the app reports for an exited process is never a binding. Both required: a missing one never binds.
+    #[serde(default)]
+    pub live_field: Option<String>,
+    /// See `live_field`.
+    #[serde(default)]
+    pub live_equals: Option<serde_json::Value>,
 }
 
 /// Root worktree lookup used by a lineage proof.

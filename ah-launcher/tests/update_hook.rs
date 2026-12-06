@@ -52,11 +52,18 @@ fn archive(e: &Env, hook: &[u8]) -> (PathBuf, String) {
 }
 
 fn update(e: &Env, args: &[&str]) -> (i32, String) {
+    update_env(e, args, &[])
+}
+
+/// [`update`] with extra environment variables (a host plugin-root variable, an operator override).
+fn update_env(e: &Env, args: &[&str], envs: &[(&str, &Path)]) -> (i32, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_ah-hook"))
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &e.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
+        .envs(envs.iter().copied())
         .arg("--plugin-root")
         .arg(&e.root)
         .arg("update")
@@ -250,6 +257,174 @@ fn rollback_brings_back_the_previous_engine_and_thin_client() {
     assert!(out.contains("ah-hook: rolled back"), "{out}");
 }
 
+/// The install record in the scratch state directory (#1282), parsed.
+fn record(e: &Env) -> serde_json::Value {
+    std::fs::read_to_string(e.state.join("install.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_successful_update_never_moves_the_install_record() {
+    let (e, _, _, real) = setup("uh-record");
+    let seeded = r#"{"source":"release","version":"1.0.0"}"#;
+    std::fs::write(e.state.join("install.json"), seeded).unwrap();
+    let (tgz, sha) = archive(&e, &real);
+    let real_run = [
+        "--from",
+        tgz.to_str().unwrap(),
+        "--sha256",
+        &sha,
+        "--no-restart",
+    ];
+    // whatever a caller names (a plugin-root variable), and even with host hook settings naming a live root: the thin client's
+    // update leaves the record exactly as it was (only an owner-run `ah-engine update` moves the trusted root, #1272)
+    let (code, out) = update_env(
+        &e,
+        &real_run,
+        &[
+            ("AH_ENGINE_PLUGIN_ROOT", e.root.as_path()),
+            ("CLAUDE_PLUGIN_ROOT", e.root.as_path()),
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(record(&e)["plugin_root"].is_null(), "{out}");
+    let planted = Env::new("uh-record-planted");
+    e.host_hooks(&e.root);
+    let (code, out) = update_env(
+        &e,
+        &real_run,
+        &[("CLAUDE_PLUGIN_ROOT", planted.root.as_path())],
+    );
+    assert_eq!(code, 0, "{out}");
+    let rec = record(&e);
+    assert!(rec["plugin_root"].is_null(), "{rec}\n{out}");
+    assert_eq!(rec["source"], "release", "the routine's fields stay");
+    assert!(
+        !std::fs::read_dir(&e.state)
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().contains("install.json.tmp"))
+    );
+}
+
+#[test]
+fn ah_hook_install_never_writes_the_install_record() {
+    let e = Env::new("ih-record");
+    let top = "ah-engine-v3.0.0-x86_64-unknown-linux-gnu";
+    let real = std::fs::read(env!("CARGO_BIN_EXE_ah-hook")).unwrap();
+    let (tgz, sha) = archive(&e, &real);
+    let rel = e.path("rel/ah-engine-v3.0.0");
+    std::fs::create_dir_all(&rel).unwrap();
+    std::fs::copy(&tgz, rel.join(format!("{top}.tar.gz"))).unwrap();
+    std::fs::write(
+        e.root.join("ah-engine.lock"),
+        format!(r#"{{"schema":1,"version":"3.0.0","assets":{{"{top}.tar.gz":"{sha}"}}}}"#),
+    )
+    .unwrap();
+    let install = |host: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
+            .env("AH_WRAPPER_TEST", "1")
+            .env("AH_BOOTSTRAP_UNAME_S", "Linux")
+            .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
+            .env("AH_BOOTSTRAP_LIBC", "gnu")
+            .env(
+                "AH_ENGINE_RELEASE_BASE",
+                format!("file://{}", e.path("rel").display()),
+            );
+        if host {
+            c.env("CLAUDE_PLUGIN_ROOT", &e.root);
+        }
+        let o = c
+            .arg("--plugin-root")
+            .arg(&e.root)
+            .arg("install")
+            .output()
+            .unwrap();
+        let out = format!(
+            "{}{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr),
+            e.log()
+        );
+        assert_eq!(o.status.code(), Some(0), "{out}");
+        out
+    };
+    // the caller's `--plugin-root` and plugin-root variable name the plugin: installed, but no record
+    let out = install(true);
+    assert_eq!(
+        std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
+        ENGINE,
+        "{out}"
+    );
+    assert!(!e.state.join("install.json").exists(), "{out}");
+    // the host's own hook settings name it: still no record (only an owner-run `ah-engine update` writes one)
+    std::fs::remove_file(e.state.join("bin/ah-engine")).unwrap();
+    e.host_hooks(&e.root);
+    let out = install(false);
+    assert_eq!(
+        std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
+        ENGINE,
+        "{out}"
+    );
+    assert!(!e.state.join("install.json").exists(), "{out}");
+}
+
+#[test]
+fn the_launcher_start_never_changes_the_install_record() {
+    let start = |e: &Env, host: bool, flag: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
+        c.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
+            .env("AH_WRAPPER_TEST", "1");
+        if host {
+            c.env("CLAUDE_PLUGIN_ROOT", &e.root);
+        }
+        c.arg("install").arg("--print-target");
+        if flag {
+            c.arg("--plugin-root").arg(&e.root);
+        }
+        let o = c.output().unwrap();
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    // a plugin only a caller names (a plugin-root variable, `--plugin-root`): nothing written
+    let e = Env::new("mig-named");
+    start(&e, true, true);
+    assert!(!e.state.join("install.json").exists());
+    // the host's hook settings name the plugin, no record yet: still none (the start no longer heals or creates it)
+    let e = Env::new("mig-missing");
+    e.host_hooks(&e.root);
+    start(&e, false, false);
+    assert!(!e.state.join("install.json").exists());
+    // a record naming another root (planted, or an older plugin version) stays exactly as it was: stale, which fails closed
+    let e = Env::new("mig-existing");
+    let other = Env::new("mig-other");
+    e.host_hooks(&e.root);
+    std::fs::create_dir_all(&e.state).unwrap();
+    let text = format!(
+        r#"{{"plugin_root":"{}","source":"release"}}"#,
+        other.root.display()
+    );
+    std::fs::write(e.state.join("install.json"), &text).unwrap();
+    start(&e, false, false);
+    assert_eq!(
+        std::fs::read_to_string(e.state.join("install.json")).unwrap(),
+        text
+    );
+}
+
 /// `update --auto --dry-run` says what it decided; before, a switched-off automatic update printed nothing at all (exit 0), which
 /// read as "broken" next to `--channel stable --dry-run`. A real automatic run (the session start) stays silent.
 #[test]
@@ -260,6 +435,7 @@ fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
             .env("AH_ENGINE_AUTO_UPDATE", "off")
             .arg("--plugin-root")
@@ -333,6 +509,7 @@ set -e
 journal='{}'
 actual='{}'
 engine='{}'
+printf '%s\n' "$*" >> '{}'
 if [ "$1" = install ]; then
   journal="$4"
   mkdir -p "$journal"
@@ -352,26 +529,30 @@ fi
 "#,
             journal.display(),
             actual.display(),
-            engine.display()
+            engine.display(),
+            e.path("native-argv.log").display()
         ),
     );
     e.set(
         "updater.live_install_cmd",
         &format!(
-            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\"]",
+            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\", \"{{auto}}\"]",
             script.display()
         ),
     );
     e.set(
         "updater.live_restore_cmd",
         &format!(
-            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\"]",
+            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\", \"{{auto}}\"]",
             script.display()
         ),
     );
     e.set(
         "updater.live_rollback_cmd",
-        &format!("[\"{}\", \"rollback\", \"{{deploy}}\"]", script.display()),
+        &format!(
+            "[\"{}\", \"rollback\", \"{{deploy}}\", \"{{auto}}\"]",
+            script.display()
+        ),
     );
     script
 }
@@ -651,6 +832,89 @@ fn failed_live_activation_restores_bundle_and_binaries() {
     }
 }
 
+/// #1272: the live-kit native transaction (install and rollback) gets `--auto` exactly when the update is automatic (a scheduled or
+/// session-start run), so the engine routine it runs never moves the install record's plugin root for it; an owner's run passes
+/// nothing (its empty `{auto}` element is dropped, not passed as an empty argument).
+#[test]
+fn a_live_kit_update_passes_auto_to_the_native_transaction_only_when_automatic() {
+    for auto in [true, false] {
+        let (e, engine, _, real) = setup("uh-live-auto");
+        let kit = e.home.join(".anti-hall/ah-engine-live");
+        std::fs::create_dir_all(kit.join("state")).unwrap();
+        std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+        let old = kit.join("bundle/plugin");
+        std::fs::create_dir_all(old.join("engine/defaults")).unwrap();
+        std::fs::copy(&engine, kit.join("bundle/ah-engine")).unwrap();
+        let actual = e.path("actual-live-plugin");
+        std::fs::create_dir_all(&actual).unwrap();
+        live_transaction(&e, &actual, &engine);
+        // the live activation fails, so the transaction is installed and then rolled back: both calls are logged
+        exe(&kit.join("go-live.sh"), b"#!/bin/sh\nexit 1\n");
+        let (tgz, sha) = archive(&e, &real);
+        let files = e.path("downloads");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::copy(&tgz, files.join("release.tar.gz")).unwrap();
+        std::fs::write(
+            files.join("releases"),
+            r#"[{"tag_name":"ah-engine-dev-abc12345"}]"#,
+        )
+        .unwrap();
+        std::fs::write(files.join("SHA256SUMS"), format!("{sha}  release.tar.gz\n")).unwrap();
+        std::fs::write(files.join("COMMIT"), "a".repeat(40)).unwrap();
+        let fetch = e.script("fetch", &format!("cp '{}/'\"$1\" \"$2\"", files.display()));
+        e.set(
+            "updater.curl_cmd_test",
+            &format!("[\"{}\", \"{{url}}\", \"{{out}}\"]", fetch.display()),
+        );
+        e.set("updater.releases_url", "\"releases\"");
+        e.set("updater.download_url", "\"{name}\"");
+        e.set("updater.asset_name", "\"release.tar.gz\"");
+        e.set("updater.attest_cmd", "[\"true\"]");
+        e.set("updater.git_init_cmd", "[\"true\"]");
+        e.set("updater.git_fetch_cmd", "[\"true\"]");
+        let src = e.path("release-source/plugins/anti-hall");
+        std::fs::create_dir_all(src.join("engine/defaults")).unwrap();
+        std::fs::write(src.join("engine/defaults/index.toml"), "release index").unwrap();
+        let source_tar = e.path("source.tar");
+        assert!(
+            Command::new("tar")
+                .arg("-cf")
+                .arg(&source_tar)
+                .arg("-C")
+                .arg(e.path("release-source"))
+                .arg("plugins")
+                .status()
+                .unwrap()
+                .success()
+        );
+        e.set(
+            "updater.git_archive_cmd",
+            &format!("[\"cp\", \"{}\", \"{{out}}\"]", source_tar.display()),
+        );
+        let (code, out) = if auto {
+            update_env(
+                &e,
+                &["--auto", "--no-restart"],
+                &[("AH_ENGINE_AUTO_UPDATE", Path::new("dev"))],
+            )
+        } else {
+            update(&e, &["--channel", "dev", "--no-restart"])
+        };
+        assert_eq!(code, 1, "auto={auto}: {out}");
+        let log = std::fs::read_to_string(e.path("native-argv.log")).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(
+            lines.iter().any(|l| l.starts_with("install "))
+                && lines.iter().any(|l| l.starts_with("rollback ")),
+            "auto={auto}: the install and the rollback both ran: {log}\n{out}"
+        );
+        for l in &lines {
+            assert_eq!(l.ends_with(" --auto"), auto, "auto={auto}: {l}");
+            assert!(!l.ends_with(' '), "no empty argument is passed: {l:?}");
+        }
+    }
+}
+
 #[test]
 fn live_release_drops_old_files_and_preserves_owner_edits() {
     for symlink_ancestor in [false, true] {
@@ -850,6 +1114,8 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         assert_eq!(std::fs::read_to_string(&engine).unwrap(), ENGINE);
         // A same-version bundle still has to reconcile an independently stale live root.
         std::fs::write(actual.join("engine/logic/lib/dropped-again.js"), "stray").unwrap();
+        // the host's hook settings run the live kit's plugin (#1282): the record names it
+        e.host_hooks(&old);
         let (code, out) = update(
             &e,
             &[
@@ -862,6 +1128,8 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         );
         assert_eq!(code, 0, "{out}");
         assert!(!actual.join("engine/logic/lib/dropped-again.js").exists());
+        // the thin client's update never records a plugin root, whatever the host's hook settings name (#1272)
+        assert!(record(&e)["plugin_root"].is_null(), "{}", record(&e));
     }
 }
 

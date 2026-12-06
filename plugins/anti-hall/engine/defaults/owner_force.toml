@@ -65,6 +65,10 @@ value = "*"
 doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not)."
 value = ["UserPromptSubmit"]
 
+[owner_force.value_flags]
+doc = "Engine flags that may stand in front of the verb and take the next word as their value (`ah-hook --plugin-root <dir> install`): engine-role-guard skips the flag AND its value when it picks the verb, so the value is never read as the verb. `--flag=value` is one word and needs no entry."
+value = ["--plugin-root"]
+
 [owner_force.engine_programs]
 doc = "The engine's program names as a command word (a path to one counts by its last component): engine-role-guard reads every one of them after shell normalisation (quotes and backslashes removed, variables the command assigns resolved, wrappers and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies read as commands). `ah-hook <verb>` runs `ah-engine <verb>`."
 value = ["ah-engine", "ah-hook"]

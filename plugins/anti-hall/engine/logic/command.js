@@ -3581,6 +3581,12 @@ function mainFlow(payload) {
         ah.metric('transcript_write_blocked', ['kind', kind]);
         return blockExact(text.message('block', ah.cfg('command.guard_name'), { what: ah.cfg('transcript_protect.msg_what'), why: ah.cfg('transcript_protect.msg_why'), instead: ah.cfg('transcript_protect.msg_instead') }));
       }
+      // #1282: the engine's install record (its installers write it from their own process, never through a tool call)
+      const rkind = tp.within('record', function () { return tp.bashHit(scans[i], payload); });
+      if (rkind) {
+        ah.metric('install_record_write_blocked', ['kind', rkind]);
+        return blockExact(text.message('block', ah.cfg('command.guard_name'), { what: ah.cfg('transcript_protect.record_msg_what'), why: ah.cfg('transcript_protect.record_msg_why'), instead: ah.cfg('transcript_protect.record_msg_instead') }));
+      }
     }
     return undefined;
   });

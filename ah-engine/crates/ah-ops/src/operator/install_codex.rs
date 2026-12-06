@@ -212,6 +212,15 @@ fn go(p: &Parsed) -> Result<(), String> {
     // Everything that can fail on its content (hooks JSON, config markers, duplicate tables) has been checked by now: write last.
     let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
+    // the install record (#1272): only the owner's `--global` form records the host's live hook root (which this call just rewrote) and
+    // pins its manifest; a project-scope install never touches it. Never the `--root` this call named.
+    let mut root_line = None;
+    if global && !dry_run {
+        match super::routine::record_live_root_for_owner() {
+            Ok(line) => root_line = line,
+            Err(e) => warn(&defaults::render("routine.msg_record_failed", &[("why", &e)])),
+        }
+    }
 
     let scope = t(if global { "codex_install.scope_global" } else { "codex_install.scope_project" });
     let status = t(if dry_run { "codex_install.status_dry" } else { "codex_install.status_done" });
@@ -227,6 +236,10 @@ fn go(p: &Parsed) -> Result<(), String> {
     }
     for n in defaults::list("codex_install.notes") {
         text.push_str(n);
+    }
+    if let Some(line) = root_line {
+        text.push_str(&line);
+        text.push('\n');
     }
     out(&text)?;
     Ok(())

@@ -507,6 +507,12 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         "env -u ORCA_AGENT_SESSION_ID ah-engine status",
         "unset ORCA_AGENT_SESSION_ID; ah-engine status",
         "FOO=1 ANTIHALL_HARNESS=none ah-engine status",
+        // Opus P1-B, defence in depth on the text (the role gate reads the installed plugin whatever root is named, #1282)
+        "AH_ENGINE_PLUGIN_ROOT=/tmp/fake ah-engine status",
+        "export CLAUDE_PLUGIN_ROOT=/tmp/fake; ah-engine status",
+        "PLUGIN_ROOT=/tmp/fake ah-engine status",
+        "ah-engine --plugin-root /tmp/fake devswarm archive --id w",
+        "ah-engine status --plugin-root=/tmp/fake",
     ];
     for info in [&orca_primary, &orca_child, &orca_unresolved] {
         for cmd in guarded {
@@ -517,6 +523,7 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     assert!(ask("FOO=1 ah-engine mesh read --db x", orca_primary.clone(), &[]).is_none(), "an unrelated assignment, a non-owner verb: allowed for a Primary");
     assert!(ask("ah-engine status", orca_primary.clone(), &[]).is_none());
     assert!(ask("echo ORCA_X=1", orca_primary.clone(), &[]).is_none(), "no engine call: not this guard's");
+    assert!(ask("ah-engine status --plugin-rootish", orca_primary.clone(), &[]).is_none(), "a longer word is not the flag");
     // an owner verb is refused to an agent even though the lookup proved a Primary: the lock text, not a role refusal
     for cmd in ["ah-engine mesh dump --db x", "ah-engine restore snap"] {
         let out = ask(cmd, orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
@@ -545,6 +552,23 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     for info in [orca_child.clone(), orca_unresolved.clone()] {
         assert!(ask("ah-engine devswarm archive --id w", with_allow(info.clone()), &[]).is_some(), "{info}: refused archive");
     }
+    // under an active lineage proof (#1141) the hook cannot run the process proof: a listed form of a caller that is neither a child nor
+    // unresolved passes (the command line proves it), forced or not; an UNRESOLVED caller is never lifted (Opus round 3 P2): its call is
+    // refused, and its forced call is a refused one that needs the owner's grant (none here: the no-grant text), so owner force still works
+    let with_proof = |v: serde_json::Value| {
+        let mut v = with_allow(v);
+        v["proofActive"] = json!(true);
+        v
+    };
+    assert!(ask("ah-engine devswarm archive --id w", with_proof(orca_primary.clone()), &[]).is_none(), "a listed form under a proof");
+    assert!(ask("ah-engine devswarm archive --id w --owner-force", with_proof(orca_primary.clone()), &[]).is_none(), "a forced listed form under a proof");
+    for info in [orca_child.clone(), orca_unresolved.clone()] {
+        let out = ask("ah-engine devswarm archive --id w", with_proof(info.clone()), &[]).unwrap_or_else(|| panic!("{info}: allowed under a proof"));
+        assert!(out.contains("runs it only on the owner's request"), "{info}: {out}");
+    }
+    let forced = ask("ah-engine devswarm archive --id w --owner-force", with_proof(orca_unresolved.clone()), &[])
+        .unwrap_or_else(|| panic!("an unresolved forced call was lifted under a proof"));
+    assert!(forced.contains("runs it only on the owner's request") && forced.contains("found no grant"), "{forced}");
     // an Orca child (no DevSwarm branch variable) is a workspace; an unresolved role is neither main nor workspace
     let out = ask("ah-engine restore snap", orca_child.clone(), &[]).unwrap();
     assert!(out.contains("runs it only on the owner's request"), "{out}");

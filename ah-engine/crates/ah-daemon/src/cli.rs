@@ -222,9 +222,6 @@ pub fn run(args: &[String]) -> i32 {
     }
     // debug mode for this process (the environment variable or the flag); the daemon also follows the config setting
     crate::debug::init(&p.rest);
-    // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
-    // config store takes this over with its own snapshots, see `cfgstore::ConfigStore::load`)
-    crate::cfgstore::install_process_overlay();
     let infos = commands();
     let Some(info) = infos.iter().find(|c| c.name == p.command) else {
         let names: Vec<String> = infos.iter().map(|c| c.name.clone()).collect();
@@ -270,7 +267,12 @@ pub fn run(args: &[String]) -> i32 {
             let session = crate::ownerforce::session_from(&|n| std::env::var(n).ok());
             client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
         };
-        if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume) {
+        // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
+        let proven = |harness: &str| {
+            client::ctl_owner_within(&crate::primproof::ctl_request(harness), defaults::millis("primary_proof.ctl_timeout_ms"))
+                .is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
+        };
+        if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume, &proven) {
             if p.json {
                 println!("{}", json!({"error": msg}));
             } else {
@@ -281,6 +283,11 @@ pub fn run(args: &[String]) -> i32 {
         p.raw = crate::ownerforce::strip_flag(&p.raw);
         p.rest = crate::ownerforce::strip_flag(&p.rest);
     }
+    // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
+    // config store takes this over with its own snapshots, see `cfgstore::ConfigStore::load`). Installed only AFTER the role gate
+    // (#1282): those files' paths come from the environment (the config variable, HOME, the state directory override), and their
+    // user layer can set any key that is not locked, the role matrix included, so the gate judges on the installed plugin alone
+    crate::cfgstore::install_process_overlay();
     // a read-only command (or form) writes nothing, not even the telemetry its in-process checks would leave in the state directory
     if read_only_form(info, &p.rest) {
         crate::telemetry::emit::set_read_only();

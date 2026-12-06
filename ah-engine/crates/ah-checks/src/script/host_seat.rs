@@ -111,7 +111,7 @@ pub fn reset_call() {
 }
 
 fn info_json(r: &crate::harness::detect::RequestHarness) -> String {
-    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "ownerAgentLock": r.owner_agent_lock, "agentOwnerAllow": r.agent_owner_allow, "requireResolvedLookup": r.require_resolved_lookup, "guards": r.guards}).to_string()
+    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "ownerAgentLock": r.owner_agent_lock, "agentOwnerAllow": if r.proof_active { &r.proven_primary_verbs } else { &r.agent_owner_allow }, "proofActive": r.proof_active, "requireResolvedLookup": r.require_resolved_lookup, "guards": r.guards}).to_string()
 }
 
 /// The call's cached answer, computed by `resolve` on the first ask only.

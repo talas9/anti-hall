@@ -167,3 +167,47 @@ value = "keep notes in the session's progress file, not in the transcript."
 [metric.transcript_write_blocked]
 doc = "Writes to a protected transcript path stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
+
+# ---- The engine's install record (#1282): no agent writes, moves or deletes it ----
+# The command line's role gate and the daemon's Primary proof read their harness files from the plugin root this record names, so an
+# agent that rewrites it (or deletes it, so the gate falls back) picks the files that judge its own owner verbs. Only an owner-run
+# engine command writes it (`ah-engine update`, `install-codex --global`: a consumed owner-force grant or a human at a terminal, #1272),
+# from its own process, never through a tool call, so those are untouched; the thin client and the hooks never write it. The same parser as the transcript check runs a second time on the lists below (the `record_` twins of
+# globs, hints, anchors and probe_name; every other key is shared); `{state_file}` in them is the record's file name, routine.state_file.
+# Switch guards.transcriptProtect covers both.
+
+[transcript_protect.record_globs]
+doc = "Protected install-record paths (`~` is the home directory, `{state_file}` the record's file name from routine.state_file; glob syntax as transcript_protect.globs). The account's own record only: the role gate never reads a record in a state directory an override names. Also the two host files the record's root is checked against (the live hook root, `bootstrap::LIVE_HOOKS`): the Codex global hook file and the Claude plugin registry, so an agent cannot point the live root at a plugin of its own (#1282 R7). The Claude settings file (`.claude/settings.json`, whose enabledPlugins only switches the registry entry on or off) is left out: switching it off resolves nothing, which fails closed, and agents edit that file for other settings."
+value = ["~/.anti-hall/ah-engine/{state_file}", "~/.codex/hooks.json", "~/.claude/plugins/installed_plugins.json"]
+
+[transcript_protect.record_hints]
+doc = "Text (case-insensitive) a Bash command must hold for the install-record write parse to run (`{state_file}` is the record's file name, `{base_dir}` and `{state_dir}` its parent folders from paths.base_dir and paths.state_dir, so a move or removal of a parent is parsed too; a read of them stays allowed, the parse only refuses a write). A command that builds the name from pieces is not caught: this stops the plain forms, it is not a sandbox. Interpreter code (`python -c`, `node -e`) is not parsed: it is refused when a word of it names the record's folder (record_anchors), so a path the code builds at run time is the same known limit."
+value = ["{state_file}", "{base_dir}/{state_dir}", "{base_dir}", ".codex", ".claude/plugins"]
+
+[transcript_protect.record_anchors]
+doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors. `.codex/hooks.json` is also a project's own hook file, so a relative word holding it is resolved against the directory the command part runs in (transcript_protect.cwd_relative_anchors): only the home's file is refused."
+value = [".anti-hall/ah-engine", ".codex/hooks.json", ".claude/plugins/installed_plugins.json"]
+
+[transcript_protect.cwd_relative_anchors]
+doc = "Anchor fragments (see record_anchors) that name a file a project may also own: a relative word holding one is resolved against the directory its command part runs in (the payload cwd, after any `cd` of the command) and refused only when that path is protected. With no known directory the word is refused. Any other relative anchor word is refused."
+value = [".codex/hooks.json"]
+
+[transcript_protect.record_probe_name]
+doc = "File name used to ask whether a recursive copy or an extraction into the record's folder could land on the record (`{state_file}` is the record's file name); see transcript_protect.probe_name."
+value = "{state_file}"
+
+[transcript_protect.record_msg_what]
+doc = "The one-line block text for a write, move or delete of the engine's install record, for a Bash command and for an edit."
+value = "that write to the install record or a host hook file was stopped: only installers write them."
+
+[transcript_protect.record_msg_why]
+doc = "Why a write to the install record is stopped."
+value = "They name the plugin that judges owner verbs."
+
+[transcript_protect.record_msg_instead]
+doc = "What to do instead of writing to the install record."
+value = "run `ah-engine update` to change the installed plugin."
+
+[metric.install_record_write_blocked]
+doc = "Writes to the engine's install record stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
+value = { kind = "counter", unit = "blocks", labels = ["kind"] }

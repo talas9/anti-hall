@@ -911,6 +911,14 @@ pub fn ctl_owner(verb: &str) -> Option<String> {
     ctl_body(&paths::owner_socket()?, &format!("CTL {verb}\n"))
 }
 
+/// [`ctl_owner`] with its own deadline (`timeout`): a control verb whose answer runs host CLIs (the lineage Primary proof).
+pub fn ctl_owner_within(verb: &str, timeout: std::time::Duration) -> Option<String> {
+    match exchange(&paths::owner_socket()?, format!("CTL {verb}\n").as_bytes(), timeout) {
+        Exch::Reply(Kind::Ok, b) => Some(b),
+        _ => None,
+    }
+}
+
 /// The daemon's own status JSON, or what the state dir says when it is down.
 pub fn status_value() -> serde_json::Value {
     if let Some(v) = ctl("status").and_then(|s| serde_json::from_str(&s).ok()) {
@@ -1046,16 +1054,22 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
             }
         }
     }
-    match cmd
-        .arg(defaults::text("health.serve_arg"))
+    cmd.arg(defaults::text("health.serve_arg"))
         .arg(defaults::text("health.start_reason_flag"))
         .arg(reason)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-    {
+        .stderr(Stdio::null());
+    // A daemon outlives its starter: its own session (`setsid`, which is also its own process group) so it never keeps the starter's
+    // controlling terminal, and neither do its children (the owner-call check counts a terminal as a human).
+    // SAFETY: the closure only calls setsid (async-signal-safe).
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    match cmd.spawn() {
         Ok(child) => Some(child),
         Err(e) => {
             spawn_failed(e);

@@ -475,7 +475,7 @@ var spawn = {
     if (mode === 'on') return true;
     return spawn.repoMarked(ah.cfg('spawn_ctx.devswarm_repo_env'));
   },
-  // The harness serving this request (#1106): { child, primary, unresolved, ownerAgentLock, identity }, or null when ah.harness is missing or no harness serves the call (a served
+  // The harness serving this request (#1106): { child, primary, unresolved, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, proofActive, identity }, or null when ah.harness is missing or no harness serves the call (a served
   // harness lists every field it declares, so an empty identity means none; a detection tie or a failed role lookup is still answered, as `unresolved`). Callers then read the
   // legacy variables, which stay readable. `primary` is neither child nor unresolved (an unresolved role is never the Primary).
   harness: function () {
@@ -483,7 +483,7 @@ var spawn = {
       if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
       var id = ah.harness.identity(), role = ah.harness.role(), unresolved = role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
-      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), identity: id };
+      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), proofActive: ah.harness.proofActive(), identity: id };
     } catch (e) { return null; }
   },
   // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
@@ -862,8 +862,12 @@ var roles = {
     return args.length > 0 && args.every(function (a) { return help.indexOf(a) >= 0; });
   },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
-  // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
+  // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   judge: function (role, verb, args) {
+    // an owner-only form for every agent under every harness (roles.agent_owner_forms, #1282 R7): every hook caller is an agent, so
+    // it is refused for every role and lifted only by owner force. Mirrors ah-engine roles::agent_owner_form on the arguments; the
+    // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
+    if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
     var r = roles.row(verb);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
@@ -873,12 +877,16 @@ var roles = {
       var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
       owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
-    // a harness that locks owner-level verbs against agents (Orca, until a non-spoofable Primary proof exists): every hook caller is an agent
+    // a harness that locks owner-level verbs against agents (Orca: only the daemon's hardened process proof lifts it, for listed forms): every hook caller is an agent
     var h = spawn.harness();
-    // `[role] agent_owner_allow` lists the "verb arg" owner forms a resolved Primary may still run (every owner argument present must be listed)
-    // the command line needs the harness to prove the Primary (`require_resolved_lookup`, ah-engine roles::agent_owner_allowed): the same condition here
+    // `agentOwnerAllow` lists the "verb arg" owner forms a Primary may still run (every owner argument present must be listed). Mirrors ah-engine
+    // roles::allowed_via_owner_allowlist: under an active lineage proof (`proofActive`, #1141) the list is `[role] proven_primary_verbs` and any
+    // caller that is neither a child nor unresolved passes here, since the hook cannot run the daemon's process proof and the command line
+    // does (an unproven caller is refused there); otherwise the role lookup must have resolved the Primary (`require_resolved_lookup`). An
+    // unresolved caller is never lifted: its forced call is a refused one and needs the owner's grant like any other
     var allowed = false;
-    if (h !== null && h.primary === true && h.requireResolvedLookup === true && owner && ownerArgs.length > 0) {
+    var mayLift = h !== null && (h.proofActive === true ? h.child !== true && h.unresolved !== true : h.primary === true && h.requireResolvedLookup === true);
+    if (mayLift && owner && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
@@ -912,6 +920,13 @@ var roles = {
       }
     }
     return { why: null, viaAllow: lifted };
+  },
+  // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
+  agentOwnerForm: function (verb, args) {
+    var forms = ah.cfg('roles.agent_owner_forms');
+    if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
+    var flags = forms[verb];
+    return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
   },
   // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
   bareWords: function (args) {
@@ -1089,6 +1104,17 @@ var roles = {
     while ((m = unsets.exec(cmd)) !== null) if (hit(m[1])) return m[1];
     return null;
   },
+  // The first guarded engine flag (`mesh_write.roles_guarded_flags`, e.g. --plugin-root) a Bash command carries as a word of its own or
+  // as `--flag=value`, else null. Read on the whole command (a leading flag is set aside before the verb is picked). A text check only,
+  // defence in depth: a quote-split or variable spelling passes it; the role gate reading the installed plugin (#1282) is the fix.
+  guardedFlagUse: function (cmd) {
+    var flags = ah.cfg('mesh_write.roles_guarded_flags');
+    for (var i = 0; i < flags.length; i++) {
+      var esc = flags[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp('(?:^|[\\s;&|(`\'"])' + esc + '(?=$|[\\s=;&|)`\'"])').test(cmd)) return flags[i];
+    }
+    return null;
+  },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
   // quoted text counts unless it is a known program's text argument (quotedText).
   // Owner force (owner_force.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
@@ -1108,6 +1134,8 @@ var roles = {
     var list = calls.map(function (c) { return [c.verb, c.args]; });
     try { return ahHost.ownerForceMintBatch(session, JSON.stringify(list), cwd) === true; } catch (e) { return false; }
   },
+  // Whether an engine flag in front of the verb takes the next word as its value (owner_force.value_flags; `--flag=value` is one word).
+  takesValue: function (word) { return ah.cfg('owner_force.value_flags').indexOf(word) >= 0; },
   // The union of calls over every reading of the command (shellScan.readings); a call a later reading adds is judged like any other.
   invocations: function (cmd) {
     return roles.unionCalls(shellScan.readings(cmd).map(function (r) { return roles.invocationsOf(r); }));
@@ -1135,7 +1163,8 @@ var roles = {
       var end = cmd.length;
       if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
       var toks = roles.argWords(cmd.slice(hits[i][1], end));
-      while (toks.length > 0 && toks[0].charAt(0) === '-') toks.shift();
+      // flags in front of the verb, and the value of one that takes a value (`--plugin-root <dir> install`: the verb is `install`)
+      while (toks.length > 0 && toks[0].charAt(0) === '-') if (roles.takesValue(toks.shift())) toks.shift();
       if (toks.length > 0) out.push({ verb: toks[0], args: toks.slice(1) });
     }
     return out;
@@ -1218,10 +1247,10 @@ var roles = {
           continue;
         }
         var rest = laneWaste.stripRedirects(words.slice(1));
-        var launcherEvent = base === launcher && (rest.length === 0 || !ah.re.test(verbRe, 'r', rest[0]));
         var k = 0;
-        while (k < rest.length && rest[k].charAt(0) === '-') k++;
+        while (k < rest.length && rest[k].charAt(0) === '-') k += roles.takesValue(rest[k]) ? 2 : 1;
         var verb = k < rest.length ? rest[k] : '';
+        var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb));
         out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb) });
       }
       var subs = ahHost.shellSubstitutions(text).concat(hd.runs);

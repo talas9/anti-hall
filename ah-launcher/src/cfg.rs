@@ -8,8 +8,11 @@ use crate::util::fill;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+// formatted by the engine's rustfmt.toml, not the launcher's
+#[rustfmt::skip]
 #[path = "../../ah-engine/crates/ah-scan/src/owner_schema.rs"]
 mod owner_schema;
+#[rustfmt::skip]
 #[path = "../../ah-engine/crates/ah-scan/src/checks/guardkit/settings_json.rs"]
 mod settings_json;
 

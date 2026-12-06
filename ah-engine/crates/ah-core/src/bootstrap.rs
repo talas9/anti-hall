@@ -67,9 +67,14 @@ pub const ERROR_FILE: &str = "defaults.error";
 pub const INSTALL_FILE: &str = "install.json";
 /// The install record field shared by the bootstrap reader and install writer.
 pub const INSTALL_ROOT_FIELD: &str = "plugin_root";
+/// The install record field holding the manifest pin: the SHA-256 of the recorded root's `defaults.pristine/index.sha256`, written
+/// only by an owner install or update and recomputed at every read ([`owner_installed`]); equals `routine.manifest_field`.
+pub const INSTALL_MANIFEST_FIELD: &str = "manifest_sha256";
 /// The temporary-file suffix of an atomic write made before any defaults are loaded (the same as the shipped
 /// `atomic.tmp_suffix`; a test keeps them equal).
 pub const TMP_SUFFIX: &str = ".tmp";
+/// The install record's names as the one shared writer takes them (#1282): every engine reader and writer passes these.
+pub const INSTALL_NAMES: ah_installrec::Names<'static> = ah_installrec::Names { file: INSTALL_FILE, root_field: INSTALL_ROOT_FIELD, tmp_suffix: TMP_SUFFIX };
 /// The exit code that tells the reliability wrapper "the engine cannot answer, run the Node hooks" (the wrapper's protocol; it equals
 /// the shipped `dispatch.defer_exit`, which a test keeps true). It is used when no defaults can be loaded, i.e. exactly when no
 /// shipped setting can be read.
@@ -160,10 +165,168 @@ pub fn locate_root(cache_root: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn installed_root() -> Option<PathBuf> {
-    let text = std::fs::read_to_string(state_dir()?.join(INSTALL_FILE)).ok()?;
+    // the record's one directory ([`owner_state_dir`]), the same every writer and the role gate use: never the `AH_ENGINE_DIR` one
+    let text = std::fs::read_to_string(owner_state_dir()?.join(INSTALL_FILE)).ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let root = PathBuf::from(record.get(INSTALL_ROOT_FIELD)?.as_str()?);
     (!root.as_os_str().is_empty() && has_index(&root)).then_some(root)
+}
+
+/// The account's OWN engine state directory, chosen by nothing the caller's environment says (#1282): the home directory of the
+/// process's real user from the user database (never `HOME`), then `.anti-hall/ah-engine` (never `AH_ENGINE_DIR`). The same
+/// directory [`crate::paths::owner_socket`] reaches the daemon in. A test build (the `test-hooks` feature, which `scripts/build.sh`
+/// refuses in a shipped binary) uses the isolated [`state_dir`] instead, so a test points it at a scratch install record and never
+/// reads the real home.
+pub fn owner_state_dir() -> Option<PathBuf> {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return state_dir();
+    }
+    let home = crate::limits::passwd_home().filter(|h| !h.is_empty())?;
+    Some(STATE_REL.iter().fold(PathBuf::from(home), |p, s| p.join(s)))
+}
+
+/// The last-known-good base of [`owner_state_dir`].
+pub fn owner_lkg_dir() -> Option<PathBuf> {
+    owner_state_dir().map(|d| d.join(LKG_DIR))
+}
+
+/// Where the hosts keep the hook configuration naming the plugin root their hooks run from (#1282), relative to the account's home:
+/// the source of [`recorded_root`]. Compiled in like the other names here, because it decides which plugin's settings are trusted, so
+/// it cannot come from settings a caller's plugin root chose; each value equals its shipped setting (`routine.live_hook_files`'s
+/// global entry, `routine.live_hook_command_key`, `routine.live_hook_marker`, `routine.live_hook_home_vars`,
+/// `routine.live_hook_tilde`, `routine.live_hook_depth`, `routine.installed_json`, `routine.plugin_key`'s plugin name), which a
+/// test keeps true. (The thin client no longer carries a copy: only an owner-run engine command writes the record, #1272.)
+pub const LIVE_HOOKS: ah_installrec::LiveHooks<'static> = ah_installrec::LiveHooks {
+    hook_files: &[".codex/hooks.json"],
+    command_key: "command",
+    marker: "/hooks/install.sh",
+    home_vars: &["${HOME}", "$HOME"],
+    tilde: "~",
+    depth: 2,
+    registry: ".claude/plugins/installed_plugins.json",
+    registry_plugins: "plugins",
+    registry_path: "installPath",
+    plugin_name: "anti-hall",
+    enabled_file: ".claude/settings.json",
+    enabled_key: "enabledPlugins",
+};
+
+/// The account's home directory, chosen by nothing the caller's environment says: the real user's home from the user database
+/// (never `HOME`). A test build (the `test-hooks` feature) reads the isolated `HOME` instead, so a test points it at fake host
+/// settings and never reads the real home.
+pub fn owner_home() -> Option<PathBuf> {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    }
+    crate::limits::passwd_home().filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// THE plugin root an install record may name (#1282), the one source of truth every writer and the role gate share: the root the
+/// host's own hook configuration runs hooks from ([`LIVE_HOOKS`] under the account's home, [`ah_installrec::live_root`]), canonical,
+/// with a defaults index. No variable, flag, development checkout, state directory override or record field chooses it; an agent
+/// can change it only by editing the host's settings. `None`: nothing resolves (an installer then writes no root).
+pub fn recorded_root() -> Option<PathBuf> {
+    recorded_root_source().map(|(r, _)| r)
+}
+
+/// [`recorded_root`] with the source that resolved it, for a writer that must not let a registry choice replace a recorded root
+/// (`routine::record_live_root_for_owner`).
+pub fn recorded_root_source() -> Option<(PathBuf, ah_installrec::Source)> {
+    ah_installrec::live_root_source(&LIVE_HOOKS, &owner_home()?, &has_index)
+}
+
+/// The roots of the enabled Claude plugin registry entries when more than one distinct root is enabled (#1282 R10): the registry cannot
+/// say which plugin runs, so [`recorded_root`] names none. Empty when at most one root is enabled.
+pub fn registry_conflict() -> Vec<PathBuf> {
+    let Some(home) = owner_home() else { return Vec::new() };
+    let roots = ah_installrec::registry_roots(&LIVE_HOOKS, &home, &has_index);
+    if roots.len() > 1 { roots } else { Vec::new() }
+}
+
+/// What the account's own install record says about the installed plugin, judged at read time (#1282).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installed {
+    /// The record names a plugin root, it is still [`recorded_root`] (canonical) and its manifest pin still matches.
+    Trusted(PathBuf),
+    /// No record names a root (missing, unreadable, broken, or no root field). Untrusted for agents.
+    NoRecord,
+    /// The record names a root that is not [`recorded_root`] now (or nothing resolves, or it has no defaults index), or its manifest
+    /// pin is missing or does not match the root's manifest: planted, out of date or edited, never trusted. Only an owner-run
+    /// install or update refreshes it ([`StaleWhy`] says which).
+    Stale,
+}
+
+/// Why a record read as [`Installed::Stale`], for the doctor's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleWhy {
+    /// The recorded root is not the host's live hook root (a plugin update moved the folder, or the record was planted).
+    Root,
+    /// The record has no manifest pin (a record written before the pin existed): stale for agents until the next owner update.
+    NoPin,
+    /// The manifest pin does not match the recorded root's `defaults.pristine/index.sha256` now. The pin covers that one file only:
+    /// the owner-editable `defaults/*.toml` and the last-known-good copies are NOT covered (a known limit, #1319).
+    Manifest,
+}
+
+/// The manifest pin of the plugin at `root`: the SHA-256 of its `defaults.pristine/index.sha256`. `None`: no manifest there.
+pub fn manifest_pin(root: &Path) -> Option<String> {
+    std::fs::read(crate::defaults::Manifest::path(root)).ok().map(|b| crate::hex::sha256_hex(&b))
+}
+
+/// [`Installed`] for the account's own install record ([`owner_state_dir`]), with why a stale one is stale.
+pub fn owner_installed_why() -> (Installed, Option<StaleWhy>) {
+    let Some(state) = owner_state_dir() else { return (Installed::NoRecord, None) };
+    let Some(rec) = ah_installrec::root(&state, &INSTALL_NAMES) else { return (Installed::NoRecord, None) };
+    let live = match recorded_root() {
+        Some(live) if has_index(&rec) && same_root(&rec, &live) => live,
+        _ => return (Installed::Stale, Some(StaleWhy::Root)),
+    };
+    let pinned = ah_installrec::read(&state, &INSTALL_NAMES).and_then(|m| m.get(INSTALL_MANIFEST_FIELD).and_then(|v| v.as_str().map(str::to_string)));
+    match (pinned, manifest_pin(&live)) {
+        (None, _) => (Installed::Stale, Some(StaleWhy::NoPin)),
+        (Some(p), Some(now)) if p == now => (Installed::Trusted(live), None),
+        _ => (Installed::Stale, Some(StaleWhy::Manifest)),
+    }
+}
+
+/// [`Installed`] for the account's own install record ([`owner_state_dir`]).
+pub fn owner_installed() -> Installed {
+    owner_installed_why().0
+}
+
+static OWNER_CALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record whether THIS process was started by the owner (a human terminal caller, or a call that consumed an owner-force grant): set
+/// once by the command line's role gate. Nothing but an owner call may move the install record's plugin root (#1272); a process the
+/// gate never judged (a hook, the daemon, a library caller) stays not-owner.
+pub fn set_owner_call(owner: bool) {
+    OWNER_CALL.store(owner, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this process is an owner call ([`set_owner_call`]).
+pub fn owner_call() -> bool {
+    OWNER_CALL.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The INSTALLED plugin root (#1282): the root the account's own install record names, only while it still equals [`recorded_root`]
+/// ([`owner_installed`]). No flag, no plugin-root variable and no state directory override chooses it, so the role gate and the
+/// Primary proof read their harness files and settings from here. `None`: no trusted record.
+pub fn owner_installed_root() -> Option<PathBuf> {
+    match owner_installed() {
+        Installed::Trusted(r) => Some(r),
+        Installed::NoRecord | Installed::Stale => None,
+    }
+}
+
+/// Whether the account's own install record ([`owner_state_dir`]) is there but broken (not a JSON object): the role gate warns about
+/// it on every read, and the next installer or migration replaces it (#1282).
+pub fn owner_record_unparseable() -> bool {
+    owner_state_dir().is_some_and(|d| ah_installrec::load(&d, &INSTALL_NAMES) == ah_installrec::Record::Unparseable)
+}
+
+/// Whether `a` and `b` name the same directory (canonical paths; an unreadable one is compared as given).
+pub fn same_root(a: &Path, b: &Path) -> bool {
+    ah_installrec::same_dir(a, b)
 }
 
 fn dev_checkout() -> Option<PathBuf> {
@@ -178,6 +341,52 @@ mod tests {
     #[test]
     fn defaults_error_writer_matches_the_diagnostic_reader() {
         assert_eq!(crate::defaults::text("install.file_defaults_error"), ERROR_FILE);
+    }
+
+    #[test]
+    fn the_install_record_names_match_the_shipped_settings() {
+        assert_eq!(crate::defaults::text("routine.state_file"), INSTALL_FILE);
+        assert_eq!(crate::defaults::text("routine.manifest_field"), INSTALL_MANIFEST_FIELD);
+        assert_eq!(crate::defaults::text("updater.install_record_file"), INSTALL_FILE);
+    }
+
+    /// The thin client resolves the record's directory with its own copy of the passwd lookup (`ah-launcher`, `install::record_dir`);
+    /// its buffer sizes are the engine's (#1272).
+    #[test]
+    fn the_thin_clients_passwd_lookup_uses_the_engines_buffer_sizes() {
+        for (launcher, engine) in [("launcher.passwd_buf_bytes", "limits.passwd_buf_bytes"), ("launcher.passwd_buf_cap_bytes", "limits.passwd_buf_cap_bytes")] {
+            assert_eq!(crate::defaults::num(launcher), crate::defaults::num(engine), "{launcher}");
+        }
+    }
+
+    #[test]
+    fn the_live_hook_names_match_the_shipped_settings() {
+        use crate::defaults::{list, num, text};
+        let home = text("routine.home_token");
+        let l = LIVE_HOOKS;
+        for f in l.hook_files {
+            assert!(list("routine.live_hook_files").contains(&format!("{home}/{f}").as_str()), "{f}");
+        }
+        assert_eq!(text("routine.live_hook_command_key"), l.command_key);
+        assert_eq!(text("routine.live_hook_marker"), l.marker);
+        assert_eq!(list("routine.live_hook_home_vars"), l.home_vars);
+        assert_eq!(text("routine.live_hook_tilde"), l.tilde);
+        assert_eq!(num("routine.live_hook_depth"), u64::from(l.depth));
+        assert_eq!(text("routine.installed_json"), format!("{home}/{}", l.registry));
+        assert!(text("routine.plugin_key").starts_with(&format!("{}@", l.plugin_name)));
+        assert_eq!(text("guardkit.claude_settings_file"), l.enabled_file);
+        assert_eq!(text("wake_watch.enabled_plugins_field"), l.enabled_key);
+    }
+
+    #[test]
+    fn the_role_guards_text_lists_cover_every_plugin_root_variable_and_the_flag() {
+        // the hook's defence-in-depth text check (#1141 P1-B) names every way the engine takes a plugin root (#1282 is the fix)
+        let env = crate::defaults::list("mesh_write.roles_guarded_env");
+        let covers = |name: &str| env.iter().any(|g| g.strip_suffix('*').map_or(*g == name, |prefix| name.starts_with(prefix)));
+        for name in ROOT_ENVS {
+            assert!(covers(name), "{name} is missing from mesh_write.roles_guarded_env");
+        }
+        assert!(crate::defaults::list("mesh_write.roles_guarded_flags").contains(&CLIENT_ROOT_ARG), "{CLIENT_ROOT_ARG}");
     }
 
     #[test]

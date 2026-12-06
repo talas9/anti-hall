@@ -582,6 +582,73 @@ pub(crate) fn link_installed(s: &Settings, state: &Path, binaries: &[&Path]) {
     }
 }
 
+/// The directory the install record (its plugin root, manifest pin and version fields) lives in: THE one resolver every launcher reader
+/// uses, the same directory the engine reads and writes it in (`bootstrap::owner_state_dir`, #1272): the account's own engine state
+/// directory, from the user database's home (never `HOME`) and never `AH_ENGINE_DIR`. `state` (the directory the environment names)
+/// stands in only when the user database has no home, or when the test-hooks variable is set (a test points the record at a scratch
+/// directory; no shipped run sets it). A parity test keeps this equal to the engine's.
+pub(crate) fn record_dir(state: &Path) -> PathBuf {
+    if crate::builtin::text("env.test_hooks").is_some_and(|v| env_nonempty(v).is_some()) {
+        return state.to_path_buf();
+    }
+    match (
+        passwd_home(),
+        crate::builtin::text("paths.base_dir"),
+        crate::builtin::text("paths.state_dir"),
+    ) {
+        (Some(home), Some(base), Some(dir)) => PathBuf::from(home).join(base).join(dir),
+        _ => state.to_path_buf(),
+    }
+}
+
+/// The real user's home directory from the user database (`getpwuid_r`), never `HOME`. The buffer starts at the system's size (else
+/// `launcher.passwd_buf_bytes`) and doubles on ERANGE up to `launcher.passwd_buf_cap_bytes`; any failure is `None`.
+fn passwd_home() -> Option<String> {
+    let cap = crate::builtin::num("launcher.passwd_buf_cap_bytes")? as usize;
+    // SAFETY: `sysconf` has no preconditions.
+    let size = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
+    let mut len = usize::try_from(size)
+        .ok()
+        .filter(|n| *n > 0)
+        .or_else(|| crate::builtin::num("launcher.passwd_buf_bytes").map(|n| n as usize))?
+        .min(cap);
+    loop {
+        let mut buf = vec![0u8; len];
+        // SAFETY: `passwd` is a plain C struct; zeroed storage is valid for this out-parameter.
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut out: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: record, buffer and result slot are valid for the thread-safe call.
+        let rc = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                &mut pwd,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &mut out,
+            )
+        };
+        if rc == libc::ERANGE && len < cap {
+            len = len.saturating_mul(2).min(cap);
+            continue;
+        }
+        if rc != 0 || out.is_null() || pwd.pw_dir.is_null() {
+            return None;
+        }
+        // SAFETY: on success pw_dir is NUL-terminated inside buf, which is still alive.
+        let dir = unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }
+            .to_string_lossy()
+            .into_owned();
+        return (!dir.is_empty()).then_some(dir);
+    }
+}
+
+/// Whether `root` is a usable plugin root: it holds the plugin's defaults index (what the engine's role gate requires of it).
+pub(crate) fn has_defaults_index(root: &Path) -> bool {
+    root.join(crate::builtin::CFG_REL_DIR)
+        .join(crate::builtin::CFG_MARKER_FILE)
+        .is_file()
+}
+
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on
 /// stderr and exits `install.explicit_fail_exit` when it did not install (anything but "already current").
 pub fn run(
@@ -1156,6 +1223,55 @@ pub fn platform_triple(s: &Settings, test: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_install_record_names_match_the_shipped_settings_and_the_engine() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults");
+        let s = Settings::load(&d);
+        assert_eq!(
+            s.text("updater.install_record_file"),
+            crate::builtin::INSTALL_RECORD_FILE
+        );
+        assert_eq!(
+            s.text("routine.state_file"),
+            crate::builtin::INSTALL_RECORD_FILE
+        );
+        assert_eq!(
+            crate::builtin::INSTALL_RECORD_FILE,
+            ah_core::bootstrap::INSTALL_FILE
+        );
+        assert_eq!(
+            crate::builtin::INSTALL_RECORD_ROOT_FIELD,
+            ah_core::bootstrap::INSTALL_ROOT_FIELD
+        );
+        assert_eq!(s.text("atomic.tmp_suffix"), ah_core::bootstrap::TMP_SUFFIX);
+    }
+
+    /// The launcher's readers resolve the install record's directory exactly as the engine's writers and role gate do (#1272, the
+    /// engine's `bootstrap::owner_state_dir`): the user database's home, never `HOME` or `AH_ENGINE_DIR`.
+    #[test]
+    fn the_record_directory_is_the_engines_owner_state_directory() {
+        assert!(
+            std::env::var_os("AH_ENGINE_TEST_HOOKS").is_none(),
+            "the test-hooks variable redirects the resolver; unset it to run this test"
+        );
+        // the account's home as the shell resolves `~user` (the user database, independent of `HOME`)
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg("eval echo \"~$(id -un)\"")
+            .env("HOME", "/scratch/not-the-home")
+            .output()
+            .unwrap();
+        let home = String::from_utf8(out.stdout).unwrap().trim().to_string();
+        assert!(
+            home.starts_with('/') && home != "/scratch/not-the-home",
+            "{home}"
+        );
+        let engine = Path::new(&home).join(".anti-hall").join("ah-engine");
+        let elsewhere = Path::new("/scratch/state-override");
+        assert_eq!(record_dir(elsewhere), engine);
+        assert_ne!(record_dir(elsewhere), elsewhere);
+    }
 
     #[test]
     fn restore_prepares_the_backup_before_replacing_a_live_binary() {

@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	163486	f3bc4950948627f7f93dd8b9ea3812563912a7b60b5d74d99380be42cbc85a19
+engine.toml	165680	dccadbeb6d74c49fa17ff6940a531cae956a0ae4dbad88760cb36365b4541a84
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -85,6 +85,10 @@ value = "AH_ENGINE_NOSPAWN"
 [env.test_hooks]
 doc = "When set, the daemon accepts the test-only control verbs (sleep, stall, panic). Never set in production."
 value = "AH_ENGINE_TEST_HOOKS"
+
+[env.test_terminal]
+doc = "Test builds only (the `test-hooks` feature, which a shipped binary refuses): when set, the process counts as run from a human's terminal for the install record (a test cannot own a controlling terminal). A shipped build reads the real controlling terminal ([roles.tty_device]) and ignores this variable."
+value = "AH_ENGINE_TEST_TERMINAL"
 
 [env.plugin_root]
 doc = "Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins)."
@@ -2156,6 +2160,10 @@ value = "--source"
 doc = "The engine flag that makes the routine act (without it, it only plans)."
 value = "--yes"
 
+[updater.engine_flag_auto]
+doc = "The engine flag that marks an automatic run (passed through from `ah-hook update --auto`): the routine then never moves the install record's plugin root (#1272). Equals `routine.flag_auto`."
+value = "--auto"
+
 [updater.engine_flag_force]
 doc = "The engine flag that allows a downgrade (passed through from `ah-hook update --force`)."
 value = "--force"
@@ -2173,7 +2181,7 @@ doc = "Name, inside the updater's scratch directory, of the staging directory ha
 value = "stage"
 
 [updater.install_record_file]
-doc = "The install record the routine writes in the state directory ({version, sha, source, ...}); the automatic updater reads its `source`."
+doc = "The install record the routine writes in the state directory ({version, sha, source, ...}); the automatic updater reads its `source`. Its plugin root is only ever the host's OWN (a host plugin-root variable or the checkout the binary was built in, never `AH_ENGINE_PLUGIN_ROOT`, `--plugin-root`, `--root` or `AH_DEPLOY_*`); a run with no host root keeps the recorded one. Known gap (#1282): a Codex hook names the plugin to the thin client in no host variable when the Codex host sets no `PLUGIN_ROOT`, so neither the thin client's start nor `install-codex` (run from a plain terminal) records a root there; the record then names none and the lineage Primary proof stays off (fail safe: the role gate runs as before the proof). The owner records it by running `install-codex` with the host's `PLUGIN_ROOT` naming the plugin."
 value = "install.json"
 
 [updater.routine_feature]
@@ -2424,6 +2432,18 @@ doc = "Bound on the launcher's probe connection to the daemon socket (it only te
 value = 50
 min = 1
 unit = "ms"
+
+[launcher.passwd_buf_bytes]
+doc = "The thin client's initial getpwuid_r buffer size when sysconf(_SC_GETPW_R_SIZE_MAX) reports no positive size, for the install record's directory (the user database's home, never HOME: the engine's own limits.passwd_buf_bytes, which a test keeps equal). ERANGE retries double it up to launcher.passwd_buf_cap_bytes."
+value = 16384
+min = 1024
+unit = "bytes"
+
+[launcher.passwd_buf_cap_bytes]
+doc = "The thin client's getpwuid_r buffer cap (the engine's limits.passwd_buf_cap_bytes, which a test keeps equal): the initial size is capped here and ERANGE retries stop here, failing closed."
+value = 1048576
+min = 1024
+unit = "bytes"
 
 [launcher.spawn_retry_max]
 doc = "How many times the launcher retries starting the engine when the start itself failed for a transient reason (resource exhaustion, binary busy). Never after the engine was started."
@@ -3053,12 +3073,12 @@ doc = "Staging subdirectory retaining release copies replaced while preserving o
 value = "owner-release-copies"
 
 [updater.live_install_cmd]
-doc = "Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy. JSON reports installed.deploy for exact rollback."
-value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "--deploy-dir", "{deploy}", "--json"]
+doc = "Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy, auto (`--auto` for an automatic run, which never moves the install record's plugin root, #1272; an owner's run drops it). JSON reports installed.deploy for exact rollback."
+value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "{auto}", "--deploy-dir", "{deploy}", "--json"]
 
 [updater.live_rollback_cmd]
-doc = "Restore the exact native deployment journal after a later live verification failure. Placeholders: engine, deploy."
-value = ["{engine}", "update", "--rollback", "--deploy-dir", "{deploy}", "--yes"]
+doc = "Restore the exact native deployment journal after a later live verification failure. Placeholders: engine, deploy, auto (as in updater.live_install_cmd)."
+value = ["{engine}", "update", "--rollback", "--deploy-dir", "{deploy}", "--yes", "{auto}"]
 
 [updater.defaults_path]
 doc = "Owner-editable defaults directory relative to the plugin root, used to identify unchanged defaults by their prior release manifest."
@@ -3069,8 +3089,8 @@ doc = "The prior release SHA manifest used to distinguish owner defaults edits f
 value = "engine/defaults.pristine/index.sha256"
 
 [updater.live_restore_cmd]
-doc = "Transactional application of a previous bundle for an explicit live rollback. Placeholders: engine, stage, tree, deploy. The explicit rollback permits the older engine version."
-value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "--force", "--deploy-dir", "{deploy}", "--json"]
+doc = "Transactional application of a previous bundle for an explicit live rollback. Placeholders: engine, stage, tree, deploy, auto (as in updater.live_install_cmd). The explicit rollback permits the older engine version."
+value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "{auto}", "--force", "--deploy-dir", "{deploy}", "--json"]
 
 [updater.pristine_path]
 doc = "The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent."
@@ -3328,7 +3348,7 @@ doc = "The event-log code of the line written when the scheduled client plugin c
 value = "skipped"
 |AH-END
 |AH-ENTRY-0
-entry_audit.toml	21476	22a458811f4a9e3c02273d019f716cccee8019a3f00c3e5d74955faf3f1f40f5
+entry_audit.toml	22202	3b3a61e71178eef2095586428532103d444d1fb25c1e35ad41e17037c750edc7
 # ah-engine shipped defaults for `ah-engine audit entry-paths`: the mechanical inspection that no js/sh/wrong-entry leftover ships.
 # Owner design rule: no js and no sh in the plugin except the installer hooks/install.sh; `ah-hook` is only the hook trigger (hooks.json
 # runs `ah-hook <Event>`); every agent-facing command calls the engine directly (`ah-engine <verb>`); the QuickJS logic files under
@@ -3431,6 +3451,8 @@ value = [
   { section = "commands", path = '(^|/)engine/defaults/script_shared\.toml$', rule = "hook-verb", text = '^value = "(?:anti-hall: )?guard scripts failed to load \(\{why\}\)\. Permitted read-only tools and engine repair commands remain available; risky calls remain held\. Run `ah-engine doctor --repair` \(or `ah-hook doctor --repair`\)(?: to check and repair the guards)?\."$', reason = "the two guard-load repair notices: the thin client ships its own doctor --repair entry, which works when the engine cannot answer and is admitted by script.load_repair_programs; other hook verbs remain forbidden" },
   { section = "commands", path = '(^|/)engine/defaults/doctor\.toml$', rule = "hook-verb", text = 'ah-hook install -v', reason = "the fix the doctor's two engine-cannot-load-its-settings messages name: they fire exactly when the engine cannot answer, so the thin client's `install` verb is the only command available; not an `ah-engine` verb" },
   { section = "commands", path = '(^|/)engine/defaults/doctor\.toml$', rule = "hook-verb", text = 'running `ah-hook statusline`', reason = "names the status line command the thin client runs (`ah-hook statusline`, set in the user's statusLine setting): the doctor counter's description of what it checks, not a CLI an agent is told to run" },
+  { section = "commands", path = '(^|/)engine/defaults/doctor\.toml$', rule = "hook-verb", text = 'no statusLine runs `ah-hook statusline`', reason = "the stale-context message names the status line command the thin client runs (set in the user's statusLine setting) so the owner can point it back: a description of that setting, not a CLI an agent is told to run" },
+  { section = "commands", path = '(^|/)engine/defaults/roles\.toml$', rule = "hook-verb", text = '`ah-hook update --help`', reason = "the help-only doc names the thin client's own `update --help` request, which the role and owner-verb locks let pass like `ah-engine update --help`: documentation of the exempt list, not a command an agent is told to run" },
   { section = "commands", path = '(^|/)skills/activate/SKILL\.md$', rule = "hook-verb", text = 'ah-hook install', reason = "describes the installer handing over to the thin client's `install` verb (the installer path, not an agent-facing command)" },
   { section = "commands", path = '(^|/)engine/defaults/routine\.toml$', text = 'bin/(devswarm|wake-watch)', reason = "legacy recognition: the launcher shims an older install wrote, listed so the legacy sweep can move them aside; nothing runs them" },
   { section = "commands", path = '(^|/)engine/defaults/(engine|slcfg)\.toml$', text = 'ah-run\.sh', reason = "legacy recognition: the launcher name an earlier installer wrote into a statusLine command, matched so the migration can rewrite it to the thin client's command" },

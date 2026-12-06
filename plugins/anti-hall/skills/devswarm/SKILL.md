@@ -1443,7 +1443,7 @@ CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSW
 
 ### Orca (active by default)
 
-**Known limitation:** a non-spoofable Primary proof (#1141) is still open; Orca ships active alongside DevSwarm regardless (owner decision 2026-12-04).
+**Known limitation:** the Orca Primary proof (#1141, macOS) is hardened, not unforgeable: an agent running as the owner's account can still edit the user-writable host script (`daemon-entry.js`) and take over the real host after its next restart, a subagent of the Primary proves as the Primary, and a double-forked process looks like a plain terminal. Orca ships active alongside DevSwarm (owner decision 2026-12-04).
 
 Ships active (`active = true`); an owner can switch it off through the trusted override. Verified by the Orca 1.4.287 live run on 2026-12-03. The file encodes:
 

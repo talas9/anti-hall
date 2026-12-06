@@ -144,6 +144,13 @@ fn a_workspace_childs_self_only_refusal_never_stands_aside_it_asks_its_primary()
 fn run(argv: &[&str], extra: &[(&str, &str)]) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
+    // the engine's install record naming the plugin under test (#1282: the role gate reads the installed plugin)
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    let record = serde_json::json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: plugin().display().to_string(),
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(&plugin()),
+    });
+    std::fs::write(dir.join("state").join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
     let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
@@ -448,7 +455,7 @@ fn owner_allowlist_case(require_lookup: bool) {
     let lib = home.join(".anti-hall/logic/lib");
     std::fs::create_dir_all(&lib).unwrap();
     let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true,
-        "requireResolvedLookup": require_lookup, "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
+        "requireResolvedLookup": require_lookup, "agentOwnerAllow": ["devswarm archive"]});
     std::fs::write(lib.join("zz-allowlist-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
     let cwd = home.display().to_string();
     let me = format!("of-allowlist-{}", std::process::id());
@@ -563,6 +570,44 @@ fn a_failed_combined_mint_retries_with_only_the_needed_calls() {
     std::fs::remove_dir_all(&home).ok();
     ownerforce::set_anchor_override(None);
     ownerforce::set_nested_override(None);
+}
+
+/// #1141 Opus P3: the hook's lock lift mirrors `roles::allowed_via_owner_allowlist`. Under an active lineage proof the hook cannot run
+/// the daemon's process proof, so a listed form (`[role] proven_primary_verbs`, sent as `agentOwnerAllow`) of a caller that is not a
+/// child passes the lock at the hook whatever `require_resolved_lookup` says (the command line proves it or refuses it); without a
+/// proof the role lookup must resolve the Primary. An unlisted form and a child stay refused.
+#[test]
+fn under_an_active_proof_the_hook_defers_a_listed_form_to_the_command_line() {
+    use ah_engine::{checks::Verdict, script};
+    init();
+    arm_capturing();
+    let base = crate::common::testtmp::path(format!("owner-force-proof-{}", std::process::id()));
+    let me = format!("of-proof-{}", std::process::id());
+    let opts = json!({"plugin_root": plugin().display().to_string()});
+    // each case gets its own home (its own lib stand-in), so no loaded script is reused across cases
+    let case = std::cell::Cell::new(0);
+    let guard = |role: &str, proof: bool, cmd: &str| {
+        case.set(case.get() + 1);
+        let home = base.join(case.get().to_string());
+        let lib = home.join(".anti-hall/logic/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let cwd = home.display().to_string();
+        let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": role, "ownerAgentLock": true,
+            "requireResolvedLookup": false, "proofActive": proof, "agentOwnerAllow": ["devswarm archive"]});
+        std::fs::write(lib.join("zz-proof-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
+        let p = guard_payload(cmd, &me, &cwd, json!({}));
+        let env = RequestEnv::from_pairs([("HOME", cwd.clone()), ("PATH", std::env::var("PATH").unwrap_or_default())]);
+        match script::run_forced("engine-role-guard", &p, &opts, "PreToolUse", &env).unwrap().unwrap() {
+            Verdict::Exact(x) => (x.code == 2, format!("{}{}", x.out, x.err)),
+            other => (false, format!("{other:?}")),
+        }
+    };
+    let (blocked, text) = guard("primary", true, "ah-engine devswarm archive --id w");
+    assert!(!blocked, "under a proof the listed form goes on to the command line's proof: {text}");
+    assert!(guard("primary", false, "ah-engine devswarm archive --id w").0, "no proof: the lookup must have resolved the Primary");
+    assert!(guard("primary", true, "ah-engine devswarm prune").0, "an unlisted form stays locked");
+    assert!(guard("child", true, "ah-engine devswarm archive --id w").0, "a child stays locked");
+    std::fs::remove_dir_all(&base).ok();
 }
 
 /// Review P0-1 (d): an engine call whose name the shell builds from a variable, quotes or escapes is still found: its role refusal
@@ -935,4 +980,38 @@ fn the_build_check_fails_a_build_carrying_test_hooks_and_passes_a_clean_one() {
     let (code, _) = run("missing.json", None);
     assert_eq!(code, Some(1), "an unreadable message file fails");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// #1282 R7 P0: `install-codex --global --root <dir>` is refused to every agent at the hook, the main session included (no harness
+/// lock needed), and the owner's forced call runs: a typed prompt mints a grant for the exact call, the command line's gate refuses it
+/// (an agent caller, whatever the harness) and stands aside for that grant once.
+#[test]
+fn the_global_codex_installer_is_owner_only_for_the_main_agent_and_runs_owner_forced() {
+    init();
+    arm_capturing();
+    ownerforce::set_anchor_override(Some(ME));
+    ownerforce::set_nested_override(Some(false));
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-codex-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let cwd = home.display().to_string();
+    let me = format!("of-codex-{}", std::process::id());
+    let args: Vec<String> = ["--global", "--root", "/tmp/x"].iter().map(|s| s.to_string()).collect();
+    let line = format!("ah-engine install-codex {}", args.join(" "));
+    for extra in [json!({}), json!({"agent_id": "a1", "agent_type": "general-purpose"})] {
+        let (blocked, text) = guard_in_process(&guard_payload(&line, &me, &cwd, extra.clone()), &home);
+        assert!(blocked && text.contains("rewrites the host's own hook settings") && text.contains(ownerforce::flag()), "{extra}: {text}");
+        // the owner asked: one grant for the exact call, used once by the command line
+        ownerforce::record_prompt(&me, "reinstall the codex hooks");
+        let (blocked, text) = guard_in_process(&guard_payload(&format!("{line} --owner-force"), &me, &cwd, extra.clone()), &home);
+        assert!(!blocked, "{extra}: {text}");
+        let consume = |verb: &str, a: &[String]| ownerforce::consume(verb, a, "", &cwd);
+        let judged = roles::check_agent_owner_form("install-codex", &args, true, &|_| false).map_err(|m| (77, m));
+        assert!(judged.is_err());
+        assert_eq!(roles::forced_gate("install-codex", &args, true, false, judged.clone(), &consume), Ok(()), "{extra}");
+        assert!(roles::forced_gate("install-codex", &args, true, false, judged, &consume).is_err(), "{extra}: one shot");
+    }
+    // a project install by the main agent is not refused at the hook
+    let (blocked, text) = guard_in_process(&guard_payload(&line.replace("--global --root /tmp/x", "--dry-run"), &me, &cwd, json!({})), &home);
+    assert!(!blocked, "{text}");
+    ownerforce::set_anchor_override(None);
 }

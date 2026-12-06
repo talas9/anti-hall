@@ -48,6 +48,23 @@ pub fn set_value(text: &str, section: &str, value: &str) -> String {
 }
 
 impl Env {
+    /// Fake host hook settings in the scratch HOME (#1282): the Codex global hooks file, whose command names `root`'s hook wrapper,
+    /// the one source of the root the install record may name.
+    #[allow(dead_code)] // not every test binary that includes this module records an install root
+    pub fn host_hooks(&self, root: &Path) {
+        let f = self.home.join(".codex/hooks.json");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let cmd = format!(
+            "exec sh \"{}/hooks/install.sh\" Stop --host codex",
+            root.display()
+        );
+        std::fs::write(
+            &f,
+            format!("{{\"hooks\":{{\"Stop\":[{{\"hooks\":[{{\"command\":{cmd:?}}}]}}]}}}}"),
+        )
+        .unwrap();
+    }
+
     pub fn new(tag: &str) -> Env {
         let n = N.fetch_add(1, Ordering::SeqCst);
         let dir = PathBuf::from(format!("/tmp/ahl-{}-{n}-{tag}", std::process::id()));
@@ -139,6 +156,7 @@ impl Env {
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
             .env("AH_ENGINE_WRAPPER_DIAG", self.dir.join("diag"))
             // a generous default budget: the tests run next to builds on a loaded machine; tests about time set their own

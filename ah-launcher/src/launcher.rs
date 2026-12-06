@@ -2039,11 +2039,7 @@ fn plugin_root(args: &[String], env_names: &[String]) -> Option<PathBuf> {
         .map(canonical)
 }
 
-fn has_defaults_index(root: &Path) -> bool {
-    root.join(builtin::CFG_REL_DIR)
-        .join(builtin::CFG_MARKER_FILE)
-        .is_file()
-}
+use crate::install::has_defaults_index;
 
 /// The plugin root the install record names, for a hook run with no plugin root of its own (no flag, no host variable, and the
 /// binary not inside a plugin): the same fallback the engine uses, so the shipped settings are read instead of the built-in copy.
@@ -2055,7 +2051,10 @@ fn installed_plugin_root() -> Option<PathBuf> {
             .join(builtin::text("paths.base_dir")?)
             .join(builtin::text("paths.state_dir")?),
     };
-    let text = std::fs::read_to_string(dir.join(builtin::INSTALL_RECORD_FILE)).ok()?;
+    let text = std::fs::read_to_string(
+        crate::install::record_dir(&dir).join(builtin::INSTALL_RECORD_FILE),
+    )
+    .ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let root = PathBuf::from(record.get(builtin::INSTALL_RECORD_ROOT_FIELD)?.as_str()?);
     has_defaults_index(&root).then(|| canonical(root))

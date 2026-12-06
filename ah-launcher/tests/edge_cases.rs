@@ -1072,6 +1072,7 @@ fn many_launchers_at_once_do_not_corrupt_each_other() {
                 .env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", home)
+                .env("AH_ENGINE_TEST_HOOKS", "1")
                 .env("AH_WRAPPER_TEST", "1")
                 .env("AH_ENGINE_BIN", e)
                 .env("AH_HOOK_TIMEOUT_MS", "8000")

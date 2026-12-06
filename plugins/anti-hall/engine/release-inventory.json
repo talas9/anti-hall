@@ -192,6 +192,7 @@
   "engine/defaults/pair_rule.toml",
   "engine/defaults/post_update.toml",
   "engine/defaults/prefilter.toml",
+  "engine/defaults/primary_proof.toml",
   "engine/defaults/procwatch.toml",
   "engine/defaults/prompt_emit.toml",
   "engine/defaults/push_cadence.toml",

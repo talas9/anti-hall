@@ -379,6 +379,17 @@ pub fn lookup_in<'a>(
     lookup_fields(h, table, cwd, None, runner, sink)
 }
 
+/// Every row of read op `op` (target `{id}` = `target` when given), run as a [`Caller::Lookup`] on the known-location CLI under
+/// [`lookup_env`] with no working directory: the daemon's own question (the lineage Primary proof's session -> checkout check), never
+/// answered from a cache or the caller's environment. `None` when the op is unavailable, held or fails.
+pub fn lookup_rows(h: &Harness, table: &Table, op: &str, target: Option<&str>, runner: &dyn Runner, sink: &dyn Sink) -> Option<Vec<Value>> {
+    let env = lookup_env()?;
+    let args = target.map(|t| (defaults::text("harness.proof_target_arg").to_string(), t.to_string())).into_iter().collect();
+    let req = Request { op, args, passthrough: Vec::new(), caller: Caller::Lookup, env: &env, cwd: None, own_bin: false, known_bin_only: true };
+    let out = run_attributed(h, table, &req, runner, sink, None, Some("bypass"));
+    out.ok.then_some(out.rows)
+}
+
 /// A hook supplies its payload cwd to checks that omit one so the CLI resolves the caller's workspace.
 pub(super) fn lookup_fields<'a>(
     h: &'a Harness,
