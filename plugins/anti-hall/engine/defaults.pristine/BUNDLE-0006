@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	104658	68fb1022dc81e99056cf6fc52c409eadd51f78469155c50f8a85eed2aa5ee19a
+dispatch.toml	104762	5fd837848cb6c39c51d7c618ed7824d924a1cbe6cdb7f0aeb58bdc9f1c7d0623
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -689,6 +689,7 @@ value = [
   { id = "task-pair-guard:post", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
   { id = "dispatch-tier", matcher = "TaskCreate|TaskUpdate", timeout = 10, check = "dispatch-tier" },
   { id = "tasklist-hygiene:post", matcher = "TaskCreate|TaskUpdate", timeout = 10, check = "tasklist-hygiene" },
+  { id = "uncommitted-guard:post", matcher = "TaskUpdate", timeout = 10, check = "uncommitted-guard" },
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "advisor-guard:pass", matcher = "Bash", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },

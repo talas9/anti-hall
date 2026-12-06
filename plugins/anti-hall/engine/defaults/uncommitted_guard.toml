@@ -1,7 +1,8 @@
 # Uncommitted-work guard (GH #270): a subagent's worktree may hold only so many uncommitted lines. Past the soft line the agent is warned
 # (at most once per git.soft_warn_every_ms); past the hard line git.max_uncommitted_lines its Edit, Write, MultiEdit and apply_patch calls
 # are blocked with "commit first" (commits stay allowed: only edits are matched). The decision logic is engine/logic/uncommitted-guard.js;
-# every number, argument, pattern and text is here (D88).
+# every number, argument, pattern and text is here (D88). GH #1297: a subagent that marks a task completed (PostToolUse TaskUpdate)
+# while files it edited hold uncommitted lines is told once per task to commit (uncommitted.sw_task_done); that path never blocks.
 
 [uncommitted.sw]
 doc = "Warn about uncommitted subagent work. Off lets a subagent leave work uncommitted (default on)."
@@ -13,15 +14,15 @@ value = "uncommitted-guard"
 
 [uncommitted.summary]
 doc = "One-line description of the uncommitted-guard check in the generated reference."
-value = "Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first)."
+value = "Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first). PostToolUse on TaskUpdate: one commit nudge per completed task while edited files hold uncommitted lines (GH #1297)."
 
 [git.max_uncommitted_lines]
-doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line."
-value = 300
+doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line. GH #1297: 700 (300 blocked too early; the per-task commit nudge carries the routine reminder)."
+value = 700
 
 [git.soft_uncommitted_lines]
-doc = "Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line."
-value = 200
+doc = "Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line. GH #1297: 500."
+value = 500
 
 [uncommitted.agent_field]
 doc = "Hook payload field that names a subagent; a call without it is the main session and is never judged."
@@ -134,3 +135,39 @@ value = "Bash"
 [uncommitted.argv_toplevel]
 doc = "Git arguments ({dir} is the directory) that print the repository top level; edited files outside it are not counted."
 value = ["-C", "{dir}", "rev-parse", "--show-toplevel"]
+
+# ---- GH #1297: commit nudge at task completion -----------------------------------------------------------
+
+[uncommitted.sw_task_done]
+doc = "Where the switch of the task-completion commit nudge is read from (guards.uncommittedTaskNudge, default on). A subagent that marks a task completed (PostToolUse on uncommitted.task_tool) while the files it edited hold at least uncommitted.task_done_min_lines uncommitted lines is told once per task to commit. It never blocks. Off: no nudge."
+value = { section = "guards", key = "uncommittedTaskNudge", env = "ANTIHALL_UNCOMMITTED_TASK_NUDGE", option = "", default = true }
+
+[uncommitted.task_tool]
+doc = "The tool name of a task update: its PostToolUse call is where the task-completion commit nudge is judged."
+value = "TaskUpdate"
+
+[uncommitted.task_id_key]
+doc = "The task update's tool_input key that names the task."
+value = "taskId"
+
+[uncommitted.task_status_key]
+doc = "The task update's tool_input key that holds the new status."
+value = "status"
+
+[uncommitted.task_done_statuses]
+doc = "Statuses (lower case) of a task update that count as completing the task for the commit nudge."
+value = ["completed"]
+
+[uncommitted.task_done_min_lines]
+doc = "Least uncommitted lines (in the files this subagent edited) for the task-completion commit nudge."
+value = 1
+min = 1
+
+[uncommitted.task_nudged_max]
+doc = "Most task ids remembered per agent and directory as already nudged (the newest are kept), so each task is nudged once."
+value = 100
+min = 1
+
+[uncommitted.msg_task_done]
+doc = "The task-completion commit nudge. Placeholders: {task} the task id, {lines} uncommitted lines in the files this subagent edited."
+value = "⚠️ Do now: task {task} is completed but {lines} lines you edited are uncommitted. Commit YOUR changes locally (git add <the files you edited>, then git commit) before the next item; push only to open or update the PR, for CI or review fixes, or under a handover/respawn order."
