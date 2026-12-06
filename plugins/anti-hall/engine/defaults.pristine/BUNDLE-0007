@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	163250	a968a9eb489298fc2523564596d8bedd119226424f9fef0a4ad8152c494c4f9f
+engine.toml	163486	f3bc4950948627f7f93dd8b9ea3812563912a7b60b5d74d99380be42cbc85a19
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -435,8 +435,8 @@ doc = "The word that selects the resident set for `daemon.mem_metric`."
 value = "rss"
 
 [daemon.rss_cap_kb]
-doc = "Memory plan C phase 0 (2026-11-08): the restart cap sits STRICTLY ABOVE the hard memory limit (mem.global_hard_bytes, 200 MB = 204800 KB), at 256 MB (262144 KB). Owner decision 2026-10-23 put it AT the hard limit, never below it; with the two equal the hard-limit path (recycle every holder, restart only if still over after mem.global_restart_after_s) never ran, because the cap fired first: a transient of 40-90 MB for under half a second while a large transcript was scanned (39 of 40 live cap restarts) restarted the daemon (#636). Now a transient is absorbed by the hard path and the cap is only the absolute backstop. Memory cap, compared with the figure `daemon.mem_metric` selects (default: the footprint, not the resident set); above it the daemon drains and exits cleanly and the next call starts a fresh one; 0 = none. The measurement below is of the resident set. Set from measurement, not guessed (DECISIONS.md 1.111, 2026-10-09): on the real-payload replay (2,113 recorded hook calls, unpaced, isolated home) the engine with 16 scripted checks sits at 69 MB after one pass and 78 MB after three (jemalloc, aarch64-apple-darwin), and at 102 MB after one pass with the system allocator (the x86_64-apple-darwin and musl builds, measured as a system-allocator build on this Mac); the live heap is 45-52 MB. The engine before the scripted checks (live4) measured 62 and 68 MB on the same replay, so the previous 64 MB cap (set from a synthetic soak with a 16-18 MB live heap) sat inside the steady state of both: the daemon restarted 4 times in 600 s and the crash-loop breaker sent every hook to Node. The cap sits above the larger figure with room for the slow growth both builds show on repeated passes (about 1.5 MB per 1,000 calls), so only real growth trips it."
-value = 262144
+doc = "2026-12-06: the hard memory limit moved to 300 MB (mem.global_hard_bytes = 307200 KB), so the cap moved from 256 MB (262144 KB) to 400 MB (409600 KB), still STRICTLY ABOVE it (measured footprint over 24 h, n=57115: p99 187.3 MB, max 566.6 MB transient). Memory plan C phase 0 (2026-11-08): the restart cap sits STRICTLY ABOVE the hard memory limit (then 200 MB = 204800 KB), at 256 MB (262144 KB). Owner decision 2026-10-23 put it AT the hard limit, never below it; with the two equal the hard-limit path (recycle every holder, restart only if still over after mem.global_restart_after_s) never ran, because the cap fired first: a transient of 40-90 MB for under half a second while a large transcript was scanned (39 of 40 live cap restarts) restarted the daemon (#636). Now a transient is absorbed by the hard path and the cap is only the absolute backstop. Memory cap, compared with the figure `daemon.mem_metric` selects (default: the footprint, not the resident set); above it the daemon drains and exits cleanly and the next call starts a fresh one; 0 = none. The measurement below is of the resident set. Set from measurement, not guessed (DECISIONS.md 1.111, 2026-10-09): on the real-payload replay (2,113 recorded hook calls, unpaced, isolated home) the engine with 16 scripted checks sits at 69 MB after one pass and 78 MB after three (jemalloc, aarch64-apple-darwin), and at 102 MB after one pass with the system allocator (the x86_64-apple-darwin and musl builds, measured as a system-allocator build on this Mac); the live heap is 45-52 MB. The engine before the scripted checks (live4) measured 62 and 68 MB on the same replay, so the previous 64 MB cap (set from a synthetic soak with a 16-18 MB live heap) sat inside the steady state of both: the daemon restarted 4 times in 600 s and the crash-loop breaker sent every hook to Node. The cap sits above the larger figure with room for the slow growth both builds show on repeated passes (about 1.5 MB per 1,000 calls), so only real growth trips it."
+value = 409600
 env = "AH_ENGINE_RSS_CAP_KB"
 unit = "KB"
 
@@ -3257,7 +3257,7 @@ doc = "Engine currency: compare the running engine's commit and plugin files wit
 value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-engine_update.toml	2500	df00dd194b76c68415da764067f9ce775698746cb8b823997b9dc25800599678
+engine_update.toml	4483	38e264a55eddc6e6adf469b8960f70d2c7b81a4f67eff2ce6a87077d595282b5
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
 # The engine has no network code. `engine-update` only hands its arguments to the thin client's updater (`ah-engine update`), so a
@@ -3286,6 +3286,46 @@ value = "engine-update: the thin client is not installed: {path}\n  state: nothi
 [engine_update.msg_spawn_failed]
 doc = "Printed when the thin client cannot be started. Placeholders: {path}, {why}."
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
+
+[engine_update.auto_flag]
+doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
+value = "--auto"
+
+[engine_update.dry_flag]
+doc = "A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped)."
+value = "--dry-run"
+
+[engine_update.no_plugin_flag]
+doc = "A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped)."
+value = "--no-plugin"
+
+[engine_update.log_kind]
+doc = "The event-log kind of the line written after the scheduled client plugin check re-registered the client."
+value = "client_update"
+
+[engine_update.log_code_client]
+doc = "The event-log code of that line."
+value = "registered"
+
+[engine_update.msg_client_skipped]
+doc = "The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}."
+value = "engine-update --auto: the client plugin check was skipped, the updater refused the call (exit {code})"
+
+[engine_update.log_code_failed]
+doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
+value = "failed"
+
+[engine_update.client_checked_file]
+doc = "File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s."
+value = "client-checked"
+
+[engine_update.usage_exit]
+doc = "The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check."
+value = 2
+
+[engine_update.log_code_skipped]
+doc = "The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error)."
+value = "skipped"
 |AH-END
 |AH-ENTRY-0
 entry_audit.toml	21476	22a458811f4a9e3c02273d019f716cccee8019a3f00c3e5d74955faf3f1f40f5

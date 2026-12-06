@@ -154,6 +154,9 @@ pub fn plan_forward_archived(
     max_age_ms: f64,
     allow_archived_dest: bool,
 ) -> R<(Option<Unit>, ArchivedForward)> {
+    if super::fold::instance_conflict(home, id, survivor) {
+        return Ok((None, ArchivedForward { forwarded: 0, stale: 0, status: defaults::text("mesh_write.instance_protected_status").into() }));
+    }
     let rd = view::reader(home, store)?;
     let rows = view::registry(home, store)?;
     let cur = view::cursor_rows(&rd, id)?;

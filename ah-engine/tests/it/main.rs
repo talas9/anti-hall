@@ -37,6 +37,7 @@ mod scan_upward;
 mod shipped_state_dir;
 mod tasks_cache;
 mod transcript_support;
+mod uncommitted_task_nudge;
 
 mod agent_cli;
 mod agent_scan_kept;

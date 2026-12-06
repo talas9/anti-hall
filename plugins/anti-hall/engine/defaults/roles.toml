@@ -73,12 +73,28 @@ doc = "Command-line flags whose value names a workspace; a workspace child may o
 value = ["--id", "--workspace", "--builder"]
 
 [roles.bash_re]
-doc = "Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words)."
+doc = "Finds an engine invocation (`ah-engine`, or `ah-hook <verb>` which runs it) in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts unless that text is a known program's text argument (roles.text_programs)."
 value = "(?:^|[\\s;&|(\"'`])(?:\\S*/)?(?:ah-engine|ah-hook)(?:[\\s\"'`)]|$)"
 
 [roles.script_words]
-doc = "Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text."
+doc = "Commands besides the shells of git.shell_verbs whose heredoc is itself a script, so the owner-force normalisation (roles.engineCalls) reads an engine call in it; any other heredoc (`cat > notes.md <<'EOF'`) is text there. The role guard reads quoted text by roles.text_programs instead."
 value = ["eval"]
+
+[roles.text_programs]
+doc = "#1289: the programs whose quoted argument may be plain text naming an engine verb (a gh issue body, a commit message). An allowlist that fails closed: quoted text counts as no engine call ONLY when it is an argument of one of these, written as the plain first word of its simple command (no `$`, backtick, quote, backslash, path, wrapper or assignment), for a program of roles.text_flags only as the value of one of its text flags, and the command line has no heredoc, here-string (`<<<`), pipe, redirect (a file-descriptor duplication such as `2>&1` is none) or command substitution, no `$'...'` quoting anywhere (its escaped quote is not read), and every simple command on it is a plain program of this list (a gh or git one with a subcommand of roles.text_flags) or of roles.text_chain_programs. Any other quoted engine name is a candidate engine call and the role check applies."
+value = ["gh", "git", "echo", "printf", "grep"]
+
+[roles.text_flags]
+doc = "#1289: per program of roles.text_programs, per subcommand (the word after the program), the flags whose value is text (`gh issue create --body \"...\"`, `git commit -m \"...\"`, also as `--body=\"...\"`, `-m\"...\"`, and a bundle of single-letter flags ending in a listed short flag, `git commit -am \"...\"`). A quoted argument of such a program counts as text only as one of these values; a subcommand not listed here voids the exemption for the whole command line. Programs not listed here (echo, printf, grep) take any quoted argument as text."
+value = { gh = { issue = ["--title", "--body", "-t", "-b", "--message", "-m"], pr = ["--title", "--body", "-t", "-b", "--message", "-m"] }, git = { commit = ["-m", "--message"], log = ["--grep"], tag = ["-m"] } }
+
+[roles.text_chain_programs]
+doc = "#1289: programs that may stand as another simple command on a command line whose quoted text is exempt by roles.text_programs (`cd repo && git commit -m \"...\"`): they read no quoted text as a script. Any other program there voids the exemption."
+value = ["cd"]
+
+[roles.help_args]
+doc = "A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list."
+value = ["--help"]
 
 [roles.refuse_exit]
 doc = "Exit status of the command line when the caller's role may not run the verb."

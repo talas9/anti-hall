@@ -1,6 +1,6 @@
 [package]
 name = "ah-engine"
-version = "0.3.47"
+version = "0.3.49"
 publish = false
 edition.workspace = true
 default-run = "ah-engine"
@@ -48,6 +48,10 @@ tikv-jemalloc-sys = { workspace = true }
 # Developer diagnostics only (never in a release build): `ah-engine diag heap` reports heap peak/current bytes per check,
 # measured with the dhat allocator. Off by default; see docs/DEVELOPMENT.md.
 diag = ["dep:dhat", "ah-ops/diag"]
+# Developer heap profiling only (never default, never a release build): compiles jemalloc's sampling profiler in, so a scratch
+# daemon run with `_RJEM_MALLOC_CONF=prof:true,lg_prof_sample:19,prof_prefix:<dir>/jeprof` writes heap dumps for `jeprof --base`.
+# Inert unless that variable turns it on. See docs/DEVELOPMENT.md ("Heap profiling") at the repository root.
+jemalloc-prof = ["tikv-jemallocator/profiling", "tikv-jemalloc-sys/profiling"]
 
 [dev-dependencies]
 ah-core = { path = "crates/ah-core", features = ["test-hooks"] }

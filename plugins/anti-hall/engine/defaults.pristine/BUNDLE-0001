@@ -522,7 +522,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7013	d0e7e555882d43327ac0310ba25bdf2b34087b5efe1c58e86468f7bbc95d2dc5
+channel_ratchet.toml	7071	8deb1724eda1a771c7e032302d927ab9d45f5722c3d88dffafbcf2e8411e59e9
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -622,6 +622,7 @@ value = [
   { check = "task-pair-guard", event = "Stop" },
   { check = "tasklist-hygiene", event = "PostToolUse" },
   { check = "tasklist-hygiene", event = "PreToolUse" },
+  { check = "uncommitted-guard", event = "PostToolUse" },
   { check = "uncommitted-guard", event = "PreToolUse" },
   { check = "wide-search-guard", event = "PreToolUse" },
 ]
@@ -1181,7 +1182,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	37882	b99f1419a71a9ec0405c304872329a01b156122a3e77fd2a450f89c492df3333
+codex_handover.toml	37847	123edff333c01aea638666008fa3cb4789177674e4421a7db94dadf38f9df201
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1235,7 +1236,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
+value = "Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -2136,7 +2137,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	58922	c6cf49ba4a7deaae366cf0342b45ae4c4e323bc51998d5e4d9ab00a2a046e8c4
+command.toml	58898	a4e900b8e648a28fb6726920f646aef5cb7f8fc5ea879536a2cccdd852f40615
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3026,7 +3027,7 @@ value = "It cuts or steers another session's running turn (the Primary's or the 
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
-value = "send the message without the interrupt flag so it queues behind the running turn, or ask the owner to interrupt."
+value = "send the message without the interrupt flag so it queues, or ask the owner to interrupt."
 
 [command.hostcmd_interrupt_roles]
 doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."

@@ -207,6 +207,35 @@ pub fn ghost_age_ms(env: &HashMap<String, String>) -> f64 {
     hours * 3_600_000.0
 }
 
+// Path equality cannot establish an Orca instance, but a shared path is no reason to stop folding either. Two rows of one
+// worktree stay apart only on positive evidence that they are different instances: different instance keys, different mailbox
+// handles, or a row without an instance key whose mailbox handle the keyed row cannot match (that legacy id migrates through the
+// witnessed instance migration instead). A seed row with neither, or a matching handle, folds as any other duplicate.
+pub(super) fn instance_conflict(home: &Path, a: &str, b: &str) -> bool {
+    let fields = |id: &str| {
+        let doc = [descriptor_rel(id), archived_rel(id)].iter().find_map(|rel| std::fs::read_to_string(home.join(rel)).ok().and_then(|s| OVal::parse(&s)));
+        let field = |key: &str| match doc.as_ref().and_then(|d| d.get(defaults::text(key)).cloned()) {
+            Some(OVal::Str(s)) if !s.trim().is_empty() => Some(s),
+            _ => None,
+        };
+        (field("mesh_write.instance_key_field"), field("mesh_write.field_mailbox_handle"))
+    };
+    let ((key_a, mail_a), (key_b, mail_b)) = (fields(a), fields(b));
+    if let (Some(x), Some(y)) = (&key_a, &key_b)
+        && x != y
+    {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (&mail_a, &mail_b) {
+        return x != y;
+    }
+    match (key_a.is_some(), key_b.is_some()) {
+        (true, false) => mail_b.is_some(),
+        (false, true) => mail_a.is_some(),
+        _ => false,
+    }
+}
+
 /// Plan `foldGroupIntoSurvivor(s, home, survivor, candidates, {lockCandidates})` for one group: the units (one per candidate with
 /// something to write, in Node's order) and the value Node returns. A candidate the engine cannot decide defers the group.
 pub(super) fn plan_group(
@@ -225,6 +254,10 @@ pub(super) fn plan_group(
     for cand in cands {
         let id = cand.row.id.clone();
         if id == survivor {
+            continue;
+        }
+        if instance_conflict(cx.home, survivor, &id) {
+            out.left.push(id);
             continue;
         }
         if !is_safe_id(&id) {
@@ -672,4 +705,90 @@ pub fn ghost_ids(ctx: &Ctx, runner: &dyn Runner, store: &str, ids: &[String]) ->
 /// The path of an archived marker, for callers deciding about `allowArchivedDest`.
 pub fn archived_marker_rel(id: &str) -> String {
     archived_rel(id)
+}
+
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+    use crate::meshw::store::{MeshStore, RegistryRow};
+
+    #[test]
+    fn shared_fold_keeps_distinct_orca_instances_apart_and_folds_a_matching_mailbox() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("orca-shared-fold-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(view::ds(defaults::text("mesh_write.dir_workspaces")))).unwrap();
+        let db = view::store_db(&home, "repo");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let store = MeshStore::open(&db).unwrap();
+        store.append_message("old", 1, Some("keep"), "unread old mail").unwrap();
+        store.set_cursor("old", 0, 1).unwrap();
+        let rd = MeshReader::open(&db).unwrap();
+        let inv = Inv { home: home.clone(), write_home: home.clone(), env: HashMap::new(), cwd: "/".into(), now: 1, stdin: None, store_override: None };
+        let rows = vec![RegRow {
+            row: RegistryRow { id: "old".into(), worktree_path: Some("/same/path".into()), ..RegistryRow::default() },
+            updated_at: Some(1),
+            write_seq: Some(1),
+        }];
+        let cx = Cx { home: &home, store: "repo", rd: &rd, now: 1, rows: &rows, inv: &inv };
+        // positive evidence of a different instance keeps the rows apart, and the archived forward is held too
+        for (survivor, candidate) in [
+            (json!({"workspaceInstance":"new"}), json!({"mailboxHandle":"legacy-orca-mailbox"})),
+            (json!({"workspaceInstance":"new","mailboxHandle":"chat-two"}), json!({"mailboxHandle":"chat-one"})),
+            (json!({"workspaceInstance":"new"}), json!({"workspaceInstance":"old"})),
+            (json!({"mailboxHandle":"chat-two"}), json!({"mailboxHandle":"chat-one"})),
+        ] {
+            std::fs::write(home.join(descriptor_rel("new")), survivor.to_string()).unwrap();
+            std::fs::write(home.join(descriptor_rel("old")), candidate.to_string()).unwrap();
+            let (units, out) = plan_group(&cx, &mut Sim::default(), "new", &rows, false, false).unwrap();
+            assert!(units.is_empty());
+            assert_eq!(out.left, ["old"]);
+            assert_eq!(out.forwarded, 0);
+            assert!(out.retired.is_empty());
+            assert_eq!(store.reader().last_messages("old", 10).unwrap().len(), 1);
+            assert!(store.reader().last_messages("new", 10).unwrap().is_empty());
+            assert_eq!(store.reader().cursor("old").unwrap(), 0);
+            let (forward, result) = super::super::archived::plan_forward_archived(&home, "unused", "old", "new", 1, 1000.0, false).unwrap();
+            assert!(forward.is_none());
+            assert_eq!(result.status, "instance-protected");
+        }
+        // a mailbox handle alone (equal on both sides, or on one side only) is no reason to stop the duplicate fold
+        let mut rows = rows.clone();
+        rows.push(RegRow {
+            row: RegistryRow { id: "new".into(), worktree_path: Some("/same/path".into()), ..RegistryRow::default() },
+            updated_at: Some(1),
+            write_seq: Some(1),
+        });
+        let cx = Cx { rows: &rows, ..cx };
+        let direct = crate::meshw::store::mesh_message_row(
+            Some("peer"),
+            Some("old"),
+            false,
+            "direct unread mail",
+            1_795_000_000_000,
+            "normal",
+            "direct-hash",
+            false,
+            None,
+        );
+        store.append_mesh_row(&direct).unwrap();
+        // an Orca survivor (instance key and mailbox handle) folds a seed row and a row of its own mailbox
+        for (survivor, candidate) in [
+            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({})),
+            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({"mailboxHandle":"m"})),
+            (json!({"workspaceInstance":"one","mailboxHandle":"m"}), json!({"workspaceInstance":"one","mailboxHandle":"m"})),
+            (json!({"workspaceInstance":"one"}), json!({})),
+            (json!({"mailboxHandle":"same-chat"}), json!({"mailboxHandle":"same-chat"})),
+            (json!({}), json!({"mailboxHandle":"legacy-orca-mailbox"})),
+        ] {
+            std::fs::write(home.join(descriptor_rel("new")), survivor.to_string()).unwrap();
+            std::fs::write(home.join(descriptor_rel("old")), candidate.to_string()).unwrap();
+            assert!(!instance_conflict(&home, "new", "old"), "{survivor} / {candidate}");
+            let (units, out) = plan_group(&cx, &mut Sim::default(), "new", &rows, false, false).unwrap();
+            assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+            // the live descriptor keeps the row registered; its unread mail is forwarded to the survivor
+            assert_eq!(out.forwarded, 1, "{survivor} / {candidate}");
+            assert!(!units.is_empty());
+        }
+    }
 }

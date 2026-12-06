@@ -1613,6 +1613,9 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
                 })
             };
             let out = held_or(name, js);
+            // a check asks its evidence walk questions inside its own call: the walk dies with the call instead of staying on this
+            // worker until its next walk (unaccounted once the cache entry's idle time ends)
+            evidence_walk::release_thread_walk();
             was_cut = out.is_err() && pool.past_request();
             timed_out = out.is_err() && matches!(Trip::of(pool.deadline.trip.load(Ordering::Relaxed)), Some(Trip::Cpu | Trip::Wall)); // a limit of its own, not the client's deadline
             starved = out.is_err() && Trip::of(pool.deadline.trip.load(Ordering::Relaxed)) == Some(Trip::Wall); // waited for a core, used no CPU

@@ -18,6 +18,7 @@ Keep the main agent as coordinator:
 - **Scratchpad is volatile** — the session scratchpad (`/tmp`) does not survive a machine or session restart; anything that must outlive the session (worker reports, evidence, handoffs) goes under the repo's gitignored `.anti-hall/` directory.
 - Present findings scannably: tables/**bold**/`code` where they organize; at most a leading status glyph as signal (✅/❌/⚠️), never decoration. This is the DEFAULT shape for user-facing reports, not an occasional flourish — sliding back to bare plain text over a long session is DRIFT, correct it; still don't overdo it (rule K).
 - One git writer per worktree: parallel mutators use scratch clones (one each); only one agent stages/commits in a shared checkout.
+- Commit locally at each item; push only to open or update the PR, to fix CI or review comments, or under a handover/respawn order (every push re-runs CI).
 - Verify delegated claims independently before marking work complete.
 - Do not end with open, silently dropped tasks.
 

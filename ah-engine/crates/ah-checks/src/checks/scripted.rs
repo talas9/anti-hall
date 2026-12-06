@@ -238,6 +238,10 @@ pub static PRECOMPACT_SNAPSHOT: Scripted = Scripted::new("precompact-snapshot", 
 /// `limit-conserve-inject` (UserPromptSubmit).
 pub static LIMIT_CONSERVE_INJECT: Scripted = Scripted::new("limit-conserve-inject", "ctxbudget.summary_limit_conserve");
 
+/// `context-pct-writer` (UserPromptSubmit, Stop and PostToolUse; engine-only; GH #1310): keeps the session's context reading current
+/// from the hook payloads' transcript when the statusline writer is not running.
+pub static CONTEXT_PCT_WRITER: Scripted = Scripted::new("context-pct-writer", "ctxbudget.summary_pct_writer");
+
 /// `auto-handover` (UserPromptSubmit).
 pub static AUTO_HANDOVER: Scripted = Scripted::new("auto-handover", "ctxbudget.summary_auto_handover");
 

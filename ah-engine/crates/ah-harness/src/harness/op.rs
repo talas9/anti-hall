@@ -163,7 +163,7 @@ fn run_attributed(
 
 /// `depth` counts the derive hops taken so far: a chain longer than the file has ops is a cycle the validator missed, refused
 /// instead of recursing until the stack overflows.
-fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
+pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
     let name = req.op;
     let f = &h.file;
     if !f.harness.active {
@@ -200,7 +200,55 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
             None => err(ErrorKind::Parse, src),
         };
     }
-    let rendered = match render::render(table, name, op, &req.args, &req.passthrough) {
+    let mut args = req.args.clone();
+    for (arg, source) in &op.resolve {
+        if depth >= f.ops.len() {
+            return err(ErrorKind::Refused, defaults::render("harness.err_derive_depth", &[("op", &name), ("name", &h.name)]));
+        }
+        let value = |v: &str| match super::validate::placeholder(v) {
+            Some((key, _)) => req.args.get(key).cloned(),
+            None => Some(v.to_string()),
+        };
+        let Some(read_args) = source.args.iter().map(|(k, v)| value(v).map(|v| (k.clone(), v))).collect::<Option<BTreeMap<_, _>>>() else {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        };
+        let read = run_inner(
+            h,
+            table,
+            &Request { op: &source.op, args: read_args, passthrough: Vec::new(), caller: Caller::Lookup, ..req.clone() },
+            runner,
+            depth + 1,
+        );
+        if !read.ok || read.truncated || read.capped {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        }
+        let rows: Vec<_> = read
+            .rows
+            .iter()
+            .filter(|row| {
+                source.matches.iter().all(|(field, wanted)| {
+                    value(wanted).is_some_and(|wanted| parse::first(row, field).and_then(|v| v.as_str().map(str::to_owned)).as_deref() == Some(wanted.as_str()))
+                })
+            })
+            .collect();
+        let resolved = match rows.as_slice() {
+            [row] => parse::first(row, &source.field).and_then(|v| v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_owned)),
+            _ => None,
+        };
+        let Some(resolved) = resolved else {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        };
+        args.insert(arg.clone(), resolved);
+    }
+    let retirement = match op.retire.as_ref().map(|policy| super::retire::prepare(h, table, req, runner, depth, policy)) {
+        Some(Ok(retirement)) => {
+            args.insert(defaults::text("harness.retire_id_arg").into(), retirement.selector.clone());
+            Some(retirement)
+        }
+        Some(Err(why)) => return err(ErrorKind::Refused, why),
+        None => None,
+    };
+    let rendered = match render::render(table, name, op, &args, &req.passthrough) {
         Ok(r) => r,
         Err((kind, why)) => return err(kind, why),
     };
@@ -224,6 +272,11 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
                 ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)]))
             };
         }
+    }
+    if let Some(retirement) = &retirement
+        && let Err(why) = retirement.record(defaults::text("harness.retire_pending"))
+    {
+        return err(ErrorKind::Refused, why);
     }
     let res = runner.run_env(
         &RunSpec {
@@ -282,6 +335,12 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
                 &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &detail.as_deref().unwrap_or(res.stderr.trim()))],
             )
         });
+    }
+    if let Some(retirement) = retirement {
+        let state = if kind.is_none() { defaults::text("harness.retire_removed") } else { defaults::text("harness.retire_in_doubt") };
+        if let Err(why) = retirement.record(state) {
+            return Outcome { ok: false, kind: Some(ErrorKind::InDoubt), detail: why, ..out };
+        }
     }
     Outcome { ok: kind.is_none(), kind, ..out }
 }

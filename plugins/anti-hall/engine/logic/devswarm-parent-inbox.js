@@ -83,6 +83,73 @@ function piStrField(v) {
 
 function piFinite(v) { return typeof v === 'number' && isFinite(v); }
 
+// ---- GH #1297: the stall clock's progress signals (a completed task, PR progress), commits only as the fallback --------------------
+
+// The task signal of a child: {known, doneMs}. Its history ledger (task-lifecycle-log: <project root>/<history_dir>/<UTC date>/<session>.md,
+// one row per TaskCreated / TaskCompleted) over the newest idle_order.stall_task_days UTC days: `known` when any task row is there, `doneMs`
+// the newest completion (null when none). The project root is resolved as task-lifecycle-log resolves it (a submodule climbs to its superproject).
+function piStallTasks(home, wtPath, now) {
+  var none = { known: false, doneMs: null };
+  if (!ah.settings.bool('idle_order.sw_stall_tasks')) return none;
+  var root = task.sessionProjectRoot(wtPath, home);
+  if (root === null) root = ho.sessionProjectRoot(wtPath);
+  if (root === null) return none;
+  var dir = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/'), ext = ah.cfg('task_lifecycle_log.ledger_ext');
+  var sep = ah.cfg('task_lifecycle_log.separator'), events = ah.cfg('task_lifecycle_log.events'), done = ah.cfg('idle_order.stall_task_done_event');
+  var days = ah.cfgNum('idle_order.stall_task_days'), dayMs = ah.cfgNum('idle_order.stall_task_day_ms'), filesMax = ah.cfgNum('idle_order.stall_task_files_max');
+  var out = { known: false, doneMs: null }, read = 0;
+  for (var d = 0; d < days && read < filesMax; d++) {
+    var dateDir = dir + '/' + new Date(now - d * dayMs).toISOString().slice(0, 10);
+    var names = ah.fs.listDir(dateDir) || [];
+    for (var i = 0; i < names.length && read < filesMax; i++) {
+      if (names[i].slice(-ext.length) !== ext) continue;
+      read++;
+      var body = ah.fs.readText(dateDir + '/' + names[i], ah.cfgNum('script.read_max_bytes'));
+      if (body === null) continue;
+      body.split('\n').forEach(function (line) {
+        var parts = line.slice(2).split(sep);
+        if (line.slice(0, 2) !== '- ' || parts.length < 2 || events.indexOf(parts[1]) < 0) return;
+        out.known = true;
+        var ms = Date.parse(parts[0]);
+        if (parts[1] === done && piFinite(ms) && (out.doneMs === null || ms > out.doneMs)) out.doneMs = ms;
+      });
+    }
+  }
+  return out;
+}
+
+// The GitHub realtime poller's repos (its state file, read once per call through `cache`), or null when it cannot be read.
+function piGhRepos(home, cache) {
+  if (cache.loaded) return cache.repos;
+  cache.loaded = true;
+  var files = ah.cfg('github_rt.files');
+  var raw = ah.fs.readText(ah.path.join(home, ah.cfg('paths.base_dir') + '/' + ah.cfg('paths.state_dir') + '/' + files.dir + '/' + files.state), ah.cfgNum('idle_order.stall_pr_state_bytes'));
+  var doc = null;
+  try { doc = raw === null ? null : JSON.parse(raw); } catch (e) { doc = null; }
+  cache.repos = doc !== null && typeof doc === 'object' && doc.repos !== null && typeof doc.repos === 'object' && !Array.isArray(doc.repos) ? doc.repos : null;
+  return cache.repos;
+}
+
+// The PR signal of a child: {tracked, known, fp}. The poller's repos whose root is the worktree or lies inside it (a submodule checkout):
+// `tracked` when one is followed, `known` when one has a pull request, `fp` the fingerprint of their pull requests (number, state, review),
+// which changes when a PR is opened, gets review activity, or is merged or closed. CI results are not part of it: they follow every push.
+function piStallPr(home, wtPath, cache) {
+  var none = { tracked: false, known: false, fp: '' };
+  if (!ah.settings.bool('idle_order.sw_stall_pr')) return none;
+  var repos = piGhRepos(home, cache);
+  if (repos === null) return none;
+  var real = ah.fs.realpath(wtPath) || wtPath, bases = [wtPath.replace(/\/+$/, ''), real.replace(/\/+$/, '')], prs = [], tracked = false;
+  Object.keys(repos).sort().forEach(function (r) {
+    if (!bases.some(function (b) { return r === b || r.indexOf(b + '/') === 0; })) return;
+    var repo = repos[r];
+    if (repo === null || typeof repo !== 'object') return;
+    tracked = true;
+    var pr = repo.pr;
+    if (pr !== null && typeof pr === 'object' && pr.number !== undefined && pr.number !== null) prs.push([r, pr.number, pr.state === undefined ? null : pr.state, repo.review === undefined ? null : repo.review]);
+  });
+  return { tracked: tracked, known: prs.length > 0, fp: prs.length > 0 ? JSON.stringify(prs) : '' };
+}
+
 // ---- the CLI path and the parked escalations --------------------------------------------------------------------------
 
 // The CLI path the reminders name: the stable launcher when that is switched on and installed, else the plugin's own script (`preferStableLauncher`).
@@ -562,7 +629,7 @@ function piRoster(ctx, summary) {
   var summaryWorkspaces = ws !== null && typeof ws === 'object' ? ws : {};
   var ids = Object.keys(summaryWorkspaces);
   var out = { rows: [], attention: [], archiveList: [], idleCands: [], idleKeep: [], stallCands: [], stallKeep: [], stallSince: {}, flagCands: [], stallSinceRel: null, ownExtra: 0, ownExtraSig: [], ownExtraUrgency: null, deferral: null, snapUnreadable: false };
-  var prevSince = {};
+  var prevSince = {}, ghCache = { loaded: false, repos: null };
   if (idleOrder.stallEnabled() && ctx.key) { out.stallSinceRel = idleOrder.rel(ah.cfg('idle_order.kind_since'), ctx.key); prevSince = idleOrder.read(out.stallSinceRel); }
   // the DevSwarm app's database, read once
   var focusEnv = ah.env.get(ah.cfg('devswarm_parent.env_focus_ms'));
@@ -776,7 +843,7 @@ function piRoster(ctx, summary) {
       else out.idleCands.push({ id: id, label: (rowWs && rowWs.label) || piReadName(home, id) || id, idleMs: now - activityTs, merged: entry.mergedVerified === true });
       out.stallKeep.push(id); // idle, not stalled: its stall record is carried, not counted as acted on
     } else if (idleOrder.stallEnabled() && enrich && !archivedRow && !appArchivedRow && !archivedSuperseded && activityTs !== null && now - activityTs < idleOrder.afterMs() && wtPath) {
-      // GH #876: reports working (recent activity) but delivers nothing: no commit for guards.stallOrderAfterMin. Not judged while done, parked,
+      // GH #876: reports working (recent activity) but delivers nothing for guards.stallOrderAfterMin (GH #1297: no completed task or PR progress; commits only without either). Not judged while done, parked,
       // ignored, focused or holding unread mail (those have their own nudges); a worktree git cannot date is unknown, never stalled.
       var stallWhy = '';
       var stallDone = !!(entry && ((entry.gates && entry.gates.done === true) || entry.archive_ready === true));
@@ -784,22 +851,40 @@ function piRoster(ctx, summary) {
       else if (ownerFocused) stallWhy = 'focused';
       else if (unread > 0 || !unreadKnown) stallWhy = 'unread';
       if (stallWhy === '') {
-        var sp = JSON.parse(ahHost.piProgress(wtPath));
-        // a worktree cut from an old commit holds nothing newer until it commits: progress is the later of that commit and when it was first seen working
-        var seenAt = prevSince[id] && piFinite(prevSince[id].at) ? prevSince[id].at : now;
-        out.stallSince[id] = { at: seenAt };
-        var progressTs = Math.max(piFinite(sp.commitMs) ? sp.commitMs : 0, seenAt);
-        // delivered, not stalled: the workspace's own newest commit is pushed (nothing ahead of an upstream), so the work is on its PR head
-        var pushedOwn = ah.settings.bool('idle_order.sw_stall_pushed') && entry && entry.noUpstream === false && entry.unpushed === 0
-          && piFinite(sp.createdMs) && piFinite(sp.commitMs) && sp.commitMs >= sp.createdMs;
-        if (sp.unsure || !piFinite(sp.commitMs)) stallWhy = 'unknown_state';
-        else if (pushedOwn) stallWhy = 'delivered';
-        else if (now - progressTs >= idleOrder.stallAfterMs()) out.stallCands.push({ id: id, label: (rowWs && rowWs.label) || piReadName(home, id) || id, idleMs: now - progressTs });
+        var prev = prevSince[id] || null;
+        // progress is never older than when the child was first seen working (a worktree cut from an old commit is not stalled at once)
+        var seenAt = prev && piFinite(prev.at) ? prev.at : now;
+        // GH #1297: progress is a completed task or PR progress (opened, review activity, merged or closed), not a commit or a push
+        var tk = piStallTasks(home, wtPath, now), pg = piStallPr(home, wtPath, ghCache), rec = { at: seenAt }, progressTs;
+        if (pg.tracked) {
+          // the PR clock starts when the fingerprint is first seen (so an upgrade or a newly followed repo is not ordered at once) and
+          // restarts whenever it changes; a turn where the repo is not followed carries the last fingerprint and its time
+          rec.pr = pg.fp;
+          rec.prAt = prev && typeof prev.pr === 'string' && prev.pr === pg.fp && piFinite(prev.prAt) ? prev.prAt : now;
+        } else if (prev && typeof prev.pr === 'string' && piFinite(prev.prAt)) {
+          rec.pr = prev.pr;
+          rec.prAt = prev.prAt;
+        }
+        out.stallSince[id] = rec;
+        if (tk.known || pg.known) {
+          progressTs = Math.max(seenAt, tk.doneMs !== null ? tk.doneMs : 0, piFinite(rec.prAt) ? rec.prAt : 0);
+          if (now - progressTs >= idleOrder.stallAfterMs()) out.stallCands.push({ id: id, label: (rowWs && rowWs.label) || piReadName(home, id) || id, idleMs: now - progressTs });
+        } else {
+          // no task and no PR data: the commit clock (the later of the worktree's newest commit and when it was first seen working)
+          var sp = JSON.parse(ahHost.piProgress(wtPath));
+          progressTs = Math.max(piFinite(sp.commitMs) ? sp.commitMs : 0, seenAt);
+          // opt-in (guards.stallSkipPushed, default off since GH #1297): a workspace whose own newest commit is pushed counts as delivered
+          var pushedOwn = ah.settings.bool('idle_order.sw_stall_pushed') && entry && entry.noUpstream === false && entry.unpushed === 0
+            && piFinite(sp.createdMs) && piFinite(sp.commitMs) && sp.commitMs >= sp.createdMs;
+          if (sp.unsure || !piFinite(sp.commitMs)) stallWhy = 'unknown_state';
+          else if (pushedOwn) stallWhy = 'delivered';
+          else if (now - progressTs >= idleOrder.stallAfterMs()) out.stallCands.push({ id: id, label: (rowWs && rowWs.label) || piReadName(home, id) || id, idleMs: now - progressTs });
+        }
       }
       if (stallWhy !== '') {
         // still working, only silenced this turn (unread mail such as the Primary's own status check, focus...): its first-seen time is
         // carried, so answering mail neither restarts the stall clock nor re-arms the ladder back to the status check
-        if (!Object.prototype.hasOwnProperty.call(out.stallSince, id) && prevSince[id] && piFinite(prevSince[id].at)) out.stallSince[id] = { at: prevSince[id].at };
+        if (!Object.prototype.hasOwnProperty.call(out.stallSince, id) && prevSince[id] && piFinite(prevSince[id].at)) out.stallSince[id] = prevSince[id];
         idleOrder.skip(ah.cfg('idle_order.kind_stall'), stallWhy);
         out.stallKeep.push(id);
       }

@@ -16,8 +16,9 @@ name: ah-engine
 #   `nightly` profile on a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
 # A pull request that changes only docs (`docs/**` and `*.md` outside ah-engine/, plugins/ and .github/, except docs/AH-ENGINE.md and
 # docs/DEVELOPMENT.md, which tests read) skips every Rust job. Because the paths are decided by the `changes` job and not by a
-# workflow-level `paths:` filter, the workflow always starts and `tests-passed` (the required check of the dev and main rulesets)
-# always reports: a required check that never runs would leave the pull request pending for ever.
+# workflow-level `paths:` filter, the workflow always starts and `tests-passed` always reports, so it can serve as a required check
+# (one that never runs would leave the pull request pending for ever). It is NOT required today: the dev ruleset requires only
+# `privacy-scan`, and the main ruleset requires `dev-only` and `privacy-scan`.
 # `tests-passed` runs even when an earlier job failed or was skipped (`if: always()`), and fails unless every job that SHOULD have run
 # succeeded: a job skipped by mistake does not count as a pass.
 on:
