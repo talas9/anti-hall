@@ -96,7 +96,7 @@ fn element_ok(check: &str, words: &[&str], listed: &dyn Fn(&str) -> bool) -> boo
 /// The words of a part as the reader kept them (a read, or an engine-local verb's pipe tail).
 fn part_text_any(p: &super::shellwords::Part) -> Option<String> {
     match p {
-        super::shellwords::Part::Read(t) => Some(t.clone()),
+        super::shellwords::Part::Read { elems, .. } => Some(elems.join(" | ")),
         super::shellwords::Part::Local(t, _) => Some(t.clone()),
     }
 }
@@ -159,7 +159,8 @@ pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> O
     // a redirection the reader kept in a part's words (`> file`, `< file`): it may write, so the check runs
     let redirs = defaults::text("prefilter.redirect_chars");
     let part_text = |p: &super::shellwords::Part| match p {
-        super::shellwords::Part::Read(t) => Some(t.clone()),
+        // #1305: a read's redirections are taken out of its words; any left (the inert ones were stripped above) may write
+        super::shellwords::Part::Read { elems, redirs, .. } => redirs.is_empty().then(|| elems.join(" | ")),
         super::shellwords::Part::Local(t, r) => r.is_empty().then(|| t.clone()),
     };
     let texts: Vec<Option<String>> = parts.iter().map(part_text).collect();
@@ -169,7 +170,7 @@ pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> O
     // every element of every pipeline starts with a listed word as written: a wrapper (`sudo`, `nice`, `xargs`, `find`) is no reader,
     // even when what it runs is (a quoted `|` splits an element wrongly and then fails this, which only runs the check)
     let leads = parts.iter().all(|p| match p {
-        super::shellwords::Part::Read(t) => t.split('|').all(|el| element_ok(check, &el.split_whitespace().collect::<Vec<_>>(), &listed)),
+        super::shellwords::Part::Read { elems, .. } => elems.iter().all(|el| element_ok(check, &el.split_whitespace().collect::<Vec<_>>(), &listed)),
         // an engine-local verb with its pipe tail: the tail's elements must pass like a read's
         super::shellwords::Part::Local(tail, _) => {
             engine_ok && (tail.trim().is_empty() || tail.split('|').all(|el| element_ok(check, &el.split_whitespace().collect::<Vec<_>>(), &listed)))

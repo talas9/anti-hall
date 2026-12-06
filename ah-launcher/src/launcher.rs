@@ -1282,7 +1282,10 @@ impl L {
                     with_any: strs(row.get("with_any")),
                     with_keys: strs(row.get("with_keys")),
                     with_off: strs(row.get("with_off")),
-                    arg_refspec: row.get("arg_refspec").and_then(|v| v.as_bool()).unwrap_or(false),
+                    arg_refspec: row
+                        .get("arg_refspec")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
                 })
                 .collect(),
             git_config_env_safe: strs(git.and_then(|g| g.get("config_env_safe"))),
@@ -1326,6 +1329,10 @@ impl L {
             ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
             ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
             ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+            ro_data_chars: one(cfg.get("parsed").and_then(|p| p.get("data_chars"))),
+            ro_no_expand: strs(cfg.get("parsed").and_then(|p| p.get("no_expand"))),
+            ro_expand_checked: strs(cfg.get("parsed").and_then(|p| p.get("expand_checked"))),
+            ro_readers: Self::capacity_readers(cfg),
         }
         .without_keyword_wrappers()
     }
@@ -1360,8 +1367,11 @@ impl L {
                     .iter()
                     .filter(|p| !Self::capacity_writes(cfg, p))
                     .all(|p| match p {
-                        shellwords::Part::Read(t) => {
-                            Self::capacity_parsed_regex(cfg, "after_write", t)
+                        shellwords::Part::Read { texts, redirs, .. } => {
+                            redirs.is_empty()
+                                && texts
+                                    .iter()
+                                    .all(|t| Self::capacity_parsed_regex(cfg, "after_write", t))
                         }
                         shellwords::Part::Local(..) => true,
                     })
@@ -1393,7 +1403,28 @@ impl L {
     /// Whether one part of the parsed read exemption passes, as the engine's dispatch::capacity_part_ok.
     fn capacity_part_ok(&self, cfg: &toml::Value, part: &shellwords::Part) -> bool {
         match part {
-            shellwords::Part::Read(t) => self.capacity_read_only(cfg, t),
+            shellwords::Part::Read {
+                texts,
+                elems,
+                redirs,
+                words,
+            } => {
+                texts.len() == elems.len()
+                    && words.len() == elems.len()
+                    && texts.iter().zip(elems).zip(words).all(|((t, e), w)| {
+                        match Self::capacity_read_words(cfg, w, e) {
+                            Some(ok) => ok,
+                            None => {
+                                self.capacity_read_only(cfg, t)
+                                    && !Self::capacity_read_denied(cfg, e)
+                            }
+                        }
+                    })
+                    && redirs.iter().all(|r| {
+                        Self::capacity_parsed_regex(cfg, "redirs_inert", r)
+                            && Self::capacity_redir_ok(cfg, r)
+                    })
+            }
             shellwords::Part::Local(tail, redirs) => {
                 (tail.is_empty()
                     || self.capacity_read_only(cfg, tail)
@@ -1542,6 +1573,85 @@ impl L {
             Some(Ok(unless)) => !unless.is_match(command.as_bytes()),
             Some(Err(())) => false,
         }
+    }
+
+    /// #1305: whether one element of a plain read, as read, matches `read_only_unless` or `read_only_unless_elem`, as the engine's
+    /// capcore::capacity_read_denied; an uncompilable one denies.
+    fn capacity_read_denied(cfg: &toml::Value, elem: &str) -> bool {
+        ["read_only_unless", "read_only_unless_elem"]
+            .iter()
+            .any(|key| {
+                let Some(pat) = cfg
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .filter(|p| !p.is_empty())
+                else {
+                    return false;
+                };
+                regex::bytes::RegexBuilder::new(pat)
+                    .unicode(false)
+                    .case_insensitive(true)
+                    .build()
+                    .map_or(true, |re| re.is_match(elem.as_bytes()))
+            })
+    }
+
+    /// #1305 round 3: the readers judged word by word (`parsed.readers.<name>`), as the engine's capcore::capacity_readers.
+    fn capacity_readers(cfg: &toml::Value) -> Vec<shellwords::Reader> {
+        let Some(table) = cfg
+            .get("parsed")
+            .and_then(|p| p.get("readers"))
+            .and_then(|v| v.as_table())
+        else {
+            return Vec::new();
+        };
+        table
+            .iter()
+            .map(|(name, r)| {
+                let list = |k: &str| -> Vec<String> {
+                    r.get(k)
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                let text = |k: &str| -> String {
+                    r.get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                shellwords::Reader::from_config(name, &list, &text)
+            })
+            .collect()
+    }
+
+    /// #1305 round 3: whether an element of a plain read is a reader `parsed.readers` lists: its argv judged word by word and no
+    /// deny pattern matching it as read; `None` when the config lists no such reader (the text decides). As the engine's
+    /// capcore::capacity_read_words; a pattern that does not compile refuses.
+    fn capacity_read_words(cfg: &toml::Value, words: &[String], elem: &str) -> Option<bool> {
+        let table = cfg
+            .get("parsed")
+            .and_then(|p| p.get("readers"))
+            .and_then(|v| v.as_table())?;
+        let name = words.first()?;
+        table.get(name)?;
+        let list = Self::capacity_readers(cfg);
+        let is_match = |pat: &str, word: &str| {
+            regex::bytes::RegexBuilder::new(pat)
+                .unicode(false)
+                .case_insensitive(true)
+                .build()
+                .is_ok_and(|re| re.is_match(word.as_bytes()))
+        };
+        Some(
+            shellwords::reader_words_ok(words, &list, &is_match)
+                && !Self::capacity_read_denied(cfg, elem),
+        )
     }
 
     /// dispatch.defer_exit: the engine handed the call back. No hook command exists to run, so the call passes through
