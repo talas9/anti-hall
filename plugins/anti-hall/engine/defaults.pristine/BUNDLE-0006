@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	122206	99346ed5bce3e800843c58f8c162a8e90744348d07eb2b0784b73acb39bc106b
+doctor.toml	123220	bd78802fd160dba5251d6121d84f649227cdad2008b8463bb7012688bafcf7be
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -885,6 +885,18 @@ value = [
 [doctor.statusline_marker]
 doc = "A statusLine command that contains this is the anti-hall dispatcher."
 value = "statusline.js"
+
+[doctor.ctxpct_active_s]
+doc = "A session whose auto-handover latch changed within this many seconds counts as active for the context-reading staleness check (0 turns the check off)."
+value = 1800
+
+[doctor.ctxpct_fresh_s]
+doc = "A context reading (context-pct/<session>.json) that changed within this many seconds is fresh; an active session without one is reported (0 turns the check off)."
+value = 900
+
+[doctor.ctxpct_list_max]
+doc = "How many session tags the staleness finding lists."
+value = 5
 
 [doctor.statusline_shown]
 doc = "How many UTF-16 units of a custom statusLine command the doctor shows."
@@ -1112,6 +1124,10 @@ value = "the anti-hall statusLine in {label} is the retired Node form: the scrip
 [doctor_msg.statusline_set]
 doc = "A custom statusline is configured. Placeholders: {label}, {command}."
 value = "statusline set ({label}) -> {command}…"
+
+[doctor_msg.ctxpct_stale]
+doc = "Active sessions have no fresh context reading. Placeholders: {n}, {minutes}, {sessions}, {more}."
+value = "{n} active session(s) have no context reading newer than {minutes} min ({sessions}, +{more} more): no statusLine runs `ah-hook statusline` (another tool's statusLine may have replaced it), so the hooks use the transcript estimate - Fix (owner): point statusLine.command at \"<home>/.anti-hall/ah-engine/bin/ah-hook\" statusline, or run it from your own statusLine command"
 
 [doctor_msg.statusline_none]
 doc = "No statusLine is configured."

@@ -362,10 +362,11 @@ fn persist_context_pct(cx: &Ctx, input: &str) {
         ("ts".into(), J::Num(cx.now)),
     ]));
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(format!(".{}.{:08x}.tmp", std::process::id(), (cx.now as u64) ^ u64::from(std::process::id())));
+    tmp.push(format!(".{}.{:08x}{}", std::process::id(), (cx.now as u64) ^ u64::from(std::process::id()), defaults::text("migrate.tmp_ext")));
     let tmp = PathBuf::from(tmp);
-    if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-        crate::discard::harmless(std::fs::remove_file(&tmp)); // keep: cleanup of a failed best-effort write
+    // a failed or partial write leaves the scratch file (often empty); every failure path removes it (#1299)
+    if std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, &path)).is_err() {
+        crate::discard::harmless(std::fs::remove_file(&tmp)); // keep: cleanup of the writer's own failed best-effort scratch file
     }
 }
 
