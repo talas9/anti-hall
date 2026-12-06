@@ -20,6 +20,7 @@ What the automatic guards check and how to read a block.
 - `ship-it-guard`: Require plans for hard-risk edits
 - `command`: Delegate heavy commands and shell writes
 - `inbox-read-guard`: Require bounded DevSwarm inbox reads
+- `context-pct-writer`: UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's...
 
 ## Switches
 

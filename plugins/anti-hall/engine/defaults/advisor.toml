@@ -331,7 +331,7 @@ value = "A second {type} dispatch from a {model} main, still with no advisor cal
 
 [advisor.msg_thinking_instead]
 doc = "What to do instead for the thinking rule."
-value = "Call the advisor tool now, then dispatch. Blocked once per task; the next dispatch passes."
+value = "Call the advisor tool now, then dispatch. Blocked once per task."
 
 [advisor.msg_say_do_what]
 doc = "Block text of the say-do rule."

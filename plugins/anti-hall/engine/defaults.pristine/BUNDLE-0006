@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	103798	3ba1800ef2e5adb5cc6d40dc1c3dcb4c50480346efbdbe110532cc3ebd07ea47
+dispatch.toml	104762	5fd837848cb6c39c51d7c618ed7824d924a1cbe6cdb7f0aeb58bdc9f1c7d0623
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -558,6 +558,7 @@ value = [
   { id = "gh-rt-advisory", matcher = "", timeout = 10, check = "gh-rt-advisory" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
   { id = "afk-mode", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_TaskCreated]
@@ -631,6 +632,7 @@ value = [
   { id = "sibling-sweep", matcher = "", timeout = 10, check = "sibling-sweep" },
   { id = "advisor-guard:stop", matcher = "", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:stop", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_PreToolUse]
@@ -691,6 +693,7 @@ value = [
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "advisor-guard:pass", matcher = "Bash", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_PostToolUseFailure]
@@ -704,6 +707,12 @@ value = [
 doc = "The claude PreCompact hook entries, in dispatch order."
 value = [
   { id = "precompact-snapshot", matcher = "", timeout = 10, check = "precompact-snapshot" },
+]
+
+[dispatch.hooks_claude_PostCompact]
+doc = "The claude PostCompact hook entries, in dispatch order."
+value = [
+  { id = "context-pct-writer:reset", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_claude_SessionEnd]
@@ -761,6 +770,7 @@ value = [
   { id = "gh-rt-advisory", matcher = "", timeout = 10, check = "gh-rt-advisory" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
   { id = "afk-mode", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_codex_PreToolUse]
@@ -804,6 +814,7 @@ value = [
   { id = "compact-advice-guard", matcher = "", timeout = 30, check = "compact-advice-guard" },
   { id = "sibling-sweep", matcher = "", timeout = 10, check = "sibling-sweep" },
   { id = "afk-mode:stop", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_codex_SubagentStop]
@@ -818,6 +829,12 @@ value = [
   { id = "precompact-snapshot", matcher = "", timeout = 10, check = "precompact-snapshot" },
 ]
 
+[dispatch.hooks_codex_PostCompact]
+doc = "The codex PostCompact hook entries, in dispatch order."
+value = [
+  { id = "context-pct-writer:reset", matcher = "", timeout = 10, check = "context-pct-writer" },
+]
+
 [dispatch.hooks_codex_PostToolUse]
 doc = "The codex PostToolUse hook entries, in dispatch order."
 value = [
@@ -827,6 +844,7 @@ value = [
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.msg_unparsed]
@@ -842,7 +860,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	122206	99346ed5bce3e800843c58f8c162a8e90744348d07eb2b0784b73acb39bc106b
+doctor.toml	123220	bd78802fd160dba5251d6121d84f649227cdad2008b8463bb7012688bafcf7be
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -886,6 +904,18 @@ value = [
 [doctor.statusline_marker]
 doc = "A statusLine command that contains this is the anti-hall dispatcher."
 value = "statusline.js"
+
+[doctor.ctxpct_active_s]
+doc = "A session whose auto-handover latch changed within this many seconds counts as active for the context-reading staleness check (0 turns the check off)."
+value = 1800
+
+[doctor.ctxpct_fresh_s]
+doc = "A context reading (context-pct/<session>.json) that changed within this many seconds is fresh; an active session without one is reported (0 turns the check off)."
+value = 900
+
+[doctor.ctxpct_list_max]
+doc = "How many session tags the staleness finding lists."
+value = 5
 
 [doctor.statusline_shown]
 doc = "How many UTF-16 units of a custom statusLine command the doctor shows."
@@ -1113,6 +1143,10 @@ value = "the anti-hall statusLine in {label} is the retired Node form: the scrip
 [doctor_msg.statusline_set]
 doc = "A custom statusline is configured. Placeholders: {label}, {command}."
 value = "statusline set ({label}) -> {command}…"
+
+[doctor_msg.ctxpct_stale]
+doc = "Active sessions have no fresh context reading. Placeholders: {n}, {minutes}, {sessions}, {more}."
+value = "{n} active session(s) have no context reading newer than {minutes} min ({sessions}, +{more} more): no statusLine runs `ah-hook statusline` (another tool's statusLine may have replaced it), so the hooks use the transcript estimate - Fix (owner): point statusLine.command at \"<home>/.anti-hall/ah-engine/bin/ah-hook\" statusline, or run it from your own statusLine command"
 
 [doctor_msg.statusline_none]
 doc = "No statusLine is configured."

@@ -1,4 +1,5 @@
 # Generated from the dispatch table by `ah-engine gen-hooks`. Event rows are: @Event<TAB>timeout[<TAB>empty]; hook rows are: matcher<TAB>timeout<TAB>command.
+@PostCompact	10	empty
 @PostToolUse	10
 Bash	10	node "${PLUGIN_ROOT}/../anti-hall-node/hooks/merge-side-pick.js" --post
 Bash	10	node "${PLUGIN_ROOT}/../anti-hall-node/hooks/git-guard.js" --audit
@@ -53,5 +54,4 @@ apply_patch	10	node --no-concurrent-recompilation --no-concurrent-sparkplug "${P
 *	10	node "${PLUGIN_ROOT}/../anti-hall-node/hooks/repair-on-reload.js"
 *	10	node --no-concurrent-recompilation --no-concurrent-sparkplug "${PLUGIN_ROOT}/../anti-hall-node/hooks/auto-handover.js"
 @PermissionRequest	10	empty
-@PostCompact	10	empty
 @SubagentStart	10	empty
