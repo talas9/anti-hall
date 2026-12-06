@@ -1314,8 +1314,14 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                         && syntax
                         && ((command_start && cfg.cmd_keyword_prefixes.contains(&w)) || matches!(w.as_str(), "(" | "{"));
                 if brace && cfg.brace_cap > 0 {
-                    for (k, w) in braces(&w, cfg.brace_cap).into_iter().enumerate() {
-                        toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp));
+                    // the value is expanded in step with the word: each alternative carries its own value, as the shell passes it on
+                    // (`w` and `r` differ only in blanked separators, never in `{`, `}` or `,`, so the lists align one to one)
+                    let (words, values) = (braces(&w, cfg.brace_cap), braces(&r, cfg.brace_cap));
+                    if words.len() != values.len() {
+                        return None;
+                    }
+                    for (w, r) in words.into_iter().zip(values) {
+                        toks.push(Tok::Word(w, live, r, exp));
                         spans.push((wstart, i));
                     }
                 } else {
@@ -3597,6 +3603,13 @@ mod tests {
             assert_eq!(n(c).git_unknown.as_deref(), Some("pf"), "{c}");
         }
         assert!(n("bash -c 'g\"i\"t reset --hard'").extra.iter().any(|t| t.contains("git reset --hard")));
+        // #1305 round 4: a brace list gives each alternative its own value, so a nested shell and `eval` read the argv the shell passes
+        assert!(n("sh -c {'git push origin main',x}").extra.iter().any(|t| t.contains("git push origin main")), "sh -c code read after the expansion");
+        let evalcfg = Cfg { ro_shells: vec!["bash".into(), "sh".into(), "eval".into()], ..cfg() };
+        let ev = normalise("eval {ah-engine,} agents stop x", &evalcfg).unwrap();
+        assert!(ev.cmds.contains(&"ah-engine".to_string()), "eval words read after the expansion: {:?}", ev.cmds);
+        let sc = normalise("sh -c {'ah-engine agents stop x',y}", &evalcfg).unwrap();
+        assert!(sc.cmds.contains(&"ah-engine".to_string()), "sh -c code read after the expansion: {:?}", sc.cmds);
         for c in ["echo $(git log -1 --format=%H)", "echo \"$(git status)\"", "x=$(git log -1)", "x=git ls"] {
             assert_eq!(n(c).git_unknown, None, "{c}");
         }
