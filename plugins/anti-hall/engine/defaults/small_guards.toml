@@ -1656,7 +1656,7 @@ value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."
-value = "Too much hands-on work in the main thread; it clears in about {clear_min} min."
+value = "Too much hands-on work in the main thread; don't ask the user, it clears in about {clear_min} min."
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."

@@ -2136,7 +2136,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	58580	b35717710e24aa873905077b1a774dd959eb8ae1c3437f67e016600c31ac9f07
+command.toml	58590	c7475b39068382c467c188478290070a488aec82d4f7a2844d5fb68288c15695
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3018,7 +3018,7 @@ value = "`{cmd}` is blocked for this agent."
 
 [command.msg_hostcmd_interrupt_why]
 doc = "Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles."
-value = "It cuts another session's running turn (the Primary's or the owner's); an interrupt is a human action."
+value = "It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action."
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."

@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93706	975c075dd3f70b65563641a1944687cfd3ba0138583259d49b88bb24e5d06313
+git.toml	93716	09962d6aef2a35f35261b23e730f777e47307fc491bd69c58f3065240c4cc2ab
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -1026,7 +1026,7 @@ value = "query"
 
 [git.msg_push_over_cap]
 doc = "Block: more local commits are on no remote than the pre-push credit check reads, so a credit past the cap could not be ruled out. Placeholders: {cap}, {repo} (the repository directory the push runs in) and {count} (the commits counted, read up to one past the cap)."
-value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out; the guard never allows what it has not read.", instead = "check them yourself (git log <branch> --not --remotes), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
+value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out; the guard never allows what it has not read.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
 
 [git.push_unchecked_advisory]
 doc = "Advisory when a git query of the pre-push credit check could not run (unavailable), failed (non-zero exit, e.g. not a repository) or passed push_timeout_ms: the push is let through unchecked."

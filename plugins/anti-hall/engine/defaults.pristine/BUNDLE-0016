@@ -695,7 +695,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153307	cac8d9ebfd58e5e29611b3751d300733ea9e5a5400f2b83f47a5046d0994f2aa
+small_guards.toml	153327	3f2096033919a5a570d0918445deffc337d5fc8412bab2fe24e5af93633dba4f
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -2354,7 +2354,7 @@ value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."
-value = "Too much hands-on work in the main thread; it clears in about {clear_min} min."
+value = "Too much hands-on work in the main thread; don't ask the user, it clears in about {clear_min} min."
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."

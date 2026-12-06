@@ -879,7 +879,7 @@ value = "`{cmd}` is blocked for this agent."
 
 [command.msg_hostcmd_interrupt_why]
 doc = "Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles."
-value = "It cuts another session's running turn (the Primary's or the owner's); an interrupt is a human action."
+value = "It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action."
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
