@@ -2806,6 +2806,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
     let checks = [
         ("auto-handover", "UserPromptSubmit"),
         ("auto-handover-pause-nag", "Stop"),
+        ("context-pct-writer", "PostToolUse"),
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),

@@ -344,7 +344,10 @@ fn persist_context_pct(cx: &Ctx, input: &str) {
         _ => return,
     };
     let path = Path::new(&cx.home).join(defaults::text("paths.base_dir")).join(defaults::text("statusline.pct_dir")).join(format!("{tag}.json"));
+    // a reading the hook writer made (GH #1310) is an estimate: the exact figure replaces it at once, so only this writer's own previous write throttles
+    let hook_source = (defaults::text("ctxbudget.pct_source_key"), defaults::text("ctxbudget.pct_source_hook"));
     if let Some(prev) = std::fs::read_to_string(&path).ok().and_then(|t| parse(&t))
+        && !matches!(prev.get(hook_source.0), Some(J::Str(w)) if w == hook_source.1)
         && let (Some(J::Num(ts)), Some(J::Num(pp))) = (prev.get("ts"), prev.get("pct"))
         && cx.now - ts < defaults::num("statusline.pct_write_interval_ms") as f64
         && (pct - pp).abs() < defaults::num("statusline.pct_min_delta") as f64
