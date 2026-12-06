@@ -1037,16 +1037,22 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
             }
         }
     }
-    match cmd
-        .arg(defaults::text("health.serve_arg"))
+    cmd.arg(defaults::text("health.serve_arg"))
         .arg(defaults::text("health.start_reason_flag"))
         .arg(reason)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-    {
+        .stderr(Stdio::null());
+    // A daemon outlives its starter: its own session (`setsid`, which is also its own process group) so it never keeps the starter's
+    // controlling terminal, and neither do its children (the owner-call check counts a terminal as a human).
+    // SAFETY: the closure only calls setsid (async-signal-safe).
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    match cmd.spawn() {
         Ok(child) => Some(child),
         Err(e) => {
             spawn_failed(e);

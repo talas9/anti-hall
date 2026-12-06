@@ -573,13 +573,13 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
 /// Whether a call the gate judged is an OWNER call for the install record (#1272): it ran (`ok`), and a POSITIVE signal says so: its
 /// forced call consumed the owner-force grant (`granted`), or no agent evidence names the caller (`walked` false) AND it holds a
 /// controlling terminal (`terminal`: a human at a terminal). Absence of agent evidence alone never grants it: a daemon or a scheduled
-/// job has none either, and it has no terminal.
+/// job has none either, and (started in its own session) it has no terminal.
 pub fn is_owner_call(ok: bool, walked: bool, granted: bool, terminal: bool) -> bool {
     ok && (granted || (!walked && terminal))
 }
 
-/// Whether this process holds a controlling terminal (`roles.tty_device` opens): a human's shell has one, the daemon and what it
-/// spawns have none. A test build (the `test-hooks` feature) reads `env.test_terminal` instead, so a test is the same on a machine with
+/// Whether this process holds a controlling terminal (`roles.tty_device` opens): a human's shell has one; the daemon and what it
+/// spawns have none only because the engine starts the daemon in its own session (`setsid`), not as a rule of the platform. A test build (the `test-hooks` feature) reads `env.test_terminal` instead, so a test is the same on a machine with
 /// or without a terminal.
 fn has_terminal() -> bool {
     if cfg!(any(test, feature = "test-hooks")) {
@@ -650,7 +650,8 @@ pub fn child_caller(env: &RequestEnv, h: &RequestHarness) -> bool {
     !h.role_unresolved && (h.is_child || in_workspace(env, h))
 }
 
-/// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a refusal of a forced call
+/// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a forced call that is allowed
+/// anyway still consumes its grant (the owner signal); a refusal of a forced call
 /// stands aside only for a grant `consume` finds, and never for a `child` caller (it is told to ask its Primary); every refusal
 /// names the path that works.
 pub fn forced_gate(
@@ -662,7 +663,15 @@ pub fn forced_gate(
     consume: &dyn Fn(&str, &[String]) -> bool,
 ) -> Result<(), (i32, String)> {
     match judged {
-        Ok(()) => Ok(()),
+        // a forced call the role gates already allow (the proven Primary running a listed form) still consumes its grant: the
+        // consumed grant is the owner signal for the install record, and a grant left standing would let the call fall back to
+        // not-owner (the record then goes stale right after the owner's own deploy). No valid grant: it runs, with no owner status.
+        Ok(()) => {
+            if forced && !child && crate::ownerforce::verb_covered(verb) {
+                consume(verb, args);
+            }
+            Ok(())
+        }
         Err(_) if forced && !child && crate::ownerforce::verb_covered(verb) && consume(verb, args) => Ok(()),
         Err((code, msg)) => {
             let key = if child {

@@ -401,7 +401,7 @@ fn root_choice() -> RootChoice {
 fn with_recorded_root(mut record: Value, auto: bool, log: &mut Log) -> Value {
     let before = ah_installrec::read(&record_dir(), &record_names()).unwrap_or_default();
     let current = ah_installrec::root(&record_dir(), &record_names());
-    let current_pin = before.get(crate::bootstrap::INSTALL_MANIFEST_FIELD).cloned();
+    let current_pin = before.get(t("routine.manifest_field")).cloned();
     let owner = crate::bootstrap::owner_call() && !auto;
     let none = || t("routine.word_none").to_string();
     let (root, pin) = match root_choice() {
@@ -430,7 +430,7 @@ fn with_recorded_root(mut record: Value, auto: bool, log: &mut Log) -> Value {
             o.insert(crate::bootstrap::INSTALL_ROOT_FIELD.to_string(), json!(r));
         }
         if let Some(p) = pin {
-            o.insert(crate::bootstrap::INSTALL_MANIFEST_FIELD.to_string(), p);
+            o.insert(t("routine.manifest_field").to_string(), p);
         }
     }
     record

@@ -329,7 +329,10 @@ prints `recorded root: X (was Y)`. A scheduled `--auto` update, a session start 
 the root, write the version fields and print why). With two enabled `anti-hall@*` plugin entries naming two roots, an install refuses
 and prints both roots (a rollback only warns): disable the entry you do not run, then run it again.
 Who may move the record: only a positive signal, a consumed owner-force grant or a human at a terminal (no agent ancestor AND a
-controlling terminal). A caller with no agent ancestor but no terminal (the daemon, a scheduled job) is not the owner.
+controlling terminal). A caller with no agent ancestor but no terminal (the daemon, a scheduled job) is not the owner: the engine
+starts its daemon in its own session (`setsid`), so the daemon and its children never hold a controlling terminal.
+An `--auto` run that lands a new release keeps the old pin, so the record goes stale by Manifest until the owner runs
+the plain update (whether an auto run may re-pin an unchanged root is an open owner question, tracked on GitHub).
 Threat model: the guards stop negligent or confused agents, not a deliberately adversarial agent of the same user id. Accepted
 residuals: a process an agent double-forks away from its harness escapes the ancestry walk (V15, #1141), and deliberate edits of the
 plugin tree (the manifest pin covers `defaults.pristine/index.sha256` only, not the owner-editable `defaults/*.toml` or the

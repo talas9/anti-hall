@@ -588,6 +588,48 @@ fn a_consumed_owner_force_grant_moves_the_record_end_to_end() {
         let expect = if moves { std::fs::canonicalize(&live).ok() } else { std::fs::canonicalize(&old).ok() };
         assert_eq!(root_now(), expect, "forced={forced} found={found}");
     }
+    // the Primary's forced update: the role gates ALLOW it (proven `main`, `update` listed), so the verdict is Ok and the grant must still
+    // be consumed, else the deploy's rewritten manifest strands the record (#1272 round 13). Agent-run (walked), Trusted record, the
+    // deployed manifest differs from the pin.
+    let decide_ok = |forced: bool, found: bool| {
+        let granted = std::cell::Cell::new(false);
+        let verdict = ah_engine::roles::forced_gate("update", &[], forced, false, Ok(()), &|_, _| {
+            granted.set(found);
+            found
+        });
+        ah_engine::roles::is_owner_call(verdict.is_ok(), true, granted.get(), false)
+    };
+    let manifest = ah_engine::defaults::Manifest::path(&live);
+    let pin_now = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&rec_path).unwrap()).unwrap()[ah_engine::bootstrap::INSTALL_MANIFEST_FIELD]
+            .as_str()
+            .map(str::to_string)
+    };
+    let original = std::fs::read(&manifest).unwrap();
+    for (found, repins) in [(true, true), (false, false)] {
+        std::fs::write(&manifest, &original).unwrap();
+        let before = ah_engine::bootstrap::manifest_pin(&live).unwrap();
+        std::fs::write(&rec_path, serde_json::json!({ field: live, ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: before, "version": "0" }).to_string())
+            .unwrap();
+        assert!(matches!(ah_engine::bootstrap::owner_installed(), ah_engine::bootstrap::Installed::Trusted(_)), "the record starts Trusted");
+        // the deploy rewrites the manifest
+        let mut changed = original.clone();
+        changed.extend_from_slice(b"\n# deployed\n");
+        std::fs::write(&manifest, &changed).unwrap();
+        let after = ah_engine::bootstrap::manifest_pin(&live).unwrap();
+        assert_ne!(before, after);
+        ah_engine::bootstrap::set_owner_call(decide_ok(true, found));
+        ah_engine::operator::routine::refresh_record_for_owner(true);
+        let trusted = matches!(ah_engine::bootstrap::owner_installed(), ah_engine::bootstrap::Installed::Trusted(_));
+        if repins {
+            assert_eq!(pin_now().as_deref(), Some(after.as_str()), "a forced call with a grant re-pins");
+            assert!(trusted, "and leaves the record Trusted");
+        } else {
+            assert_eq!(pin_now().as_deref(), Some(before.as_str()), "no grant: the old pin stays (fail closed)");
+            assert!(!trusted, "and the record goes stale");
+        }
+    }
+    std::fs::write(&manifest, &original).unwrap();
     ah_engine::bootstrap::set_owner_call(false);
     unsafe {
         std::env::remove_var("AH_ENGINE_DIR");
