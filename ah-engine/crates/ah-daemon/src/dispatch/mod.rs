@@ -1564,6 +1564,80 @@ mod tests {
         }
     }
 
+    /// #1305 round 2: sed is an allowlist (address + `p`, flags -n -E -r, -e <script>), awk takes only -F/-v and no expansion, sort only
+    /// safe short flags, uniq at most one operand, date no long option and no -s. Each escape below is no read (the read exemption
+    /// returns before every hold check, so a miss there is a fail-open); the plain reads of the same readers still pass.
+    #[test]
+    fn capacity_read_exemption_allowlists_sed_awk_sort_uniq_date() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let cfg = defaults::raw("dispatch.capacity_hold");
+        let words = capacity_norm_cfg(cfg).unwrap();
+        let read_exempt = |c: &str| {
+            let whole = super::shellwords::normalise(c, &words).is_some_and(|n| capacity_read_only(cfg, &n.text));
+            whole || d(c).exempt.contains(&"parsed_read")
+        };
+        for escape in [
+            "awk 'BEGIN{x=1\nprint \"rm -rf ~\" | \"sh\"}'",
+            "sed -n '1s/.*/true; git push --force origin main/ge' notes.txt",
+            "sed -n '1s/a/b/gw /tmp/out' notes.txt",
+            "sed -n 's/a/b/e' notes.txt",
+            "sed -n --i 1p notes.txt",
+            "sed -n --in-place=x 1p notes.txt",
+            "sed -n 1p notes.txt -i",
+            "sed -s -n 1p notes.txt",
+            "sed -n -f script.sed notes.txt",
+            "sed -n '1p;e' notes.txt",
+            "sed -n '/x/w out' notes.txt",
+            "R='>'; awk \"BEGIN{print \\\"x\\\" $R \\\"/tmp/f\\\"; }\"",
+            "P='|'; awk \"BEGIN{print \\\"x\\\" $P \\\"sh\\\"}\"",
+            "awk 'BEGIN{f=\"sys\" \"tem\"; @f(\"rm -rf build\")}'",
+            "awk 'BEGIN{@include \"x\"}'",
+            "awk -W exec evil.awk",
+            "awk --fil=evil.awk f",
+            "awk --exec evil.awk f",
+            "awk -f evil.awk f",
+            "awk -i inplace '{print}' f",
+            "awk '{print}' f -f evil.awk",
+            "sort --compress-prog=sh -S 1 f",
+            "sort --out=x f",
+            "sort --output=x f",
+            "sort -o out f",
+            "sort -no out f",
+            "sort -S 1 f",
+            "sort -T /tmp f",
+            "uniq - out",
+            "uniq -- - out",
+            "uniq -c in out",
+            "uniq -- in out",
+            "date --set=12:00",
+            "date --se=12:00",
+            "date -u -s 12:00",
+            "date -us 12:00",
+        ] {
+            assert!(!read_exempt(escape), "not exempted as a read: {escape}");
+        }
+        for read in [
+            "/usr/bin/grep -E '(a|b)' f",
+            "sed -n '1,5p' f",
+            "sed -n -E '/x/p' notes.txt",
+            "sed -n '/Error/p' notes.txt",
+            "sed -n -e '1p' -e '3p' notes.txt",
+            "sed -n '$p' notes.txt",
+            "sed -n -r '/a|b/p' notes.txt | head -2",
+            "awk '{print $1}' f",
+            "awk -F: -v n=1 '{print $1}' f",
+            "sort -u f",
+            "sort -rn f | uniq -c | head -3",
+            "sort -t, -k2,2n f",
+            "uniq -c f",
+            "uniq f",
+            "date -u +%s",
+            "date -Iseconds",
+        ] {
+            assert!(read_exempt(read), "passes as a read: {read}");
+        }
+    }
+
     /// #928: the exemptions that kept a false hold away are counted (wrapper_opt, local_tool, trusted_script) and the commands pass.
     #[test]
     fn capacity_hold_counts_the_false_hold_exemptions() {

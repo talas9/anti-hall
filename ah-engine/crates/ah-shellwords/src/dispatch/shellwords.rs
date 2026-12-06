@@ -394,6 +394,10 @@ pub struct Cfg {
     /// is read as `ro_placeholder` in [`Part::Read`]'s `text`, so the read pattern judges the command, its flags and its words, never
     /// a pattern's punctuation. Empty = none is replaced (the read pattern then sees them as written).
     pub ro_data_chars: String,
+    /// #1305: the readers (`awk`, `sed`) whose program text no expansion may reach: a plain read of one of these with any word
+    /// that expands (a variable, even a quoted one) is no read at all, since the value could hide a `|`, a `>` or a `;e` the
+    /// patterns look for. Empty = none.
+    pub ro_no_expand: Vec<String>,
 }
 
 impl Cfg {
@@ -878,10 +882,15 @@ fn ro_read(
     for (n, el) in pipe.iter().enumerate() {
         let (w0, e0) = el.first()?;
         let head = bin(ro_expand(w0, *e0, vars, cfg, home, if n == 0 { At::Command } else { At::Arg })?);
+        let no_expand = cfg.ro_no_expand.contains(&head);
         let (mut text, mut raw) = (vec![head.clone()], vec![head]);
         let mut k = 1;
         while k < el.len() {
             let (w, exp) = el.get(k)?;
+            // a reader whose program no expansion may reach: any expanding word makes the list unreadable (exempts nothing)
+            if no_expand && *exp != Exp::Lit {
+                return None;
+            }
             if is_redir(w) {
                 let (op, target) = redir_split(w);
                 let target = if target.is_empty() {
@@ -897,7 +906,10 @@ fn ro_read(
                 // blanked a quoted separator in it, its value as passed on (a quoted `|` kept)
                 let word = ro_expand(w, *exp, vars, cfg, home, At::Arg)?;
                 let value = vals.get(n)?.get(k)?;
-                text.push(mask(&word));
+                // a program word that held a quoted separator (blanked to a space in `word`) is read with the separator kept
+                // (masked), so a script `1p;e` never reads as the two words `1p e` (every word of such a reader is a literal)
+                let shown = if no_expand && value != w { value } else { &word };
+                text.push(mask(shown));
                 raw.push(if value == w { word } else { value.clone() });
             }
             k += 1;
@@ -3054,6 +3066,7 @@ mod tests {
             ro_vars: v(&["HOME", "TMPDIR"]),
             ro_placeholder: "_".into(),
             ro_data_chars: ";&|`$()<>\r\n".into(),
+            ro_no_expand: vec!["awk".into(), "sed".into()],
             ro_home: "HOME".into(),
             ro_programs: v(&["ah-engine", "~/.anti-hall/ah-engine/bin/ah-engine"]),
             ro_verbs: v(&["mesh send", "status", "config set --check", "agents nudge * msg", "--version", "doctor !--repair !--fix"]),
@@ -3090,6 +3103,15 @@ mod tests {
         // #1305: a quoted ( | > in a reader's argument reads as the placeholder for the read pattern and stays in the element as read
         let data = Part::Read { texts: vec!["grep a_b c f".into()], elems: vec!["grep a(b|c f".into()], redirs: vec!["2>/dev/null".into()] };
         assert_eq!(parts("grep \"a(b|c\" f 2>/dev/null"), Some(vec![data]));
+        // #1305 round 2: a program reader (`ro_no_expand`) is read as written: a quoted `;` stays in its text (masked), and any
+        // expanding word, even a quoted variable that holds a `|`, makes the list unreadable
+        let sed = Part::Read { texts: vec!["sed -n 1p_e f".into()], elems: vec!["sed -n 1p;e f".into()], redirs: Vec::new() };
+        assert_eq!(parts("sed -n '1p;e' f"), Some(vec![sed]), "a quoted ; is not read as a space");
+        for cmd in ["P='|'; awk \"BEGIN{print 1 $P 2}\" f", "R='>'; awk \"BEGIN{print 1 $R 2}\" f", "S=p; sed -n \"1$S\" f", "awk \"{print $HOME}\" f"] {
+            assert_eq!(parts(cmd), None, "an expanding word of an awk or sed program is unreadable: {cmd}");
+        }
+        let awk = Part::Read { texts: vec!["awk {print _1} f".into()], elems: vec!["awk {print $1} f".into()], redirs: Vec::new() };
+        assert_eq!(parts("awk '{print $1}' f"), Some(vec![awk]), "a literal program still reads");
         assert_eq!(parts("cd -P /tmp && ls"), Some(vec![read("cd -P /tmp"), read("ls")]), "only a bare cd <dir> is dropped");
         assert_eq!(parts("A=1 grep x"), Some(vec![read("A=1 grep x")]), "an assignment in front of a command is left for the read pattern to refuse");
         for (cmd, why) in [

@@ -996,4 +996,14 @@ H grep "a(b" f > /dev/null && rm -rf build
 H echo "git push" > /dev/null; git push -f
 H /usr/bin/grep x f | sh
 H cat f 2>/dev/null | bash
+# #1305 round 2: none of these is a read; the risky step each hides holds
+H awk 'BEGIN{x=1\nprint "rm -rf ~" | "sh"}'
+H sed -n '1s/.*/true; git push --force origin main/ge' notes.txt
+H awk 'BEGIN{f="sys" "tem"; @f("rm -rf build")}'
+P sed -n -E '/x/p' notes.txt
+P sed -n '/Error/p' notes.txt
+P sed -n -e '1p' -e '3p' notes.txt
+P sed -n '$p' notes.txt
+P sort -rn f | uniq -c | head -3
+P date -u +%s
 H gh issue create --title t --body "only text: git push"
