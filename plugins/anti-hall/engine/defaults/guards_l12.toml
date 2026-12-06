@@ -16,7 +16,7 @@ value = "{tool} on .anti-hall/edit-allow.json is not allowed."
 
 [edit_guard.msg_self_edit_why]
 doc = "Why the repository's own edit allowlist is never edited by the main thread."
-value = "That file decides which files the main thread may edit, so it never edits it."
+value = "That file decides which files the main thread may edit."
 
 [edit_guard.msg_self_edit_instead]
 doc = "What to do instead ({sub} names the worker)."

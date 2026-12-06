@@ -227,7 +227,7 @@ value = "a helper cannot run this full suite ({label}): {cmd}"
 
 [lane_test.msg_why]
 doc = "Why suite runs are blocked for subagents."
-value = "Full suites can queue behind a shared build lock and waste budget."
+value = "Full suites can queue behind a shared build lock."
 
 [lane_test.msg_instead]
 doc = "What to do instead."

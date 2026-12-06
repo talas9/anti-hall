@@ -879,11 +879,11 @@ value = "`{cmd}` is blocked for this agent."
 
 [command.msg_hostcmd_interrupt_why]
 doc = "Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles."
-value = "It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action."
+value = "It cuts another session's running turn (the Primary's or the owner's); an interrupt is a human action."
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
-value = "send the message without the interrupt flag so it queues behind the running turn, or ask the owner to interrupt."
+value = "send it without the interrupt flag so it queues behind the running turn, or ask the owner to interrupt."
 
 [command.hostcmd_interrupt_roles]
 doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."

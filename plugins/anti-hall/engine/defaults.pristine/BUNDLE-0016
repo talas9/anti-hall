@@ -695,7 +695,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153387	92b2b99ef5f8e86ba07ddb594349b51bbebcd3718b9e7df7a58cab7d62bb465e
+small_guards.toml	153307	cac8d9ebfd58e5e29611b3751d300733ea9e5a5400f2b83f47a5046d0994f2aa
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -932,7 +932,7 @@ value = "a push follows a one-sided conflict resolution with no tests."
 
 [merge_side_pick.msg_why]
 doc = "Advisory reason."
-value = "taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes, and nothing has verified the result."
+value = "taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes, unverified."
 
 [merge_side_pick.msg_instead]
 doc = "Advisory advice."
@@ -1078,7 +1078,7 @@ value = "L-risk file {file} edited with no PLAN.md."
 
 [ship_it.msg_block_why]
 doc = "Block reason."
-value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need plan mode and a PLAN.md before code."
+value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need a PLAN.md before code."
 
 [ship_it.msg_block_instead]
 doc = "Block advice."
@@ -1600,7 +1600,7 @@ value = "this spawn looks like it writes a session handover."
 
 [model_routing.msg_handover_why]
 doc = "Handover-delegation advisory reason."
-value = "A subagent never lived this session, so its reconstruction loses fidelity."
+value = "A subagent never lived this session, so its reconstruction loses detail."
 
 [model_routing.msg_handover_instead]
 doc = "Handover-delegation advisory advice."
@@ -1680,7 +1680,7 @@ value = "execution-shaped spawn with no explicit model is blocked (strict defaul
 
 [model_routing.msg_row2_block_why]
 doc = "Row-2 strict block reason."
-value = "An omitted model inherits the orchestrator's; on a flagship orchestrator that makes an all-flagship swarm."
+value = "An omitted model inherits the orchestrator's, so a flagship orchestrator makes an all-flagship swarm."
 
 [model_routing.msg_row2_block_instead]
 doc = "Row-2 strict block advice."
@@ -1700,7 +1700,7 @@ value = "use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); e
 
 [model_routing.msg_row2_adv_why]
 doc = "Row-2 advisory reason."
-value = "An omitted model inherits the orchestrator's, so mechanical work may run on a flagship."
+value = "An omitted model inherits the orchestrator's, so mechanical work may run flagship."
 
 [model_routing.msg_row1_jev_what]
 doc = "Row-1 Jev relaxation advisory headline."
@@ -2354,7 +2354,7 @@ value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."
-value = "Too much hands-on work in the main thread. Not a question for the user; it clears in about {clear_min} min."
+value = "Too much hands-on work in the main thread; it clears in about {clear_min} min."
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."
@@ -3438,7 +3438,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	40003	e3e92a377ceed0d210522c989ec41bc5966e0d485927558bf428e081a35a9b5d
+spawn_guards.toml	39965	cd157b308fc9e9c910b73c93884663bb6f388a6b7bef62f43305f0f3fc6e0e15
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -3972,7 +3972,7 @@ value = "{n} agents are running (limit {cap}, your guards.maxConcurrentAgents ca
 
 [spawn_ceiling.msg_cap_instead]
 doc = "What to do instead of spawning past the owner's cap."
-value = "wait for one to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent \"skip spawn-ceiling\"."
+value = "wait for one to finish or stop one you do not need, then spawn. 0 turns the cap off; to lift it now, tell the agent \"skip spawn-ceiling\"."
 
 [spawn_ceiling.reservation_file]
 doc = "The open spawn reservations of the concurrent-agent cap (GH #494), under swarm_guard.state_dir: one row per allowed spawn whose launch is not yet in the transcript, {id (the tool call id), session, at}."

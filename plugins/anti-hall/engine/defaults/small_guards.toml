@@ -234,7 +234,7 @@ value = "a push follows a one-sided conflict resolution with no tests."
 
 [merge_side_pick.msg_why]
 doc = "Advisory reason."
-value = "taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes, and nothing has verified the result."
+value = "taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes, unverified."
 
 [merge_side_pick.msg_instead]
 doc = "Advisory advice."
@@ -380,7 +380,7 @@ value = "L-risk file {file} edited with no PLAN.md."
 
 [ship_it.msg_block_why]
 doc = "Block reason."
-value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need plan mode and a PLAN.md before code."
+value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need a PLAN.md before code."
 
 [ship_it.msg_block_instead]
 doc = "Block advice."
@@ -902,7 +902,7 @@ value = "this spawn looks like it writes a session handover."
 
 [model_routing.msg_handover_why]
 doc = "Handover-delegation advisory reason."
-value = "A subagent never lived this session, so its reconstruction loses fidelity."
+value = "A subagent never lived this session, so its reconstruction loses detail."
 
 [model_routing.msg_handover_instead]
 doc = "Handover-delegation advisory advice."
@@ -982,7 +982,7 @@ value = "execution-shaped spawn with no explicit model is blocked (strict defaul
 
 [model_routing.msg_row2_block_why]
 doc = "Row-2 strict block reason."
-value = "An omitted model inherits the orchestrator's; on a flagship orchestrator that makes an all-flagship swarm."
+value = "An omitted model inherits the orchestrator's, so a flagship orchestrator makes an all-flagship swarm."
 
 [model_routing.msg_row2_block_instead]
 doc = "Row-2 strict block advice."
@@ -1002,7 +1002,7 @@ value = "use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); e
 
 [model_routing.msg_row2_adv_why]
 doc = "Row-2 advisory reason."
-value = "An omitted model inherits the orchestrator's, so mechanical work may run on a flagship."
+value = "An omitted model inherits the orchestrator's, so mechanical work may run flagship."
 
 [model_routing.msg_row1_jev_what]
 doc = "Row-1 Jev relaxation advisory headline."
@@ -1656,7 +1656,7 @@ value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."
-value = "Too much hands-on work in the main thread. Not a question for the user; it clears in about {clear_min} min."
+value = "Too much hands-on work in the main thread; it clears in about {clear_min} min."
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."

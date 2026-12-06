@@ -156,7 +156,7 @@ value = "{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{
 
 [procwatch.msg_stuck_why]
 doc = "Why a stuck agent matters."
-value = "They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with."
+value = "They may be stuck, waiting for input, or finished unreported, and keep their slot."
 
 [procwatch.msg_stuck_instead]
 doc = "What to do about a stuck agent."
@@ -353,7 +353,7 @@ value = "broker pid {pid} in {cwd}: {children} child processes, {mem}, up {age}.
 
 [procwatch.msg_broker_why]
 doc = "Why a leaked broker tree matters; {mode} is the broker check's mode."
-value = "The tree outlives its Codex job and holds memory and swap. Mode: {mode}."
+value = "The tree outlives its Codex job and holds memory. Mode: {mode}."
 
 [procwatch.msg_broker_instead]
 doc = "What to do about a leaked broker tree."

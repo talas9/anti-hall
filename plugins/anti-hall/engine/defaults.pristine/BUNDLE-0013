@@ -1336,7 +1336,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-procwatch.toml	18769	7fdb71a1623e5bf965f11a00d384f90d2f0684e82d097b4850761f3b3688a1f4
+procwatch.toml	18736	eb1e70aada9e38f8b10bbab6eea5970047422681be8327738a422d7d20ca3c91
 # ah-engine shipped defaults for the process watch: orphan reaper and stuck-agent warning (docs/AH-ENGINE.md, "Process watch").
 # Format: see the header of engine.toml. The resource watch and the disk watch have their own files (resource_watch.toml,
 # disk_watch.toml) and share only the process-scan code.
@@ -1495,7 +1495,7 @@ value = "{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{
 
 [procwatch.msg_stuck_why]
 doc = "Why a stuck agent matters."
-value = "They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with."
+value = "They may be stuck, waiting for input, or finished unreported, and keep their slot."
 
 [procwatch.msg_stuck_instead]
 doc = "What to do about a stuck agent."
@@ -1692,7 +1692,7 @@ value = "broker pid {pid} in {cwd}: {children} child processes, {mem}, up {age}.
 
 [procwatch.msg_broker_why]
 doc = "Why a leaked broker tree matters; {mode} is the broker check's mode."
-value = "The tree outlives its Codex job and holds memory and swap. Mode: {mode}."
+value = "The tree outlives its Codex job and holds memory. Mode: {mode}."
 
 [procwatch.msg_broker_instead]
 doc = "What to do about a leaked broker tree."

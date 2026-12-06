@@ -581,11 +581,11 @@ value = "start the next PR in a fresh session: this workspace's context is ~{use
 
 [ctxbudget.ah_why_workspace]
 doc = "The Why line of the workspace ceiling order."
-value = "Carrying one PR's context on costs tokens every turn."
+value = "Carrying one PR's context on costs tokens each turn."
 
 [ctxbudget.ah_instead_workspace]
 doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
-value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace, or this one cleared with the handover). Fires once per session."
+value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh. Fires once per session."
 
 [metric.auto_handover_fired]
 doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
@@ -695,7 +695,7 @@ value = ", and "
 
 [ctxbudget.ca_why]
 doc = "The block's Why line."
-value = '"No background agents running" is not enough; only the auto-handover threshold directive (or high context) justifies a SAFE TO COMPACT line.'
+value = '"No background agents running" is not enough; only the auto-handover directive (or high context) justifies a SAFE TO COMPACT line.'
 
 [ctxbudget.ca_instead]
 doc = "The block's instructions; {ctx} is the context clause."
@@ -747,11 +747,11 @@ value = 'your reply declares ready to compact/restart ("{phrase}") but the hando
 
 [ctxbudget.hb_why]
 doc = "The Why line of the handover-budget block."
-value = "A restart-ready declaration needs a consolidated task list and memory index."
+value = "A restart-ready declaration needs a consolidated task list and index."
 
 [ctxbudget.hb_instead]
 doc = "The instructions of the handover-budget block."
-value = "consolidate the task list and the MEMORY.md index within the budgets (handover skill, step 3), then declare again."
+value = "consolidate the task list and MEMORY.md index within the budgets (handover skill, step 3), then declare again."
 
 [ctxbudget.advice_needs_safe]
 doc = "Words that, together with the word safe, can form a compact recommendation (safe to compact, safe to /clear, safe for a reset or /new); a final text with none of the pairs holds no recommendation."
