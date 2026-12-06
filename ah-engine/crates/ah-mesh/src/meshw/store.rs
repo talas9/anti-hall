@@ -170,6 +170,7 @@ impl MeshStore {
                 }
             }
         }
+        crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_REPLY_TO_INDEX)); // keep: an index is a performance aid (GH #1303)
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_NEEDS_REPLY_INDEX)); // keep: an index is a performance aid; Node ignores a failure
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_SEQ_INDEX)); // keep: an index is a performance aid (GH #845 P2-12)
         crate::discard::harmless(conn.execute_batch(sql::MESHW_DDL_HEARTBEAT_INDEX)); // keep: same
@@ -189,6 +190,15 @@ impl MeshStore {
         let has_write_seq =
             table_columns(&conn, sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
         Ok(MeshStore { reader: MeshReader::from_conn(conn), has_write_seq })
+    }
+
+    /// Open the store file `db` read-only for a verb that must not write (`mesh unread`): nothing is created, altered or migrated, so a
+    /// store from before a column simply reads without it.
+    pub fn open_read_only(db: &Path) -> Res<MeshStore> {
+        let reader = MeshReader::open(db)?;
+        let has_write_seq =
+            table_columns(reader.conn(), sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
+        Ok(MeshStore { reader, has_write_seq })
     }
 
     /// The read methods, on this connection.
@@ -230,8 +240,15 @@ impl MeshStore {
     /// [`append_mesh_row`](Self::append_mesh_row) with the GH #845 columns (`chat_kind`, `wake_audience`, `sender_kind`) set in the SAME
     /// transaction, so no reader ever sees the row without them. A store whose ALTER at open failed has no such columns: the row is
     /// kept (the extras are dropped, counted as `mesh_extras_dropped`), as a legacy row every reader classifies on read.
-    pub fn append_mesh_row_with(&self, m: &MeshRow, chat_kind: Option<&str>, audience: Option<&str>, sender_kind: Option<&str>) -> Res<Appended> {
-        if chat_kind.is_none() && audience.is_none() && sender_kind.is_none() {
+    pub fn append_mesh_row_with(
+        &self,
+        m: &MeshRow,
+        chat_kind: Option<&str>,
+        audience: Option<&str>,
+        sender_kind: Option<&str>,
+        reply_to_seq: Option<i64>,
+    ) -> Res<Appended> {
+        if chat_kind.is_none() && audience.is_none() && sender_kind.is_none() && reply_to_seq.is_none() {
             return self.append_mesh_row(m);
         }
         let c = self.conn();
@@ -261,6 +278,13 @@ impl MeshStore {
                     Ok(_) => {}
                     Err(e) if is_busy(&e) => return Err(e),
                     Err(_) => crate::metrics::bump_shared("mesh_extras_dropped", &[]),
+                }
+                if let Some(to) = reply_to_seq {
+                    match c.prepare_cached(sql::MESHW_SET_REPLY_TO).and_then(|mut s| s.execute(params![to, id])) {
+                        Ok(_) => {}
+                        Err(e) if is_busy(&e) => return Err(e),
+                        Err(_) => crate::metrics::bump_shared("mesh_extras_dropped", &[]),
+                    }
                 }
                 let seq: Option<i64> = c.prepare_cached(sql::MESHW_SEQ_OF_ID)?.query_row(params![id], |r| r.get(0)).ok();
                 Ok(Appended { inserted: true, seq })
@@ -339,6 +363,54 @@ impl MeshStore {
         let q = if self.has_write_seq { sql::MESHW_REGISTRY_UPSERT } else { sql::MESHW_REGISTRY_UPSERT_LEGACY };
         self.conn().prepare_cached(q)?.execute(params![d.id, d.worktree_path, d.session_id, d.inbox_path, d.cursor_path, d.nudge_command, now])?;
         Ok(true)
+    }
+
+    /// Move an instance-proven legacy identity in one transaction, preserving every row and cursor.
+    /// A destination with independent state is refused. Replays after the source registry moved are harmless.
+    pub fn migrate_instance_id(&self, old: &str, new: &str) -> Res<()> {
+        retry_busy(|| {
+            let tx = self.conn().unchecked_transaction()?;
+            let source: bool = tx.query_row(defaults::text("mesh_write.instance_source_sql"), [old], |r| r.get(0))?;
+            if source {
+                let occupied: bool = tx.query_row(defaults::text("mesh_write.instance_destination_sql"), [new], |r| r.get(0))?;
+                if occupied {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                for statement in defaults::list("mesh_write.instance_rekey_sql") {
+                    tx.execute(statement, params![old, new])?;
+                }
+            }
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
+    /// Merge a witnessed legacy identity into a destination this instance already registered, loss-free and atomically
+    /// (`mesh_write.instance_merge_sql`). A destination not `owned` by the instance merges only while it holds no mail or read
+    /// position; otherwise nothing changes and the answer is false. An old id with no rows left is a replay of a committed merge: true.
+    pub fn merge_instance_id(&self, old: &str, new: &str, owned: bool) -> Res<bool> {
+        let merged = retry_busy(|| {
+            let tx = self.conn().unchecked_transaction()?;
+            // The merge already committed (the descriptor writes after it failed or crashed): nothing is left to move, so the
+            // caller replays and finishes the descriptors.
+            if !tx.query_row(defaults::text("mesh_write.instance_source_sql"), [old], |r| r.get::<_, bool>(0))? {
+                return Ok(true);
+            }
+            if !owned && tx.query_row(defaults::text("mesh_write.instance_destination_busy_sql"), [new], |r| r.get::<_, bool>(0))? {
+                return Ok(false);
+            }
+            for statement in defaults::list("mesh_write.instance_merge_sql") {
+                let mut st = tx.prepare(statement)?;
+                if st.parameter_count() == 1 {
+                    st.execute([old])?;
+                } else {
+                    st.execute(params![old, new])?;
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        })?;
+        Ok(merged)
     }
 
     /// `setGate({ workspaceId, name, value, setBy })`: one more row of the gate history (`set_at` is the clock).

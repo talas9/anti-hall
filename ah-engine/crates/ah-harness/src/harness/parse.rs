@@ -28,7 +28,7 @@ pub struct Parsed {
 
 /// The values at dotted `path` in `v` (several when it iterates a list).
 pub fn at(v: &Value, path: &str) -> Vec<Value> {
-    for alt in path.split('|') {
+    for alt in path.split(defaults::text("harness.field_alternatives")) {
         let got = at_one(v, alt.trim());
         if !got.is_empty() {
             return got;
@@ -63,7 +63,7 @@ fn at_one(v: &Value, path: &str) -> Vec<Value> {
 /// order as in [`at`]; the first wrong-typed field is the error only when no alternative yields rows.
 pub fn at_checked(v: &Value, path: &str) -> Result<Vec<Value>, String> {
     let mut wrong = None;
-    for alt in path.split('|') {
+    for alt in path.split(defaults::text("harness.field_alternatives")) {
         let alt = alt.trim();
         let mut cur = vec![v.clone()];
         for seg in alt.split('.').filter(|s| !s.is_empty()) {

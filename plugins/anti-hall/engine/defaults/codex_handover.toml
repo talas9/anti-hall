@@ -51,7 +51,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
+value = "Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."

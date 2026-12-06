@@ -682,3 +682,125 @@ fn a_cut_owner_broadcast_body_says_it_was_truncated() {
     };
     assert!(body.starts_with(&"x".repeat(max)) && body.len() > max && body[max..].contains("truncated"), "no truncation marker: {}", &body[max..]);
 }
+
+/// GH #1303: a question is answered only by a row that links to it (`send --reply-to <seq>`). An unrelated message from the other box
+/// does not clear it. The roster read behind `mesh unread` goes through a read-only handle and leaves the store file as it was.
+#[test]
+fn a_question_is_answered_only_by_a_reply_to_link_and_the_unread_read_writes_nothing() {
+    let f = fx("replylink");
+    let (primary, key) = registry(&f, &["child-1"]);
+    let asked = send::run(&primary, &argv(&["send", "--to", "child-1", "--question", "--message", "need an answer"])).unwrap();
+    assert_eq!(asked.code, 0, "{}", asked.stdout);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let owed = |st: &store::MeshStore| {
+        let none = std::collections::HashSet::new();
+        st.reader().owed_replies("child-1", &none, &st.reader().replied_seqs()).unwrap()
+    };
+    assert_eq!(owed(&st), 1);
+    // child-1 writes the Primary something unrelated: the question stays owed
+    let unrelated = send::run(&f.inv, &argv(&["send", "--to-primary", "--message", "an unrelated update"])).unwrap();
+    assert_eq!(unrelated.code, 0, "{}", unrelated.stdout);
+    assert_eq!(owed(&st), 1, "an unrelated message back does not answer the question");
+    let mut seq = None;
+    st.reader()
+        .for_each_message("child-1", 0, |m| {
+            seq = m["storeSeq"].as_f64().map(|n| n as i64);
+            true
+        })
+        .unwrap();
+    let seq = seq.unwrap();
+    let re = send::run(&f.inv, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "here is the answer"])).unwrap();
+    assert_eq!(re.code, 0, "{}", re.stdout);
+    assert_eq!(owed(&st), 0, "the linked reply answers it");
+    assert_eq!(st.reader().needs_reply("child-1").unwrap().len(), 1, "the stored question row itself is untouched");
+
+    // the roster read is read-only: no write, no new table
+    let db = crate::meshw::union::store_dir(&f.inv.home, &key).join(defaults::text("mesh_write.store_file"));
+    drop(st);
+    let meta = |p: &std::path::Path| {
+        let m = std::fs::metadata(p).unwrap();
+        (m.modified().unwrap(), m.len())
+    };
+    let before = meta(&db);
+    let ro = store::MeshStore::open_read_only(&db).unwrap();
+    assert!(crate::meshw::mailstate::states(&f.inv, &key, &ro).is_ok(), "the roster reads through the read-only handle");
+    drop(ro);
+    assert_eq!(before, meta(&db), "the unread read left the store file as it was");
+}
+
+/// GH #1314: only the question's addressee links its answer. A third party (or the asker) using `--reply-to` still sends, but stores no
+/// link, so the question stays owed to the one it was meant for.
+#[test]
+fn a_reply_link_is_stored_only_when_the_replier_is_the_questions_addressee() {
+    let f = fx("replyaddr");
+    let (primary, key) = registry(&f, &["child-1", "child-2"]);
+    let asked = send::run(&primary, &argv(&["send", "--to", "child-1", "--question", "--message", "for child one"])).unwrap();
+    assert_eq!(asked.code, 0, "{}", asked.stdout);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let mut seq = None;
+    st.reader()
+        .for_each_message("child-1", 0, |m| {
+            seq = m["storeSeq"].as_f64().map(|n| n as i64);
+            true
+        })
+        .unwrap();
+    let seq = seq.unwrap();
+    let owed = |st: &store::MeshStore| {
+        let none = std::collections::HashSet::new();
+        st.reader().owed_replies("child-1", &none, &st.reader().replied_seqs()).unwrap()
+    };
+    assert_eq!(owed(&st), 1);
+    let reason = defaults::text("mesh_identity.reply_link_not_addressee");
+    let refused_count = || crate::metrics::bumped_on_this_thread("mesh_reply_link_refused", &[("reason", reason)]);
+    crate::metrics::reset_this_thread();
+    // child-2 is a third party: the reply is sent (to the asker) but silences nothing, and the refused link is counted once
+    let mut other = f.inv.clone();
+    other.env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-2".into());
+    let third = send::run(&other, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "not mine to answer"])).unwrap();
+    assert_eq!(third.code, 0, "{}", third.stdout);
+    assert_eq!(owed(&st), 1, "a third party's reply does not clear the question");
+    assert_eq!(refused_count(), 1, "the third party's refused link is counted");
+    // the asker answering its own question is refused as a self-send before anything is stored: no link, no count
+    let asker = send::run(&primary, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "asker follow-up"]));
+    assert!(asker.as_ref().map_or(true, |r| r.code != 0), "the asker's reply to itself must be refused: {asker:?}");
+    assert_eq!(owed(&st), 1, "the asker's own reply does not clear the question");
+    assert_eq!(refused_count(), 1, "a refused send counts nothing");
+    // the addressee's reply links and clears it, and counts no refusal
+    let re = send::run(&f.inv, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "addressee answers"])).unwrap();
+    assert_eq!(re.code, 0, "{}", re.stdout);
+    assert_eq!(owed(&st), 0, "the addressee's reply clears it");
+    assert_eq!(refused_count(), 1, "the addressee's linked reply counts no refusal");
+}
+
+/// GH #1314: admin's mailbox is an addressee like any other: a question a child put to `admin` is answered by the owner replying
+/// `--as admin --reply-to <seq>`, and that reply links (the question is no longer owed to admin).
+#[test]
+fn an_owner_replying_as_admin_to_a_question_in_the_admin_mailbox_links() {
+    let f = fx("replyadmin");
+    let (_primary, key) = registry(&f, &["child-1"]);
+    let asked = send::run(&f.inv, &argv(&["send", "--to", "admin", "--question", "--message", "owner, which way?"])).unwrap();
+    assert_eq!(asked.code, 0, "{}", asked.stdout);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let mut seq = None;
+    st.reader()
+        .for_each_message("admin", 0, |m| {
+            seq = m["storeSeq"].as_f64().map(|n| n as i64);
+            true
+        })
+        .unwrap();
+    let seq = seq.expect("the question is in admin's mailbox");
+    let owed = |st: &store::MeshStore| {
+        let none = std::collections::HashSet::new();
+        st.reader().owed_replies("admin", &none, &st.reader().replied_seqs()).unwrap()
+    };
+    assert_eq!(owed(&st), 1, "the question is owed to admin");
+    let reason = defaults::text("mesh_identity.reply_link_not_addressee");
+    crate::metrics::reset_this_thread();
+    let mut owner = f.inv.clone();
+    owner.env.remove(defaults::text("mesh_write.env_builder_id"));
+    owner.env.insert(defaults::text("mesh_identity.sender_env").to_string(), "admin".into());
+    let re = send::run(&owner, &argv(&["send", "--reply-to", &seq.to_string(), "--message", "go left"])).unwrap();
+    assert_eq!(re.code, 0, "{}", re.stdout);
+    assert_eq!(owed(&st), 0, "admin's reply links and clears the question");
+    assert_eq!(crate::metrics::bumped_on_this_thread("mesh_reply_link_refused", &[("reason", reason)]), 0, "a linked reply counts no refusal");
+}

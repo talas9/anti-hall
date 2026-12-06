@@ -1181,7 +1181,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	37882	b99f1419a71a9ec0405c304872329a01b156122a3e77fd2a450f89c492df3333
+codex_handover.toml	37847	123edff333c01aea638666008fa3cb4789177674e4421a7db94dadf38f9df201
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1235,7 +1235,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
+value = "Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -2136,7 +2136,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	58599	e7e91de658ec1825c7f2a88a53c5872f5226bc5389206e70126d15a8e3e66c0c
+command.toml	58575	1f306d7bcaa9af4d4370d363f0efc2b7129564db78afe66dfcaa8875d3482e2e
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3022,7 +3022,7 @@ value = "It cuts or steers another session's running turn (the Primary's or the 
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
-value = "send the message without the interrupt flag so it queues behind the running turn, or ask the owner to interrupt."
+value = "send the message without the interrupt flag so it queues, or ask the owner to interrupt."
 
 [command.hostcmd_interrupt_roles]
 doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."

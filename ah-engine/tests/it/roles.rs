@@ -947,8 +947,8 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         }
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
-    // `[role] agent_owner_allow`: the resolved Primary agent may archive (and unarchive a host workspace), nothing else owner-level
-    assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive", "workspace unarchive"].map(String::from).to_vec());
+    // The resolved Primary agent retains reversible mesh archive. Destructive host retirement stays owner-only.
+    assert_eq!(h.agent_owner_allow, ["devswarm archive"].map(String::from).to_vec());
     assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive", "--id", "w"]), &h, true).is_ok(), "a resolved Primary may archive");
     for refused in [&["prune"][..], &["plan-prune"], &["recover"], &["skip"], &["archive-ignore"], &["archive", "prune"], &["prune", "archive"]] {
         assert!(roles::check_agent_owner_lock("devswarm", &args(refused), &h, true).is_err(), "devswarm {refused:?} stays locked");
@@ -969,10 +969,15 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     );
     assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &h, false).is_ok(), "a human keeps it");
     // "allowed via the owner allowlist" (the hook mints a grant for such a forced call): only a resolved Primary agent's listed form
-    for (verb, a) in [("devswarm", &["archive", "--id", "w"][..]), ("workspace", &["archive"]), ("workspace", &["unarchive"])] {
-        assert!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: lifted by the allowlist");
-    }
-    for (verb, a) in [("status", &[][..]), ("mesh", &["read", "--id", "x"]), ("devswarm", &["prune"]), ("mesh", &["dump"])] {
+    assert!(roles::allowed_via_owner_allowlist("devswarm", &args(&["archive", "--id", "w"]), &h, true), "mesh archive is lifted by the allowlist");
+    for (verb, a) in [
+        ("status", &[][..]),
+        ("mesh", &["read", "--id", "x"]),
+        ("devswarm", &["prune"]),
+        ("mesh", &["dump"]),
+        ("workspace", &["archive"]),
+        ("workspace", &["unarchive"]),
+    ] {
         assert!(!roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: plainly allowed or locked, not lifted");
     }
     assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &h, false), "a human is never locked: nothing lifted");
@@ -1087,7 +1092,25 @@ esac
     let file = edited.join("orca.toml");
     let adapter = std::fs::read_to_string(&file).unwrap();
     let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
-    std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", json!(stub)))).unwrap();
+    // This test isolates the generic target-role guard with a reversible fake host operation.
+    // Production retirement eligibility and destructive admission have separate mocked regression coverage.
+    let mut adapter = adapter.replace(known, &format!("known_locations = [{}]", json!(stub)));
+    let allow = adapter.lines().find(|line| line.starts_with("agent_owner_allow =")).unwrap().to_owned();
+    adapter = adapter.replace(&allow, r#"agent_owner_allow = ["workspace archive", "workspace unarchive"]"#);
+    for (verb, marker) in [("workspace.archive", "test-archived"), ("workspace.unarchive", "test-active")] {
+        let header = format!("[ops.\"{verb}\"]");
+        let start = adapter.find(&header).unwrap();
+        let end = adapter[start + header.len()..].find("\n[ops.").map(|i| start + header.len() + i).unwrap_or(adapter.len());
+        let replacement = format!(
+            r#"{header}
+target = "{{id}}"
+argv = ["worktree", "set", "--worktree", "{{id}}", "--comment", "{marker}", "--json"]
+parse = {{ format = "json", error_text = "error.message|error.code", ok_when = "ok" }}
+"#
+        );
+        adapter.replace_range(start..end, &replacement);
+    }
+    std::fs::write(&file, adapter).unwrap();
     // The owner guard must still require an id if the editable id_verbs list omits writes.
     let settings = root.join("engine/defaults/harness.toml");
     let text = std::fs::read_to_string(&settings).unwrap();
@@ -1149,9 +1172,9 @@ esac
     assert_eq!(
         std::fs::read_to_string(stub.with_extension("writes")).unwrap().lines().collect::<Vec<_>>(),
         [
-            "worktree set --worktree child --workspace-status completed --json",
-            "worktree set --worktree child --workspace-status in-progress --json",
-            "worktree set --worktree write-error --workspace-status completed --json",
+            "worktree set --worktree child --comment test-archived --json",
+            "worktree set --worktree child --comment test-active --json",
+            "worktree set --worktree write-error --comment test-archived --json",
         ]
     );
 }

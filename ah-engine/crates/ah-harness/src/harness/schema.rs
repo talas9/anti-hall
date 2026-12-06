@@ -208,6 +208,9 @@ pub struct Role {
     /// The mapped mesh identity field a child must resolve before using any descriptor.
     #[serde(default)]
     pub child_identity_field: Option<String>,
+    /// Raw host workspace address identity used by self-target checks when mesh ids are instance digests.
+    #[serde(default)]
+    pub workspace_address_field: Option<String>,
     /// Any one holding makes the caller a child.
     #[serde(default)]
     pub child_when_any: Vec<Cond>,
@@ -458,6 +461,50 @@ pub struct Op {
     /// never hands that workspace's identity to a call that must act as the project).
     #[serde(default)]
     pub scrub_env: Vec<String>,
+    /// Arguments resolved from exactly one matching row of a read op before a write.
+    #[serde(default)]
+    pub resolve: BTreeMap<String, Resolve>,
+    /// Retire a clean, fully pushed child checkout at the owner's request and keep a separate audit marker.
+    #[serde(default)]
+    pub retire: Option<Retire>,
+}
+
+/// Configured host fields and state path for destructive retirement.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Retire {
+    /// Read op returning the host workspace.
+    pub info_op: String,
+    /// Raw JSON path of the workspace row.
+    pub rows: String,
+    /// Host workspace address field.
+    pub id_field: String,
+    /// Checkout path field.
+    pub path_field: String,
+    /// Unique instance identity field.
+    pub identity_field: String,
+    /// Host exact-identity selector prefix.
+    pub selector_prefix: String,
+    /// Boolean main-worktree field.
+    pub main_field: String,
+    /// ah-owned directory of append-only instance audit markers.
+    pub marker_dir: String,
+}
+
+/// A read-only lookup supplying a write argument. Missing or ambiguous answers refuse the write.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Resolve {
+    /// Classified read op.
+    pub op: String,
+    /// Lookup arguments, either literals or placeholders from the original request.
+    #[serde(default)]
+    pub args: BTreeMap<String, String>,
+    /// Uniform row fields that must match literals or original request placeholders.
+    #[serde(default)]
+    pub matches: BTreeMap<String, String>,
+    /// Nonblank text field supplying the resolved value.
+    pub field: String,
 }
 
 /// `wait = { arg, unit_ms, margin_ms }`: the call's timeout is at least the wait (`arg`'s value x `unit_ms`) plus `margin_ms`
