@@ -443,7 +443,7 @@ var cb = {
       var info = pl.info;
       if (!info || typeof info !== 'object') continue;
       var lastKey = cb.c('ctxbudget.codex_usage_key'), last = info[lastKey]; // the last request's usage is the context; total_token_usage is the session's cumulative billing total
-      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : info.total_token_usage && typeof info.total_token_usage.total_tokens === 'number' ? info.total_token_usage.total_tokens : null;
+      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : null; // no fallback to total_token_usage: that cumulative billing total is not the context, so the row is skipped
       var max = typeof info.model_context_window === 'number' ? info.model_context_window : null;
       if (used === null || max === null || max <= 0) continue;
       return { used: used, max: max };

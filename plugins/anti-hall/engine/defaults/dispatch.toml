@@ -704,6 +704,12 @@ value = [
   { id = "precompact-snapshot", matcher = "", timeout = 10, check = "precompact-snapshot" },
 ]
 
+[dispatch.hooks_claude_PostCompact]
+doc = "The claude PostCompact hook entries, in dispatch order."
+value = [
+  { id = "context-pct-writer:reset", matcher = "", timeout = 10, check = "context-pct-writer" },
+]
+
 [dispatch.hooks_claude_SessionEnd]
 doc = "The claude SessionEnd hook entries, in dispatch order."
 value = [
@@ -816,6 +822,12 @@ value = [
 doc = "The codex PreCompact hook entries, in dispatch order."
 value = [
   { id = "precompact-snapshot", matcher = "", timeout = 10, check = "precompact-snapshot" },
+]
+
+[dispatch.hooks_codex_PostCompact]
+doc = "The codex PostCompact hook entries, in dispatch order."
+value = [
+  { id = "context-pct-writer:reset", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_codex_PostToolUse]

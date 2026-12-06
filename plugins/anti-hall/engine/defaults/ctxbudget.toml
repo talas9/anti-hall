@@ -79,6 +79,10 @@ value = "windowKnown"
 doc = "Field of a hook-written reading that names where its window size came from (env, sticky, inferred-1m or default)."
 value = "windowLabel"
 
+[ctxbudget.pct_reset_event]
+doc = "The hook event after which the hook writer drops its stored context figure (a marker with no percent): right after a compaction the transcript's newest usage row is still the pre-compact one."
+value = "PostCompact"
+
 [ctxbudget.pct_hook_interval_ms]
 doc = "Least time between two writes of the context reading by the hook writer for one session, in milliseconds. Within it the writer does not even open the transcript."
 value = 30000
@@ -279,7 +283,7 @@ value = { section = "autoHandover", key = "contextPctFromHooks", kind = "bool", 
 
 [ctxbudget.summary_pct_writer]
 doc = "One-line description of the context-pct-writer check in the generated reference."
-value = "UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session; says nothing."
+value = "UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing."
 
 [ctxbudget.ah_guard]
 doc = "The guard name every auto-handover message carries."

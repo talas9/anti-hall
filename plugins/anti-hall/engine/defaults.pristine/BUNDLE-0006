@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	104240	e7b95ee97560f102f3f8e611d460a8ddf085a7559f6b9b4817af575c3f9e4c9f
+dispatch.toml	104658	68fb1022dc81e99056cf6fc52c409eadd51f78469155c50f8a85eed2aa5ee19a
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -708,6 +708,12 @@ value = [
   { id = "precompact-snapshot", matcher = "", timeout = 10, check = "precompact-snapshot" },
 ]
 
+[dispatch.hooks_claude_PostCompact]
+doc = "The claude PostCompact hook entries, in dispatch order."
+value = [
+  { id = "context-pct-writer:reset", matcher = "", timeout = 10, check = "context-pct-writer" },
+]
+
 [dispatch.hooks_claude_SessionEnd]
 doc = "The claude SessionEnd hook entries, in dispatch order."
 value = [
@@ -820,6 +826,12 @@ value = [
 doc = "The codex PreCompact hook entries, in dispatch order."
 value = [
   { id = "precompact-snapshot", matcher = "", timeout = 10, check = "precompact-snapshot" },
+]
+
+[dispatch.hooks_codex_PostCompact]
+doc = "The codex PostCompact hook entries, in dispatch order."
+value = [
+  { id = "context-pct-writer:reset", matcher = "", timeout = 10, check = "context-pct-writer" },
 ]
 
 [dispatch.hooks_codex_PostToolUse]

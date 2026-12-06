@@ -462,9 +462,10 @@ fn a_hook_written_default_window_never_becomes_a_stored_window() {
     let map = e.map("PostToolUse", &[], "true");
     e.run("PostToolUse", &map, &post_tool(&e.transcript(100_000)), &[]);
     let first = read_pct(&e).unwrap();
+    // an unknown window stores no percent (a 1M session at 100k would read 50 of a 200k guess), but keeps the tokens and says it is a guess
     assert_eq!(
-        (first["maxTokens"].as_u64(), first["windowKnown"].as_bool(), first["windowLabel"].as_str()),
-        (Some(200_000), Some(false), Some("default")),
+        (first["pct"].is_null(), first["usedTokens"].as_u64(), first["maxTokens"].is_null(), first["windowKnown"].as_bool(), first["windowLabel"].as_str()),
+        (true, Some(100_000), true, Some(false), Some("default")),
         "{first}"
     );
     let mut aged = first.clone();
@@ -511,4 +512,88 @@ fn the_statusline_writer_replaces_a_hook_reading_at_once() {
     ch.wait_with_output().unwrap();
     let v = read_pct(&e).unwrap();
     assert_eq!((v["pct"].as_f64(), v["maxTokens"].as_u64(), v.get("source")), (Some(50.5), Some(1_000_000), None), "{v}");
+}
+
+fn run_post_tool(e: &Env, payload: &str, extra: &[(&str, &str)]) {
+    let map = e.map("PostToolUse", &[], "true");
+    let (code, out, err) = e.run("PostToolUse", &map, payload, extra);
+    assert_eq!(code, 0, "{out:?} {err:?}");
+}
+
+/// A subagent's payload (it carries `agent_id`) is not the main session's turn: nothing is written.
+#[test]
+fn a_subagent_payload_writes_no_reading() {
+    let e = Env::new("pctw-agent");
+    let mut v: serde_json::Value = serde_json::from_str(&post_tool(&e.transcript(100_000))).unwrap();
+    v["agent_id"] = serde_json::json!("sub-1");
+    run_post_tool(&e, &v.to_string(), &[WINDOW]);
+    assert!(read_pct(&e).is_none());
+}
+
+/// The judge child's environment turns every hook into a no-op, this writer included.
+#[test]
+fn the_judge_child_environment_writes_no_reading() {
+    let e = Env::new("pctw-judge");
+    run_post_tool(&e, &post_tool(&e.transcript(100_000)), &[WINDOW, ("ANTIHALL_JUDGE_CHILD", "1")]);
+    assert!(read_pct(&e).is_none());
+}
+
+/// The newest usage row belongs to a sidechain (a subagent's own context): the figure stored is the earlier main-chain one.
+#[test]
+fn a_newer_sidechain_usage_row_is_not_the_stored_figure() {
+    let e = Env::new("pctw-side");
+    let main = serde_json::json!({"type":"assistant","message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":99_990,"cache_read_input_tokens":0},"content":[{"type":"text","text":"x"}]}});
+    let side = serde_json::json!({"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":179_990,"cache_read_input_tokens":0},"content":[{"type":"text","text":"x"}]}});
+    let p = e.dir.join("tr.jsonl");
+    std::fs::write(&p, format!("{main}\n{side}\n")).unwrap();
+    run_post_tool(&e, &post_tool(&p.to_string_lossy()), &[WINDOW]);
+    let v = read_pct(&e).expect("a reading");
+    assert_eq!((v["usedTokens"].as_u64(), v["pct"].as_f64()), (Some(100_000), Some(50.0)), "{v}");
+}
+
+/// After a compaction the stored figure is dropped (the transcript's newest usage is still the pre-compact one), and nothing republishes it
+/// until the throttle allows a fresh estimate.
+#[test]
+fn a_compaction_drops_the_stored_figure() {
+    let e = Env::new("pctw-compact");
+    run_post_tool(&e, &post_tool(&e.transcript(100_000)), &[WINDOW]);
+    assert!((read_pct(&e).unwrap()["pct"].as_f64().unwrap() - 50.0).abs() < 1e-9);
+    let map = e.map("PostCompact", &[], "true");
+    let payload = serde_json::json!({"session_id":"e2e","hook_event_name":"PostCompact","trigger":"auto","cwd":"/tmp","transcript_path":e.transcript(100_000)})
+        .to_string();
+    let (code, out, err) = e.run("PostCompact", &map, &payload, &[WINDOW]);
+    assert_eq!(code, 0, "{out:?} {err:?}");
+    let v = read_pct(&e).unwrap();
+    assert!(v["pct"].is_null() && v["usedTokens"].is_null(), "{v}");
+    assert_eq!(v["source"].as_str(), Some("hook"), "{v}");
+    // the next turn inside the throttle does not bring the pre-compact figure back
+    run_post_tool(&e, &post_tool(&e.transcript(100_000)), &[WINDOW]);
+    assert!(read_pct(&e).unwrap()["pct"].is_null());
+}
+
+/// No figure yet (a transcript without a usage row): a marker with no percent is written, so the throttle covers the next try too.
+#[test]
+fn no_estimate_still_writes_a_throttle_marker() {
+    let e = Env::new("pctw-marker");
+    let p = e.dir.join("empty.jsonl");
+    std::fs::write(&p, "{\"type\":\"user\"}\n").unwrap();
+    run_post_tool(&e, &post_tool(&p.to_string_lossy()), &[WINDOW]);
+    let first = read_pct(&e).expect("a marker");
+    assert!(first["pct"].is_null() && first["ts"].is_number(), "{first}");
+    // inside the interval the real transcript is not even read: the marker stands
+    run_post_tool(&e, &post_tool(&e.transcript(100_000)), &[WINDOW]);
+    assert_eq!(read_pct(&e).unwrap(), first);
+}
+
+/// A Codex row with only the cumulative `total_token_usage` (no last request) is skipped, never read as the context.
+#[test]
+fn a_codex_row_without_a_last_request_is_skipped() {
+    let e = Env::new("pctw-codex-total");
+    let map = e.map("Stop", &[], "true");
+    let line = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":9_000_000u64},"model_context_window":200_000}}});
+    let p = e.dir.join("rollout-y.jsonl");
+    std::fs::write(&p, format!("{line}\n")).unwrap();
+    e.run("Stop", &map, &stop(&p.to_string_lossy()), &[]);
+    let v = read_pct(&e).expect("a marker");
+    assert!(v["pct"].is_null(), "{v}");
 }

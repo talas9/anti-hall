@@ -383,7 +383,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `limit-conserve-inject` | UserPromptSubmit: injects the limit-conservation directive while conservation is on or a usage bucket is at the threshold (account-switch guard and emit-dedupe as in Node), else an empty context; defers only what JavaScript could read differently. |
 | `auto-handover` | UserPromptSubmit: the threshold fire, the soft advisory, the milestone nag, the latch re-arm and the post-handover gate with its backstop, latch and inferred-window writes as in Node; defers the gate on a prompt with text (Node logs a Jev decision row there) and what JavaScript could read differently. |
 | `auto-handover-pause-nag` | Stop: the Stop-side fire with the decisive good-point line, the pause nag (step, quiet window, open tasks, recent spawns, handover freshness) and the re-arm, latch writes as in Node; defers only what JavaScript could read differently. |
-| `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session; says nothing. |
+| `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing. |
 | `compact-advice-guard` | Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently. |
 | `version-alert` | SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh. |
 | `devswarm-version` | SessionStart advisory: the DevSwarm CLI differs from the verified version (including patch releases); a stale cache requests the native refresh and read-only dependency probe. |
@@ -3244,6 +3244,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.gen_default_kind` | `hooks` |  |  | The file `gen-hooks` prints when `--kind` is not given. |
 | `dispatch.generated_files` | `2 entries` |  |  | Per host and kind of generated file (hooks, registry, list), its path relative to the repository root. `tests/hooks_files.rs` requires each committed file to equal what `gen-hooks` prints and `ah-gen-fallback-list` writes them. |
 | `dispatch.guard_events` | `PreToolUse, PermissionRequest, Stop, SubagentStop` |  |  | Events whose hooks can block (guards): PreToolUse and PermissionRequest decide a tool call (Claude ignores exit 2 on PermissionRequest, so a fail-closed exit 2 there is harmless, and the event stays listed so a hook registered on it later is guarded from the start), Stop and SubagentStop can refuse to let the agent finish. When the dispatcher cannot run the Node hook of such an event it fails CLOSED (exit 2 with dispatch.msg_fail_closed): a deferral there must never read as an allow (D74). |
+| `dispatch.hooks_claude_PostCompact` | `4 entries` |  |  | The claude PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUse` | `14 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
@@ -3256,6 +3257,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_TaskCompleted` | `4 entries` |  |  | The claude TaskCompleted hook entries, in dispatch order. |
 | `dispatch.hooks_claude_TaskCreated` | `4 entries` |  |  | The claude TaskCreated hook entries, in dispatch order. |
 | `dispatch.hooks_claude_UserPromptSubmit` | `15 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `7 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreToolUse` | `20 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
@@ -3935,6 +3937,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.pct_hook_interval_ms` | `30000` |  | ms | Least time between two writes of the context reading by the hook writer for one session, in milliseconds. Within it the writer does not even open the transcript. |
 | `ctxbudget.pct_hook_known_key` | `windowKnown` |  |  | Field of a hook-written reading that says whether its window size was stated by a source (true) or guessed from the default (false). |
 | `ctxbudget.pct_hook_label_key` | `windowLabel` |  |  | Field of a hook-written reading that names where its window size came from (env, sticky, inferred-1m or default). |
+| `ctxbudget.pct_reset_event` | `PostCompact` |  |  | The hook event after which the hook writer drops its stored context figure (a marker with no percent): right after a compaction the transcript's newest usage row is still the pre-compact one. |
 | `ctxbudget.pct_source_hook` | `hook` |  |  | The value of ctxbudget.pct_source_key on a reading the hook writer made. |
 | `ctxbudget.pct_source_key` | `source` |  |  | Field of a context reading that names who wrote it. The statusline writer leaves it out (an exact reading); the hook writer (context-pct-writer, GH #1310) sets it to ctxbudget.pct_source_hook (an estimate from the transcript). |
 | `ctxbudget.refresh_instead` | `update the handover with what changed since it was saved {min} min ago; keep ...` |  |  | The refresh nudge's action (an order, "Do now:"); {min} is how many minutes ago the handover was saved. |

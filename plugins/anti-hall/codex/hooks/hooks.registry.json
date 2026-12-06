@@ -1,5 +1,17 @@
 {
   "hooks": {
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" PostCompact --host codex || exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" PostCompact --host codex",
+            "timeout": 10,
+            "id": "context-pct-writer:reset"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",
