@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn plugin() -> PathBuf {
@@ -53,7 +53,7 @@ fn context(tag: &str, c: &Case) -> String {
     std::fs::write(&transcript, &c.transcript).unwrap();
     let payload =
         json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": c.prompt, "cwd": home.join("proj"), "transcript_path": transcript});
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", "task-tracker"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -144,7 +144,7 @@ fn prune_context(home: &std::path::Path, dir: &std::path::Path) -> String {
 /// One UserPromptSubmit of session `sid` over `transcript`, the prune threshold at `prune_after`; the additional context.
 fn prompt_context(home: &std::path::Path, dir: &std::path::Path, sid: &str, transcript: &std::path::Path, prune_after: &str) -> String {
     let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": "next", "cwd": home.join("proj"), "transcript_path": transcript});
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", "task-tracker"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -272,7 +272,7 @@ fn the_prune_advisory_survives_the_prompt_digest_inline() {
     std::fs::write(&map, "{}").unwrap();
     let sid = "d1d1d1d1-0000-4000-8000-000000000001";
     let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": sid, "prompt": "next", "cwd": home.join("proj"), "transcript_path": transcript});
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", "UserPromptSubmit", "--fallback-map", map.to_str().unwrap()])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

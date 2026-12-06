@@ -5,7 +5,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Home {
     dir: PathBuf,
@@ -31,7 +31,7 @@ impl Home {
 
     /// The raw stdout of `ah-engine check <check>` for `payload`, with `extra` environment variables on top of a clean one.
     fn raw(&self, check: &str, payload: &serde_json::Value, extra: &[(&str, &str)]) -> String {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", check])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
@@ -640,7 +640,7 @@ fn review720_gap_settings_set_and_reset_round_trip_each_new_key() {
         let h = Home::new(&format!("review720-settings-{key}"));
         let name = format!("devswarm.{key}");
         let run = |args: &[&str]| {
-            let out = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+            let out = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
                 .args(args)
                 .env_clear()
                 .env("PATH", std::env::var("PATH").unwrap_or_default())

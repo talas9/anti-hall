@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn plugin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
@@ -16,7 +16,7 @@ fn plugin() -> PathBuf {
 pub(crate) fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("lanewaste-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

@@ -39,6 +39,19 @@ struct Candidate {
 }
 
 impl Index {
+    /// Bytes the index holds: every path, SHA and payload buffer, with the vectors and records around them.
+    pub fn bytes(&self) -> usize {
+        self.0
+            .iter()
+            .map(|(path, entries)| {
+                path.capacity()
+                    + entries.capacity() * std::mem::size_of::<Candidate>()
+                    + entries.iter().map(|c| c.sha.capacity() + c.bytes.capacity()).sum::<usize>()
+                    + std::mem::size_of::<(String, Vec<Candidate>)>()
+            })
+            .sum()
+    }
+
     /// Every payload whose framing, length and header SHA are valid.
     pub fn candidates(&self, path: &str) -> impl Iterator<Item = &[u8]> {
         self.0.get(path).into_iter().flatten().map(|entry| entry.bytes.as_slice())
@@ -128,7 +141,7 @@ pub fn read(root: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 mod cache;
-pub use cache::cached;
+pub use cache::{cached, held_bytes, register_mem};
 
 /// Render non-pinned shipped twins in path order, greedily packed below `max_bytes`.
 /// Pinned released fallbacks and the bootstrap index retain their loose representation.

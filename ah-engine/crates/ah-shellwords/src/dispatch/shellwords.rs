@@ -32,26 +32,76 @@ pub struct GitHold {
     pub unless: Vec<String>,
     /// Options consuming a value that must not be mistaken for a flag or action.
     pub value_opts: Vec<String>,
+    /// Long options git spells exactly that are also a proper prefix of a longer option of this row (`--prune` of `--prune-tags`):
+    /// an exact spelling wins over prefix expansion, so it is never read as an abbreviation of the longer one.
+    pub exact: Vec<String>,
+    /// When set, the row also needs a refspec among the arguments (a word `src:dst` that is no option) whose destination is NOT under
+    /// one of these prefixes (`refs/remotes/`) or holds one of `dest_deny` (`..`): `fetch --prune` deletes what the refspec
+    /// maps onto, which is harmless under `refs/remotes/` and a local branch anywhere else. A plain `fetch --prune origin` has no
+    /// refspec and passes.
+    pub unless_dest: Vec<String>,
+    /// Text a destination must not contain (`..`: it climbs out of the prefix).
+    pub dest_deny: Vec<String>,
+    /// When set, only a refspec whose destination also contains one of these (`*`: a pattern refspec that can write many refs) counts
+    /// for `unless_dest`.
+    pub dest_has: Vec<String>,
 }
 
 impl GitHold {
+    /// Git accepts any unambiguous prefix of a long option (`--forc` is `--force`, `--refm=x` is `--refmap=x`). `word` is a long
+    /// option, optionally with `=value`; this returns its spelling under each long option of the row (its `any`, `all`, `unless`
+    /// and `value_opts` entries) that the option name is a proper prefix of. A prefix two options share is ambiguous: git refuses
+    /// it, and every candidate is returned here, so a refused spelling is held rather than passed. Short options, `--`, an exact
+    /// option name and an option the row lists under `exact` return nothing (the word matches as itself).
+    fn expand_long(&self, word: &str) -> Vec<String> {
+        let Some(body) = word.strip_prefix("--").filter(|b| !b.is_empty()) else { return Vec::new() };
+        let (name, tail) = body.split_once('=').map_or((body, ""), |(n, _)| (n, &word[2 + n.len()..]));
+        if self.exact.iter().any(|e| e.strip_prefix("--") == Some(name)) {
+            return Vec::new();
+        }
+        let mut found: Vec<String> = Vec::new();
+        for pattern in self.any.iter().chain(&self.all).chain(&self.unless).chain(&self.value_opts) {
+            let Some(long) = pattern.strip_prefix("--") else { continue };
+            let long = long.split_once('=').map_or(long, |(n, _)| n).trim_end_matches('*');
+            if long.len() > name.len() && long.starts_with(name) {
+                let full = format!("--{long}{tail}");
+                if !found.contains(&full) {
+                    found.push(full);
+                }
+            }
+        }
+        found
+    }
+
     fn matches(&self, args: &[(String, bool, String)]) -> bool {
         let mut skip = false;
         let mut words = Vec::new();
         // A long option's operand stays data (it never matches as a flag), but its `--opt=operand` spelling is matched, so a row can
-        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form.
+        // name an operand it must hold (`--refmap=+*`) in either the attached or the separate-word form. The spellings of an
+        // abbreviated option ([`Self::expand_long`]) are matched the same way.
         let mut joined: Vec<String> = Vec::new();
-        let mut pending: Option<&str> = None;
+        let mut pending: Option<String> = None;
+        // the words after `--`: never a switch, but still the positional words a refspec check reads (`fetch --prune -- origin a:b`)
+        let mut after: Vec<&str> = Vec::new();
+        let mut past_dashes = false;
         for (word, ..) in args {
+            if past_dashes {
+                after.push(word);
+                continue;
+            }
             if std::mem::take(&mut skip) {
                 if let Some(opt) = pending.take() {
                     joined.push(format!("{opt}={word}"));
                 }
                 continue;
             }
-            if self.value_opts.contains(word) {
+            let full = self.expand_long(word);
+            joined.extend(full.iter().cloned());
+            // an option that takes its value as the next word, spelled in full or abbreviated (`--refm +x:y`)
+            let value_opt = if self.value_opts.contains(word) { Some(word.clone()) } else { full.iter().find(|f| self.value_opts.contains(f)).cloned() };
+            if let Some(opt) = value_opt.filter(|_| !word.contains('=')) {
                 skip = true;
-                pending = word.starts_with("--").then_some(word.as_str());
+                pending = opt.starts_with("--").then_some(opt);
                 continue;
             }
             // In a short cluster, an option taking a value consumes its suffix (-ef, -qef).
@@ -66,19 +116,18 @@ impl GitHold {
                 skip = at + 1 == cluster.len();
             }
             words.push(flags);
-            if word == "--" {
-                break;
-            }
+            past_dashes = word == "--";
         }
         let has = |pattern: &String| {
-            words.iter().copied().chain(joined.iter().map(String::as_str)).any(|word| {
+            let tail = if pattern.starts_with('-') { &[][..] } else { &after[..] };
+            words.iter().copied().chain(joined.iter().map(String::as_str)).chain(tail.iter().copied()).any(|word| {
                 word == pattern
                     || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
                     || (pattern.len() == 2
                         && pattern != "--"
                         && pattern.strip_prefix('-').is_some_and(|short| {
                             word.strip_prefix('-')
-                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains(short))
+                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphanumeric()) && flags.contains(short))
                         }))
             })
         };
@@ -86,6 +135,20 @@ impl GitHold {
             && (self.any.is_empty() || self.any.iter().any(has))
             && self.all.iter().all(has)
             && !self.unless.iter().any(has)
+            // the first positional word is the repository (`git@host:o/r` has a colon and is no refspec)
+            && (self.unless_dest.is_empty() || words.iter().copied().filter(|w| !w.starts_with('-')).chain(after.iter().copied()).skip(1).any(|w| self.unsafe_refspec(w)))
+    }
+
+    /// Whether `word` is a refspec (`[+]src:dst`) that may write outside `unless_dest`: a destination that is not exactly one
+    /// `:`-separated part under an allowed prefix, or one that climbs out of it.
+    fn unsafe_refspec(&self, word: &str) -> bool {
+        if !word.contains(':') {
+            return false;
+        }
+        let mut parts = word.split(':');
+        let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return true };
+        (self.dest_has.is_empty() || self.dest_has.iter().any(|h| dest.contains(h.as_str())))
+            && (!self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str())))
     }
 }
 
@@ -102,9 +165,78 @@ pub struct GitConfigHold {
     pub values: Vec<String>,
     /// Values that prove the setting cannot enable the destructive behavior (the same patterns as `values`).
     pub unless_values: Vec<String>,
+    /// A refspec value (`[+]src:dst`) is exempt when it has exactly one `:` and its destination (the text after it) starts with one
+    /// of these prefixes (`refs/remotes/`) and holds none of `dest_deny`. A glob over the whole value is not enough: `+a:refs/remotes/x:refs/heads/main`
+    /// and `+refs/heads/*:refs/remotes/../heads/*` both contain the prefix and still write a local branch.
+    pub unless_dest: Vec<String>,
+    /// Text a destination must not contain (`..`: it climbs out of the prefix).
+    pub dest_deny: Vec<String>,
+    /// When set, the command line must also carry one of these switches (`--prune`, `-p`: a short one may sit in a cluster, a long
+    /// one may be abbreviated to at least `--pru`), because the setting is only destructive together with it.
+    pub with_any: Vec<String>,
+    /// Key patterns of settings that enable the same behavior as `with_any` (`fetch.prune`): one of them among the invocation's own
+    /// `-c`, `--config-env` or environment settings, with a value outside `with_off`, satisfies `with_any` too.
+    pub with_keys: Vec<String>,
+    /// Values of a `with_keys` setting that leave it off (`false`, `no`, `off`, `0`; any integer zero is off too).
+    pub with_off: Vec<String>,
+    /// When set, the command line must also carry a refspec (a positional word after the repository) that `unless_dest` and
+    /// `dest_deny` do not clear: a prune setting deletes what an explicit refspec maps onto.
+    pub arg_refspec: bool,
 }
 
 impl GitConfigHold {
+    /// Whether `value` is off for git's boolean parsing beyond the named words: any integer that is zero (`0`, `00`, `+0`, `0x0`, `0k`).
+    fn is_zero_int(value: &str) -> bool {
+        let v = value.trim_start_matches(['+', '-']);
+        let v = v.strip_suffix(['k', 'K', 'm', 'M', 'g', 'G']).unwrap_or(v);
+        let v = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")).map_or(v, |h| if h.is_empty() { "x" } else { h });
+        !v.is_empty() && v.bytes().all(|b| b == b'0')
+    }
+
+    /// Whether config key `key` matches `pattern` (case-insensitive, one `*` between a prefix and a suffix).
+    fn key_is(pattern: &str, key: &str) -> bool {
+        let key = key.to_ascii_lowercase();
+        match pattern.to_ascii_lowercase().split_once('*') {
+            Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
+            None => key.eq_ignore_ascii_case(pattern),
+        }
+    }
+
+    /// Whether the words after the subcommand carry one of `with_any` (or the invocation's own settings hold a `with_keys` one that is
+    /// on) and, with `arg_refspec`, an unsafe refspec.
+    fn command_line_matches(&self, rest: &[ShellArg], pairs: &[(String, String)]) -> bool {
+        let words: Vec<&str> = rest.iter().map(|(w, ..)| w.as_str()).take_while(|w| *w != "--").collect();
+        let switch = |p: &String| {
+            words.iter().any(|w| {
+                *w == p
+                    || (p.len() == 2 && p.strip_prefix('-').is_some_and(|c| w.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains(c))))
+                    // a long switch is matched exactly or with `=value`: git refuses a shorter abbreviation of it as ambiguous
+                    || (p.starts_with("--") && w.split_once('=').is_some_and(|(name, _)| name == p))
+            })
+        };
+        let configured = || {
+            pairs.iter().any(|(k, v)| {
+                self.with_keys.iter().any(|pattern| Self::key_is(pattern, k))
+                    && !self.with_off.iter().any(|off| Self::value_is(off, v))
+                    && !Self::is_zero_int(v)
+            })
+        };
+        if (!self.with_any.is_empty() || !self.with_keys.is_empty()) && !self.with_any.iter().any(switch) && !configured() {
+            return false;
+        }
+        !self.arg_refspec
+            || rest.iter().map(|(w, ..)| w.as_str()).filter(|w| *w != "--" && !w.starts_with('-')).skip(1).any(|w| {
+                let mut parts = w.split(':');
+                match (parts.next(), parts.next(), parts.next()) {
+                    (_, None, _) => false,
+                    (_, Some(dest), None) => {
+                        !self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
+                    }
+                    _ => true,
+                }
+            })
+    }
+
     /// Whether `value` matches `pattern`: `*` stands for any text (a glob, case-sensitive); a pattern without one is an exact,
     /// case-insensitive word.
     fn value_is(pattern: &str, value: &str) -> bool {
@@ -118,22 +250,28 @@ impl GitConfigHold {
         let last = parts.pop().unwrap_or_default();
         for part in parts {
             let Some(at) = rest.find(part) else { return false };
-            rest = &rest[at + part.len()..];
+            rest = rest.get(at + part.len()..).unwrap_or_default();
         }
         rest.ends_with(last)
     }
 
     /// `sub` is the git subcommand and `action` its first positional word. A `subs` entry is a subcommand (`fetch`) or a subcommand
     /// and action (`remote update`).
-    fn matches(&self, sub: &str, action: &str, key: &str, value: &str) -> bool {
-        let key = key.to_ascii_lowercase();
+    fn matches(&self, sub: &str, action: &str, key: &str, value: &str, rest: &[ShellArg], pairs: &[(String, String)]) -> bool {
         self.subs.iter().any(|s| s == sub || s.split_once(' ').is_some_and(|(s, a)| s == sub && a == action))
-            && self.keys.iter().any(|pattern| match pattern.to_ascii_lowercase().split_once('*') {
-                Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
-                None => key.eq_ignore_ascii_case(pattern),
-            })
+            && self.keys.iter().any(|pattern| Self::key_is(pattern, key))
             && self.values.iter().any(|pattern| Self::value_is(pattern, value))
             && !self.unless_values.iter().any(|safe| Self::value_is(safe, value))
+            && !(!self.unless_values.is_empty() && Self::is_zero_int(value))
+            && !self.dest_is_safe(value)
+            && self.command_line_matches(rest, pairs)
+    }
+
+    /// Whether `value` is a refspec whose only possible destination lies under one of `unless_dest` (see the field).
+    fn dest_is_safe(&self, value: &str) -> bool {
+        let mut parts = value.split(':');
+        let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return false };
+        self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) && !self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
     }
 }
 
@@ -252,6 +390,95 @@ pub struct Cfg {
     /// #971: the commands that never assign a shell variable (`echo`, `grep`, `git`, `sleep`): after a pipeline every command of
     /// which is one of these, the variables of [`local_spans`]' reading stay known; after any other they are unknown.
     pub ro_inert: Vec<String>,
+    /// #1305: the characters an argument of a plain read may hold only as data (`(`, `|`, `>` inside a quoted grep pattern): each
+    /// is read as `ro_placeholder` in [`Part::Read`]'s `text`, so the read pattern judges the command, its flags and its words, never
+    /// a pattern's punctuation. Empty = none is replaced (the read pattern then sees them as written).
+    pub ro_data_chars: String,
+    /// #1305: the readers (`awk`, `sed`) whose program text no expansion may reach: a plain read of one of these with any word
+    /// that expands (a variable, even a quoted one) is no read at all, since the value could hide a `|`, a `>` or a `;e` the
+    /// patterns look for. Empty = none.
+    pub ro_no_expand: Vec<String>,
+    /// #1305 round 6: the readers (besides `ro_no_expand`) whose words are checked as written ([`written_expands`]): a glob, brace
+    /// list, tilde, backslash or `$'..'` in one makes the read no plain read. An entry is a command (`sort`) or a command and a
+    /// subcommand word (`git ls-files`). The readers the base read pattern already exempted keep their behaviour, so they are not here.
+    pub ro_expand_checked: Vec<String>,
+    /// #1305 round 3: the readers (`sed`, `awk`) judged word by word ([`reader_words_ok`]), never from their joined text, in which
+    /// a space inside a quoted script reads as a word boundary. From `parsed.readers`.
+    pub ro_readers: Vec<Reader>,
+}
+
+/// #1305 round 3: how one reader's argv is judged word by word, from `parsed.readers.<name>`: every pattern must match a whole
+/// word. A reader the config does not list has no word-level reading and is never a read by this route.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct Reader {
+    /// The command word.
+    pub name: String,
+    /// Option words that take no value, spelled whole (`-n`).
+    pub opts: Vec<String>,
+    /// Option words whose value is the next word (`-F`); that word must match `value`.
+    pub opts_value: Vec<String>,
+    /// A pattern an option word with its value attached must match (`-F,`); empty = none.
+    pub opt_attached: String,
+    /// The pattern the next word of an `opts_value` option must match.
+    pub value: String,
+    /// Words that introduce a script (`-e`): the next word is a script and must match `script`.
+    pub script_opts: Vec<String>,
+    /// The pattern a script word must match: the first word that is no option when no `script_opts` word came earlier.
+    pub script: String,
+    /// The pattern every word after the script must match (a file operand).
+    pub files: String,
+}
+
+impl Reader {
+    /// A reader named `name` from its config table: `list(key)` gives a string-list key, `text(key)` a string key (empty when absent).
+    pub fn from_config(name: &str, list: &dyn Fn(&str) -> Vec<String>, text: &dyn Fn(&str) -> String) -> Self {
+        Self {
+            name: name.to_string(),
+            opts: list("opts"),
+            opts_value: list("opts_value"),
+            opt_attached: text("opt_attached"),
+            value: text("value"),
+            script_opts: list("script_opts"),
+            script: text("script"),
+            files: text("files"),
+        }
+    }
+}
+
+/// #1305 round 3: whether `words` (a reader's argv, command word first, each word with its boundaries as the shell passes it on)
+/// is a read of a reader in `readers`: options from its lists only, at least one script that matches `script` as a whole word, and
+/// file operands that match `files`. `is_match(pattern, word)` is the caller's regular-expression match; a pattern it can not
+/// compile must answer false, so a broken config refuses. A reader not in `readers` is no read.
+pub fn reader_words_ok(words: &[String], readers: &[Reader], is_match: &dyn Fn(&str, &str) -> bool) -> bool {
+    let Some(r) = words.first().and_then(|h| readers.iter().find(|r| &r.name == h)) else { return false };
+    let (mut have_script, mut i) = (false, 1);
+    while let Some(w) = words.get(i) {
+        i += 1;
+        if r.script_opts.contains(w) {
+            let Some(script) = words.get(i) else { return false };
+            i += 1;
+            if !is_match(&r.script, script) {
+                return false;
+            }
+            have_script = true;
+        } else if r.opts.contains(w) {
+        } else if r.opts_value.contains(w) {
+            let Some(val) = words.get(i) else { return false };
+            i += 1;
+            if !is_match(&r.value, val) {
+                return false;
+            }
+        } else if !r.opt_attached.is_empty() && is_match(&r.opt_attached, w) {
+        } else if !have_script {
+            if !is_match(&r.script, w) {
+                return false;
+            }
+            have_script = true;
+        } else if !is_match(&r.files, w) {
+            return false;
+        }
+    }
+    have_script
 }
 
 impl Cfg {
@@ -265,8 +492,20 @@ impl Cfg {
 /// What the parsed read exemption ([`read_only_parts`]) made of one pipeline of a command list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Part {
-    /// A pipeline as text, its expansions resolved: the caller's read pattern must match all of it.
-    Read(String),
+    /// A pipeline of plain reads, its expansions resolved (#1305).
+    Read {
+        /// Each element of the pipeline as text, which the caller's read pattern must match whole: every `ro_data_chars`
+        /// character of an argument reads as `ro_placeholder`.
+        texts: Vec<String>,
+        /// Each element of the pipeline as read, punctuation kept, for the caller's deny patterns.
+        elems: Vec<String>,
+        /// The redirections of every element (operator and target joined, the target's variables resolved), which the caller's
+        /// redirection pattern must match.
+        redirs: Vec<String>,
+        /// Each element's words as the shell passes them on (command word first, redirections out, nothing blanked or masked), so
+        /// a reader can be judged word by word ([`reader_words_ok`]).
+        words: Vec<Vec<String>>,
+    },
     /// An engine verb of `ro_verbs`, the rest of its pipeline (`head -5 | grep x`, empty = none), which the caller's read
     /// pattern must match, and its redirections (`2>&1`, `>/dev/null`, `>>/tmp/x`: operator and target joined, the target's
     /// variables resolved), which the caller's redirection pattern must match.
@@ -450,6 +689,36 @@ fn bare_meta(raw: &[char], skip: usize) -> bool {
     false
 }
 
+/// #1305 round 5: whether a word as written (`raw`, quotes included) holds an expansion the shell applies before it passes the word
+/// on: outside quotes a backslash, a glob char (`*` `?` `[`), a tilde, a brace (`{`), or a `$'..'` / `$".."` (quoted text, a
+/// double-quoted escape included, is read the way the shell reads it). A `$NAME` or a substitution is judged by `ro_expand` (the known variables), not here. Such a word is never a plain
+/// read: what the reading resolves of it is not the argv the shell builds (a quoted or escaped `,` `{` `}` is no brace, a glob is
+/// a file list), so a reader holding one exempts nothing. A quote it reads differently from the shell only ever leaves a char unquoted.
+fn written_expands(raw: &[char]) -> bool {
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            '\\' | '*' | '?' | '[' | '~' | '{' => return true,
+            '$' if matches!(raw.get(i + 1), Some('\'' | '"')) => return true,
+            '\'' => {
+                i += 1;
+                while i < raw.len() && raw[i] != '\'' {
+                    i += 1;
+                }
+            }
+            '"' => {
+                i += 1;
+                while i < raw.len() && raw[i] != '"' {
+                    i += if raw[i] == '\\' { 2 } else { 1 };
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 /// #971 review: an assignment the plain form misses (`NAME+=..`, `NAME[..]=..`): an append, or an element of an array or a hash
 /// (zsh `commands[x]=`, `functions[x]=`, `fpath+=`), can rebind the name a later command runs.
 fn assign_ext(word: &str) -> bool {
@@ -497,12 +766,17 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
     // each list item: its pipeline elements (words with how they expand), the separators before and after it, and its char range
     struct Item {
         pipe: Vec<Vec<(String, Exp)>>,
+        /// #1305: each word's value as the shell passes it on (nothing blanked), element by element as `pipe`
+        vals: Vec<Vec<String>>,
+        /// #1305 round 5: whether each word as written holds an expansion ([`written_expands`]), element by element as `pipe`
+        exps: Vec<Vec<bool>>,
         before: &'static str,
         after: &'static str,
         span: Option<Span>,
         meta: bool,
     }
-    let fresh = |before: &'static str| Item { pipe: vec![Vec::new()], before, after: "", span: None, meta: false };
+    let fresh =
+        |before: &'static str| Item { pipe: vec![Vec::new()], vals: vec![Vec::new()], exps: vec![Vec::new()], before, after: "", span: None, meta: false };
     let chars: Vec<char> = cmd.chars().collect();
     let mut lists: Vec<Item> = vec![fresh("")];
     let (toks, spans) = split_at(cmd, cfg)?;
@@ -514,9 +788,14 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
                 lists.last_mut()?.after = s;
                 lists.push(fresh(s));
             }
-            Tok::Sep("|") => lists.last_mut()?.pipe.push(Vec::new()),
+            Tok::Sep("|") => {
+                let item = lists.last_mut()?;
+                item.pipe.push(Vec::new());
+                item.vals.push(Vec::new());
+                item.exps.push(Vec::new());
+            }
             Tok::Sep(_) => return None,
-            Tok::Word(w, _, _, exp) => {
+            Tok::Word(w, _, value, exp) => {
                 let (a, b) = spans.next()?;
                 let item = lists.last_mut()?;
                 item.span = Some(item.span.map_or((a, b), |(a0, _)| (a0, b)));
@@ -526,6 +805,8 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
                 let skip = if raw.iter().copied().take(op.chars().count()).eq(op.chars()) { op.chars().count() } else { 0 };
                 item.meta |= bare_meta(raw, skip);
                 item.pipe.last_mut()?.push((w, exp));
+                item.vals.last_mut()?.push(value);
+                item.exps.last_mut()?.push(written_expands(raw));
             }
         }
     }
@@ -537,7 +818,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
     let mut vars: Vec<Var> = Vec::new();
     let mut parts = Vec::new();
     let mut tainted = false;
-    for Item { pipe, before, after, span, meta } in lists {
+    for Item { pipe, vals, exps, before, after, span, meta } in lists {
         if pipe.len() == 1 && pipe[0].is_empty() {
             continue;
         }
@@ -630,9 +911,9 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
         // (`ro_inert`, an allow list: zsh's `print -v`, `integer` assign too) keeps the variables known; any other pipeline is kept for
         // the rules and leaves every variable unknown
         let inert = || pipe.iter().all(|el| cfg.ro_inert.iter().any(|x| *x == base(&el[0].0)));
-        match ro_pipeline(&pipe, &vars, cfg, home) {
-            Some(Part::Read(_)) if lenient && inert() => {}
-            Some(Part::Read(_)) if lenient => vars.clear(),
+        match ro_pipeline(&pipe, &vals, &exps, &vars, cfg, home) {
+            Some(Part::Read { .. }) if lenient && inert() => {}
+            Some(Part::Read { .. }) if lenient => vars.clear(),
             Some(part) => parts.push((span, part)),
             None if lenient => vars.clear(),
             None => return None,
@@ -645,7 +926,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
 /// ([`Part::Local`]: its pipe tail and redirections; the value of a `ro_text_opts` option read as data when nothing in it runs or is
 /// split), or any other command as text with its expansions resolved ([`Part::Read`]; a reader spelled by a `ro_bin_dirs` path reads
 /// as its name). `None` when a word can not be resolved or the engine verb is not a local one.
-fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Option<&std::ffi::OsStr>) -> Option<Part> {
+fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vals: &[Vec<String>], exps: &[Vec<bool>], vars: &[Var], cfg: &Cfg, home: Option<&std::ffi::OsStr>) -> Option<Part> {
     let bin = |w: String| -> String {
         let short = cfg.ro_bin_dirs.iter().find_map(|d| w.strip_prefix(d.as_str()).filter(|r| !r.is_empty() && !r.contains('/')));
         short.map_or(w.clone(), str::to_string)
@@ -653,6 +934,9 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Optio
     let first = pipe.first()?;
     let (w0, e0) = first.first()?;
     let prog = ro_expand(w0, *e0, vars, cfg, home, At::Command)?;
+    if !cfg.ro_programs.contains(&prog) {
+        return ro_read(pipe, vals, exps, vars, cfg, home, &bin);
+    }
     let mut tail = Vec::new();
     for el in pipe.iter().skip(1) {
         let words = el.iter().map(|(w, exp)| ro_expand(w, *exp, vars, cfg, home, At::Arg)).collect::<Option<Vec<_>>>()?;
@@ -661,11 +945,6 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Optio
         tail.push(std::iter::once(head).chain(words).collect::<Vec<_>>().join(" "));
     }
     let tail = tail.join(" | ");
-    if !cfg.ro_programs.contains(&prog) {
-        let args = first.iter().skip(1).map(|(w, exp)| ro_expand(w, *exp, vars, cfg, home, At::Arg)).collect::<Option<Vec<_>>>()?;
-        let head = std::iter::once(bin(prog)).chain(args).collect::<Vec<_>>().join(" ");
-        return Some(Part::Read(if tail.is_empty() { head } else { format!("{head} | {tail}") }));
-    }
     let (mut args, mut redirs) = (Vec::new(), Vec::new());
     let mut k = 1;
     while k < first.len() {
@@ -701,6 +980,75 @@ fn ro_pipeline(pipe: &[Vec<(String, Exp)>], vars: &[Var], cfg: &Cfg, home: Optio
         k += 1;
     }
     ro_verb(&args, &cfg.ro_verbs).then_some(Part::Local(tail, redirs))
+}
+
+/// #1305: a pipeline of plain reads ([`Part::Read`]): each element's command word (a reader spelled by a `ro_bin_dirs` path read as
+/// its name by `bin`) and its arguments with their expansions resolved; a redirection (`2>/dev/null`, `> f`) is taken out of the
+/// words into `redirs` for the caller's redirection pattern; in `texts`, every `ro_data_chars` character of an argument reads as
+/// `ro_placeholder` (an argument here holds no live expansion, substitution or unquoted operator: those exempt nothing before
+/// this), so a quoted `(` or `|` in a grep pattern is data the read pattern never sees as syntax. `None` when a word can not be
+/// resolved or a redirection has no target. `vals` holds each word's value as passed on (nothing blanked), read into `elems`.
+fn ro_read(
+    pipe: &[Vec<(String, Exp)>],
+    vals: &[Vec<String>],
+    exps: &[Vec<bool>],
+    vars: &[Var],
+    cfg: &Cfg,
+    home: Option<&std::ffi::OsStr>,
+    bin: &dyn Fn(String) -> String,
+) -> Option<Part> {
+    let mask = |w: &str| -> String { w.chars().map(|c| if cfg.ro_data_chars.contains(c) { cfg.ro_placeholder.clone() } else { c.to_string() }).collect() };
+    let (mut texts, mut elems, mut redirs, mut argv) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (n, el) in pipe.iter().enumerate() {
+        let (w0, e0) = el.first()?;
+        let head = bin(ro_expand(w0, *e0, vars, cfg, home, if n == 0 { At::Command } else { At::Arg })?);
+        let no_expand = cfg.ro_no_expand.contains(&head);
+        let checked = no_expand
+            || cfg.ro_expand_checked.iter().any(|c| match c.split_once(' ') {
+                Some((cmd, sub)) => cmd == head && el.iter().skip(1).any(|(w, _)| w == sub),
+                None => *c == head,
+            });
+        let (mut text, mut raw) = (vec![head.clone()], vec![head]);
+        let mut k = 1;
+        while k < el.len() {
+            let (w, exp) = el.get(k)?;
+            // #1305 round 5: a word the shell expands before passing it on (brace list, glob, tilde, backslash, `$'..'`) is no plain
+            // read: the reading cannot know the argv that results, so it exempts nothing
+            if checked && *exps.get(n)?.get(k)? {
+                return None;
+            }
+            // a reader whose program no expansion may reach: any expanding word makes the list unreadable (exempts nothing)
+            if no_expand && *exp != Exp::Lit {
+                return None;
+            }
+            if is_redir(w) {
+                let (op, target) = redir_split(w);
+                let target = if target.is_empty() {
+                    k += 1;
+                    let (t, texp) = el.get(k)?;
+                    ro_expand(t, *texp, vars, cfg, home, At::Target)?
+                } else {
+                    ro_expand(target, *exp, vars, cfg, home, At::Target)?
+                };
+                redirs.push(format!("{op}{target}"));
+            } else {
+                // the read pattern sees the resolved word, masked; the deny patterns the resolved word too, or, when the reading
+                // blanked a quoted separator in it, its value as passed on (a quoted `|` kept)
+                let word = ro_expand(w, *exp, vars, cfg, home, At::Arg)?;
+                let value = vals.get(n)?.get(k)?;
+                // a program word that held a quoted separator (blanked to a space in `word`) is read with the separator kept
+                // (masked), so a script `1p;e` never reads as the two words `1p e` (every word of such a reader is a literal)
+                let shown = if no_expand && value != w { value } else { &word };
+                text.push(mask(shown));
+                raw.push(if value == w { word } else { value.clone() });
+            }
+            k += 1;
+        }
+        texts.push(text.join(" "));
+        elems.push(raw.join(" "));
+        argv.push(raw);
+    }
+    Some(Part::Read { texts, elems, redirs, words: argv })
 }
 
 /// A command read the shell's way.
@@ -1382,11 +1730,12 @@ fn git_config_commands(
 ) -> bool {
     let mut readable = true;
     let (sub, action) = sub_argv(argv, &cfg.git_opts_with_arg).map_or(("", ""), |(sub, rest)| (sub, sub_argv(rest, &[]).map_or("", |(a, _)| a)));
+    let rest: &[ShellArg] = sub_argv(argv, &cfg.git_opts_with_arg).map_or(&[], |(_, rest)| rest);
+    // every setting of this invocation is collected first: a hold may need another one beside it (`fetch.prune` with a refspec setting)
+    let mut pairs: Vec<(String, String)> = Vec::new();
     let mut command = |key: &str, value: &str| {
         nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
-        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value)) {
-            hold.get_or_insert_with(|| row.rule.clone());
-        }
+        pairs.push((key.to_owned(), value.to_owned()));
     };
     let assignments = || prefix.iter().filter_map(|(_, _, raw)| raw.split_once('='));
     for (key, value) in assignments() {
@@ -1442,9 +1791,15 @@ fn git_config_commands(
             }
         }
     }
+    for (key, value) in &pairs {
+        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value, rest, &pairs)) {
+            hold.get_or_insert_with(|| row.rule.clone());
+        }
+    }
     for (_, _, raw) in argv {
         if let Some((name, value)) = raw.split_once('=')
-            && cfg.git_shell_values.iter().any(|k| name == k)
+            // git accepts any unambiguous prefix of a long option, so `--upl=cmd` runs `cmd` like `--upload-pack=cmd`
+            && cfg.git_shell_values.iter().any(|k| name == k || name.strip_prefix("--").is_some_and(|n| !n.is_empty() && k.starts_with(name)))
         {
             nested.push(value.to_owned());
         }
@@ -1476,6 +1831,12 @@ fn unknown_sub(group: &[(String, bool, String)], cmd: &str, known: &[String], op
 }
 
 /// A redirection word (`>out`, `2>&1`, `<in`, `&>out`), not a process substitution (`<(..)`).
+/// #1305: whether `cmd` is a program spelled with a system directory of `ro_bin_dirs` (`/usr/bin/grep`, `/bin/ls`): the system's own
+/// binary, run as its bare name is, never a script the session wrote (only a path outside those directories is read as one).
+fn in_bin_dir(cmd: &str, cfg: &Cfg) -> bool {
+    cfg.ro_bin_dirs.iter().any(|d| cmd.strip_prefix(d.as_str()).is_some_and(|b| !b.is_empty() && !b.contains('/')))
+}
+
 fn is_redir(word: &str) -> bool {
     let w = word.trim_start_matches(|c: char| c.is_ascii_digit());
     let w = w.strip_prefix('&').filter(|r| r.starts_with('>')).unwrap_or(w);
@@ -2618,8 +2979,8 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                     }
                 }
                 // `eval` read as a wrapper (its next word taken for the command): its words are the code it runs
-                if let Some(k) = seg[..at].iter().position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
-                    let c = seg[k + 1..].iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
+                if let Some(k) = seg.iter().take(at).position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
+                    let c = seg.iter().skip(k + 1).map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
                     if !c.trim().is_empty() {
                         more.shell_code.push(c);
                     }
@@ -2639,7 +3000,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                         merge(&mut more.scripts, vec![sc.to_string()]);
                         more.script_reads.push(seg.iter().skip(at).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
                     }
-                } else if cmd.contains('/') && !cmd.ends_with('/') {
+                } else if cmd.contains('/') && !cmd.ends_with('/') && !in_bin_dir(cmd, cfg) {
                     merge(&mut more.scripts, vec![cmd.to_string()]);
                     more.script_reads.push(seg.iter().skip(at).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
                 }
@@ -2782,6 +3143,22 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
 mod tests {
     use super::*;
 
+    /// #1257: git runs the value of `--upload-pack` / `--exec` as a command and takes any unambiguous prefix of a long option, so the
+    /// attached `--opt=value` spelling gives the value as a nested command, abbreviated or not. A separate-word value gives none here
+    /// (the holds rows judge it: `--upload-pack=*` is matched for both spellings).
+    #[test]
+    fn git_config_commands_reads_the_attached_value_of_a_shell_option_and_its_abbreviations() {
+        let cfg = Cfg { git_shell_values: vec!["--upload-pack".into(), "--exec".into()], ..cfg() };
+        let nested = |c: &str| once(c, &cfg, 0).unwrap().1;
+        assert_eq!(nested("git ls-remote --u=x origin"), ["x"], "a one-letter prefix");
+        assert_eq!(nested("git ls-remote --upl=x origin"), ["x"]);
+        assert_eq!(nested("git ls-remote --upload-pack=x origin"), ["x"]);
+        assert_eq!(nested("git ls-remote --exe=x origin"), ["x"]);
+        assert!(nested("git ls-remote --upload-pack x origin").is_empty(), "a separate-word value is an operand, left to the holds rows");
+        assert!(nested("git ls-remote --heads origin").is_empty());
+        assert!(nested("git fetch --unshallow origin").is_empty(), "not a prefix of an option that runs a command");
+    }
+
     fn cfg() -> Cfg {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         Cfg {
@@ -2819,6 +3196,9 @@ mod tests {
             ro_skip: v(&["cd", "pushd"]),
             ro_vars: v(&["HOME", "TMPDIR"]),
             ro_placeholder: "_".into(),
+            ro_data_chars: ";&|`$()<>\r\n".into(),
+            ro_no_expand: vec!["awk".into(), "sed".into()],
+            ro_expand_checked: v(&["sort", "uniq", "date", "find", "tr", "cut", "sysctl", "git ls-files"]),
             ro_home: "HOME".into(),
             ro_programs: v(&["ah-engine", "~/.anti-hall/ah-engine/bin/ah-engine"]),
             ro_verbs: v(&["mesh send", "status", "config set --check", "agents nudge * msg", "--version", "doctor !--repair !--fix"]),
@@ -2833,7 +3213,12 @@ mod tests {
         let c = ro_cfg();
         let home = Some(std::ffi::OsStr::new("/Users/me"));
         let parts = |cmd: &str| read_only_parts(cmd, &c, home);
-        let read = |t: &str| Part::Read(t.to_string());
+        let read = |t: &str| Part::Read {
+            texts: t.split(" | ").map(String::from).collect(),
+            elems: t.split(" | ").map(String::from).collect(),
+            redirs: Vec::new(),
+            words: t.split(" | ").map(|e| e.split_whitespace().map(String::from).collect()).collect(),
+        };
         let local = |t: &str| Part::Local(t.to_string(), Vec::new());
         assert_eq!(parts("cd \"$HOME/x\" && grep -rn memo . | head -15"), Some(vec![read("grep -rn memo . | head -15")]));
         assert_eq!(parts("grep x \"${TMPDIR}/y\" $HOME"), Some(vec![read("grep x _/y _")]));
@@ -2845,7 +3230,52 @@ mod tests {
         assert_eq!(parts("ah-engine doctor"), Some(vec![local("")]), "the read-only form of a verb that can also write");
         assert_eq!(parts("ah-engine doctor --json --quiet"), Some(vec![local("")]));
         assert_eq!(parts("cd x; ls -la"), Some(vec![read("ls -la")]), "the caller's read pattern judges what is left");
-        assert_eq!(parts("cd /tmp > f && ls"), Some(vec![read("cd /tmp > f"), read("ls")]), "a cd with a redirection is not dropped");
+        let cd_redir = Part::Read {
+            texts: vec!["cd /tmp".into()],
+            elems: vec!["cd /tmp".into()],
+            redirs: vec![">f".into()],
+            words: vec![vec!["cd".into(), "/tmp".into()]],
+        };
+        assert_eq!(
+            parts("cd /tmp > f && ls"),
+            Some(vec![cd_redir, read("ls")]),
+            "a cd with a redirection is not dropped: its redirection is kept for the caller"
+        );
+        // #1305: a quoted ( | > in a reader's argument reads as the placeholder for the read pattern and stays in the element as read
+        let data = Part::Read {
+            texts: vec!["grep a_b c f".into()],
+            elems: vec!["grep a(b|c f".into()],
+            redirs: vec!["2>/dev/null".into()],
+            words: vec![vec!["grep".into(), "a(b|c".into(), "f".into()]],
+        };
+        assert_eq!(parts("grep \"a(b|c\" f 2>/dev/null"), Some(vec![data]));
+        // #1305 round 2: a program reader (`ro_no_expand`) is read as written: a quoted `;` stays in its text (masked), and any
+        // expanding word, even a quoted variable that holds a `|`, makes the list unreadable
+        let sed = Part::Read {
+            texts: vec!["sed -n 1p_e f".into()],
+            elems: vec!["sed -n 1p;e f".into()],
+            redirs: Vec::new(),
+            words: vec![vec!["sed".into(), "-n".into(), "1p;e".into(), "f".into()]],
+        };
+        assert_eq!(parts("sed -n '1p;e' f"), Some(vec![sed]), "a quoted ; is not read as a space");
+        for cmd in ["P='|'; awk \"BEGIN{print 1 $P 2}\" f", "R='>'; awk \"BEGIN{print 1 $R 2}\" f", "S=p; sed -n \"1$S\" f", "awk \"{print $HOME}\" f"] {
+            assert_eq!(parts(cmd), None, "an expanding word of an awk or sed program is unreadable: {cmd}");
+        }
+        let awk = Part::Read {
+            texts: vec!["awk {print _1} f".into()],
+            elems: vec!["awk {print $1} f".into()],
+            redirs: Vec::new(),
+            words: vec![vec!["awk".into(), "{print $1}".into(), "f".into()]],
+        };
+        assert_eq!(parts("awk '{print $1}' f"), Some(vec![awk]), "a literal program still reads");
+        // #1305 round 6: the written-expansion check holds only for the sed/awk family and the readers of `ro_expand_checked`; a reader the
+        // base pattern exempted before (grep, cat, ls) keeps reading a glob or tilde word, as it did
+        for cmd in ["cd src && grep -rn 'rm -rf' *.sh", "ls ~/x", "cat *.txt | head -2", "grep x {a,b}.txt"] {
+            assert!(parts(cmd).is_some(), "a dev-era reader keeps reading an expanding word: {cmd}");
+        }
+        for cmd in ["sed -n 1p *.txt", "sort {-o,x} f", "sort *.txt", "git ls-files *.sh", "find ~/x -name y", "cd src && cut -d, -f1 *.csv"] {
+            assert_eq!(parts(cmd), None, "an expanding word of a round 1-5 reader is no plain read: {cmd}");
+        }
         assert_eq!(parts("cd -P /tmp && ls"), Some(vec![read("cd -P /tmp"), read("ls")]), "only a bare cd <dir> is dropped");
         assert_eq!(parts("A=1 grep x"), Some(vec![read("A=1 grep x")]), "an assignment in front of a command is left for the read pattern to refuse");
         for (cmd, why) in [
@@ -2877,6 +3307,45 @@ mod tests {
         assert_eq!(read_only_parts("cd x; ls", &cfg(), home), None, "no separators = off");
     }
 
+    /// #1305 round 3: a reader is judged word by word: a space inside one quoted script word never reads as a boundary. The patterns
+    /// here are stand-ins (the real ones are config): `script` = digits then `p`, `files` = no leading dash.
+    #[test]
+    fn written_expands_flags_what_the_shell_expands_first() {
+        let e = |w: &str| written_expands(&w.chars().collect::<Vec<_>>());
+        for w in ["{a,b}", "x\\,y", "*.txt", "a?", "[a-z]", "~/x", "$'\\x2c'", "$\"x\"", "/{x',/e rm\n/'}/p"] {
+            assert!(e(w), "{w}");
+        }
+        for w in ["1p", "'/Error/p'", "'{print $1}'", "'(a|b)'", "\"a\\\"b\"", "\"{a,b}\"", "'*.txt'", "-n", "/usr/bin/grep"] {
+            assert!(!e(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn reader_words_ok_judges_each_word() {
+        let sed = Reader {
+            name: "sed".into(),
+            opts: vec!["-n".into()],
+            script_opts: vec!["-e".into()],
+            script: "script".into(),
+            files: "files".into(),
+            ..Reader::default()
+        };
+        let m = |pat: &str, w: &str| match pat {
+            "script" => w.strip_suffix('p').is_some_and(|d| d.chars().all(|c| c.is_ascii_digit())),
+            "files" => !w.is_empty() && !w.starts_with('-'),
+            _ => false,
+        };
+        let ok = |a: &[&str]| reader_words_ok(&a.iter().map(|x| x.to_string()).collect::<Vec<_>>(), std::slice::from_ref(&sed), &m);
+        assert!(ok(&["sed", "-n", "1p", "f"]));
+        assert!(ok(&["sed", "-n", "-e", "1p", "-e", "3p", "f"]));
+        assert!(!ok(&["sed", "-n", "1p ;e", "f"]), "one word holding a space is no script");
+        assert!(!ok(&["sed", "-n", "-e", "1p", "-e", "3p ;e", "f"]));
+        assert!(!ok(&["sed", "-n", "1p", "f", "-i"]), "an option after the files is no file");
+        assert!(!ok(&["sed", "-n", "f"]), "no script");
+        assert!(!ok(&["sed", "-n", "1p", "-e"]), "-e without a script");
+        assert!(!ok(&["awk", "1p"]), "a reader the config does not list");
+    }
+
     /// #971: redirections of an engine-local verb come back for the caller to judge (operator and target, the target's assigned
     /// variables resolved); a literal message is data whatever it holds; a literal variable resolves in an argument; a reader spelled
     /// by a system path reads as its name; an assignment that may not run, or a command that may assign, leaves the variable unknown.
@@ -2892,7 +3361,12 @@ mod tests {
         let home = Some(std::ffi::OsStr::new("/Users/me"));
         let parts = |cmd: &str| read_only_parts(cmd, &c, home);
         let local = |t: &str, r: &[&str]| Part::Local(t.to_string(), r.iter().map(|x| x.to_string()).collect());
-        let read = |t: &str| Part::Read(t.to_string());
+        let read = |t: &str| Part::Read {
+            texts: t.split(" | ").map(String::from).collect(),
+            elems: t.split(" | ").map(String::from).collect(),
+            redirs: Vec::new(),
+            words: t.split(" | ").map(|e| e.split_whitespace().map(String::from).collect()).collect(),
+        };
         assert_eq!(parts("ah-engine status 2>&1 | head -3"), Some(vec![local("head -3", &["2>&1"])]));
         assert_eq!(parts("ah-engine status > /dev/null 2>/dev/null"), Some(vec![local("", &[">/dev/null", "2>/dev/null"])]));
         assert_eq!(parts("ah-engine status &>>/tmp/x 1>&2"), Some(vec![local("", &["&>>/tmp/x", "1>&2"])]));
@@ -2987,7 +3461,18 @@ mod tests {
             assert_eq!(parts(cmd), None, "{cmd}");
         }
         // a pipeline that starts with an assignment is no assignment: the whole pipe is left for the read pattern
-        assert_eq!(parts("X=1 | git push; ls"), Some(vec![Part::Read("X=1 | git push".into()), Part::Read("ls".into())]));
+        assert_eq!(
+            parts("X=1 | git push; ls"),
+            Some(vec![
+                Part::Read {
+                    texts: vec!["X=1".into(), "git push".into()],
+                    elems: vec!["X=1".into(), "git push".into()],
+                    redirs: Vec::new(),
+                    words: vec![vec!["X=1".into()], vec!["git".into(), "push".into()]]
+                },
+                Part::Read { texts: vec!["ls".into()], elems: vec!["ls".into()], redirs: Vec::new(), words: vec![vec!["ls".into()]] },
+            ])
+        );
         // what stays data: a quoted ( > or $NAME, a positional, a redirection's own operator
         let local = |r: &[&str]| Some(vec![Part::Local(String::new(), r.iter().map(|x| x.to_string()).collect())]);
         assert_eq!(parts("ah-engine mesh send --to a --message \"fix (#1): a > b, $HOME ${USER} $5\""), local(&[]));

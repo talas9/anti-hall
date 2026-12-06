@@ -43,7 +43,7 @@ impl Env {
 
     fn run(&self, event: &str, id: &str, in_process: bool, payload: &str, extra: &[(&str, &str)]) -> (i32, String, String) {
         let map = self.map(event, id);
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--fallback-map", map.to_str().unwrap()])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -343,7 +343,7 @@ fn codex_quota_completed_job_before_outage_keeps_notice() {
 }
 
 fn recent_headroom_and_failed_log(e: &Env) {
-    let output = Command::new("/bin/date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).env_clear().env("HOME", e.dir.join("home")).output().unwrap();
+    let output = Command::new("/bin/date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]).output().unwrap();
     assert!(output.status.success());
     let timestamp = String::from_utf8(output.stdout).unwrap();
     e.write(

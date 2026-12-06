@@ -34,6 +34,7 @@ ask_guard.primary_deny_setting	- ask_guard.primary_deny: the Primary never block
 	- burn.msg: this tool call is paused after work with no recorded outcome.
 	- burn.waste: this tool call is paused after repeated work with no outcome.
 claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching check run this turn.
+claim_evidence.sw_claim	- claim_evidence.push_failed: the last push failed, but the reply calls the work done.
 claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called done, but CI and merge state were never checked.
 	- codex_handover.avail_note: Codex unavailable until ... (...).
 	- codex_handover.avail: Codex binary detected on PATH (per a SessionStart PATH probe).
@@ -52,6 +53,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_consuming: `...` consumes the host's message queue.
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
+	- command.hostcmd_interrupt: `...` is blocked for this agent.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.
@@ -193,7 +195,7 @@ roles.sw_note_short	- roles.note_short: a subagent is told its role and where th
 - git.force_push: a force push was stopped. Rewriting published history should be a deliberate human decision. push without rewriting published history.
 - git.commit_credit: commit has an AI co-author line. Commits in this setup carry no AI co-author line. remove the Co-Authored-By line and commit again.
 - edit_guard.msg: ... is not allowed: the ... does not edit files directly.
-- api_guard_v1.msg: this edit references APIs missing from the installed runtime. These attributes are absent from the real module/object; they look like fabrications. verify the API names and correct the references.
+- api_guard_v1.msg: this edit references APIs missing from the installed runtime. Absent from the real module/object; they look like fabrications. verify the API names and correct the references.
 - speculation_guard.msg: your reply makes an unverified claim ("..."). Unverified claims read as facts. verify the claim or label it unverified.
 - coordinator_work.block: this step was stopped after repeated main-thread shell steps that change files or repo state. Too much hands-on work in the main thread. Not a question for the user; it clears in about ... min. hand the remaining work to a helper agent.
 - model_routing.row1: routine execution was assigned to a flagship model. Execution work needs an explicit cheap model. use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else model:'haiku' ('sonnet' for code).

@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn plugin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
@@ -19,7 +19,7 @@ fn dir() -> PathBuf {
 
 fn run(check: &str, extra: &[(&str, &str)], p: &Value) -> i32 {
     let d = dir();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", check])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -442,7 +442,7 @@ const SAY: &str = r#"{"type":"assistant","message":{"role":"assistant","model":"
 /// `run` that also returns stdout (a nudge exits 0 with an additionalContext payload).
 fn run_out(check: &str, extra: &[(&str, &str)], p: &Value) -> (i32, String) {
     let d = dir();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", check])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -916,7 +916,7 @@ fn counters_after_a_nudge_and_a_block_show_in_status_and_telemetry_summary() {
     assert_eq!(run_in(&state, "advisor-guard", &q), (0, String::new()), "no advisor signal: silent, counted");
     let report = |args: &[&str]| -> Value {
         let d = dir();
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(args)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -1100,7 +1100,7 @@ fn rank_counters_reach_the_telemetry_summary() {
         run_out("advisor-guard", &[ON, ("AH_ENGINE_DIR", state.to_str().unwrap())], &tool(s, &tp, "PreToolUse", "Write", json!({"file_path": "/r/PLAN.md"})));
     }
     let d = dir();
-    let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .args(["telemetry", "summary", "--json"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -1440,7 +1440,7 @@ fn rank_counters_include_the_subagent_verdict_and_the_metric() {
     sub_transcript("pr6", "s6", &[r#"{"type":"user","agentId":"s6","isSidechain":true,"message":{"role":"user","content":"plan"}}"#, &opus_att()]);
     let p = json!({"session_id": "pr6", "agent_id": "s6", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": "/r/PLAN.md"}, "transcript_path": tp});
     assert_eq!(run_out("advisor-guard", &[ON, ("AH_ENGINE_DIR", st)], &p).0, 2);
-    let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .args(["telemetry", "summary", "--json"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -1518,7 +1518,7 @@ fn behind_read_through_the_real_hook_allows_both_calls_with_the_tool_list() {
     std::fs::create_dir_all(&state).unwrap();
     let tp = behind_transcript("bh3");
     for call in 0..2 {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "PreToolUse", "--host", "claude"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -1731,7 +1731,7 @@ fn a_steer_logs_the_requested_model_as_selected() {
     let tp = transcript("steer-sel", &[USER, WORK]);
     let p = spawn("steer-sel", &tp, "Deploy the backend to staging", Some("sonnet"), json!({}));
     let d = dir();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", "model-routing"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

@@ -448,6 +448,63 @@ fn the_watermark_round_trips_through_the_cursor_file() {
     assert!(read::load_seen(&h, "w2", false).bc_seq_missing, "an unknown watermark is never saved as 0");
 }
 
+/// GH #1306: a re-arm (a new watcher process reading the saved cursor file) announced `broadcast direct total 0 -> 30` again for the
+/// same 30 unread broadcasts the previous arm had already woken the workspace for. The count it announced is saved with the
+/// watermark, so a re-arm is silent for mail it was told of, and speaks only when more wake the workspace than at the last wake.
+#[test]
+fn a_re_arm_does_not_announce_broadcast_mail_it_already_announced() {
+    let h = home("rearm");
+    // first arm: nothing saved, 30 unread broadcasts: the one owed arm print
+    let (st, lines) = tick(&read::load_seen(&h, "w1", false), &bc(Some(200.0), 30.0));
+    assert_eq!(lines.len(), 2, "arm line + the 30 pending broadcasts: {lines:?}");
+    assert!(lines[1].contains("broadcast direct total 0 -> 30"), "{lines:?}");
+    assert!(read::save_seen(&h, "w1", &st, false));
+    // the workspace never drained: each later arm is a new process loading the file and reading the same 30
+    for arm in 0..3 {
+        let loaded = read::load_seen(&h, "w1", false);
+        assert_eq!(loaded.last_bc_pending, Some(30.0), "the announced count is persisted");
+        let (after, lines) = tick(&loaded, &bc(Some(200.0), 30.0));
+        assert_eq!((after.woke_broadcast, lines.len()), (0, 1), "arm {arm}: only the arm line, no re-announced mail: {lines:?}");
+        assert!(read::save_seen(&h, "w1", &after, false));
+    }
+    // more broadcasts than were announced do speak at a re-arm (the arrival may have happened while no watcher ran)
+    let (after, lines) = tick(&read::load_seen(&h, "w1", false), &bc(Some(200.0), 31.0));
+    assert_eq!((after.woke_broadcast, lines.len()), (1, 2), "{lines:?}");
+    // a cursor file from a build before this one has no count: it announces once, as before
+    let old = State { last_bc_seq: 200.0, ..State::default() };
+    let (after, _) = tick(&old, &bc(Some(200.0), 30.0));
+    assert_eq!(after.woke_broadcast, 1);
+}
+
+/// GH #1306 review P1: the workspace read all 30 (the saved count is 30, watermark 200), then 5 NEW broadcasts arrived (seq 205)
+/// while no watcher ran: the count (5) is under the saved one, but the mail is past the watermark, so the re-arm wakes for it.
+#[test]
+fn a_re_arm_wakes_for_new_mail_past_the_watermark_even_when_the_count_is_lower() {
+    let old = State { last_bc_seq: 200.0, last_bc_pending: Some(30.0), ..State::default() };
+    let (after, lines) = tick(&old, &bc(Some(205.0), 5.0));
+    assert_eq!(after.woke_broadcast, 1, "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("broadcast direct total 0 -> 5")), "{lines:?}");
+    assert_eq!(after.last_bc_seq, 205.0);
+}
+
+/// GH #1306 review P2: the count rising from a wider audience with no new seq gives no wake mid-run, and must not be saved as
+/// announced: the next arm announces it.
+#[test]
+fn an_unannounced_count_rise_is_not_saved_and_the_next_arm_announces_it() {
+    let st = State { armed: true, bc_arm_due: false, last_total: 1.0, last_total2: 1.0, last_bc_seq: 100.0, last_bc_pending: Some(0.0), ..State::default() };
+    let (st, lines) = tick(&st, &bc(Some(100.0), 5.0));
+    assert!(lines.is_empty(), "no wake mid-run: {lines:?}");
+    assert_eq!(st.last_bc_pending, Some(0.0), "not saved as announced");
+    let (after, lines) = tick(&State { bc_arm_due: true, ..st }, &bc(Some(100.0), 5.0));
+    assert_eq!(after.woke_broadcast, 1, "the re-arm announces it: {lines:?}");
+    // a drain (count fell, nothing printed) is saved
+    let st = State { armed: true, bc_arm_due: false, last_total: 1.0, last_total2: 1.0, last_bc_seq: 100.0, last_bc_pending: Some(30.0), ..State::default() };
+    let (st, _) = tick(&st, &bc(Some(100.0), 30.0));
+    let (st, lines) = tick(&st, &bc(Some(100.0), 0.0));
+    assert!(lines.is_empty());
+    assert_eq!(st.last_bc_pending, Some(0.0));
+}
+
 /// Review P1-1: an ack that leaves eligible broadcasts unread (the drain held some back past its caps) wakes again, so the
 /// backlog is drained; a drain that leaves the count unchanged (it listed the held rows) does not.
 #[test]

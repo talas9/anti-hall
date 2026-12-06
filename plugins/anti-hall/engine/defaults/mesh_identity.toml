@@ -161,3 +161,11 @@ value = "reply-unknown"
 [mesh_identity.suppressed_mailbox]
 doc = "The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody."
 value = "mailbox"
+
+[mesh_identity.reply_link_not_addressee]
+doc = "The `reason` label of metric mesh_reply_link_refused: a `send --reply-to` from an identity the question was not addressed to. The message is sent, but no answer link is stored, so the question stays owed to its addressee."
+value = "not-addressee"
+
+[metric.mesh_reply_link_refused]
+doc = "`send --reply-to` links not stored because the sender is not the addressee of the replied-to message (GH #1303), by reason."
+value = { kind = "counter", unit = "sends", labels = ["reason"] }

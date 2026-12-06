@@ -12,7 +12,7 @@ fn plugin() -> PathBuf {
 }
 
 fn engine(home: &Path, state: &Path) -> Command {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", home)

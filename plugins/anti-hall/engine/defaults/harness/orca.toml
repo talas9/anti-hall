@@ -35,12 +35,16 @@ kill_env = "DISABLE_ANTIHALL_ORCA"
 
 [env_forward]
 # The client forwards these to the daemon. Never ORCA_PAIRING_CODE or ORCA_AGENT_SESSION_SPAWN_TOKEN.
-names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND"]
+# ORCA_USER_DATA_PATH locates Orca's session store for the owner-force consent check (owner_force.origin_db_dir_env, #1259).
+names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"]
 
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
-mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
+mesh_workspace_id = { op = "self.workspace", field = "identity.key|instanceId|id", encoding = "sha256" }
+legacy_mesh_workspace_id = { op = "self.workspace", field = "id", encoding = "sha256" }
+workspace_instance = { op = "self.workspace", field = "identity.key|instanceId" }
+# Keep the CLI address separate. The instance digest changes when a path is reused.
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -52,8 +56,8 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
-# Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
-agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchive"]
+# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
+agent_owner_allow = ["devswarm archive"]
 # Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
 # nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
 # ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
@@ -73,7 +77,7 @@ primary_proof = "lineage"
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
-proven_primary_verbs = ["devswarm archive", "workspace archive", "workspace unarchive"]
+proven_primary_verbs = ["devswarm archive"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
@@ -88,6 +92,7 @@ proof_root = { session_op = "agent.list", session_field = "session_id", worktree
 # Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
+workspace_address_field = "worktree_id"
 child_when_any = [
   { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
   # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
@@ -146,13 +151,12 @@ pr        = "linkedPR"
 # The derive script reads the configured main-worktree boolean as the protected workspace role.
 # Parent metadata is independent of whether this checkout can be archived.
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
-# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# lifecycle: archived only on the host archive flag. Board columns are owner-managed. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"
 
 [record_words]
 main_worktree = "isMainWorktree"
-archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
 branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
@@ -210,18 +214,19 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
+# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
+# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
+# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
+timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.unarchive"]
-target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "in-progress" }    # LIVE (orca 1.4.x `worktree set --help`): --workspace-status takes a board status id (todo, in-progress, in-review, completed); archive sets completed, this sets it back to in-progress.
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }
+# Removed checkouts cannot be revived. Old mesh archive records remain readable.
+unavailable = true
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -243,7 +248,10 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."workspace.poke"]
 target = "{id}"
-argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+argv = ["agent", "send", "{session_id}", "{prompt}", "--json"]
+resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches = { kind = "chat", worktree_id = "{id}" }, field = "session_id" }
+# Exactly one chat in this workspace is required. The action template stays unwired pending the consent fix.
+# Queued delivery only. --now steers an active turn and must never be used.
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."agent.wait"]
@@ -259,7 +267,7 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -331,7 +339,13 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
+# Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
+# command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
+# `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary
+# from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
+# back to ["primary"] and move `terminal send --interrupt` here.
+interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]

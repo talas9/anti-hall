@@ -206,7 +206,7 @@ value = "Verify API names against the installed runtime before writing calls to 
 
 [api_guard_v1.msg_why]
 doc = "Block message: why."
-value = "These attributes are absent from the real module/object; they look like fabrications."
+value = "Absent from the real module/object; they look like fabrications."
 
 [api_guard_v1.msg_instead]
 doc = "Block message: what to do instead."

@@ -652,6 +652,8 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
     let desc_file = root.join(defaults::text("mesh_write.dir_workspaces")).join(format!("{id}{json}"));
     // `register` / `ensure` refusals are logged by the dispatcher (`logVerbOutcome`); `register-primary` prints its own
     let refuse = |fields: Vec<(&str, OVal)>| if primary.is_some() { fail_with(&fields) } else { logged_refusal(inv, op, id, fields) };
+    // Instance migration preserves legacy files and requires a current mailbox witness, never a path match alone.
+    let instance_identity = crate::meshw::instance::migrate(inv, id)?;
     // readDescriptorFile: an unreadable, non-regular or non-object descriptor is no descriptor
     let existing = read_descriptor_file(&desc_file);
     // the app database is ground truth for "archived": a refusal Node logs
@@ -710,7 +712,7 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
     let current = repo_key_for_cwd(inv);
     let fresh = |d: &OVal| fresh_key_of(d.get("worktreePath"));
     let mut rehomed: Option<crate::dssup::recon::rehome::Moved> = None;
-    let (out_desc, rewrite, action, create) = if let (true, Some(ex0)) = (require_new, existing.as_ref()) {
+    let (mut out_desc, mut rewrite, action, create) = if let (true, Some(ex0)) = (require_new, existing.as_ref()) {
         // ensure over a descriptor that exists: idempotent, only backfilling what is proven
         let mut ex = ex0.clone();
         if let Some(reg) = registered_key(&ex, id)
@@ -805,6 +807,13 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
         let action = if existing.is_some() { defaults::text("devswarm_cli.action_updated") } else { defaults::text("devswarm_cli.action_registered") };
         (desc, true, action, true)
     };
+    if let Some(instance) = &instance_identity {
+        let field = defaults::text("mesh_write.instance_key_field");
+        if out_desc.get(field) != Some(&OVal::Str(instance.clone())) {
+            out_desc.set(field, OVal::Str(instance.clone()));
+            rewrite = true;
+        }
+    }
     let owner_key = nonempty_str(out_desc.get("ownerKey")).map(str::to_string).unwrap_or_else(|| crate::meshw::send::hash_from_workspace_id(id));
     let wt_text = column_of(&out_desc, "worktreePath");
     let row = crate::meshw::store::RegistryRow {

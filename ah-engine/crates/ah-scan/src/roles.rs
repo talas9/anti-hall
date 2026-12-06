@@ -178,6 +178,14 @@ pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
     }
 }
 
+/// A call whose only arguments are help requests (`roles.help_args`): the engine prints usage and nothing else, so no role and no
+/// owner-verb lock refuses it. This is the command-line twin of `roles.helpOnly` in `engine/logic/lib/00-core.js` (the hook judge):
+/// both read the same list and must change together.
+pub fn help_only(args: &[String]) -> bool {
+    let help = defaults::list("roles.help_args");
+    !args.is_empty() && args.iter().all(|a| help.contains(&a.as_str()))
+}
+
 fn has_owner_argument(r: &Row, args: &[String]) -> bool {
     let is_owner_arg = |a: &str| r.owner_args.contains(&a);
     // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
@@ -208,6 +216,9 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
+    if help_only(args) {
+        return Ok(());
+    }
     let owner = has_owner_argument(&r, args);
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
@@ -309,7 +320,7 @@ fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bo
 
 /// The row of `verb` when the owner-verb lock applies to this call (`[role] owner_agent_lock`, an agent caller, an owner-level call).
 fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Option<Row> {
-    if !(h.owner_agent_lock && agent) {
+    if !(h.owner_agent_lock && agent) || help_only(args) {
         return None;
     }
     row(verb).filter(|r| owner_level(r, args))

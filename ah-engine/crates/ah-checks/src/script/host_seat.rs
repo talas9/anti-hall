@@ -369,6 +369,8 @@ mod tests {
             ("orca terminal close --all", Some("destructive")),
             ("orca orchestration reset", Some("destructive")),
             ("orca orchestration worker-stop --dispatch a", Some("destructive")),
+            ("orca orchestration run-use --run r1", Some("destructive")),
+            ("orca orchestration run-create --spec x", Some("destructive")),
             ("orca terminal switch", Some("focus_steal")),
             ("orca terminal focus", Some("focus_steal")),
             ("orca worktree create --focus", Some("focus_steal")),
@@ -425,6 +427,18 @@ mod tests {
             ("sudo -u orca orca worktree rm --worktree x", Some("destructive")),
             ("orca orchestration check --terminal -- --peek", Some("consuming_read")),
             (r#"orca orchestration send --to x --body "--activate""#, None),
+            // #1260: every Orca 1.4.291 form that cuts or steers a running turn; terminal send --interrupt is a full (destructive) block, the other two are role-gated and no role is given here (fail closed)
+            ("orca terminal send --terminal term_2 --text hi --enter --interrupt", Some("destructive")),
+            ("orca orchestration send --to dispatch:d1 --subject s --interrupt", Some("interrupt")),
+            ("orca orchestration send --interrupt --to dispatch:d1 --subject s", Some("interrupt")),
+            ("orca agent send orca_session_id:s-2 hi --now", Some("interrupt")),
+            ("orca agent send --now --id orca_session_id:s-2 --text hi", Some("interrupt")),
+            ("bash -c 'orca agent send orca_session_id:s-2 hi --now'", Some("interrupt")),
+            ("orca agent send orca_session_id:s-2 hi", None),
+            ("orca agent send orca_session_id:s-2 hi --now=false", None),
+            ("orca orchestration send --to dispatch:d1 --subject s", None),
+            ("orca orchestration send --to dispatch:d1 --subject --interrupt", None),
+            ("orca agent send --help", None),
         ];
         let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
         let got = crate::script::call_fn(
@@ -436,6 +450,22 @@ mod tests {
         let other = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["orca orchestration check"], "rules": guards, "name": "other"}))
             .expect("answered");
         assert_eq!(other[0]["kind"], "consuming_read");
+        // #1260: no agent role may interrupt, the Primary included (command.hostcmd_interrupt_roles ships empty until #1141/#1173 land: a child that
+        // cd's into the main checkout resolves as Primary). terminal send --interrupt is a full destructive block; the other two are the gated kind.
+        let interrupts = [
+            ("orca terminal send --terminal term_2 --text hi --interrupt", "destructive"),
+            ("orca orchestration send --to dispatch:d1 --subject s --interrupt", "interrupt"),
+            ("orca agent send orca_session_id:s-2 hi --now", "interrupt"),
+            ("orca agent send orca_session_id:s-2 hi --now; orca worktree rm --worktree x", "interrupt"),
+        ];
+        let cmds: Vec<&str> = interrupts.iter().map(|(c, _)| *c).collect();
+        for role in ["primary", "child", "unresolved"] {
+            let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards, "name": serving.name, "role": role}))
+                .expect("answered");
+            for (i, (cmd, kind)) in interrupts.iter().enumerate() {
+                assert_eq!(got[i]["kind"], *kind, "{role}: {cmd}");
+            }
+        }
         for (i, (cmd, want)) in table.iter().enumerate() {
             assert_eq!(got[i]["kind"].as_str(), *want, "{cmd}: {}", got[i]);
         }

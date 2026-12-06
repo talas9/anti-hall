@@ -72,3 +72,19 @@ value = "--db"
 [mesh.store_reader_verbs]
 doc = "The words of the read-only store reader (`ah-engine mesh unread|read|dump [--db <file>]`). Without `--db` the reader opens the store of the project the working directory is in (and, for `read <id>`, the one store that holds the id when this project does not). `roster` is not here: it is the mesh verb of that name."
 value = ["unread", "read", "dump"]
+
+# ---- mail of archived workspaces (GH #1303) ----------------------------------------------------------------------------
+# A read-time filter only: nothing is deleted, marked or written, and unarchiving a workspace restores its counts and owed replies.
+# Every switch is 1 (on) by default; 0 restores the old behaviour for that part.
+
+[mesh.mail_exclude_archived]
+doc = "1 (default): `mesh unread` does not count the unread mail of a box whose workspace is archived (the roster's archived row, or the app's `appArchived` true; the app saying false means live and outranks a stale archive marker); the count is reported apart as `archivedUnread` and the row says `archived: true`. 0 counts it as unread again."
+value = 1
+
+[mesh.mail_clear_archived]
+doc = "1 (default): `mesh unread` does not count a needs-reply row as owed when its recipient's or its sender's workspace is archived (nobody is left to answer or to wait). 0 leaves such rows owed. The row itself is never altered."
+value = 1
+
+[mesh.mail_clear_replied]
+doc = "1 (default): `mesh unread` does not count a needs-reply row as owed once a later row answers it by an explicit `send --reply-to <seq>` link (the answering row stores the seq it replies to). 0 keeps it owed. An unrelated message between the same two boxes never answers a question."
+value = 1

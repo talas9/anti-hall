@@ -47,23 +47,22 @@ pub fn host_hooks(home: &std::path::Path, root: &std::path::Path) {
 
 /// Build an engine (or wrapper) command before applying the fixture's own environment.
 pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    use ah_engine::{defaults, harness};
-    static HOST_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
-        let registry = harness::load::load_readonly(&plugin_root(), None);
-        let mut names = harness::detect::forward_names(&registry);
-        names.extend(defaults::list("mesh_identity.agent_env_markers").into_iter().map(str::to_owned));
-        names.extend(defaults::list("guardkit.skip_session_env").into_iter().map(str::to_owned));
-        names.extend(defaults::list("mesh_write.roles_guarded_env").into_iter().map(str::to_owned));
-        names.push(defaults::text("roles.declared_env").into());
-        names
+    use std::sync::LazyLock;
+    static HOME: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
+        let path = testtmp::path(format!("ah-engine-child-home-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    });
+    // Read the checkout policy even when a test deliberately breaks or overrides the runtime defaults.
+    static ALLOWED: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let policy: toml::Value = toml::from_str(include_str!("../../../plugins/anti-hall/engine/defaults/engine.toml")).unwrap();
+        policy["test"]["engine_env_allow"]["value"].clone().try_into().unwrap()
     });
     let mut cmd = std::process::Command::new(program);
-    // the engine's own plugin-root variable is the test checkout's (forced by .cargo/config.toml), never a host marker: it stays even
-    // though `mesh_write.roles_guarded_env` lists it for the role guard's text check (#1282)
-    let own_root = defaults::env_name("plugin_root");
-    for (key, _) in std::env::vars_os() {
-        if key.to_str().is_some_and(|k| k != own_root && HOST_NAMES.iter().any(|p| p.strip_suffix('*').map_or(k == p, |prefix| k.starts_with(prefix)))) {
-            cmd.env_remove(key);
+    cmd.env_clear().env("HOME", &*HOME).env("AH_ENGINE_PLUGIN_ROOT", plugin_root());
+    for key in ALLOWED.iter() {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
         }
     }
     cmd
@@ -373,8 +372,11 @@ fn detached_output(cmd: &std::process::Command, terminal: bool) -> std::process:
     std::fs::create_dir_all(&dir).unwrap();
     let (out, err, code) = (dir.join("out"), dir.join("err"), dir.join("code"));
     let script = "o=$1; e=$2; c=$3; shift 3; ( while kill -0 $$ 2>/dev/null; do sleep 0.05; done; \"$@\" >\"$o\" 2>\"$e\"; echo $? >\"$c.part\"; mv \"$c.part\" \"$c\" ) </dev/null >/dev/null 2>&1 & exit 0";
+    // the command's own environment is exactly what `get_envs` lists: `Command` does not report an `env_clear` (the shared
+    // `engine_command` clears and then sets only the allowed host variables), so start the shell empty and carry those over, or an agent
+    // harness running this suite would leak its variables into a "human" or "daemon" call
     let mut sh = std::process::Command::new("sh");
-    sh.arg("-c").arg(script).arg("sh").arg(&out).arg(&err).arg(&code).arg(cmd.get_program()).args(cmd.get_args());
+    sh.env_clear().arg("-c").arg(script).arg("sh").arg(&out).arg(&err).arg(&code).arg(cmd.get_program()).args(cmd.get_args());
     // a human at a terminal holds a controlling terminal; the detached shell cannot, so the test-build seam stands for it (a daemon-shaped
     // call, which has none, is run through `Command` directly and never sets this)
     if terminal {

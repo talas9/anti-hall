@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	164500	47662213a1b3ef5a7cd9b395ad2dd6a3e542c43447347765b3fa19420462f113
+engine.toml	165680	dccadbeb6d74c49fa17ff6940a531cae956a0ae4dbad88760cb36365b4541a84
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -439,8 +439,8 @@ doc = "The word that selects the resident set for `daemon.mem_metric`."
 value = "rss"
 
 [daemon.rss_cap_kb]
-doc = "Memory plan C phase 0 (2026-11-08): the restart cap sits STRICTLY ABOVE the hard memory limit (mem.global_hard_bytes, 200 MB = 204800 KB), at 256 MB (262144 KB). Owner decision 2026-10-23 put it AT the hard limit, never below it; with the two equal the hard-limit path (recycle every holder, restart only if still over after mem.global_restart_after_s) never ran, because the cap fired first: a transient of 40-90 MB for under half a second while a large transcript was scanned (39 of 40 live cap restarts) restarted the daemon (#636). Now a transient is absorbed by the hard path and the cap is only the absolute backstop. Memory cap, compared with the figure `daemon.mem_metric` selects (default: the footprint, not the resident set); above it the daemon drains and exits cleanly and the next call starts a fresh one; 0 = none. The measurement below is of the resident set. Set from measurement, not guessed (DECISIONS.md 1.111, 2026-10-09): on the real-payload replay (2,113 recorded hook calls, unpaced, isolated home) the engine with 16 scripted checks sits at 69 MB after one pass and 78 MB after three (jemalloc, aarch64-apple-darwin), and at 102 MB after one pass with the system allocator (the x86_64-apple-darwin and musl builds, measured as a system-allocator build on this Mac); the live heap is 45-52 MB. The engine before the scripted checks (live4) measured 62 and 68 MB on the same replay, so the previous 64 MB cap (set from a synthetic soak with a 16-18 MB live heap) sat inside the steady state of both: the daemon restarted 4 times in 600 s and the crash-loop breaker sent every hook to Node. The cap sits above the larger figure with room for the slow growth both builds show on repeated passes (about 1.5 MB per 1,000 calls), so only real growth trips it."
-value = 262144
+doc = "2026-12-06: the hard memory limit moved to 300 MB (mem.global_hard_bytes = 307200 KB), so the cap moved from 256 MB (262144 KB) to 400 MB (409600 KB), still STRICTLY ABOVE it (measured footprint over 24 h, n=57115: p99 187.3 MB, max 566.6 MB transient). Memory plan C phase 0 (2026-11-08): the restart cap sits STRICTLY ABOVE the hard memory limit (then 200 MB = 204800 KB), at 256 MB (262144 KB). Owner decision 2026-10-23 put it AT the hard limit, never below it; with the two equal the hard-limit path (recycle every holder, restart only if still over after mem.global_restart_after_s) never ran, because the cap fired first: a transient of 40-90 MB for under half a second while a large transcript was scanned (39 of 40 live cap restarts) restarted the daemon (#636). Now a transient is absorbed by the hard path and the cap is only the absolute backstop. Memory cap, compared with the figure `daemon.mem_metric` selects (default: the footprint, not the resident set); above it the daemon drains and exits cleanly and the next call starts a fresh one; 0 = none. The measurement below is of the resident set. Set from measurement, not guessed (DECISIONS.md 1.111, 2026-10-09): on the real-payload replay (2,113 recorded hook calls, unpaced, isolated home) the engine with 16 scripted checks sits at 69 MB after one pass and 78 MB after three (jemalloc, aarch64-apple-darwin), and at 102 MB after one pass with the system allocator (the x86_64-apple-darwin and musl builds, measured as a system-allocator build on this Mac); the live heap is 45-52 MB. The engine before the scripted checks (live4) measured 62 and 68 MB on the same replay, so the previous 64 MB cap (set from a synthetic soak with a 16-18 MB live heap) sat inside the steady state of both: the daemon restarted 4 times in 600 s and the crash-loop breaker sent every hook to Node. The cap sits above the larger figure with room for the slow growth both builds show on repeated passes (about 1.5 MB per 1,000 calls), so only real growth trips it."
+value = 409600
 env = "AH_ENGINE_RSS_CAP_KB"
 unit = "KB"
 
@@ -452,13 +452,17 @@ value = "narenas:1,dirty_decay_ms:0,muzzy_decay_ms:0,tcache_max:1024"
 doc = "Environment variables the allocator reads its tuning from (the crate's prefixed name and the plain one)."
 value = ["_RJEM_MALLOC_CONF", "MALLOC_CONF"]
 
+[test.engine_env_allow]
+doc = "Host variables passed to engine test commands and parity replay children. Fixtures supply their own home, plugin root and session settings."
+value = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ"]
+
 [daemon.spawn_env_allow]
 doc = "The only environment variables the daemon (`ah-engine serve`) is started with; everything else of the hook that happened to start it is dropped. A daemon outlives the session that spawned it and serves every later one, so a per-session value left in its environment (the session id, the DevSwarm workspace and role variables, `CLAUDE_PROJECT_DIR`, the git object-store variables of the hook's repository) would be read for all of them: the first session to spawn it would own it. Per-session values reach the checks only with each request (`request_env.allow`). What is kept is what the daemon and the jobs and tools it starts need as the user: the account and search path (HOME, USER, LOGNAME, SHELL, PATH, the temp directory, locale, TZ, XDG_*), the user's git and GitHub credentials (SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_CONFIG_DIR), the engine's own tunables (AH_ENGINE_*, the allocator tuning variables), the plugin root the daemon loads its files from, the user's Jev settings and keys (ANTIHALL_JEV*, CLAUDE_PLUGIN_OPTION_JEV_*, the gateway keys), and the user-level DevSwarm and maintenance tunables. A trailing `*` matches a prefix."
 value = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_*", "TZ", "XDG_*", "SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR", "AH_ENGINE_*", "_RJEM_MALLOC_CONF", "MALLOC_CONF", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "ANTIHALL_JEV*", "CLAUDE_PLUGIN_OPTION_JEV_*", "AI_GATEWAY_API_KEY", "TYPESAFE_API_KEY", "ANTHROPIC_API_KEY", "ANTIHALL_DEVSWARM_*", "ANTIHALL_RECONCILE_*", "ANTIHALL_ROSTER_*", "ANTIHALL_BROADCAST_*", "ANTIHALL_MARKETPLACE_DIR", "ANTIHALL_INGEST_DRY_RUN", "ANTIHALL_TEST_*", "ANTIHALL_ALLOW_REAL_HOME_TEST", "ANTIHALL_UNITS_ALLOW_TMP_HOME", "ANTI_HALL_LOG_DIR", "MCP_REAP_*"]
 
 [daemon.spawn_env_deny]
 doc = "Variables the daemon never inherits even when `daemon.spawn_env_allow` matches them by prefix: the ones that name the session, the role or the DevSwarm workspace of whoever started it. Deny wins."
-value = ["ANTIHALL_ROLE", "ANTIHALL_SESSION_ID", "ANTIHALL_CALLER", "ANTIHALL_DEVSWARM_SOURCE_BRANCH", "ANTIHALL_JUDGE_CHILD", "ANTIHALL_WAKE_WATCH_HANDED_OFF"]
+value = ["ANTIHALL_ROLE", "ANTIHALL_SESSION_ID", "ANTIHALL_CALLER", "ANTIHALL_DEVSWARM_SOURCE_BRANCH", "ANTIHALL_JUDGE_CHILD", "ANTIHALL_WAKE_WATCH_HANDED_OFF", "AH_ENGINE_REQUEST_PEER_PID"]
 
 [daemon.spawn_cwd_fallback]
 doc = "The working directory of a daemon whose starter has no usable home directory. Otherwise it starts in the home directory: the directory of the hook that spawned it can be a workspace's worktree that is archived and removed while the daemon, and every job it starts, keeps running."
@@ -874,6 +878,13 @@ unit = "ms"
 doc = "#905: the longest run, with no OK reply in it, during which a daemon that is there but unusable (client.down_requires_gone: a failed exchange or a hung daemon whose process is still there, an open breaker with the daemon there; and a daemon that answers late, client.slow_fallback_max_ms: every late reply, whether or not it trips client.slow_down_n, #910) holds risky calls (files.load_hold_since). Past it the daemon is treated as down (the down marker, counted with reason hold_expired; the open breaker passes everything), so a live but broken daemon cannot hold every push forever. 0 = no cap."
 value = 300000
 env = "AH_ENGINE_LOAD_HOLD_MAX_MS"
+unit = "ms"
+
+[client.queue_hold_max_ms]
+doc = "#1257: client.load_hold_max_ms for a call that waited behind a queue the daemon reported (a fresh `queued` or idle beat, so the daemon is answering: accepted work waits for a worker). A deep queue is load and is held at the usual cap's longer bound; a queue that outlasts this (accepted work, no busy worker, a live watchdog: stuck) treats the daemon as down, so the call passes and risky calls are not held for as long as it lasts. The run is the one files.load_hold_since records (a gap longer than client.load_hold_gap_ms starts a new one). 0 = no cap."
+value = 900000
+min = 0
+env = "AH_ENGINE_QUEUE_HOLD_MAX_MS"
 unit = "ms"
 
 [client.load_hold_gap_ms]
@@ -3266,7 +3277,7 @@ doc = "Engine currency: compare the running engine's commit and plugin files wit
 value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-engine_update.toml	2500	df00dd194b76c68415da764067f9ce775698746cb8b823997b9dc25800599678
+engine_update.toml	4483	38e264a55eddc6e6adf469b8960f70d2c7b81a4f67eff2ce6a87077d595282b5
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
 # The engine has no network code. `engine-update` only hands its arguments to the thin client's updater (`ah-engine update`), so a
@@ -3295,6 +3306,46 @@ value = "engine-update: the thin client is not installed: {path}\n  state: nothi
 [engine_update.msg_spawn_failed]
 doc = "Printed when the thin client cannot be started. Placeholders: {path}, {why}."
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
+
+[engine_update.auto_flag]
+doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
+value = "--auto"
+
+[engine_update.dry_flag]
+doc = "A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped)."
+value = "--dry-run"
+
+[engine_update.no_plugin_flag]
+doc = "A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped)."
+value = "--no-plugin"
+
+[engine_update.log_kind]
+doc = "The event-log kind of the line written after the scheduled client plugin check re-registered the client."
+value = "client_update"
+
+[engine_update.log_code_client]
+doc = "The event-log code of that line."
+value = "registered"
+
+[engine_update.msg_client_skipped]
+doc = "The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}."
+value = "engine-update --auto: the client plugin check was skipped, the updater refused the call (exit {code})"
+
+[engine_update.log_code_failed]
+doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
+value = "failed"
+
+[engine_update.client_checked_file]
+doc = "File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s."
+value = "client-checked"
+
+[engine_update.usage_exit]
+doc = "The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check."
+value = 2
+
+[engine_update.log_code_skipped]
+doc = "The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error)."
+value = "skipped"
 |AH-END
 |AH-ENTRY-0
 entry_audit.toml	21476	22a458811f4a9e3c02273d019f716cccee8019a3f00c3e5d74955faf3f1f40f5

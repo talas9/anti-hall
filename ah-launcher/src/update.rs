@@ -9,6 +9,7 @@
 //!                                      matching plugin files when the live kit is installed)
 //!   --rollback                         restore the previous binaries (bin/ah-engine.prev, bin/ah-hook.prev); run twice to toggle
 //!   --auto                             honour the engine.autoUpdate setting (off|stable|dev) and the daily limit
+//!   --force                            reinstall even when the installed sha equals the new one (also lifts the routine's dirty/downgrade guards)
 //! options: --launcher FILE, --dry-run, --extract-to PATH, --no-restart, --no-plugin, --live-select LIST, -v, --json (ignored), --help
 //!
 //! Steps: verify -> smoke test (`<new> version`) -> launcher self-test -> atomic swap into bin/ (previous kept as `.prev`) -> the thin
@@ -918,6 +919,10 @@ pub fn run(
 
 impl U<'_> {
     fn main(&mut self, base: &Path) -> i32 {
+        // an automatic run never forces: the scheduler must not reinstall or lift the install routine's refusals on its own
+        if self.o.auto && self.o.force {
+            return self.usage_err("msg.updater_usage_auto_force", &[]);
+        }
         // ---- auto mode: setting + daily limit
         if self.o.auto {
             let setting = self.auto_setting(base);
@@ -2415,7 +2420,11 @@ impl U<'_> {
         if self.live {
             return self.install_live(&new_engine, &newsha, &src_label, newplug, &commit);
         }
-        if !cursha.is_empty() && cursha == newsha && !(have_hook && self.hook_differs(&new_hook)) {
+        if !self.o.force
+            && !cursha.is_empty()
+            && cursha == newsha
+            && !(have_hook && self.hook_differs(&new_hook))
+        {
             self.say(&self.m(
                 "msg.updater_already_current",
                 &[("bin", &bin.display().to_string()), ("sha", &newsha)],

@@ -34,7 +34,7 @@ impl Home {
 
     fn turn(&self, extra: &[(&str, &str)]) -> String {
         let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":self.home(),"transcript_path":self.dir.join("t.jsonl")});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", "devswarm-child-turn"])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
@@ -143,7 +143,7 @@ impl Primary {
 
     fn turn(&self, extra: &[(&str, &str)]) -> String {
         let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":self.repo,"prompt":"hi","background_tasks":[]});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", "devswarm-parent-inbox"])
             .env_clear()
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")

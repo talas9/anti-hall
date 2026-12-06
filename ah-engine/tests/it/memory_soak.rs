@@ -98,7 +98,7 @@ impl Soak {
     }
 
     fn hook(&self, map: &Path, event: &str, payload: &serde_json::Value) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event]);
         if let Some(t) = payload.get("tool_name").and_then(|t| t.as_str()) {
             c.args(["--tool", t]);
@@ -112,7 +112,7 @@ impl Soak {
     }
 
     fn status(&self) -> serde_json::Value {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["status", "--json"]);
         self.env(&mut c);
         let o = c.output().unwrap();
@@ -150,7 +150,7 @@ impl Soak {
 impl Drop for Soak {
     fn drop(&mut self) {
         common::reap(&self.dir.join("state"), || {
-            let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+            let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
             c.args(["stop"]);
             self.env(&mut c);
             c.output().ok();

@@ -21,6 +21,7 @@ tasklist_guard.setting	- Track work in the task list and a fresh progress file: 
 	- burn.msg: this tool call is paused after work with no recorded outcome.
 	- burn.waste: this tool call is paused after repeated work with no outcome.
 claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching check run this turn.
+claim_evidence.sw_claim	- claim_evidence.push_failed: the last push failed, but the reply calls the work done.
 claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called done, but CI and merge state were never checked.
 	- codex_handover.avail_note: Codex unavailable until ... (...).
 	- codex_handover.avail: Codex binary detected on PATH (per a SessionStart PATH probe).
@@ -39,6 +40,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_consuming: `...` consumes the host's message queue.
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
+	- command.hostcmd_interrupt: `...` is blocked for this agent.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.

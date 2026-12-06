@@ -191,7 +191,8 @@ var ah = {
   // Linear-time regex (no catastrophic backtracking): flags 'i' ignore case, 'm' multiline, 'r' engine syntax, else JavaScript syntax.
   re: {
     test: function (src, flags, text) { return ahHost.reTest(src, flags || '', text); },
-    find: function (src, flags, text) { return ahHost.reFind(src, flags || '', text); },
+    // [start, end] in UTF-16 units of the first match, or null (the host's `None` reaches JS as `undefined`; callers test `=== null`).
+    find: function (src, flags, text) { return ahNull(ahHost.reFind(src, flags || '', text)); },
     findAll: function (src, flags, text) {
       var flat = ahHost.reFindAll(src, flags || '', text), out = [];
       for (var i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], flat[i + 1]]);
@@ -509,6 +510,14 @@ var spawn = {
     var h = spawn.harness();
     if (h === null) return ah.env.get(legacyEnv);
     var v = h.identity[ah.cfg(cfgKey)];
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
+  },
+  // The caller's OWN workspace id, the one self-identity resolver of the scripts (#1270): when a harness serves the call, its mesh identity
+  // (`ah.harness.workspaceId()`: the field `[role] child_identity_field` names, e.g. Orca's `mesh_workspace_id`, else the uniform
+  // `workspace_id`), which is what roles.rs `own_id`, `mesh inbox pull` and the wake watcher resolve; the legacy variable `legacyEnv` only
+  // when NO harness serves. null when there is none (never a blank or whitespace-only value).
+  selfId: function (legacyEnv) {
+    var v = spawn.harness() === null ? ah.env.get(legacyEnv) : ah.harness.workspaceId();
     return typeof v === 'string' && v.trim() !== '' ? v : null;
   },
   // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.
@@ -845,6 +854,11 @@ var roles = {
   },
   // null when the role may run it, else the refusal text.
   refusal: function (role, verb, args) { return roles.judge(role, verb, args).why; },
+  // A call whose only arguments are help requests (roles.help_args) is read-only: no role and no owner-verb lock refuses it.
+  helpOnly: function (args) {
+    var help = ah.cfg('roles.help_args');
+    return args.length > 0 && args.every(function (a) { return help.indexOf(a) >= 0; });
+  },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
   // would have refused the call and the harness's allow list alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   judge: function (role, verb, args) {
@@ -853,7 +867,7 @@ var roles = {
     // home working-directory form (roles.agent_owner_home_verbs) only the command line can judge
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
     var r = roles.row(verb);
-    if (r === null) return { why: null, viaAllow: false };
+    if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
     var owner;
@@ -885,7 +899,8 @@ var roles = {
       }), viaAllow: false };
     }
     if ((r.self_only || []).indexOf(role) >= 0) {
-      var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
+      // the caller's own id from the one resolver (#1270: an Orca child has no DevSwarm builder variable; its id is the harness's mesh identity)
+      var me = spawn.selfId(ah.cfg('roles.builder_env')) || '';
       var flags = ah.cfg('roles.self_flags');
       for (var i = 0; i < args.length; i++) {
         // `--id ws-2` and `--id=ws-2`
@@ -941,7 +956,7 @@ var roles = {
   },
   // The quoted spans of a Bash command as { s, e, kind } (kind "'" or '"', s the opening quote, e one past the closing one or
   // the end of the text). A heredoc body is a span of kind "h" (`quoted`: its delimiter is quoted, so nothing in it is expanded):
-  // it is text for `cat`/`tee`, and runs only where a shell or script word reads it (quotedRuns).
+  // it is text for `cat`/`tee` to the owner-force normalisation (heredocRuns); the role guard reads every heredoc as a candidate (quotedText).
   quotedSpans: function (cmd) {
     var spans = [];
     roles.scanQuoted(cmd, 0, false, spans);
@@ -978,14 +993,60 @@ var roles = {
     }
     return n;
   },
-  // Whether the engine name at `at` inside quoted span `q` runs: a `$(` or backtick before it in a double-quoted span (a command
-  // substitution), or a span that is the script of a shell or of one of roles.script_words in the same simple command
-  // (`sh -c '...'`, `eval "..."`). Anything else in quotes is text, such as a commit message that names a verb.
-  quotedRuns: function (cmd, q, at) {
-    if ((q.kind === '"' || (q.kind === 'h' && !q.quoted)) && /\$\(|`/.test(cmd.slice(q.s + 1, at))) return true;
+  // The text of `cmd` before span `q` with every quoted span that closed before it replaced by one placeholder word.
+  blankClosed: function (cmd, q) {
+    var spans = roles.quotedSpans(cmd).filter(function (x) { return x.e <= q.s; }).sort(function (a, b) { return a.s - b.s; });
+    var out = '', pos = 0;
+    for (var i = 0; i < spans.length; i++) {
+      if (spans[i].s < pos) continue; // nested in a span already blanked
+      out += cmd.slice(pos, spans[i].s) + 'Q';
+      pos = spans[i].e;
+    }
+    return out + cmd.slice(pos, q.s);
+  },
+  // Whether a heredoc body `q` runs for the owner-force normalisation (roles.engineCalls): a shell or roles.script_words word in its
+  // simple command reads it as a script; any other heredoc is text (`cat > notes.md <<'EOF'`).
+  heredocRuns: function (cmd, q) {
     var head = cmd.slice(0, q.s), cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
     var words = head.slice(cut + 1).split(/\s+/), shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
     return words.some(function (w) { var b = shellScan.basename(w.replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; });
+  },
+  // #1289: whether the engine name inside quoted span `q` is only text. An allowlist that fails closed: the quote must be a text
+  // argument of a plain, known text-taking program (roles.text_programs; for a program of roles.text_flags, the value of one of its
+  // subcommand's text flags) on a command line with no heredoc, here-string, pipe, redirect or command substitution, and every other
+  // simple command on it a plain program of roles.text_programs or roles.text_chain_programs. Anything else is a candidate engine call.
+  quotedText: function (cmd, q) {
+    var spans = roles.quotedSpans(cmd);
+    if (q.kind === 'h' || spans.some(function (x) { return x.kind === 'h' || (x.s < q.s && q.s < x.e); })) return false;
+    // `$'...'` (ANSI-C quoting) ends a span at an escaped quote the span scan and the word split do not read: void the exemption
+    if (cmd.indexOf("$'") >= 0) return false;
+    var bare = roles.blankClosed(cmd, { s: cmd.length });
+    // a file-descriptor duplication (`2>&1`, `>&2`, `2>&-`) opens no file and runs nothing: it is no redirect here (end-anchored: `>&1x` writes a file named 1x)
+    if (/[|<>`]|\$\(/.test(bare.replace(/\|\|/g, '').replace(/[0-9]*[<>]&(?:[0-9]+|-)(?=[\s;&|)]|$)/g, ''))) return false;
+    if (spans.some(function (x) { return x.kind === '"' && /\$\(|`/.test(cmd.slice(x.s + 1, x.e)); })) return false;
+    var progs = ah.cfg('roles.text_programs'), chain = ah.cfg('roles.text_chain_programs'), flags = ah.cfg('roles.text_flags');
+    var subs = function (w) { return Object.prototype.hasOwnProperty.call(flags, w[0]) ? (Object.prototype.hasOwnProperty.call(flags[w[0]], w[1]) ? flags[w[0]][w[1]] : null) : []; };
+    var plain = function (seg) {
+      var r = seg.raws[0];
+      return !roles.dynamicWord(r) && !/['"\\]/.test(r) && (chain.indexOf(seg.words[0]) >= 0 || (progs.indexOf(seg.words[0]) >= 0 && subs(seg.words) !== null));
+    };
+    if (!laneWaste.split(cmd).every(plain)) return false;
+    // the quote's own simple command: the word it sits in (glued to the word before it, `'it'\\''s ...` or `--body="..."`, or a new word)
+    var head = roles.blankClosed(cmd, q);
+    if (/(?:^|[;&(\n])\s*$/.test(head)) return false;
+    var segs = laneWaste.split(cmd.slice(0, q.s)), seg = segs[segs.length - 1], glued = !/\s$/.test(head);
+    var w = seg ? seg.words : [], at = glued ? w.length - 1 : w.length;
+    if (!seg || at < 1 || progs.indexOf(w[0]) < 0) return false;
+    var allowed = subs(w);
+    if (!Object.prototype.hasOwnProperty.call(flags, w[0])) return true;
+    // a text flag, or a bundle of single-letter flags ending in a listed one (`-am`, `-qm`: the last letter takes the value)
+    var textFlag = function (f) {
+      return allowed.indexOf(f) >= 0 || (/^-[A-Za-z]+$/.test(f) && f.length > 2 && allowed.indexOf('-' + f.slice(-1)) >= 0);
+    };
+    if (glued && /^-[^=]*=$/.test(w[at]) && allowed.indexOf(w[at].slice(0, -1)) >= 0) return true;
+    // glued short form: `-m"..."`
+    if (glued && at >= 2 && textFlag(w[at])) return true;
+    return at >= 3 && textFlag(w[at - 1]);
   },
   // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
@@ -1043,7 +1104,7 @@ var roles = {
     return null;
   },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
-  // quoted text counts only where the shell would run it (quotedRuns).
+  // quoted text counts unless it is a known program's text argument (quotedText).
   // Owner force (owner_force.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
   // and the one-shot grants the daemon mints for one command's exact forced calls of the payload's session (never the environment's).
   forceFlag: function () { return ah.cfg('owner_force.flag'); },
@@ -1072,7 +1133,7 @@ var roles = {
       if (spans === null) spans = roles.quotedSpans(cmd);
       var q = null;
       for (var si = 0; si < spans.length; si++) { var x = spans[si]; if (at > x.s && at < x.e && (q === null || x.s >= q.s)) q = x; }
-      if (q && !roles.quotedRuns(cmd, q, at)) continue;
+      if (q && roles.quotedText(cmd, q)) continue;
       // an engine call inside the quote it ran in (`sh -c "ah-engine stop"`) ends at that quote's closing mark
       var end = cmd.length;
       if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
@@ -1115,14 +1176,14 @@ var roles = {
     return vars;
   },
   // `cmd` with every heredoc span blanked (its body is text for `cat`, `tee`, a commit message), and the bodies that run: those fed to a
-  // shell or script word (roles.quotedRuns), and the `$(...)` substitutions of an unquoted one.
+  // shell or script word (roles.heredocRuns), and the `$(...)` substitutions of an unquoted one.
   heredocSplit: function (cmd) {
     var spans = roles.quotedSpans(cmd), text = cmd, runs = [];
     for (var i = 0; i < spans.length; i++) {
       var q = spans[i];
       if (q.kind !== 'h') continue;
       var nl = cmd.indexOf('\n', q.s), body = nl >= 0 && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
-      if (roles.quotedRuns(cmd, q, q.s)) runs.push(body);
+      if (roles.heredocRuns(cmd, q)) runs.push(body);
       else if (!q.quoted) { var subs = ahHost.shellSubstitutions(body); for (var j = 0; j < subs.length; j++) runs.push(subs[j]); }
       text = text.slice(0, q.s) + text.slice(q.s, q.e).replace(/[^\n]/g, ' ') + text.slice(q.e);
     }

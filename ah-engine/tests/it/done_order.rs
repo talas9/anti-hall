@@ -54,7 +54,7 @@ impl Scratch {
     /// `ah-engine check <name>` on `payload` in the scratch HOME; stdout.
     fn check(&self, name: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", name])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -78,7 +78,7 @@ impl Scratch {
     /// The `advisory` counters of `ah-engine status --json` in the scratch state directory (no daemon: read from the counter journal).
     fn advisory_counters(&self) -> Value {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["status", "--json"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

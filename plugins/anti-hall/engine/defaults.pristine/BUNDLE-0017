@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	139687	5f67d5af717c898883264e7be65e5ac06c6e1d226aee852181aa062355ce2c92
+task_guards.toml	141617	542ecde9f39e80055a3bba2622b8958f86c9c687b33833f8f82a01a994d892a2
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2396,6 +2396,20 @@ value = 1
 min = 0
 unit = "tasks"
 
+[task_window.pair_boost_setting]
+doc = "Switch guards.taskWindowPairBoost (default on): a TaskCreate that is a pair task (GH #1277) enters the window ahead of pending unowned work and displaces the lowest of it to the backlog (kept, recoverable with /anti-hall:tasks-reconcile). A create is a pair task when an agent the task pair guard counts as owning no task (the same pairing, backlog rows included) is NAMED by the create (its owner, subject or description) and no pair task of that agent is already held; an unrelated create never takes the boost. Without it a full window parks the very create the task pair guard orders, the owner update finds no task, and the guard fires again. Owned, in-progress and other sessions' tasks are never displaced. The overflow is bounded: when every window slot is protected the pair task still enters (the window is then one over for at most task_window.pair_hold_ms per unpaired agent) because refusing it would bring the loop back. Off: the pair create ranks like any other."
+value = { section = "guards", key = "taskWindowPairBoost", env = "ANTIHALL_TASK_WINDOW_PAIR_BOOST", aliases = [], default = true }
+
+[task_window.pair_token_chars]
+doc = "Regex source (compiled with the u flag) of one character that continues an agent name: a name in a task subject counts as named (task_window.pair_boost_setting) only when the character before and the character after it are NOT in this class, so `worker-1` is not found in `worker-10` and `ui` not in `build`. Letters and digits of any script, `_` and `-` by default."
+value = '[\p{L}\p{N}_-]'
+
+[task_window.pair_hold_ms]
+doc = "How long a pair task (task_window.pair_boost_setting) keeps its place ahead of pending unowned work while it has no owner, in ms (default 10 min). After it the task ranks by priority like any other, so a pair task that was never owned cannot hold a slot for good."
+value = 600000
+min = 0
+unit = "ms"
+
 [task_window.owner_setting]
 doc = "Switch guards.taskWindowOwner (default on): a task set to in progress must name its owner (the agent working it, or main)."
 value = { section = "guards", key = "taskWindowOwner", env = "ANTIHALL_TASK_WINDOW_OWNER", aliases = [], default = true }
@@ -2733,7 +2747,7 @@ doc = "The task-list rules as the skills state them (tasks-reconcile and handove
 value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store."
 
 [metric.task_window]
-doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy)."
+doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
 [task_window.native_store_owner_field]
@@ -3353,7 +3367,7 @@ doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuth
 value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
 |AH-END
 |AH-ENTRY-0
-transcript.toml	21345	a9a8546ac4957bd00980252889a321ee83faddbb38186332f5db0a2375269c43
+transcript.toml	21328	058ba9e031807e816f8c1003d3f11984e0ad1bfd858e56ab42e1dd214dead366
 # ah-engine transcript index defaults (X1, D22). Format: see the header of engine.toml.
 #
 # The index reads a session transcript (JSONL) incrementally and keeps a bounded set of facts the hooks ask for.
@@ -3498,7 +3512,7 @@ min = 65536
 unit = "bytes"
 
 [transcript.evidence_walk_max_entries]
-doc = "How many evidence walks (`ah.transcript.evidenceWalk`, the claim ledger's) are kept at once: one per script run in flight, replaced by the next walk of the same worker. The least recently used is dropped first, and a question about a dropped walk makes the check fail open."
+doc = "How many evidence walks (`ah.transcript.evidenceWalk`, the claim ledger's) are kept at once: one per script run in flight, released when that run ends. The least recently used is dropped first, and a question about a dropped walk makes the check fail open."
 value = 16
 min = 1
 unit = "count"
@@ -4055,11 +4069,12 @@ doc = "Writes to the engine's install record stopped (guards.transcriptProtect o
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
 |AH-END
 |AH-ENTRY-0
-uncommitted_guard.toml	6411	94e5c1b3a1519cde72c25794eed4418270aa1e4958d92fbb99ac4b279d6616c5
+uncommitted_guard.toml	8797	435daa48896bd5f781585ac4845c46ee51edd2e862d52fe773cac29e8acc44ac
 # Uncommitted-work guard (GH #270): a subagent's worktree may hold only so many uncommitted lines. Past the soft line the agent is warned
 # (at most once per git.soft_warn_every_ms); past the hard line git.max_uncommitted_lines its Edit, Write, MultiEdit and apply_patch calls
 # are blocked with "commit first" (commits stay allowed: only edits are matched). The decision logic is engine/logic/uncommitted-guard.js;
-# every number, argument, pattern and text is here (D88).
+# every number, argument, pattern and text is here (D88). GH #1297: a subagent that marks a task completed (PostToolUse TaskUpdate)
+# while files it edited hold uncommitted lines is told once per task to commit (uncommitted.sw_task_done); that path never blocks.
 
 [uncommitted.sw]
 doc = "Warn about uncommitted subagent work. Off lets a subagent leave work uncommitted (default on)."
@@ -4071,15 +4086,15 @@ value = "uncommitted-guard"
 
 [uncommitted.summary]
 doc = "One-line description of the uncommitted-guard check in the generated reference."
-value = "Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first)."
+value = "Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first). PostToolUse on TaskUpdate: one commit nudge per completed task while edited files hold uncommitted lines (GH #1297)."
 
 [git.max_uncommitted_lines]
-doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line."
-value = 300
+doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line. GH #1297: 700 (300 blocked too early; the per-task commit nudge carries the routine reminder)."
+value = 700
 
 [git.soft_uncommitted_lines]
-doc = "Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line."
-value = 200
+doc = "Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line. GH #1297: 500."
+value = 500
 
 [uncommitted.agent_field]
 doc = "Hook payload field that names a subagent; a call without it is the main session and is never judged."
@@ -4192,4 +4207,40 @@ value = "Bash"
 [uncommitted.argv_toplevel]
 doc = "Git arguments ({dir} is the directory) that print the repository top level; edited files outside it are not counted."
 value = ["-C", "{dir}", "rev-parse", "--show-toplevel"]
+
+# ---- GH #1297: commit nudge at task completion -----------------------------------------------------------
+
+[uncommitted.sw_task_done]
+doc = "Where the switch of the task-completion commit nudge is read from (guards.uncommittedTaskNudge, default on). A subagent that marks a task completed (PostToolUse on uncommitted.task_tool) while the files it edited hold at least uncommitted.task_done_min_lines uncommitted lines is told once per task to commit. It never blocks. Off: no nudge."
+value = { section = "guards", key = "uncommittedTaskNudge", env = "ANTIHALL_UNCOMMITTED_TASK_NUDGE", option = "", default = true }
+
+[uncommitted.task_tool]
+doc = "The tool name of a task update: its PostToolUse call is where the task-completion commit nudge is judged."
+value = "TaskUpdate"
+
+[uncommitted.task_id_key]
+doc = "The task update's tool_input key that names the task."
+value = "taskId"
+
+[uncommitted.task_status_key]
+doc = "The task update's tool_input key that holds the new status."
+value = "status"
+
+[uncommitted.task_done_statuses]
+doc = "Statuses (lower case) of a task update that count as completing the task for the commit nudge."
+value = ["completed"]
+
+[uncommitted.task_done_min_lines]
+doc = "Least uncommitted lines (in the files this subagent edited) for the task-completion commit nudge."
+value = 1
+min = 1
+
+[uncommitted.task_nudged_max]
+doc = "Most task ids remembered per agent and directory as already nudged (the newest are kept), so each task is nudged once."
+value = 100
+min = 1
+
+[uncommitted.msg_task_done]
+doc = "The task-completion commit nudge. Placeholders: {task} the task id, {lines} uncommitted lines in the files this subagent edited."
+value = "⚠️ Do now: task {task} is completed but {lines} lines you edited are uncommitted. Commit YOUR changes locally (git add <the files you edited>, then git commit) before the next item; push only to open or update the PR, for CI or review fixes, or under a handover/respawn order."
 |AH-END

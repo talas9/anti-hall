@@ -255,6 +255,8 @@ pub fn load_seen(home: &Path, id: &str, primary: bool) -> State {
         broadcast_missing: broadcast.is_none(),
         last_bc_seq: bc_seq.unwrap_or(0.0),
         bc_seq_missing: bc_seq.is_none(),
+        // GH #1306: the unread broadcast count the last wake announced, kept only beside a trusted watermark
+        last_bc_pending: num_member(&obj, text("wake_watch.seen_key_bc_pending")).filter(|_| bc_seq.is_some()),
         ..State::default()
     };
     if primary {
@@ -308,6 +310,9 @@ pub fn save_seen(home: &Path, id: &str, st: &State, primary: bool) -> bool {
     if !st.bc_seq_missing {
         out.set("lastBroadcastWakeSeq", J::Num(fin(st.last_bc_seq)));
         out.set("seenVersion", J::Num(defaults::num("wake_watch.seen_version") as f64));
+        if let Some(p) = st.last_bc_pending {
+            out.set(text("wake_watch.seen_key_bc_pending"), J::Num(fin(p)));
+        }
     }
     if primary {
         out.set("meshTotal", J::Num(fin(st.last_total)));

@@ -61,7 +61,7 @@ impl Lab {
         }
         std::fs::write(&tp, format!("{prefix}{record}\n")).unwrap();
         let p = json!({"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":self.repo,"prompt":prompt,"transcript_path":tp,"background_tasks":[]});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         if let Some((_, host)) = extra.iter().find(|(k, _)| *k == "QUIETTICK_HOST") {
             c.args(["hook", "--host", host, "--event", "UserPromptSubmit"]);
         } else {

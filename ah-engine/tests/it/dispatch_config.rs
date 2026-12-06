@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Env {
     dir: PathBuf,
@@ -66,7 +66,7 @@ impl Env {
 
     /// The built-in checks answered in the client (`in_process`), as the shipped hooks run them.
     fn run(&self, event: &str, payload: &str, extra: &[(&str, &str)]) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -212,7 +212,7 @@ fn config_validate_enforces_the_guard_rule_on_the_real_command() {
     let validate = |text: &str| {
         let f = e.dir.join("v.toml");
         std::fs::write(&f, text).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["config", "validate", f.to_str().unwrap(), "--json"])
             .env_clear()
             .env("HOME", e.dir.join("home"))

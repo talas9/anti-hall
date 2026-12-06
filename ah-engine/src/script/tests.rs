@@ -984,6 +984,16 @@ fn a_command_over_the_classify_cap_is_blocked_within_the_runtime_budget() {
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
+/// #1257: `git ls-remote` is no read-only argv prefix of command.read_only_subcommands: the exemption matches the prefix whatever
+/// follows, and git runs the value of `--upload-pack` (and its hidden alias `--exec`, or any unambiguous prefix such as `--u=`) as a
+/// command, so it was not proven read-only. The capacity-hold rows of dispatch.toml (git.holds) judge those spellings instead.
+#[test]
+fn ls_remote_is_not_a_read_only_subcommand_exemption() {
+    let list = defaults::raw("command.read_only_subcommands");
+    assert!(list.get("git").is_none(), "no git argv prefix is exempt: a prefix match ignores the options that follow it");
+    assert!(list.get("gh").is_some(), "the gh prefixes stay");
+}
+
 /// A plain `git fetch` only reads from the remote and is allowed in the main thread (command.read_only_subcommands no longer lists it, so
 /// isSafeGitFetch judges every fetch); one that rewrites local refs (`--force`, a `+` or `:` refspec) is still held; `--prune` only drops remote-tracking refs and passes.
 #[test]
@@ -2796,6 +2806,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
     let checks = [
         ("auto-handover", "UserPromptSubmit"),
         ("auto-handover-pause-nag", "Stop"),
+        ("context-pct-writer", "PostToolUse"),
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),
@@ -4020,6 +4031,124 @@ mod claim_evidence_guard {
         assert_eq!(stop("ce-push-honest", &mk(&["git push"], honest), honest, &[], json!({})).0, ALLOW);
         // no push this turn: nothing to check
         assert_eq!(stop("ce-push-none", &mk(&["ls"], reply), reply, &[], json!({})).0, ALLOW);
+    }
+
+    /// GH #1276 item 3: after a push in a repo with no CI workflow, a later `git ls-remote <remote> <branch>` whose output shows the sha is
+    /// the look (dev already accepts it), and the hold names it. A push call that errored never satisfies a pushed claim on any evidence
+    /// path, whatever came after it; a later successful push is judged on its own.
+    #[test]
+    fn a_no_ci_push_is_backed_by_a_later_ls_remote_and_an_errored_push_never_backs_a_claim() {
+        let done = "Pushed feat to origin, done.";
+        let mk = |calls: &[(&str, &str, bool)], reply: &str| {
+            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
+            for (i, (c, out, err)) in calls.iter().enumerate() {
+                v.push(assistant(&format!("a{i}"), "", &[c]));
+                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "is_error": err, "content": out}]}}));
+            }
+            v.push(assistant("z", reply, &[]));
+            v
+        };
+        let run = |tag: &str, calls: &[(&str, &str, bool)], reply: &str| stop(tag, &mk(calls, reply), reply, &[], json!({})).0;
+        let sha = "9fceb02d0ae598e95dc970b4a3d05d2d9c2a1c11\trefs/heads/feat";
+        let rej = "error: failed to push some refs";
+        assert_eq!(run("ce-nowf-lsr", &[("git push origin feat", "ok", false), ("git ls-remote origin feat", sha, false)], done), ALLOW);
+        let held = run("ce-nowf-held", &[("git push origin feat", "ok", false)], done);
+        assert!(blocked(&held).unwrap_or_default().contains("git ls-remote"), "the hold names the no-CI evidence: {held:?}");
+        // rule 2: an errored last push holds whatever follows, with its own text (a CI look cannot clear it)
+        let failed = run("ce-pf-look", &[("git push fork feat", rej, true), ("git ls-remote origin feat", sha, false)], done);
+        let out = blocked(&failed).unwrap_or_else(|| panic!("a failed push is held: {failed:?}"));
+        assert!(out.contains("last push failed") && out.contains("push again") && !out.contains("gh run list"), "{out}");
+        assert!(blocked(&run("ce-pf-run", &[("git push fork feat", rej, true), ("gh run list", "", false)], done)).is_some());
+        // ordering: success then fail is held; fail, success, then a CI look passes
+        assert!(
+            blocked(&run("ce-pf-order1", &[("git push origin feat", "ok", false), ("git push fork feat", rej, true), ("gh run list", "", false)], done))
+                .is_some()
+        );
+        assert_eq!(run("ce-pf-order2", &[("git push fork feat", rej, true), ("git push origin feat", "ok", false), ("gh run list", "", false)], done), ALLOW);
+        assert!(
+            blocked(&run("ce-pf-order3", &[("git push fork feat", rej, true), ("git push origin feat", "ok", false)], done)).is_some(),
+            "retry unchecked: held"
+        );
+        // a push whose exit code a pipe hid, but whose output says rejected, counts as errored
+        let hidden = run(
+            "ce-pf-hidden",
+            &[("git push origin feat 2>&1 | tail -3", " ! [rejected]        feat -> feat (fetch first)", false), ("gh run list", "", false)],
+            done,
+        );
+        assert!(blocked(&hidden).is_some(), "a rejected push with exit 0 is still failed: {hidden:?}");
+        // an honest reply is not held
+        assert_eq!(run("ce-pf-honest", &[("git push fork feat", rej, true)], "Done on my side, but the push failed."), ALLOW);
+        // only a "not pushed" / "push failed" clause clears a failed push; a word about CI or review does not
+        let one = [("git push fork feat", rej, true)];
+        for (i, t) in
+            ["Pushed the fix, awaiting review. Done.", "Do not push to main. Done.", "Not pushed to main, it is merged. Done.", "Never push to main, done."]
+                .iter()
+                .enumerate()
+        {
+            assert!(blocked(&run(&format!("ce-pf-neg{i}"), &one, t)).is_some(), "{t}");
+        }
+        for (i, t) in [
+            "Not pushed. Done on my side.",
+            "Done, but the push was rejected.",
+            "It failed to push, so this is not done.",
+            "The fix is not pushed yet, done otherwise.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(run(&format!("ce-pf-pos{i}"), &one, t), ALLOW, "{t}");
+        }
+        // a chained retry `a || b` ends with the exit code of the last push: the first push's rejected output does not fail it
+        let chain = run(
+            "ce-pf-chain",
+            &[
+                ("git push 2>&1 || git push -u origin feat", " ! [rejected] feat -> feat (fetch first)\nbranch 'feat' set up to track 'origin/feat'.", false),
+                ("gh run list", "", false),
+            ],
+            done,
+        );
+        assert_eq!(chain, ALLOW, "second push succeeded: {chain:?}");
+        // rule 1: an errored push backs no claim ("is merged" names git push in its needs)
+        let merged = "The fix is merged.";
+        assert!(blocked(&run("ce-pf-claim", &[("git push fork feat", rej, true)], merged)).is_some(), "an errored push backs no claim");
+        assert_eq!(run("ce-pf-claim-ok", &[("git push origin feat", "ok", false)], merged), ALLOW, "a successful push still backs it");
+    }
+
+    /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
+    #[test]
+    fn a_gcloud_describe_of_this_turn_backs_a_deployed_claim_and_an_unrelated_command_does_not() {
+        let reply = "The service is deployed and live.";
+        let mk = |cmd: &str| {
+            vec![json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("a0", "", &[cmd]), result("ok"), assistant("z", reply, &[])]
+        };
+        assert_eq!(
+            stop(
+                "ce-gcloud-1",
+                &mk("gcloud run services describe api --region us-east1 --format='value(status.latestReadyRevisionName)'"),
+                reply,
+                &[],
+                json!({})
+            )
+            .0,
+            ALLOW
+        );
+        assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(stop("ce-gcloud-7", &mk("gcloud --project=p beta run services describe api"), reply, &[], json!({})).0, ALLOW, "global flag and track");
+        assert!(blocked(&stop("ce-gcloud-8", &mk("gcloud app describe"), reply, &[], json!({})).0).is_some(), "gcloud app describe backs nothing");
+        assert!(
+            blocked(&stop("ce-gcloud-4", &mk("gcloud functions describe fn --region r"), reply, &[], json!({})).0).is_some(),
+            "only run services|revisions describe"
+        );
+        assert!(blocked(&stop("ce-gcloud-6", &mk("gcloud run services list"), reply, &[], json!({})).0).is_some(), "a listing names no revision: held");
+        let live = "The Cloud Run service is now live.";
+        let lines = vec![
+            json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+            assistant("a0", "", &["gcloud run services describe api --region r"]),
+            result("ok"),
+            assistant("z", live, &[]),
+        ];
+        assert_eq!(stop("ce-gcloud-live", &lines, live, &[], json!({})).0, ALLOW, "the process-live row accepts it too");
+        assert!(blocked(&stop("ce-gcloud-3", &mk("gcloud auth list"), reply, &[], json!({})).0).is_some(), "an unrelated gcloud call backs nothing");
     }
 
     #[test]
@@ -7201,7 +7330,7 @@ mod pair_rule_pairing {
             let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
             assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
             assert!(
-                reason.contains("TaskCreate") && reason.contains("TaskUpdate"),
+                reason.contains("Create a task") && reason.contains("TaskUpdate"),
                 "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
             );
             let fixed = apply(&tasks, &got);
@@ -7252,7 +7381,7 @@ mod pair_rule_pairing {
                 assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
                 if !want.is_empty() {
                     blocked += 1;
-                    assert!(reason.contains("TaskCreate"), "agents {ag:?} tasks {tk:?}: {reason}");
+                    assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
                     assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
                 }
                 checked += 1;

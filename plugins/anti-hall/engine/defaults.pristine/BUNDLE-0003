@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-devswarm_cli.toml	216841	202714293948da46c3240132fbe92ff666d2938be2cd15075a99b1b8b4c5883a
+devswarm_cli.toml	216968	1d3fbcff8a6badf58612b500922f7a4e3f421c4a72001c877e53d834c352ec53
 # ah-engine shipped defaults for the DevSwarm CLI verbs (lane l8): `help` (and the unknown-verb
 # answer), `skip`, `archive-ignore`, `archive-unignore`, `gate-intent` and `notice --list`. Format: see the header of engine.toml.
 # They run as `ah-engine mesh <mesh verb argv>` (the launcher's route) or `ah-engine devswarm <verb> <args>` (under the role
@@ -3136,7 +3136,7 @@ value = "origin/"
 [devswarm_cli.rs_plan_dryrun]
 doc = "The five steps a respawn dry run prints. {id}, {wip_wait}, {park}, {handover}, {next}, {default}."
 value = [
-  "(a) send {id} \"commit and push WIP now\"; wait up to {wip_wait}s for a clean, pushed worktree",
+  "(a) send {id} \"commit and push WIP now\" (the replacement starts from the remote); wait up to {wip_wait}s for a clean, pushed worktree",
   "(b) if still dirty/unpushed: commit it to a new branch {park} and push it (abort on failure)",
   "(c) write {handover}",
   "(d) spawn {next} from {default} (step 1 merges the old work, then the remaining steps)",
@@ -3149,7 +3149,7 @@ value = "park/{branch}-<ts>"
 
 [devswarm_cli.rs_msg_child]
 doc = "The message respawn sends the child before replacing it. {branch}."
-value = "RESPAWN: the Primary is replacing this workspace with {branch}. Commit and push ALL your work now (`git add -A && git commit -m \"wip\" && git push -u origin HEAD`), then stop. Anything left uncommitted is parked on a new branch."
+value = "RESPAWN: the Primary is replacing this workspace with {branch}. Commit and push ALL your work now (`git add -A && git commit -m \"wip\" && git push -u origin HEAD`), then stop: the replacement starts from the remote, so a commit that is not pushed is lost to it. Anything left uncommitted is parked on a new branch."
 
 [devswarm_cli.rs_reason_worktree_error]
 doc = "The `reason` of the refusal when the worktree cannot be read while waiting for the child."
@@ -5009,7 +5009,7 @@ doc = "The reason register-primary is refused for an unresolved role."
 value = "role-unresolved"
 |AH-END
 |AH-ENTRY-0
-devswarm_gates.toml	26963	3790577954720ee9d904fb356d8e64bdf513cda7add560e418e36216cbaa6b2f
+devswarm_gates.toml	27250	ce4b1b21156901c64dd478b00af983d04a749e9b66520131e56df7a5d74fafe9
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -5174,6 +5174,10 @@ value = 120000
 [devswarm_gates.cg_wake_marker_fresh_ms]
 doc = "How recent the `inbox tick` marker must be for its wake-prompt count (mesh_write.marker_native_wake_field) to be subtracted from the native pending count at this Stop. Longer than cg_tick_fresh_ms: a wake prompt stays pending natively until resolved, and the child's mailbox tick runs every 30 minutes; a marker older than this subtracts nothing."
 value = 2400000
+
+[devswarm_gates.cg_fail_open_self_unresolved]
+doc = "The reason label of the devswarm_child_gate_fail_open counter when a child's own workspace id does not resolve (#1270: the gate cannot ask it for a heartbeat it could not send, so the Stop is let through)."
+value = "self_unresolved"
 
 [devswarm_gates.cg_kind_cron]
 doc = "The stop-policy kind of the mailbox-cron-missing block."

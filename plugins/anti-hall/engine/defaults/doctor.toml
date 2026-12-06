@@ -42,6 +42,18 @@ value = [
 doc = "A statusLine command that contains this is the anti-hall dispatcher."
 value = "statusline.js"
 
+[doctor.ctxpct_active_s]
+doc = "A session whose auto-handover latch changed within this many seconds counts as active for the context-reading staleness check (0 turns the check off)."
+value = 1800
+
+[doctor.ctxpct_fresh_s]
+doc = "A context reading (context-pct/<session>.json) that changed within this many seconds is fresh; an active session without one is reported (0 turns the check off)."
+value = 900
+
+[doctor.ctxpct_list_max]
+doc = "How many session tags the staleness finding lists."
+value = 5
+
 [doctor.statusline_shown]
 doc = "How many UTF-16 units of a custom statusLine command the doctor shows."
 value = 48
@@ -284,6 +296,10 @@ value = "the anti-hall statusLine in {label} is the retired Node form: the scrip
 [doctor_msg.statusline_set]
 doc = "A custom statusline is configured. Placeholders: {label}, {command}."
 value = "statusline set ({label}) -> {command}…"
+
+[doctor_msg.ctxpct_stale]
+doc = "Active sessions have no fresh context reading. Placeholders: {n}, {minutes}, {sessions}, {more}."
+value = "{n} active session(s) have no context reading newer than {minutes} min ({sessions}, +{more} more): no statusLine runs `ah-hook statusline` (another tool's statusLine may have replaced it), so the hooks use the transcript estimate - Fix (owner): point statusLine.command at \"<home>/.anti-hall/ah-engine/bin/ah-hook\" statusline, or run it from your own statusLine command"
 
 [doctor_msg.statusline_none]
 doc = "No statusLine is configured."

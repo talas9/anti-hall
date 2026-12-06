@@ -244,7 +244,7 @@ impl Sc {
     }
 
     fn doctor(&self, args: &[&str]) -> Out {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.arg("doctor").arg("--check").arg("--plugin-root").arg(&self.plugin).args(args);
         self.env(&mut c);
         self.finish(c)
@@ -252,7 +252,7 @@ impl Sc {
 
     /// `doctor` without `--check` and with extra flags (repair runs).
     fn doctor_raw(&self, args: &[&str]) -> Out {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.arg("doctor").arg("--plugin-root").arg(&self.plugin).args(args);
         self.env(&mut c);
         self.finish(c)
@@ -649,7 +649,7 @@ fn fast_orphan_checks(sc: &Sc) {
 }
 
 fn spawn_scratch_serve(sc: &Sc) -> crate::common::Daemon {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     sc.env(&mut c);
     crate::common::Daemon::new(c.spawn().unwrap())
@@ -666,7 +666,7 @@ fn dmn_02_down_and_dmn_01_up() {
     sc.doctor(&[]).has("info", &["the engine daemon is not running (it starts on the first hook call)"]);
     // a real daemon in the scratch home
     let mut child = crate::common::Daemon::new(
-        Command::new(BIN)
+        crate::common::engine_command(BIN)
             .arg("serve")
             .env_clear()
             .env("PATH", &sc.path)
@@ -852,7 +852,7 @@ fn dmn_11_long_failure_reason_is_cut_and_names_the_file() {
 fn the_header_shows_the_plugin_version_from_a_root_found_by_the_host_variable() {
     let mut sc = Sc::new();
     sc.own_plugin();
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check");
     sc.env(&mut c);
     c.env_remove("AH_ENGINE_PLUGIN_ROOT").env("CLAUDE_PLUGIN_ROOT", &sc.plugin);
@@ -996,7 +996,7 @@ fn st_05_wrong_owner() {
     let mut sc = Sc::new();
     sc.own_plugin();
     // /usr is owned by root on macOS and Linux
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin);
     sc.env(&mut c);
     c.env("AH_ENGINE_DIR", "/usr");
@@ -1154,7 +1154,7 @@ fn cf_08_defaults_cannot_load_at_all_hands_over_to_the_thin_clients_builtin_doct
     fs::copy(crate::common::launcher_bin(), &client).unwrap();
     fs::remove_dir_all(sc.plugin.join("engine/defaults.pristine")).unwrap();
     fs::write(sc.plugin.join("engine/defaults/index.toml"), "[[[ garbage").unwrap();
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin);
     sc.env(&mut c);
     let d = sc.finish(c);
@@ -1166,7 +1166,7 @@ fn cf_08_defaults_cannot_load_at_all_hands_over_to_the_thin_clients_builtin_doct
     assert!(d.text.contains("anti-hall doctor v"), "{}", d.text);
     assert!(!sc.state().join("defaults.error").exists(), "the doctor wrote nothing");
     // with no plugin root at all there is nobody to hand over to: a plain failure
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check");
     sc.env(&mut c);
     c.env("AH_ENGINE_PLUGIN_ROOT", sc.root.join("nowhere"));
@@ -1383,7 +1383,7 @@ fn lg_logs_flag_lists_the_recent_warn_and_error_entries() {
     let logs = sc.root.join("central-logs");
     fs::create_dir_all(&logs).unwrap();
     let run = |sc: &Sc| {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.arg("doctor").arg("--check").arg("--logs").arg("--plugin-root").arg(&sc.plugin);
         sc.env(&mut c);
         c.env("ANTI_HALL_LOG_DIR", &logs);
@@ -1415,7 +1415,7 @@ fn ev_01_02_03_home_unset_relative_or_not_a_directory() {
     let mut sc = Sc::new();
     sc.own_plugin();
     // unset
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin).env_clear().env("PATH", &sc.path).current_dir(&sc.cwd);
     let d = sc.finish(c);
     d.has("bad", &["HOME is not set; the engine cannot find its state", "export HOME="]);
@@ -1424,7 +1424,7 @@ fn ev_01_02_03_home_unset_relative_or_not_a_directory() {
     s.env_clear().env("PATH", &sc.path).current_dir(&sc.cwd);
     sc.finish(s).has("bad", &["HOME is not set; the engine cannot find its state"]);
     // relative
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin).env_clear().env("PATH", &sc.path).env("HOME", "rel/home").current_dir(&sc.cwd);
     let d = sc.finish(c);
     d.has("bad", &["HOME is \"rel/home\", a relative path"]);
@@ -1433,7 +1433,7 @@ fn ev_01_02_03_home_unset_relative_or_not_a_directory() {
     sc.finish(s).has("bad", &["HOME is \"rel/home\", a relative path"]);
     // not a directory
     let missing = sc.root.join("no-such-home");
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin).env_clear().env("PATH", &sc.path).env("HOME", &missing).current_dir(&sc.cwd);
     sc.finish(c).has("bad", &["is not a directory"]);
 }
@@ -1459,7 +1459,7 @@ fn ev_08_path_oddities() {
     let mut sc = Sc::new();
     sc.own_plugin();
     let run = |path: &str| {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin);
         sc.env(&mut c);
         c.env("PATH", path);
@@ -1669,7 +1669,7 @@ fn the_plugin_root_flag_wins_over_the_environment() {
     fs::write(broken.plugin.join("engine/defaults/limits.toml"), "[[[ nope").unwrap();
     let mut good = Sc::new();
     good.own_plugin();
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&good.plugin);
     good.env(&mut c);
     c.env("AH_ENGINE_PLUGIN_ROOT", &broken.plugin);
@@ -1677,7 +1677,7 @@ fn the_plugin_root_flag_wins_over_the_environment() {
     d.lacks("limits.toml:");
     d.has("ok", &["configuration:", "settings read from the plugin's defaults"]);
     // and the other way round: the flag at the broken plugin is what is read, whatever the variable says
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&broken.plugin);
     good.env(&mut c);
     let d = good.finish(c);
@@ -1746,7 +1746,7 @@ fn un_01_the_repair_heals_the_units_once_never_in_a_check_and_obeys_the_switch()
     assert!(dry.text.contains("units-heal"), "{}", dry.text);
     assert!(unit_files(&sc.home).is_empty(), "a dry run wrote units");
     // the switch off: the repair leaves the units alone
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--plugin-root").arg(&sc.plugin).arg("--repair");
     sc.env(&mut c);
     c.env("ANTIHALL_UNITS_HEAL", "off");
@@ -1800,7 +1800,7 @@ fn sto_01_journal_and_split_stores_are_reported_as_unsupported_legacy() {
     // read-only: nothing moved or written
     assert!(stores.join("aaaa1111/journal/messages.ndjson").exists() && stores.join("cccc3333/devswarm.db").exists());
     // the report is switchable off
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.arg("doctor").arg("--check").arg("--plugin-root").arg(&sc.plugin);
     sc.env(&mut c);
     // the key has no env override: the owner's settings.json switches it off
@@ -1983,7 +1983,7 @@ fn unlisted_installed_lib_is_reported_and_never_evaluated() {
 fn install_check_loads_guards_while_jev_is_unreachable_and_daemon_is_crashlooping() {
     let sc = Sc::new();
     sc.put(".anti-hall/ah-engine/crashloop.until", (now_ms() + 60_000).to_string().as_bytes());
-    let mut command = Command::new(BIN);
+    let mut command = crate::common::engine_command(BIN);
     command.args(["doctor", "--install-check", "--plugin-root"]).arg(&sc.plugin);
     sc.env(&mut command);
     command
@@ -2082,7 +2082,7 @@ fn a_new_release_lib_loads_with_an_explicit_owner_list() {
     sc.put(".anti-hall/logic/lib/owner-extra.js", b"var ownerFromConfiguredList = 'configured owner library loaded';");
     fs::write(sc.plugin.join("engine/logic/ship-it-guard.js"), "function decide() { return { block: releaseNewMarker + '; ' + ownerFromConfiguredList }; }")
         .unwrap();
-    let mut command = Command::new(BIN);
+    let mut command = crate::common::engine_command(BIN);
     command.args(["check", "ship-it-guard"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     sc.env(&mut command);
     command.env("AH_ENGINE_NOSPAWN", "1");
@@ -2143,7 +2143,7 @@ fn a_missing_release_inventory_still_loads_libraries_and_decides_a_guard() {
     fs::write(marker, "var fallbackReleaseMarker = 'release fallback loaded';").unwrap();
     fs::write(sc.plugin.join("engine/logic/ship-it-guard.js"), "function decide() { return { block: fallbackReleaseMarker + '; ' + typeof ahNull }; }")
         .unwrap();
-    let mut command = Command::new(BIN);
+    let mut command = crate::common::engine_command(BIN);
     command.args(["check", "ship-it-guard"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     sc.env(&mut command);
     command.env("AH_ENGINE_NOSPAWN", "1");
@@ -2162,7 +2162,7 @@ fn a_missing_release_inventory_still_loads_libraries_and_decides_a_guard() {
     let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.status.code(), Some(2), "{text}");
     assert!(text.contains("release fallback loaded; function"), "{text}");
-    let mut command = Command::new(BIN);
+    let mut command = crate::common::engine_command(BIN);
     command.args(["check", "git"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     sc.env(&mut command);
     command.env("AH_ENGINE_NOSPAWN", "1");
@@ -2223,7 +2223,7 @@ fn install_handler_probe_preserves_an_absolute_engine_state_override() {
     let state = sc.root.join("absolute-engine-state");
     fs::create_dir_all(&state).unwrap();
     fs::write(state.join("sentinel"), "owner state").unwrap();
-    let mut command = Command::new(BIN);
+    let mut command = crate::common::engine_command(BIN);
     command.args(["doctor", "--install-check"]);
     sc.env(&mut command);
     command.env("AH_ENGINE_DIR", &state);
@@ -2249,7 +2249,7 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
         fs::write(&core, "function (((\n").unwrap();
         let hook = |tool: &str, input: serde_json::Value, session: &str| {
             let payload = serde_json::json!({"session_id": session, "cwd": sc.cwd, "tool_name": tool, "tool_input": input});
-            let mut c = Command::new(BIN);
+            let mut c = crate::common::engine_command(BIN);
             c.args(["hook", "--event", "PreToolUse", "--host", host, "--tool", tool]);
             sc.env(&mut c);
             c.env("AH_ENGINE_DISPATCH_IN_PROCESS", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -2275,7 +2275,7 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
             "codex" => assert_eq!(read.code, 0, "Codex has no native read hook: {} {}", read.text, read.err),
             _ => unreachable!(),
         }
-        let mut check = Command::new(BIN);
+        let mut check = crate::common::engine_command(BIN);
         check.args(["check", "inbox-read-guard"]);
         sc.env(&mut check);
         check.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -2372,7 +2372,7 @@ fn launcher_doctor_check_forwards_the_exact_command_to_the_engine() {
     sc.own_plugin();
     sc.install_bin(b"#!/bin/sh\ncase \"$1\" in\nversion) echo 0.1.0;;\nconfig) exit 0;;\ndoctor) printf 'forwarded'; printf '<%s>' \"$@\"; printf '\\n';;\n*) exit 1;;\nesac\n", 0o755);
     symlink(crate::common::launcher_bin(), sc.state().join("bin/ah-hook")).unwrap();
-    let mut command = Command::new(crate::common::launcher_bin());
+    let mut command = crate::common::engine_command(crate::common::launcher_bin());
     command.args(["doctor", "--check"]);
     sc.env(&mut command);
     command.env("AH_WRAPPER_TEST", "1");

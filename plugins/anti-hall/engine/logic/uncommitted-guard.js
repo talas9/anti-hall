@@ -1,7 +1,8 @@
 // check = "uncommitted-guard" (PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch; engine-only, no Node twin). GH #270:
 // a SUBAGENT's worktree may hold only git.max_uncommitted_lines uncommitted lines (insertions plus deletions against HEAD, plus the lines
 // of untracked files). Past git.soft_uncommitted_lines it is warned; past the hard line its edit is blocked with "commit first". The
-// main session (no agent_id in the payload) is never judged. The count is cached per directory for uncommitted.cache_ttl_ms, but only
+// main session (no agent_id in the payload) is never judged. GH #1297: on PostToolUse of a task update that completes a task, a subagent
+// whose edited files hold uncommitted lines is told once per task to commit (never blocked). The count is cached per directory for uncommitted.cache_ttl_ms, but only
 // while it is under the soft line: a count at or over a line is re-read before it blocks or warns, so a commit lifts the block at once.
 // Every name, number, argument and text is in uncommitted_guard.toml. A failure of this script allows (script.failure_mode_by_check).
 'use strict';
@@ -86,16 +87,43 @@ function ugSave(rel, obj) {
   ah.state.sweep(ah.cfg('uncommitted.state_dir'), ah.cfg('uncommitted.state_prefix'), ah.cfgNum('uncommitted.state_ttl_ms'), ah.cfgNum('uncommitted.state_sweep_max'));
 }
 
+// The task ids the agent's state file records as already nudged (GH #1297).
+function ugNudged(c) {
+  return c !== null && typeof c === 'object' && Array.isArray(c.nudged) ? c.nudged.filter(function (x) { return typeof x === 'string'; }) : [];
+}
+
+// GH #1297: a task marked completed while the files this agent edited hold uncommitted lines gets one commit nudge per task (an
+// advisory, never a block). The task ids already nudged are kept in the agent's state file beside its paths.
+function ugTaskDone(p, dir, rel, c) {
+  if (!ah.settings.bool('uncommitted.sw_task_done')) return 'allow';
+  var inp = p.tool_input !== null && typeof p.tool_input === 'object' ? p.tool_input : {};
+  var status = typeof inp[ah.cfg('uncommitted.task_status_key')] === 'string' ? jx.asciiLower(inp[ah.cfg('uncommitted.task_status_key')]) : '';
+  if (ah.cfg('uncommitted.task_done_statuses').indexOf(status) < 0) return 'allow';
+  var rawId = inp[ah.cfg('uncommitted.task_id_key')], taskId = rawId === undefined || rawId === null ? '' : String(rawId);
+  if (taskId === '' || c === null || typeof c !== 'object') return 'allow';
+  var nudged = ugNudged(c);
+  if (nudged.indexOf(taskId) >= 0) return 'allow';
+  var paths = Array.isArray(c.paths) ? c.paths.filter(function (x) { return typeof x === 'string' && x.charAt(0) !== '/'; }) : [];
+  var lines = ugCount(dir, paths);
+  if (lines === null || lines < ah.cfgNum('uncommitted.task_done_min_lines')) return 'allow';
+  c.nudged = nudged.concat([taskId]).slice(-ah.cfgNum('uncommitted.task_nudged_max'));
+  ugSave(rel, c);
+  var event = typeof p.hook_event_name === 'string' && p.hook_event_name !== '' ? p.hook_event_name : ah.cfg('uncommitted.event');
+  return { advisory: text.advisoryJson(event, text.render(ah.cfg('uncommitted.msg_task_done'), { task: taskId, lines: String(lines) })) };
+}
+
 function decide(p) {
   if (p === null || typeof p !== 'object') return 'allow';
   var id = p[ah.cfg('uncommitted.agent_field')], dir = typeof p.cwd === 'string' ? p.cwd : '';
   if (typeof id !== 'string' || id === '' || dir === '' || !ah.path.isAbsolute(dir)) return 'allow';
   if (!ah.settings.bool('uncommitted.sw') || ah.settings.skipped(ah.cfg('uncommitted.guard_name'))) return 'allow';
-  var hard = ah.cfgNum('git.max_uncommitted_lines'), soft = ah.cfgNum('git.soft_uncommitted_lines');
-  if (hard === 0 && soft === 0) return 'allow';
   // the count is per agent: only the paths this agent edited, kept in its own state file (agent id and directory)
   var rel = ah.cfg('uncommitted.state_dir') + '/' + ah.cfg('uncommitted.state_prefix') + ah.fnv(dir + '\n' + id) + ah.cfg('uncommitted.state_ext'), now = ah.clock.now(), c = null, raw = ah.state.readText(rel);
   if (raw !== null) { try { c = JSON.parse(raw); } catch (e) { c = null; } }
+  // GH #1297: a task update is judged only for the completion nudge; it leaves here and never reaches the block below
+  if (p.tool_name === ah.cfg('uncommitted.task_tool')) return ugTaskDone(p, dir, rel, c);
+  var hard = ah.cfgNum('git.max_uncommitted_lines'), soft = ah.cfgNum('git.soft_uncommitted_lines');
+  if (hard === 0 && soft === 0) return 'allow';
   // an absolute entry is a path outside the repository (an earlier version stored those): it would fail git for the whole count
   var known = c !== null && typeof c === 'object' && Array.isArray(c.paths) ? c.paths.filter(function (x) { return typeof x === 'string' && x.charAt(0) !== '/'; }) : [];
   var added = ugTargets(p, dir).filter(function (t) { return known.indexOf(t) < 0; }), isNew = added.length > 0;
@@ -103,7 +131,7 @@ function decide(p) {
   if (isNew) known = known.concat(added).slice(-ah.cfgNum('uncommitted.max_paths'));
   // a Bash call only records the files it writes: it is never warned or blocked (a commit must stay possible)
   if (p.tool_name === ah.cfg('uncommitted.bash_tool')) {
-    if (isNew) ugSave(rel, { ts: 0, lines: c !== null && typeof c.lines === 'number' ? c.lines : 0, warned: c !== null && typeof c.warned === 'number' ? c.warned : 0, paths: known });
+    if (isNew) ugSave(rel, { ts: 0, lines: c !== null && typeof c.lines === 'number' ? c.lines : 0, warned: c !== null && typeof c.warned === 'number' ? c.warned : 0, paths: known, nudged: ugNudged(c) });
     return 'allow';
   }
   if (!isNew && c !== null && typeof c === 'object' && typeof c.ts === 'number' && typeof c.lines === 'number' && now - c.ts <= ah.cfgNum('uncommitted.cache_ttl_ms')
@@ -113,7 +141,7 @@ function decide(p) {
   var warned = c !== null && typeof c === 'object' && typeof c.warned === 'number' ? c.warned : 0;
   var warnOnly = ah.cfg('uncommitted.warn_only_agent_types').indexOf(jx.asciiLower(String(p[ah.cfg('uncommitted.agent_type_field')] || ''))) >= 0;
   var over = !warnOnly && hard > 0 && lines >= hard, warn = !over && soft > 0 && lines >= soft && now - warned > ah.cfgNum('uncommitted.soft_warn_every_ms');
-  ugSave(rel, { ts: isNew ? 0 : now, lines: lines, warned: warn ? now : warned, paths: known });
+  ugSave(rel, { ts: isNew ? 0 : now, lines: lines, warned: warn ? now : warned, paths: known, nudged: ugNudged(c) });
   if (over) {
     var reason = text.message('block', ah.cfg('uncommitted.guard_name'), {
       what: text.render(ah.cfg('uncommitted.msg_what'), { lines: String(lines), max: String(hard) }),

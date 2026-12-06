@@ -1364,7 +1364,7 @@ fn take_answers(env: &Env, st: &mut State) {
         }
         let key = key.to_owned();
         let (class, text) = (v["answer"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string());
-        let at = v["ts"].as_u64().filter(|at| *at > 0 && *at <= env.now_ms).unwrap_or(env.now_ms);
+        let at = v["ts"].as_u64().unwrap_or(env.now_ms);
         record(env, st, &key, class, text, HoldRequest { at, minutes: v["min"].as_u64().unwrap_or(0) }, src("verb"));
     }
 }
@@ -1381,7 +1381,7 @@ fn answer_dropped(env: &Env, st: &State, n: &Nudge, session: &str) {
         ts: env.now_ms,
         signal: word("signal").into(),
         agent: n.child.clone(),
-        text: refusal_text(n, "msg.agent_nudge_answer_dropped"),
+        text: refusal_text(n, if session == n.parent { "msg.agent_nudge_answer_dropped" } else { "msg.agent_nudge_answer_wrong_session" }),
     };
     if SessionQueue.deliver(env, session, &note).is_err() {
         delivery_failed("queue");
@@ -1509,7 +1509,8 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         n.snoozes += 1;
         (n.prog_mark, n.commit_mark) = (a.progress, a.commits); // the next snooze needs progress after this one
         *st.nudge_snooze_total.entry(n.child.clone()).or_default() += 1;
-        n.snooze_until = hold.at + min * super::fmtn("ms_per_s") * 60;
+        let start = if hold.at == 0 { now } else { hold.at.min(now) };
+        n.snooze_until = start + min * super::fmtn("ms_per_s") * 60;
         if env.switch("agent_nudge.snooze_setting") && !n.trigger.is_empty() {
             let s = st.nudge_snooze.entry(snooze_key(&n.child, &n.trigger)).or_default();
             (s.until, s.snoozes, s.min, s.held) = (n.snooze_until, n.snoozes, min, 0);

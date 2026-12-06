@@ -8,7 +8,7 @@
 use serde_json::json;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct World {
     dir: PathBuf,
@@ -37,7 +37,7 @@ impl World {
             ids.iter().map(|id| (id.clone(), if id == "task-guard" { "exit 99" } else { "true" }.into())).collect();
         let map_path = self.path("stop-map.json");
         std::fs::write(&map_path, json!({ "Stop": map }).to_string()).unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "Stop", "--host", "codex", "--fallback-map"])
             .arg(&map_path)
             .env_clear()

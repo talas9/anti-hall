@@ -226,6 +226,51 @@ function twExpired(it, now) {
   return twUnconfirmed(it) && now - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms');
 }
 
+// GH #1277: a pair task (the one task the pair rule orders for an agent that owns none) holds a window slot for task_window.pair_hold_ms,
+// ahead of pending unowned work. It never outranks owned or in-progress tasks (those are protected and never ranked).
+function twPairHeld(it, now) {
+  return typeof it.pairAt === 'number' && !it.owner && now - it.pairAt < ah.cfgNum('task_window.pair_hold_ms');
+}
+
+// True when `name` (lower case) stands in `subject` (lower case) as a whole token: not preceded or followed by a character of
+// task_window.pair_token_chars (so `worker-1` is not in `worker-10`, nor `ui` in `build`).
+function twNamedIn(subject, name) {
+  var word = jx.re('task_window.pair_token_chars', 'u'), at = subject.indexOf(name);
+  while (at >= 0) {
+    var before = at === 0 ? '' : subject.charAt(at - 1), after = subject.charAt(at + name.length);
+    if (!word.test(before) && !word.test(after)) return true;
+    at = subject.indexOf(name, at + 1);
+  }
+  return false;
+}
+
+// The unpaired agent a create made now is the pair task of (its lower-case name), or null. The unpaired agents are the pair guard's own
+// (the shared tk.pair* reading: the same named-agent rules, `#<id>` adoption, owner matching and parked backlog rows), and the create's
+// SUBJECT must name one of them as a whole token, so an unrelated create never takes the boost (a description is prose and is never read).
+// Several names in the subject: the longest wins. One boost per unpaired agent: held pair rows of the name count against the agents still short.
+function twPairNeed(st, open, p, inp, now) {
+  if (!ah.settings.bool('task_window.pair_boost_setting') || typeof inp.subject !== 'string') return null;
+  var rows = null;
+  try { rows = tk.pairRows(p); } catch (e) { ah.unable('task-window:pair_rows'); rows = null; }
+  if (rows === null) return null;
+  var tasks = tk.pairAdopt(open.concat(tk.pairStoreRows(st, p.session_id)), rows.filter(function (r) { return r.live === true; }));
+  var facts = tk.pairFacts(tasks, rows);
+  if (facts.f2.length === 0) return null;
+  // The winner is the longest whole-token name among ALL live named agents (paired or not), so `lane` never takes a create that names
+  // `lane.b`; it boosts only when it is itself unpaired.
+  var subject = tk.pairLc(inp.subject), S = twStates(), win = '';
+  rows.forEach(function (r) {
+    var key = r.live === true ? tk.pairLc(r.name) : '';
+    if (key !== '' && key.length > win.length && twNamedIn(subject, key)) win = key;
+  });
+  if (win === '') return null;
+  var mine = null;
+  facts.f2.forEach(function (a) { if (mine === null && tk.pairLc(a.name) === win) mine = a; });
+  if (mine === null) return null;
+  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === win && twPairHeld(it, now); }).length;
+  return held < mine.n ? win : null;
+}
+
 function twProtected(it, open, session) {
   if (it.createdBy !== session && !(String(it.id || '') === '' && typeof it.reservedBy === 'string')) return true;
   return open.some(function (t) {
@@ -249,11 +294,12 @@ function twRank(st, open, rows, session, shared) {
     return false;
   });
   candidates.sort(function (a, b) {
+    var pairOrder = Number(twPairHeld(b, now)) - Number(twPairHeld(a, now));
     var reservationOrder = Number(!a.id) - Number(!b.id);
-    return reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
+    return pairOrder || reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
   });
   candidates.forEach(function (it) {
-    var state = free[it.n] === true || used < size ? S.window : S.backlog;
+    var state = free[it.n] === true || used < size || twPairHeld(it, now) ? S.window : S.backlog;
     if (state === S.window && free[it.n] !== true) used++;
     if (it.state !== state) { it.state = state; changed = true; }
   });
@@ -474,7 +520,12 @@ function twPre(p, tool, inp) {
     if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
     var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
-    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) }, now, live);
+    var reserve = { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) };
+    var pairFor = waitingBlocked ? null : twPairNeed(st, open, p, inp, now);
+    if (pairFor !== null) { reserve.pairAt = now; reserve.pairFor = pairFor; twMetric('pair_boost'); }
+    // a replay of a held pair create keeps its hold; any other create reusing a waiting row clears a stale one
+    else if (!(mine !== null && twPairHeld(mine, now))) { reserve.pairAt = undefined; reserve.pairFor = undefined; }
+    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, reserve, now, live);
     twRank(st, open, agents, p.session_id, sid !== p.session_id);
     // A successful backlog save is an advisory: the harness accepts the task and PostToolUse keeps its backlog state.
     if (!twWrite(sp, st)) return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));

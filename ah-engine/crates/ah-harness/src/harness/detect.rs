@@ -179,6 +179,17 @@ fn value_text(v: &Value) -> Option<String> {
 }
 
 fn source_value(s: &Source, env: &EnvMap, ignored_env: &[String], lookup: Lookup<'_>) -> Option<String> {
+    let alternatives = defaults::text("harness.field_alternatives");
+    let read = |op: &str, fields: &str| {
+        fields.split(alternatives).find_map(|field| {
+            let v = lookup(op, field.trim())?;
+            if s.encoding.is_some() {
+                v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string)
+            } else {
+                value_text(&v).filter(|v| !fields.contains(alternatives) || !v.trim().is_empty())
+            }
+        })
+    };
     if let Some(k) = &s.env {
         match env.get(k).filter(|_| !ignored_env.contains(k)) {
             Some(v) if !v.trim().is_empty() => return Some(v.clone()),
@@ -186,14 +197,12 @@ fn source_value(s: &Source, env: &EnvMap, ignored_env: &[String], lookup: Lookup
             _ => {}
         }
         if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
-            return lookup(op, field)
-                .as_ref()
-                .and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) });
+            return read(op, field);
         }
         s.op.as_ref()?;
     }
     let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
-    lookup(op, field).as_ref().and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) })
+    read(op, field)
 }
 
 /// One uniform identity field that comes from the request environment alone (its source names a variable): its non-blank value, `None`
@@ -337,6 +346,9 @@ impl RequestHarness {
 
     /// Compare a raw host id in the same representation as the caller's workspace identity.
     pub(super) fn owns_workspace(&self, file: &File, id: &str) -> bool {
+        if let Some(field) = &file.role.workspace_address_field {
+            return self.identity.get(field).and_then(|v| v.as_deref()) == Some(id);
+        }
         let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
         let encoding = file.identity.get(field).and_then(|s| s.encoding.as_ref());
         self.workspace_id().is_some_and(|own| own == encode_identity(id.to_owned(), encoding))
@@ -927,6 +939,35 @@ field = "id""#,
         let no_op = |_: &str, _: &str| None;
         for (v, child) in [(" ", true), ("\n", true), ("b", true), ("", false)] {
             assert_eq!(is_child(ds, &env(&[("DEVSWARM_SOURCE_BRANCH", v)]), &no_op), child, "source branch {v:?}: non-empty, not trimmed (roles.rs parity)");
+        }
+    }
+}
+
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+    #[test]
+    fn orca_instance_identity_precedence_path_reuse_and_legacy_fallback() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let f = &reg.get("orca").unwrap().file;
+        let env = EnvMap::from([("ORCA_WORKTREE_ID".into(), "forged".into())]);
+        for (key, instance, expected) in [
+            (Some("wt2:local:first"), Some("one"), "wt2:local:first"),
+            (Some("wt2:local:second"), Some("two"), "wt2:local:second"),
+            (Some(" "), Some("two"), "two"),
+            (None, None, "repo::/same/path"),
+        ] {
+            let lookup = |_: &str, field: &str| match field {
+                "identity.key" => key.map(|s| Value::String(s.into())),
+                "instanceId" => instance.map(|s| Value::String(s.into())),
+                "id" => Some(Value::String("repo::/same/path".into())),
+                _ => None,
+            };
+            let result = identity(f, &env, &lookup);
+            assert_eq!(result["mesh_workspace_id"], Some(crate::harness::load::sha256_hex(expected.as_bytes())));
+            assert_eq!(result["worktree_id"].as_deref(), Some("repo::/same/path"));
         }
     }
 }
