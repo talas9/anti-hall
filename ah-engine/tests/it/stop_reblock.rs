@@ -403,28 +403,30 @@ fn issue_430_first_stop_after_a_cli_hold_uses_the_send_time_in_main_and_workspac
             "child".into(),
             Nudge { child: "child".into(), child_name: "worker".into(), parent: "parent".into(), sent_at: sent, last_sent: sent, ..Nudge::default() },
         );
-        let command = || {
+        let command = |reason: bool| {
             let mut cmd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
             cmd.env_clear()
                 .env("HOME", &w.home)
                 .env("PATH", std::env::var_os("PATH").unwrap())
                 .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
                 .args(["agents", "nudge", "worker"]);
-            if workspace {
-                cmd.args(["other", "building"]);
-            } else {
-                cmd.args(["snooze", "45", "building"]);
-            }
+            // GH #1323: a snooze or `other` that states a reason is never refused for want of progress, so the refused control states none
+            match (workspace, reason) {
+                (true, true) => cmd.args(["other", "building"]),
+                (true, false) => cmd.args(["snooze"]),
+                (false, true) => cmd.args(["snooze", "45", "building"]),
+                (false, false) => cmd.args(["snooze", "45"]),
+            };
             cmd.output().unwrap()
         };
         w.write(".anti-hall/agent-tracker/state.json", serde_json::to_value(&st).unwrap());
-        let refused = command();
+        let refused = command(false);
         assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("snooze refused"));
         let ledger = w.home.join(".anti-hall/agent-tracker/nudge-answers.ndjson");
         assert!(!ledger.exists());
         st.agents.get_mut("child").unwrap().progress = 1;
         w.write(".anti-hall/agent-tracker/state.json", serde_json::to_value(&st).unwrap());
-        let accepted = command();
+        let accepted = command(true);
         assert!(accepted.status.success(), "{}", String::from_utf8_lossy(&accepted.stderr));
         let row: Value = serde_json::from_str(&std::fs::read_to_string(ledger).unwrap()).unwrap();
         assert_eq!(row["child"], "child");
