@@ -445,7 +445,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `procwatch-advisory` | SessionStart, UserPromptSubmit and PreToolUse advisory: leftover processes of ended Claude sessions, agents silent past a threshold, processes of this session using too much CPU or memory, and low free disk; warns only (a kill is a per-class opt-in of the scheduled sweep, a block at critical disk an opt-in setting). |
 | `task-tracker` | UserPromptSubmit task-list discipline: the full directive (once per context epoch) or the short reminder (only on evidence: a substantive prompt while no task is open), the open-tasks line and the per-turn DISPATCH NOW line with its Jev tier annotations (both off unless context.taskTrackerLines) (the running-agent cover and count proof, the cached verdict, the request for a task with none, the recorded recommendations and their outcomes), the newRequest Jev label of each prompt and the previous turn's demand score; a payload, state file or transcript timestamp in a shape only V8 reads exactly defers to Node. |
 | `burn-breaker` | Hold wasteful subagents at the hard burn limit. PreToolUse on every tool, subagents only: while the agent tracker holds the hard burn flag (tokens spent since the last commit, finished step, passing check or new file past burn.hard_tokens_no_outcome) blocks every call except commit (any message form, burn.heredoc), push, status, the restore class (burn.restore_bash_res), read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (the report); an error while judging allows (GH #458). |
-| `uncommitted-guard` | Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first). |
+| `uncommitted-guard` | Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first). PostToolUse on TaskUpdate: one commit nudge per completed task while edited files hold uncommitted lines (GH #1297). |
 
 ## Settings
 
@@ -3245,7 +3245,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.generated_files` | `2 entries` |  |  | Per host and kind of generated file (hooks, registry, list), its path relative to the repository root. `tests/hooks_files.rs` requires each committed file to equal what `gen-hooks` prints and `ah-gen-fallback-list` writes them. |
 | `dispatch.guard_events` | `PreToolUse, PermissionRequest, Stop, SubagentStop` |  |  | Events whose hooks can block (guards): PreToolUse and PermissionRequest decide a tool call (Claude ignores exit 2 on PermissionRequest, so a fail-closed exit 2 there is harmless, and the event stays listed so a hook registered on it later is guarded from the start), Stop and SubagentStop can refuse to let the agent finish. When the dispatcher cannot run the Node hook of such an event it fails CLOSED (exit 2 with dispatch.msg_fail_closed): a deferral there must never read as an allow (D74). |
 | `dispatch.hooks_claude_PostCompact` | `4 entries` |  |  | The claude PostCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PostToolUse` | `14 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PostToolUse` | `15 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreToolUse` | `36 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
@@ -3623,7 +3623,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `idle_order.file_prefix` | `idle` |  |  | The file name prefix of an idle-order record (<prefix>-<kind>-<scope>.json); stale ones are pruned by that prefix. |
 | `idle_order.idle_marker` | `idle_notification` |  |  | The type of the notice a teammate sends when its turn ends (read from the transcript). |
 | `idle_order.item_mate` | `{name} ({min}m)` |  |  | One idle teammate in the order. Placeholders: {name}, {min} minutes idle. |
-| `idle_order.item_stall` | `{name} (no commit {min}m)` |  |  | One stalled workspace in the order. Placeholders: {name} its title (or id), {min} minutes without a commit. |
+| `idle_order.item_stall` | `{name} (no progress {min}m)` |  |  | One stalled workspace in the order. Placeholders: {name} its title (or id), {min} minutes without progress (a completed task or PR progress; a commit only when neither has data). |
 | `idle_order.item_task` | `task {task}, owner {name}` |  |  | One open task of an idle owner in the resume order. Placeholders: {task} the task subject, {name} the owner, {min} minutes idle. |
 | `idle_order.item_ws` | `{name} ({min}m)` |  |  | One idle workspace in the order. Placeholders: {name} its title (or id), {min} minutes idle. |
 | `idle_order.key_max` | `80` |  |  | Most characters of a scope or subject id kept in a record file name. |
@@ -3642,12 +3642,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `idle_order.msg_merged_tail` | ` Merged and idle, archive now: {list} (`{cli} archive {id}`; it refuses when ...` |  |  | Appended to the idle-workspace order when some idle children are verified merged: they can be archived at once. Placeholders: {cli} the DevSwarm CLI, {list} the merged idle children (named with idle_order.item_ws), {id} the first one's id. The archive refuses a workspace with uncommitted or unpushed work. |
 | `idle_order.msg_open_task` | `⚠️ Do now: resume or reassign {list}.` |  |  | The resume order for a teammate or subagent that is idle past guards.idleOrderAfterMin while it still owns a pending or in_progress task. It repeats on idle_order.steps_min and starts again when the owner worked and went idle again. Placeholders: {n} how many, {list} the tasks and owners, {id} the first owner's name. |
 | `idle_order.msg_stall_advise` | `⚠️ Do now: {n} workspace(s) report working but delivered nothing: {list}. Ask...` |  |  | The first order for working workspaces with no commit past the stall threshold. Placeholders: {n}, {list}, {cli} the DevSwarm CLI, {id} the first listed workspace's id. |
-| `idle_order.msg_stall_order` | `⚠️ Do now: {n} workspace(s) still stalled, no commit or PR progress: {list}. ...` |  |  | The repeat order for workspaces still stalled after the first. Placeholders: {n}, {list}, {cli}, {id} as for idle_order.msg_stall_advise. |
+| `idle_order.msg_stall_order` | `⚠️ Do now: {n} workspace(s) still stalled, no completed task or PR progress: ...` |  |  | The repeat order for workspaces still stalled after the first. Placeholders: {n}, {list}, {cli}, {id} as for idle_order.msg_stall_advise. |
 | `idle_order.msg_teammate` | `⚠️ Do now: {n} teammate(s) finished and idle: {list}. Verify each result, the...` |  |  | The order for idle teammates that delivered their report and own no open task. Placeholders: {n}, {list}, {id} the first listed teammate's name, {stop_id} the id TaskStop takes for it. |
 | `idle_order.msg_waiting` | `⚠️ Do now: {n} teammate(s) idle after saying they wait on background work: {l...` |  |  | The order for teammates that went idle saying they wait on background work, with no live task row of their own and no open task. Placeholders: {n}, {list}, {id} the first listed teammate's name, {stop_id} the id TaskStop takes for it. It asserts nothing about the job; it orders the check. |
 | `idle_order.msg_workspace` | `⚠️ Do now: {n} child workspace(s) idle with no task: {list}. Each must conver...` |  |  | The order for idle child workspaces with no open task and no unread mail. Placeholders: {n}, {list}, {cli} the DevSwarm CLI, {id} the first listed workspace's id. The archive command only asks the child to archive (it never archives mechanically). |
 | `idle_order.num_after_min` | `5 entries` |  |  | Where the idle minutes before the first order are read from (guards.idleOrderAfterMin, default 30): a child workspace with no activity, no open plan and no unread mail, or a teammate that delivered its report and owns no open task, that long gets the order. A workspace idle this long also needs no mailbox wake path. |
-| `idle_order.num_stall_after_min` | `5 entries` |  |  | Where the minutes without a commit before a working workspace counts as stalled are read from (guards.stallOrderAfterMin, default 60). Progress is the later of the worktree's newest commit and the worktree's creation, so a fresh workspace cut from an old commit is not stalled. A commit restarts the schedule. |
+| `idle_order.num_stall_after_min` | `5 entries` |  |  | Where the minutes without progress before a working workspace counts as stalled are read from (guards.stallOrderAfterMin, default 60). Progress (GH #1297) is the latest of when the workspace was first seen working, its newest completed task and its newest PR progress; without task or PR data it is the later of the worktree's newest commit and when it was first seen working. Progress restarts the schedule. |
 | `idle_order.quote_max` | `128` |  |  | Longest piece of a transcript line between two double quotes the waiting-teammate scan keeps to ask whether a line names a teammate (`"name"`); a name longer than this is never found in a line, as no teammate name is that long. |
 | `idle_order.re_gone` | `No task found with ID: ([^<"\\\s]*[^<"\\\s.])` |  |  | The host's answer to a stop of a teammate that no longer exists (JavaScript regex over a transcript line, group 1 = the name): that teammate is gone too. |
 | `idle_order.re_idle_json` | `\{[^{}]*"type"\s*:\s*"idle_notification"[^{}]*\}` |  |  | The idle_notification object inside a teammate message (JavaScript regex, first match). |
@@ -3659,10 +3659,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `idle_order.spawn_id_field` | `teammate_id` |  |  | The field of that answer that holds the id TaskStop takes for the spawned teammate: teammate_id (`name@session-xxxx`). Not agent_id: that is the internal `a<name>-<hex>` id, and it and the bare name are both answered No task found (PR #893 review, CC 2.1.294 to 2.1.329). Kept for the {stop_id} of the orders, and a stop naming it counts as that teammate's stop. |
 | `idle_order.spawn_name_field` | `name` |  |  | The field of that answer that names the spawned teammate; the answer's status is idle_sweep.spawned_status. |
 | `idle_order.spawn_result_field` | `toolUseResult` |  |  | The top-level field of a transcript line that holds the host's answer to a tool call. A spawn is read from it structurally (the line parsed as JSON), because a spawn record's prompt and description carry braces a pattern cannot step over: a teammate spawned again under a name that was stopped or gone is a new one, so it is listed again when it idles. |
+| `idle_order.stall_pr_state_bytes` | `4194304` |  |  | Most bytes of GitHub realtime's state file (github_rt.files) the stall clock reads; a larger file gives no PR signal. |
+| `idle_order.stall_task_day_ms` | `86400000` |  |  | Milliseconds in one ledger day (the ledger's date directories are UTC days). |
+| `idle_order.stall_task_days` | `2` |  |  | How many UTC days of the history ledger (today and the days before) the stall clock reads for task rows. |
+| `idle_order.stall_task_done_event` | `TaskCompleted` |  |  | The ledger event (task_lifecycle_log.events) that counts as a completed task for the stall clock. |
+| `idle_order.stall_task_files_max` | `20` |  |  | Most ledger files the stall clock reads for one workspace in one turn. |
 | `idle_order.steps_min` | `30, 60, 120` |  |  | The escalation schedule: minutes to wait after the 1st order before the 2nd, after the 2nd before the 3rd, and so on; the last entry repeats. Never every turn. |
 | `idle_order.sw_enabled` | `4 entries` |  |  | Where the on/off switch of the idle orders is read from (guards.idleOrder, default on). Off: no order is given, a long-idle child workspace counts as live again for the mailbox wake path, and the idle-agents advisory stays as before. |
-| `idle_order.sw_stall` | `4 entries` |  |  | Where the on/off switch of the stalled-delivery orders is read from (guards.stallOrder, default on). A workspace that reports working but has made no commit for guards.stallOrderAfterMin minutes is named to the Primary on the idle-order schedule (idle_order.steps_min, idle_order.max_orders): the first time as a status check, then as an order to converge or be archived. Off: no stalled-delivery order. |
-| `idle_order.sw_stall_pushed` | `4 entries` |  |  | Where the switch that exempts a delivered workspace from the stalled-delivery order is read from (guards.stallSkipPushed, default on). A workspace whose own newest commit (one made after its checkout was created) is pushed, nothing ahead of its upstream, has delivered: it waits on review or CI, not on itself. Off: only a new commit restarts the stall clock. |
+| `idle_order.sw_stall` | `4 entries` |  |  | Where the on/off switch of the stalled-delivery orders is read from (guards.stallOrder, default on). A workspace that reports working but has made no progress for guards.stallOrderAfterMin minutes (GH #1297: a completed task or PR progress, see idle_order.sw_stall_tasks and idle_order.sw_stall_pr; the newest commit only when neither has data) is named to the Primary on the idle-order schedule (idle_order.steps_min, idle_order.max_orders): the first time as a status check, then as an order to converge or be archived. Off: no stalled-delivery order. |
+| `idle_order.sw_stall_pr` | `4 entries` |  |  | Where the switch of the PR progress signal of the stalled-delivery order is read from (guards.stallProgressPr, default on, GH #1297). PR progress (a pull request opened, new review activity, merged or closed: a change of the number, state and review that GitHub realtime records for the workspace's repos) restarts the stall clock; while the workspace has a pull request, a commit or a push does not. CI results are not progress. Off: pull requests are not read. |
+| `idle_order.sw_stall_pushed` | `4 entries` |  |  | Where the switch that exempts a pushed workspace from the stalled-delivery order is read from (guards.stallSkipPushed, default OFF since GH #1297: a push alone is not progress, and the exemption taught "commit and push to go quiet"). On: on the commit-clock fallback only (no task and no PR data), a workspace whose own newest commit (one made after its checkout was created) is pushed, nothing ahead of its upstream, is counted as delivered. |
+| `idle_order.sw_stall_tasks` | `4 entries` |  |  | Where the switch of the task progress signal of the stalled-delivery order is read from (guards.stallProgressTasks, default on, GH #1297). A task the workspace completed (a TaskCompleted row of its history ledger, task_lifecycle_log.*) restarts the stall clock; while the ledger holds any task row for the newest idle_order.stall_task_days days, a commit does not. Off: tasks are not read. |
 | `idle_order.task_joiner` | `; ` |  |  | Separator between the open tasks named in one resume order. |
 | `idle_order.task_max` | `80` |  |  | Most characters of an open task's subject named in the resume order; a longer one is cut with an ellipsis. |
 | `idle_order.waiting_after_min` | `15` |  |  | Minutes a teammate must stay idle with no idleReason (its report said it is waiting on its own background work) before the coordinator is ordered to check it. Shorter than the finished-teammate threshold because a dead background job is otherwise found only by the owner. |
@@ -6739,7 +6746,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `channel_ratchet.block_events` | `8 items` |  |  | Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model. |
 | `channel_ratchet.context_events` | `10 items` |  |  | Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5). |
 | `channel_ratchet.offenders` | `11 items` |  |  | Today's offenders: text a check emits on a channel the model cannot read. One row per check, event and channel. Only ever removed from (the fix is plan v2 C1/C2); a new offender fails the test, so does a row that no longer offends. |
-| `channel_ratchet.unexercised` | `55 items` |  |  | Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. |
+| `channel_ratchet.unexercised` | `56 items` |  |  | Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. |
 | `channel_ratchet.user_only` | `4 entries` |  |  | Text a check says to the USER by design (a banner), not a model-facing advisory: it is not an offender, but the row must say why and the check must still speak on that channel (otherwise the row is removed). |
 
 ### advisor.toml / advisor
@@ -6951,8 +6958,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `git.max_uncommitted_lines` | `300` |  |  | Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line. |
-| `git.soft_uncommitted_lines` | `200` |  |  | Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line. |
+| `git.max_uncommitted_lines` | `700` |  |  | Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line. GH #1297: 700 (300 blocked too early; the per-task commit nudge carries the routine reminder). |
+| `git.soft_uncommitted_lines` | `500` |  |  | Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line. GH #1297: 500. |
 
 ### uncommitted_guard.toml / uncommitted
 
@@ -6976,6 +6983,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `uncommitted.msg_instead` | `Commit YOUR changes (git add <the files you edited>, then git commit), then c...` |  |  | What to do instead. |
 | `uncommitted.msg_override` | `tell the agent "skip uncommitted-guard"` |  |  | How the user can lift the block (shown on the last line). |
 | `uncommitted.msg_soft` | `{lines} lines are uncommitted (warning at {soft}; edits pause at {max}). Comm...` |  |  | Soft warning added to the agent's context. Placeholders: {lines} uncommitted lines now, {soft} the soft line, {max} the hard line. |
+| `uncommitted.msg_task_done` | `⚠️ Do now: task {task} is completed but {lines} lines you edited are uncommit...` |  |  | The task-completion commit nudge. Placeholders: {task} the task id, {lines} uncommitted lines in the files this subagent edited. |
 | `uncommitted.msg_what` | `this edit is paused: {lines} lines are uncommitted (limit {max}).` |  |  | Heading of the block. Placeholders: {lines} uncommitted lines now, {max} the hard line. |
 | `uncommitted.msg_why` | `Big unsaved changes are hard to review.` |  |  | Why the guard blocks. |
 | `uncommitted.path_keys` | `file_path, notebook_path, path` |  |  | Keys of an edit call's tool_input that name the file it edits, first string wins; the files an agent edited are the ones its count is taken over. |
@@ -6987,6 +6995,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `uncommitted.state_ttl_ms` | `604800000` |  |  | A state file nobody wrote for this long (the agent ended) is removed the next time one is written. 7 days. |
 | `uncommitted.summary` | `Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdi...` |  |  | One-line description of the uncommitted-guard check in the generated reference. |
 | `uncommitted.sw` | `5 entries` |  |  | Warn about uncommitted subagent work. Off lets a subagent leave work uncommitted (default on). |
+| `uncommitted.sw_task_done` | `5 entries` |  |  | Where the switch of the task-completion commit nudge is read from (guards.uncommittedTaskNudge, default on). A subagent that marks a task completed (PostToolUse on uncommitted.task_tool) while the files it edited hold at least uncommitted.task_done_min_lines uncommitted lines is told once per task to commit. It never blocks. Off: no nudge. |
+| `uncommitted.task_done_min_lines` | `1` |  |  | Least uncommitted lines (in the files this subagent edited) for the task-completion commit nudge. |
+| `uncommitted.task_done_statuses` | `completed` |  |  | Statuses (lower case) of a task update that count as completing the task for the commit nudge. |
+| `uncommitted.task_id_key` | `taskId` |  |  | The task update's tool_input key that names the task. |
+| `uncommitted.task_nudged_max` | `100` |  |  | Most task ids remembered per agent and directory as already nudged (the newest are kept), so each task is nudged once. |
+| `uncommitted.task_status_key` | `status` |  |  | The task update's tool_input key that holds the new status. |
+| `uncommitted.task_tool` | `TaskUpdate` |  |  | The tool name of a task update: its PostToolUse call is where the task-completion commit nudge is judged. |
 | `uncommitted.untracked_read_max` | `200000` |  |  | Largest untracked file read to count its lines; a larger one counts as uncommitted_lines_per_unread_file lines. |
 | `uncommitted.warn_only_agent_types` | `anti-hall:ah-mechanic, ah-mechanic` |  |  | Subagent types (lower case) that are only warned, never blocked, however many lines they hold: their brief may forbid committing. |
 
@@ -7242,7 +7257,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `484 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `487 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9840,7 +9855,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `500 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `503 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -12970,7 +12985,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.rs_park_placeholder` | `park/{branch}-<ts>` |  |  | The branch name a dry run shows when nothing would be parked. {branch}. |
 | `devswarm_cli.rs_park_prefix` | `park/` |  |  | The prefix of the branch a respawn parks unpushed work on: <prefix><branch>-<timestamp>. |
 | `devswarm_cli.rs_park_tmp_prefix` | `ah-park-` |  |  | The prefix of the private temporary directory a park commit stages its index in. |
-| `devswarm_cli.rs_plan_dryrun` | `(a) send {id} "commit and push WIP now"; wait up to {wip_wait}s for a clean, ...` |  |  | The five steps a respawn dry run prints. {id}, {wip_wait}, {park}, {handover}, {next}, {default}. |
+| `devswarm_cli.rs_plan_dryrun` | `(a) send {id} "commit and push WIP now" (the replacement starts from the remo...` |  |  | The five steps a respawn dry run prints. {id}, {wip_wait}, {park}, {handover}, {next}, {default}. |
 | `devswarm_cli.rs_push_timeout_ms` | `120000` |  | ms | How long the push of the park branch may take. |
 | `devswarm_cli.rs_reason_default_unknown` | `default-branch-unknown` |  |  | The `reason` of the refusal when the default branch is unknown. |
 | `devswarm_cli.rs_reason_detached` | `detached` |  |  | The `reason` of the refusal for a detached worktree. |

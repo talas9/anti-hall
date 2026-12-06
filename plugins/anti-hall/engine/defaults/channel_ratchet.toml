@@ -97,6 +97,7 @@ value = [
   { check = "task-pair-guard", event = "Stop" },
   { check = "tasklist-hygiene", event = "PostToolUse" },
   { check = "tasklist-hygiene", event = "PreToolUse" },
+  { check = "uncommitted-guard", event = "PostToolUse" },
   { check = "uncommitted-guard", event = "PreToolUse" },
   { check = "wide-search-guard", event = "PreToolUse" },
 ]
