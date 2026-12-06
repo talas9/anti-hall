@@ -169,6 +169,18 @@ fn a_denylisted_branch_push_is_held_for_every_way_to_name_it() {
 }
 
 #[test]
+fn a_line_continuation_does_not_hide_a_push() {
+    let h = home("cont");
+    let deny = "[push_cadence]\ndeny_branches = [\"release/**\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    let held = |v: &str| v.contains("a push to release/1 is held") || v.contains("agents never push");
+    assert!(held(&run(&h, &r, "git \\\npush origin release/1")), "a continuation between git and push hid the push");
+    assert!(held(&run(&h, &r, "git pu\\\nsh origin release/1")), "a continuation inside the verb hid the push");
+    assert!(held(&run(&h, &r, "git push origin \"release/\\\n1\"")), "a continuation inside a quoted branch hid the push");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
 fn with_no_denylist_nothing_is_held() {
     let h = home("nodeny");
     let r = repo(&h, "release/1", None);

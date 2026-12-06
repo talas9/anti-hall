@@ -543,6 +543,31 @@ fn comments_in_the_shared_scanner_hide_no_owner_verb() {
     assert_eq!(guard("cat > x <<'EOF'\n# don't\nah-engine stop\nEOF", sub, &[]).0, 0);
 }
 
+/// One normaliser (shellScan.normalize) deletes every unescaped backslash-newline before any scanner reads the command, so a line
+/// continuation hides no owner verb: after a heredoc opener, inside `$(`/`(` before `((`, inside double quotes, in a word.
+#[test]
+fn a_line_continuation_hides_no_owner_verb_from_any_scanner() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "cat <<E \\\n; ah-engine stop\nbody\nE",
+        "cat <<E ; ah-engine stop\nbody\nE",
+        "cat <<E\\\n; ah-engine stop\nbody\nE",
+        "echo $(\\\n(1<<true))\nah-engine stop\ntrue",
+        "echo (\\\n(1<<true))\nah-engine stop\ntrue",
+        "ah-engine \"st\\\nop\"",
+        "\"ah-eng\\\nine\" stop",
+        "ah-eng\\\nine stop",
+        "\\\\\n# \"\nah-engine stop",
+        "ah-engine \\\nstop",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+    // a continuation inside single quotes, or in a quoted heredoc body, stays literal text
+    for cmd in ["echo '$\\\n#'", "echo 'ah-eng\\\nine stop'", "cat > x <<'EOF'\nah-eng\\\nine stop\nEOF"] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
+    }
+}
+
 /// #176: the standard commit shape `git commit -m "$(cat <<'EOF' ... EOF\n)"` carries a quoted heredoc inside a command
 /// substitution. Its body is text for `cat`; an engine call named there is not a call. A quoted heredoc a shell reads still runs.
 #[test]

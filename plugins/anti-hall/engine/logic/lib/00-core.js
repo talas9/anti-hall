@@ -948,8 +948,10 @@ var roles = {
   // after it. A double-quoted span recurses into its `$( ... )` so a heredoc or quote inside the substitution is read as shell code,
   // not as the end of the outer span (the `git commit -m "$(cat <<'EOF' ... EOF)"` shape).
   scanQuoted: function (cmd, from, inSubst, spans) {
-    var n = cmd.length, j = from, depth = 0;
+    var n = cmd.length, j = from, depth = 0, skip = null;
     while (j < n) {
+      // the body of a heredoc whose opener line was read as code: jump over it at the newline that starts it
+      if (skip !== null && j >= skip.from) { j = Math.max(skip.to, j); skip = null; continue; }
       var c = cmd[j];
       if (c === '\\') { j += 2; continue; }
       if (inSubst && c === '(') { depth++; j++; continue; }
@@ -958,7 +960,13 @@ var roles = {
       if (c === '#' && shellScan.commentAt(cmd, j)) { var eol = cmd.indexOf('\n', j); if (eol < 0) return n; j = eol; continue; }
       if (c === '<' && cmd[j + 1] === '<') {
         var h = shellScan.parseHeredocAt(cmd, j);
-        if (h) { spans.push({ s: j, e: h.end, kind: 'h', quoted: h.quoted }); j = Math.max(h.end, j + 2); continue; }
+        if (h) {
+          // `b` is where the body starts (the newline ending the opener line); the rest of the opener line is code, scanned on
+          var b = h.lineEnd === undefined ? h.end : h.lineEnd;
+          spans.push({ s: j, e: h.end, b: b, o: h.openerEnd, kind: 'h', quoted: h.quoted });
+          skip = skip === null ? { from: b, to: h.end } : { from: skip.from, to: Math.max(skip.to, h.end) };
+          j = Math.max(h.openerEnd, j + 2); continue;
+        }
         j += 2; continue;
       }
       if (c === "'" || c === '"') {
@@ -998,7 +1006,7 @@ var roles = {
         var j = i + 1;
         while (j < n && rest.charAt(j) !== c) { if (c === '"' && rest.charAt(j) === '\\' && j + 1 < n) j++; j++; }
         var body = rest.slice(i + 1, j);
-        cur.push(c === '"' ? body.replace(/\\(.)/g, '$1') : body); has = true; i = j + 1; continue;
+        cur.push(c === '"' ? body.replace(/\\([$`"\\])/g, '$1') : body); has = true; i = j + 1; continue;
       }
       if (/[;&|\n)`]/.test(c)) break;
       // a redirection is the shell's, not an argument: `2>&1`, `>/dev/null`, `< in` (a bare fd number before it goes with it)
@@ -1050,6 +1058,7 @@ var roles = {
     try { return ahHost.ownerForceMintBatch(session, JSON.stringify(list), cwd) === true; } catch (e) { return false; }
   },
   invocations: function (cmd) {
+    cmd = shellScan.normalize(cmd);
     var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, progs = ah.cfg('owner_force.engine_programs');
     for (var i = 0; i < hits.length; i++) {
       // where the program name of this match starts (`ah-engine`, or `ah-hook` which runs it)
@@ -1057,7 +1066,7 @@ var roles = {
       for (var pi = 0; pi < progs.length; pi++) { var a = cmd.lastIndexOf(progs[pi], hits[i][1]); if (a >= hits[i][0] && a > at) at = a; }
       if (spans === null) spans = roles.quotedSpans(cmd);
       var q = null;
-      for (var si = 0; si < spans.length; si++) { var x = spans[si]; if (at > x.s && at < x.e && (q === null || x.s >= q.s)) q = x; }
+      for (var si = 0; si < spans.length; si++) { var x = spans[si], xs = x.kind === 'h' ? x.b : x.s; if (at > xs && at < x.e && (q === null || xs >= (q.kind === 'h' ? q.b : q.s))) q = x; }
       if (q && !roles.quotedRuns(cmd, q, at)) continue;
       // an engine call inside the quote it ran in (`sh -c "ah-engine stop"`) ends at that quote's closing mark
       var end = cmd.length;
@@ -1106,10 +1115,11 @@ var roles = {
     for (var i = 0; i < spans.length; i++) {
       var q = spans[i];
       if (q.kind !== 'h') continue;
-      var nl = cmd.indexOf('\n', q.s), body = nl >= 0 && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
+      var nl = q.b, body = cmd.charAt(nl) === '\n' && nl < q.e ? cmd.slice(nl + 1, q.e) : '';
       if (roles.quotedRuns(cmd, q, q.s)) runs.push(body);
       else if (!q.quoted) { var subs = ahHost.shellSubstitutions(body); for (var j = 0; j < subs.length; j++) runs.push(subs[j]); }
-      text = text.slice(0, q.s) + text.slice(q.s, q.e).replace(/[^\n]/g, ' ') + text.slice(q.e);
+      var blank = function (t, a, z) { return t.slice(0, a) + t.slice(a, z).replace(/[^\n]/g, ' ') + t.slice(z); };
+      text = blank(blank(text, q.s, q.o), q.b, q.e); // the `<<WORD` operator and the body are not commands; the rest of the opener line is
     }
     return { text: text, runs: runs };
   },
@@ -1122,6 +1132,7 @@ var roles = {
     var shells = ah.cfg('lane_waste.shells'), evals = ah.cfg('lane_waste.eval_words'), flagRe = ah.cfg('lane_waste.script_flag_re');
     var visit = function (raw, depth, vars) {
       if (depth > maxDepth || typeof raw !== 'string' || raw.trim() === '') return;
+      raw = shellScan.normalize(raw);
       var hd = roles.heredocSplit(raw), text = hd.text;
       vars = roles.assignedVars(text, vars);
       var cmds = laneWaste.commands(text, 0);
@@ -1352,12 +1363,10 @@ var shellScan = (function () {
   // that previous character is not itself escaped (`a\ #b` is one word). The one reading of a comment start; push-cadence reads it too.
   function commentAt(cmd, at) {
     if (cmd.charAt(at) !== '#') return false;
-    // the shell deletes every unescaped backslash-newline before parsing, so step back over those pairs first (`a \<NL># x` is `a # x`)
+    // callers pass text with line continuations already removed (shellScan.normalize)
     function escapedAt(p) { var k = 0; while (p - 1 - k >= 0 && cmd.charAt(p - 1 - k) === '\\') k++; return k % 2 === 1; }
-    var p = at;
-    while (p >= 2 && cmd.charAt(p - 1) === '\n' && cmd.charAt(p - 2) === '\\' && !escapedAt(p - 2)) p -= 2;
-    if (p === 0) return true;
-    return !escapedAt(p - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(p - 1));
+    if (at === 0) return true;
+    return !escapedAt(at - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(at - 1));
   }
 
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
@@ -1412,7 +1421,63 @@ var shellScan = (function () {
     return parseHeredocRaw(cmd, i);
   }
 
-  return { HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt, commentAt: commentAt,
+  // The command text as the shell tokenizes it: every unescaped backslash-newline pair is deleted, except inside single quotes (and
+  // `$'...'`), a comment, and a heredoc body (read verbatim; a body a shell runs is normalised again where it is read as a script).
+  // One walk, so no scanner reads a line continuation itself. A heredoc whose delimiter or terminator cannot be placed exactly keeps no
+  // body: its text is normalised like code (fail closed).
+  function normalize(cmd) {
+    if (typeof cmd !== 'string' || cmd.indexOf('\\\n') < 0) return cmd;
+    var n = cmd.length, out = '', i = 0, stack = [], pend = [];
+    while (i < n) {
+      var c = cmd[i], c2 = cmd[i + 1], top = stack[stack.length - 1], e;
+      if (c === '\\') {
+        if (c2 === '\n') { i += 2; continue; }
+        out += c2 === undefined ? c : c + c2; i += 2; continue;
+      }
+      if (top === 'D') {
+        if (c === '"') stack.pop();
+        else if (c === '$' && c2 === '(') { stack.push('C'); out += '$('; i += 2; continue; }
+        out += c; i++; continue;
+      }
+      if (c === "'") { e = cmd.indexOf("'", i + 1); e = e < 0 ? n : e + 1; out += cmd.slice(i, e); i = e; continue; }
+      if (c === '$' && c2 === "'") {
+        var k = i + 2;
+        while (k < n && cmd[k] !== "'") k += cmd[k] === '\\' ? 2 : 1;
+        e = Math.min(k + 1, n); out += cmd.slice(i, e); i = e; continue;
+      }
+      if (c === '"') { stack.push('D'); out += c; i++; continue; }
+      if (c === '$' && c2 === '(') { stack.push('C'); out += '$('; i += 2; continue; }
+      if (c === '(') { stack.push('C'); out += c; i++; continue; }
+      if (c === ')') { if (top === 'C') stack.pop(); out += c; i++; continue; }
+      if (c === '#' && commentAt(out + '#', out.length)) {
+        e = cmd.indexOf('\n', i); e = e < 0 ? n : e; out += cmd.slice(i, e); i = e; continue;
+      }
+      if (c === '<' && c2 === '<' && !inArithmeticAt(out, out.length)) {
+        var h = parseHeredocRaw(cmd, i);
+        if (h) { pend.push({ word: h.word, dash: h.dashStrip }); out += cmd.slice(i, h.openerEnd); i = h.openerEnd; continue; }
+        out += '<<'; i += 2; continue;
+      }
+      if (c === '\n' && pend.length > 0) {
+        out += c; i++;
+        for (var p = 0; p < pend.length && i < n; p++) {
+          var idx = i, end = -1;
+          while (idx <= n) {
+            var nl = cmd.indexOf('\n', idx), raw = nl === -1 ? cmd.slice(idx) : cmd.slice(idx, nl);
+            if ((pend[p].dash ? raw.replace(/^\t+/, '') : raw) === pend[p].word) { end = nl === -1 ? n : nl + 1; break; }
+            if (nl === -1) break;
+            idx = nl + 1;
+          }
+          if (end === -1) break; // no terminator: not a body we can place, so it stays code
+          out += cmd.slice(i, end); i = end;
+        }
+        pend = []; continue;
+      }
+      out += c; i++;
+    }
+    return out;
+  }
+
+  return { HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt, commentAt: commentAt, normalize: normalize,
     // a fresh call starts from a clean scan state
     reset: function () { scanState = null; } };
 })();
@@ -1503,6 +1568,7 @@ var laneWaste = {
   },
   // `cmd` cut at ; & | newline into { words, inLoop, poll }. A word keeps its quotes removed; a $( ... ) stays in its word.
   split: function (cmd) {
+    cmd = shellScan.normalize(cmd);
     var segs = [], words = [], raws = [], cur = [], has = false, rawStart = 0, i = 0, n = cmd.length, loops = [], listStart = 0, procNext = false;
     var openers = ah.cfg('lane_waste.loop_openers'), closer = ah.cfg('lane_waste.loop_closer'), polls = ah.cfg('lane_waste.poll_openers');
     function polling() { for (var p = 0; p < loops.length; p++) if (polls.indexOf(loops[p]) >= 0) return true; return false; }
@@ -1526,13 +1592,11 @@ var laneWaste = {
     while (i < n) {
       var c = cmd[i];
       if (c === '\\') {
-        // a backslash-newline is a line continuation the shell deletes: it neither starts a word nor adds a character
-        if (cmd[i + 1] === '\n') { i += 2; continue; }
         if (i + 1 < n) { cur.push(cmd[i + 1]); beginWord(); }
         i += 2; continue;
       }
       if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); beginWord(); i = e1 + 1; continue; }
-      if (c === '"') { var e2 = skipQuote(i, '"'); cur.push(cmd.slice(i + 1, e2)); beginWord(); i = e2 + 1; continue; }
+      if (c === '"') { var e2 = skipQuote(i, '"'); cur.push(cmd.slice(i + 1, e2).replace(/\\([$`"\\])/g, '$1')); beginWord(); i = e2 + 1; continue; }
       if (c === '$' && cmd[i + 1] === '(') {
         var depth = 0, k2 = i + 1;
         while (k2 < n) {

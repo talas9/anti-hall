@@ -323,7 +323,7 @@ function pcDenyHold(rest, lim, scope) {
 
 function decide(p, opts, event) {
   if (!isObj(p) || p.tool_name !== 'Bash') return null;
-  var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? ti.command : '';
+  var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? shellScan.normalize(ti.command) : '';
   if (cmd === '' || ah.settings.skipped(pcCfg('guard_name'))) return 'allow';
   var sw = { cadence: ah.settings.bool('push_cadence.sw_cadence'), size: ah.settings.bool('push_cadence.sw_pr_size'),
     rate: ah.settings.bool('push_cadence.sw_branch_rate'), deny: ah.settings.bool('push_cadence.sw_deny') };
