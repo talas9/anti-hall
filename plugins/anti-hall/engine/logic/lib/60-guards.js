@@ -996,6 +996,44 @@ var tk = {
     if (ah.settings.bool('pair_rule.sw_by_id')) out.forEach(function (r) { if (r.name.length < ah.cfgNum('pair_rule.name_min_chars')) r.name = ''; });
     return out;
   },
+  // GH #1331: may session state live under `root`? The host writes to a root only when it is the home directory or holds a git entry
+  // (`state.dead_root` otherwise), so a working folder with neither has NO task store: the task guards then fail open instead of blocking
+  // on a save that can never happen.
+  storeLive: function (root, home) {
+    if (typeof root !== 'string' || root === '') return false;
+    if (typeof home !== 'string' || home === '') return true;
+    if (root === home) return true;
+    var a = ah.fs.realpath(root), b = ah.fs.realpath(home);
+    if (a !== null && b !== null && a === b) return true;
+    return ah.fs.kind((root === '/' ? '' : root) + '/' + ah.cfg('taskkit.git_entry')) !== null;
+  },
+  // GH #1331: the per-session stamp the task window leaves when it refuses a TaskCreate (and removes when a later create is let through),
+  // so the pair guard can tell an agent short of a task because the create was refused from one that never tried. The state-relative path,
+  // or null for an unusable session id.
+  refusedRel: function (session) {
+    var s = typeof session === 'string' ? session : '';
+    if (s === '' || s.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== s) return null;
+    return text.render(ah.cfg('task_window.refused_rel'), { sid: s });
+  },
+  refusedSet: function (session) {
+    var rel = tk.refusedRel(session);
+    if (rel === null) return false;
+    try { return ah.state.writeAtomic(rel, String(ah.clock.now())) === true; } catch (e) { return false; }
+  },
+  refusedClear: function (session) {
+    var rel = tk.refusedRel(session);
+    if (rel === null) return;
+    try { if (ah.state.readText(rel) !== null) ah.state.remove(rel); } catch (e) { /* no stamp to clear */ }
+  },
+  // true when the session's latest TaskCreate was refused by the task window less than task_window.refused_ttl_ms ago.
+  refusedFresh: function (session) {
+    var rel = tk.refusedRel(session);
+    if (rel === null) return false;
+    var raw = null;
+    try { raw = ah.state.readText(rel); } catch (e) { return false; }
+    var at = raw === null ? NaN : parseInt(String(raw).trim(), 10);
+    return !isNaN(at) && ah.clock.now() - at < ah.cfgNum('task_window.refused_ttl_ms');
+  },
   // The rows of the session's task-window store that wait in the backlog (or blocked) under an owner, as open tasks the pairing counts
   // (pair_rule.sw_backlog): a parked task is not a missing one. `st`: the parsed store; `session`: the asking session (a row another session
   // created is not this session's pairing).

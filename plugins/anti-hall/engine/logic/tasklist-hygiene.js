@@ -64,6 +64,8 @@ function twLive(p) {
 function twStorePath(p, sid) {
   if (sid === '' || typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return null;
   var root = ah.project.repoRoot(p.cwd);
+  // GH #1331: a root that is not the home and holds no git entry has no store (the host refuses every write there, state.dead_root)
+  if (root !== null && !tk.storeLive(root, ah.home())) { twMetric('dead_root'); return null; }
   return root === null ? null : { root: root, rel: twC('store_dir').join('/') + '/' + sid + '.json' };
 }
 
@@ -528,12 +530,17 @@ function twPre(p, tool, inp) {
     var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, reserve, now, live);
     twRank(st, open, agents, p.session_id, sid !== p.session_id);
     // A successful backlog save is an advisory: the harness accepts the task and PostToolUse keeps its backlog state.
-    if (!twWrite(sp, st)) return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));
+    if (!twWrite(sp, st)) {
+      // GH #1331: a row headed for the window (a free slot) that cannot be saved is let through with the cause told; only a row headed for
+      // the backlog, which would be lost, is held, and its text names the failed save rather than a full window
+      if (saved.row.state === S.window) { twMetric('save_failed_allowed'); return { notice: twR('what_save_failed_window', { n: String(pr.n), open: String(count), max: String(size) }) + ' ' + twR('instead_save_failed_window') }; }
+      return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));
+    }
     var projectionNotice = ''; // Native displacement waits for a confirmed PostToolUse create.
     if (saved.row.state !== S.window) {
       var back = twReadAbs(sp.root + '/' + sp.rel, sid), kept = false;
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
-      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) })); }
+      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) })); }
       twMetric('saved_backlog');
       return { notice: [twR('what_full', { n: String(saved.row.n), k: String(st.tasks.filter(twWaiting).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     }
@@ -682,6 +689,10 @@ function decide(p, opts, event) {
       return { exact: { code: 2, out: text.blockJson(reason), err: '' } };
     }
     var tw = twPre(p, tool, inp);
+    // GH #1331: the stamp the pair guard reads: a refused create sets it, a create let through clears it
+    if (tool === ah.cfg('tasklist_hygiene.create_tool') && twOn()) {
+      if (tw !== null && !tw.notice) tk.refusedSet(p.session_id); else tk.refusedClear(p.session_id);
+    }
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {
       var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);

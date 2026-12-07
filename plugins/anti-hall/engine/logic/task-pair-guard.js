@@ -142,7 +142,7 @@ function prgBacklogOwned(p, home) {
   var sid = raw0;
   try { sid = ahHost.tasksStoreSession(home, raw0) || raw0; } catch (e) { return []; }
   var root = ah.project.repoRoot(p.cwd);
-  if (root === null) return [];
+  if (root === null || !tk.storeLive(root, home)) return []; // no store at a dead root (GH #1331)
   var abs = root + '/' + ah.cfg('task_window.store_dir').join('/') + '/' + sid + '.json', max = ah.cfgNum('task_window.store_max_bytes');
   var size = ah.fs.size(abs);
   if (size === null || size > max) return [];
@@ -302,6 +302,15 @@ function prgPost(p, on, home) {
 // ---- Stop ----
 function prgStop(p, on, home) {
   var event = ah.cfg('pair_rule.event_stop');
+  // GH #1331: a working folder with no git entry (and not the home) has no task store: the task window fails open there, so a task that was
+  // never saved there is no reason to hold the Stop
+  if (ah.settings.bool('pair_rule.sw_dead_root') && typeof p.cwd === 'string' && p.cwd.charAt(0) === '/') {
+    var deadRoot = ah.project.repoRoot(p.cwd);
+    if (deadRoot !== null && !tk.storeLive(deadRoot, home)) { prgSuppressed('dead_root'); return 'allow'; }
+  }
+  // GH #1331: the session's latest TaskCreate was refused by the task window: the agent is short of a task because of that refusal, not
+  // because it never tried, so the Stop is not held on it
+  if (ah.settings.bool('pair_rule.sw_refused_create') && tk.refusedFresh(p.session_id)) { prgSuppressed('refused_create'); return 'allow'; }
   var open = prgOpenTasks(p, home), rows = open === null ? null : tk.pairRows(p);
   if (open === null || rows === null) { prgSuppressed('no_rows'); return 'allow'; }
   open = prgAdopt(open.concat(prgBacklogOwned(p, home)), rows.filter(function (r) { return r.live === true; }));

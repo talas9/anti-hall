@@ -21,6 +21,8 @@ struct World {
     /// The PostToolUse advisory switch (`guards.pairRulePostAdvisory`, default off, GH #794): the tests that look at the advisory turn it on;
     /// `None` leaves the setting at its default.
     post_adv: std::cell::Cell<Option<bool>>,
+    /// Extra environment variables of the hook call (a test turning one switch off).
+    extra_env: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 impl World {
@@ -29,7 +31,13 @@ impl World {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home/.anti-hall")).unwrap();
         std::fs::create_dir_all(dir.join("proj/.git")).unwrap();
-        World { dir, by_id_off: std::cell::Cell::new(false), list_id: std::cell::RefCell::new(None), post_adv: std::cell::Cell::new(Some(true)) }
+        World {
+            dir,
+            by_id_off: std::cell::Cell::new(false),
+            list_id: std::cell::RefCell::new(None),
+            post_adv: std::cell::Cell::new(Some(true)),
+            extra_env: std::cell::RefCell::new(Vec::new()),
+        }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -76,6 +84,9 @@ impl World {
         }
         if let Some(on) = self.post_adv.get() {
             c.env("ANTIHALL_PAIR_RULE_POST_ADVISORY", if on { "1" } else { "0" });
+        }
+        for (k, v) in self.extra_env.borrow().iter() {
+            c.env(k, v);
         }
         let mut ch = c.spawn().unwrap();
         ch.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
@@ -262,6 +273,45 @@ fn stop_live_named_agent_without_task_blocks_and_names_it() {
         "names the step that gives the agent a task, on the visible line: {o:?}"
     );
     assert!(!o.1.contains("follow the saved instructions"), "the step is short enough to be shown, not replaced by a pointer: {o:?}");
+}
+
+/// GH #1331: a working folder with no git entry (and not the home) has no task store, so the Stop check steps aside there; the same
+/// transcript in a git checkout still blocks (the switch `guards.pairRuleDeadRoot` turns the rule off).
+#[test]
+fn stop_in_a_working_folder_without_git_fails_open() {
+    let w = World::new("stop-dead-root");
+    w.track(&["port the wake"]);
+    std::fs::create_dir_all(w.path("nogit")).unwrap();
+    let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
+    let live = w.stop(&t, true, serde_json::json!({}));
+    assert!(live.1.contains("owns no task"), "a git checkout still holds the Stop: {live:?}");
+    let dead = w.stop(&t, true, serde_json::json!({"cwd": w.path("nogit")}));
+    assert!(!pair_text(&dead), "no store can exist at a root with no git entry: {dead:?}");
+    w.extra_env.borrow_mut().push(("ANTIHALL_PAIR_RULE_DEAD_ROOT".into(), "0".into()));
+    let off = w.stop(&t, true, serde_json::json!({"cwd": w.path("nogit")}));
+    assert!(off.1.contains("owns no task"), "switch off: the check runs there as before: {off:?}");
+}
+
+/// GH #1331: an agent short of a task because the task window refused its TaskCreate is not held on `owns no task`; an old stamp, a later
+/// accepted create (the stamp is removed) or the switch off hold it again.
+#[test]
+fn stop_after_a_refused_create_is_not_held_on_owns_no_task() {
+    let w = World::new("stop-refused");
+    w.track(&["port the wake"]);
+    let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
+    let stamp = w.path("home/.anti-hall/task-window/s1.refused");
+    std::fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    std::fs::write(&stamp, now_ms.to_string()).unwrap();
+    let fresh = w.stop(&t, true, serde_json::json!({}));
+    assert!(!pair_text(&fresh), "the latest create was refused: {fresh:?}");
+    std::fs::write(&stamp, "1").unwrap();
+    let old = w.stop(&t, true, serde_json::json!({}));
+    assert!(old.1.contains("owns no task"), "an old stamp is ignored: {old:?}");
+    std::fs::write(&stamp, now_ms.to_string()).unwrap();
+    w.extra_env.borrow_mut().push(("ANTIHALL_PAIR_RULE_REFUSED_CREATE".into(), "0".into()));
+    let off = w.stop(&t, true, serde_json::json!({}));
+    assert!(off.1.contains("owns no task"), "switch off: the refusal is not considered: {off:?}");
 }
 
 #[test]

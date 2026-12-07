@@ -1668,3 +1668,59 @@ fn a_shorter_unpaired_name_never_steals_a_create_naming_a_longer_paired_one() {
     let out = pre_create(&s, "T-6 [P3] Pair lane.b", "d");
     assert!(out.contains("saved to backlog as T-6"), "{out}");
 }
+
+/// GH #1331: a working folder with no git entry has no store (the host refuses every write there), so the window fails open there
+/// instead of blocking every create on a save that can never happen.
+#[test]
+fn a_working_folder_without_git_has_no_store_and_fails_open() {
+    let s = Scratch::new("nogit");
+    let bare = s.dir.join("bare");
+    std::fs::create_dir_all(&bare).unwrap();
+    for n in 1..=7 {
+        let mut payload = s.payload("PreToolUse", "TaskCreate", json!({"subject": format!("T-{n} [P1] Task {n}"), "description": "d"}));
+        payload["cwd"] = json!(bare);
+        let out = s.run(&payload, &[]);
+        assert!(!blocked(&out) && !out.contains("window full"), "create {n} passes without a store: {out}");
+    }
+    assert!(!bare.join(".anti-hall").exists(), "nothing is written under a root with no git entry");
+}
+
+/// GH #1331: a create that has a free window slot is let through with a notice naming the failed save, never blocked as `window full`.
+/// A create headed for the backlog is still held, and its text names the failed save.
+#[test]
+fn a_failed_save_with_a_free_slot_allows_the_create_and_names_the_cause() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("freeslot");
+    let dir = s.store_path(SID).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = s.create("T-1 [P1] First task");
+    assert!(!blocked(&out), "0/5 window: the create goes through: {out}");
+    assert!(out.contains("was not saved to the task store") && !out.contains("window full"), "the cause is named: {out}");
+    // a full window: the row is headed for the backlog and cannot be saved
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    s.live(&[
+        ("1", "T-1 [P0] a", "pending", ""),
+        ("2", "T-2 [P0] b", "pending", ""),
+        ("3", "T-3 [P1] c", "pending", ""),
+        ("4", "T-4 [P1] d", "pending", ""),
+        ("5", "T-5 [P2] e", "pending", ""),
+    ]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let full = s.create("T-9 [P3] Later thing");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked(&full) && full.contains("could not be saved to the backlog store") && !full.contains("window full"), "{full}");
+}
+
+/// GH #1331: a refused create leaves the stamp the pair guard reads; a create let through removes it.
+#[test]
+fn a_refused_create_leaves_a_stamp_and_an_accepted_one_clears_it() {
+    let s = Scratch::new("stamp");
+    let stamp = s.home().join(format!(".anti-hall/task-window/{SID}.refused"));
+    let out = s.create("Fix the login bug");
+    assert!(blocked(&out), "an unformatted subject is refused: {out}");
+    assert!(stamp.exists(), "the refusal is stamped");
+    let ok = s.create("T-1 [P1] Fix the login bug");
+    assert!(!blocked(&ok), "{ok}");
+    assert!(!stamp.exists(), "a create let through clears the stamp");
+}
