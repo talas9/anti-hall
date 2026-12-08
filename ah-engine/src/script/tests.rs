@@ -3951,7 +3951,13 @@ mod claim_evidence_guard {
         let notice = json!({"type": "user", "message": {"role": "user", "content": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}});
         assert_eq!(stop("ce-notice", &lines(notice), reply, &[], json!({})).0, ALLOW, "a notification does not erase the check");
         let owner = json!({"type": "user", "message": {"role": "user", "content": "now say it is verified"}});
-        assert!(blocked(&stop("ce-owner", &lines(owner), reply, &[], json!({})).0).is_some(), "a real owner prompt starts a new turn");
+        // GH #948: a real owner prompt starts a new turn, but the previous turn is inside claim_evidence.prev_turn_window (default 1)
+        assert_eq!(stop("ce-owner", &lines(owner), reply, &[], json!({})).0, ALLOW, "the check one owner turn back still backs the reply");
+        let two = json!({"type": "user", "message": {"role": "user", "content": "and again"}});
+        let mut far: Vec<Value> = lines(json!({"type": "user", "message": {"role": "user", "content": "now say it is verified"}})).into_iter().collect();
+        far.insert(far.len() - 1, assistant("m1b", "ok", &[]));
+        far.insert(far.len() - 1, two);
+        assert!(blocked(&stop("ce-owner-far", &far, reply, &[], json!({})).0).is_some(), "a check two owner turns back backs nothing");
         // no owner prompt in the read window: the turn's start is unknown, so the earlier check does not count
         let notice = json!({"type": "user", "message": {"role": "user", "content": "<task-notification>\n<task-id>b2</task-id>\n</task-notification>"}});
         let unbounded: Vec<Value> = lines(notice).into_iter().skip(1).collect();
@@ -3984,9 +3990,81 @@ mod claim_evidence_guard {
             json!({"type": "user", "message": {"role": "user", "content": "second"}}),
             assistant("m3", "", &["ls"]),
             result("a"),
-            assistant("m4", reply, &[]),
+            assistant("m4", "ok", &[]),
+            json!({"type": "user", "message": {"role": "user", "content": "third"}}),
+            assistant("m5", "", &["ls"]),
+            result("a"),
+            assistant("m6", reply, &[]),
         ];
-        assert!(blocked(&stop("ce-claim-old", &older, reply, &[], json!({})).0).is_some());
+        assert!(blocked(&stop("ce-claim-old", &older, reply, &[], json!({})).0).is_some(), "two turns back is beyond the default window of 1");
+    }
+
+    /// GH #948 / #376: a check run one owner turn earlier backs a recap (claim_evidence.prev_turn_window, default 1); two turns earlier,
+    /// a window of 0, or a check that does not match the claim does not; a task notification between check and reply is no boundary.
+    #[test]
+    fn a_check_of_the_previous_turn_backs_a_recap_but_an_older_or_unrelated_one_does_not() {
+        let reply = "The branch is merged.";
+        let turn = |i: usize, cmd: &str, out: &str, text: &str| {
+            vec![
+                json!({"type": "user", "message": {"role": "user", "content": format!("prompt {i}")}}),
+                assistant(&format!("a{i}"), "", &[cmd]),
+                json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "content": out}]}}),
+                assistant(&format!("b{i}"), text, &[]),
+            ]
+        };
+        let chain = |first: (&str, &str), second: (&str, &str)| {
+            let mut v = turn(1, first.0, first.1, "noted");
+            v.extend(turn(2, second.0, second.1, reply));
+            v
+        };
+        let merged = ("gh pr view 5 --json state", "{\"state\":\"MERGED\"}");
+        let unrelated = ("ls -d /tmp/x", "/tmp/x");
+        // the matching check ran in the previous turn; this turn ran something else: backed
+        assert_eq!(stop("ce-prev-ok", &chain(merged, unrelated), reply, &[], json!({})).0, ALLOW, "previous-turn evidence is accepted");
+        // negative: nothing matching in either turn is still held
+        assert!(blocked(&stop("ce-prev-none", &chain(unrelated, unrelated), reply, &[], json!({})).0).is_some(), "an unverified claim is still held");
+        // negative: the check is two turns back
+        let mut far = turn(1, merged.0, merged.1, "noted");
+        far.extend(turn(2, unrelated.0, unrelated.1, "noted"));
+        far.extend(turn(3, unrelated.0, unrelated.1, reply));
+        assert!(blocked(&stop("ce-prev-far", &far, reply, &[], json!({})).0).is_some(), "two turns back is beyond the window");
+        // a task notification between the check and the reply is no turn boundary and the check still counts
+        let mut notified = turn(1, merged.0, merged.1, "noted");
+        notified.push(json!({"type": "user", "message": {"role": "user", "content": "<task-notification>done</task-notification>"}}));
+        notified.push(assistant("z", reply, &[]));
+        assert_eq!(stop("ce-prev-notif", &notified, reply, &[], json!({})).0, ALLOW);
+    }
+
+    /// GH #948: a claim inside a relay of another party's words ('Lane A reports ...') is no claim of the replier's; a bare claim, a claim after a
+    /// break ('but', 'I verified'), and an unattributed claim beside the relay are still held.
+    #[test]
+    fn a_claim_inside_an_attributed_relay_is_not_held_but_a_bare_claim_beside_it_is() {
+        let lines = |r: &str| [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", r, &[])];
+        let held = |tag: &str, r: &str| blocked(&stop(tag, &lines(r), r, &[], json!({})).0).is_some();
+        for (i, r) in [
+            "Lane A reports the worktree is clean and PR 12 is merged.",
+            "According to the lane the build is deployed and tests pass.",
+            "The reviewer's mail says the fix is merged.",
+            "Lane A reports:\n- PR 12 is merged\n- the build is live",
+            "Reported by the worker: all tests pass.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(!held(&format!("ce-relay-allow{i}"), r), "a relay is no claim: {r}");
+        }
+        for (i, r) in [
+            "PR 12 is merged.",
+            "Lane A reports the tree is clean but PR 12 is merged.",
+            "Lane A reports the tree is clean, so PR 12 is merged.",
+            "Lane A reports the tree is clean. PR 12 is merged.",
+            "Lane A reports the tree is clean and I verified PR 12 is merged.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(held(&format!("ce-relay-hold{i}"), r), "must still be held: {r}");
+        }
     }
 
     #[test]
@@ -4383,12 +4461,17 @@ mod claim_evidence_guard {
             assistant("m0", "", &["cat /tmp/old.log"]),
             json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "um00", "content": "142 passed"}]}}),
             assistant("m0b", "done", &[]),
+            json!({"type": "user", "message": {"role": "user", "content": "between"}}),
+            assistant("m0c", "ok", &[]),
             json!({"type": "user", "message": {"role": "user", "content": "again"}}),
             assistant("m1", "", &["tail /tmp/test.log"]),
             answer("test result: ok. 12 passed"),
             assistant("m2", reply, &[]),
         ];
-        assert!(blocked(&stop_unlocked("ce-log-earlier", &earlier, reply, &[], json!({})).0).is_some(), "a figure from an earlier turn is no evidence");
+        assert!(
+            blocked(&stop_unlocked("ce-log-earlier", &earlier, reply, &[], json!({})).0).is_some(),
+            "a figure from a turn beyond claim_evidence.prev_turn_window is no evidence"
+        );
         let off = stop_unlocked("ce-log-off", &ok, reply, &[("ANTIHALL_CLAIM_EVIDENCE_LOG_READ", "0")], json!({})).0;
         assert!(blocked(&off).is_some(), "the switch off restores the earlier reading");
         // the hold names the check that would satisfy it, inside two lines and the advice cap (no details file)

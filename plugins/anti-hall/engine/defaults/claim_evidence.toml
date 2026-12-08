@@ -45,7 +45,7 @@ doc = "Claims the claim-evidence guard let pass because a tool of this turn (cla
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
 [metric.claim_evidence_suppressed]
-doc = "Claim hits the claim-evidence guard let pass, by reason (nonsoftware, featurename, negated, future, hedged, condition, reported, criterion, purpose, instruction, planned, labelled, quoted)."
+doc = "Claim hits the claim-evidence guard let pass, by reason (nonsoftware, featurename, negated, future, hedged, condition, reported, relayed, criterion, purpose, instruction, planned, labelled, quoted)."
 value = { kind = "counter", unit = "claims", labels = ["reason"] }
 
 [claim_evidence.guard_name]
@@ -302,6 +302,32 @@ value = [
 doc = "Log reason for a claim covered by an honest label in its own sentence (ack_res, within claim_evidence.reach_label)."
 value = "labelled"
 
+[claim_evidence.prev_turn_window]
+doc = "How many owner turns BEFORE the current one may hold the check that backs a claim (GH #948, #376): a recap that restates what an earlier turn verified ('is live', 'is merged', 'tests pass') is backed by a matching tool call of the previous turn(s), the same evidence rules as this turn's. 0 = this turn only. Turns are counted at real owner prompts (a task notification or teammate message is no boundary)."
+value = 1
+min = 0
+max = 5
+
+[claim_evidence.relay_reason]
+doc = "Log reason for a claim inside a relay of another party's words (relay_res), judged by the replier as that party's statement, not its own (GH #948)."
+value = "relayed"
+
+[claim_evidence.relay_res]
+doc = "Attribution markers (GH #948): a claim after one of these in its own sentence, in the line that leads into its list, or in its heading, is a relay of another party's words ('Lane A reports the tree is clean and PR 12 is merged', 'according to the lane', 'the reviewer's mail says ...', 'reported by the worker', 'relayed from ...'). The marker needs a third-party subject: a first-person 'I confirmed' is no marker. A break (relay_break_res) between the marker and the claim ends its cover. Quote marks alone are no marker. Regular expressions, case-insensitive, matched against the text before the claim."
+value = [
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|bot|codex|peer|session|primary)\b(?:\s+[\w#-]+){0,2}?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|returned|found|confirms?|confirmed)\b',
+  '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
+  '\b(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|bot|codex)\x27?s?\s+(?:mail|message|report|note|reply|result|summary)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
+  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|bot|codex)\b',
+]
+
+[claim_evidence.relay_break_res]
+doc = "Words after a relay marker (relay_res) that end its cover (GH #948): a contrast ('but', 'however'), a conclusion the replier draws itself ('so', 'therefore'), or the replier itself taking the floor ('I verified', 'we ran', 'I deployed it'). The claim after such a word is judged as the replier's. Regular expressions, case-insensitive, matched against the text between the marker and the claim."
+value = [
+  '\b(?:but|however|although|whereas|yet|so|therefore|thus|hence)\b',
+  '\b(?:i|we)\b',
+]
+
 [claim_evidence.attributed_reason]
 doc = "Log reason for a claim whose paragraph or governing heading attributes the result to another agent and says it was not verified here (#972 wave 2; attribution_res plus unverified_scope_res)."
 value = "attributed"
@@ -355,7 +381,7 @@ min = 0
 max = 50
 
 [claim_evidence.msg_suppressed]
-doc = "Log line for a claim the guard let pass. Placeholders: {reason} why (negated, future, condition, reported, criterion, purpose, instruction, planned, labelled, quoted), {claim} the claim kind, {quote} the words found."
+doc = "Log line for a claim the guard let pass. Placeholders: {reason} why (negated, future, condition, reported, relayed, criterion, purpose, instruction, planned, labelled, quoted), {claim} the claim kind, {quote} the words found."
 value = "suppressed ({reason}): \"{quote}\" ({claim})"
 
 # ---- rule 1: claim needs evidence ---------------------------------------------------------------------------

@@ -194,6 +194,29 @@ function ceReason(sent, hit, prev) {
   return null;
 }
 
+// GH #948: the claim sits in a relay: an attribution marker (claim_evidence.relay_res: 'Lane A reports', 'according to', "<agent>'s mail says")
+// stands before it in its own sentence, in the line that leads into its list, or in its heading, and no break (claim_evidence.relay_break_res:
+// a 'but', or the replier's own 'I verified') comes between the marker and the claim. The text is another party's, so it is no claim of the replier's.
+function ceRelayed(sent, a, scan, at) {
+  var marks = ah.cfg('claim_evidence.relay_res'), brk = ah.cfg('claim_evidence.relay_break_res');
+  if (!Array.isArray(marks) || !marks.length) return false;
+  var sc = ceScope(scan, at), nl = sc.indexOf('\n'), nl2 = sc.indexOf('\n', nl + 1);
+  var text = sc.slice(0, nl2) + '\n' + sent.slice(0, a), last = -1;
+  // a list item in the same paragraph as its lead-in ('Lane A reports:' then '- PR 12 is merged'): the lines up to the first non-item line govern it
+  var lines = scan.slice(0, at).split('\n'), item = ah.cfg('claim_evidence.list_para_re');
+  if (ah.re.find(item, '', sent)) {
+    for (var l = lines.length - 1; l >= 0; l--) {
+      text = lines[l] + '\n' + text;
+      if (!ah.re.find(item, '', lines[l]) && lines[l].trim() !== '') break;
+    }
+  }
+  for (var i = 0; i < marks.length; i++) {
+    var all = ah.re.findAll(marks[i], 'i', text);
+    for (var j = 0; j < all.length; j++) if (all[j][1] > last) last = all[j][1];
+  }
+  return last >= 0 && ceAny(brk, text.slice(last)) === null;
+}
+
 // The first claim of the reply that is stated as fact. EVERY match of every row is judged on its own clause (a skip never reaches the rest
 // of the sentence); a hit whose clause is negated, future/conditional, reported speech or a rule/criterion statement is passed over and
 // pushed to `seen` as [reason, quote, claim id] for the log.
@@ -221,6 +244,7 @@ function ceFindClaim(scan, seen) {
         if (scoped === null) scoped = ceAttributedUnverified(ceScope(scan, at[k].at));
         if (scoped) why = { reason: ah.cfg('claim_evidence.attributed_reason'), chain: false };
       }
+      if (why === null && ceRelayed(sents[k], hits[h][0], scan, at[k].at)) why = { reason: ah.cfg('claim_evidence.relay_reason'), chain: false };
       if (why === null) return { row: row, quote: quote };
       seen.push([why.reason, quote, row.id]);
       if (why.chain && (prev === null || hits[h][1] > prev.end)) prev = { end: hits[h][1], start: ceStart(sents[k], hits[h][0]), reason: why.reason };
@@ -367,30 +391,34 @@ function ceLogReadBacks(claim, tp, tools) {
   return true;
 }
 
-// The tool uses since the last OWNER prompt of the transcript: the evidence walk restarts its tool count at every user line that is
+// The tool uses since the last OWNER prompt of the transcript, plus those of the `back` owner turns before it (claim_evidence.prev_turn_window,
+// GH #948: a check run one turn earlier backs a recap). The evidence walk restarts its tool count at every user line that is
 // no tool result, so a task notification, system reminder or teammate message that lands between a check and the reply made the
 // check vanish ("no matching check run this turn"). A user line that matches block_cap.injected_re (the engine's list of non-owner
-// text) is no turn boundary here. Returns null when the transcript cannot be read.
-function ceToolsSinceOwner(tp) {
+// text) is no turn boundary here. Only turns that start at an owner prompt seen in the window count (its cut-off oldest part never does).
+// Returns null when the transcript cannot be read or holds no owner prompt.
+function ceToolsSinceOwner(tp, back) {
   var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', ah.cfg('claim_evidence.user_line_needle')]);
   if (lines === null) return null;
-  var n = 0, bounded = false, injected = ah.cfg('block_cap.injected_re');
+  var segs = [], injected = ah.cfg('block_cap.injected_re');
   for (var i = 0; i < lines.length; i++) {
     var e;
     try { e = JSON.parse(lines[i]); } catch (x) { continue; }
     var m = e && e.message, c = m && m.content;
     if (!m || (e.type !== 'user' && m.role !== 'user')) {
-      if (Array.isArray(c)) for (var a = 0; a < c.length; a++) if (c[a] && c[a].type === 'tool_use') n++;
+      if (segs.length && Array.isArray(c)) for (var a = 0; a < c.length; a++) if (c[a] && c[a].type === 'tool_use') segs[segs.length - 1]++;
       continue;
     }
     var text = typeof c === 'string' ? c : Array.isArray(c) ? c.map(function (b) { return b && b.type === 'tool_result' ? null : b && typeof b.text === 'string' ? b.text : ''; }).join('\n') : '';
     if (Array.isArray(c) && c.some(function (b) { return b && b.type === 'tool_result'; })) continue;
     if (!text.trim() || ah.re.find(injected, 'i', text)) continue;
-    n = 0;
-    bounded = true;
+    segs.push(0);
   }
   // no owner prompt in the window: the turn's start is unknown, so no earlier tool use may back the reply
-  return bounded ? n : null;
+  if (!segs.length) return null;
+  var sum = 0;
+  for (var k = Math.max(0, segs.length - 1 - Math.max(0, back || 0)); k < segs.length; k++) sum += segs[k];
+  return sum;
 }
 
 // claim_evidence.tool_evidence: true when a tool call of this turn that is not a shell command backs the claim by its OWN success result.
@@ -555,7 +583,6 @@ function decide(p) {
   if (ev === null || ev.unsure || !ev.walked) return 'allow';
   var inLast = ev.lastText !== '' && ceCollapse(reply).indexOf(ceCollapse(ev.lastText)) >= 0;
   var tools = inLast ? ev.toolsThisTurn : ev.toolsAtEnd;
-  if (claim !== null && tools === 0) { var since = ceToolsSinceOwner(tpOpen); if (since !== null && since > 0) tools = since; }
   var cmds = null, what = null, pushKind = null;
   if (done && tools > 0) {
     cmds = ceCommandsErr(tpOpen, tools);
@@ -564,6 +591,11 @@ function decide(p) {
     else if (pushState === 'unchecked' && !ackedState) { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = 'unchecked'; }
   }
   if (what === null && claim !== null) {
+    // the tool calls that may back a claim: this turn's, plus (claim_evidence.prev_turn_window) the previous owner turns' (GH #948)
+    var ctools = tools, win = ah.cfgNum('claim_evidence.prev_turn_window');
+    if (tools === 0 || win > 0) { var since = ceToolsSinceOwner(tpOpen, win); if (since !== null && since > ctools) ctools = since; }
+    if (ctools !== tools) cmds = null;
+    tools = ctools;
     var needs = claim.row.needs;
     if (tools === 0) what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
     else if (needs.length > 0) {
