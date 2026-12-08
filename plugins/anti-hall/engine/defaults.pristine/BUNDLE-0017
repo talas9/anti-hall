@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	141617	542ecde9f39e80055a3bba2622b8958f86c9c687b33833f8f82a01a994d892a2
+task_guards.toml	143813	842288943fa8f24e552662a3de062a8217cd0192dac9b0f2a82a3fce69a766bd
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -580,6 +580,10 @@ value = '^\s*No\s+tasks\s+found\b'
 [taskstate.re_not_found]
 doc = "JavaScript regex source (case-insensitive) of the TaskGet or TaskUpdate result that says one task id does not exist."
 value = '^\s*Task\s*(?:#\S+)?\s*not\s+found\b'
+
+[taskstate.re_create_refused]
+doc = "JavaScript regex source (case-insensitive) of a TaskCreate result that says a PreToolUse hook refused the call (GH #1331). A create whose result text matches made no task and is not counted (the error flag alone is not read: a PostToolUse block after creation sets it on a created task). Empty: no create is dropped."
+value = '^\s*PreToolUse:\S+\s+hook\s+(?:blocking\s+)?error\b'
 
 [taskstate.id_keys]
 doc = "The input fields a task tool call may name its task id in, in order: the harness's `taskId`, then `id`, then `task_id`."
@@ -2674,6 +2678,30 @@ value = "window full ({open}/{max}): T-{n} could not be saved to the backlog."
 doc = "Do instead when the full-window save failed; `{n}` the task."
 value = "keep T-{n} in your own notes and create it again when a window slot frees."
 
+[task_window.what_backlog_unsaved]
+doc = "Block (GH #1331): the task is headed for the backlog (the window has no free slot) and the save failed (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
+value = "T-{n} could not be saved to the backlog store (the write failed; window {open}/{max})."
+
+[task_window.what_save_failed_window]
+doc = "Notice (GH #1331): the task has a free window slot, the save to the task store failed, and the create goes through unsaved; `{n}` the task, `{open}` the live window count, `{max}` the window size. Names the cause."
+value = "T-{n} was not saved to the task store (the write failed; window {open}/{max}); the create goes through unsaved."
+
+[task_window.instead_save_failed_window]
+doc = "Do instead when a window create went through unsaved (GH #1331)."
+value = "run from a git checkout so the store can be written."
+
+[task_window.refused_rel]
+doc = "The stamp file (relative to the home, under paths.base_dir) the task window leaves when it refuses a TaskCreate because the task could not be saved, naming the agent in the create's owner input, and removes at the next create or pair Stop (GH #1331); the pair guard reads it. `{sid}` is the session id."
+value = ".anti-hall/task-window/{sid}.refused"
+
+[task_window.refused_ttl_ms]
+doc = "How long (ms) a refused-create stamp counts for the pair guard (GH #1331); an older stamp is ignored."
+value = 300000
+
+[task_window.refused_actions]
+doc = "The task-window refusal actions (metric task_window labels) that leave the refused-create stamp (GH #1331): only a refusal for a save that failed. A refusal for form, owner, duplicate or drift never does."
+value = ["block_full_unsaved"]
+
 [task_window.what_order]
 doc = "Advisory: a saved backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one."
 value = "T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}]."
@@ -2747,7 +2775,7 @@ doc = "The task-list rules as the skills state them (tasks-reconcile and handove
 value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store."
 
 [metric.task_window]
-doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost)."
+doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
 [task_window.native_store_owner_field]

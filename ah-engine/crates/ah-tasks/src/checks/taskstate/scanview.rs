@@ -4,7 +4,7 @@
 //! number, a TodoWrite replaces the list), so it has its own pass. The work counting of the same hook pass is a rule and lives in
 //! the plugin's script, not here.
 use super::backfill::backfill;
-use super::parse::{Facts, Line, NON_STRING_ID, collect_tool_uses, is_not_found, parse_line};
+use super::parse::{Facts, Line, NON_STRING_ID, collect_tool_uses, create_refused, is_not_found, parse_line};
 use super::tail::{lines_of, read_tail};
 use super::{Since, Task, TaskMap, Unknown, is_non_string_status, kept_status, norm_priority, number_of_digits, priority_field};
 use crate::checks::guardkit::jsre;
@@ -234,6 +234,11 @@ fn scan_lines(lines: &[&str], truncated: bool, path: &str, window: u64, wide: u6
                 }
                 let Some(use_id) = get(it, "tool_use_id").and_then(Value::as_str) else { continue };
                 let text = result_text(it);
+                if create_refused(&text) && prov.iter().any(|(k, _)| k == use_id) {
+                    // a TaskCreate a hook refused or the tool failed made no task (GH #1331)
+                    prov.retain(|(k, _)| k != use_id);
+                    continue;
+                }
                 if let Some(m) = created_re().captures(&text) {
                     let digits = m.get(1).map_or("", |g| g.as_str()).to_string();
                     let n = number_of_digits(&digits);

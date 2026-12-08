@@ -86,8 +86,8 @@ doc = "JavaScript regex source (case-insensitive) of a tool response string that
 value = '^\s*error\b'
 
 [pair_rule.labels]
-doc = "The text of each counter label value: results of pair_rule_observed (named, unnamed, paired_by_task_id, unnamed_no_task, unnamed_ref_unclear, unnamed_closed_task, unnamed_other_owner, unnamed_duplicate_task, unnamed_owner_unverified, unnamed_unverified, paired, unpaired, clean, agent_without_task, inexact_owner), kinds of pair_rule_fired (unnamed, unpaired, agent_without_task, inexact_owner) and reasons of pair_rule_suppressed (subagent, codex, plan_mode, stop_hook_active, omc, no_rows, liveness_unknown)."
-value = { named = "named", unnamed = "unnamed", paired_by_task_id = "paired_by_task_id", unnamed_no_task = "unnamed_no_task", unnamed_ref_unclear = "unnamed_ref_unclear", unnamed_closed_task = "unnamed_closed_task", unnamed_other_owner = "unnamed_other_owner", unnamed_duplicate_task = "unnamed_duplicate_task", unnamed_owner_unverified = "unnamed_owner_unverified", unnamed_unverified = "unnamed_unverified", paired = "paired", unpaired = "unpaired", clean = "clean", agent_without_task = "agent_without_task", inexact_owner = "inexact_owner", subagent = "subagent", codex = "codex", plan_mode = "plan_mode", stop_hook_active = "stop_hook_active", omc = "omc", no_rows = "no_rows", liveness_unknown = "liveness_unknown" }
+doc = "The text of each counter label value: results of pair_rule_observed (named, unnamed, paired_by_task_id, unnamed_no_task, unnamed_ref_unclear, unnamed_closed_task, unnamed_other_owner, unnamed_duplicate_task, unnamed_owner_unverified, unnamed_unverified, paired, unpaired, clean, agent_without_task, inexact_owner), kinds of pair_rule_fired (unnamed, unpaired, agent_without_task, inexact_owner) and reasons of pair_rule_suppressed (subagent, codex, plan_mode, stop_hook_active, omc, no_rows, liveness_unknown, refused_create)."
+value = { named = "named", unnamed = "unnamed", paired_by_task_id = "paired_by_task_id", unnamed_no_task = "unnamed_no_task", unnamed_ref_unclear = "unnamed_ref_unclear", unnamed_closed_task = "unnamed_closed_task", unnamed_other_owner = "unnamed_other_owner", unnamed_duplicate_task = "unnamed_duplicate_task", unnamed_owner_unverified = "unnamed_owner_unverified", unnamed_unverified = "unnamed_unverified", paired = "paired", unpaired = "unpaired", clean = "clean", agent_without_task = "agent_without_task", inexact_owner = "inexact_owner", subagent = "subagent", codex = "codex", plan_mode = "plan_mode", stop_hook_active = "stop_hook_active", omc = "omc", no_rows = "no_rows", liveness_unknown = "liveness_unknown", refused_create = "refused_create" }
 
 [pair_rule.msg_pre_what]
 doc = "The spawn denial: what happened."
@@ -210,12 +210,16 @@ doc = "Answers R-pair delivered (switch on), by hook event and kind (unnamed = a
 value = { kind = "counter", unit = "calls", labels = ["event", "kind"] }
 
 [metric.pair_rule_suppressed]
-doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent)."
+doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent, refused_create = an agent's `owns no task` stepped aside because its TaskCreate could not be saved)."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [pair_rule.sw_backlog]
 doc = "Switch guards.pairRuleBacklog (default on, kill switch, GH #1277). On: the Stop check also counts the tasks the task window saved to its backlog store (state backlog or blocked, an owner named) as open tasks, so an agent whose task is parked in the backlog is paired and the guard never orders a second one the window would park again. Needs guards.taskWindow on to read the store; an absent or unreadable store adds nothing. Off: only the native list counts, as before."
 value = { section = "guards", key = "pairRuleBacklog", type = "boolean", env = "ANTIHALL_PAIR_RULE_BACKLOG", option = "", default = true }
+
+[pair_rule.sw_refused_create]
+doc = "Switch guards.pairRuleRefusedCreate (default on, kill switch, GH #1331). On: when the task window refused an agent's TaskCreate because the task could not be saved (task_window.refused_actions), the next Stop check steps aside from THAT agent's `owns no task` only (the stamp is task_window.refused_rel, newer than task_window.refused_ttl_ms, cleared by the next create or Stop); every other finding still holds the Stop. Off: the refusal is not considered."
+value = { section = "guards", key = "pairRuleRefusedCreate", type = "boolean", env = "ANTIHALL_PAIR_RULE_REFUSED_CREATE", option = "", default = true }
 
 [pair_rule.backlog_id_prefix]
 doc = "Prefix of the id the pairing gives a task read from the task-window backlog store (sw_backlog), so it never equals a native task id."

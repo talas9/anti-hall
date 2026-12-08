@@ -43,6 +43,8 @@ struct Res {
     created: Regex,
     list_empty: Regex,
     not_found: Regex,
+    /// A TaskCreate result a hook refused (GH #1331); `None` when the configured pattern is empty (only the error flag counts).
+    create_refused: Option<Regex>,
     since_status: Regex,
 }
 
@@ -52,6 +54,7 @@ fn res() -> std::sync::Arc<Res> {
         created: jsre::compile(defaults::text("taskstate.re_created"), true),
         list_empty: jsre::compile(defaults::text("taskstate.re_list_empty"), true),
         not_found: jsre::compile(defaults::text("taskstate.re_not_found"), true),
+        create_refused: Some(defaults::text("taskstate.re_create_refused")).filter(|s| !s.is_empty()).map(|s| jsre::compile(s, true)),
         since_status: jsre::compile(defaults::text("taskstate.since_status_re"), true),
     })
 }
@@ -59,6 +62,13 @@ fn res() -> std::sync::Arc<Res> {
 /// `isTaskListEmptyText`.
 pub fn is_list_empty(s: &str) -> bool {
     res().list_empty.is_match(s)
+}
+
+/// Whether a TaskCreate result's text says a PreToolUse hook refused the call (GH #1331): it matches `taskstate.re_create_refused`.
+/// A refused create made no task, so the scan never records it. The error flag is not read: the host may set it on a create a PostToolUse
+/// hook blocked AFTER the task was made, which is still a task.
+pub(super) fn create_refused(txt: &str) -> bool {
+    res().create_refused.as_ref().is_some_and(|r| r.is_match(txt))
 }
 
 /// `isTaskNotFoundText`.
@@ -258,6 +268,11 @@ pub fn reconstruct(lines: &[&str], variant: Variant) -> R<Facts> {
                         result_ids.retain(|(k, _)| *k != tid);
                         prov.retain(|(k, _)| *k != tid);
                     }
+                }
+                if call_name == "TaskCreate" && create_refused(txt) {
+                    // a create the hook refused or the tool failed: no task exists for it, so it stays out of the list (GH #1331)
+                    prov.retain(|(k, _)| k != use_id);
+                    continue;
                 }
                 let m = if call_name == "TaskCreate" { res().created.captures(txt) } else { None };
                 if let Some(m) = m
