@@ -215,25 +215,37 @@ function ceParaStart(t, at) {
 function ceRelayed(sent, a, scan, at) {
   var marks = ah.cfg('claim_evidence.relay_res'), brk = ah.cfg('claim_evidence.relay_break_res');
   if (!Array.isArray(marks) || !marks.length) return false;
-  var text = sent.slice(0, a), item = ah.cfg('claim_evidence.list_para_re'), ps = ceParaStart(scan, at);
+  var text = sent.slice(0, a), item = ah.cfg('claim_evidence.list_para_re'), ps = ceParaStart(scan, at), gov = '';
   // the line right above the paragraph, when it is a heading
   var above = scan.slice(0, ps).replace(/\s+$/, '').split('\n'), head = above[above.length - 1];
   var lines = scan.slice(ps, at).split('\n');
   if (ah.re.find(item, '', sent)) {
-    // a list item: the lines of its paragraph back to the first non-item line (its lead-in) govern it
+    // a list item: the first non-item line above it in its paragraph is its lead-in
     for (var l = lines.length - 1; l >= 0; l--) {
-      if (lines[l].trim() === '') continue;
-      text = lines[l] + '\n' + text;
-      if (!ah.re.find(item, '', lines[l])) break;
+      if (lines[l].trim() === '' || ah.re.find(item, '', lines[l])) continue;
+      if (ceLineRelay(lines[l], marks)) gov = lines[l] + '\n';
+      break;
     }
   }
-  if (ps > 0 && ah.re.find(ah.cfg('claim_evidence.heading_line_re'), '', head)) text = head + '\n' + text;
+  // a heading covers only when its relay verb ends the line ('Lane A reports:'); a verdict after it ('Codex review says GO:') covers nothing
+  if (ps > 0 && ah.re.find(ah.cfg('claim_evidence.heading_line_re'), '', head) && ceLineRelay(head, marks)) gov = head + '\n' + gov;
+  text = gov + text;
   var last = -1;
   for (var i = 0; i < marks.length; i++) {
     var all = ah.re.findAll(marks[i], 'i', text);
     for (var j = 0; j < all.length; j++) if (all[j][1] > last) last = all[j][1];
   }
   return last >= 0 && ceAny(brk, text.slice(last)) === null;
+}
+
+// True when a relay marker (claim_evidence.relay_res) ends `line` (only claim_evidence.relay_line_end_re may follow it).
+function ceLineRelay(line, marks) {
+  var end = ah.cfg('claim_evidence.relay_line_end_re');
+  for (var i = 0; i < marks.length; i++) {
+    var all = ah.re.findAll(marks[i], 'i', line);
+    for (var j = 0; j < all.length; j++) if (ah.re.test(end, '', line.slice(all[j][1]))) return true;
+  }
+  return false;
 }
 
 // The first claim of the reply that is stated as fact. EVERY match of every row is judged on its own clause (a skip never reaches the rest
@@ -415,8 +427,8 @@ function ceLogReadBacks(claim, tp, tools) {
 // no tool result, so a task notification, system reminder or teammate message that lands between a check and the reply made the
 // check vanish ("no matching check run this turn"). A user line that matches block_cap.injected_re (the engine's list of non-owner
 // text) is no turn boundary here. Only turns that start at an owner prompt seen in the window count (its cut-off oldest part never does).
-// Returns null when the transcript cannot be read or holds no owner prompt.
-function ceToolsSinceOwner(tp, back) {
+// Returns the tool count of each owner turn in the window (oldest first), or null when the transcript cannot be read or holds no owner prompt.
+function ceOwnerSegs(tp) {
   var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', ah.cfg('claim_evidence.user_line_needle')]);
   if (lines === null) return null;
   var segs = [], injected = ah.cfg('block_cap.injected_re');
@@ -434,7 +446,11 @@ function ceToolsSinceOwner(tp, back) {
     segs.push(0);
   }
   // no owner prompt in the window: the turn's start is unknown, so no earlier tool use may back the reply
-  if (!segs.length) return null;
+  return segs.length ? segs : null;
+}
+
+// The sum of the last `back + 1` entries of `segs` (ceOwnerSegs).
+function ceSumSegs(segs, back) {
   var sum = 0;
   for (var k = Math.max(0, segs.length - 1 - Math.max(0, back || 0)); k < segs.length; k++) sum += segs[k];
   return sum;
@@ -602,7 +618,8 @@ function decide(p) {
   if (ev === null || ev.unsure || !ev.walked) return 'allow';
   var inLast = ev.lastText !== '' && ceCollapse(reply).indexOf(ceCollapse(ev.lastText)) >= 0;
   var tools = inLast ? ev.toolsThisTurn : ev.toolsAtEnd;
-  if (claim !== null && tools === 0) { var own = ceToolsSinceOwner(tpOpen, 0); if (own !== null && own > 0) tools = own; }
+  var segs; // the owner turns' tool counts, read once (ceOwnerSegs)
+  if (claim !== null && tools === 0) { segs = ceOwnerSegs(tpOpen); var own = segs === null ? 0 : ceSumSegs(segs, 0); if (own > 0) tools = own; }
   var cmds = null, what = null, pushKind = null;
   if (done && tools > 0) {
     cmds = ceCommandsErr(tpOpen, tools);
@@ -614,7 +631,7 @@ function decide(p) {
     // GH #948: a pure recap (this turn made no tool call at all) may be backed by the previous owner turn(s)' checks (claim_evidence.prev_turn_window);
     // a turn that made tool calls is backed by its own, never by an earlier turn's (edits since then may have broken what that turn checked)
     if (tools === 0 && ah.cfgNum('claim_evidence.prev_turn_window') > 0) {
-      var since = ceToolsSinceOwner(tpOpen, ah.cfgNum('claim_evidence.prev_turn_window'));
+      var since = segs === undefined ? null : segs === null ? null : ceSumSegs(segs, ah.cfgNum('claim_evidence.prev_turn_window'));
       if (since !== null && since > 0) { tools = since; cmds = null; }
     }
     var needs = claim.row.needs;

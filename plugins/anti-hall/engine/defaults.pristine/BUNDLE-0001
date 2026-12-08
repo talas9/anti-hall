@@ -628,7 +628,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	53254	bebfc88237163b47edd3f6e017f1e99c290ba377c85ccb7ba437308bdee321ae
+claim_evidence.toml	53797	82304d82362a206529590b500351b099c013db74b2000b60a1e266b274661314
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -774,7 +774,7 @@ value = '^(?:if|when|whenever)\s+(?:you\s+(?:ask|want|like|prefer|need|wish|insi
 
 [claim_evidence.noun_before_re]
 doc = "Text that ends right before a reporting word and makes it a noun, not a verb (strict mode): 'According to the reports CI is green' ('reports' after 'the'), and the replier's own report: 'my rerun shows tests pass' (GH #948). Rust regular expression, case-insensitive, matched against the clause up to the reporting word; it must end with $."
-value = '\b(?:the|a|an|its|this|these|those|our|their|my|your)\s+$|\b(?:my|our)\s+[\w-]+\s+$'
+value = '\b(?:the|a|an|its|this|these|those|our|their|my|your)\s+$|\b(?:my|our)(?:\s+[\w-]+){1,2}\s+$'
 
 [claim_evidence.compound_after_re]
 doc = "Text that starts right after a source word and makes it the start of a compound, not the source itself (strict mode): 'doc-string', 'report-card', 'issue-tracker'. Rust regular expression matched against the text after the source word."
@@ -944,12 +944,16 @@ doc = "Log reason for a claim inside a relay of another party's words (relay_res
 value = "relayed"
 
 [claim_evidence.relay_res]
-doc = "Attribution markers (GH #948): a claim after one of these in its own sentence, in the lead-in line of its list item, or in the heading line directly above its paragraph is a relay of another party's words ('Lane A reports the tree is clean and PR 12 is merged', \"the reviewer's mail says ...\", 'reported by the worker'). A heading or lead-in covers only the paragraph under it. The marker needs a named third-party role and a speech verb: a first-person 'I confirmed' is no marker. A break (relay_break_res) between the marker and the claim ends its cover. Quote marks alone are no marker. Regular expressions, case-insensitive, matched against the text before the claim."
+doc = "Attribution markers (GH #948): a claim after one of these in its own sentence, in the lead-in line of its list item, or in the heading line directly above its paragraph (the line must END at the relay verb, relay_line_end_re) is a relay of another party's words ('Lane A reports the tree is clean and PR 12 is merged', \"the reviewer's mail says ...\", 'reported by the worker'). A heading or lead-in covers only the paragraph under it. The marker needs a named third-party role and a speech verb: a first-person 'I confirmed' is no marker. A break (relay_break_res) between the marker and the claim ends its cover. Quote marks alone are no marker. Regular expressions, case-insensitive, matched against the text before the claim."
 value = [
   '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b(?:\s+[\w#-]+)?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|confirms?|confirmed)\b',
   '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
   '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
 ]
+
+[claim_evidence.relay_line_end_re]
+doc = "What may follow a relay marker (relay_res) at the end of a heading or lead-in line for that line to cover the paragraph under it (GH #1333): only a colon, markup or space ('Lane A reports:', '## Lane A reports'). A verdict after the verb ('Codex review says GO with 2 nits:') makes the line the replier's own summary, not a relay heading. Rust regular expression, matched against the text after the marker."
+value = '^[\s:*_)\x60]*$'
 
 [claim_evidence.relay_break_res]
 doc = "Words after a relay marker (relay_res) that end its cover (GH #948): a contrast ('but', 'however'), a conclusion or next step the replier draws itself ('so', 'then', 'after'), a ';', or the replier taking the floor ('I verified', 'my rerun', 'we ran', 'our run', 'me', 'us'). The claim after such a word is judged as the replier's. Regular expressions, case-insensitive, matched against the text between the marker and the claim."

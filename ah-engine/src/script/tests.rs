@@ -4058,6 +4058,7 @@ mod claim_evidence_guard {
             "Lane A reports:\n- PR 12 is merged\n- the build is live",
             "Reported by the worker: all tests pass.",
             "## Lane A reports\n\nPR 12 is merged.",
+            "Lane A reports:\n\nPR 12 is merged and tests pass.",
         ]
         .iter()
         .enumerate()
@@ -4075,6 +4076,9 @@ mod claim_evidence_guard {
             "Codex review says GO with 2 nits:\n- a\n- b\n\nFixed both and pushed. All tests pass.",
             "Codex review says GO with 2 nits:\n- a\n- b\nFixed both and pushed. All tests pass.",
             "## Lane A reports\n\nPR 12 is merged.\n\nAll tests pass.",
+            "Codex review says GO with 2 nits:\n\nFixed both and pushed. All tests pass.",
+            "Our latest run shows tests pass.",
+            "Lane A reports X; our latest run shows tests pass.",
         ]
         .iter()
         .enumerate()
