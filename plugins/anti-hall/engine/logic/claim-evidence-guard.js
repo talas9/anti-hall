@@ -194,22 +194,41 @@ function ceReason(sent, hit, prev) {
   return null;
 }
 
-// GH #948: the claim sits in a relay: an attribution marker (claim_evidence.relay_res: 'Lane A reports', 'according to', "<agent>'s mail says")
-// stands before it in its own sentence, in the line that leads into its list, or in its heading, and no break (claim_evidence.relay_break_res:
-// a 'but', or the replier's own 'I verified') comes between the marker and the claim. The text is another party's, so it is no claim of the replier's.
+// The offset where the paragraph that holds offset `at` starts (claim_evidence.paragraph_break_re).
+function ceParaStart(t, at) {
+  var br = ah.cfg('claim_evidence.paragraph_break_re'), start = 0, off = 0;
+  for (;;) {
+    var m = ah.re.find(br, '', t.slice(off));
+    if (!m || m[1] <= m[0]) break;
+    var b = off + m[1];
+    if (b > at) break;
+    start = b;
+    off = b;
+  }
+  return start;
+}
+
+// GH #948: the claim sits in a relay: an attribution marker (claim_evidence.relay_res: 'Lane A reports', "<agent>'s mail says") stands before it in
+// its own sentence, in the lead-in line of the list item it belongs to, or in the heading line directly above its paragraph (the heading or
+// lead-in covers that one paragraph, never a later one), and no break (claim_evidence.relay_break_res: 'but', 'so', the replier's own 'I', 'my',
+// a ';') comes between the marker and the claim. The text is another party's, so it is no claim of the replier's.
 function ceRelayed(sent, a, scan, at) {
   var marks = ah.cfg('claim_evidence.relay_res'), brk = ah.cfg('claim_evidence.relay_break_res');
   if (!Array.isArray(marks) || !marks.length) return false;
-  var sc = ceScope(scan, at), nl = sc.indexOf('\n'), nl2 = sc.indexOf('\n', nl + 1);
-  var text = sc.slice(0, nl2) + '\n' + sent.slice(0, a), last = -1;
-  // a list item in the same paragraph as its lead-in ('Lane A reports:' then '- PR 12 is merged'): the lines up to the first non-item line govern it
-  var lines = scan.slice(0, at).split('\n'), item = ah.cfg('claim_evidence.list_para_re');
+  var text = sent.slice(0, a), item = ah.cfg('claim_evidence.list_para_re'), ps = ceParaStart(scan, at);
+  // the line right above the paragraph, when it is a heading
+  var above = scan.slice(0, ps).replace(/\s+$/, '').split('\n'), head = above[above.length - 1];
+  var lines = scan.slice(ps, at).split('\n');
   if (ah.re.find(item, '', sent)) {
+    // a list item: the lines of its paragraph back to the first non-item line (its lead-in) govern it
     for (var l = lines.length - 1; l >= 0; l--) {
+      if (lines[l].trim() === '') continue;
       text = lines[l] + '\n' + text;
-      if (!ah.re.find(item, '', lines[l]) && lines[l].trim() !== '') break;
+      if (!ah.re.find(item, '', lines[l])) break;
     }
   }
+  if (ps > 0 && ah.re.find(ah.cfg('claim_evidence.heading_line_re'), '', head)) text = head + '\n' + text;
+  var last = -1;
   for (var i = 0; i < marks.length; i++) {
     var all = ah.re.findAll(marks[i], 'i', text);
     for (var j = 0; j < all.length; j++) if (all[j][1] > last) last = all[j][1];
@@ -583,6 +602,7 @@ function decide(p) {
   if (ev === null || ev.unsure || !ev.walked) return 'allow';
   var inLast = ev.lastText !== '' && ceCollapse(reply).indexOf(ceCollapse(ev.lastText)) >= 0;
   var tools = inLast ? ev.toolsThisTurn : ev.toolsAtEnd;
+  if (claim !== null && tools === 0) { var own = ceToolsSinceOwner(tpOpen, 0); if (own !== null && own > 0) tools = own; }
   var cmds = null, what = null, pushKind = null;
   if (done && tools > 0) {
     cmds = ceCommandsErr(tpOpen, tools);
@@ -591,11 +611,12 @@ function decide(p) {
     else if (pushState === 'unchecked' && !ackedState) { what = ah.cfg('claim_evidence.msg_pushed_what'); pushKind = 'unchecked'; }
   }
   if (what === null && claim !== null) {
-    // the tool calls that may back a claim: this turn's, plus (claim_evidence.prev_turn_window) the previous owner turns' (GH #948)
-    var ctools = tools, win = ah.cfgNum('claim_evidence.prev_turn_window');
-    if (tools === 0 || win > 0) { var since = ceToolsSinceOwner(tpOpen, win); if (since !== null && since > ctools) ctools = since; }
-    if (ctools !== tools) cmds = null;
-    tools = ctools;
+    // GH #948: a pure recap (this turn made no tool call at all) may be backed by the previous owner turn(s)' checks (claim_evidence.prev_turn_window);
+    // a turn that made tool calls is backed by its own, never by an earlier turn's (edits since then may have broken what that turn checked)
+    if (tools === 0 && ah.cfgNum('claim_evidence.prev_turn_window') > 0) {
+      var since = ceToolsSinceOwner(tpOpen, ah.cfgNum('claim_evidence.prev_turn_window'));
+      if (since !== null && since > 0) { tools = since; cmds = null; }
+    }
     var needs = claim.row.needs;
     if (tools === 0) what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
     else if (needs.length > 0) {

@@ -274,3 +274,4 @@
 {"text": "The reviewer's mail says the fix is merged and tests pass.", "expect": "allow", "source": "gh-948"}
 {"text": "Lane A reports the tree is clean but PR 12 is merged.", "expect": "block", "source": "gh-948"}
 {"text": "Lane A reports the tree is clean. PR 12 is merged.", "expect": "block", "source": "gh-948"}
+{"text": "My rerun shows tests pass.", "expect": "block", "source": "gh-948"}
