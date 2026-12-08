@@ -234,7 +234,7 @@ fn scan_lines(lines: &[&str], truncated: bool, path: &str, window: u64, wide: u6
                 }
                 let Some(use_id) = get(it, "tool_use_id").and_then(Value::as_str) else { continue };
                 let text = result_text(it);
-                if create_refused(it, &text) && prov.iter().any(|(k, _)| k == use_id) {
+                if create_refused(&text) && prov.iter().any(|(k, _)| k == use_id) {
                     // a TaskCreate a hook refused or the tool failed made no task (GH #1331)
                     prov.retain(|(k, _)| k != use_id);
                     continue;

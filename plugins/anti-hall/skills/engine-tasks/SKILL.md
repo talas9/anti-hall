@@ -48,7 +48,6 @@ Task-list, task-lifecycle and dispatch guards.
 - `guards.pairRule` = true: R-pair (task-pair-guard, Claude): pair every task with the named agent working on it
 - `guards.pairRuleBacklog` = true: Switch guards.pairRuleBacklog (default on, kill switch, GH #1277)
 - `guards.pairRuleByTaskId` = true: R-pair by task id (task-pair-guard, Claude): an Agent or Task spawn without a name is accepted...
-- `guards.pairRuleDeadRoot` = true: Switch guards.pairRuleDeadRoot (default on, kill switch, GH #1331)
 - `guards.pairRulePostAdvisory` = false: Switch guards.pairRulePostAdvisory (default off, GH #794)
 - `guards.pairRuleRefusedCreate` = true: Switch guards.pairRuleRefusedCreate (default on, kill switch, GH #1331)
 - `context.taskTrackerChangeOnly` = true: The task tracker's short reminder speaks only on evidence: a substantive prompt while no task is...

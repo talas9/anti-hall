@@ -1712,15 +1712,31 @@ fn a_failed_save_with_a_free_slot_allows_the_create_and_names_the_cause() {
     assert!(blocked(&full) && full.contains("could not be saved to the backlog store") && !full.contains("window full"), "{full}");
 }
 
-/// GH #1331: a refused create leaves the stamp the pair guard reads; a create let through removes it.
+/// GH #1331: only a create refused because its task could not be saved leaves the stamp the pair guard reads (naming the agent in the
+/// create's owner); a refusal for the subject form never does, and any later create clears it.
 #[test]
-fn a_refused_create_leaves_a_stamp_and_an_accepted_one_clears_it() {
+fn only_a_save_failure_refusal_leaves_a_stamp_and_a_later_create_clears_it() {
+    use std::os::unix::fs::PermissionsExt;
     let s = Scratch::new("stamp");
     let stamp = s.home().join(format!(".anti-hall/task-window/{SID}.refused"));
     let out = s.create("Fix the login bug");
     assert!(blocked(&out), "an unformatted subject is refused: {out}");
-    assert!(stamp.exists(), "the refusal is stamped");
-    let ok = s.create("T-1 [P1] Fix the login bug");
-    assert!(!blocked(&ok), "{ok}");
-    assert!(!stamp.exists(), "a create let through clears the stamp");
+    assert!(!stamp.exists(), "a block_format refusal never buys the pair guard's exemption");
+    // a full window whose backlog save fails is refused as unsaved and stamps the agent the create names
+    s.live(&[
+        ("1", "T-1 [P0] a", "pending", ""),
+        ("2", "T-2 [P0] b", "pending", ""),
+        ("3", "T-3 [P1] c", "pending", ""),
+        ("4", "T-4 [P1] d", "pending", ""),
+        ("5", "T-5 [P2] e", "pending", ""),
+    ]);
+    let dir = s.store_path(SID).parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let full = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-9 [P3] Later thing", "description": "d", "owner": "Wake-Worker"})), &[]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked(&full) && full.contains("could not be saved to the backlog store"), "{full}");
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&stamp).expect("an unsaved refusal is stamped")).unwrap();
+    assert_eq!(rec["agent"], "wake-worker", "{rec}");
+    let bad = s.create("Fix the login bug");
+    assert!(blocked(&bad) && !stamp.exists(), "any later create clears the stamp: {bad}");
 }

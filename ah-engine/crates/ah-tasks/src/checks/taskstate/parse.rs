@@ -64,10 +64,11 @@ pub fn is_list_empty(s: &str) -> bool {
     res().list_empty.is_match(s)
 }
 
-/// Whether a TaskCreate result says the call was refused (GH #1331): the result carries the error flag, or its text matches
-/// `taskstate.re_create_refused`. A refused create made no task, so the scan never records it.
-pub(super) fn create_refused(item: &Value, txt: &str) -> bool {
-    get(item, "is_error") == Some(&Value::Bool(true)) || res().create_refused.as_ref().is_some_and(|r| r.is_match(txt))
+/// Whether a TaskCreate result's text says a PreToolUse hook refused the call (GH #1331): it matches `taskstate.re_create_refused`.
+/// A refused create made no task, so the scan never records it. The error flag is not read: the host may set it on a create a PostToolUse
+/// hook blocked AFTER the task was made, which is still a task.
+pub(super) fn create_refused(txt: &str) -> bool {
+    res().create_refused.as_ref().is_some_and(|r| r.is_match(txt))
 }
 
 /// `isTaskNotFoundText`.
@@ -268,7 +269,7 @@ pub fn reconstruct(lines: &[&str], variant: Variant) -> R<Facts> {
                         prov.retain(|(k, _)| *k != tid);
                     }
                 }
-                if call_name == "TaskCreate" && create_refused(it, txt) {
+                if call_name == "TaskCreate" && create_refused(txt) {
                     // a create the hook refused or the tool failed: no task exists for it, so it stays out of the list (GH #1331)
                     prov.retain(|(k, _)| k != use_id);
                     continue;

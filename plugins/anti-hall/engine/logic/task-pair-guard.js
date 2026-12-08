@@ -302,15 +302,10 @@ function prgPost(p, on, home) {
 // ---- Stop ----
 function prgStop(p, on, home) {
   var event = ah.cfg('pair_rule.event_stop');
-  // GH #1331: a working folder with no git entry (and not the home) has no task store: the task window fails open there, so a task that was
-  // never saved there is no reason to hold the Stop
-  if (ah.settings.bool('pair_rule.sw_dead_root') && typeof p.cwd === 'string' && p.cwd.charAt(0) === '/') {
-    var deadRoot = ah.project.repoRoot(p.cwd);
-    if (deadRoot !== null && !tk.storeLive(deadRoot, home)) { prgSuppressed('dead_root'); return 'allow'; }
-  }
-  // GH #1331: the session's latest TaskCreate was refused by the task window: the agent is short of a task because of that refusal, not
-  // because it never tried, so the Stop is not held on it
-  if (ah.settings.bool('pair_rule.sw_refused_create') && tk.refusedFresh(p.session_id)) { prgSuppressed('refused_create'); return 'allow'; }
+  // GH #1331: the agent whose latest TaskCreate the task window refused because the task could not be saved (read once, then cleared: the
+  // exemption covers the next Stop only)
+  var refusedFor = ah.settings.bool('pair_rule.sw_refused_create') ? tk.refusedAgent(p.session_id) : null;
+  if (refusedFor !== null) tk.refusedClear(p.session_id);
   var open = prgOpenTasks(p, home), rows = open === null ? null : tk.pairRows(p);
   if (open === null || rows === null) { prgSuppressed('no_rows'); return 'allow'; }
   open = prgAdopt(open.concat(prgBacklogOwned(p, home)), rows.filter(function (r) { return r.live === true; }));
@@ -318,6 +313,11 @@ function prgStop(p, on, home) {
   if (unknown.length > 0) prgSuppressed('liveness_unknown', unknown.length);
   var res = tk.pairFacts(open, rows);
   var f2 = res.f2, f3 = res.f3;
+  if (refusedFor !== null && f2.length > 0) {
+    // only that agent's `owns no task` is stepped aside; every other finding still holds the Stop
+    var kept = f2.filter(function (a) { return tk.pairLc(a.name) !== refusedFor; });
+    if (kept.length < f2.length) { prgSuppressed('refused_create'); f2 = kept; }
+  }
   var result = f2.length > 0 ? 'agent_without_task' : f3.length > 0 ? 'inexact_owner' : 'clean';
   prgObserved(event, result);
   if (result === 'clean' || !on) return 'allow';

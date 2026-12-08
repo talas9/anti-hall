@@ -1007,32 +1007,32 @@ var tk = {
     if (a !== null && b !== null && a === b) return true;
     return ah.fs.kind((root === '/' ? '' : root) + '/' + ah.cfg('taskkit.git_entry')) !== null;
   },
-  // GH #1331: the per-session stamp the task window leaves when it refuses a TaskCreate (and removes when a later create is let through),
-  // so the pair guard can tell an agent short of a task because the create was refused from one that never tried. The state-relative path,
-  // or null for an unusable session id.
+  // GH #1331: the per-session stamp the task window leaves when it refuses a TaskCreate because the task could not be saved (the actions of
+  // task_window.refused_actions), naming the agent the create was for (its `owner` input). The pair guard reads it so that agent, short of a
+  // task only because of that refusal, is not held on `owns no task`. The state-relative path, or null for an unusable session id.
   refusedRel: function (session) {
     var s = typeof session === 'string' ? session : '';
     if (s === '' || s.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== s) return null;
     return text.render(ah.cfg('task_window.refused_rel'), { sid: s });
   },
-  refusedSet: function (session) {
-    var rel = tk.refusedRel(session);
-    if (rel === null) return false;
-    try { return ah.state.writeAtomic(rel, String(ah.clock.now())) === true; } catch (e) { return false; }
+  refusedSet: function (session, agent) {
+    var rel = tk.refusedRel(session), name = tk.pairLc(agent);
+    if (rel === null || name === '') return false;
+    try { return ah.state.writeAtomic(rel, JSON.stringify({ at: ah.clock.now(), agent: name })) === true; } catch (e) { return false; }
   },
   refusedClear: function (session) {
     var rel = tk.refusedRel(session);
     if (rel === null) return;
     try { if (ah.state.readText(rel) !== null) ah.state.remove(rel); } catch (e) { /* no stamp to clear */ }
   },
-  // true when the session's latest TaskCreate was refused by the task window less than task_window.refused_ttl_ms ago.
-  refusedFresh: function (session) {
+  // The agent (pairing key) whose latest TaskCreate was refused less than task_window.refused_ttl_ms ago, or null.
+  refusedAgent: function (session) {
     var rel = tk.refusedRel(session);
-    if (rel === null) return false;
-    var raw = null;
-    try { raw = ah.state.readText(rel); } catch (e) { return false; }
-    var at = raw === null ? NaN : parseInt(String(raw).trim(), 10);
-    return !isNaN(at) && ah.clock.now() - at < ah.cfgNum('task_window.refused_ttl_ms');
+    if (rel === null) return null;
+    var raw = null, rec = null;
+    try { raw = ah.state.readText(rel); rec = raw === null ? null : JSON.parse(raw); } catch (e) { return null; }
+    if (rec === null || typeof rec !== 'object' || typeof rec.agent !== 'string' || rec.agent === '' || typeof rec.at !== 'number') return null;
+    return ah.clock.now() - rec.at < ah.cfgNum('task_window.refused_ttl_ms') ? rec.agent : null;
   },
   // The rows of the session's task-window store that wait in the backlog (or blocked) under an owner, as open tasks the pairing counts
   // (pair_rule.sw_backlog): a parked task is not a missing one. `st`: the parsed store; `session`: the asking session (a row another session

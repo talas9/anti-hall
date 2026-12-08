@@ -689,9 +689,11 @@ function decide(p, opts, event) {
       return { exact: { code: 2, out: text.blockJson(reason), err: '' } };
     }
     var tw = twPre(p, tool, inp);
-    // GH #1331: the stamp the pair guard reads: a refused create sets it, a create let through clears it
+    // GH #1331: the stamp the pair guard reads: a create refused because its task could not be saved sets it (for the agent it names); any
+    // other create (let through, or refused for its form, owner, duplicate...) clears it, so only a save failure ever buys the exemption
     if (tool === ah.cfg('tasklist_hygiene.create_tool') && twOn()) {
-      if (tw !== null && !tw.notice) tk.refusedSet(p.session_id); else tk.refusedClear(p.session_id);
+      if (tw !== null && !tw.notice && ah.cfg('task_window.refused_actions').indexOf(tw.action) >= 0) tk.refusedSet(p.session_id, typeof inp.owner === 'string' ? inp.owner : '');
+      else tk.refusedClear(p.session_id);
     }
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {

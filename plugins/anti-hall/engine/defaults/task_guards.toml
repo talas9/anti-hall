@@ -238,7 +238,7 @@ doc = "JavaScript regex source (case-insensitive) of the TaskGet or TaskUpdate r
 value = '^\s*Task\s*(?:#\S+)?\s*not\s+found\b'
 
 [taskstate.re_create_refused]
-doc = "JavaScript regex source (case-insensitive) of a TaskCreate result that says a hook refused the call (GH #1331). A create whose result matches, or whose tool_result carries an error flag, made no task and is not counted. Empty: only the error flag counts."
+doc = "JavaScript regex source (case-insensitive) of a TaskCreate result that says a PreToolUse hook refused the call (GH #1331). A create whose result text matches made no task and is not counted (the error flag alone is not read: a PostToolUse block after creation sets it on a created task). Empty: no create is dropped."
 value = '^\s*PreToolUse:\S+\s+hook\s+(?:blocking\s+)?error\b'
 
 [taskstate.id_keys]
@@ -2347,12 +2347,16 @@ doc = "Do instead when a window create went through unsaved (GH #1331)."
 value = "run from a git checkout so the store can be written."
 
 [task_window.refused_rel]
-doc = "The stamp file (relative to the home, under paths.base_dir) the task window leaves when it refuses a TaskCreate and removes when a later create is let through (GH #1331); the pair guard reads it. `{sid}` is the session id."
+doc = "The stamp file (relative to the home, under paths.base_dir) the task window leaves when it refuses a TaskCreate because the task could not be saved, naming the agent in the create's owner input, and removes at the next create or pair Stop (GH #1331); the pair guard reads it. `{sid}` is the session id."
 value = ".anti-hall/task-window/{sid}.refused"
 
 [task_window.refused_ttl_ms]
 doc = "How long (ms) a refused-create stamp counts for the pair guard (GH #1331); an older stamp is ignored."
-value = 1800000
+value = 300000
+
+[task_window.refused_actions]
+doc = "The task-window refusal actions (metric task_window labels) that leave the refused-create stamp (GH #1331): only a refusal for a save that failed. A refusal for form, owner, duplicate or drift never does."
+value = ["block_full_unsaved"]
 
 [task_window.what_order]
 doc = "Advisory: a saved backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one."
