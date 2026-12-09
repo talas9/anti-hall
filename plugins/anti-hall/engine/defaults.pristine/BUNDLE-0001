@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	14713	579698a1835822f2249e8e726c19813484d56c85444c25f2a1adf30908009ad1
+auto_rotate.toml	14712	0b8366e28b82cd33ad333d30b3c223f15a706e1c3ed7716a5b7bdf54e1d7e258
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
@@ -408,7 +408,7 @@ value = "auto-rotate"
 
 [auto_rotate.doctor_off]
 doc = "Doctor text when the switch is off."
-value = "off (autoRotate.enabled is false; enable it to let a large, quiet Orca chat session clear itself)"
+value = "off (autoRotate.enabled is false; enable it to let a large, idle Orca chat session clear itself)"
 
 [auto_rotate.doctor_on]
 doc = "Doctor text when the switch is on. Placeholders: {pct}, {last}."

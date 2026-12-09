@@ -258,7 +258,7 @@ value = "auto-rotate"
 
 [auto_rotate.doctor_off]
 doc = "Doctor text when the switch is off."
-value = "off (autoRotate.enabled is false; enable it to let a large, quiet Orca chat session clear itself)"
+value = "off (autoRotate.enabled is false; enable it to let a large, idle Orca chat session clear itself)"
 
 [auto_rotate.doctor_on]
 doc = "Doctor text when the switch is on. Placeholders: {pct}, {last}."

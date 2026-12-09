@@ -14517,7 +14517,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.doctor_label` | `auto-rotate` |  |  | Doctor line label of the auto-rotate state. |
 | `auto_rotate.doctor_last` | `{outcome} for chat {id} at {iso}` |  |  | Doctor text of the last rotation. Placeholders: {outcome}, {id}, {iso}. |
 | `auto_rotate.doctor_never` | `none` |  |  | Doctor text of the last rotation when there is none. |
-| `auto_rotate.doctor_off` | `off (autoRotate.enabled is false; enable it to let a large, quiet Orca chat s...` |  |  | Doctor text when the switch is off. |
+| `auto_rotate.doctor_off` | `off (autoRotate.enabled is false; enable it to let a large, idle Orca chat se...` |  |  | Doctor text when the switch is off. |
 | `auto_rotate.doctor_on` | `on (pct {pct}); last rotation: {last}` |  |  | Doctor text when the switch is on. Placeholders: {pct}, {last}. |
 | `auto_rotate.env_forward` | `4 entries` |  |  | The environment the executor gives the harness op: the session's own id and the chat mark (taken from the request file after the id check), never anything else from the file. |
 | `auto_rotate.file_ext` | `.json` |  |  | File ending of requests and markers. |
