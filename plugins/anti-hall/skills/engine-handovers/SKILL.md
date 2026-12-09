@@ -12,6 +12,7 @@ Handover, resume and compaction guards.
 | Verb | What it does | Roles |
 |---|---|---|
 | `ah-engine handovers` | `<index\|check\|search> [query] [--project <dir>] [--registered] [--force] [--limit <n>]` The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a... | main, codex, workspace, subagent (owner args: --registered, --force) |
+| `ah-engine auto-rotate` | `[--home <dir>]` Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its... | main, codex |
 
 ## Guards
 

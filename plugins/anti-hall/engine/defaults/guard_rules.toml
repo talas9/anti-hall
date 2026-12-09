@@ -310,7 +310,7 @@ value = "Rules the engine states"
 
 [guard_rules.skill_intro]
 doc = "Lead-in of the rules section in the engine-guards skill."
-value = "Essential rules appear in the session-start digest. The setting beside each tier controls the rule. A guard enforces each rule unless it is marked instruction only: no check blocks such a rule, so following it is up to you."
+value = "Essential rules are in the session-start digest. The setting beside a tier switches the rule. A guard enforces each rule unless it is marked instruction only (no check blocks it; following it is up to you)."
 
 [guard_rules.skill_unenforced]
 doc = "Appended to the tier of a rule row with enforced = false (guard_rules.rules): an instruction to agents that no check blocks."
@@ -330,7 +330,7 @@ value = "Why: {why}"
 
 [guard_rules.skill_instead]
 doc = "Label in front of a rule's instead. Placeholder: {instead}."
-value = "Instead: {instead}"
+value = "Fix: {instead}"
 
 [guard_rules.sw_digest]
 doc = "Where the rule-digest on/off switch is read from (context.ruleDigest, default on): off keeps the digest out of the session-start and post-compact context."
