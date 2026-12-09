@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-actions.toml	3101	2b37b819bcd69a0b54e94e6b37d1e9c18761ee9eb1f7c7b9240827cbec8fbf8e
+actions.toml	3176	6b86a162db94c52776b71139bcbde2107a256f5bb38cc11c112869fb4598ad0b
 # ah-engine shipped defaults for the action log and its report (src/actlog): every ACTING feature (the stall nudges and
 # escalations, the merge-readiness notice and the optional auto-merge) records each action it takes or refuses, and the mistake
 # signals that show later it was wrong, so a mistake is measurable. Format: see the header of engine.toml.
@@ -39,7 +39,7 @@ min = 10
 
 [actions.features]
 doc = "The acting features that record into the log, with the actions and the mistake kinds each can have. The report lists exactly these; a record of another feature is still counted, under its own name."
-value = { stall = { actions = ["poke", "escalate"], mistakes = ["nudge_no_change", "escalation_then_active", "escalation_dismissed"] }, merge_ready = { actions = ["notify", "merge"], mistakes = ["merged_then_reverted", "base_ci_red_after_merge"] } }
+value = { stall = { actions = ["poke", "escalate"], mistakes = ["nudge_no_change", "escalation_then_active", "escalation_dismissed"] }, merge_ready = { actions = ["notify", "merge"], mistakes = ["merged_then_reverted", "base_ci_red_after_merge"] }, auto_rotate = { actions = ["clear"], mistakes = ["clear_not_confirmed"] } }
 
 [actions.report_digits]
 doc = "Decimal places of the success and mistake rates in the report."

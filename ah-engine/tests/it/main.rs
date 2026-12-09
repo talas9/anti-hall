@@ -42,6 +42,7 @@ mod uncommitted_task_nudge;
 mod agent_cli;
 mod agent_scan_kept;
 mod archived_children;
+mod auto_rotate_e2e;
 mod cascade_judge;
 mod cli_pipe;
 mod client_no_hooks;

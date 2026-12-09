@@ -34,6 +34,7 @@ mod logs;
 mod orphans;
 mod plugin;
 mod render;
+mod rotate;
 mod runtime;
 mod selftest;
 mod stores;
@@ -623,6 +624,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
         crate::metrics::bump_shared("doctor_statusline_skipped", &[]);
     }
     ctxpct::check(&mut doc, &ctx.home);
+    rotate::section(&mut doc, &ctx);
     devswarm::section(&mut doc, &ctx, root_path);
     system::harness_section(&mut doc);
     let absent: Vec<&str> = [detect::omc_section(&mut doc, &ctx), detect::codex_section(&mut doc, &ctx, root_path)].into_iter().flatten().collect();

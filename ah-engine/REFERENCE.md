@@ -69,6 +69,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `back` | `` | no | implemented | End AFK mode and print each session's digest: the checklist bullets after the AFK marker in its progress file, with the percentage of [x] bullets. |
 | `mcp-reaper` | `run [--dry-run]` | no | implemented | The standalone MCP orphan reaper as an engine command: `run` makes one sweep (the scheduled job `mcp_reaper` runs it every mcp_reaper.job_every_ms), `--dry-run` logs what it would reap and signals nothing. It does nothing while maintenance.mcpReaperJob is off, on auto until the Node reaper's opt-in was carried over (`ah-engine units heal`), and while a Node reaper unit is still installed, so the reaper never runs twice. Prints one JSON line. |
 | `refresh` | `[--force] [--home <dir>]` | no | implemented | Handle the pending session-cache refresh requests the SessionStart checks wrote (L06): the remote-latest release tag (version-alert), the Claude Code and DevSwarm CLI versions (the drift probes) and the reload repair (repair-on-reload), each as a bounded subprocess; `--force` runs every probe whether requested or not (never the repair unless requested). Prints one result per probe. The scheduler runs it every refresh.every_ms. |
+| `auto-rotate` | `[--home <dir>]` | no | implemented | Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its delay, re-check that the session's own Orca chat is idle, write the rotation marker, send `/clear` to that chat through the harness op `session.clear`, and record the outcome (ledger, metric, event log); also mark a sent rotation that no SessionStart(clear) confirmed within auto_rotate.verify_timeout_ms as unverified. Never retries a send. The scheduler runs it every auto_rotate.tick_ms. |
 | `engine-update` | `--from <file> [--sha256 <x>] [--yes] \| --channel <stable\|dev> \| --rollback \| --auto [--dry-run] [--no-restart]` | no | implemented | Update the engine binary: runs the thin client's updater (ah-engine update) with the given arguments (--from FILE [--sha256 X] [--yes] \| --channel stable\|dev \| --rollback \| --auto \| --dry-run). The engine itself does no network access. |
 | `post-update-check` | `[--dry-run] [--expect-sha <sha256>]` | no | implemented | The step every update ends with: verify exactly one live engine runs the installed binary (sha, path, answers status and a ping inside its budget), stop stale and scratch daemons and duplicate watchers by verified pid (never pkill), let watchers on a replaced binary re-execute themselves, report servers on an old binary, and clean old binary copies, dead pid files, a dead socket and dead temp files. --dry-run reports and changes nothing. Exit 0 verified, 1 not. |
 | `units` | `<status\|install\|heal\|uninstall> [--dry-run] [--bin <path>]` | no | implemented | The engine's service units: `status` lists the engine unit and the units the Node installers wrote, with whether the engine runs their duty; `install` writes (or refreshes) the one unit that keeps `ah-engine serve` running (launchd on macOS, a systemd user service and timer on Linux) and loads it; `heal` installs and then retires each Node unit whose duty the engine runs (the MCP reaper when its job is on, the DevSwarm supervisor and ingest when devswarm_sup.mode / devswarm_ingest.mode is engine); `uninstall` unloads the engine unit. `--dry-run` reports and changes nothing; `--bin <path>` names the engine binary the unit runs. A removed unit file is moved into the state directory, never deleted. A retired unit that comes back is recorded as a mistake and left alone. |
@@ -121,7 +122,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--from-local` | `update` | Use the local checkout or branch as the source. |
 | `--glob` | `devswarm` | Path glob a workspace is allowed to touch (`devswarm scope add`). |
 | `--global` | `install-codex` | Install into the home directory instead of the current project (`install-codex`). |
-| `--home` | `audit`, `doctor`, `migrate`, `refresh` | Home directory to use instead of the real one (scratch-HOME runs). |
+| `--home` | `audit`, `doctor`, `migrate`, `refresh`, `auto-rotate` | Home directory to use instead of the real one (scratch-HOME runs). |
 | `--hook-bin` | `update` | Use this ah-hook binary for an operator routine. |
 | `--host` | `docs`, `gen-hooks`, `hook` | The host the output is for: `claude` or `codex`. |
 | `--id` | `devswarm`, `workspace` | Workspace id (`devswarm`, `mesh`). |
@@ -212,6 +213,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_ACK_TIMEOUT_MS` | `storage.ack_timeout_ms` | How long a request waits for its write to commit before it is answered with an error (the client then retries or spools; the write id makes a late commit harmless); kept below client.ctl_timeout_ms so the client hears the error. |
 | `AH_ENGINE_AGENT_TICK_MS` | `schedule.agent_tick_ms` | Interval of the agent_tick job; 0 turns the tracker's ticks off. |
 | `AH_ENGINE_ALLOCATOR` |  | Selects the daemon's allocator: jemalloc (default) or system. The client sets it from `diagnostics.allocator` on the daemon it spawns, unless it is already set; the daemon reads it before its first allocation. Environment variable the client sets on the daemon it spawns to select the allocator (the daemon reads it before its first allocation). An existing value in the client's own environment wins. |
+| `AH_ENGINE_AUTO_ROTATE_MS` | `auto_rotate.tick_ms` | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `AH_ENGINE_AUTO_UPDATE` |  | Read by `ah-hook update --auto`: off, stable or dev overrides the `engine.autoUpdate` setting for one run. |
 | `AH_ENGINE_BACKUP_MS` | `schedule.backup_ms` | Interval of the backup job (D27); 0 (the default) turns it off. |
 | `AH_ENGINE_BIN` |  | Test-only: the engine binary the thin client runs instead of the installed one. The thin client ignores it unless AH_WRAPPER_TEST=1 is also set, so a stray value can never turn the safety net into a silent allow. Test-only: environment variable that replaces the engine binary (honoured only when the test flag is set). |
@@ -385,6 +387,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `limit-conserve-inject` | UserPromptSubmit: injects the limit-conservation directive while conservation is on or a usage bucket is at the threshold (account-switch guard and emit-dedupe as in Node), else an empty context; defers only what JavaScript could read differently. |
 | `auto-handover` | UserPromptSubmit: the threshold fire, the soft advisory, the milestone nag, the latch re-arm and the post-handover gate with its backstop, latch and inferred-window writes as in Node; defers the gate on a prompt with text (Node logs a Jev decision row there) and what JavaScript could read differently. |
 | `auto-handover-pause-nag` | Stop: the Stop-side fire with the decisive good-point line, the pause nag (step, quiet window, open tasks, recent spawns, handover freshness) and the re-arm, latch writes as in Node; defers only what JavaScript could read differently. |
+| `auto-rotate` | Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default. |
 | `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing. |
 | `compact-advice-guard` | Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently. |
 | `version-alert` | SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh. |
@@ -2114,8 +2117,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `schedule.action_args` | `4 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
-| `schedule.actions` | `19 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
+| `schedule.action_args` | `5 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
+| `schedule.actions` | `20 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
 | `schedule.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing. |
 | `schedule.backup_ms` | `0` | `AH_ENGINE_BACKUP_MS` | ms | Interval of the backup job (D27); 0 (the default) turns it off. |
 | `schedule.child_counts_env` | `AH_ENGINE_CHILD_COUNTS` |  |  | Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it. |
@@ -2128,8 +2131,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `schedule.procwatch_ms` | `30000` | `AH_ENGINE_PROCWATCH_MS` | ms | Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off. |
 | `schedule.run_wait_ms` | `5000` |  | ms | How long `schedule run <job>` waits for the run it asked for before answering that it is still running; below daemon.stuck_ms. |
 | `schedule.shadow_report_ms` | `86400000` | `AH_ENGINE_SHADOW_REPORT_MS` | ms | Interval of the daily Node-shadow agreement report job; 0 turns it off. |
-| `schedule.skip_without_work` | `gh_poll, refresh, jev_arrival` |  |  | Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs. |
-| `schedule.subprocess_actions` | `10 items` |  |  | Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started. |
+| `schedule.skip_without_work` | `gh_poll, refresh, jev_arrival, auto_rotate` |  |  | Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs. |
+| `schedule.subprocess_actions` | `11 items` |  |  | Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started. |
 | `schedule.telemetry_rollup_ms` | `86400000` | `AH_ENGINE_TELEMETRY_ROLLUP_MS` | ms | Interval of the telemetry rollup job (D78); 0 turns it off. |
 | `schedule.test_sleep_argv` | `sleep, 3600` |  |  | Command the test-only `test_sleep` action runs (accepted only when the test-hooks variable is set), to exercise timeouts. |
 | `schedule.tick_ms` | `1000` | `AH_ENGINE_TICK_MS` | ms | Longest the ticker sleeps between checks; it wakes earlier when a job is due sooner or `schedule run` asks. |
@@ -3258,7 +3261,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PreToolUse` | `37 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `21 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
-| `dispatch.hooks_claude_Stop` | `18 items` |  |  | The claude Stop hook entries, in dispatch order. |
+| `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SubagentStart` | `4 entries, 4 entries` |  |  | The claude SubagentStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SubagentStop` | `4 entries` |  |  | The claude SubagentStop hook entries, in dispatch order. |
 | `dispatch.hooks_claude_TaskCompleted` | `4 entries` |  |  | The claude TaskCompleted hook entries, in dispatch order. |
@@ -9563,7 +9566,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.check_scope` | `(function () {\n{source}\n;return typeof {entry} === 'function' ? {entry} : u...` |  |  | How a check's own files (its includes, then its script, joined by newlines) are evaluated in the one context a worker thread shares between all checks: as the body of a function, so the check's top-level declarations (its entry and helpers) stay private to it while the lib files are evaluated once per thread. The value it evaluates to must be the check's entry function. Placeholders: {entry} (script.entry), {source}. Measured 2026-10-09 (DECISIONS.md 1.111, one thread, the 16 shipped scripts): a context per check held 3.3 MB of interpreter heap (about 150 KB per check for the intrinsics, host bindings and lib files again), one shared context 1.0 MB. |
 | `script.cut_at_request_deadline` | `1` | `AH_ENGINE_SCRIPT_CUT_AT_DEADLINE` |  | 1 = a scripted check still running when its request's client stops waiting (client.deadline_ms minus daemon.reply_slack_ms) is interrupted there, and a check not yet started by then is not started: each such entry takes its check's failure policy while the entries answered in time keep the engine's answer, so a loaded machine costs single checks instead of the whole event (before, the reply came after the client had given up). Not counted as a script error. A check whose failure mode is closed (script.failure_mode_by_check) keeps only its own limit on a guard event. 0 = the checks run to their own limits whatever the client's deadline (the Node parity harness sets AH_ENGINE_SCRIPT_CUT_AT_DEADLINE=0 so its daemon answers every case, however loaded the machine). |
 | `script.enabled` | `1` | `AH_ENGINE_SCRIPT` |  | 1: a check whose script exists runs the script instead of its compiled port; 0: the compiled port always runs (the parity baseline). |
-| `script.engine_only_checks` | `90 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
+| `script.engine_only_checks` | `91 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
 | `script.entry` | `decide` |  |  | Global function a check script defines; it is called with the hook payload and returns the verdict. |
 | `script.exec_max_calls` | `64` |  |  | Most `ah.exec` runs one script call may start; past it the call answers null. |
 | `script.exec_output_max_bytes` | `4194304` |  | bytes | Largest stdout (and, separately, stderr) `ah.exec` hands back; the rest is cut and `truncated` is set. |
@@ -10002,9 +10005,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `503 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `509 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
-| `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
+| `settings_cli.sections` | `25 items` |  |  | The settings sections in display order: key, label, description. |
 
 ### webapi.toml / webapi
 
@@ -11774,7 +11777,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `actions.features` | `2 entries` |  |  | The acting features that record into the log, with the actions and the mistake kinds each can have. The report lists exactly these; a record of another feature is still counted, under its own name. |
+| `actions.features` | `3 entries` |  |  | The acting features that record into the log, with the actions and the mistake kinds each can have. The report lists exactly these; a record of another feature is still counted, under its own name. |
 | `actions.file` | `actions.ndjson` |  |  | The action log (one JSON line per action, refusal, mistake signal or follow-up result), relative to the engine state directory. |
 | `actions.followup_cap` | `500` |  |  | The most pending follow-ups kept per feature (the oldest are dropped first, each with a logged follow-up record that says it expired). |
 | `actions.followups_file` | `actions-followups-{feature}.json` |  |  | The pending follow-ups of one feature ({feature} is filled in), relative to the engine state directory: checks made some time after an action to see whether it was a mistake. |
@@ -14497,6 +14500,83 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `refresh.tag_remote` | `https://github.com/talas9/anti-hall` |  |  | The remote the version probe asks first (live network). |
 | `refresh.version_arg` | `--version` |  |  | The argument that makes a CLI print its version. |
 
+### auto_rotate.toml / auto_rotate
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `auto_rotate.act_action` | `clear` |  |  | The action word of the clear in the action log. |
+| `auto_rotate.act_failed` | `failed` |  |  | The action-log outcome of a send the harness refused or that failed. |
+| `auto_rotate.act_feature` | `auto_rotate` |  |  | The feature name of auto-rotate in the action log (it is also a row of actions.features). |
+| `auto_rotate.act_in_doubt` | `in_doubt` |  |  | The action-log outcome of a send that timed out or was killed (it may have gone out). |
+| `auto_rotate.act_mistake` | `clear_not_confirmed` |  |  | The mistake kind of a send that no SessionStart(source clear) confirmed in time. |
+| `auto_rotate.act_ok` | `ok` |  |  | The action-log outcome of a send the harness accepted. |
+| `auto_rotate.auto_kind` | `rotate` |  |  | The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml). |
+| `auto_rotate.cancel_slack_ms` | `10000` |  | ms | A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request. |
+| `auto_rotate.cap_outcomes` | `sent, send_failed, in_doubt` |  |  | The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour: every attempt that may have reached the chat, a failed or in-doubt send included, so a failing send cannot repeat without bound. Counted by the Stop check and again by the executor. |
+| `auto_rotate.cap_window_ms` | `3600000` |  | ms | The window the per-hour cap counts sends in. |
+| `auto_rotate.chat_entrypoint` | `2 entries` |  |  | The transcript field that names the entrypoint a session was started through, and the one value the Orca chat surface writes there. A transcript that names any other entrypoint (a `claude -p` child that inherited the chat's environment, the SDK, a terminal CLI) is not the chat's own session: its Stop is ignored, and never cancels the parent's pending request. A transcript with no such field is not judged by this check. |
+| `auto_rotate.chat_kind` | `chat` |  |  | The agent kind (`agent list`, harness field `kind`) the clear may target. |
+| `auto_rotate.detail_cap` | `300` |  |  | The most characters of a failure detail kept in a ledger line or log. |
+| `auto_rotate.dir` | `.anti-hall/auto-rotate` |  |  | Where the check writes requests and the executor writes markers, the ledger and its record, relative to the home directory. |
+| `auto_rotate.doctor_label` | `auto-rotate` |  |  | Doctor line label of the auto-rotate state. |
+| `auto_rotate.doctor_last` | `{outcome} for chat {id} at {iso}` |  |  | Doctor text of the last rotation. Placeholders: {outcome}, {id}, {iso}. |
+| `auto_rotate.doctor_never` | `none` |  |  | Doctor text of the last rotation when there is none. |
+| `auto_rotate.doctor_off` | `off (autoRotate.enabled is false; set it to true to let a large, idle Orca ch...` |  |  | Doctor text when the switch is off. |
+| `auto_rotate.doctor_on` | `on (pct {pct}); last rotation: {last}` |  |  | Doctor text when the switch is on. Placeholders: {pct}, {last}. |
+| `auto_rotate.env_forward` | `4 entries` |  |  | The environment the executor gives the harness op: the session's own id and the chat mark (taken from the request file after the id check), never anything else from the file. |
+| `auto_rotate.file_ext` | `.json` |  |  | File ending of requests and markers. |
+| `auto_rotate.handled_file` | `handled.json` |  |  | The executor's record of the newest request it handled per chat id (`{"<id>": <requestedAt>}`), relative to the directory. |
+| `auto_rotate.harness` | `orca` |  |  | The harness whose chat surface can be cleared. Any other harness (or none) keeps the advisory. |
+| `auto_rotate.id_re` | `^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$` |  |  | What the session's own chat id must look like (it becomes a file name and a CLI selector, so nothing else is accepted). |
+| `auto_rotate.identity_field` | `session_id` |  |  | The harness identity field that names the session's OWN chat (an environment-backed field; harness/orca.toml [identity]). |
+| `auto_rotate.idle_states` | `done` |  |  | The agent states (`agent list`, harness field `state`) that count as idle: only then is the clear sent. |
+| `auto_rotate.ledger_file` | `ledger.ndjson` |  |  | The append-only rotation ledger (one JSON line per outcome), relative to the directory. Never deleted. |
+| `auto_rotate.ledger_tail_bytes` | `65536` |  | bytes | How many bytes of the end of the ledger the cap count reads. |
+| `auto_rotate.lock_boot_slop_s` | `5` |  | s | Seconds of slack when comparing a lock holder's start time with the boot time. |
+| `auto_rotate.lock_file` | `run.lock` |  |  | The run lock (Node lock protocol), relative to the directory, so a manual run and the job never handle a request twice. |
+| `auto_rotate.lock_reclaim_stale_ms` | `10000` |  | ms | A lock-reclaim marker older than this is taken over. |
+| `auto_rotate.lock_release_step_ms` | `20` |  | ms | The pause between release tries. |
+| `auto_rotate.lock_release_tries` | `3` |  |  | How many times releasing the run lock is tried. |
+| `auto_rotate.lock_stale_ms` | `90000` |  | ms | A run lock older than this is taken over (longer than the job's timeout). |
+| `auto_rotate.lock_step_ms` | `50` |  | ms | The pause between tries for the run lock. |
+| `auto_rotate.lock_wait_ms` | `0` |  | ms | How long a run waits for a held run lock before giving up (the next tick tries again). |
+| `auto_rotate.log_kind` | `auto-rotate` |  |  | Engine log kind of every auto-rotate action. |
+| `auto_rotate.marker_max_age_ms` | `900000` |  | ms | handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear. |
+| `auto_rotate.marker_prefix` | `marker-` |  |  | File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path. |
+| `auto_rotate.metric` | `auto_rotate_total` |  |  | The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, cancelled, off, marker_failed, verified, unverified. |
+| `auto_rotate.msg_action` | `auto-rotate {id}: {outcome} {detail}` |  |  | The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}. |
+| `auto_rotate.msg_busy` | `auto-rotate: another run is in progress` |  |  | Printed when another run holds the run lock. |
+| `auto_rotate.msg_handled_unwritten` | `request record not written` |  |  | The detail when the record of the handled request could not be written before the send (nothing is sent). |
+| `auto_rotate.msg_marker_unwritten` | `marker not written` |  |  | The detail when the rotation marker could not be written (nothing is sent). |
+| `auto_rotate.msg_no_handover` | `no handover file` |  |  | The detail of a request whose handover file is gone or not an absolute path (nothing is sent). |
+| `auto_rotate.msg_no_home` | `auto-rotate: no home directory` |  |  | Printed when no home directory is known. |
+| `auto_rotate.msg_unverified` | `no SessionStart(clear) within {ms} ms of the send` |  |  | The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout. |
+| `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
+| `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
+| `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
+| `auto_rotate.outcomes` | `20 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
+| `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
+| `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
+| `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
+| `auto_rotate.set_delay_ms` | `9 entries` |  |  | The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn. |
+| `auto_rotate.set_enabled` | `8 entries` |  |  | The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default ON (owner-approved 2026-12-09). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory. |
+| `auto_rotate.set_max_per_hour` | `9 entries` |  |  | The autoRotate.maxPerHour setting: the most clears sent in any hour (the loop breaker). |
+| `auto_rotate.set_max_tokens` | `9 entries` |  |  | The autoRotate.maxTokens setting: an absolute token ceiling that also allows a rotation (0 means none). The effective value is never below autoHandover.maxTokens when that is set. |
+| `auto_rotate.set_pct` | `10 entries` |  |  | The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first. |
+| `auto_rotate.set_verify_timeout_ms` | `9 entries` |  |  | The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified. |
+| `auto_rotate.skip_name` | `auto-rotate` |  |  | The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested. |
+| `auto_rotate.statuses` | `4 entries` |  |  | The words of a rotation marker's `status`: pending (written before the send), sent (the harness accepted it, or it may have), failed (refused: handover-resume ignores it), consumed (handover-resume used it). One list for the executor (Rust), the Stop check and handover-resume (JavaScript). |
+| `auto_rotate.structured_env` | `2 entries` |  |  | The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1. |
+| `auto_rotate.summary` | `Stop (Claude main session, Orca chat only): when context is at or above autoR...` |  |  | One-line description of the auto-rotate check in the generated reference. |
+| `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
+| `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
+
+### auto_rotate.toml / job
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `job.auto_rotate` | `11 entries` |  |  | Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0. |
+
 ### engine_update.toml / engine_update
 
 | Key | Default | Env override | Unit | What it is |
@@ -16819,7 +16899,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `26 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `27 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 
@@ -17752,6 +17832,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `ingest_drops` | counter | paths | reason | Paths found as ingest projects that were not drained, counted when the reason is first seen or changes, by reason. |
 | `wake_watch_coalesced` | counter | wakes | role | New-mail wake lines the wake-watch held back because the workspace had not read the mail of its previous wake yet (GH #884, devswarm.wakeWatchCoalesce), by watcher role. Each is a woken turn not spent. |
 | `wake_watch_rebin` | counter | lines | line | #968: lines a binary-replace restart of the wake-watch sent to the engine log instead of the Monitor stream (wake_watch.rebin_quiet), by line: restart_quiet (the restart notice), arm_quiet (the successor's arm line). |
+| `auto_rotate_total` | counter | steps | outcome | Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_doubt (the send timed out or was killed: it may have gone out, so it is verified like a send), in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs). |
 | `engine_currency_check` | counter | checks | result | Engine currency checks (diagnostics.engineCurrency on, a checkout set), by result: ok, behind, files_differ, unreadable. |
 | `auto_handover_hint` | counter | prompts | host | Prompts that asked for a handover in plain words and got the handover skill and path line (autoHandover.promptHint), by host. |
 | `auto_handover_quiet_omc` | counter | checks |  | Context checks that stayed quiet about stopping points because an OMC autonomous loop was active (autoHandover.quietOnOmcLoop). |

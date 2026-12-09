@@ -125,6 +125,8 @@ pub static IDLE_AGENT_SWEEP: Scripted = Scripted::new("idle-agent-sweep", "idle_
 
 /// `auto-handover-pause-nag`.
 pub static AUTO_HANDOVER_PAUSE_NAG: Scripted = Scripted::new("auto-handover-pause-nag", "ctxbudget.summary_pause_nag");
+/// `auto-rotate`.
+pub static AUTO_ROTATE: Scripted = Scripted::new("auto-rotate", "auto_rotate.summary");
 
 /// `compact-advice-guard`.
 pub static COMPACT_ADVICE_GUARD: Scripted = Scripted::new("compact-advice-guard", "ctxbudget.summary_compact_advice");
