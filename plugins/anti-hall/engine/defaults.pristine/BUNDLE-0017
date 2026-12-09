@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	144472	fe42d07811d4713cf3b3906958ada338e1b0346dea84b71b026125c9a74f022b
+task_guards.toml	144644	aaf5f420914f13fe42c46deb5fadc494304169074b181ed939dcf9f32988cb0a
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2727,7 +2727,7 @@ doc = "Keep the complete native record when a blocked update exceeds the advisor
 value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet."
+doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. A row counts as live when its number is on an open live task or its native id is in the live list under any number (T-331: the same identity as task_window.what_existing)."
 value = "resumed list: {missing} saved window task(s) not loaded yet."
 
 [task_window.instead_drift]

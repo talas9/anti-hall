@@ -41,7 +41,8 @@ when the original list identity is unknown.
    from the row's `T-<n>` or the next free number, `p` from its priority, P2 when none).
 2. Finished: for each finished task created by this session, write its Cause/Fix/Verified entry in the history ledger
    (`.anti-hall/history/<date>/<session>.md`), set its store state to `done` and drop it from the plan.
-3. Duplicates belonging to this session: keep the lower number and note the merge in the ledger.
+3. Duplicates belonging to this session: keep the lower number, set the other row's store state to `dropped` with
+   `archived: true` (kept, never deleted, so no guard reads it again), and note the merge in the ledger.
    Preserve every task created by another session.
 4. Re-rank eligible pending, unowned items by `p`, then `n` when `guards.taskWindowPriority` is on.
    Preserve owned or in-progress work and every task created by another session. The first eligible items that fit
