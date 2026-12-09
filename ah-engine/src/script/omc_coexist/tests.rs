@@ -400,6 +400,77 @@ mod usage_states {
         assert!(!notice(&h, "s1", &off).contains("Usage is"));
     }
 
+    fn notice_p(p: Value, envs: &[(&str, &str)]) -> String {
+        run("switch-notice", "UserPromptSubmit", p, envs).1
+    }
+
+    fn skip(h: &str, names: &[&str]) {
+        let far = crate::checks::taskkit::time::now_ms() + 600_000;
+        let body: serde_json::Map<String, Value> = names.iter().map(|n| (n.to_string(), json!(far))).collect();
+        std::fs::write(format!("{h}/.anti-hall/skip.json"), Value::Object(body).to_string()).unwrap();
+    }
+
+    /// The guards named in the notice are those that are on AND not skipped: a skipped guard is not listed, and none left means silence.
+    #[test]
+    fn the_notice_lists_only_the_guards_that_are_not_skipped() {
+        let _g = only();
+        let all = home("us-skip-all");
+        skip(&all, &["spawn-usage", "spawn-ceiling", "limit-conserve", "swarm-guard"]);
+        assert!(!notice(&all, "s1", &[]).contains("Usage is"), "every actor skipped: silent");
+        let one = home("us-skip-one");
+        skip(&one, &["spawn-usage"]);
+        let out = notice(&one, "s1", &[]);
+        let out = out.split("Guards that would have acted on it").nth(1).unwrap_or_default().to_string(); // the actors list only (a skip is also told on its own line)
+        assert!(out.contains("spawn-ceiling") && out.contains("limit-conserve") && !out.contains("spawn-usage"), "{out}");
+        let swarm = home("us-skip-swarm");
+        skip(&swarm, &["swarm-guard"]);
+        let out = notice(&swarm, "s1", &[]);
+        assert!(
+            out.contains("limit-conserve") && !out.contains("spawn-usage") && !out.contains("spawn-ceiling"),
+            "swarm-guard skipped takes both spawn guards: {out}"
+        );
+    }
+
+    /// swarm-guard allows every Codex call early and does nothing while its switch is off: the two spawn guards are not actors then.
+    #[test]
+    fn the_spawn_guards_are_not_listed_on_codex_or_with_swarm_guard_off() {
+        let _g = only();
+        let h = home("us-codex");
+        let codex = json!({"hook_event_name": "UserPromptSubmit", "session_id": "c1", "cwd": h, "prompt": "go on", "turn_id": "t1", "model": "gpt"});
+        let out = notice_p(codex.clone(), &[]);
+        assert!(out.contains("Usage is") && out.contains("limit-conserve") && !out.contains("spawn-usage") && !out.contains("spawn-ceiling"), "{out}");
+        let off = [("ANTIHALL_LIMIT_CONSERVE", "off")];
+        let h2 = home("us-codex-lc-off");
+        let mut c2 = codex.clone();
+        c2["cwd"] = json!(h2);
+        assert!(!notice_p(c2, &off).contains("Usage is"), "Codex with limit conserve off: no actor, silent");
+        let h3 = home("us-claude-lc-off");
+        let claude = json!({"hook_event_name": "UserPromptSubmit", "session_id": "c1", "cwd": h3, "prompt": "go on"});
+        assert!(notice_p(claude, &off).contains("spawn-usage"), "the same state on Claude is told");
+        let h4 = home("us-swarm-off");
+        let off = [("ANTIHALL_LIMIT_CONSERVE", "off"), ("ANTIHALL_SWARM_GUARD", "0")];
+        assert!(!notice(&h4, "s1", &off).contains("Usage is"), "swarm-guard off: neither spawn guard acts");
+    }
+
+    /// The notice repeats at most usage_state.max_notices (5) times per session, however often the state changes.
+    #[test]
+    fn the_notice_is_capped_per_session() {
+        let _g = only();
+        let h = home("us-cap");
+        let mut told = 0;
+        for _ in 0..7 {
+            cache(&h, 2 * 86_400_000, json!({"weeklyPercent": 70}));
+            if notice(&h, "s1", &[]).contains("Usage is stale") {
+                told += 1;
+            }
+            cache(&h, 1_000, json!({"weeklyPercent": 10}));
+            assert!(!notice(&h, "s1", &[]).contains("Usage is"));
+        }
+        assert_eq!(told, 5, "told at most the configured cap");
+        cache(&h, 2 * 86_400_000, json!({"weeklyPercent": 70}));
+        assert!(notice(&h, "s2", &[]).contains("Usage is stale"), "another session has its own count");
+    }
+
     /// A bucket the snapshot does not hold is unknown: counted as unjudged, never as 0%, and it trips nothing.
     #[test]
     fn a_missing_bucket_is_unknown_not_zero() {

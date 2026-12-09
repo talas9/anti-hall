@@ -41,12 +41,13 @@ function decide(p, opts, event) {
   if (skips.expired.length) lines.push(text.render(ah.cfg('upfront.msg_skip_expired'), { guards: skips.expired.join(join) }));
   var kind = ah.cfg('upfront.kind'), content = lines.join(ah.cfg('upfront.join'));
   // The usage-source notice has its own once-per-state memory (usage.notice), apart from the switch lines: its text carries an age.
-  var usageNote = usage.notice(sid, home), out = [];
+  var pend = { w: null }, usageNote = usage.notice(sid, home, p, pend), out = [];
   var d = adv.decide(kind, sid, content);
   // nothing active and nothing was ever told: silent; nothing active after a told state: the all-clear line, once
   var told = !(content === '' && d.e.n === 0) && d.emit;
-  if (!told && usageNote === '') return 'allow';
+  if (!told && usageNote === '') { if (pend.w) pend.w(); return 'allow'; } // nothing shown: nothing to lose to a cut
   ah.commit();
+  if (pend.w) pend.w(); // after the commit: a cut before it must not leave a notice saved as told that was never shown
   if (told) {
     adv.commit(d);
     out.push(text.message('tip', ah.cfg('upfront.guard_name'), { what: content === '' ? ah.cfg('upfront.msg_clear') : content }));
