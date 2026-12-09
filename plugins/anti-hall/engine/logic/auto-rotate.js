@@ -1,5 +1,5 @@
 // check = "auto-rotate" (Stop). The decision half of auto-rotate (T-321): a main Claude session on the Orca chat surface that is at or past
-// autoRotate.pct (never below autoHandover.pct, so the handover is written first), whose own handover is newer than its last file-changing
+// autoRotate.pct (never below autoHandover.pct, so the handover is written first) or the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), whose own handover is newer than its last file-changing
 // work, with no agent running and no task open, gets a REQUEST file under auto_rotate.dir. A Stop hook cannot send anything and must never
 // clear mid-turn, so the `auto_rotate` scheduler job (ah-engine auto-rotate) sends `/clear` to the session's own chat after
 // autoRotate.delayMs, once it re-reads the chat as idle; handover-resume then resumes from the handover on the SessionStart(clear).
@@ -131,10 +131,12 @@ function arRequest(p, tp, lines) {
   if (!tag) return false;
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
   if (!result || !isFinite(result.pct)) return false;
-  // the threshold: never below the handover's own (autoRotate.* is a ceiling on top of it)
+  // the threshold: never below the handover's own (a positive autoRotate.* is a ceiling on top of it; autoRotate.maxTokens 0 follows the handover)
   var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
   var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
-  var maxTokens = tokens > 0 ? Math.max(tokens, cfg.maxTokens > 0 ? cfg.maxTokens : 0) : 0;
+  // 0 follows the handover's own token threshold (the handover is always written first, so an equal threshold is safe); a positive value is a ceiling of at least that
+  var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0;
+  var maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
   var over = (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
   if (!over) return false;
   var id = cb.codexPayload(p) ? null : arOwnChat();

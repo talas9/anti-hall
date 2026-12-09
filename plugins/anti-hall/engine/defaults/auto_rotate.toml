@@ -37,7 +37,7 @@ doc = "The autoRotate.pct setting: the context percent at which a session may be
 value = { section = "autoRotate", key = "pct", kind = "num", env = "ANTIHALL_AUTO_ROTATE_PCT", aliases = [], option = "", manifest_default = "95", default = 95, min = 1, max = 99 }
 
 [auto_rotate.set_max_tokens]
-doc = "The autoRotate.maxTokens setting: an absolute token ceiling that also allows a rotation (0 means none). The effective value is never below autoHandover.maxTokens when that is set."
+doc = "The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. With autoHandover.maxTokens at 0 and this at 0 there is no token trigger."
 value = { section = "autoRotate", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_ROTATE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
 
 [auto_rotate.set_delay_ms]
@@ -272,7 +272,7 @@ min = 20
 
 [auto_rotate.summary]
 doc = "One-line description of the auto-rotate check in the generated reference."
-value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default."
+value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct) or at or above the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default."
 
 [auto_rotate.doctor_label]
 doc = "Doctor line label of the auto-rotate state."
@@ -283,8 +283,12 @@ doc = "Doctor text when the switch is off."
 value = "off (autoRotate.enabled is false; set it to true to let a large, idle Orca chat session clear itself)"
 
 [auto_rotate.doctor_on]
-doc = "Doctor text when the switch is on. Placeholders: {pct}, {last}."
-value = "on (pct {pct}); last rotation: {last}"
+doc = "Doctor text when the switch is on. Placeholders: {pct}, {tokens} (the effective token trigger, or auto_rotate.doctor_tokens_none), {last}."
+value = "on (pct {pct}, tokens {tokens}); last rotation: {last}"
+
+[auto_rotate.doctor_tokens_none]
+doc = "Doctor text of the token trigger when there is none (autoRotate.maxTokens and autoHandover.maxTokens are both 0)."
+value = "off"
 
 [auto_rotate.doctor_never]
 doc = "Doctor text of the last rotation when there is none."

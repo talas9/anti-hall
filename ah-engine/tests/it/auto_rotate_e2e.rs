@@ -470,3 +470,44 @@ fn the_default_config_enables_auto_rotate() {
     let out = e.job(Break::None);
     assert_eq!(e.sends().len(), 1, "{out}");
 }
+
+/// The session sits at 194k tokens on a 200k window (97%); both percent triggers are pushed to 99 so only the token trigger can fire.
+fn token_only_env(name: &str, rotate_max: u64, handover_max: u64) -> Env {
+    let e = Env::new(name, Break::None);
+    std::fs::write(
+        e.home().join(".anti-hall/settings.json"),
+        serde_json::json!({
+            "autoRotate": {"enabled": true, "pct": 99, "maxTokens": rotate_max},
+            "autoHandover": {"pct": 99, "maxTokens": handover_max},
+            "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    e
+}
+
+#[test]
+fn a_zero_rotate_token_threshold_follows_the_handover_threshold() {
+    // autoRotate.maxTokens 0 = follow autoHandover.maxTokens (150k): the 194k session is over it, so the Stop writes the request
+    let e = token_only_env("follow", 0, 150_000);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "a 0 autoRotate.maxTokens did not follow autoHandover.maxTokens");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{out}");
+}
+
+#[test]
+fn no_token_trigger_when_both_token_thresholds_are_zero() {
+    let e = token_only_env("both-zero", 0, 0);
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a request was written with no token trigger and both percent triggers out of reach");
+}
+
+#[test]
+fn a_positive_rotate_token_threshold_is_never_below_the_handovers() {
+    // 100k would be crossed by the 194k session, but the effective value is max(100k, 250k) = 250k: no request
+    let e = token_only_env("ceiling", 100_000, 250_000);
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "autoRotate.maxTokens went below autoHandover.maxTokens");
+}
