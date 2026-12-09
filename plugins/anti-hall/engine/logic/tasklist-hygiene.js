@@ -520,7 +520,9 @@ function twPre(p, tool, inp) {
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
-      var missing = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !twIdLive(it, live); });
+      // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (twIdLive, any
+      // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
+      var missing = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
       if (missing.length === 0) { st.resumed = false; dirty = true; }
       else if (!missing.some(function (it) { return it.n === pr.n; })) {
         if (mine === null) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;

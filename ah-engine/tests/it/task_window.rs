@@ -1813,3 +1813,16 @@ fn a_stale_native_id_on_the_numbered_row_mints_one_copy_that_never_blocks() {
     assert_eq!(item(&st, 378)["id"], "4", "the original row keeps its own native id: {st}");
     assert!(!blocked(&s.create("T-401 [P1] More work")), "the copy never blocks a later create");
 }
+
+/// T-331: the drift check demands only a create the saved-record refusal lets through. A window row whose saved native id is missing is
+/// refused as existing (recovered by tasks-reconcile or its archive), so the drift check never demands it and never blocks other creates.
+#[test]
+fn a_window_row_with_a_missing_native_id_is_never_demanded_by_the_drift_check() {
+    let s = Scratch::new("missing-no-drift");
+    s.foreign_live(&[("1", "T-1 [P1] Something live", "pending", "")]);
+    raw_store(&s, true, &[(1, "Something live", "window", "1"), (5, "Gone", "window", "77")]);
+    let other = s.create("T-6 [P1] Unrelated new work");
+    assert!(!blocked(&other) && !other.contains("not loaded yet"), "no drift demand for a create that would be refused: {other}");
+    let own = s.create("T-5 [P1] Gone");
+    assert!(blocked(&own) && own.contains("already has a saved native task record"), "{own}");
+}

@@ -2383,7 +2383,7 @@ doc = "Keep the complete native record when a blocked update exceeds the advisor
 value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. A row counts as live when its number is on an open live task or its native id is in the live list under any number (T-331: the same identity as task_window.what_existing)."
+doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
 value = "resumed list: {missing} saved window task(s) not loaded yet."
 
 [task_window.instead_drift]
