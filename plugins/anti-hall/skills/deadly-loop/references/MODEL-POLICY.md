@@ -484,8 +484,8 @@ different issues.
   things, so a bug invisible to one is often obvious to another.
 - **Independent training → fewer shared blind spots.** Two instances of the same
   model share systematic blind spots (the same tokenizer quirks, the same
-  reasoning shortcuts, the same training-data gaps). The TRIO mixes distinct personas;
-  distinct tiers when Fable is available (Fable Reviewer, Opus Auditor) AND a non-Claude model (Codex) — a
+  reasoning shortcuts, the same training-data gaps). The TRIO
+  mixes distinct personas (and distinct Claude tiers when Fable is available: Fable Reviewer, Opus Auditor) AND a non-Claude model (Codex) — a
   genuinely independent set of second opinions is the whole point of a debate.
 - **Reduced correlated confidence.** Same-model agents tend to agree confidently
   on the same wrong answer. A cross-model disagreement is a high-signal flag that
