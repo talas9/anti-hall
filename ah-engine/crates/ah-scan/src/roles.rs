@@ -380,10 +380,14 @@ pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHar
 /// folder the verb writes under the working directory and `at_home(folder)` (asked only then) says that write lands in the
 /// account's home.
 pub fn agent_owner_form(verb: &str, args: &[String], at_home: &dyn Fn(&str) -> bool) -> bool {
+    // a key an old plugin (or its pristine fallback) lacks reads as "no owner form", as the gate's own doc says
+    if !defaults::has("roles.agent_owner_forms") {
+        return false;
+    }
     let Some(listed) = defaults::raw("roles.agent_owner_forms").get(verb).and_then(V::as_array) else { return false };
     let flags: Vec<&str> = listed.iter().filter_map(V::as_str).collect();
     let named = args.iter().any(|a| flags.iter().any(|f| a == f || a.strip_prefix(f).is_some_and(|rest| rest.starts_with('='))));
-    named || defaults::raw("roles.agent_owner_home_verbs").get(verb).and_then(V::as_str).is_some_and(at_home)
+    named || defaults::has("roles.agent_owner_home_verbs") && defaults::raw("roles.agent_owner_home_verbs").get(verb).and_then(V::as_str).is_some_and(at_home)
 }
 
 /// Refuses an [`agent_owner_form`] call to an agent caller (`agent`: the ancestry walk or an agent marker, whatever the harness); a
