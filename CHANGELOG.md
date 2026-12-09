@@ -6,31 +6,68 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased
+## 0.311.0
 
-- Context-size defaults tuned to cut re-read waste (sessions had grown to about 517k tokens before compacting): `autoHandover.maxTokens` 500000 -> 270000 and the recommended `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 550000 -> 300000 (settings and handover skills, GUIDE, llms.txt, the Claude and Codex mirrors). `autoRotate.maxTokens` 0 now follows `autoHandover.maxTokens` instead of turning the token trigger off (a positive value stays a ceiling of at least the handover's); the doctor auto-rotate line shows the effective token trigger, e.g. `on (pct 95, tokens 270000)`.
-- The session context reading no longer depends on owning the host statusLine (#1310, #1299): the new engine-only check `context-pct-writer` (UserPromptSubmit, Stop, PostToolUse; Claude and Codex) writes `context-pct/<session>.json` from the hook payload's transcript when no fresh statusline reading exists, throttled per session (`ctxbudget.pct_hook_interval_ms`). A fresh exact statusline reading is kept, the statusline writer replaces a hook reading at once, and a hook estimate is never read back as an exact reading or a stored window. Setting `autoHandover.contextPctFromHooks` (default on).
-- Capacity holds (#1257, Claude and Codex share the one engine): git long options are matched by their unambiguous prefixes (`git fetch --forc`, `--refm=+a:b`, `--prune-t`, `git clean --forc`, `git reset --har` ... are held like the full spelling); the `remote.*.fetch` `+refspec` exemption now requires exactly one `:` and a destination under `refs/remotes/` without `..` (new `unless_dest` / `dest_deny` keys of a `git.config_holds` row), so `+a:refs/remotes/x:refs/heads/main` and `+refs/heads/*:refs/remotes/../heads/*` are held; a `queued` heartbeat older than `client.heartbeat_stale_ms` no longer keeps the call out of the slow path; and a call that waited behind a reported queue stops being held after `client.queue_hold_max_ms` (new, 900000), so a stuck queue cannot hold risky calls forever. Corpus rows added.
-- Orca command guard (#1261): `orchestration run-use` and `run-create` join the `destructive` verbs of `harness/orca.toml`, so an agent cannot re-bind a terminal to another Run (the Orca coordinator allowance for worker-stop/worker-abandon is not shipped: it waits for #1141's process-based Primary proof).
+Ships engine 0.3.54 (with hook client `ah-hook` 0.3.2). Engine versions 0.3.44 to 0.3.53 were development builds and were never published; all their changes ship in 0.3.54. Highlights:
+
+### Context size and session rotation
+
+- Context-size defaults tuned to cut re-read waste (sessions had grown to about 517k tokens before compacting): `autoHandover.maxTokens` 500000 -> 270000 and the recommended `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 550000 -> 300000 (settings and handover skills, GUIDE, llms.txt, the Claude and Codex mirrors). `autoRotate.maxTokens` 0 now follows `autoHandover.maxTokens` instead of turning the token trigger off (a positive value stays a ceiling of at least the handover's); the doctor auto-rotate line shows the effective token trigger, e.g. `on (pct 95, tokens 270000)` (#1345).
+- Session auto-rotate (#1343): a large, quiet Claude main session on an Orca chat surface whose own handover is fresh is cleared (`/clear` sent to its own id only) and resumes from that handover instead of auto-compacting. On by default (owner-approved 2026-12-09); `autoRotate.enabled = false` turns it off. Terminal and Codex sessions keep the advisory. Texts and tunables are in `engine/defaults/auto_rotate.toml`.
+- The post-handover budget, the backstop and the nag step are sized against the host's compaction point when `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is set; the backstop fires at least `ctxbudget.compact_margin_pct` (3%) before it. On a 1M model with a 300k window the backstop moves from 320000 to 285000 (#1346). Claude only; Codex keeps the old behaviour.
+- The session context reading no longer depends on owning the host statusLine (#1317, #1310, #1299): the new engine-only check `context-pct-writer` (UserPromptSubmit, Stop, PostToolUse; Claude and Codex) writes `context-pct/<session>.json` from the hook payload's transcript when no fresh statusline reading exists, throttled per session (`ctxbudget.pct_hook_interval_ms`). A fresh exact statusline reading is kept, the statusline writer replaces a hook reading at once, and a hook estimate is never read back as an exact reading or a stored window. Setting `autoHandover.contextPctFromHooks` (default on).
+- Doctor warns when active sessions lack a fresh context reading; the writer removes its scratch file on every failed write, and a retention sweep clears scratch files left by killed writers (#1309).
+
+### Owner force and roles
+
+- Owner force (#1245, #1253, #1256): an agent may re-run a refused engine call once with `--owner-force`, only when the owner typed a message in that chat session within the last 10 minutes. Each typed message allows one forced command (`owner_force.mints_per_prompt`), bound to the exact call and the session's agent process; every use is logged, counted and posted to the owner's mailbox.
+- A resolved Orca Primary agent may now run `ah-engine devswarm archive` despite the owner-verb lock. The new `[role] agent_owner_allow` key in `harness/orca.toml` lists the reversible `"verb subverb"` owner forms that the lock lets through; every other owner verb, a child and an unresolved caller stay refused (#1240, #1141).
+- An Orca terminal handle now makes the caller a child only when an agent harness is also among its ancestor processes (new `agent_ancestor` field on a `child_when_any` entry). The owner's own terminal tab sets the same handle and now resolves as the main session, so owner commands such as `codex-activate` work there again (#1240).
+- The Orca Primary proof is now process-based (#1272), on the `role.primary_proof` schema (#1214). The install record moves only on owner-run commands.
+- Review seats are flagship-only (#1338, #1339).
+
+### Harness and workspaces
+
+- New harness-neutral `ah-engine workspace <list|info|archive|unarchive|ps>` verb over the adapter's workspace ops; the DevSwarm archive nag now points at it (#1243).
+- Orca 1.4.290 gaps filled (#1225, #1216): missing destructive and focus-steal guard entries, and the native Orca inbox, poke and wake are used first with the anti-hall mechanism as the fallback. After deployment, review the installed adapter and re-run `ah-engine harness trust orca` for its new hash.
+- An Orca agent may consume its own mailbox (#1221). Orca workspace archive reads the main-worktree flag, reports the host's error detail and checks the returned id before accepting a role (#1251).
+- The DevSwarm "archive it" nag no longer fires for a primary builder (#1242).
+- Orca command guard (#1261): `orchestration run-use` and `run-create` join the `destructive` verbs of `harness/orca.toml`, so an agent cannot re-bind a terminal to another Run.
 - Orca turn-interrupt forms are now held for every agent role, with `terminal send --interrupt` back to the full block (#1271, #1259, #1260).
-- One self-identity resolver now lets an Orca child agent heartbeat itself and stop (#1274, #1270).
-- ah-engine version bumped to 0.3.47.
-- Engine fixes folded into ah-engine 0.3.48: test environments are isolated and nudge refusals handled correctly (#1266); the task-pair guard no longer loops against the task window hook (#1278); `gcloud describe` counts as claim evidence and an errored push never does (#1279); `ah.re.find` returns null on no match (#1285); Orca coordinator verbs are scoped to the caller's own Run and exact git options beat prefix expansion (#1269); client auto-update, a real `--force`, help exempt from the owner lock and a quoted-text guard fix (#1291); four pair-rule pairing lib tests repaired (#1293); evidence cache/walk memory accounting and bundle_index holder fixed (#1298).
-- ah-engine version bumped to 0.3.48.
-- Engine fixes folded into ah-engine 0.3.49: engine-rules skill size budget and external flag registry (#1313); two undocumented metrics documented (#1320); CPU and memory budgets re-based on measured data (#1308); wake-watch re-arm no longer re-announces old broadcast mail and a bare mesh inbox works in Orca (#1307, #1306); Orca archive state, mesh identity and poke sessions isolated (#1268); archived-workspace mail no longer counts unread and owed replies settle (#1314, #1303); context reading from hook payloads instead of the statusline (#1317, #1310); stall progress follows the task or PR, with uncommitted-file nudges and push-only-when-ready texts (#1301, #1297); busy-path read exemption reads quoted data, `/dev/null` redirects and system paths (#1315, #1305).
-- ah-engine version bumped to 0.3.49.
-- Engine fixes folded into ah-engine 0.3.50: nudges for ghost and compiling agents can be cleared (#1323, #1327); push-cadence guard (#1297, #1304); engine-guards skill size trim (#1326).
-- ah-engine version bumped to 0.3.50.
-- Engine fixes folded into ah-engine 0.3.51: the Orca Primary proof is now process-based (#1272); the install record moves only on owner-run commands; the manifest pin.
-- ah-engine version bumped to 0.3.51.
-- Engine fixes folded into ah-engine 0.3.52: the claim guard now uses previous-turn evidence, attributed relays and follow-ups (#1332, #1334); the task-window and pair guards no longer deadlock in a cwd without git (#1335).
-- ah-engine version bumped to 0.3.52.
-- Engine fixes folded into ah-engine 0.3.53: review seats are flagship-only (#1338, #1339); limit-conserve follows the session's config dir and account (#1340); explicit usage states with one notice per state change (#1341, #1342); opt-in session auto-rotate, off by default (#1343).
-- ah-engine version bumped to 0.3.53.
-- A resolved Orca Primary agent may now run `ah-engine devswarm archive` despite the owner-verb lock. The new `[role] agent_owner_allow` key in `harness/orca.toml` lists the reversible `"verb subverb"` owner forms that the lock lets through; every other owner verb, a child and an unresolved caller stay refused (#1141).
-- An Orca terminal handle now makes the caller a child only when an agent harness is also among its ancestor processes (new `agent_ancestor` field on a `child_when_any` entry). The owner's own terminal tab sets the same handle and now resolves as the main session, so owner commands such as `codex-activate` work there again.
+- One self-identity resolver now lets an Orca child agent heartbeat itself and stop (#1274, #1270). Orca archive state, mesh identity and poke sessions are isolated (#1268).
+- Harness op events carry the engine PID and hashed session and worktree keys (#1213); the Orca workspace lookup cache keeps the payload cwd fallback (#1207).
+- Wake-watch re-arm no longer re-announces old broadcast mail and a bare mesh inbox works in Orca (#1307, #1306); archived-workspace mail no longer counts as unread and owed replies settle (#1314, #1303).
 
-- Updated the Orca harness guards, mailbox check and workspace wake mappings (#1216). After deployment, review the installed adapter and re-run `ah-engine harness trust orca` for its new hash.
+### Guards
+
+- Capacity holds (#1257, Claude and Codex share the one engine): git long options are matched by their unambiguous prefixes (`git fetch --forc`, `--refm=+a:b`, `--prune-t`, `git clean --forc`, `git reset --har` ... are held like the full spelling); the `remote.*.fetch` `+refspec` exemption now requires exactly one `:` and a destination under `refs/remotes/` without `..` (new `unless_dest` / `dest_deny` keys of a `git.config_holds` row), so `+a:refs/remotes/x:refs/heads/main` and `+refs/heads/*:refs/remotes/../heads/*` are held; a `queued` heartbeat older than `client.heartbeat_stale_ms` no longer keeps the call out of the slow path; and a call that waited behind a reported queue stops being held after `client.queue_hold_max_ms` (new, 900000), so a stuck queue cannot hold risky calls forever. Corpus rows added.
+- Hold rules cover every irreversible class when a command or git check hits its deadline, and telemetry lines are written atomically (#1230, #1226, #1227). Request-budget holds no longer overspend after spawning children, and fetch configuration is classified correctly (#1255, #1232).
+- Rules the engine does not enforce are now labelled instruction-only in the rule catalog and the engine-rules skill; `write.no_heredoc` is one of them (#1347).
+- The claim guard uses previous-turn evidence, attributed relays and follow-ups (#1332, #1334); `gcloud describe` counts as claim evidence and an errored push never does (#1279).
+- Push-cadence guard (#1297, #1304); stall progress follows the task or PR, with uncommitted-file nudges and push-only-when-ready texts (#1301); the busy-path read exemption reads quoted data, `/dev/null` redirects and system paths (#1315, #1305).
+- Orca coordinator verbs are scoped to the caller's own Run, and exact git options beat prefix expansion (#1269).
+
+### Tasks, nudges and usage
+
+- The task guards read every native task-store directory of a session (a loss-free union, de-duplicated by id and subject) instead of the first that exists, and the index is written beside the real list (#1348).
+- The task-pair guard no longer loops against the task window hook (#1278), and the task-window and pair guards no longer deadlock in a cwd without git (#1335).
+- A recorded nudge answer clears the Stop block (#1234, #430); nudges for ghost and compiling agents can be cleared (#1323, #1327).
+- Limit-conserve follows the session's config dir and account (#1340); usage states are explicit, with one notice per state change (#1341, #1342). The Codex quota cache recovers after a limit reset (#1250).
+- AFK: the owner can end AFK under Orca and with natural words (`stop afk`, `i'm back` ...); install links the engine CLIs into an existing `~/.local/bin` (#1222).
+
+### Engine and hook client
+
+- New `ah-engine diag errors [--since] [--json]` groups every local engine error source (#1233).
+- Daemon requests carry the peer pid, so reader identity never falls back to the daemon (#1248).
+- Hook client: auto-update, a real `--force`, help exempt from the owner lock and a quoted-text guard fix (#1291).
+- CPU and memory budgets re-based on measured data (#1308); evidence cache and walk memory accounting fixed (#1298); `ah.re.find` returns null on no match (#1285).
+- Engine-rules and engine-guards skill size budgets and an external flag registry (#1313, #1326); two undocumented metrics documented (#1320); test environments isolated and nudge refusals handled correctly (#1266).
+- Dependencies: `rquickjs` 0.15.0 (#1218, #1219); `rustix` 1.1.6 for RUSTSEC-2026-0486 (#1212).
+
+### Docs, CI and tests
+
+- Docs drift fixed (#1220); KB of Orca releases 1.4.281-1.4.291 (#1265).
+- CI and test fixes (#1224, #1231, #1237, #1238, #1249, #1293).
 
 ## 0.310.0
 
