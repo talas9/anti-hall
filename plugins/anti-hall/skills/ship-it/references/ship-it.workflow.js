@@ -384,7 +384,7 @@ async function main() {
       phase('deadly-loop gate: ' + p.label);
       // B5 cross-model self-review guard (implementer≠reviewer). The build seat that
       // produced this phase must NOT also review it:
-      //   - Sonnet-built => Reviewer skips its own Sonnet attempt, goes straight to Opus.
+      //   - Sonnet-built => Opus/Fable reviewer (never self-review).
       //   - Codex-built    => Critic skips its own Codex attempt, seats an Opus Critic.
       // The Auditor is always Opus and is never the implementer, so it needs no guard.
       const implementerModel = results[p.label].build && results[p.label].build.implementerModel;

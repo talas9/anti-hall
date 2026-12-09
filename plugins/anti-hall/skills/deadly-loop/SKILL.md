@@ -284,7 +284,7 @@ Then dedup their findings → categorize, applying the **round governance** in `
 **Apply the round-discipline rules:**
 1. Each round has full history (loop state record) AND focuses NEW analysis on the latest delta.
 2. If a round's findings RE-DISCOVER prior issues already verified clean, that's a process bug — narrow scope further.
-3. **Convergence test**: count of NEW (not rediscovered) confirmed P0s or P1s. Target: 0 → GO. The trend should monotonically decrease.
+3. **Convergence test**: count of NEW (not rediscovered) confirmed P0s or P1s. Target: 0 → GO. The hard cap also stops the loop (see Iteration caps), but as a force-stop reported as not converged, never GO. The trend should monotonically decrease.
 
 Append round outputs to the loop state record. Commit locally at each round; push only to open or update the PR, to fix CI or review comments, or under a handover/respawn order.
 
