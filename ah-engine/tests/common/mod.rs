@@ -408,3 +408,29 @@ fn detached_output(cmd: &std::process::Command, terminal: bool) -> std::process:
     std::fs::remove_dir_all(&dir).ok(); // keep: scratch test directory only
     output
 }
+
+/// The `script_error` lines (the engine's event log: a scripted check that threw, ran out of time or answered the wrong shape) under
+/// `roots` (a test's state directory and scratch home). A check whose failure mode is open ALLOWS on such an error, so a test that only
+/// asserts "nothing fired" passes vacuously while its check is broken: tests assert this is empty (GH #1356).
+#[allow(dead_code)] // not every test binary that includes this module drives a scripted check
+pub fn script_errors(roots: &[&Path]) -> Vec<String> {
+    fn walk(d: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = vec![];
+    for r in roots {
+        walk(r, &mut files);
+    }
+    files
+        .iter()
+        .filter_map(|f| std::fs::read(f).ok())
+        .flat_map(|b| String::from_utf8_lossy(&b).lines().filter(|l| l.contains("script_error")).map(str::to_string).collect::<Vec<_>>())
+        .collect()
+}
