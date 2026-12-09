@@ -243,6 +243,7 @@ change that lands on only one side drifts the ports apart; parity is mandatory, 
 - Any model-routing artifact → a Claude-model table (Opus / Sonnet / Haiku) AND a parallel
   Codex-model table (gpt-5.x lineup), with a cross-platform equivalence mapping.
 - Reference the orchestration layers by parity: OMC ↔ OMX (`docs/KB-omc.md` ↔ `docs/KB-omx.md`).
+- `orca-plugin/` (Orca panel) is harness-neutral: it reads the shared engine, read-only. Keep it that way.
 - The pre-release doc sweep covers BOTH ports (README + Codex README, llms.txt, both MODEL-POLICY
   copies, the Codex skill mirrors).
 
