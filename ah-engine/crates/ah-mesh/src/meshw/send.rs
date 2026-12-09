@@ -679,7 +679,12 @@ fn quiet_line(r: &OVal) -> String {
                 Some(v) => v.stringify(),
             }
         };
-        return defaults::render("mesh_write.quiet_ok", &[("seq", &get("seq")), ("to", &to), ("bytes", &get("bytes"))]);
+        let line = defaults::render("mesh_write.quiet_ok", &[("seq", &get("seq")), ("to", &to), ("bytes", &get("bytes"))]);
+        // GH #1356: the no-reuse warning is never dropped by --quiet
+        return match r.get(defaults::text("mesh_write.reuse_key")) {
+            Some(OVal::Str(w)) => format!("{line}\n{w}"),
+            _ => line,
+        };
     }
     let why = match (r.get("error"), r.get("reason")) {
         (Some(OVal::Str(e)), _) if !e.is_empty() => e.clone(),
@@ -982,6 +987,18 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     } else {
         None
     };
+    // GH #1356: new scope to a workspace that reported DONE is warned once, then refused (a fresh workspace takes the next task);
+    // a question, an answer, a reply or an ack-only message is not new scope
+    let reuse = match &target {
+        Some(t) if !broadcast && mailbox_to.is_none() && !question && !answers && !ack_only && replied.is_none() => {
+            let done = st.reader().gates(&t.id).map(|(g, _)| g.get(defaults::text("devswarm_cli.done_gate")) == Some(&serde_json::Value::Bool(true))).unwrap_or(false);
+            crate::meshw::reuse::check(inv, &t.id, done, a.has(defaults::text("mesh_write.reuse_flag_allow")), plan)?
+        }
+        _ => crate::meshw::reuse::Reuse::Pass,
+    };
+    if let crate::meshw::reuse::Reuse::Block(msg) = &reuse {
+        return Ok(refused(&[("reason", s(defaults::text("mesh_write.reuse_reason"))), ("error", s(msg))]));
+    }
     if plan {
         let mut o = Obj::default();
         o.put("ok", OVal::Bool(true));
@@ -1040,7 +1057,12 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
             crate::meshw::stages::since("lock", t_lock);
             let still = st.reader().roster().map(|r| ident::rows_of(&r).iter().any(|x| x.id == pid)).unwrap_or(false);
             let r = if still {
-                do_append(&ctx)
+                do_append(&ctx).map(|mut o| {
+                    if let crate::meshw::reuse::Reuse::Warn(w) = &reuse {
+                        o.put(defaults::text("mesh_write.reuse_key"), s(w));
+                    }
+                    o
+                })
             } else {
                 let msg = defaults::render("devswarm_cli.msg_send_moved", &[("id", &quote(&pid))]);
                 Ok(refused(&[("reason", s(defaults::text("devswarm_cli.reason_unregistered_recipient"))), ("error", s(&msg))]))
