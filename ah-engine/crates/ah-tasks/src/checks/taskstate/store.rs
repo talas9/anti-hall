@@ -124,7 +124,7 @@ mod tests {
     fn a_store_is_found_under_either_directory_name_and_open_means_the_open_statuses() {
         let h = home("names");
         put(&h, "session-0a1b2c3d", "1.json", &task("pending"));
-        put(&h, "0a1b2c3d-1111-2222", "1.json", &task("completed"));
+        put(&h, "0a1b2c3d-1111-2222", "2.json", r#"{"id":"2","subject":"y","status":"completed"}"#);
         assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(true), "`session-<first 8>` is read too, its open task counts");
         assert_eq!(open(&h, "0a1b2c3d"), Some(true), "a session id of 8 characters is its own first 8");
         put(&h, "session-ffffffff", "1.json", &task("In_Progress"));
