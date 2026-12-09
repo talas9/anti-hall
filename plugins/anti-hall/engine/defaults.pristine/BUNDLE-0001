@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	16482	ce5ba47d562fff543a55bea890345ab085a4772487bb6d21f25df16bd19da838
+auto_rotate.toml	16995	b444d41a98712036f24217f71aff109c2984c606c36d3b3337ea946ab62cb49e
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
@@ -211,6 +211,10 @@ value = "auto-rotate"
 [auto_rotate.harness]
 doc = "The harness whose chat surface can be cleared. Any other harness (or none) keeps the advisory."
 value = "orca"
+
+[auto_rotate.chat_entrypoint]
+doc = "The transcript field that names the entrypoint a session was started through, and the one value the Orca chat surface writes there. A transcript that names any other entrypoint (a `claude -p` child that inherited the chat's environment, the SDK, a terminal CLI) is not the chat's own session: its Stop is ignored, and never cancels the parent's pending request. A transcript with no such field is not judged by this check."
+value = { key = "entrypoint", allowed = ["orca"] }
 
 [auto_rotate.identity_field]
 doc = "The harness identity field that names the session's OWN chat (an environment-backed field; harness/orca.toml [identity])."

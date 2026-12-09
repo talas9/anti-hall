@@ -129,7 +129,7 @@ esac
             // a `claude -p` child that inherited the Orca environment: its transcript names the headless entrypoint
             let first = lines.remove(0);
             let mut v: serde_json::Value = serde_json::from_str(&first).unwrap();
-            v["entrypoint"] = "sdk-cli".into();
+            v["entrypoint"] = "cli".into(); // any entrypoint but the chat surface's own
             lines.insert(0, v.to_string());
         }
         if brk == Break::RunningAgent {
@@ -384,4 +384,50 @@ fn a_marker_already_reported_unverified_is_never_consumed() {
 fn a_marker_older_than_the_verify_timeout_is_never_consumed() {
     // the default verify timeout is 120 s; the marker is 5 minutes old (inside marker_max_age_ms, past the timeout)
     assert!(!clear_start_consumes("resume-old", |m| m["writtenAt"] = (now_ms() - 300_000).into()));
+}
+
+/// Rewrites the entrypoint field of the first transcript line (None removes it).
+fn set_entrypoint(e: &Env, value: Option<&str>) {
+    let path = e.dir.join("tr.jsonl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut v: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    match value {
+        Some(x) => v["entrypoint"] = x.into(),
+        None => {
+            v.as_object_mut().unwrap().remove("entrypoint");
+        }
+    }
+    lines[0] = v.to_string();
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+}
+
+#[test]
+fn the_chat_surfaces_own_entrypoint_still_rotates() {
+    let e = Env::new("entry-orca", Break::None);
+    set_entrypoint(&e, Some("orca"));
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "a transcript of the chat's own entrypoint wrote no request");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{out}");
+}
+
+#[test]
+fn a_stop_of_a_foreign_entrypoint_neither_requests_nor_cancels() {
+    // no request from a foreign transcript, whatever the entrypoint is called
+    for name in ["sdk-cli", "cli"] {
+        let e = Env::new(&format!("entry-{name}"), Break::None);
+        set_entrypoint(&e, Some(name));
+        e.stop(Break::None);
+        assert!(!e.request_path().exists(), "{name}: a request was written");
+    }
+    // and it never cancels the parent's pending request (the Stop is a decline otherwise: stop_hook_active)
+    let e = Env::new("entry-nocancel", Break::None);
+    set_entrypoint(&e, Some("orca"));
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    set_entrypoint(&e, Some("sdk-cli"));
+    e.stop_with(Break::None, true);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
+    assert!(req.get("cancelledAt").is_none_or(|c| c.is_null()), "a headless Stop cancelled the parent's request: {req}");
 }

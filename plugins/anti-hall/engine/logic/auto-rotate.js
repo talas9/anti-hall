@@ -90,6 +90,12 @@ function arCancel(id, now) {
 }
 
 function decide(p) {
+  // FIRST, before every early return: a Stop of a transcript that is not the chat's own entrypoint (a one-shot `claude -p` child that
+  // inherited the chat's environment) is not the session and not a turn of it: it neither requests nor cancels anything
+  if (p !== null && typeof p === 'object' && typeof p.transcript_path === 'string') {
+    var htp = hookProc.open(p, p.transcript_path);
+    if (htp && arHeadless(ah.fs.tailLines(htp, cb.n('ctxbudget.tail_bytes'), false))) return null;
+  }
   if (ah.env.get(arC('ctxbudget.judge_child_env')) === arC('ctxbudget.judge_child_on')) return 'allow';
   // a subagent's Stop is never a rotation point
   if (p === null || typeof p !== 'object' || arC('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return 'allow';
@@ -101,12 +107,16 @@ function decide(p) {
   return 'allow';
 }
 
-// Whether a transcript tail names a headless entrypoint (agent_tracker.headless: the host's `entrypoint` field, `sdk-cli`).
+// Whether a transcript tail names an entrypoint other than the chat surface's own (auto_rotate.chat_entrypoint): a headless child, the SDK
+// or a terminal CLI. A tail with no entrypoint field is not judged.
 function arHeadless(lines) {
   if (!lines) return false;
-  var h = arC('agent_tracker.headless'), vals = h.values || [];
+  var e = arC('auto_rotate.chat_entrypoint'), allowed = e.allowed || [], marker = '"' + e.key + '":"';
   for (var i = 0; i < lines.length; i++) {
-    for (var j = 0; j < vals.length; j++) if (lines[i] && lines[i].indexOf('"' + h.key + '":"' + vals[j] + '"') >= 0) return true;
+    var at = lines[i] ? lines[i].indexOf(marker) : -1;
+    if (at < 0) continue;
+    var rest = lines[i].slice(at + marker.length), name = rest.slice(0, Math.max(0, rest.indexOf('"')));
+    if (allowed.indexOf(name) < 0) return true;
   }
   return false;
 }
@@ -122,7 +132,6 @@ function arRequest(p) {
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
   if (tp) tp = hookProc.open(p, tp);
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
-  if (arHeadless(lines)) return null; // a one-shot `claude -p` child that inherited the chat's environment: not the session, not a turn of it
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
   if (!result || !isFinite(result.pct)) return false;
   // the threshold: never below the handover's own (autoRotate.* is a ceiling on top of it)

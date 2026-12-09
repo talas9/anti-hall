@@ -62,6 +62,10 @@ value = "auto-rotate"
 doc = "The harness whose chat surface can be cleared. Any other harness (or none) keeps the advisory."
 value = "orca"
 
+[auto_rotate.chat_entrypoint]
+doc = "The transcript field that names the entrypoint a session was started through, and the one value the Orca chat surface writes there. A transcript that names any other entrypoint (a `claude -p` child that inherited the chat's environment, the SDK, a terminal CLI) is not the chat's own session: its Stop is ignored, and never cancels the parent's pending request. A transcript with no such field is not judged by this check."
+value = { key = "entrypoint", allowed = ["orca"] }
+
 [auto_rotate.identity_field]
 doc = "The harness identity field that names the session's OWN chat (an environment-backed field; harness/orca.toml [identity])."
 value = "session_id"
