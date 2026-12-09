@@ -563,7 +563,8 @@ arguments, is in the generated reference.
 | `ah-engine back` | no | Ends AFK mode and prints each session's digest: the checklist bullets after the AFK marker in its progress file (sessions of this AFK period, `afk.digest_max_files`), with the percentage of `[x]` bullets; rendered by the plugin script (`afkDigest` in `afk-mode.js`), so it matches the typed `back`. |
 | `ah-engine install-statusline` | no | Retired no-op kept for old invocations: prints that anti-hall no longer writes a command-backed `statusLine` and exits 0. |
 | `ah-engine uninstall-statusline [--user\|--project] [--purge-base]` | no | The port of `ah-hook uninstall-statusline` (L9a): restores the saved original statusLine, else the settings backup, else removes the key; the shared base is kept unless `--purge-base`. Same safeties and shadow as the installer (`ops.shadow_rate_uninstall`). |
-| `ah-engine shadow-compare <dir>` | no | Internal: the detached half of a Node shadow; runs the Node version on a scratch home and logs a mismatch. |
+| `ah-engine shadow-compare [--days N] [--check ID] [--event NAME] [--daily] [--json]` | yes | Reports how the engine and the Node hooks agree: pairs the shadow ledger's engine and node rows and prints, per check, the compared pairs, agreement, engine-weaker, engine-stricter and errors, plus what the shadow skipped. Works without the daemon; the daily `shadow_report` job writes the JSON report to `nodeback.report_file`. |
+| `ah-engine shadow-run <job file>` | no | Internal: the detached half of the Node shadow; runs the Node hooks of one followed hook event in a scratch home and writes engine and node rows to the shadow ledger. Started by the engine, not by people. |
 | `ah-engine backup [--to <dir>]` | no | A consistent, scrubbed snapshot of `hot.db` and `archive.db`; prints its manifest. |
 | `ah-engine restore <snapshot-dir>` | no | Keep the current state as a pre-restore snapshot, stop the daemon, swap in the snapshot. |
 | `ah-engine config [--json]` | yes | The effective config with the source of every value (`default`, `config_toml`, `settings`, `env`), the files read, the active version, any rejected edit and settings pending a restart. Asks the running daemon, else reads the files. |
@@ -719,12 +720,7 @@ integer-like ids come first in the file, as `OVal` serialises them like JavaScri
 Node), a text or blob value in `id`/`isActive`/`isHidden`/`builderType`/`worktreePath` (JavaScript converts them in ways the engine does not copy), an integer beyond 2^53, a cache
 file whose `states` or an entry has the wrong shape. Keys: `mesh_write.app_*`.
 
-**Node stays as a background check.** In `on` mode every answered `heartbeat` is verified: before the engine writes, the parts of the DevSwarm
-root a heartbeat touches are copied into a scratch home (the store is linked, read only; the plan and app-cache directories are copied); after it answers, a detached copy of the engine
-(`ah-engine mesh --shadow-verify ...`) runs the real `ah-hook mesh` there with the engine's clock (and the real app database, read only) and compares Node's stdout and the heartbeat,
-verdict and app-cache files it wrote with the engine's. Node's write never runs twice on the real home. One line per call goes to `mesh-verify.jsonl` in
-the state directory: `{"ts","verb","result","ms"}` with `result` `match`, `mismatch` (plus both outputs, capped, and `sameHeartbeat`/`sameVerdict`/`sameCache`) or `error` (Node could not run);
-count mismatches per verb before trusting a port. Keys: `mesh_write.verify_*`.
+**No Node background check.** The engine is the only process that acts: `ah-engine mesh` never hands a verb to Node or re-runs one there (the `--shadow-verify` witness of earlier versions is gone). `mesh_write.verify_log` (`mesh-verify.jsonl`) still names the log file, but nothing writes to it.
 
 **`inbox tick <id> [--quiet] [--json]` (`crates/ah-mesh/src/meshw/tick.rs`; Node: `cmdInboxTick`, `inboxTickQuietLine`, the `count` it runs).** A tick counts the unread mail of the
 workspace (the same NDJSON + store union as the heartbeat, read at the caller's own `reader_cursors` rows when the caller is a declared
