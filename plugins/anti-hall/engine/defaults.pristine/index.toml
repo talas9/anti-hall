@@ -108,6 +108,7 @@ files = [
     "operator_cli.toml",
     "wake_watch.toml",
     "refresh.toml",
+    "auto_rotate.toml",
     "engine_update.toml",
     "engine_currency.toml",
     "post_update.toml",

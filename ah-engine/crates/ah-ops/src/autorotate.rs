@@ -68,7 +68,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
         env.switch("auto_rotate.set_enabled") && !crate::checks::guardkit::settings::is_skipped(&env.settings, defaults::text("auto_rotate.skip_name"));
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
-    let base: HashMap<String, String> = std::env::vars().collect();
+    let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
     let Some(out) = run(&home, env.now_ms, enabled, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
@@ -223,13 +223,13 @@ fn handle(
     handled.insert(id.to_string(), json!(at));
     if write_file(handled_path, &Value::Object(handled.clone()).to_string()).is_err() {
         // nothing is sent: the marker must not stay `pending` (it would read as an in-flight send and block this chat)
-        marker["status"] = json!(status("failed"));
+        set(&mut marker, "status", json!(status("failed")));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("marker_failed", defaults::text("auto_rotate.msg_handled_unwritten").to_string());
     }
     // the transcript again, just before the send: a turn that began since the first check abandons the request (nothing is sent)
     if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
-        marker["status"] = json!(status("failed"));
+        set(&mut marker, "status", json!(status("failed")));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("cancelled", String::new());
     }
@@ -245,12 +245,12 @@ fn handle(
     // gone out: it is kept as sent (the unconfirmed-send check covers it), never failed
     let doubt = !sent.call.ok && (sent.call.timed_out || sent.signal.is_some() || sent.code == Some(0) || sent.overflow);
     if sent.call.ok || doubt {
-        marker["status"] = json!(status("sent"));
-        marker["sentAt"] = json!(crate::health::now_ms());
+        set(&mut marker, "status", json!(status("sent")));
+        set(&mut marker, "sentAt", json!(crate::health::now_ms()));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a marker still `pending` is accepted by handover-resume and confirmed the same way
         if doubt { done("in_doubt", why(&sent)) } else { done("sent", String::new()) }
     } else {
-        marker["status"] = json!(status("failed"));
+        set(&mut marker, "status", json!(status("failed")));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
         done("send_failed", why(&sent))
     }
@@ -441,12 +441,20 @@ fn append_line(path: &Path, text: &str) {
     }
 }
 
+/// Set one field of the rotation marker (a JSON object).
+fn set(marker: &mut Value, key: &str, value: Value) {
+    if let Some(fields) = marker.as_object_mut() {
+        fields.insert(key.to_string(), value);
+    }
+}
+
 /// The newest ledger line (`doctor`): `(outcome, chat id, ts ms)`.
 pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
     let path = dir_of(home).join(defaults::text("auto_rotate.ledger_file"));
     let text = std::fs::read_to_string(path).ok()?;
     let v: Value = serde_json::from_str(text.lines().rev().find(|l| !l.trim().is_empty())?).ok()?;
-    Some((v["outcome"].as_str()?.to_string(), v["chatId"].as_str()?.to_string(), v["ts"].as_u64()?))
+    let field = |k: &str| v.get(k);
+    Some((field("outcome")?.as_str()?.to_string(), field("chatId")?.as_str()?.to_string(), field("ts")?.as_u64()?))
 }
 
 #[cfg(test)]
