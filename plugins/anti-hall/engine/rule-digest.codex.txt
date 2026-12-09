@@ -135,6 +135,7 @@ task_window.setting	- task_window.dup: T-... is already "...".
 task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
 task_window.setting	- task_window.full_unsaved: window full (.../...): T-... could not be saved to the backlog.
 task_window.setting	- task_window.existing: T-... already has a saved native task record.
+task_window.setting	- task_window.live_as: T-... is live as T-....
 task_window.setting	- task_window.ranked: T-... is active; ... task(s) saved in backlog after priority ranking.
 task_window.setting	- task_window.projection_failed: Task store saved; native window update is pending. Run ... to retry.
 task_window.setting	- task_window.projection_foreign: Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact.

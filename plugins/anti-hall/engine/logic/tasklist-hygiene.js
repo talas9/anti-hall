@@ -164,14 +164,23 @@ function twNextN(st, live) {
 // Mirror the live list into the store: every live task in the window form is in the store with its id; a finished one is done. A
 // waiting (backlog or blocked) task keeps its state while it is still live (it is on its way out). True when something changed.
 function twSync(st, live, now) {
-  var S = twStates(), changed = false;
+  var S = twStates(), changed = false, liveNs = {};
+  (live || []).forEach(function (t) { var q = twParse(t.content); if (q !== null) liveNs[q.n] = true; });
   (live || []).forEach(function (t) {
     var pr = twParse(t.content);
     if (pr === null) return;
-    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n);
-    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) it = r; });
+    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n), bound = null, copies = [];
+    // T-331: one native id can sit on several rows (a phantom copy, a reused id): the row of the native subject's own number is the task
+    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) { bound = r; if (r.n === pr.n) it = r; else copies.push(r); } });
+    // a copy of a task whose own row holds its id, at a number no live task carries, is retired: dropped and archived (kept), so it takes
+    // no window slot and no projection meets its occupied id
+    if (it !== null) copies.forEach(function (r) { if (liveNs[r.n] !== true) { r.state = S.dropped; r.archived = true; twMetric('archived'); changed = true; } });
+    // a row of another number follows its task only onto a free number, and a dropped row is never reopened through an id live elsewhere
+    if (it === null && bound !== null && numbered === null && !(bound.state === S.dropped && !done)) it = bound;
+    // a row of this number keeps its own native id (its archive restores by it): only an id-less row of the same title is this task
     if (it === null && numbered !== null && !numbered.id && twNorm(numbered.title) === twNorm(pr.title)) it = numbered;
     if (it === null) {
+      if (numbered !== null && bound !== null) return; // the id is already bound to a row: never mint a new number for it
       var n = numbered === null ? pr.n : twNextN(st, live);
       st.tasks.push({ n: n, p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now });
       if (n !== pr.n) twMetric('renumbered');
@@ -184,9 +193,23 @@ function twSync(st, live, now) {
     if (!t.ownerUnknown && it.owner !== String(t.owner || '')) { it.owner = String(t.owner || ''); changed = true; }
     if (it.title !== pr.title || it.p !== pr.p) { it.title = pr.title; it.p = pr.p; changed = true; }
     if (done && it.state !== S.done) { it.state = S.done; changed = true; }
-    else if (!done && (it.state === S.done || it.state === S.dropped)) { it.state = S.window; changed = true; } // reopened
+    else if (!done && it.n === pr.n && (it.state === S.done || it.state === S.dropped)) { it.state = S.window; changed = true; } // reopened
   });
   return changed;
+}
+
+// T-331: {m, id} of the live native task a saved row of task `pr` (its number and title, archived rows included) is bound to under
+// another number, else null. That task is updated, never created a second time.
+function twLiveAs(st, pr, live) {
+  var out = null;
+  st.tasks.forEach(function (r) {
+    if (out !== null || r.n !== pr.n || !r.id || r.recoveryStore || twNorm(r.title) !== twNorm(pr.title)) return;
+    (live || []).forEach(function (t) {
+      var q = twParse(t.content);
+      if (out === null && String(t.id) === String(r.id) && (q === null || q.n !== pr.n)) out = { m: q === null ? String(t.id) : String(q.n), id: String(t.id) };
+    });
+  });
+  return out;
 }
 
 // The numbers of the live open tasks in the window form.
@@ -501,13 +524,22 @@ function twPre(p, tool, inp) {
       var nextSub = twSubject(twNextN(st, live), pr.p, pr.title);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
     }
+    // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
+    var liveAs = holder === '' ? twLiveAs(st, pr, live) : null;
+    if (liveAs !== null) {
+      write();
+      return twBlock('block_live_as', twR('what_live_as', { n: String(pr.n), m: liveAs.m }), twR('instead_live_as', { n: String(pr.n), m: liveAs.m, id: liveAs.id }));
+    }
+    // a saved record whose native id is archived or missing
     if (mine !== null && mine.id && holder === '' && twNorm(mine.title) === twNorm(pr.title)) {
       write();
       return twBlock('block_dup', twR('what_existing', { n: String(mine.n) }), twR('instead_existing', { skill: twC('reconcile_skill') }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
-      var missing = st.tasks.filter(function (it) { return it.state === S.window && liveN[it.n] !== true; });
+      // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (under any
+      // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
+      var missing = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
       if (missing.length === 0) { st.resumed = false; dirty = true; }
       else if (!missing.some(function (it) { return it.n === pr.n; })) {
         if (mine === null) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;

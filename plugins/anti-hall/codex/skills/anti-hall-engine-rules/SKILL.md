@@ -144,6 +144,7 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `task_window.full` (skill, `guards.taskWindow`): saved to backlog as T-... (... in backlog); active window .../.... Instead: T-... is saved. Do not retry it.
 - `task_window.full_unsaved` (skill, `guards.taskWindow`): window full (.../...): T-... could not be saved to the backlog. Instead: keep T-... in your own notes and create it again when a window slot frees.
 - `task_window.existing` (skill, `guards.taskWindow`): T-... already has a saved native task record. Instead: Run ... to recover the existing task.
+- `task_window.live_as` (skill, `guards.taskWindow`): T-... is live as T-.... Instead: update T-... (taskId=...) instead of creating T-....
 - `task_window.ranked` (skill, `guards.taskWindow`): T-... is active; ... task(s) saved in backlog after priority ranking. Instead: Work the active tasks in priority order.
 - `task_window.projection_failed` (skill, `guards.taskWindow`): Task store saved; native window update is pending. Run ... to retry. Instead: Run ... to retry the native window update.
 - `task_window.projection_foreign` (skill, `guards.taskWindow`): Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact. Instead: Use the local task store.
