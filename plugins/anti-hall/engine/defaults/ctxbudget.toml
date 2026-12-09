@@ -655,15 +655,35 @@ value = "workspace"
 
 [ctxbudget.ah_what_workspace]
 doc = "The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands."
-value = "start the next PR in a fresh session: this workspace's context is ~{usedK}K tokens, over its {k}K ceiling."
+value = "finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling."
 
-[ctxbudget.ah_why_workspace]
-doc = "The Why line of the workspace ceiling order."
-value = "Carrying one PR's context on costs tokens every turn."
+[ctxbudget.fresh_surfaces]
+doc = "GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it)."
+value = { child = "child", chat = "chat", other = "other" }
 
-[ctxbudget.ah_instead_workspace]
-doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
-value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace or cleared). Fires once per session."
+[ctxbudget.fresh_actions]
+doc = "GH #1356: the action words of the shared freshness decision. none: under the threshold. Over it every surface writes its handover first; then finish: a child reports DONE and ends (a fresh workspace replaces it, never compacted or reused); rotate: the chat Primary is cleared by the auto_rotate job; advise: the handover advice stands (the surface has no actor that can clear it)."
+value = { none = "none", finish = "finish", rotate = "rotate", advise = "advise" }
+
+[ctxbudget.fresh_stages]
+doc = "GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens)."
+value = { handover = "handover", rotate = "rotate" }
+
+[ctxbudget.ah_child_why]
+doc = "GH #1356: the Why line of a child workspace's finish order (its auto-handover fire)."
+value = "A child workspace never compacts and never takes new scope: the Primary starts a fresh workspace from your handover."
+
+[ctxbudget.ah_child_instead]
+doc = "GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd)."
+value = "(1) cut scope to the current step and finish it (commit and push what is done); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) report DONE to the Primary with the handover path: `{done}`; then stop. Do not compact or clear this session and do not start new scope here."
+
+[ctxbudget.ah_child_done_cmd]
+doc = "GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb)."
+value = "{bin} {verb} done --summary \"handover: <path>\""
+
+[ctxbudget.ah_reset_child]
+doc = "GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear."
+value = "write the handover, report DONE to the Primary and end this workspace (a fresh workspace continues; never compact or clear it)"
 
 [metric.context_pct_hook_writes]
 doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript."

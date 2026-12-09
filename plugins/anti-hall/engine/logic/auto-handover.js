@@ -75,8 +75,10 @@ function decide(p) {
     var now = ah.clock.now(), over = cb.overThreshold(result, cfg);
     if (!over) {
       if (fired || latch.softFired) w.latch = { fired: false, softFired: false };
-    } else if (cb.quiet(p)) {
-      // GH #958 (b): no stopping-point, /compact or /clear advice while the session must keep working; only the handover refresh
+    } else if (!cb.childWorkspace() && cb.quiet(p)) {
+      // GH #958 (b): no stopping-point, /compact or /clear advice while the session must keep working; only the handover refresh.
+      // A child workspace is never quiet here (GH #1356): its finish order keeps the work going in a fresh workspace, where silence
+      // would let it run into the auto-compact.
       var rf = cb.refreshNudge(p, latch, result.pct, now);
       if (rf !== null) { out = rf; w.latch = Object.assign({}, latch, { lastRefreshAt: now }); }
     } else if (!fired) {
