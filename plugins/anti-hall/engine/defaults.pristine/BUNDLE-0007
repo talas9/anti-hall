@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	165998	2e5522044899737d1ca4f9b704a85ad803b3ab6abe5f5df9f937dbff209166e0
+engine.toml	166013	9e7e96a37890c0ce3958da02beaccff17665179aece63aa1716156858d4ec303
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -1196,7 +1196,7 @@ value = 8
 
 [health.context_events]
 doc = "Hook events whose output carries `additionalContext`; other events use `systemMessage` when an advisory is merged."
-value = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SubagentStart"]
+value = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SubagentStart", "PostCompact"]
 
 [health.error_codes]
 doc = "Error-code classification: environment-class codes get a plain self-fix hint (a message key); every other code is a permanent failure that asks for an issue."

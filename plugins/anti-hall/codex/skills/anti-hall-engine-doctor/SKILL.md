@@ -21,6 +21,7 @@ Health check, repair, migrations and capability scans.
 | `ah-engine migrate` | `[--dry-run] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>]` The persisted-state migrations and sweeps of the Node doctor's repair pass (D81): the legacy... | main, codex |
 | `ah-engine update` | `[--check] [--post-pull-only] \| --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release\|local\|manual] [--check] [--yes] [--force] \| --rollback [--deploy-dir D] [--yes]` Update anti-hall (D81, lane L9b, the native update): `git pull --ff-only` of the marketplace... | main, codex |
 | `ah-engine refresh` | `[--force] [--home <dir>]` Handle the pending session-cache refresh requests the SessionStart checks wrote (L06): the... | main, codex |
+| `ah-engine auto-rotate` | `[--home <dir>]` Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its... | main, codex |
 | `ah-engine engine-update` | `--from <file> [--sha256 <x>] [--yes] \| --channel <stable\|dev> \| --rollback \| --auto [--dry-run] [--no-restart]` Update the engine binary: runs the thin client's updater (ah-engine update) with the given... | main, codex |
 | `ah-engine post-update-check` | `[--dry-run] [--expect-sha <sha256>]` The step every update ends with: verify exactly one live engine runs the installed binary (sha,... | main, codex, workspace, subagent |
 

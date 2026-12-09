@@ -854,7 +854,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7071	8deb1724eda1a771c7e032302d927ab9d45f5722c3d88dffafbcf2e8411e59e9
+channel_ratchet.toml	7086	2978e6410b8f2420fd61369f64b90ac4c5c8dc2f6f88522667af386c92f147a0
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -870,7 +870,7 @@ channel_ratchet.toml	7071	8deb1724eda1a771c7e032302d927ab9d45f5722c3d88dffafbcf2
 
 [channel_ratchet.context_events]
 doc = "Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5)."
-value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop"]
+value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "PostCompact"]
 
 [channel_ratchet.block_events]
 doc = "Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model."
