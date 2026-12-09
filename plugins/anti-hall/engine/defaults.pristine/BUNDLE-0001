@@ -147,10 +147,10 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	16995	b444d41a98712036f24217f71aff109c2984c606c36d3b3337ea946ab62cb49e
+auto_rotate.toml	17062	68c8e3825fb728c52617dc3362de6394c3eff9154604dd3b3458fa326a32d764
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
-# clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
+# clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. ON by default (owner-approved 2026-12-09; autoRotate.enabled = false turns it off).
 #
 # The decision is plugin JavaScript (engine/logic/auto-rotate.js, Stop): it only WRITES a request file under `auto_rotate.dir`
 # and answers nothing (a Stop hook cannot send anything). The `auto_rotate` scheduler job runs `ah-engine auto-rotate --json`, which
@@ -179,8 +179,8 @@ min = 0
 # ---- settings (autoRotate.*) --------------------------------------------------------------------------------------------
 
 [auto_rotate.set_enabled]
-doc = "The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default OFF (owner opt-in). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory."
-value = { section = "autoRotate", key = "enabled", kind = "bool", env = "ANTIHALL_AUTO_ROTATE", aliases = [], option = "", manifest_default = "false", default = false }
+doc = "The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default ON (owner-approved 2026-12-09). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory."
+value = { section = "autoRotate", key = "enabled", kind = "bool", env = "ANTIHALL_AUTO_ROTATE", aliases = [], option = "", manifest_default = "true", default = true }
 
 [auto_rotate.set_pct]
 doc = "The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first."
@@ -422,7 +422,7 @@ min = 20
 
 [auto_rotate.summary]
 doc = "One-line description of the auto-rotate check in the generated reference."
-value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; off by default."
+value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default."
 
 [auto_rotate.doctor_label]
 doc = "Doctor line label of the auto-rotate state."
@@ -430,7 +430,7 @@ value = "auto-rotate"
 
 [auto_rotate.doctor_off]
 doc = "Doctor text when the switch is off."
-value = "off (autoRotate.enabled is false; enable it to let a large, idle Orca chat session clear itself)"
+value = "off (autoRotate.enabled is false; set it to true to let a large, idle Orca chat session clear itself)"
 
 [auto_rotate.doctor_on]
 doc = "Doctor text when the switch is on. Placeholders: {pct}, {last}."

@@ -3,7 +3,7 @@
 // work, with no agent running and no task open, gets a REQUEST file under auto_rotate.dir. A Stop hook cannot send anything and must never
 // clear mid-turn, so the `auto_rotate` scheduler job (ah-engine auto-rotate) sends `/clear` to the session's own chat after
 // autoRotate.delayMs, once it re-reads the chat as idle; handover-resume then resumes from the handover on the SessionStart(clear).
-// Off by default (autoRotate.enabled). Terminal surfaces, Codex and every other harness are not supported in v1: they keep the
+// On by default (autoRotate.enabled; owner-approved 2026-12-09). Terminal surfaces, Codex and every other harness are not supported in v1: they keep the
 // auto-handover advice. Writes nothing and answers nothing otherwise. Reuses the auto-handover latch, handover and freshness readers
 // (lib/73-state.js cb.*). Keys and texts: auto_rotate.toml (auto_rotate.*).
 'use strict';

@@ -455,3 +455,18 @@ fn a_disabled_install_reads_no_transcript() {
     let headless = decide.find("arHeadless(").unwrap();
     assert!(headless < decide.find("arRequest(").unwrap() && headless < decide.find("arCancel(").unwrap(), "the headless test must precede every acting call");
 }
+
+#[test]
+fn the_default_config_enables_auto_rotate() {
+    // no autoRotate key anywhere in the user's settings: the shipped default is on, so the Stop writes the request
+    let e = Env::new("default-on", Break::None);
+    std::fs::write(
+        e.home().join(".anti-hall/settings.json"),
+        serde_json::json!({"autoHandover": {"pct": 85}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+    )
+    .unwrap();
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "the default config did not enable auto-rotate");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{out}");
+}

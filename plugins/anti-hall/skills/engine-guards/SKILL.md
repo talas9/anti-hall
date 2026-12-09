@@ -73,7 +73,7 @@ What the automatic guards check and how to read a block.
 - `devswarm_sup.retention.capAlone` = false: Owner-gated (OFF by default)
 - `devswarm_sup.retention.foldAlone` = false: Owner-gated (OFF by default)
 - `autoRotate.delayMs` = 15000: How long after the Stop hook the clear may be sent, so it never lands inside a turn
-- `autoRotate.enabled` = false: Clear a large, quiet Orca chat session whose own handover is fresh (no agent running, no task...
+- `autoRotate.enabled` = true: Clear a large, quiet Orca chat session whose own handover is fresh (no agent running, no task...
 - `autoRotate.maxPerHour` = 2: The most clears sent in any hour (the loop breaker)
 - `autoRotate.maxTokens` = 0: Absolute context-token ceiling that also allows a rotation (0 = none)
 - `autoRotate.pct` = 95: Context-usage percent at which a session may be rotated
