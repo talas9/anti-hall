@@ -3761,7 +3761,10 @@ fn the_task_list_is_read_from_the_session_dir_a_named_list_and_a_pointer_not_the
     task_file_in(&h, SID, t("full-id dir: the hook side's last candidate"));
     assert_eq!(compliance::session_tasks(&e, SID)[0].subject, "full-id dir: the hook side's last candidate");
     task_file(&h, SID, t("session dir"));
-    assert_eq!(compliance::session_tasks(&e, SID)[0].subject, "session dir", "the session-<8> directory is tried first");
+    // every store directory of the session is read and merged (9451a5b07): the same id with another subject is another task, and the
+    // earlier name of `taskstate.store_dir_names` (the full id) sorts first
+    let subjects: Vec<String> = compliance::session_tasks(&e, SID).into_iter().map(|t| t.subject).collect();
+    assert_eq!(subjects, ["full-id dir: the hook side's last candidate", "session dir"], "both directories are read, merged");
     // the hook side saves the named list the session ran with; the tick reads that list instead
     task_file_in(&h, "named-list", t("named list"));
     let req = crate::reqenv::RequestEnv::from_pairs([("HOME", h.to_string_lossy().to_string()), ("CLAUDE_CODE_TASK_LIST_ID", "named-list".to_string())]);
