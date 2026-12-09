@@ -20,6 +20,7 @@ forms = [
 # character) or ONE append per call (a path part, a flag), never a per-character build.
 allow = [
   "sibling-sweep.js:bytes += n",
+  "claim-evidence-guard.js:sum += segs[k]",
   "model-routing.js:used += n",
   "command.js:k += n;",
   "command.js:f += 'i'",

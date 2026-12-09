@@ -924,7 +924,10 @@ var roles = {
   },
   // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
   agentOwnerForm: function (verb, args) {
-    var forms = ah.cfg('roles.agent_owner_forms');
+    // The key is newer than the released pristine copy the engine answers from when an edited roles.toml does not parse: that copy lists no
+    // owner form, so a missing key means "none" (the command line's own check, roles.rs agent_owner_form, still judges the call).
+    var forms;
+    try { forms = ah.cfg('roles.agent_owner_forms'); } catch (e) { return false; }
     if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
     var flags = forms[verb];
     return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
@@ -1554,38 +1557,40 @@ var shellScan = (function () {
   // body: its text is normalised like code (fail closed).
   function normalize(cmd) {
     if (typeof cmd !== 'string' || cmd.indexOf('\\\n') < 0) return cmd;
-    var n = cmd.length, out = '', i = 0, stack = [], pend = [];
+    var n = cmd.length, acc = '', parts = [], i = 0, stack = [], pend = [];
+    // the text so far, built from pieces (QuickJS copies a whole string on every `+=`); read only where the scanner needs it as one string
+    function cur() { if (parts.length) { acc += parts.join(''); parts = []; } return acc; }
     while (i < n) {
       var c = cmd[i], c2 = cmd[i + 1], top = stack[stack.length - 1], e;
       if (c === '\\') {
         if (c2 === '\n') { i += 2; continue; }
-        out += c2 === undefined ? c : c + c2; i += 2; continue;
+        parts.push(c2 === undefined ? c : c + c2); i += 2; continue;
       }
       if (top === 'D') {
         if (c === '"') stack.pop();
-        else if (c === '$' && c2 === '(') { stack.push('C'); out += '$('; i += 2; continue; }
-        out += c; i++; continue;
+        else if (c === '$' && c2 === '(') { stack.push('C'); parts.push('$('); i += 2; continue; }
+        parts.push(c); i++; continue;
       }
-      if (c === "'") { e = cmd.indexOf("'", i + 1); e = e < 0 ? n : e + 1; out += cmd.slice(i, e); i = e; continue; }
+      if (c === "'") { e = cmd.indexOf("'", i + 1); e = e < 0 ? n : e + 1; parts.push(cmd.slice(i, e)); i = e; continue; }
       if (c === '$' && c2 === "'") {
         var k = i + 2;
         while (k < n && cmd[k] !== "'") k += cmd[k] === '\\' ? 2 : 1;
-        e = Math.min(k + 1, n); out += cmd.slice(i, e); i = e; continue;
+        e = Math.min(k + 1, n); parts.push(cmd.slice(i, e)); i = e; continue;
       }
-      if (c === '"') { stack.push('D'); out += c; i++; continue; }
-      if (c === '$' && c2 === '(') { stack.push('C'); out += '$('; i += 2; continue; }
-      if (c === '(') { stack.push('C'); out += c; i++; continue; }
-      if (c === ')') { if (top === 'C') stack.pop(); out += c; i++; continue; }
-      if (c === '#' && commentAt(out + '#', out.length)) {
-        e = cmd.indexOf('\n', i); e = e < 0 ? n : e; out += cmd.slice(i, e); i = e; continue;
+      if (c === '"') { stack.push('D'); parts.push(c); i++; continue; }
+      if (c === '$' && c2 === '(') { stack.push('C'); parts.push('$('); i += 2; continue; }
+      if (c === '(') { stack.push('C'); parts.push(c); i++; continue; }
+      if (c === ')') { if (top === 'C') stack.pop(); parts.push(c); i++; continue; }
+      if (c === '#' && commentAt(cur() + '#', cur().length)) {
+        e = cmd.indexOf('\n', i); e = e < 0 ? n : e; parts.push(cmd.slice(i, e)); i = e; continue;
       }
-      if (c === '<' && c2 === '<' && !inArithmeticAt(out, out.length)) {
+      if (c === '<' && c2 === '<' && !inArithmeticAt(cur(), cur().length)) {
         var h = parseHeredocRaw(cmd, i);
-        if (h) { pend.push({ word: h.word, dash: h.dashStrip }); out += cmd.slice(i, h.openerEnd); i = h.openerEnd; continue; }
-        out += '<<'; i += 2; continue;
+        if (h) { pend.push({ word: h.word, dash: h.dashStrip }); parts.push(cmd.slice(i, h.openerEnd)); i = h.openerEnd; continue; }
+        parts.push('<<'); i += 2; continue;
       }
       if (c === '\n' && pend.length > 0) {
-        out += c; i++;
+        parts.push(c); i++;
         for (var p = 0; p < pend.length && i < n; p++) {
           var idx = i, end = -1;
           while (idx <= n) {
@@ -1595,13 +1600,13 @@ var shellScan = (function () {
             idx = nl + 1;
           }
           if (end === -1) break; // no terminator: not a body we can place, so it stays code
-          out += cmd.slice(i, end); i = end;
+          parts.push(cmd.slice(i, end)); i = end;
         }
         pend = []; continue;
       }
-      out += c; i++;
+      parts.push(c); i++;
     }
-    return out;
+    return cur();
   }
 
   // The texts a guard that decides a hold or deny reads: a fail-closed UNION OF READINGS, so a context the scanner misjudges in one reading
