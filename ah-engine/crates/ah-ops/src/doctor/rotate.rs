@@ -1,5 +1,6 @@
 //! The auto-rotate line of the doctor (T-321): the switch state and the newest ledger entry. Read-only.
-use super::{Ctx, Doc};
+use super::Doc;
+use crate::migrate::Ctx;
 use crate::defaults;
 use std::path::Path;
 
