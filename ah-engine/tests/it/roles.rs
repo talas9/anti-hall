@@ -1988,9 +1988,8 @@ fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
     let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
     let before = std::fs::read_to_string(&hooks).unwrap();
     let run_in = |cwd: &std::path::Path, argv: &[&str], extra: &[(&str, &str)]| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(argv)
-            .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", &home)
             .env("AH_ENGINE_DIR", dir.join("state"))
@@ -2059,9 +2058,8 @@ fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_list
     let stripped = text.replacen(forms, "value = {}", 1);
     std::fs::write(&roles_toml, stripped).unwrap();
     let agent = |home: &std::path::Path, plugin_root: &std::path::Path| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["install-codex", "--global", "--root", "/tmp/x"])
-            .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", home)
             .env("AH_ENGINE_DIR", &state)
@@ -2120,9 +2118,8 @@ fn a_manifest_mismatch_an_unpinned_record_and_a_missing_record_are_untrusted_for
     let trusted = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
     let untrusted = ah_engine::defaults::render("roles.msg_agent_owner_form_untrusted", &[("verb", &"install-codex")]);
     let agent = || {
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["install-codex", "--global"])
-            .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", &home)
             .env("AH_ENGINE_DIR", &state)

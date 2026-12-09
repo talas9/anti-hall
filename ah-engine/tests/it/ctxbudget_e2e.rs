@@ -516,10 +516,8 @@ fn the_statusline_writer_replaces_a_hook_reading_at_once() {
         &e,
         serde_json::json!({"pct": 50.0, "usedTokens": 100_000, "maxTokens": 200_000, "ts": now_ms(), "source": "hook", "windowKnown": true, "windowLabel": "env"}),
     );
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.arg("statusline")
-        .env_clear()
-        .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", e.dir.join("home"))
         .env("AH_ENGINE_DIR", e.dir.join("state"))
         .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
