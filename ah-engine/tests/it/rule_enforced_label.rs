@@ -15,11 +15,8 @@ fn instruction_only_rules_are_labeled_in_both_rules_skills_and_enforced_ones_are
     let toml: toml::Value = toml::from_str(&std::fs::read_to_string(plugin().join("engine/defaults/guard_rules.toml")).unwrap()).unwrap();
     let label = toml["guard_rules"]["skill_unenforced"]["value"].as_str().unwrap().trim_start_matches(", ").to_string();
     let rows = toml["guard_rules"]["rules"]["value"].as_array().unwrap();
-    let unenforced: Vec<&str> = rows
-        .iter()
-        .filter(|r| r.get("enforced").and_then(toml::Value::as_bool) == Some(false))
-        .map(|r| r["id"].as_str().unwrap())
-        .collect();
+    let unenforced: Vec<&str> =
+        rows.iter().filter(|r| r.get("enforced").and_then(toml::Value::as_bool) == Some(false)).map(|r| r["id"].as_str().unwrap()).collect();
     assert!(unenforced.contains(&"write.no_heredoc"), "write.no_heredoc has no enforcing guard and must be marked enforced = false");
     for skill in ["skills/engine-rules/SKILL.md", "codex/skills/anti-hall-engine-rules/SKILL.md"] {
         let text = std::fs::read_to_string(plugin().join(skill)).unwrap();
