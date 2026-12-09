@@ -1,6 +1,6 @@
 'use strict';
 // Tests for injection-profile.js: normalisation, hooks.json command lookup, listing counting
-// rule, and one real profile of this checkout (self-checks, identity gate, determinism).
+// rule.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,15 +8,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const P = require('./injection-profile.js');
-
-const PLUGIN = path.join(__dirname, '..', '..', 'plugins', 'anti-hall');
-
-// The profiler runs each hook script as a node command from hooks.registry.json on synthetic payloads. Since 2026-10-23 the registry
-// lists the thin client (`ah-hook <Event>`; the engine runs the scripts) and the payload fixtures went with the Node test suite
-// (d0aecf83f), so every scenario is skipped and the scenario-dependent checks cannot hold. Skip them with the reason, not fail.
-const SKIP_RUN = fs.existsSync(path.join(__dirname, '..', '..', 'tests', 'fixtures', 'cost-trim', 'payloads'))
-  ? false
-  : 'hook scenarios cannot run: the payload fixtures and node hook commands were retired (engine runs hooks); the profiler needs an engine-backed runner';
 
 test('REP_ROOT is exactly 64 chars and expandRoot uses it', () => {
   assert.equal(P.REP_ROOT.length, 64);
@@ -94,33 +85,4 @@ test('frontmatterScalars: counting rule unquotes description + when_to_use', () 
   const f = P.frontmatterScalars('---\nname: x\ndescription: "a \\"q\\" b"\nwhen_to_use: \'it\'\'s\'\n---\nbody');
   assert.equal(f.description, 'a "q" b');
   assert.equal(f.when_to_use, "it's");
-});
-
-test('profile of this checkout: sizes sane, self-checks pass, identity gate, deterministic', { skip: SKIP_RUN }, () => {
-  const rep = P.profile(PLUGIN, PLUGIN, { determinism: true });
-  for (const side of ['before', 'after']) {
-    const bad = rep.selfChecks[side].filter((c) => !c.ok);
-    assert.deepEqual(bad, []);
-  }
-  assert.equal(rep.beforeVsBefore.identicalRatios, true);
-  assert.equal(rep.determinism.identical, true, 'differing: ' + rep.determinism.differing);
-  const m = rep.gate.mb;
-  assert.ok(m.sessionStartChars > 1000 && m.subagentNormal > 1000 && m.listingChars > 1000);
-  assert.equal(rep.gate.ratios.main, 1);
-  // identity cannot meet the reduction thresholds: the gate must FAIL, not pass vacuously
-  assert.equal(rep.gate.pass, false);
-});
-
-test('gate passes a genuine reduction and fails a channel increase', { skip: SKIP_RUN }, () => {
-  const base = P.profileCheckout(PLUGIN, {});
-  const clone = JSON.parse(JSON.stringify(base));
-  for (const sc of Object.values(clone.scenarios)) {
-    for (const o of sc.outputs) if (!o.skipped) { o.text = o.text.slice(0, Math.floor(o.text.length * 0.3)); o.chars = P.charsOf(o.text); }
-  }
-  clone.listing.claude.chars = Math.floor(base.listing.claude.chars * 0.3);
-  const ok = P.gate(base, clone);
-  assert.equal(ok.checks.find((c) => c.name === 'no channel increases').ok, true);
-  assert.ok(ok.ratios.main < 0.6 && ok.ratios.subagentNormal < 0.55 && ok.ratios.codexHooks < 0.7);
-  const worse = P.gate(clone, base); // growing = increase
-  assert.equal(worse.checks.find((c) => c.name === 'no channel increases').ok, false);
 });
