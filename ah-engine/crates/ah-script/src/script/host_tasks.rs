@@ -769,6 +769,16 @@ mod tests {
         assert!(read(&fifo, defaults::num("taskstate.store_file_max_bytes")).is_err());
     }
     #[test]
+    fn the_index_is_written_beside_the_real_list_when_both_store_directories_exist() {
+        let f = Fixture::new("both-dirs");
+        // `session-s1` (the Fixture's) is the stray; `s1` is the directory Claude Code itself uses
+        let real = f.home.join(".claude/tasks/s1");
+        assert_eq!(native_dir(&f.home, "s1", None).unwrap(), Some(f.native.clone()), "only the `session-<8>` directory exists: it is the target");
+        std::fs::create_dir_all(&real).unwrap();
+        assert_eq!(native_dir(&f.home, "s1", None).unwrap(), Some(real), "both exist: the index goes beside the real list");
+    }
+
+    #[test]
     fn native_window_projection_uses_original_pointer_when_alias_directory_also_exists() {
         let f = Fixture::new("pointer-alias");
         let shared = f.home.join(".claude/tasks/shared");

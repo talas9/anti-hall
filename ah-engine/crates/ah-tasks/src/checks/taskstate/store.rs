@@ -189,4 +189,21 @@ mod tests {
         assert_eq!(open(&h, "s1"), None, "the guards read it as absent and do not try the next name either");
         crate::discard::harmless(std::fs::remove_dir_all(&h));
     }
+
+    #[test]
+    fn every_store_directory_of_the_session_is_read_and_merged_not_the_first_that_exists() {
+        let h = home("union");
+        let backlog = r#"{"id":"1","subject":"T-\u221e Backlog: 2 tasks","status":"completed"}"#;
+        put(&h, "session-0a1b2c3d", "1.json", backlog);
+        assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(false), "only the index-only directory exists: it is the store");
+        put(&h, "0a1b2c3d-1111-2222", "7.json", r#"{"id":"7","subject":"real","status":"in_progress"}"#);
+        assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(true), "the real directory's open task counts beside the index-only one");
+        assert_eq!(statuses(h.to_str().unwrap(), "0a1b2c3d-1111-2222").unwrap().len(), 2, "both tasks are listed");
+        // the same task (id and subject) in both directories is one; the same id with another subject is another task
+        put(&h, "session-0a1b2c3d", "7.json", r#"{"id":"7","subject":"real","status":"in_progress"}"#);
+        assert_eq!(statuses(h.to_str().unwrap(), "0a1b2c3d-1111-2222").unwrap().len(), 2, "a copy is merged");
+        put(&h, "session-0a1b2c3d", "8.json", r#"{"id":"7","subject":"other list","status":"pending"}"#);
+        assert_eq!(statuses(h.to_str().unwrap(), "0a1b2c3d-1111-2222").unwrap().len(), 3, "ids restart per list: another subject is kept");
+        crate::discard::harmless(std::fs::remove_dir_all(&h));
+    }
 }
