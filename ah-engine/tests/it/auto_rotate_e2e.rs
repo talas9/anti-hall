@@ -1022,8 +1022,10 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         sh("sed -n '1,40p' a.js"),
         sh("sed -n '$p' a.js"),
         sh("sed -n '5,$p' a.js b.js"),
-        // a whole option that is also the start of a denied one is not its abbreviation (ctxbudget.fresh_block_shell_exact)
+        // a whole option that is also the start of a denied one is not its abbreviation (ctxbudget.fresh_block_abbrev.exact)
         sh("git diff --text"),
+        // a $ in a double-quoted commit message is refused only for sed, never for the commit
+        sh("git commit -m \"costs $5\""),
         sh("git commit -m \"fix (x): y\""),
         sh("git push -u origin feat/x"),
         sh("git diff --stat"),
