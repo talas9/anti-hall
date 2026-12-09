@@ -32,7 +32,7 @@ impl Names<'_> {
     }
 }
 
-/// How [`write`] treats a record already there.
+/// How [`write()`] treats a record already there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// The fields are the whole record (the engine's routine: what is installed now, nothing left from before).
