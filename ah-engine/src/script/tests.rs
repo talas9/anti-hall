@@ -3748,7 +3748,7 @@ fn the_parent_gate_counts_the_shared_peek_count_when_on_and_the_old_projection_w
 
 // ---- claim-evidence-guard (GH #313): a claim needs a tool call of this turn; pushed is not done ----
 
-mod claim_evidence_guard {
+pub(in crate::script) mod claim_evidence_guard {
     use super::*;
 
     fn assistant(id: &str, text: &str, cmds: &[&str]) -> Value {
@@ -3770,7 +3770,7 @@ mod claim_evidence_guard {
 
     /// Every Stop counts into the process-wide metric table; the counter test holds the write side so nothing else counts meanwhile.
     /// The afk-mode tests drain that same table, so they hold the write side too.
-    pub(super) static COUNTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    pub(in crate::script) static COUNTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
     fn stop_unlocked(tag: &str, lines: &[Value], reply: &str, extra: &[(&str, &str)], payload_extra: Value) -> (Option<Option<Verdict>>, String) {
         let h = home(tag);

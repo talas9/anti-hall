@@ -40,12 +40,18 @@ function decide(p, opts, event) {
   if (skips.live.length) lines.push(text.render(ah.cfg('upfront.msg_skip_set'), { guards: skips.live.join(join) }));
   if (skips.expired.length) lines.push(text.render(ah.cfg('upfront.msg_skip_expired'), { guards: skips.expired.join(join) }));
   var kind = ah.cfg('upfront.kind'), content = lines.join(ah.cfg('upfront.join'));
+  // The usage-source notice has its own once-per-state memory (usage.notice), apart from the switch lines: its text carries an age.
+  var usageNote = usage.notice(sid, home), out = [];
   var d = adv.decide(kind, sid, content);
   // nothing active and nothing was ever told: silent; nothing active after a told state: the all-clear line, once
-  if (content === '' && d.e.n === 0) return 'allow';
-  if (!d.emit) return 'allow';
+  var told = !(content === '' && d.e.n === 0) && d.emit;
+  if (!told && usageNote === '') return 'allow';
   ah.commit();
-  adv.commit(d);
-  var line = text.message('tip', ah.cfg('upfront.guard_name'), { what: content === '' ? ah.cfg('upfront.msg_clear') : content });
-  return { advisory: text.advisoryJson(event, line) };
+  if (told) {
+    adv.commit(d);
+    out.push(text.message('tip', ah.cfg('upfront.guard_name'), { what: content === '' ? ah.cfg('upfront.msg_clear') : content }));
+  }
+  // not text.message: its claim is cut at 115 characters, and this one must name the source files whole
+  if (usageNote !== '') out.push(text.render(ah.cfg('usage_state.msg_form'), { icon: ah.cfg('guardkit.icons').warn, name: ah.cfg('usage_state.guard_name'), what: usageNote, why: ah.cfg('usage_state.msg_why') }));
+  return { advisory: text.advisoryJson(event, out.join(ah.cfg('usage_state.line_join'))) };
 }
