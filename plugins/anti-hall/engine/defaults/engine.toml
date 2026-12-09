@@ -1192,7 +1192,7 @@ value = 8
 
 [health.context_events]
 doc = "Hook events whose output carries `additionalContext`; other events use `systemMessage` when an advisory is merged."
-value = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SubagentStart"]
+value = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SubagentStart", "PostCompact"]
 
 [health.error_codes]
 doc = "Error-code classification: environment-class codes get a plain self-fix hint (a message key); every other code is a permanent failure that asks for an issue."

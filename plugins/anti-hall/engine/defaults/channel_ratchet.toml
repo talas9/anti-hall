@@ -13,7 +13,7 @@
 
 [channel_ratchet.context_events]
 doc = "Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5)."
-value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop"]
+value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "PostCompact"]
 
 [channel_ratchet.block_events]
 doc = "Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model."
