@@ -134,7 +134,9 @@ function arRequest(p, tp, lines) {
   // the threshold: never below the handover's own (autoRotate.* is a ceiling on top of it)
   var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
   var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
-  var maxTokens = tokens > 0 ? Math.max(tokens, cfg.maxTokens > 0 ? cfg.maxTokens : 0) : 0;
+  // 0 follows the handover's own token threshold (the handover is always written first, so an equal threshold is safe); a positive value is a ceiling of at least that
+  var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0;
+  var maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
   var over = (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
   if (!over) return false;
   var id = cb.codexPayload(p) ? null : arOwnChat();
