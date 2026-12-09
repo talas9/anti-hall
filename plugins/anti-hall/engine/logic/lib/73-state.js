@@ -1568,7 +1568,8 @@ function swgUsageBuckets(home) {
   var d = parsed.data, ts = typeof parsed.timestamp === 'number' ? parsed.timestamp : 0, now = ah.clock.now();
   var pcts = ah.cfg('spawn_usage.bucket_pct'), resets = ah.cfg('spawn_usage.bucket_resets'), names = ah.cfg('spawn_usage.bucket_names'), out = [];
   for (var i = 0; i < pcts.length; i++) {
-    var at = typeof d[resets[i]] === 'string' ? d[resets[i]] : null, pct = typeof d[pcts[i]] === 'number' ? d[pcts[i]] : 0;
+    var at = typeof d[resets[i]] === 'string' ? d[resets[i]] : null, pct = typeof d[pcts[i]] === 'number' ? d[pcts[i]] : null;
+    if (pct === null) { usage.unjudged(ah.cfg('ctxbudget.usage_reader_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket')); out.push({ name: names[i], pct: null, resetsAt: at, unknown: true }); continue; } // a missing bucket is unknown, never 0%
     if (at) { var rt = new Date(at).getTime(); if (isFinite(rt) && rt < now) pct = 0; } // a window that already reset counts as empty
     else if (ts > 0 && (now - ts) > ah.cfgNum('ctxbudget.usage_max_stale_ms')) pct = 0; // a stale reading with no reset time
     out.push({ name: names[i], pct: pct, resetsAt: at });
@@ -1578,8 +1579,9 @@ function swgUsageBuckets(home) {
 
 // The fullest bucket {name, pct, resetsAt}, or null when there is no reading.
 function swgFullest(buckets) {
-  if (!buckets || !buckets.length) return null;
-  return buckets.reduce(function (a, b) { return b.pct > a.pct ? b : a; });
+  var known = (buckets || []).filter(function (b) { return typeof b.pct === 'number'; }); // an unknown bucket is never compared
+  if (!known.length) return null;
+  return known.reduce(function (a, b) { return b.pct > a.pct ? b : a; });
 }
 
 function swgResetText(b) {
@@ -1912,6 +1914,7 @@ function lcConserving(home, pend) {
   var pcts = ah.cfg('ctxbudget.lc_bucket_pct'), resets = ah.cfg('ctxbudget.lc_bucket_resets'), names = ah.cfg('ctxbudget.lc_bucket_trip');
   var trips = [], candidates = [];
   for (var i = 0; i < pcts.length; i++) {
+    if (typeof d[pcts[i]] !== 'number') { usage.unjudged(ah.cfg('ctxbudget.usage_reader_conserve'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket')); continue; } // a missing bucket is unknown, never 0%
     if (effective(d[pcts[i]], d[resets[i]]) < threshold) continue;
     trips.push(names[i]);
     if (d[resets[i]]) {
@@ -2567,24 +2570,74 @@ var usage = {
     if (src === ah.cfg('ctxbudget.usage_source_statusline')) return [sl];
     return [sl, omc];
   },
-  // The freshest snapshot of the configured source: {path, parsed, ts, stale}, or null when there is none. `stale`: older than
-  // ctxbudget.usage_max_stale_ms (or of unknown age); a caller treats a stale snapshot as no reading.
+  // The state of the configured source: always an object, never null. {state, reason, ageMs, ts, paths, path, parsed, stale}.
+  //   fresh        the freshest snapshot is within ctxbudget.usage_max_stale_ms
+  //   stale        a snapshot exists but is older than that (reason older_than_max) or of unknown age (no_timestamp)
+  //   unavailable  no source file (no_source_file) or none readable as a snapshot (unreadable)
+  //   unknown      reserved: a source that belongs to another account
+  // `path`/`parsed` are the freshest snapshot (absent when unavailable); `stale` is true for every state but fresh.
   snapshot: function (home) {
-    var best = null;
-    usage.paths(home).forEach(function (p) {
+    var best = null, paths = usage.paths(home), present = 0;
+    paths.forEach(function (p) {
       var s = usage.readOne(p);
+      if (ah.fs.size(p) !== null) present++;
       if (s !== null && (best === null || s.ts > best.ts)) best = s;
     });
-    if (best === null) return null;
+    var out = { state: ah.cfg('usage_state.unavailable'), reason: ah.cfg(present > 0 ? 'usage_state.reason_unreadable' : 'usage_state.reason_no_source'), ageMs: null, ts: 0, paths: paths, stale: true };
+    if (best === null) return out;
     var age = ah.clock.now() - best.ts;
-    best.stale = !(best.ts > 0) || age > ah.cfgNum('ctxbudget.usage_max_stale_ms');
-    return best;
+    out.path = best.path; out.parsed = best.parsed; out.ts = best.ts; out.ageMs = best.ts > 0 ? age : null;
+    if (!(best.ts > 0)) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_no_age'); }
+    else if (age > ah.cfgNum('ctxbudget.usage_max_stale_ms')) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_older'); }
+    else { out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false; }
+    return out;
   },
-  // The snapshot to act on, or null: none, or stale (counted per reader, `tag`).
+  // A reader that could not judge (state, reason): counted by reader. It never changes a decision.
+  unjudged: function (tag, state, reason) {
+    try { ah.metric('usage_unjudged_total', ['reader', tag, 'state', state, 'reason', reason]); } catch (e) { /* counting never fails a hook */ }
+  },
+  // The snapshot to act on, or null: not fresh (counted per reader, `tag`, with its state and reason).
   fresh: function (home, tag) {
     var s = usage.snapshot(home);
-    if (s === null) return null;
-    if (s.stale) { try { ah.metric('usage_snapshot_stale', ['reader', tag]); } catch (e) { /* counting never fails a hook */ } return null; }
-    return s;
+    if (s.state === ah.cfg('usage_state.fresh')) return s;
+    if (s.state === ah.cfg('usage_state.stale')) { try { ah.metric('usage_snapshot_stale', ['reader', tag]); } catch (e) { /* counting never fails a hook */ } }
+    usage.unjudged(tag, s.state, s.reason);
+    return null;
+  },
+  // The guards that WOULD have acted on a usage reading right now (on and not skipped): [names]. Limit conserve counts only in auto mode (on needs no reading).
+  // The two spawn guards run inside swarm-guard, which allows every Codex call early and does nothing while swarm_guard.setting is off or the
+  // swarm-guard itself is skipped: they are listed only when swarm-guard would reach them for payload `p`.
+  actors: function (p) {
+    var out = [];
+    var swarm = !coordinator.isCodexPayload(p) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'));
+    if (swarm && ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) out.push(ah.cfg('spawn_usage.guard_name'));
+    if (swarm && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) out.push(ah.cfg('spawn_ceiling.guard_name'));
+    if (ah.settings.enum('ctxbudget.set_limit_mode') === ah.cfg('usage_state.lc_auto_mode') && !ah.settings.skipped(ah.cfg('ctxbudget.skip_limit_conserve'))) out.push(ah.cfg('ctxbudget.lc_guard'));
+    return out;
+  },
+  // The one visible notice per state change of a session: '' or the line. A change of {state, reason} is counted (usage_state_total);
+  // the line is told only while a guard would have acted on a reading it cannot have (stale, unavailable, unknown), once per state,
+  // and told again after the source was fresh in between, at most usage_state.max_notices times per session. The session's {key, told, n}
+  // lives in the emit-dedupe state file. The write is not done here but left in `pend.w` (when given), to run after ah.commit(): a script cut
+  // between the write and the commit would otherwise save the state of a notice that was never shown.
+  notice: function (sid, home, p, pend) {
+    if (typeof sid !== 'string' || sid === '' || dedupe.disabled() || spawn.osHome() === null) return '';
+    var snap = usage.snapshot(home), key = snap.state + ':' + snap.reason, k = ah.cfg('usage_state.dedupe_key');
+    var prev = dedupe.readState(dedupe.stateRel(sid))[k], prevKey = prev && typeof prev.key === 'string' ? prev.key : '', told = prev && typeof prev.told === 'string' ? prev.told : '', n = prev && typeof prev.n === 'number' && isFinite(prev.n) && prev.n > 0 ? prev.n : 0;
+    if (key !== prevKey) { try { ah.metric('usage_state_total', ['state', snap.state, 'reason', snap.reason]); } catch (e) { /* counting never fails a hook */ } }
+    var guards = snap.state === ah.cfg('usage_state.fresh') ? [] : usage.actors(p);
+    var say = guards.length > 0 && told !== key && n < ah.cfgNum('usage_state.max_notices');
+    var nextTold = snap.state === ah.cfg('usage_state.fresh') ? '' : (say ? key : told);
+    if (key !== prevKey || nextTold !== told) {
+      var now = ah.clock.now(), entry = { key: key, told: nextTold, n: say ? n + 1 : n, hash: '', lastEmittedAt: now, lastSeenAt: now, sessionOnly: true };
+      var write = function () { dedupe.writeEntry(sid, k, entry, now); };
+      if (pend) pend.w = write; else write();
+    }
+    if (!say) return '';
+    var unit = ah.cfgNum('usage_state.age_unit_ms');
+    return text.render(ah.cfg('usage_state.msg_notice'), {
+      state: snap.state, reason: snap.reason, guards: guards.join(ah.cfg('usage_state.join')), paths: snap.paths.join(ah.cfg('usage_state.join')),
+      age: snap.ageMs === null ? ah.cfg('usage_state.msg_age_none') : text.render(ah.cfg('usage_state.msg_age'), { n: Math.max(0, Math.round(snap.ageMs / unit)) }),
+    });
   }
 };

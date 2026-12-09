@@ -15271,6 +15271,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.omc_compact_below_deferred` | `OMC's context guard orders /compact from {omc}%, below anti-hall's compact-ad...` |  |  | OMC's context guard threshold is below anti-hall's compact-advice cutoff; anti-hall defers to it. Placeholders: {omc}, {cutoff}. |
 | `doctor_msg.omc_text_line` | `{file}:{line} {why}: {text}` |  |  | One flagged instruction line. Placeholders: {file}, {line} (number), {why}, {text} (the line, cut). |
 | `doctor_msg.usage_stale` | `{path} is {hours} h old: usage readers ignore it (limitConserve.usageSource; ...` |  |  | A usage snapshot the configured source reads is older than ctxbudget.usage_max_stale_ms. Placeholders: {path}, {hours}. |
+| `doctor_msg.usage_state` | `Usage source is {state} ({reason}); newest reading {age}; sources: {paths}.` |  |  | The usage source state, one line in doctor. Placeholders: {state}, {reason}, {age}, {paths}. |
 
 ### omc_coexist.toml / edit_guard
 
@@ -15314,6 +15315,33 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `statusline.usage_snapshot_map` | `3 entries, 3 entries` |  |  | How the statusline's rate_limits windows map to the usage-cache fields of the snapshot: `window` (the rate_limits entry), `pct` and `resets` (the snapshot fields). |
 | `statusline.usage_snapshot_min_ms` | `60000` |  | ms | Least time between two writes of the usage snapshot by the statusline (it is drawn far more often). |
 | `statusline.usage_snapshot_source` | `statusline` |  |  | The `source` the statusline writes into the usage snapshot. |
+
+### omc_coexist.toml / usage_state
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `usage_state.age_unit_ms` | `60000` |  | ms | Milliseconds in the unit the notice shows the age of the usage reading in (minutes). |
+| `usage_state.dedupe_key` | `usage_state` |  |  | Key of the session's usage-state memory ({key, told, n}) in the emit-dedupe state file. The memory lives in that file, so turning emit dedupe off (guards.emitDedupe off, or context.dedupeWindowMin 0) drops the usage notice AND the usage_state_total transition count: with no memory there is no change to detect. |
+| `usage_state.fresh` | `fresh` |  |  | Usage source state: the freshest snapshot is within ctxbudget.usage_max_stale_ms. |
+| `usage_state.guard_name` | `usage-source` |  |  | Name of the usage-source notice in its message. |
+| `usage_state.join` | `, ` |  |  | Text between names in the usage-source notice (paths, guards). |
+| `usage_state.lc_auto_mode` | `auto` |  |  | The limitConserve.mode value that reads the usage snapshot (on and off need no reading). |
+| `usage_state.line_join` | `\n` |  |  | Text between the lines of one up-front notice when the switch line and the usage-source line come together. |
+| `usage_state.max_notices` | `5` |  |  | The most usage-source notices one session is told, however often the state changes. Counted per session in the usage-state memory. |
+| `usage_state.msg_age` | `{n} min old` |  |  | The age of the newest usage reading in the notice; {n} the whole minutes. |
+| `usage_state.msg_age_none` | `age unknown` |  |  | The age in the notice when no usage reading exists or its age is unknown. |
+| `usage_state.msg_form` | `{icon} {name}: {what} {why}` |  |  | The layout of the usage-source line (not the guard-message form, which cuts its claim at 115 characters: this one names the source files whole). Placeholders: {icon}, {name}, {what}, {why}. |
+| `usage_state.msg_notice` | `Usage is {state} ({reason}, reading {age}; sources: {paths}). Guards that wou...` |  |  | The notice when a guard would have acted but the usage source cannot be judged, told once per state change of a session. Placeholders: {state}, {reason}, {age}, {paths} (the source files), {guards} (the guards that cannot judge). |
+| `usage_state.msg_why` | `Nothing is blocked on an unknown reading; a refreshed source (the statusline ...` |  |  | Why the usage-source notice matters. |
+| `usage_state.reason_missing_bucket` | `missing_bucket` |  |  | Reason of the unknown state of one bucket: the snapshot holds no percentage for it. |
+| `usage_state.reason_no_age` | `no_timestamp` |  |  | Reason of the stale state: the snapshot has neither a timestamp nor a modification time. |
+| `usage_state.reason_no_source` | `no_source_file` |  |  | Reason of the unavailable state: none of the source files exists. |
+| `usage_state.reason_ok` | `within_max_age` |  |  | Reason of the fresh state. |
+| `usage_state.reason_older` | `older_than_max` |  |  | Reason of the stale state: the snapshot is older than ctxbudget.usage_max_stale_ms. |
+| `usage_state.reason_unreadable` | `unreadable` |  |  | Reason of the unavailable state: a source file exists but is too big, not JSON or holds no data object. |
+| `usage_state.stale` | `stale` |  |  | Usage source state: a snapshot exists but is older than ctxbudget.usage_max_stale_ms, or of unknown age. |
+| `usage_state.unavailable` | `unavailable` |  |  | Usage source state: no source file exists, or none can be read as a snapshot. |
+| `usage_state.unknown` | `unknown` |  |  | Usage state of a reading that cannot be judged: a bucket the snapshot does not hold (never counted as 0%); reserved for a source of another account. |
 
 ### codex_scripts.toml / codex_scripts
 
@@ -17810,6 +17838,8 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `compact_advice_deferred_omc` | counter | checks |  | Compact recommendations compact-advice-guard let through because OMC's context guard orders /compact (guards.compactAdviceDeferToOmc). |
 | `edit_guard_handover_redirected` | counter | blocks | tool | New handovers outside anti-hall's handover folder that edit-guard blocked with the session handover path (guards.handoverRedirect), by tool. |
 | `usage_snapshot_stale` | counter | readings | reader | Usage readings ignored because the snapshot was older than ctxbudget.usage_max_stale_ms (GH #981), by reader. |
+| `usage_state_total` | counter | transitions | state, reason | Changes of the usage source state of a session, by state (fresh, stale, unavailable, unknown) and reason. The first reading of a session counts. |
+| `usage_unjudged_total` | counter | readings | reader, state, reason | Usage readings a guard could not judge and so did not act on (the guard still allows), by reader, state and reason: stale, unavailable, or a bucket the snapshot does not hold (unknown). |
 | `prefilter` | counter | calls | check, outcome | PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by check and outcome (skip, run, agree, disagree). |
 | `stopmemo` | counter | calls | event, outcome | Stop memo outcomes (#857 R5/R6, defaults/stopmemo.toml), by event and outcome (hit, miss, stored). |
 | `recorder_async_count` | counter | calls | event, check | Recorder runs made after the reply (#857 R7, defaults/recorders.toml), by event and check. |
