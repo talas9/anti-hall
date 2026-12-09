@@ -2311,12 +2311,20 @@ doc = "Action for the ranked task-window notice."
 value = "Work the active tasks in priority order."
 
 [task_window.what_existing]
-doc = "Refusal when a confirmed saved task is retried while its native record is archived or missing."
+doc = "Refusal when a confirmed saved task is retried while its native record is archived or missing (a record live under another number is task_window.what_live_as)."
 value = "T-{n} already has a saved native task record."
 
 [task_window.instead_existing]
 doc = "Recover the saved task through reconciliation instead of replacing its confirmed native identity."
 value = "Run {skill} to recover the existing task."
+
+[task_window.what_live_as]
+doc = "Refusal (T-331) when a create names a saved task whose native id is live under another number: the create would make a second native task of the live one. `{n}` the created number, `{m}` the live task's number (its native id when its subject has none)."
+value = "T-{n} is live as T-{m}."
+
+[task_window.instead_live_as]
+doc = "Do instead for task_window.what_live_as; `{n}` the created number, `{m}` the live number, `{id}` the live native id."
+value = "update T-{m} (taskId={id}) instead of creating T-{n}."
 
 [task_window.what_projection_failed]
 doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
@@ -2431,7 +2439,7 @@ doc = "The task-list rules as the skills state them (tasks-reconcile and handove
 value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store."
 
 [metric.task_window]
-doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed)."
+doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_live_as, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
 [task_window.native_store_owner_field]

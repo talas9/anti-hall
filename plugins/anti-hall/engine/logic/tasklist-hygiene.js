@@ -194,11 +194,18 @@ function twSync(st, live, now) {
   return changed;
 }
 
-// T-331: the one identity of a saved row for every check: its native id is in the live list (finished included), under whatever number
-// the native subject carries. An archived row or one imported from another store (its id names another native list) is never live.
-function twIdLive(it, live) {
-  var id = String(it.id || '');
-  return id !== '' && it.archived !== true && !it.recoveryStore && (live || []).some(function (t) { return String(t.id) === id; });
+// T-331: {m, id} of the live native task a saved row of task `pr` (its number and title, archived rows included) is bound to under
+// another number, else null. That task is updated, never created a second time.
+function twLiveAs(st, pr, live) {
+  var out = null;
+  st.tasks.forEach(function (r) {
+    if (out !== null || r.n !== pr.n || !r.id || r.recoveryStore || twNorm(r.title) !== twNorm(pr.title)) return;
+    (live || []).forEach(function (t) {
+      var q = twParse(t.content);
+      if (out === null && String(t.id) === String(r.id) && (q === null || q.n !== pr.n)) out = { m: q === null ? String(t.id) : String(q.n), id: String(t.id) };
+    });
+  });
+  return out;
 }
 
 // The numbers of the live open tasks in the window form.
@@ -513,14 +520,20 @@ function twPre(p, tool, inp) {
       var nextSub = twSubject(twNextN(st, live), pr.p, pr.title);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
     }
-    // only a saved record whose native id is archived or missing is refused; one live under another number is loaded (T-331)
-    if (mine !== null && mine.id && holder === '' && twNorm(mine.title) === twNorm(pr.title) && !twIdLive(mine, live)) {
+    // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
+    var liveAs = holder === '' ? twLiveAs(st, pr, live) : null;
+    if (liveAs !== null) {
+      write();
+      return twBlock('block_live_as', twR('what_live_as', { n: String(pr.n), m: liveAs.m }), twR('instead_live_as', { n: String(pr.n), m: liveAs.m, id: liveAs.id }));
+    }
+    // a saved record whose native id is archived or missing
+    if (mine !== null && mine.id && holder === '' && twNorm(mine.title) === twNorm(pr.title)) {
       write();
       return twBlock('block_dup', twR('what_existing', { n: String(mine.n) }), twR('instead_existing', { skill: twC('reconcile_skill') }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
-      // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (twIdLive, any
+      // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (under any
       // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
       var missing = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
       if (missing.length === 0) { st.resumed = false; dirty = true; }
