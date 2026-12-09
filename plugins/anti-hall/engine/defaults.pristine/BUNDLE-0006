@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	106759	4a5bc814e60dddf3da7a45dcacea192c035791d94fccebb13ff732fc2d1322da
+dispatch.toml	106879	f6dd59d52a977a230f4ebae6f40c61d4f74d6d2e412404f6a0ca7c3bb82a2023
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -627,6 +627,7 @@ value = [
   { id = "devswarm-parent-gate", matcher = "", timeout = 30, check = "devswarm-parent-gate", when = { all = [ { not = { env = "ANTIHALL_JUDGE_CHILD", equals = "1" } }, { not = { all = [ { setting = "devswarm.supervisorMode", exists = true }, { not = { all = [ { not = { env = "DEVSWARM_SOURCE_BRANCH", regex = "\\S" } }, { not = { env = "DISABLE_ANTIHALL_DEVSWARM", equals = "1" } }, { setting = "devswarm.parentGate" }, { any = [ { setting = "devswarm.supervisorMode", equals = "on" }, { all = [ { setting = "devswarm.supervisorMode", equals = "auto" }, { env = "DEVSWARM_REPO_ID", regex = "\\S" } ] } ] } ] } } ] } } ] } },
   { id = "devswarm-child-gate", matcher = "", timeout = 30, check = "devswarm-child-gate" },
   { id = "auto-handover-pause-nag", matcher = "", timeout = 30, check = "auto-handover-pause-nag" },
+  { id = "auto-rotate", matcher = "", timeout = 30, check = "auto-rotate", when = { setting = "autoRotate.enabled" } },
   { id = "silent-agent-nudge", matcher = "", timeout = 30, check = "silent-agent-nudge" },
   { id = "compact-advice-guard", matcher = "", timeout = 30, check = "compact-advice-guard" },
   { id = "sibling-sweep", matcher = "", timeout = 10, check = "sibling-sweep" },

@@ -60,6 +60,8 @@ fn a_wrong_type_or_out_of_range_value_is_rejected_not_read() {
         ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 4096\nmin = 1\nmax = 1024\n", "range"),
         ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 16\nmax = \"big\"\n", "range"),
         ("dispatch.toml", "dispatch.guard_events", "[dispatch.guard_events]\ndoc = \"Guards.\"\nvalue = \"PreToolUse\"\n", "type"),
+        // a bound on a list holds for every element
+        ("spawn_guards.toml", "spawn_ceiling.step_pct", "[spawn_ceiling.step_pct]\ndoc = \"Steps.\"\nvalue = [0, 85]\nmin = 1\n", "range"),
     ];
     for (file, key, with, code) in cases {
         let root = plugin_copy("badvalue");

@@ -177,8 +177,10 @@ pub fn omc_text_section(doc: &mut Doc, ctx: &Ctx) {
     }
 }
 
-/// GH #981: a usage snapshot the configured source reads (limitConserve.usageSource) that is older than ctxbudget.usage_max_stale_ms:
-/// usage readers ignore it, so limit conservation cannot see the real usage. One warning per stale file, with its age in hours.
+/// GH #981: the state of the usage source the configured source reads (limitConserve.usageSource), the same four states the usage readers
+/// use (`usage.snapshot` in the plugin logic): fresh, stale (older than ctxbudget.usage_max_stale_ms, or of unknown age) and unavailable
+/// (no source file, or none readable as a snapshot). One line with the state, its reason, the age of the newest reading and the source
+/// files; a stale or unavailable source is a warning (usage readers cannot judge it), a stale file also names its age in hours.
 pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
     let source = crate::ops::settings::effective_text(defaults::text("ctxbudget.usage_source_section"), defaults::text("ctxbudget.usage_source_key"), "")
         .unwrap_or_default();
@@ -193,27 +195,51 @@ pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
     };
     let now = crate::checks::jsport::date::now_ms();
     let max = defaults::num("ctxbudget.usage_max_stale_ms") as f64;
+    let mut newest: Option<f64> = None; // the newest readable snapshot's timestamp (0: of unknown age)
+    let mut present = false;
     let mut stale: Vec<String> = Vec::new();
-    for p in paths {
-        let Some(snap) = read_bounded(&p, defaults::num("doctor.omc_text_max_bytes")) else { continue };
+    for p in &paths {
+        present |= std::fs::metadata(p).is_ok();
+        let Some(snap) = read_bounded(p, defaults::num("doctor.omc_text_max_bytes")) else { continue };
         let ts = match snap.get("timestamp") {
             Some(J::Num(n)) if n.is_finite() && *n > 0.0 => *n,
-            _ => std::fs::metadata(&p)
+            _ => std::fs::metadata(p)
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0.0, |d| d.as_millis() as f64),
         };
-        if ts > 0.0 && now - ts <= max {
-            return; // a fresh snapshot of the configured source: the readers use it
+        newest = Some(newest.map_or(ts, |n| n.max(ts)));
+        if !(ts > 0.0 && now - ts <= max) {
+            let hours = ((now - ts) / defaults::num("doctor.usage_stale_hour_ms") as f64).round();
+            stale.push(defaults::render("doctor_msg.usage_stale", &[("path", &p.to_string_lossy()), ("hours", &hours.to_string())]));
         }
-        let hours = ((now - ts) / defaults::num("doctor.usage_stale_hour_ms") as f64).round();
-        stale.push(defaults::render("doctor_msg.usage_stale", &[("path", &p.to_string_lossy()), ("hours", &hours.to_string())]));
     }
-    if stale.is_empty() {
+    let (state, reason) = match newest {
+        None if present => ("usage_state.unavailable", "usage_state.reason_unreadable"),
+        None => ("usage_state.unavailable", "usage_state.reason_no_source"),
+        Some(ts) if ts <= 0.0 => ("usage_state.stale", "usage_state.reason_no_age"),
+        Some(ts) if now - ts > max => ("usage_state.stale", "usage_state.reason_older"),
+        Some(_) => ("usage_state.fresh", "usage_state.reason_ok"),
+    };
+    let age = match newest {
+        Some(ts) if ts > 0.0 => {
+            defaults::render("usage_state.msg_age", &[("n", &(((now - ts).max(0.0)) / defaults::num("usage_state.age_unit_ms") as f64).round().to_string())])
+        }
+        _ => defaults::text("usage_state.msg_age_none").to_string(),
+    };
+    let listed = paths.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(defaults::text("usage_state.join"));
+    let line = defaults::render(
+        "doctor_msg.usage_state",
+        &[("state", &defaults::text(state)), ("reason", &defaults::text(reason)), ("age", &age), ("paths", &listed)],
+    );
+    doc.head(defaults::text("doctor_msg.head_usage"));
+    if state == "usage_state.fresh" {
+        doc.infol(line);
         return;
     }
-    doc.head(defaults::text("doctor_msg.head_usage"));
+    doc.warnl(line);
+    // a snapshot older than the limit while a fresher one exists is not stale for the readers; only a source with none fresh lists files
     for w in stale {
         doc.warnl(w);
     }
@@ -551,6 +577,38 @@ mod tests {
         // the OMC plugin enabled: its own text has something behind it, nothing is flagged
         std::fs::write(home.join(".claude/settings.json"), r#"{"enabledPlugins":{"oh-my-claudecode@omc":true}}"#).unwrap();
         assert_eq!(doc_for(&home).warn, 0);
+    }
+
+    fn usage_doc(home: &Path) -> Doc {
+        let ctx = Ctx::new(home.to_string_lossy().into_owned(), String::new(), BTreeMap::new(), true, None, None);
+        let mut doc = Doc::default();
+        usage_section(&mut doc, &ctx);
+        doc
+    }
+
+    /// The usage source state is reported whatever it is: unavailable (no file, unreadable), stale (older than the limit) and fresh (info,
+    /// no warning), each with its reason and the source files.
+    #[test]
+    fn the_usage_source_state_is_reported_for_fresh_stale_and_unavailable() {
+        let home = crate::tmpsweep::scratch("ah-usage-doc-", "state");
+        let doc = usage_doc(&home);
+        let body = format!("{doc:?}");
+        assert_eq!(doc.warn, 1, "{body}");
+        assert!(body.contains("Usage source is unavailable (no_source_file); newest reading age unknown;") && body.contains("usage-statusline.json"), "{body}");
+        let cache = home.join(defaults::text("ctxbudget.usage_cache"));
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        std::fs::write(&cache, "not json").unwrap();
+        assert!(format!("{:?}", usage_doc(&home)).contains("unavailable (unreadable)"));
+        let now = crate::checks::jsport::date::now_ms() as u64;
+        std::fs::write(&cache, format!(r#"{{"timestamp":{},"data":{{"weeklyPercent":10}}}}"#, now - 2 * 86_400_000)).unwrap();
+        let doc = usage_doc(&home);
+        let body = format!("{doc:?}");
+        assert_eq!(doc.warn, 2, "the state line and the stale file: {body}");
+        assert!(body.contains("Usage source is stale (older_than_max); newest reading 2880 min old;"), "{body}");
+        std::fs::write(&cache, format!(r#"{{"timestamp":{},"data":{{"weeklyPercent":10}}}}"#, now - 60_000)).unwrap();
+        let doc = usage_doc(&home);
+        assert_eq!(doc.warn, 0, "{doc:?}");
+        assert!(format!("{doc:?}").contains("Usage source is fresh (within_max_age); newest reading 1 min old;"), "{doc:?}");
     }
 
     /// An override lib file named after a merged-away module is reported with its path and the fix; a current-name override is not.

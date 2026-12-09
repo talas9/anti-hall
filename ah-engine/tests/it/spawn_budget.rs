@@ -143,6 +143,18 @@ fn usage_soft_advises_and_hard_blocks() {
     assert!(code == 0 && !out.contains("usage limit"), "{out}");
 }
 
+/// A fresh snapshot that holds only the five-hour bucket (at 95%): the weekly buckets are unknown, never 0%, and the known bucket still blocks.
+#[test]
+fn a_known_bucket_at_the_limit_blocks_while_the_others_are_missing() {
+    let h = scratch("onebucket");
+    put(&h, "t.jsonl", "");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    put(&h, CACHE, &json!({"timestamp": now, "data": {"fiveHourPercent": 95.0, "fiveHourResetsAt": "2099-01-01T05:00:00.000Z"}}).to_string());
+    let (code, out) = spawn(&h);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("5-hour") && out.contains("95"), "{out}");
+}
+
 #[test]
 fn switches_and_skip_lift_the_guards() {
     let h = scratch("off");

@@ -261,6 +261,8 @@ fn a_handover_over_the_read_cap_still_fires_the_stop_fire_natively() {
 /// call reports the SUM of its main-model iterations at the top level (769K here, real context 385K); with `autoHandover.maxTokens`
 /// at 500K the handover fired at about 386K. A real crossing (a single 510K iteration) must still fire, on a prompt and on a stop.
 const BIG_WINDOW: (&str, &str) = ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "1000000"); // 77% of it is under the 85% line: only the token ceiling can fire
+/// The 500K ceiling this case was written against (the shipped default has since moved, #1345): set it, so the case keeps its numbers.
+const CEILING_500K: (&str, &str) = ("ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", "500000");
 
 #[test]
 fn an_advisor_iteration_does_not_inflate_the_context_size_but_a_real_crossing_still_fires() {
@@ -269,17 +271,17 @@ fn an_advisor_iteration_does_not_inflate_the_context_size_but_a_real_crossing_st
     let ups_map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
     // [message 384K, advisor_message 386K, message 385K]: the top-level sum is 769K, the context is 385K
     let summed = e.transcript_iters(769_000, &[("message", 384_000), ("advisor_message", 386_000), ("message", 385_000)]);
-    let (code, out, err) = e.run("Stop", &stop_map, &stop(&summed), &[BIG_WINDOW]);
+    let (code, out, err) = e.run("Stop", &stop_map, &stop(&summed), &[BIG_WINDOW, CEILING_500K]);
     assert!(code == 0 && !format!("{out}{err}").contains("handover:"), "no fire at 385K of a 500K ceiling: {out:?} {err:?}");
     // the prompt fire goes by percent: a 600K window puts 385K at 64% (no fire) and 769K at 128% (the old fire), 510K at 85%
     let ups_window = ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "600000");
-    let (_, out, _) = e.run("UserPromptSubmit", &ups_map, &prompt(&summed), &[ups_window]);
+    let (_, out, _) = e.run("UserPromptSubmit", &ups_map, &prompt(&summed), &[ups_window, CEILING_500K]);
     assert!(!out.contains("handover:"), "no fire on a prompt either: {out:?}");
     // a single 510K iteration crosses the ceiling for real
     let real = e.transcript_iters(510_000, &[("message", 510_000)]);
-    let (_, out, err) = e.run("Stop", &stop_map, &stop(&real), &[BIG_WINDOW]);
+    let (_, out, err) = e.run("Stop", &stop_map, &stop(&real), &[BIG_WINDOW, CEILING_500K]);
     assert!(format!("{out}{err}").contains("handover:"), "a real 510K crossing fires on a stop: {out:?} {err:?}");
-    let (_, out, _) = e.run("UserPromptSubmit", &ups_map, &prompt(&real), &[ups_window]);
+    let (_, out, _) = e.run("UserPromptSubmit", &ups_map, &prompt(&real), &[ups_window, CEILING_500K]);
     assert!(out.contains("handover:"), "a real 510K crossing fires on a prompt: {out:?}");
     // a transcript with no iterations array reads the top-level fields, as before (a new session: the pause nag latches per session)
     let e = Env::new("iterations-flat");
@@ -596,4 +598,66 @@ fn a_codex_row_without_a_last_request_is_skipped() {
     e.run("Stop", &map, &stop(&p.to_string_lossy()), &[]);
     let v = read_pct(&e).expect("a marker");
     assert!(v["pct"].is_null(), "{v}");
+}
+
+// ---- the post-handover budgets follow the compaction point (CLAUDE_CODE_AUTO_COMPACT_WINDOW) ----
+
+/// Run one prompt past a saved handover (`handoverPct`) at `tokens` of context and return the context the hook added.
+fn armed_gate(name: &str, window: (&str, &str), handover_pct: u32, tokens: u64, extra: &[(&str, &str)]) -> String {
+    let e = Env::new(name);
+    let map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
+    let tr = e.transcript(tokens);
+    std::fs::create_dir_all(e.dir.join("home/.anti-hall/auto-handover")).unwrap();
+    std::fs::write(
+        e.dir.join("home/.anti-hall/auto-handover/e2e.json"),
+        format!(r#"{{"fired":true,"firedPct":{handover_pct},"lastNagPct":{handover_pct},"handoverPct":{handover_pct}}}"#),
+    )
+    .unwrap();
+    let mut env = vec![window];
+    env.extend(extra);
+    e.run("UserPromptSubmit", &map, &prompt(&tr), &env).1
+}
+
+const BACKSTOP: &str = "past the post-handover budget";
+const COMPACT_300K: (&str, &str) = ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000");
+
+/// A 1M model that compacts at 300000: the handover fired at 270000 (27%), the budget (5 points of the 300K window = 15K tokens)
+/// puts the backstop at 285000, before the compaction. Before the fix it sat at 27% + 5% of 1M = 320000, after the compaction.
+#[test]
+fn a_1m_model_with_a_300k_compact_window_backstops_before_the_compaction() {
+    let out = armed_gate("cw-1m-300k", BIG_WINDOW, 27, 290_000, &[COMPACT_300K]);
+    assert!(out.contains(BACKSTOP), "290K of a 300K compact window is past the backstop: {out:?}");
+    assert!(out.contains("~5% of the 300K compact window (~15K tokens)"), "the budget is stated against the compact window: {out:?}");
+    assert!(!out.contains("50K"), "no 50K claim when only 30K are left: {out:?}");
+    let out = armed_gate("cw-1m-300k-early", BIG_WINDOW, 27, 280_000, &[COMPACT_300K]);
+    assert!(!out.contains(BACKSTOP), "280K is inside the 15K budget: {out:?}");
+}
+
+/// A 200k model: the compact window clamps to the model window, so nothing changes with or without the variable.
+#[test]
+fn a_200k_model_keeps_its_budgets_whatever_the_compact_window() {
+    for (name, extra) in [("cw-200k-env", vec![COMPACT_300K]), ("cw-200k-none", vec![])] {
+        let out = armed_gate(name, WINDOW, 90, 192_000, &extra); // 96%: past 90 + 5
+        assert!(out.contains(BACKSTOP), "{name}: {out:?}");
+        assert!(out.contains("~5% of the context window (~10K tokens)"), "{name}: {out:?}");
+    }
+    let out = armed_gate("cw-200k-before", WINDOW, 90, 188_000, &[COMPACT_300K]); // 94%: inside the budget
+    assert!(!out.contains(BACKSTOP), "{out:?}");
+}
+
+/// The compact window unknown: the 1M model keeps the old numbers (backstop at 32%, a 50K budget); and Codex ignores the variable.
+#[test]
+fn an_unknown_compact_window_keeps_the_old_budgets() {
+    let out = armed_gate("cw-1m-none", BIG_WINDOW, 27, 290_000, &[]);
+    assert!(!out.contains(BACKSTOP), "29% is inside 27% + 5%: {out:?}");
+    assert!(out.contains("~5% of the context window (~50K tokens)"), "{out:?}");
+    let out = armed_gate("cw-1m-none-late", BIG_WINDOW, 27, 330_000, &[]);
+    assert!(out.contains(BACKSTOP), "33% is past 27% + 5%: {out:?}");
+}
+
+/// The percent override alone also names the compaction point: 1M model at 30% compacts at 300000.
+#[test]
+fn the_compact_percent_override_alone_sizes_the_budgets() {
+    let out = armed_gate("cw-pct", BIG_WINDOW, 27, 290_000, &[("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "30")]);
+    assert!(out.contains(BACKSTOP) && out.contains("300K compact window"), "{out:?}");
 }

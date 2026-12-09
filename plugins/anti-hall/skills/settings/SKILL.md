@@ -229,8 +229,8 @@ A question about ONE value ("what's the auto-handover threshold") is a single
 ## Auto-handover (`autoHandover` section)
 
 The auto-handover trigger (`auto-handover` + the Stop-time
-`auto-handover-pause-nag`) is **on by default at 93%** of this session's actual context window (plus an absolute `maxTokens` ceiling of 500000 that
-only bites on 1M windows — see below). When the main agent first crosses it, it self-writes a handover, tells the user,
+`auto-handover-pause-nag`) is **on by default at 93%** of this session's actual context window (plus an absolute `maxTokens` ceiling of 270000 that
+only bites on windows larger than that, i.e. 1M — see below). When the main agent first crosses it, it self-writes a handover, tells the user,
 and suggests `/compact` or `/clear`. Follow-up reminders fire every `nagStepPct`
 further points and at a quiet pause (at most once per `nagQuietMin` minutes, and
 never the same percentage twice within one step) unless `nag` is off.
@@ -246,6 +246,14 @@ questions, finishing the in-flight task the handover names, and spawning a
 DevSwarm workspace pass straight through. A measured backstop sends ONE reminder
 per handover once usage grows more than `gateBudgetPct` points past where the
 handover was saved: refresh the handover and offer to park the rest.
+
+**Sized against the compaction point (Claude only).** `gateBudgetPct` and `nagStepPct` are percents of the MODEL window. When the hook's
+environment names an earlier compaction (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, clamped to the model window, and/or
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), both are taken as percents of THAT compact window instead, and the backstop never fires later than
+`ctxbudget.compact_margin_pct` (3%) before it. On a 1M model that compacts at 300000, the budget is 5% of 300K = about 15K tokens
+(shown as "~5% of the 300K compact window (~15K tokens)"), the nag step is 15K tokens, and the backstop sits at 285000, before the
+compaction, not at 320000. On a 200k model, or when neither variable is set, nothing changes (5% of the model window, about 10K on 200k
+and 50K on 1M). Codex has no such variable: it keeps the model-window percents.
 
 **Decisive compact/clear prompt (v0.109.5, `decisivePrompt`, on by default).** At a
 turn-ending Stop point (the fire-once or the natural-pause nag in
@@ -270,7 +278,7 @@ wording.
 |---|---|---|
 | `autoHandover.enabled` | `true` | the whole trigger |
 | `autoHandover.pct` | `93` | threshold, 1-99 (env `ANTIHALL_AUTO_HANDOVER_PCT`; env `0` = off for that process) |
-| `autoHandover.maxTokens` | `500000` | absolute token ceiling (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`; `0` = off); only bites on 1M windows at the default; when set, a real token count, so it fires the full directive even when the window is unknown |
+| `autoHandover.maxTokens` | `270000` | absolute token ceiling (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`; `0` = off); only bites on windows larger than 270000 at the default; when set, a real token count, so it fires the full directive even when the window is unknown |
 | `autoHandover.nag` | `true` | follow-up reminders |
 | `autoHandover.nagStepPct` | `5` | milestone step, in points |
 | `autoHandover.nagQuietMin` | `15` | minutes between pause reminders |
@@ -283,27 +291,27 @@ wording.
 over the same keys:
 `~/.anti-hall/ah-engine/bin/ah-engine auto-handover-config get [--json] | set <1-99> | off | on | max-tokens <n> | nag on|off | nag-step <n> | nag-quiet <n>`.
 
-### Recommended setup: hand over 5% before auto-compact
+### Recommended setup: hand over before auto-compact
 
-The shipped defaults are `autoHandover.pct` = 93 and `autoHandover.maxTokens` = 500000. They are set to pair with the Claude Code auto-compact settings below.
+The shipped defaults are `autoHandover.pct` = 93 and `autoHandover.maxTokens` = 270000. They are set to pair with the Claude Code auto-compact settings below.
 
-The rule: the handover fires about 5% of the context window before that model's auto-compact, so the agent writes it while it still has room.
+The rule: the handover fires before that model's auto-compact, so the agent writes it while it still has room: on a 200k model 5% of the window before (93% vs 98%); on a 1M model, with the compact window set to 300000, at 270000 tokens, 30000 ahead of the compaction.
 
 | Model window | Auto-compact | Recommended anti-hall setting |
 |---|---|---|
 | 200k | Claude auto-compact at 98% (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=98`) | `autoHandover.pct` = 93 (shipped default) |
-| 1M | `CLAUDE_CODE_AUTO_COMPACT_WINDOW=550000`. Claude Code clamps it to the model window, so 200k models are unaffected and 1M models compact at about 55%. | `autoHandover.maxTokens` = 500000 (shipped default) |
+| 1M | `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000`. Claude Code clamps it to the model window, so 200k models are unaffected and 1M models compact at about 30%. | `autoHandover.maxTokens` = 270000 (shipped default) |
 
-`pct` and `maxTokens` fire on whichever comes first, so a `maxTokens` of 500000 only bites on 1M sessions. To change them:
+`pct` and `maxTokens` fire on whichever comes first, so a `maxTokens` of 270000 only bites on sessions whose window is larger than that (1M sessions, not 200k ones). To change them:
 
 ```
 ah-engine auto-handover-config set 93
-ah-engine auto-handover-config max-tokens 500000
+ah-engine auto-handover-config max-tokens 270000
 ```
 
-Why cap a 1M window: on one machine, over 7 days and about 4.3k transcripts, turns above 550k context were 41% of input tokens, and a 55% cap simulated about 32% less input. This is a measured example from one machine, not a guarantee.
+Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a 300000 compact window with the handover at 270000 keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
 
-Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over 5% of the window before it.
+Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over before it (about 5% of the window on a 200k window, at least 30000 tokens on a larger one).
 
 Context % comes from the best source available: the statusline's real
 `context_window` figure (Claude), the rollout's `model_context_window` (Codex), else

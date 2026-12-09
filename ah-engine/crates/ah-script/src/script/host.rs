@@ -41,7 +41,7 @@
 //! | `agents(path)` | the running agents of a transcript (id, description, launching input): see [`agents`] |
 //! | `repoContext(dir)` | JSON `{unsure, toplevel, root}` of the checkout around `dir`: see [`repo_context`] |
 //! | `cfgLive(key)` | the effective value of a defaults key through the owner's editable layers (`settings.json`, `config.toml`, shipped): see [`cfg_live`] |
-//! | `sha1(text)` | lowercase hex SHA-1 of the UTF-8 text |
+//! | `sha1(text)` / `sha256(text)` | lowercase hex SHA-1 / SHA-256 of the UTF-8 text |
 //! | `ownerNamed(text)` | whether a `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): the one matcher the tracker uses too (the agents tracker's matcher, reached through [`install_up`]) |
 //! | `tailLines(path, windowBytes, lineMax)` | the last lines of a file with their byte offsets, bounded: see [`tail_lines`] |
 //! | `tailEntries(path, windowBytes, lineMax, keep, maxLines)` | the newest lines parsed by the engine, cut down to the paths `keep` names: see [`tail_entries`] |
@@ -1638,6 +1638,12 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     h.set("cfgProject", Function::new(c.clone(), |k: String, cwd: String| -> rquickjs::Result<String> { cfg_project(&k, &cwd) })?)?;
     h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
     h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;
+    h.set(
+        "sha256",
+        Function::new(c.clone(), |t: String| {
+            ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect::<String>()
+        })?,
+    )?;
     h.set("ownerNamed", Function::new(c.clone(), |t: String| owner_named(&t))?)?;
     h.set("tailLines", Function::new(c.clone(), |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?)?;
     h.set("tailEntries", Function::new(c.clone(), |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?)?;

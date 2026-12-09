@@ -21,7 +21,7 @@ full TRIO on everything. Decide from this table FIRST, before reading further:
 | Change touches... | Effort |
 | --- | --- |
 | Guard/security-sensitive code (auth, signing, redaction, prompt-injection defense), a parser, a schema/production-data migration, CI/workflow YAML, or a shell script | **Full TRIO** (Reviewer + Auditor + Critic, this skill's normal flow below) |
-| Normal application/library code with no guard/security/parser/schema/CI/shell surface | **One reviewer** (a single Sonnet-tier review pass is enough — skip the Auditor/Critic seats and the multi-round convergence loop) |
+| Normal application/library code with no guard/security/parser/schema/CI/shell surface | **One reviewer** (a single flagship-tier (Opus or Fable) review pass is enough — skip the Auditor/Critic seats and the multi-round convergence loop) |
 | Text-only or doc-only changes (README, comments, changelog, prose) | **None** — no review lever needed |
 
 No metric is tracked for this lever — it is guidance, not a measured/gated
@@ -134,7 +134,7 @@ The orchestrator dispatching the agent fills `<expected_dir>`, `<branch>`, `<sha
 
 A TRIO of three parallel agents dispatched in the **same message** (roster + availability fallback matrix + exact spawn syntax in `references/MODEL-POLICY.md`):
 
-- **Reviewer** — Fable when available (`model:"fable"`) at effort `xhigh`, else Sonnet (`model:"sonnet"`) (Fable routing is RE-ENABLED — see `references/MODEL-POLICY.md`). Correctness / architecture auditor.
+- **Reviewer** — Fable when available (`model:"fable"`) at effort `xhigh`, else Opus (`model:"opus"`) (a review never runs on Sonnet or Haiku; Fable routing is RE-ENABLED — see `references/MODEL-POLICY.md`). Correctness / architecture auditor.
 - **Auditor** — latest Opus (`model:"opus"`) at full reasoning depth (effort `high`). Divergent: regression & coupling hunter (hunts what broke ELSEWHERE — regressions in unchanged code, wrong cross-module/cross-PR coupling, fixes that undid earlier fixes, merge-order cross-reference breaks).
 - **Critic** — latest OpenAI Codex at `xhigh` reasoning **when available** (canonical Codex spawn form in `references/MODEL-POLICY.md`); otherwise an Opus with a divergent adversarial "failure-mode hunter" persona.
 
@@ -284,7 +284,7 @@ Then dedup their findings → categorize, applying the **round governance** in `
 **Apply the round-discipline rules:**
 1. Each round has full history (loop state record) AND focuses NEW analysis on the latest delta.
 2. If a round's findings RE-DISCOVER prior issues already verified clean, that's a process bug — narrow scope further.
-3. **Convergence test**: count of NEW (not rediscovered) confirmed P0s or P1s. Target: 0 → GO. The trend should monotonically decrease.
+3. **Convergence test**: count of NEW (not rediscovered) confirmed P0s or P1s. Target: 0 → GO. The hard cap also stops the loop (see Iteration caps), but as a force-stop reported as not converged, never GO. The trend should monotonically decrease.
 
 Append round outputs to the loop state record. Commit locally at each round; push only to open or update the PR, to fix CI or review comments, or under a handover/respawn order.
 
@@ -474,7 +474,7 @@ Avoid:
 - **Sending the trio (Reviewer + Auditor + Critic) in separate messages** — they run sequentially that way, tripling wall time. Always dispatch ALL THREE in one message.
 - **Single-seat re-audit after a fix wave** — a single-seat re-run is allowed ONLY for evidence-adjudication with no code/plan change in between; ANY fix wave ⇒ the FULL TRIO re-runs next round (per the round governance in `references/MODEL-POLICY.md`).
 - **Granting a final GO on a DEGRADED round** — a round where a seat stayed dead after its one retry can drive a fix wave but NEVER grants a final GO; the missing seat must sit in a full follow-up round first.
-- **Downgrading debate agents without checking availability** — walk the availability fallback matrix in `references/MODEL-POLICY.md`: if Sonnet is unavailable the Reviewer falls back to Opus; if Codex is unavailable the Critic becomes an Opus with a divergent adversarial persona — NOT a weaker/cheaper model. The floor for every seat is Opus. A weaker model's debate depth is substantially shallower; use cheap models only for wave fix children, never for round debate agents. If a flagship seat is rate-limited, wait and retry rather than silently degrading.
+- **Downgrading debate agents without checking availability** — walk the availability fallback matrix in `references/MODEL-POLICY.md`: if Fable is unavailable the Reviewer falls back to Opus; if Codex is unavailable the Critic becomes an Opus with a divergent adversarial persona — NOT a weaker/cheaper model. The floor for every seat is Opus. A weaker model's debate depth is substantially shallower; use cheap models only for wave fix children, never for round debate agents. If a flagship seat is rate-limited, wait and retry rather than silently degrading.
 - **Stopping after Round 1 GO** — sometimes Round 1 misses things only Round 2 catches once you have a baseline. The first GO from ALL THREE seats (non-degraded) is the gate, not Round 1.
 
 ## Telemetry to track

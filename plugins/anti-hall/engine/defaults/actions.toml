@@ -35,7 +35,7 @@ min = 10
 
 [actions.features]
 doc = "The acting features that record into the log, with the actions and the mistake kinds each can have. The report lists exactly these; a record of another feature is still counted, under its own name."
-value = { stall = { actions = ["poke", "escalate"], mistakes = ["nudge_no_change", "escalation_then_active", "escalation_dismissed"] }, merge_ready = { actions = ["notify", "merge"], mistakes = ["merged_then_reverted", "base_ci_red_after_merge"] } }
+value = { stall = { actions = ["poke", "escalate"], mistakes = ["nudge_no_change", "escalation_then_active", "escalation_dismissed"] }, merge_ready = { actions = ["notify", "merge"], mistakes = ["merged_then_reverted", "base_ci_red_after_merge"] }, auto_rotate = { actions = ["clear"], mistakes = ["clear_not_confirmed"] } }
 
 [actions.report_digits]
 doc = "Decimal places of the success and mistake rates in the report."

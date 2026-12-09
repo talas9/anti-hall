@@ -64,7 +64,7 @@
 //                                        // codexAvailable). Never a hardcoded slug. If
 //                                        // omitted/null, the -m flag is skipped and the
 //                                        // CLI uses its own configured default (fail-open).
-//     fableAvailable: true,             // true => Reviewer tries Fable before Sonnet
+//     fableAvailable: true,             // true => Reviewer tries Fable before Opus
 //   }
 //   If `args` is undefined the workflow exits with a usage note (no guessing).
 
@@ -193,7 +193,7 @@ function contextBrief(a) {
 //   (correctness/architecture, effort xhigh — never max in loops),
 //   Auditor = Opus (regression/coupling, effort high),
 //   Critic = Codex (codex:codex-rescue, adversarial — unless Codex implemented the diff,
-//   then Opus/Sonnet). If codexAvailable === false the Critic degrades to an Opus
+//   then Opus). If codexAvailable === false the Critic degrades to an Opus
 //   adversarial persona. If args.seats is given, use it verbatim.
 function buildFormation(a) {
   if (Array.isArray(a.seats) && a.seats.length > 0) return a.seats;

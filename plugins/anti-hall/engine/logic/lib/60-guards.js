@@ -802,22 +802,32 @@ var tk = {
   // but holds no readable task (authoritative, no tasks: callers must not fall back to the transcript), or null when there is none or it
   // cannot be read within the bounds. A long session's transcript tail no longer holds the creates, so the store is the source of
   // what is done and open; the transcript's tasks only add what the store does not carry.
+  // The directories of a session's task list, in read order and without repeats: the NAMED list alone when it applies, else every
+  // candidate of taskstate.store_dir_names (each followed through its pointer file). Claude Code keeps the real list in one of them and a
+  // stray sibling may exist beside it (an empty or index-only `session-<8>`), so every reader that asks "what are the session's tasks"
+  // reads ALL of them and merges, never the first that exists. `sid` must already be a safe id.
+  storeDirs: function (home, sid) {
+    var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), names = ah.cfg('taskstate.store_dir_names'), dirs = [];
+    if (named !== null) return [base + named];
+    for (var j = 0; j < names.length; j++) {
+      var d = tk.followPointer(base, base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) }));
+      if (dirs.indexOf(d) < 0) dirs.push(d);
+    }
+    return dirs;
+  },
   // `gaps` (optional `{n, strict}`): `gaps.n` counts what could not be read exactly (a file unreadable, over the cap or not a task record,
   // a directory that exists and cannot be listed, too many files), so a caller can tell a complete list from a partial one; `gaps.strict`
   // makes an unlistable directory end the read (null) instead of trying the next directory.
+  // Every candidate directory that lists is read and their tasks are merged by id and subject (list ids restart at 1 per list; the earlier directory of the order wins a clash), so a
+  // session whose real list sits beside a stray index-only directory still shows its tasks.
   storeTasks: function (home, sid, gaps) {
     var bad = 0; // files of the directory in hand that could not be read as a task (local: `gaps` is optional)
     var gap = function () { bad++; if (gaps !== null && typeof gaps === 'object') gaps.n = (gaps.n || 0) + 1; };
     if (!home || typeof sid !== 'string' || sid === '' || /[^A-Za-z0-9_-]/.test(sid)) return null;
-    var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', names = ah.cfg('taskstate.store_dir_names');
     var suffix = ah.cfg('taskstate.store_file_suffix'), maxFiles = ah.cfgNum('taskstate.store_max_files'), maxBytes = ah.cfgNum('taskstate.store_file_max_bytes');
     // the NAMED list (taskstate.list_id_env) is where Claude Code writes the session's tasks when it is set and its directory exists: it is
     // THE list, and the session's own `session-<8>` directory is then stale or empty (a read of it would name another list's ids)
-    var named = tk.namedList(home), dirs = [];
-    if (named !== null) dirs.push(base + named);
-    else for (var j = 0; j < names.length; j++) {
-      dirs.push(tk.followPointer(base, base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) })));
-    }
+    var named = tk.namedList(home), dirs = tk.storeDirs(home, sid), out = [], seen = {}, listed = false;
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i];
       var files = ah.fs.readdir(dir);
@@ -830,7 +840,7 @@ var tk = {
       }
       files = files.filter(function (f) { return f.length > suffix.length && f.slice(-suffix.length) === suffix; });
       if (files.length > maxFiles) { ah.unable('tasks:store_big'); gap(); return null; }
-      var out = [];
+      var here = [];
       bad = 0;
       for (var k = 0; k < files.length; k++) {
         var raw = ah.fs.readText(dir + '/' + files[k], maxBytes);
@@ -838,7 +848,7 @@ var tk = {
         var rec;
         try { rec = JSON.parse(raw); } catch (e) { gap(); continue; }
         if (rec === null || typeof rec !== 'object' || (typeof rec.id !== 'string' && typeof rec.id !== 'number') || typeof rec.status !== 'string') { gap(); continue; }
-        out.push({
+        here.push({
           id: String(rec.id), content: typeof rec.subject === 'string' ? rec.subject : String(rec.id),
           description: typeof rec.description === 'string' ? rec.description : '', status: rec.status,
           owner: typeof rec.owner === 'string' ? rec.owner.trim() : '',
@@ -848,13 +858,15 @@ var tk = {
           blockedOn: rec.metadata !== null && typeof rec.metadata === 'object' && typeof rec.metadata.blockedOn === 'string' ? rec.metadata.blockedOn : undefined,
         });
       }
-      // a listable store directory is THE store, even with no task in it: never fall through to another alias's directory. But a directory
-      // whose every file was unreadable is not a proven empty list (an open task may sit in a file the read dropped): absent, so the
-      // transcript still answers; a caller that counts gaps sees them.
-      if (out.length === 0 && bad > 0) return null;
-      return out;
+      // a directory whose every file was unreadable is not a proven empty list (an open task may sit in a file the read dropped): it adds
+      // nothing and is not a store, so the transcript still answers when no other directory lists; a caller that counts gaps sees them.
+      if (here.length === 0 && bad > 0) continue;
+      listed = true;
+      var fresh = {};
+      here.forEach(function (t) { var key = t.id + '\u0000' + t.content; if (!Object.prototype.hasOwnProperty.call(seen, key)) { fresh[key] = true; out.push(t); } });
+      Object.keys(fresh).forEach(function (k) { seen[k] = true; }); // only a copy in an EARLIER directory is dropped; two files of one directory stay (the caller reads a repeated id as unclear)
     }
-    return null;
+    return listed ? out : null;
   },
   // The store's tasks laid over the transcript's: the store is the list (a task it lacks is gone), and for a task both hold the store
   // gives subject, status, owner and blockers while the transcript keeps its other facts (blockedOn marker, time).

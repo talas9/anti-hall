@@ -85,7 +85,7 @@ tokens `haiku`/`sonnet`/`opus`/`fable`, never a versioned model id):
   commands, builds, test runs, data dumps, log tails, git push, deploys, repetitive bulk
   operations. **~10× cheaper than Fable on both input and output** (`https://github.com/talas9/anti-hall/blob/main/docs/KB-fable-5.md`)
   — keep all execution-shaped work here.
-- **Sonnet (floor for code)** — code authoring, analysis, standard code review, most
+- **Sonnet (floor for code)** — code authoring, analysis, most
   subagent work.
 - **Opus** — deep analysis; flagship-tier work when Fable is unavailable (the Opus floor
   for debate seats — see the availability fallback matrix in `../MODEL-POLICY.md`).

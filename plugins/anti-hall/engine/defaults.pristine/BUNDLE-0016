@@ -3438,7 +3438,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	39968	d76c28750c5a22f29bbebb146a4d0ffa2ae670c47d96b39135bb4ccb6bc948cf
+spawn_guards.toml	39976	f1efea67eaeaba23f2c8dec9b8f5bad3b3229ffef6944775c2de6f6e1b6258f8
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -4067,6 +4067,7 @@ max = 1000
 [spawn_ceiling.step_pct]
 doc = "Usage percents (the fuller of the 5-hour and weekly buckets) at which the ceiling is reduced, ascending; parallel to step_reduce."
 value = [70, 85, 92]
+min = 1
 
 [spawn_ceiling.step_reduce]
 doc = "How much the base ceiling shrinks once the matching step_pct is reached (the highest reached step applies)."

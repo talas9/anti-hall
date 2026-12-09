@@ -254,6 +254,17 @@ resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches 
 # Queued delivery only. --now steers an active turn and must never be used.
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
+[ops."session.clear"]
+# T-321 auto-rotate: clear the session's OWN chat. The caller passes the full selector (`orca_session_id:<own chat id>`, prefix from
+# agent_tracker.chat_wake.chat_prefix), never another id. `/clear` is queued behind a running turn (no --now: the deny list refuses it),
+# so the engine only sends once the chat reads as idle. LIVE 2026-12-09 (Orca 1.4.299, throwaway chat): the send was accepted and a
+# SessionStart(source clear) followed with the same Orca session id; `agent wait` does NOT report it (timed_out, stage submitted).
+# Terminal agents are refused by the host (not supported).
+target = "{id}"
+argv = ["agent", "send", "{id}", "/clear", "--json"]
+timeout_ms = 15000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
 [ops."agent.wait"]
 target = "{request_id}"
 argv = ["agent", "wait", "{request_id}", "--timeout", "{timeout}", "--json"]

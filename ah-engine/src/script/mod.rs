@@ -44,6 +44,9 @@ mod tests_host_e;
 #[path = "host_tests_f/tests.rs"]
 mod tests_host_f;
 #[cfg(test)]
+#[path = "tests_limit_account/tests.rs"]
+mod tests_limit_account;
+#[cfg(test)]
 #[path = "omc_coexist/tests.rs"]
 mod tests_omc_coexist;
 #[cfg(test)]

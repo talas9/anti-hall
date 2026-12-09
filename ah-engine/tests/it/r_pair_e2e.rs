@@ -1158,3 +1158,59 @@ fn in_progress_tasks_are_not_stalled_while_their_owners_run_and_the_block_names_
     let o2 = w.stop(&t, true, serde_json::json!({}));
     assert!(!stalled(&o2), "the owner of task 1 is running: {o2:?}");
 }
+
+// ---- a session's task list in more than one native store directory (T-328) ----
+
+/// Write one native task file into `~/.claude/tasks/<dir>/` of the world (session id `s1`, so `{sid}` is `s1` and `session-{sid8}` is `session-s1`).
+fn native_task(w: &World, dir: &str, file: &str, json: serde_json::Value) {
+    let d = w.path("home/.claude/tasks").join(dir);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join(file), json.to_string()).unwrap();
+}
+
+/// The backlog index row the task window keeps in a native store directory: never an open task, never an owner.
+fn backlog_row(w: &World, dir: &str) {
+    native_task(w, dir, "1.json", serde_json::json!({"id": "1", "subject": "T-\u{221e} Backlog: 3 tasks", "status": "pending"}));
+}
+
+/// T-328: Claude Code's real list (`<sid>/`) holds the agent's task while a stray `session-<8>/` holds only the backlog index. The guard read
+/// the first directory that exists, saw no owned task and blocked "owns no task". It reads both and merges.
+#[test]
+fn stop_reads_every_native_store_dir_of_the_session_not_the_first_that_exists() {
+    let w = World::new("stop-union");
+    w.track(&["port the wake"]);
+    let t = transcript(&[], &[("port the wake", Some("wake-worker"))]);
+    let owns = |o: &(i32, String, String)| !o.1.contains("owns no task");
+
+    // 1. the stray index-only `session-s1` beside the real `s1` that holds the owned task: not blocked
+    backlog_row(&w, "session-s1");
+    native_task(&w, "s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "wake-worker"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(owns(&o), "the owned task in the real directory counts beside the index-only one: {o:?}");
+
+    // 2. neither directory holds a task the agent owns: still blocked
+    native_task(&w, "s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "someone-else"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(o.1.contains("agent \\\"wake-worker\\\" owns no task"), "no directory has an owned task: {o:?}");
+
+    // 3. only `session-s1` exists and it holds the owned task: not blocked; with someone else's task: blocked
+    ah_engine::discard::harmless(std::fs::remove_dir_all(w.path("home/.claude/tasks/s1")));
+    native_task(&w, "session-s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "wake-worker"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(owns(&o), "a lone `session-<8>` directory with the owned task is read as before: {o:?}");
+    native_task(&w, "session-s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "someone-else"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(o.1.contains("agent \\\"wake-worker\\\" owns no task"), "a lone `session-<8>` directory without an owned task blocks: {o:?}");
+}
+
+/// T-328, the by-id spawn proof reads the same union: `#7` is open and unowned in the real directory beside an index-only stray.
+#[test]
+fn by_id_spawn_proof_reads_every_native_store_dir() {
+    let w = World::new("byid-union");
+    backlog_row(&w, "session-s1");
+    native_task(&w, "s1", "7.json", serde_json::json!({"id": "7", "subject": "x", "status": "in_progress"}));
+    let o = w.pre_ref(None, Some("#7 port the wake"), Some(&by_id_tasks()));
+    assert!(!denied(&o), "#7 is open and unowned in the real directory: {o:?}");
+    let o = w.pre_ref(None, Some("#8 port the wake"), Some(&by_id_tasks()));
+    assert!(denied(&o), "#8 is in neither directory: {o:?}");
+}
