@@ -59,7 +59,8 @@ pub fn run_cmd(p: &Parsed) -> i32 {
         return 1;
     };
     let home = flag.map(PathBuf::from).unwrap_or_else(|| env.home.clone());
-    let enabled = env.switch("auto_rotate.set_enabled");
+    // a skip (the owner's `skip.json`) stops a send already requested, as the switch does
+    let enabled = env.switch("auto_rotate.set_enabled") && !crate::checks::guardkit::settings::is_skipped(&env.settings, defaults::text("auto_rotate.skip_name"));
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let base: HashMap<String, String> = std::env::vars().collect();
     let Some(out) = run(&home, env.now_ms, enabled, verify_ms, &base) else {

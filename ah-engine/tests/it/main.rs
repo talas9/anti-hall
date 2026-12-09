@@ -49,6 +49,7 @@ mod codex_scripts_parity;
 mod compiled_logic_gate;
 mod crashloop_drill;
 mod ctx_keep_e2e;
+mod auto_rotate_e2e;
 mod ctxbudget_e2e;
 mod daemon_guard;
 mod defaults_failover;
