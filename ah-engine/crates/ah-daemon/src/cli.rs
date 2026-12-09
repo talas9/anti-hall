@@ -92,6 +92,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("devswarm", crate::dswire::cli::run),
         ("web", crate::webcli::run_cmd),
         ("refresh", crate::refresh::run_cmd),
+        ("auto-rotate", crate::autorotate::run_cmd),
         ("units", crate::setup::units::cmd_units),
         ("mcp-reaper", crate::checks::mcp_reaper::run_cmd),
         ("describe", crate::web::cmd_describe),

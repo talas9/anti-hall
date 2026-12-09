@@ -1,0 +1,287 @@
+# ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
+# handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
+# clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
+#
+# The decision is plugin JavaScript (engine/logic/auto-rotate.js, Stop): it only WRITES a request file under `auto_rotate.dir`
+# and answers nothing (a Stop hook cannot send anything). The `auto_rotate` scheduler job runs `ah-engine auto-rotate --json`, which
+# handles each request after its delay: it re-reads the live agent state, writes the rotation marker, then runs the harness op
+# `session.clear` (engine/defaults/harness/orca.toml; the safety row is in harness_ops.toml). handover-resume.js consumes the marker
+# on the SessionStart source=clear. Terminal surfaces and Codex are advisory only in v1 (no send); the existing auto-handover advice
+# stays the fallback on every failure. Format: see the header of engine.toml.
+
+# ---- the command and the job -----------------------------------------------------------------------------------------
+
+[cmd.auto-rotate]
+doc = "Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its delay, re-check that the session's own Orca chat is idle, write the rotation marker, send `/clear` to that chat through the harness op `session.clear`, and record the outcome (ledger, metric, event log); also mark a sent rotation that no SessionStart(clear) confirmed within auto_rotate.verify_timeout_ms as unverified. Never retries a send. The scheduler runs it every auto_rotate.tick_ms."
+value = { args = "[--home <dir>]", read_only = false, status = "implemented" }
+
+[job.auto_rotate]
+doc = "Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0."
+value = { kind = "engine", action = "auto_rotate", every_key = "auto_rotate.tick_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
+
+[auto_rotate.tick_ms]
+doc = "How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay."
+value = 5000
+env = "AH_ENGINE_AUTO_ROTATE_MS"
+unit = "ms"
+min = 0
+
+# ---- settings (autoRotate.*) --------------------------------------------------------------------------------------------
+
+[auto_rotate.set_enabled]
+doc = "The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default OFF (owner opt-in). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory."
+value = { section = "autoRotate", key = "enabled", kind = "bool", env = "ANTIHALL_AUTO_ROTATE", aliases = [], option = "", manifest_default = "false", default = false }
+
+[auto_rotate.set_pct]
+doc = "The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first."
+value = { section = "autoRotate", key = "pct", kind = "num", env = "ANTIHALL_AUTO_ROTATE_PCT", aliases = [], option = "", manifest_default = "95", default = 95, min = 1, max = 99 }
+
+[auto_rotate.set_max_tokens]
+doc = "The autoRotate.maxTokens setting: an absolute token ceiling that also allows a rotation (0 means none). The effective value is never below autoHandover.maxTokens when that is set."
+value = { section = "autoRotate", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_ROTATE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
+
+[auto_rotate.set_delay_ms]
+doc = "The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn."
+value = { section = "autoRotate", key = "delayMs", kind = "num", env = "", aliases = [], option = "", manifest_default = "15000", default = 15000, min = 1000 }
+
+[auto_rotate.set_max_per_hour]
+doc = "The autoRotate.maxPerHour setting: the most clears sent in any hour (the loop breaker)."
+value = { section = "autoRotate", key = "maxPerHour", kind = "num", env = "", aliases = [], option = "", manifest_default = "2", default = 2, min = 1 }
+
+[auto_rotate.set_verify_timeout_ms]
+doc = "The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified."
+value = { section = "autoRotate", key = "verifyTimeoutMs", kind = "num", env = "", aliases = [], option = "", manifest_default = "120000", default = 120000, min = 1000 }
+
+[auto_rotate.skip_name]
+doc = "The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested."
+value = "auto-rotate"
+
+# ---- surface and identity -----------------------------------------------------------------------------------------------
+
+[auto_rotate.harness]
+doc = "The harness whose chat surface can be cleared. Any other harness (or none) keeps the advisory."
+value = "orca"
+
+[auto_rotate.identity_field]
+doc = "The harness identity field that names the session's OWN chat (an environment-backed field; harness/orca.toml [identity])."
+value = "session_id"
+
+[auto_rotate.structured_env]
+doc = "The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1."
+value = { name = "ORCA_STRUCTURED_SESSION", on = "1" }
+
+[auto_rotate.id_re]
+doc = "What the session's own chat id must look like (it becomes a file name and a CLI selector, so nothing else is accepted)."
+value = "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$"
+
+[auto_rotate.idle_states]
+doc = "The agent states (`agent list`, harness field `state`) that count as idle: only then is the clear sent."
+value = ["done"]
+
+[auto_rotate.chat_kind]
+doc = "The agent kind (`agent list`, harness field `kind`) the clear may target."
+value = "chat"
+
+[auto_rotate.env_forward]
+doc = "The environment the executor gives the harness op: the session's own id and the chat mark (taken from the request file after the id check), never anything else from the file."
+value = { session = "ORCA_AGENT_SESSION_ID", structured = "ORCA_STRUCTURED_SESSION", structured_on = "1", keep = ["PATH", "HOME", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"] }
+
+[auto_rotate.op_list]
+doc = "The harness op that lists agents (read)."
+value = "agent.list"
+
+[auto_rotate.op_clear]
+doc = "The harness op that clears a chat (soft write; argv in harness/orca.toml)."
+value = "session.clear"
+
+[auto_rotate.auto_kind]
+doc = "The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml)."
+value = "rotate"
+
+[auto_rotate.op_id_arg]
+doc = "The placeholder of the harness ops that takes the session id."
+value = "id"
+
+# ---- state files (relative to the home directory) -----------------------------------------------------------------------
+
+[auto_rotate.dir]
+doc = "Where the check writes requests and the executor writes markers, the ledger and its record, relative to the home directory."
+value = ".anti-hall/auto-rotate"
+
+[auto_rotate.request_prefix]
+doc = "File name start of a request (`<prefix><chat id><ext>`)."
+value = "request-"
+
+[auto_rotate.marker_prefix]
+doc = "File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path."
+value = "marker-"
+
+[auto_rotate.file_ext]
+doc = "File ending of requests and markers."
+value = ".json"
+
+[auto_rotate.ledger_file]
+doc = "The append-only rotation ledger (one JSON line per outcome), relative to the directory. Never deleted."
+value = "ledger.ndjson"
+
+[auto_rotate.handled_file]
+doc = "The executor's record of the newest request it handled per chat id (`{\"<id>\": <requestedAt>}`), relative to the directory."
+value = "handled.json"
+
+[auto_rotate.lock_file]
+doc = "The run lock (Node lock protocol), relative to the directory, so a manual run and the job never handle a request twice."
+value = "run.lock"
+
+[auto_rotate.lock_stale_ms]
+doc = "A run lock older than this is taken over (longer than the job's timeout)."
+value = 90000
+min = 1000
+unit = "ms"
+
+[auto_rotate.lock_wait_ms]
+doc = "How long a run waits for a held run lock before giving up (the next tick tries again)."
+value = 0
+unit = "ms"
+
+[auto_rotate.lock_step_ms]
+doc = "The pause between tries for the run lock."
+value = 50
+min = 1
+unit = "ms"
+
+[auto_rotate.lock_reclaim_stale_ms]
+doc = "A lock-reclaim marker older than this is taken over."
+value = 10000
+unit = "ms"
+
+[auto_rotate.lock_release_tries]
+doc = "How many times releasing the run lock is tried."
+value = 3
+min = 1
+
+[auto_rotate.lock_release_step_ms]
+doc = "The pause between release tries."
+value = 20
+unit = "ms"
+
+[auto_rotate.lock_boot_slop_s]
+doc = "Seconds of slack when comparing a lock holder's start time with the boot time."
+value = 5
+unit = "s"
+
+[auto_rotate.read_max_bytes]
+doc = "The most bytes of a request, marker or record file read (a larger file is read as absent)."
+value = 65536
+unit = "bytes"
+min = 1024
+
+[auto_rotate.ledger_tail_bytes]
+doc = "How many bytes of the end of the ledger the cap count reads."
+value = 65536
+unit = "bytes"
+min = 1024
+
+[auto_rotate.request_ttl_ms]
+doc = "A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on."
+value = 300000
+unit = "ms"
+min = 1000
+
+[auto_rotate.marker_max_age_ms]
+doc = "handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear."
+value = 900000
+unit = "ms"
+min = 1000
+
+[auto_rotate.cap_window_ms]
+doc = "The window the per-hour cap counts sends in."
+value = 3600000
+unit = "ms"
+min = 1000
+
+# ---- outcomes, metrics, log -------------------------------------------------------------------------------------------
+
+[auto_rotate.metric]
+doc = "The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, off, marker_failed, verified, unverified."
+value = "auto_rotate_total"
+
+[auto_rotate.outcomes]
+doc = "The outcome words of the ledger, the metric label and the event log."
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks", skipped_threshold = "skipped_threshold" }
+
+[auto_rotate.log_kind]
+doc = "Engine log kind of every auto-rotate action."
+value = "auto-rotate"
+
+[auto_rotate.unable_site]
+doc = "The ah.unable site word of a rotation no SessionStart(clear) confirmed."
+value = "auto-rotate:unverified"
+
+[auto_rotate.msg_action]
+doc = "The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}."
+value = "auto-rotate {id}: {outcome} {detail}"
+
+[auto_rotate.msg_no_home]
+doc = "Printed when no home directory is known."
+value = "auto-rotate: no home directory"
+
+[auto_rotate.msg_busy]
+doc = "Printed when another run holds the run lock."
+value = "auto-rotate: another run is in progress"
+
+[auto_rotate.detail_cap]
+doc = "The most characters of a failure detail kept in a ledger line or log."
+value = 300
+min = 20
+
+# ---- the check's reasons ------------------------------------------------------------------------------------------------
+
+[auto_rotate.summary]
+doc = "One-line description of the auto-rotate check in the generated reference."
+value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; off by default."
+
+[auto_rotate.doctor_label]
+doc = "Doctor line label of the auto-rotate state."
+value = "auto-rotate"
+
+[auto_rotate.doctor_off]
+doc = "Doctor text when the switch is off."
+value = "off (autoRotate.enabled is false; enable it to let a large, quiet Orca chat session clear itself)"
+
+[auto_rotate.doctor_on]
+doc = "Doctor text when the switch is on. Placeholders: {pct}, {last}."
+value = "on (pct {pct}); last rotation: {last}"
+
+[auto_rotate.doctor_never]
+doc = "Doctor text of the last rotation when there is none."
+value = "none"
+
+[auto_rotate.doctor_last]
+doc = "Doctor text of the last rotation. Placeholders: {outcome}, {id}, {iso}."
+value = "{outcome} for chat {id} at {iso}"
+
+# ---- the acting-feature log (actions.toml) ------------------------------------------------------------------------------
+
+[auto_rotate.act_feature]
+doc = "The feature name of auto-rotate in the action log (it is also a row of actions.features)."
+value = "auto_rotate"
+
+[auto_rotate.act_action]
+doc = "The action word of the clear in the action log."
+value = "clear"
+
+[auto_rotate.act_ok]
+doc = "The action-log outcome of a send the harness accepted."
+value = "ok"
+
+[auto_rotate.act_failed]
+doc = "The action-log outcome of a send the harness refused or that failed."
+value = "failed"
+
+[auto_rotate.act_mistake]
+doc = "The mistake kind of a send that no SessionStart(source clear) confirmed in time."
+value = "clear_not_confirmed"
+
+[metric.auto_rotate_total]
+doc = "Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs)."
+value = { kind = "counter", unit = "steps", labels = ["outcome"] }
