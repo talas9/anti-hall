@@ -42,7 +42,7 @@ These are the notable things anti-hall runs and writes outside the project. Hook
 | statusLine entry in `~/.claude/settings.json` | No longer written; uninstall only removes old anti-hall entries | `~/.claude/settings.json` |
 | `ah-engine serve`, a detached per-user background process with a Unix socket in a private directory (no network); `bootstrap.log` | Started by the first hook call once the engine binary is installed; exits on its memory cap, `ah-engine stop` or a newer build | `~/.anti-hall/ah-engine/` |
 | Launcher scripts that find the current plugin version | Written by the DevSwarm hooks in DevSwarm sessions | `~/.anti-hall/bin/` |
-| Local reads of `~/.claude.json` (`userID`, Fable availability) and the OMC usage cache | By the limit-conservation and model-availability hooks; never sent anywhere | `~/.claude.json`, `~/.claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json` |
+| Local reads of `$CLAUDE_CONFIG_DIR/.claude.json` (falling back to `~/.claude.json`: the account uuid `oauthAccount.accountUuid`, Fable availability) and the OMC usage cache; only a 16-hex SHA-256 prefix of the account id is stored | By the limit-conservation and model-availability hooks; never sent anywhere | `$CLAUDE_CONFIG_DIR/.claude.json` (or `~/.claude.json`), `~/.claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json` |
 
 ## Jev fallback transport
 

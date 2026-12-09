@@ -15,24 +15,24 @@ function csJson(path) {
   try { return { v: JSON.parse(raw) }; } catch (e) { return { bad: true }; }
 }
 
-// isAccountSwitchStale of limit-conserve.js: the account state file is read and kept current exactly as Node does.
+// isAccountSwitchStale of limit-conserve.js: the account state file is read and kept current as the shared lib helpers do
+// (hashed account of the session's config directory, one entry per config directory).
 function csAccountStale(home, input, cacheMtime) {
   if (!input.accountCheck) return false;
-  var cj = csJson(home + '/' + ah.cfg('ctxbudget.claude_json'));
-  var user = cj.v && typeof cj.v.userID === 'string' ? cj.v.userID : null;
-  if (user === null) return false;
+  var who = lcAccountIdentity(home);
+  if (who.big || who.id === null) return false;
   var rel = ah.cfg('ctxbudget.account_state'), acc = csJson(home + '/' + rel);
-  var stored = acc.v && typeof acc.v === 'object' && typeof acc.v.userID === 'string' && typeof acc.v.usageCacheMtime === 'number' ? acc.v : null;
+  var entry = lcAccountEntry(acc.v, who);
   var write = function (m) {
-    try { ah.state.writeAtomic(rel, JSON.stringify({ userID: user, usageCacheMtime: m })); } catch (e) { /* best effort, as in Node */ }
+    try { ah.state.writeAtomic(rel, lcAccountBody(acc.v, who, m)); } catch (e) { /* best effort, as in Node */ }
   };
-  if (!stored) { write(cacheMtime); return false; }
-  if (stored.userID !== user) {
-    if (cacheMtime !== null && cacheMtime <= stored.usageCacheMtime) return true;
+  if (!entry) { write(cacheMtime); return false; }
+  if (entry[ah.cfg('ctxbudget.account_state_field')] !== who.id) {
+    if (cacheMtime !== null && cacheMtime <= entry.usageCacheMtime) return true;
     write(cacheMtime);
     return false;
   }
-  if (cacheMtime !== null && cacheMtime !== stored.usageCacheMtime) write(cacheMtime);
+  if (cacheMtime !== null && cacheMtime !== entry.usageCacheMtime) write(cacheMtime);
   return false;
 }
 

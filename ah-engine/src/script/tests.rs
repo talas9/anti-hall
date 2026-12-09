@@ -811,6 +811,38 @@ fn cache_ttl_wait_guard_script_matches_its_corpus() {
     assert!(kinds.contains("advisory") && kinds.contains("allow") && !kinds.contains("block"), "an order is never a block: {kinds:?}");
 }
 
+/// A case whose answer differs on purpose: it seeds the limit-conserve account state in the form Node wrote (the raw install id at the
+/// top level). The script counts such a state as no state yet (no switch reported, the hashed per-directory form written), so the
+/// corpus answer does not apply; `tests_limit_account` pins the new behavior.
+fn seeds_legacy_account_state(check: &str, case: &Value) -> bool {
+    check == "limit-conserve-inject" && case["files"][defaults::text("ctxbudget.account_state")].as_str().is_some_and(|b| b.contains(r#""userID""#))
+}
+
+/// The files a corpus recorded from Node, mapped to what the script intentionally writes instead. Node stored the raw install id as
+/// `"userID"` in the limit-conserve account state; the script stores the leading `ctxbudget.account_hash_len` hex characters of the
+/// SHA-256 of the account id under the same prefix of the config directory (the raw id is never stored). Other checks and files are
+/// compared as recorded; a file the script left alone keeps its recorded body.
+fn recorded_writes(check: &str, home: &str, writes: &Value, got: &Value) -> Value {
+    if check != "limit-conserve-inject" {
+        return writes.clone();
+    }
+    let hex = |raw: &str| -> String {
+        let h: String = ring::digest::digest(&ring::digest::SHA256, raw.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        h[..defaults::num("ctxbudget.account_hash_len") as usize].to_string()
+    };
+    let re = regex::Regex::new(r#""userID":"([^"]*)""#).unwrap();
+    let mut out = writes.clone();
+    if let Some(m) = out.as_object_mut() {
+        for (path, body) in m.iter_mut() {
+            let wrote = got[path.as_str()].as_str().is_some_and(|g| g.contains(r#""account":"#));
+            let Some(text) = body.as_str().filter(|_| wrote) else { continue };
+            let new = re.replace_all(text, |c: &regex::Captures| format!(r#""dirs":{{"{}":{{"account":"{}""#, hex(home), hex(&c[1])));
+            *body = Value::String(new.replace(",{M*}}", ",{M*}}}}"));
+        }
+    }
+    out
+}
+
 /// Every case of a golden corpus through the script; mismatches are listed (up to `limit`) before the test fails.
 pub(super) fn golden_report(check: &str, limit: usize) {
     golden::regen_defers_local(check);
@@ -818,6 +850,9 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     let limit = if std::env::var("AH_GOLDEN_ALL").is_ok() { usize::MAX } else { limit };
     let (mut bad, mut shown) = (0usize, 0usize);
     for c in &cases {
+        if seeds_legacy_account_state(check, c) {
+            continue;
+        }
         let l = golden::lay(c);
         if check == "task-tracker" {
             // The corpus was recorded on a 16-core machine, where the dispatch cap (cores - 2) is 14; the script reads the real core
@@ -834,9 +869,10 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let mut ok = golden::intended(&got) == expect || policy;
         if ok && c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
-            ok = w == c["writes"];
+            let want = recorded_writes(check, &l.home, &c["writes"], &w);
+            ok = w == want;
             if !ok {
-                eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], c["writes"], w);
+                eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
             }
         }
         if !ok {

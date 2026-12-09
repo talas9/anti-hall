@@ -91,7 +91,7 @@ These are the notable things it runs and writes outside the project. Hook state 
 | `claude -p --resume <session> --dangerously-skip-permissions` | Only when you run the on-demand `devswarm-recover` CLI for one workspace | the `claude` CLI |
 | statusLine entry in `~/.claude/settings.json` | No longer written; `uninstall-statusline` only cleans old installs | `~/.claude/settings.json` |
 | Launcher scripts that find the current plugin version | Written by the DevSwarm hooks in DevSwarm sessions | `~/.anti-hall/bin/` |
-| Local reads of `~/.claude.json` (`userID`, Fable availability) and the OMC usage cache | By the limit-conservation and model-availability hooks; never sent anywhere | `~/.claude.json`, `~/.claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json` |
+| Local reads of `$CLAUDE_CONFIG_DIR/.claude.json` (falling back to `~/.claude.json`: the account uuid `oauthAccount.accountUuid`, Fable availability) and the OMC usage cache; only a 16-hex SHA-256 prefix of the account id is stored | By the limit-conservation and model-availability hooks; never sent anywhere | `$CLAUDE_CONFIG_DIR/.claude.json` (or `~/.claude.json`), `~/.claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json` |
 
 ## What it runs, sends and fetches
 

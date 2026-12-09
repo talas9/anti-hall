@@ -1814,26 +1814,80 @@ function lcReadJson(path) {
   try { return { v: JSON.parse(raw) }; } catch (e) { return { bad: true }; }
 }
 
+// The host config directory the session runs on: the variable ctxbudget.config_dir_env names (a relocated profile), else the home.
+function lcConfigDir(home) {
+  var v = ah.env.get(ah.cfg('ctxbudget.config_dir_env'));
+  return typeof v === 'string' && v !== '' ? v : home;
+}
+
+// A string at a key path inside a parsed object, or null.
+function lcPathStr(obj, path) {
+  var cur = obj;
+  for (var i = 0; i < path.length; i++) {
+    if (!cur || typeof cur !== 'object') return null;
+    cur = cur[path[i]];
+  }
+  return typeof cur === 'string' && cur !== '' ? cur : null;
+}
+
+// {big} when the host config is too large to read, {id: null} when no account can be read, else {id, dir}: id is the leading
+// ctxbudget.account_hash_len hex characters of the SHA-256 of the account uuid (the install id when the account field is absent),
+// dir the same prefix of the resolved config directory (the key of this account's entry in the state file). The raw ids are never
+// stored or logged. A config directory variable that is relative, or whose config file is absent, is logged and reads no account.
+function lcAccountIdentity(home) {
+  var dir = lcConfigDir(home), n = ah.cfgNum('ctxbudget.account_hash_len'), file = dir + '/' + ah.cfg('ctxbudget.claude_json');
+  if (dir !== home) {
+    if (dir.charAt(0) !== '/') { ah.unable(ah.cfg('ctxbudget.account_unable_dir_relative')); return { id: null }; }
+    if (ah.fs.size(file) === null) { ah.unable(ah.cfg('ctxbudget.account_unable_dir_missing')); return { id: null }; }
+  }
+  var cj = lcReadJson(file);
+  if (cj.big) return { big: true };
+  var raw = lcPathStr(cj.v, ah.cfg('ctxbudget.account_field'));
+  if (raw === null) raw = lcPathStr(cj.v, ah.cfg('ctxbudget.account_fallback_field'));
+  if (raw === null) return { id: null };
+  return { id: ah.sha256(raw).slice(0, n), dir: ah.sha256(dir).slice(0, n) };
+}
+
+// This config directory's entry {account, usageCacheMtime} of the parsed state file `st`, or null (no state yet: a missing entry, or
+// a state written before per-directory entries, whose raw install id cannot be compared with an account).
+function lcAccountEntry(st, who) {
+  var d = st && typeof st === 'object' ? st[ah.cfg('ctxbudget.account_state_dirs_field')] : null;
+  var e = d && typeof d === 'object' ? d[who.dir] : null;
+  return e && typeof e === 'object' && typeof e[ah.cfg('ctxbudget.account_state_field')] === 'string' && typeof e.usageCacheMtime === 'number' ? e : null;
+}
+
+// The state file body with this directory's entry set to hashed id `who.id` and cache mtime `m` (a number or null); the entries of
+// other directories are kept.
+function lcAccountBody(st, who, m) {
+  var field = ah.cfg('ctxbudget.account_state_dirs_field'), dirs = {}, old = st && typeof st === 'object' ? st[field] : null;
+  if (old && typeof old === 'object') for (var k in old) if (Object.prototype.hasOwnProperty.call(old, k)) dirs[k] = old[k];
+  var e = {};
+  e[ah.cfg('ctxbudget.account_state_field')] = who.id;
+  e.usageCacheMtime = m;
+  dirs[who.dir] = e;
+  var o = {};
+  o[field] = dirs;
+  return JSON.stringify(o);
+}
+
 // The account-switch guard: true when the logged-in account changed and the usage cache has not been refreshed since. The write of
-// the account state Node makes at this point is not done here but left in `pend.w`: a case that cannot be settled must find nothing written.
+// the account state is not done here but left in `pend.w`: a case that cannot be settled must find nothing written.
 function lcAccountStale(home, pend, cachePath) {
   if (!ah.settings.bool('ctxbudget.set_limit_account_check')) return false;
-  var cj = lcReadJson(home + '/' + ah.cfg('ctxbudget.claude_json'));
-  if (cj.big) { ah.unable('limit-conserve-inject:claude_json_big'); return false; } // the account cannot be read: no account change is assumed
-  var user = cj.v && typeof cj.v.userID === 'string' ? cj.v.userID : null;
-  if (user === null) return false;
+  var who = lcAccountIdentity(home);
+  if (who.big) { ah.unable('limit-conserve-inject:claude_json_big'); return false; } // the account cannot be read: no account change is assumed
+  if (who.id === null) return false;
   var accountRel = ah.cfg('ctxbudget.account_state'), acc = lcReadJson(home + '/' + accountRel);
   if (acc.big) { ah.unable('limit-conserve-inject:account_big'); return false; } // the stored account state is left as it is
-  var stored = acc.v && typeof acc.v === 'object' && typeof acc.v.userID === 'string' && typeof acc.v.usageCacheMtime === 'number' ? acc.v : null;
-  var mtime = ah.fs.mtimeMs(cachePath);
-  var write = function (m) { pend.w = function () { try { ah.state.writeAtomic(accountRel, text.render(ah.cfg('ctxbudget.lc_account_json'), { user: JSON.stringify(user), mtime: m === null ? ah.cfg('ctxbudget.json_null') : String(m) })); } catch (e) { /* best effort */ } }; };
-  if (!stored) { write(mtime); return false; }
-  if (stored.userID !== user) {
-    if (mtime !== null && mtime <= stored.usageCacheMtime) return true;
+  var entry = lcAccountEntry(acc.v, who), mtime = ah.fs.mtimeMs(cachePath);
+  var write = function (m) { pend.w = function () { try { ah.state.writeAtomic(accountRel, lcAccountBody(acc.v, who, m)); } catch (e) { /* best effort */ } }; };
+  if (!entry) { write(mtime); return false; }
+  if (entry[ah.cfg('ctxbudget.account_state_field')] !== who.id) {
+    if (mtime !== null && mtime <= entry.usageCacheMtime) return true;
     write(mtime);
     return false;
   }
-  if (mtime !== null && mtime !== stored.usageCacheMtime) write(mtime);
+  if (mtime !== null && mtime !== entry.usageCacheMtime) write(mtime);
   return false;
 }
 
