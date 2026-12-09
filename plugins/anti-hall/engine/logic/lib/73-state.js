@@ -2422,9 +2422,7 @@ var nostop = {
   lastChangeMs: function (p) {
     var best = 0, home = ah.home(), sid = p && p.session_id ? String(p.session_id) : '';
     if (home && sid !== '' && !/[^A-Za-z0-9_-]/.test(sid)) {
-      var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), dirs = [];
-      if (named !== null) dirs.push(base + named);
-      else ah.cfg('taskstate.store_dir_names').forEach(function (n) { dirs.push(tk.followPointer(base, base + text.render(n, { sid: sid, sid8: sid.slice(0, 8) }))); });
+      var dirs = tk.storeDirs(home, sid);
       var suffix = ah.cfg('taskstate.store_file_suffix'), cap = ah.cfgNum('taskstate.store_max_files');
       dirs.forEach(function (d) {
         var names = ah.fs.readdir(d);

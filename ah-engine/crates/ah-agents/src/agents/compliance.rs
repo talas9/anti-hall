@@ -70,20 +70,22 @@ pub fn note_task_list(req: &crate::reqenv::RequestEnv, p: &Value) {
     }
 }
 
-/// The directory of the session's task list: the named list its hooks saw, else the first of `taskstate.store_dir_names` that exists
-/// (following its pointer file one hop, as the hook side does). `None`: the session has no list on disk.
-fn store_dir(env: &Env, sid: &str) -> Option<PathBuf> {
+/// The directories of the session's task list: the named list its hooks saw, else EVERY directory of `taskstate.store_dir_names` that
+/// exists (each following its pointer file one hop, as the hook side does): Claude Code keeps the real list in one of them and a stray
+/// sibling may sit beside it, so the first that exists is not the list. Empty: the session has no list on disk.
+fn store_dirs(env: &Env, sid: &str) -> Vec<PathBuf> {
     if sid.is_empty() || !sid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
-        return None;
+        return Vec::new();
     }
     let base = defaults::list("taskstate.store_base").into_iter().fold(env.home.clone(), |p, part| p.join(part));
     if let Ok(named) = std::fs::read_to_string(list_file(&env.home, sid)) {
         let dir = base.join(named.trim());
         if valid_list_id(named.trim()) && dir.is_dir() {
-            return Some(dir);
+            return vec![dir];
         }
     }
     let sid8: String = sid.chars().take(num(defaults::raw("nudges.compliance_cfg"), "sid_chars") as usize).collect();
+    let mut out: Vec<PathBuf> = Vec::new();
     for name in defaults::list("taskstate.store_dir_names") {
         let dir = base.join(defaults::fill(name, &[("sid", &sid), ("sid8", &sid8)]));
         if !dir.is_dir() {
@@ -93,27 +95,33 @@ fn store_dir(env: &Env, sid: &str) -> Option<PathBuf> {
         let ptr = std::fs::read(dir.join(defaults::text("taskstate.store_pointer_file")))
             .ok()
             .map(|b| String::from_utf8_lossy(&b[..b.len().min(max)]).trim().to_string());
-        if let Some(id) = ptr.filter(|id| valid_list_id(id))
-            && base.join(&id).is_dir()
-        {
-            return Some(base.join(id));
+        let dir = match ptr.filter(|id| valid_list_id(id)) {
+            Some(id) if base.join(&id).is_dir() => base.join(id),
+            _ => dir,
+        };
+        if !out.contains(&dir) {
+            out.push(dir);
         }
-        return Some(dir);
     }
-    None
+    out
 }
 
 /// The session's task list (`nudges.idle_wake` field names, `taskstate.store_*` bounds); unreadable files are skipped (no task list is
 /// no nudge).
 pub fn session_tasks(env: &Env, sid: &str) -> Vec<Task> {
     let c = defaults::raw("nudges.idle_wake");
-    let Some(dir) = store_dir(env, sid) else { return Vec::new() };
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let dirs = store_dirs(env, sid);
     let (max_files, max_bytes) = (defaults::num("taskstate.store_max_files") as usize, defaults::num("taskstate.store_file_max_bytes"));
     let mut out = Vec::new();
+    // the same task found in two directories of one session (id and subject alike) counts once; ids restart at 1 per list
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     // the backlog line of the task window (GH #982) is an index of the backlog, not work: never a task the nudges count
     let backlog = regex::Regex::new(defaults::text("task_window.backlog_re")).ok();
-    for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(c.str_field("task_ext"))).take(max_files) {
+    let ext = c.str_field("task_ext");
+    let files = dirs.into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flat_map(|rd| {
+        rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(ext)).take(max_files).collect::<Vec<_>>()
+    });
+    for e in files {
         if e.metadata().is_ok_and(|m| m.len() > max_bytes) {
             continue;
         }
@@ -131,6 +139,9 @@ pub fn session_tasks(env: &Env, sid: &str) -> Vec<Task> {
         let held = reason.chars().count() >= defaults::num("idle_rule.blocked_on_min") as usize;
         let held_key = if held { format!("{}#{:x}", s("f_id"), crate::health::fnv(reason)) } else { String::new() };
         let owner_held = held && owner_named(reason);
+        if !seen.insert((s("f_id"), s("f_subject"))) {
+            continue;
+        }
         out.push(Task { id: s("f_id"), subject: s("f_subject"), status: s("f_status"), owner: s("f_owner"), blocked, held, held_key, owner_held });
     }
     out.sort_by(|x, y| x.id.cmp(&y.id));
