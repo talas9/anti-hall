@@ -1740,3 +1740,71 @@ fn only_a_save_failure_refusal_leaves_a_stamp_and_a_later_create_clears_it() {
     let bad = s.create("Fix the login bug");
     assert!(blocked(&bad) && !stamp.exists(), "any later create clears the stamp: {bad}");
 }
+
+/// T-331: a store written as-is (`resumed` set), with (n, title, state, id) rows in array order, so the identity rules see the exact
+/// rows of the incident (a phantom row after the real one, both bound to the same native id).
+fn raw_store(s: &Scratch, resumed: bool, rows: &[(u64, &str, &str, &str)]) {
+    let tasks: Vec<Value> = rows
+        .iter()
+        .map(|(n, t, st, id)| json!({"n": n, "p": 1, "title": t, "state": st, "id": id, "owner": "", "blockedOn": "", "at": 1, "createdBy": SID}))
+        .collect();
+    let v = json!({"format": 1, "session": SID, "from": OLD, "resumed": resumed, "tasks": tasks});
+    std::fs::create_dir_all(s.store_path(SID).parent().unwrap()).unwrap();
+    std::fs::write(s.store_path(SID), v.to_string()).unwrap();
+}
+
+/// T-331 (loop 1): a window row whose native id is live under ANOTHER number is loaded (one identity for both checks), so the drift
+/// check demands no create and the saved-record refusal never fires: the drift demand and the refusal of what it demands were a closed loop.
+#[test]
+fn a_row_whose_native_id_is_live_under_another_number_never_deadlocks_creates() {
+    let s = Scratch::new("id-live-elsewhere");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
+    raw_store(&s, true, &[(378, "Cabin LAN research", "window", "9"), (394, "Cabin LAN research", "window", "9")]);
+    let other = s.create("T-400 [P1] Unrelated new work");
+    assert!(!blocked(&other) && !other.contains("not loaded yet"), "no drift demand for a row whose id is live: {other}");
+    let same = s.create("T-394 [P1] Cabin LAN research");
+    assert!(!blocked(&same) && !same.contains("already has a saved native task record"), "no refusal while the id is live: {same}");
+    let st = s.store();
+    assert_eq!(rows(&st, 378).len(), 1, "{st}");
+    assert_eq!((item(&st, 378)["state"].clone(), item(&st, 378)["id"].clone()), (json!("window"), json!("9")), "{st}");
+    assert_eq!(rows(&st, 394).len(), 1, "never a second row for 394: {st}");
+}
+
+/// T-331: the saved-record refusal stays for what its doc names, a saved record whose native id is missing from the live list.
+#[test]
+fn a_row_whose_native_id_is_missing_is_still_refused_as_existing() {
+    let s = Scratch::new("id-missing");
+    s.foreign_live(&[("1", "T-1 [P1] Something live", "pending", "")]);
+    raw_store(&s, false, &[(1, "Something live", "window", "1"), (2, "Saved elsewhere", "window", "77")]);
+    let out = s.create("T-2 [P1] Saved elsewhere");
+    assert!(blocked(&out) && out.contains("already has a saved native task record"), "{out}");
+}
+
+/// T-331 (loop 2): a dropped row whose native id is live under another number is never reopened by the sync, and no row is minted for an
+/// id already bound to a row of its own number (the row whose n matches the native subject wins, not the last one).
+#[test]
+fn a_dropped_row_whose_id_is_live_under_another_number_stays_dropped() {
+    let s = Scratch::new("dropped-stays");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
+    raw_store(&s, false, &[(378, "Cabin LAN research", "window", "9"), (394, "Cabin LAN research", "dropped", "9")]);
+    let pre = s.create("T-400 [P1] Unrelated new work");
+    assert!(!blocked(&pre), "{pre}");
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!((item(&st, 394)["state"].clone(), item(&st, 394)["id"].clone()), (json!("dropped"), json!("9")), "stays dropped: {st}");
+    assert_eq!((item(&st, 378)["state"].clone(), item(&st, 378)["id"].clone()), (json!("window"), json!("9")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 3, "only the new task's row was added: {st}");
+}
+
+/// T-331: a live task whose own-number row holds the same title under a stale native id (no longer live) is that row, never a phantom
+/// row minted under the next free number (the rows 391-394 of the incident).
+#[test]
+fn a_stale_native_id_on_the_numbered_row_mints_no_phantom_row() {
+    let s = Scratch::new("stale-id");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
+    raw_store(&s, false, &[(378, "Cabin LAN research", "window", "4")]);
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 1, "no phantom row: {st}");
+    assert_eq!(item(&st, 378)["id"], "9", "{st}");
+}
