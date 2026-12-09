@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-settings_cli.toml	176303	9f7068b6ca4a1414dd0ab7bbe98d6e7cd0a1fbde57fcaf55d324f5ea5ed5481c
+settings_cli.toml	176352	65b84be4e1f9ef4f1c4025228a9b78e452b70b00549d917432840b1dc00f9081
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -46,13 +46,13 @@ value = [
   "{\"section\":\"devswarm\",\"key\":\"tokenFreshMs\",\"type\":\"number\",\"default\":1800000,\"advanced\":true,\"description\":\"Maximum age in milliseconds of a known roster token sample.\",\"min\":0}",
   "{\"section\":\"autoRotate\",\"key\":\"enabled\",\"type\":\"boolean\",\"default\":true,\"description\":\"Clear a large, quiet Orca chat session whose own handover is fresh (no agent running, no task open) so the fresh context resumes from the handover instead of auto-compacting. Default ON (owner-approved 2026-12-09). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory.\"}",
   "{\"section\":\"autoRotate\",\"key\":\"pct\",\"type\":\"number\",\"default\":95,\"description\":\"Context-usage percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first.\",\"min\":1,\"max\":99}",
-  "{\"section\":\"autoRotate\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":0,\"description\":\"Absolute context-token ceiling that also allows a rotation (0 = none). Never below autoHandover.maxTokens when that is set.\",\"min\":0}",
+  "{\"section\":\"autoRotate\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":0,\"description\":\"Absolute context-token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens; a positive value is never below it.\",\"min\":0}",
   "{\"section\":\"autoRotate\",\"key\":\"delayMs\",\"type\":\"number\",\"default\":15000,\"description\":\"How long after the Stop hook the clear may be sent, so it never lands inside a turn.\",\"min\":1000}",
   "{\"section\":\"autoRotate\",\"key\":\"maxPerHour\",\"type\":\"number\",\"default\":2,\"description\":\"The most clears sent in any hour (the loop breaker).\",\"min\":1}",
   "{\"section\":\"autoRotate\",\"key\":\"verifyTimeoutMs\",\"type\":\"number\",\"default\":120000,\"description\":\"How long after a send a SessionStart(source clear) may take to arrive before the rotation is counted and logged as unverified.\",\"min\":1000}",
   "{\"section\":\"autoHandover\",\"key\":\"enabled\",\"type\":\"boolean\",\"default\":true,\"description\":\"Write an automatic handover before context runs out.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"pct\",\"type\":\"number\",\"default\":93,\"description\":\"Context-usage percent that triggers an automatic handover.\"}",
-  "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":500000,\"description\":\"Absolute context-token ceiling that also triggers the handover, whichever of pct/maxTokens fires first; 500000 (the default) only bites on 1M-window sessions, so 200k models are governed by pct alone; 0 = no ceiling.\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":270000,\"description\":\"Absolute context-token ceiling that also triggers the handover, whichever of pct/maxTokens fires first; 270000 (the default) only bites on windows larger than that (1M-window sessions), so 200k models are governed by pct alone; 0 = no ceiling.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"workspaceMaxTokens\",\"type\":\"number\",\"default\":150000,\"min\":0,\"description\":\"Context-token ceiling of a DevSwarm workspace (child) session (GH #884): past it the workspace is ordered to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. 0 = off. Main sessions are not affected.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"contextPctFromHooks\",\"type\":\"boolean\",\"default\":true,\"description\":\"Keep the session's context reading (the file auto-handover and the Orca panel read) current from the hook payloads' transcript when no fresh statusline reading exists, so it works without anti-hall owning the host statusLine (GH #1310). A fresh exact statusline reading is never overwritten; throttled per session. false = off.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nag\",\"type\":\"boolean\",\"default\":true,\"description\":\"Nag (remind) the user when a handover is due but not yet written.\"}",

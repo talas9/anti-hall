@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-operator_cli.toml	25986	01959cdc9443ed743ef5de6f2d5422632b3d3e755bea2039c4dbcd2d71c76bfb
+operator_cli.toml	25986	856124b3d4f166ce042cc86f64ccf91bade56814b2d341bbf29b02367f80ca12
 # ah-engine shipped defaults for the operator command-line verbs made engine-only by lane L03 (v1.0, no Node): the native
 # answers of `defect` and `jev-setup` for the cases that used to defer to their Node scripts, and the verbs `dispatch-report`,
 # `finding-dedup`, `auto-handover-config` and `coordinator-work-baseline`. Format: see the header of engine.toml.
@@ -226,7 +226,7 @@ value = "autoHandover"
 [opcli.ahc_current]
 doc = "The settings `writeConfig` and `resolveEffective` read, in order, each as `name:default` (the default is JSON): the value a verb starts from."
 value = [
-  "enabled:true", "pct:93", "nag:true", "nagStepPct:5", "nagQuietMin:15", "maxTokens:500000", "gateNewWork:true", "gateBudgetPct:5",
+  "enabled:true", "pct:93", "nag:true", "nagStepPct:5", "nagQuietMin:15", "maxTokens:270000", "gateNewWork:true", "gateBudgetPct:5",
   "decisivePrompt:true", "gateHousekeepingMarkers:\"\"",
 ]
 
