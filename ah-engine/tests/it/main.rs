@@ -8,6 +8,7 @@
 
 mod advisor_mode;
 mod agent_scan_host;
+mod bootstrap_no_defaults;
 mod broad_kill;
 mod child_owner_broadcast;
 #[path = "../common/mod.rs"]
