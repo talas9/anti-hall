@@ -288,8 +288,8 @@ export function demoSnapshot(now: number): Snapshot {
     ],
     insight: {
       sessions: [
-        { session: '5b1f0c2e-0000-4000-8000-00000000a001', project: 'aurora-checkout', projectPath: '/work/aurora-checkout', contextPct: 82, contextAt: t(2 * MIN), contextSource: 'transcript', handover: { date: '2026-12-04', seq: 2, summary: 'Checkout totals fixed; coupon edge case still open; tests green', tags: ['checkout'] } },
-        { session: '5b1f0c2e-0000-4000-8000-00000000a002', project: 'ledger-sync', projectPath: '/work/ledger-sync', contextPct: 41, contextAt: t(1 * MIN), contextSource: 'statusline', handover: null }
+        { session: 'demo-session-a001', project: 'aurora-checkout', projectPath: '/work/aurora-checkout', contextPct: 82, contextAt: t(2 * MIN), contextSource: 'transcript', handover: { date: '2026-12-04', seq: 2, summary: 'Checkout totals fixed; coupon edge case still open; tests green', tags: ['checkout'] } },
+        { session: 'demo-session-a002', project: 'ledger-sync', projectPath: '/work/ledger-sync', contextPct: 41, contextAt: t(1 * MIN), contextSource: 'statusline', handover: null }
       ],
       prs: [
         { root: '/work/aurora-checkout', slug: 'example-org/aurora-checkout', branch: 'fix-coupon-rounding', prNumber: 118, prState: 'open', prTitle: 'Round coupon totals half-up', draft: false, ciFailing: ['unit-tests'], ciRunning: 1, ciPassed: 6, ciTotal: 8, polledAt: t(3 * MIN) },

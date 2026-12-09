@@ -1,3 +1,5 @@
 node_modules
 .orca/
 tools/shots/live.json
+tools/shots/demo.json
+tools/shots/harbor.json

@@ -17,7 +17,7 @@
    "reason": "reason text 0029",
    "repeat": 0,
    "rule": "engine-role-guard",
-   "session": "0000002a-0000-4000-8000-00000000002a",
+   "session": "sess-002a",
    "tool": "Bash",
    "ts_ms": 1796497337959
   },
@@ -29,7 +29,7 @@
    "reason": "reason text 002b",
    "repeat": 3,
    "rule": "speculation-guard",
-   "session": "0000002c-0000-4000-8000-00000000002c",
+   "session": "sess-002c",
    "tool": "",
    "ts_ms": 1796497166655
   },
@@ -41,7 +41,7 @@
    "reason": "reason text 002d",
    "repeat": 2,
    "rule": "claim-evidence-guard",
-   "session": "0000002e-0000-4000-8000-00000000002e",
+   "session": "sess-002e",
    "tool": "",
    "ts_ms": 1796497150166
   },
@@ -53,7 +53,7 @@
    "reason": "reason text 002f",
    "repeat": 3,
    "rule": "task-pair-guard:stop",
-   "session": "0000002e-0000-4000-8000-00000000002e",
+   "session": "sess-002e",
    "tool": "",
    "ts_ms": 1796497150073
   },
@@ -65,7 +65,7 @@
    "reason": "reason text 0030",
    "repeat": 0,
    "rule": "silent-agent-nudge",
-   "session": "00000031-0000-4000-8000-000000000031",
+   "session": "sess-0031",
    "tool": "",
    "ts_ms": 1796497133449
   },
@@ -77,7 +77,7 @@
    "reason": "reason text 0032",
    "repeat": 0,
    "rule": "task-guard",
-   "session": "00000033-0000-4000-8000-000000000033",
+   "session": "sess-0033",
    "tool": "",
    "ts_ms": 1796496990662
   }

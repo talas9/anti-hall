@@ -1,4 +1,4 @@
-{"format":3,"session":"11111111-1111-4111-8111-111111111111","variants":{
+{"format":3,"session":"sess-1111","variants":{
  "guard":{"ms":100,"tasks":[{"id":"9","content":"old","status":"pending"}]},
  "state":{"ms":200,"tasks":[
   {"id":"1","content":"Ship it","status":"in_progress","owner":"builder"},
