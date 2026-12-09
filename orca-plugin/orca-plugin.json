@@ -2,6 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "anti-hall",
+  "publisher": "talas9",
   "name": "anti-hall",
   "version": "0.1.0",
   "description": "A read-only window onto your local anti-hall engine in Orca's sidebar: health, what needs you, agents, guard blocks, mesh inbox and settings. It runs only the engine's registered read-only commands, the Orca CLI (plugin list/open, to show its panel) and /usr/sbin/sysctl (free memory). It changes no setting, sends and decides nothing; a change is a command you copy. Its one Orca action (workspace:write) opens a worktree you click.",
