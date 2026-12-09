@@ -164,13 +164,17 @@ function twNextN(st, live) {
 // Mirror the live list into the store: every live task in the window form is in the store with its id; a finished one is done. A
 // waiting (backlog or blocked) task keeps its state while it is still live (it is on its way out). True when something changed.
 function twSync(st, live, now) {
-  var S = twStates(), changed = false;
+  var S = twStates(), changed = false, liveNs = {};
+  (live || []).forEach(function (t) { var q = twParse(t.content); if (q !== null) liveNs[q.n] = true; });
   (live || []).forEach(function (t) {
     var pr = twParse(t.content);
     if (pr === null) return;
-    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n), bound = null;
+    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n), bound = null, copies = [];
     // T-331: one native id can sit on several rows (a phantom copy, a reused id): the row of the native subject's own number is the task
-    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) { bound = r; if (r.n === pr.n) it = r; } });
+    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) { bound = r; if (r.n === pr.n) it = r; else copies.push(r); } });
+    // a copy of a task whose own row holds its id, at a number no live task carries, is retired: dropped and archived (kept), so it takes
+    // no window slot and no projection meets its occupied id
+    if (it !== null) copies.forEach(function (r) { if (liveNs[r.n] !== true) { r.state = S.dropped; r.archived = true; twMetric('archived'); changed = true; } });
     // a row of another number follows its task only onto a free number, and a dropped row is never reopened through an id live elsewhere
     if (it === null && bound !== null && numbered === null && !(bound.state === S.dropped && !done)) it = bound;
     // a row of this number keeps its own native id (its archive restores by it): only an id-less row of the same title is this task
