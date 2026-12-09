@@ -37,7 +37,7 @@ export async function findOrcaCli(setting: unknown, env: NodeJS.ProcessEnv = pro
 }
 
 /** The installed copy's key (`<publisher>.anti-hall`) among `orca plugin list --json`'s rows.
- *  Prefers a running copy with panels; a development folder is `local.anti-hall`. */
+ *  Prefers a running copy with panels; any publisher matches, so an installed and a development copy both work. */
 export function chooseKey(listJson: unknown): string | null {
   const result = (listJson as { result?: { plugins?: unknown } } | null)?.result
   const plugins = Array.isArray(result?.plugins) ? (result!.plugins as Record<string, unknown>[]) : []
