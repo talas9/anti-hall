@@ -1,1 +1,171 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test module: a panic is the failure report
+
+//! The executor of auto-rotate against a fake `orca` (ORCA_CLI_COMMAND under the temp dir) and a scratch home: exactly one send to the
+//! session's own chat when every condition holds, nothing sent when the live re-check fails, and a send no clear followed is recorded
+//! as unverified once, never retried. The Stop-side conditions (running agent, stale handover, terminal surface, cap, skip) are
+//! exercised end to end in `tests/it/auto_rotate_e2e.rs`.
+
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+const ID: &str = "chat-aaaa1111";
+const NOW: u64 = 10_000_000;
+
+struct Fixture {
+    dir: PathBuf,
+    home: PathBuf,
+}
+
+impl Fixture {
+    /// `mode` is the fake chat: `done` (idle), `working`, `terminal` (kind is not chat), `absent` (not listed), `listfail`, `sendfail`.
+    fn new(tag: &str, mode: &str) -> Fixture {
+        let dir = crate::tmpsweep::scratch("ah-autorotate-", tag);
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let bin = dir.join("orca");
+        std::fs::write(dir.join("mode"), mode).unwrap();
+        std::fs::write(
+            &bin,
+            format!(
+                r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/calls"
+mode=$(cat "$d/mode")
+case "$1 $2" in
+  'agent list')
+    case "$mode" in
+      listfail) echo '{{"ok":false,"error":{{"code":"x","message":"list broke"}}}}'; exit 1;;
+      absent) echo '{{"ok":true,"result":{{"agents":[]}}}}';;
+      terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
+      working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
+      *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
+    esac;;
+  'agent send')
+    [ "$mode" = sendfail ] && {{ echo '{{"ok":false,"error":{{"code":"x","message":"send broke"}}}}'; exit 1; }}
+    echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
+  *) exit 3;;
+esac
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Fixture { dir, home }
+    }
+
+    fn base_env(&self) -> HashMap<String, String> {
+        HashMap::from([
+            ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
+            ("HOME".to_string(), self.home.display().to_string()),
+            ("ORCA_CLI_COMMAND".to_string(), self.dir.join("orca").display().to_string()),
+        ])
+    }
+
+    /// A request written by the Stop check (`requested_at` ms) with a real handover file.
+    fn request(&self, requested_at: u64) {
+        let dir = dir_of(&self.home);
+        std::fs::create_dir_all(&dir).unwrap();
+        let handover = self.dir.join("HANDOVER.md");
+        std::fs::write(&handover, "# handover").unwrap();
+        let req = json!({"orcaSessionId": ID, "sessionId": "s1", "handover": handover, "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
+        std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("calls")).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+    }
+
+    fn sends(&self) -> Vec<String> {
+        self.calls().into_iter().filter(|c| c.starts_with("agent send")).collect()
+    }
+
+    fn marker(&self) -> Option<Map<String, Value>> {
+        read_object(&dir_of(&self.home).join(file_name("auto_rotate.marker_prefix", ID)))
+    }
+
+    fn run(&self, now: u64, enabled: bool) -> Vec<Done> {
+        run(&self.home, now, enabled, 60_000, &self.base_env()).expect("the lock is free")
+    }
+}
+
+#[test]
+fn a_due_request_for_an_idle_chat_sends_exactly_one_clear_to_its_own_id() {
+    let f = Fixture::new("sent", "done");
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("sent")], "{out:?}");
+    assert_eq!(f.sends(), [format!("agent send orca_session_id:{ID} /clear --json")]);
+    let m = f.marker().expect("the marker is written before the send");
+    assert_eq!(m["orcaSessionId"], ID);
+    assert_eq!(m["status"], "sent");
+    assert!(m["handoverPath"].as_str().unwrap().ends_with("HANDOVER.md"));
+    // handled once: a second run sends nothing more
+    assert!(f.run(NOW + 1, true).is_empty());
+    assert_eq!(f.sends().len(), 1);
+}
+
+#[test]
+fn every_failed_live_condition_sends_nothing() {
+    // (mode, enabled, request age ms, expected outcome key, whether the marker may exist)
+    for (mode, enabled, age, key) in [
+        ("done", false, 1000, "off"),
+        ("working", true, 1000, "busy"),
+        ("terminal", true, 1000, "not_chat"),
+        ("absent", true, 1000, "gone"),
+        ("listfail", true, 1000, "list_failed"),
+        ("done", true, 9_000_000, "expired"),
+    ] {
+        let f = Fixture::new(&format!("none-{mode}-{key}"), mode);
+        f.request(NOW - age);
+        let out = f.run(NOW, enabled);
+        assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome(key)], "{key}: {out:?}");
+        assert!(f.sends().is_empty(), "{key}: a send was made: {:?}", f.calls());
+        assert!(f.marker().is_none(), "{key}: a marker was written");
+    }
+}
+
+#[test]
+fn a_request_with_no_handover_file_sends_nothing() {
+    let f = Fixture::new("nohandover", "done");
+    f.request(NOW - 1000);
+    std::fs::remove_file(f.dir.join("HANDOVER.md")).unwrap(); // the fixture's own file
+    let out = f.run(NOW, true);
+    assert_eq!(out[0].outcome, outcome("marker_failed"));
+    assert!(f.calls().is_empty());
+}
+
+#[test]
+fn a_failed_send_is_recorded_and_never_retried() {
+    let f = Fixture::new("sendfail", "sendfail");
+    f.request(NOW - 1000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("send_failed"));
+    assert_eq!(f.marker().unwrap()["status"], "failed");
+    assert!(f.run(NOW + 5, true).is_empty());
+    assert_eq!(f.sends().len(), 1);
+}
+
+#[test]
+fn a_send_no_clear_followed_is_unverified_once_and_is_not_retried() {
+    let f = Fixture::new("unverified", "done");
+    f.request(NOW - 1000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+    // the marker's sentAt is the real clock; a later "now" past the verify timeout reports it
+    let later = crate::health::now_ms() + 120_000;
+    let out = f.run(later, true);
+    assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome("unverified")], "{out:?}");
+    assert!(f.marker().unwrap().contains_key("unverifiedAt"));
+    // reported once, and no second send
+    assert!(f.run(later + 1, true).is_empty());
+    assert_eq!(f.sends().len(), 1);
+    assert_eq!(last_rotation(&f.home).map(|r| r.0), Some(outcome("unverified")));
+}
+
+#[test]
+fn a_send_still_inside_the_verify_timeout_is_not_yet_unverified() {
+    let f = Fixture::new("waiting", "done");
+    f.request(NOW - 1000);
+    f.run(NOW, true);
+    let soon = crate::health::now_ms() + 1000;
+    assert!(f.run(soon, true).is_empty());
+    assert!(!f.marker().unwrap().contains_key("unverifiedAt"));
+}
