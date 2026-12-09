@@ -3829,8 +3829,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_budget_tokens` | ` (~{k}K tokens)` |  |  | The token clause of the budget label; {k} is the budget in thousands of tokens. |
 | `ctxbudget.ah_ceiling` | ` ({k}K)` |  |  | The ceiling clause of the token fire line; {k} is the ceiling in thousands. |
 | `ctxbudget.ah_child_done_cmd` | `{bin} {verb} done --summary "handover: <path>"` |  |  | GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb). |
-| `ctxbudget.ah_child_instead` | `(1) cut scope to the current step and finish it (commit and push what is done...` |  |  | GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd). |
-| `ctxbudget.ah_child_why` | `A child workspace never compacts and never takes new scope: the Primary start...` |  |  | GH #1356: the Why line of a child workspace's finish order (its auto-handover fire). |
 | `ctxbudget.ah_clear_claude` | `/clear` |  |  | The command that starts a fresh session on Claude. |
 | `ctxbudget.ah_clear_codex` | `/new` |  |  | The command that starts a fresh session on Codex. |
 | `ctxbudget.ah_compact_claude` | `/compact focus: continuation state is in {path}; keep pending tasks, the user...` |  |  | The compact command on Claude; {path} is the expected handover path. |
@@ -3862,6 +3860,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_heading_next` | `Next action` |  |  | The handover section whose done-word marks the task complete. |
 | `ctxbudget.ah_heading_open` | `Open items` |  |  | The handover section whose emptiness marks the task complete. |
 | `ctxbudget.ah_housekeeping` | `inbox tick, peer check, BROADCAST bug sweep` |  |  | The built-in markers (case-insensitive substrings) of a scheduled housekeeping prompt that never gets the new-work gate. |
+| `ctxbudget.ah_instead_workspace` | `(1) cut scope to the current step and finish it (commit and push what is done...` |  |  | GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd). |
 | `ctxbudget.ah_jev_false` | `needs more than the remaining budget` |  |  | The label of a Jev answer that the request needs more than the budget. |
 | `ctxbudget.ah_jev_id` | `postHandoverGate` |  |  | The Jev integration the post-handover gate consults (detached, never changes the injected text). |
 | `ctxbudget.ah_jev_instructions` | `The session is past its auto-handover threshold and a handover is saved. Does...` |  |  | The question put to Jev about the user's request; {b} is the budget percent, {win} the window it is a percent of and {tok} the token estimate text. |
@@ -3881,6 +3880,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_open_statuses` | `pending, in_progress` |  |  | The task statuses that count as open work and hold back the pause nag. |
 | `ctxbudget.ah_parts_sep` | `\n\n` |  |  | What joins the parts of one auto-handover context (backstop, gate, nag). |
 | `ctxbudget.ah_pause_instead` | `tell the user to {reset}.` |  |  | The pause nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
+| `ctxbudget.ah_pause_instead_child` | `this workspace is past its handover point: cut scope to the current step, ref...` |  |  | GH #1356: the pause nag's instructions in a child workspace (it has no user to tell): finish instead of stopping or compacting; {done} is the done command (ctxbudget.ah_child_done_cmd). |
 | `ctxbudget.ah_pause_what` | `good stopping point: context is still ~{pct}% and a handover is already saved.` |  |  | The pause nag's first line; {pct} is the rounded percent. |
 | `ctxbudget.ah_reset_child` | `write the handover, report DONE to the Primary and end this workspace (a fres...` |  |  | GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear. |
 | `ctxbudget.ah_reset_claude` | `/compact or /clear` |  |  | How the Claude texts name the reset commands. |
@@ -3906,6 +3906,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_what_pct` | `context is at ~{pct}%{label}: write a handover now.` |  |  | The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause. |
 | `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
 | `ctxbudget.ah_what_workspace` | `finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling.` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
+| `ctxbudget.ah_why_workspace` | `A child workspace never compacts and never takes new scope: the Primary start...` |  |  | The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold). |
 | `ctxbudget.ah_window_compact` | `{k}K compact window` |  |  | The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens. |
 | `ctxbudget.ah_window_model` | `context window` |  |  | The window name in the budget label when the compaction point is unknown: the model's context window. |
 | `ctxbudget.ca_ctx_low` | `low` |  |  | The context clause of the instructions when the percent is unknown. |
@@ -8529,7 +8530,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.armed_limit_skip` | `limit-skip` |  |  | The watcherArmed word while limit conservation is active. |
 | `mesh_write.astral_base` | `65536` |  |  | The first code point outside the Basic Multilingual Plane, subtracted before the surrogate halves are cut. |
 | `mesh_write.backend_journal` | `journal` |  |  | The marker text of Node's journal backend; a store pinned to it is Node's alone. |
-| `mesh_write.boolean_only_flags` | `11 items` |  |  | Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS). |
+| `mesh_write.boolean_only_flags` | `12 items` |  |  | Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS). |
 | `mesh_write.broadcast_merge_cap` | `50` |  |  | How many of the newest broadcasts `--with-broadcasts` merges into a read. |
 | `mesh_write.broadcast_partition` | `*mesh-broadcast*` |  |  | The shared partition every broadcast and heartbeat row lands in (Node's BROADCAST_PARTITION_ID). |
 | `mesh_write.builder_type_primary` | `primary` |  |  | The builder type of a Primary checkout. |
@@ -9120,6 +9121,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.result_refused` | `refused` |  |  | Log result of a call the verb refused itself. |
 | `mesh_write.retire_pin_age_ms` | `60000` |  |  | A foreign reader row must be this old before an ack looks for proof that its process ended (RETIRE_PIN_AGE_MS). |
 | `mesh_write.retired_verbs` | `1 entries` |  |  | Verbs of the old Node CLI that moved, by verb word, with what to run instead. A verb word in this table is refused with `retired-verb` and the text naming its replacement; a word that is in neither this table nor the CLI is refused with `unsupported-verb`. |
+| `mesh_write.reuse_blocked` | `blocked` |  |  | GH #1356: the outcome label of a refused send. |
+| `mesh_write.reuse_dir` | `reuse-warned` |  |  | GH #1356: the directory (under ~/.anti-hall/devswarm) of the per-workspace warning markers: one JSON file per DONE workspace already warned about. |
+| `mesh_write.reuse_flag_allow` | `allow-reuse` |  |  | GH #1356: send's flag that sends new scope to a DONE workspace anyway (the owner's or Primary's explicit choice). |
+| `mesh_write.reuse_guard` | `1` |  |  | GH #1356: 1 turns on the no-reuse guard of a direct `send` (new scope to a workspace that reported DONE is warned once, then refused); 0 turns it off. |
+| `mesh_write.reuse_key` | `reuseWarning` |  |  | GH #1356: the answer field that carries the no-reuse warning of a send that went through (also printed by --quiet). |
+| `mesh_write.reuse_metric` | `mesh_reuse_guard` |  |  | GH #1356: the counter of the no-reuse guard, labelled by outcome. |
+| `mesh_write.reuse_msg_block` | `{id} reported DONE and was already warned about: new scope is refused. Do now...` |  |  | GH #1356: the refusal of new scope sent to a DONE workspace already warned about; {id} is the workspace. |
+| `mesh_write.reuse_msg_warn` | `⚠️ {id} reported DONE: do not reuse a finished workspace (it rolls into compa...` |  |  | GH #1356: the warning of the first new scope sent to a DONE workspace; {id} is the workspace. |
+| `mesh_write.reuse_reason` | `workspace_done` |  |  | GH #1356: the refusal reason of a send blocked by the no-reuse guard. |
+| `mesh_write.reuse_warned` | `warned` |  |  | GH #1356: the outcome label of a warned send. |
 | `mesh_write.roles_afk_hint_verbs` | `afk, back` |  |  | Owner verbs whose role refusal includes the AFK prompt and terminal recovery paths (`roles_msg_afk_hint`). |
 | `mesh_write.roles_depth_log_code` | `ancestry_depth` |  |  | Engine log code of that refusal. |
 | `mesh_write.roles_depth_log_kind` | `roles` |  |  | Engine log kind of an owner-lock refusal caused only by an ancestry walk that ran out of depth (mesh_write.roles_msg_depth_unknown). |

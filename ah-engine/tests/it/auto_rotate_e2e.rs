@@ -601,9 +601,42 @@ impl Env {
         out + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
     }
 
+    /// The Stop turn's answer (auto-handover-pause-nag's fire or nag, with any spilled details file).
+    fn stop_out(&self) -> String {
+        let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("stop-map.json");
+        std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
+        let mut payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": false, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")});
+        if self.codex() {
+            payload["turn_id"] = "turn-1".into();
+        }
+        ah_engine::discard::harmless(std::fs::remove_dir_all(self.home().join(".anti-hall/block-details")));
+        let c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::None);
+        let (code, out, err) = self.run(c, &payload.to_string());
+        assert_eq!(code, 0, "{err}");
+        out + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
+    }
+
+    /// An open task in the transcript (a TodoWrite with an item in progress): the session is busy.
+    fn busy(&self) {
+        let todo = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "tu_t", "name": "TodoWrite", "input": {"todos": [{"id": "1", "content": "step", "status": "in_progress"}]}}]}}).to_string();
+        let mut t = std::fs::read_to_string(self.dir.join("tr.jsonl")).unwrap();
+        // before the usage line, so the newest usage still closes the tail
+        t = format!("{todo}\n{t}");
+        std::fs::write(self.dir.join("tr.jsonl"), t).unwrap();
+    }
+
+    /// Rewrites the transcript's usage to `tokens` of the 200k window (every other line kept).
+    fn at(&self, tokens: u64) {
+        let t = std::fs::read_to_string(self.dir.join("tr.jsonl")).unwrap();
+        std::fs::write(self.dir.join("tr.jsonl"), t.replace("\"cache_creation_input_tokens\":194000", &format!("\"cache_creation_input_tokens\":{tokens}")))
+            .unwrap();
+    }
+
     /// The latch as it stands before the first crossing (nothing fired yet).
     fn unfire(&self) {
-        std::fs::remove_file(self.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap();
+        ah_engine::discard::harmless(std::fs::remove_file(self.home().join(format!(".anti-hall/auto-handover/{SID}.json")))); // keep: absent is the same state
     }
 
     fn metrics(&self) -> String {
@@ -686,6 +719,54 @@ fn a_child_gets_its_finish_order_even_when_afk_or_busy() {
         assert_eq!(fire.contains("report DONE to the Primary"), child, "{surface:?}: {fire}");
         if !child {
             assert!(!fire.contains("urge them to compact"), "AFK main session got stop advice: {fire}");
+        }
+    }
+    // the Stop side (auto-handover-pause-nag's fire) with a task open, in a long autonomous turn: the same exemption
+    for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {
+        let e = Env::on(&format!("busy-stop-{surface:?}"), surface);
+        e.unfire();
+        e.busy();
+        let out = e.stop_out();
+        let child = surface == Surface::DevswarmChild;
+        assert_eq!(out.contains("report DONE to the Primary"), child, "{surface:?}: {out}");
+        if child {
+            assert!(!out.contains("/compact") && !out.contains("/clear"), "a child was told to compact or clear: {out}");
+        }
+    }
+}
+
+#[test]
+fn a_childs_pause_nag_names_the_finish_not_the_user() {
+    // fired latch, handover saved, quiet elapsed: the Stop pause nag; a child has no user to tell
+    let e = Env::on("pause-child", Surface::DevswarmChild);
+    let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+    std::fs::write(&latch, serde_json::json!({"fired": true, "firedAt": now_ms() - 7_200_000, "firedPct": 90, "lastNagPct": 90, "lastNagAt": 0}).to_string())
+        .unwrap();
+    let out = e.stop_out();
+    assert!(out.contains("report DONE to the Primary") && !out.contains("tell the user"), "{out}");
+}
+
+/// The crossing point is ONE: just under autoHandover.pct (85 in this Env) no surface fires; just over it every surface does, on the
+/// prompt side (auto-handover) and on the Stop side (auto-handover-pause-nag) alike.
+#[test]
+fn every_surface_and_both_hook_sides_cross_at_the_same_point() {
+    for surface in [Surface::ChatPrimary, Surface::OrcaChild, Surface::DevswarmChild, Surface::TerminalPrimary, Surface::CodexPrimary] {
+        for (tokens, over) in [(168_000u64, false), (172_000u64, true)] {
+            // 84% and 86% of the 200k window; the child-only workspace ceiling is off here (it is the one documented child-only
+            // number, a lower ceiling that ends a child earlier)
+            let e = Env::on(&format!("cross-{surface:?}-{tokens}"), surface);
+            std::fs::write(
+                e.home().join(".anti-hall/settings.json"),
+                serde_json::json!({"autoRotate": {"enabled": true}, "autoHandover": {"pct": 85, "workspaceMaxTokens": 0}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+            )
+            .unwrap();
+            e.at(tokens);
+            e.unfire();
+            let ups = e.prompt();
+            assert_eq!(ups.contains("auto handover"), over, "{surface:?} prompt side at {tokens}: {ups}");
+            e.unfire();
+            let stop = e.stop_out();
+            assert_eq!(stop.contains("auto handover"), over, "{surface:?} Stop side at {tokens}: {stop}");
         }
     }
 }

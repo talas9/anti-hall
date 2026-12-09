@@ -991,7 +991,8 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     // a question, an answer, a reply or an ack-only message is not new scope
     let reuse = match &target {
         Some(t) if !broadcast && mailbox_to.is_none() && !question && !answers && !ack_only && replied.is_none() => {
-            let done = st.reader().gates(&t.id).map(|(g, _)| g.get(defaults::text("devswarm_cli.done_gate")) == Some(&serde_json::Value::Bool(true))).unwrap_or(false);
+            let done =
+                st.reader().gates(&t.id).map(|(g, _)| g.get(defaults::text("devswarm_cli.done_gate")) == Some(&serde_json::Value::Bool(true))).unwrap_or(false);
             crate::meshw::reuse::check(inv, &t.id, done, a.has(defaults::text("mesh_write.reuse_flag_allow")), plan)?
         }
         _ => crate::meshw::reuse::Reuse::Pass,

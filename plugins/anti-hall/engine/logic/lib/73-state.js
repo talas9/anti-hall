@@ -579,17 +579,25 @@ var cb = {
   // is rotated (/clear by the auto_rotate job), any other main session is advised (nothing can clear it).
   freshness: function (p, result, cfg, stage) {
     var a = cb.c('ctxbudget.fresh_actions'), st = cb.c('ctxbudget.fresh_stages'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
-    var over = stage === st.rotate ? cb.rotateOver(result, cfg) : !!cb.overThreshold(result, cfg);
-    if (!over) return { surface: surface, action: a.none };
-    return { surface: surface, action: surface === s.child ? a.finish : surface === s.chat ? a.rotate : a.advise };
+    // the one crossing point: the settings sized against the compaction point (cb.fit), then the handover or the rotation threshold
+    var fit = result && isFinite(result.pct) ? cb.fit(cfg, result, p) : cfg;
+    var via = stage === st.rotate ? (cb.rotateOver(result, fit) || null) : cb.overThreshold(result, fit);
+    var action = !via ? a.none : surface === s.child ? a.finish : surface === s.chat ? a.rotate : a.advise;
+    return { surface: surface, action: action, via: via, cfg: fit };
+  },
+  // A shell word: bare when it holds only characters sh never treats specially, else in single quotes (nothing inside expands).
+  shWord: function (w) { return /^[A-Za-z0-9_\-.\/:@%+=,]+$/.test(w) ? w : "'" + w.split("'").join("'\\''") + "'"; },
+  // The child's done command (ctxbudget.ah_child_done_cmd): the engine binary, shell-quoted, then the mesh done verb.
+  doneCmd: function () {
+    var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+    return cb.r('ctxbudget.ah_child_done_cmd', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') });
   },
   // The child workspace's finish order (the fire of a child session): cut scope, handover, report DONE, stop. Never compact or clear.
   childFire: function (what, p, hp) {
-    var w = cb.words(p), home = ah.home() || '', bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: home });
-    var word = /^[A-Za-z0-9_\-.\/:@%+=,]+$/.test(bin) ? bin : "'" + bin.split("'").join("'\\''") + "'";
+    var w = cb.words(p);
     return text.message('order', cb.c('ctxbudget.ah_guard'), {
-      what: what, why: cb.c('ctxbudget.ah_child_why'),
-      instead: cb.r('ctxbudget.ah_child_instead', { skill: w.skill, file: hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '', done: cb.r('ctxbudget.ah_child_done_cmd', { bin: word, verb: ah.cfg('devswarm_role.engine_verb') }) }),
+      what: what, why: cb.c('ctxbudget.ah_why_workspace'),
+      instead: cb.r('ctxbudget.ah_instead_workspace', { skill: w.skill, file: hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '', done: cb.doneCmd() }),
     });
   },
   // ---- platform, handover paths ----
@@ -727,7 +735,7 @@ var cb = {
       what = cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     }
     // GH #1356: a child workspace at the same threshold gets the finish order (handover, DONE, a fresh workspace), never compact advice
-    if (cb.freshness(p, result, cfg || cb.resolveEffective(), cb.c('ctxbudget.fresh_stages').handover).action === cb.c('ctxbudget.fresh_actions').finish) return cb.childFire(what, p, hp);
+    if (cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child) return cb.childFire(what, p, hp);
     var step3 = codex ? cb.c('ctxbudget.ah_fire_step3_codex') : cb.r('ctxbudget.ah_fire_step3_claude', { cmd: cb.compactCommand(hp, codex) });
     return text.message('warn', cb.c('ctxbudget.ah_guard'), {
       what: what, why: cb.c('ctxbudget.ah_fire_why'),
@@ -770,7 +778,9 @@ var cb = {
   },
   // ---- the pause nag and the decisive prompt (hooks/auto-handover-pause-nag.js, hooks/lib/handover-freshness.js) ----
   pause: function (pct, p) {
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset }) });
+    // a child workspace has no user to tell: its pause is the finish (GH #1356)
+    var instead = cb.childWorkspace() ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: instead });
   },
   // `relativeHandoverPath(payload, filePath)`: the path relative to the working directory when it lies under it.
   relativeHandoverPath: function (p, file) {
@@ -920,7 +930,8 @@ var cb = {
   },
   // `decisiveSuffixFor(payload, settings, lines)`: '' when off or without a handover file.
   decisiveSuffixFor: function (p, cfg, lines) {
-    if (!cfg.decisivePrompt) return '';
+    // its /clear line never reaches a child workspace, which finishes instead (GH #1356)
+    if (!cfg.decisivePrompt || cb.childWorkspace()) return '';
     var h = cb.sessionHandover(p);
     if (!h) return '';
     // Node's process.cwd() is the physical directory (getcwd resolves links, e.g. /tmp to /private/tmp)

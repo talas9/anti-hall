@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	51630	4cf6502e15349c3df6af3a910fa5a18d5712fe985e8fa6072f72a82b42536f9b
+ctxbudget.toml	52121	874f7c3131899f3e2978d0d4990147ee1d20496b35227b477962be3bde907e6c
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1188,17 +1188,21 @@ value = { none = "none", finish = "finish", rotate = "rotate", advise = "advise"
 doc = "GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens)."
 value = { handover = "handover", rotate = "rotate" }
 
-[ctxbudget.ah_child_why]
-doc = "GH #1356: the Why line of a child workspace's finish order (its auto-handover fire)."
+[ctxbudget.ah_why_workspace]
+doc = "The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold)."
 value = "A child workspace never compacts and never takes new scope: the Primary starts a fresh workspace from your handover."
 
-[ctxbudget.ah_child_instead]
+[ctxbudget.ah_instead_workspace]
 doc = "GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd)."
 value = "(1) cut scope to the current step and finish it (commit and push what is done); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) report DONE to the Primary with the handover path: `{done}`; then stop. Do not compact or clear this session and do not start new scope here."
 
 [ctxbudget.ah_child_done_cmd]
 doc = "GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb)."
 value = "{bin} {verb} done --summary \"handover: <path>\""
+
+[ctxbudget.ah_pause_instead_child]
+doc = "GH #1356: the pause nag's instructions in a child workspace (it has no user to tell): finish instead of stopping or compacting; {done} is the done command (ctxbudget.ah_child_done_cmd)."
+value = "this workspace is past its handover point: cut scope to the current step, refresh the handover if it is stale, report DONE to the Primary (`{done}`) and stop. Never compact or clear it."
 
 [ctxbudget.ah_reset_child]
 doc = "GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear."

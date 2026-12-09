@@ -71,11 +71,13 @@ function decide(p) {
   if (tp && hookProc.openKnown(p, tp) === null) ah.unable('auto-handover:relative_transcript');
   var result = cb.getContextPct(tp ? hookProc.open(p, tp) : tp, p.session_id, w);
   if (result && isFinite(result.pct)) {
-    cfg = cb.fit(cfg, result, p); // budgets and nag step sized against the compaction point when it is known
-    var now = ah.clock.now(), over = cb.overThreshold(result, cfg);
+    // the one freshness decision (GH #1356): budgets and nag step sized against the compaction point, then the shared crossing
+    var fr = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover);
+    cfg = fr.cfg;
+    var now = ah.clock.now(), over = fr.via;
     if (!over) {
       if (fired || latch.softFired) w.latch = { fired: false, softFired: false };
-    } else if (!cb.childWorkspace() && cb.quiet(p)) {
+    } else if (fr.surface !== cb.c('ctxbudget.fresh_surfaces').child && cb.quiet(p)) {
       // GH #958 (b): no stopping-point, /compact or /clear advice while the session must keep working; only the handover refresh.
       // A child workspace is never quiet here (GH #1356): its finish order keeps the work going in a fresh workspace, where silence
       // would let it run into the auto-compact.

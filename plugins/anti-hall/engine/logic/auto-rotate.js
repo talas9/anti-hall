@@ -112,6 +112,14 @@ function arHeadless(lines) {
   return false;
 }
 
+// A child workspace past the rotation threshold: counted once per session (the auto-handover latch carries the mark).
+function arChildFinish(tag) {
+  var latch = cb.readLatch(tag);
+  if (typeof latch.childFinishAt === 'number') return;
+  arMetric('child_finish');
+  cb.writeLatch(tag, Object.assign({}, latch, { childFinishAt: ah.clock.now() }));
+}
+
 // True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop.
 function arRequest(p, tp, lines) {
   // a Stop another hook already continues is not a rotation point, but it is a turn
@@ -125,7 +133,7 @@ function arRequest(p, tp, lines) {
   // the one freshness decision (GH #1356): the same thresholds on every surface, the action by what the surface can do
   var f = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').rotate), acts = cb.c('ctxbudget.fresh_actions');
   if (f.action === acts.none) return false;
-  if (f.action === acts.finish) { arMetric('child_finish'); return false; } // a child is never rotated in place: its fire ordered handover + DONE
+  if (f.action === acts.finish) { arChildFinish(tag); return false; } // a child is never rotated in place: its fire ordered handover + DONE
   if (f.action !== acts.rotate) { arMetric('skipped_surface'); return false; } // terminal, Codex or another harness: the advisory stands
   var id = cb.ownChat();
   if (id === null) { arMetric('skipped_surface'); return false; }

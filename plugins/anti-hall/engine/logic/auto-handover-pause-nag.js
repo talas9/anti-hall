@@ -47,19 +47,21 @@ function decide(p) {
   if (latch.fired !== true) {
     // the Stop-side fire, once per arm; never for a crossing against a guessed window
     result = cb.getContextPct(tp, p.session_id, w);
-    var over = cb.overThreshold(result, cfg);
-    if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace')) && !cb.quiet(p, linesOf())) {
+    // the one freshness decision (GH #1356); a child workspace is never quiet: its finish order is how its work goes on
+    var fr = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover), over = fr.via, child = fr.surface === cb.c('ctxbudget.fresh_surfaces').child;
+    if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace')) && (child || !cb.quiet(p, linesOf()))) {
       var hp = cb.expectedHandoverPath(p);
       var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
       w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true };
-      reason = cb.fire(result, over, p, cfg.maxTokens, hp, cfg) + suffix;
+      reason = cb.fire(result, over, p, fr.cfg.maxTokens, hp, fr.cfg) + suffix;
       ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);
     }
   } else if (cfg.nag) {
     result = cb.getContextPct(tp, p.session_id, w);
     if (result && isFinite(result.pct)) {
-      cfg = cb.fit(cfg, result, p);
-      if (!cb.overThreshold(result, cfg)) {
+      var nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover), nchild = nf.surface === cb.c('ctxbudget.fresh_surfaces').child;
+      cfg = nf.cfg;
+      if (!nf.via) {
         w.latch = { fired: false }; // dropped back below: re-arm
       } else {
         var fin = function (v) { return typeof v === 'number' && isFinite(v); };
@@ -67,9 +69,9 @@ function decide(p) {
         var lastNagPct = fin(latch.lastNagPct) ? latch.lastNagPct : (fin(latch.firedPct) ? latch.firedPct : cfg.pct);
         var shown = Math.round(result.pct), risen = result.pct >= lastNagPct + cfg.nagStepPct, quietElapsed = now - lastNagAt >= cfg.nagQuietMin * 60 * 1000;
         if ((risen || quietElapsed) && !(!risen && latch.lastPauseNagPct === shown)) {
-          var open = cb.hasOpenTasks(linesOf());
-          var spawned = open === true ? false : cb.recentSpawn(tag, now);
-          if (open !== true && !spawned && !cb.quiet(p, linesOf())) { // quiet mode (GH #958 (b)): no stopping-point advice while the work must go on
+          var open = nchild ? false : cb.hasOpenTasks(linesOf());
+          var spawned = open === true || nchild ? false : cb.recentSpawn(tag, now);
+          if (nchild || (open !== true && !spawned && !cb.quiet(p, linesOf()))) { // quiet mode (GH #958 (b)): no stopping-point advice while the work must go on
             var sfx = cb.decisiveSuffixFor(p, cfg, linesOf());
             w.latch = Object.assign({}, latch, { lastNagAt: now, lastPauseNagPct: shown });
             if (risen) w.latch.lastNagPct = result.pct;
