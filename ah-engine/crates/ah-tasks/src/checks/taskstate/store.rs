@@ -13,10 +13,12 @@ use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
 
-/// The statuses (lowercase) of the task files of the first directory of `taskstate.store_dir_names` that holds a readable task, or
-/// `None` when the session has no readable store: no home, a session id with a character outside `[A-Za-z0-9_-]`, no such directory,
-/// more than `taskstate.store_max_files` task files (the guards read that as absent too), or no file that is a task. A file that is
-/// not valid JSON, has no string status or no string/number id, or is bigger than `taskstate.store_file_max_bytes` is skipped.
+/// The statuses (lowercase) of the tasks of EVERY directory of `taskstate.store_dir_names` that holds a readable task, merged by task
+/// id (the earlier name of the order wins a clash: Claude Code keeps the real list in one directory and a stray sibling, empty or
+/// holding only the backlog index, may sit beside it, so the first that exists is not the list), or `None` when the session has no
+/// readable store: no home, a session id with a character outside `[A-Za-z0-9_-]`, no such directory, more than
+/// `taskstate.store_max_files` task files in one (the guards read that as absent too), or no file that is a task. A file that is not
+/// valid JSON, has no string status or no string/number id, or is bigger than `taskstate.store_file_max_bytes` is skipped.
 pub fn statuses(home: &str, session: &str) -> Option<Vec<String>> {
     if home.is_empty() || session.is_empty() || !session.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
         return None;
@@ -26,7 +28,9 @@ pub fn statuses(home: &str, session: &str) -> Option<Vec<String>> {
     let suffix = defaults::text("taskstate.store_file_suffix");
     let (max_files, max_bytes) = (defaults::num("taskstate.store_max_files") as usize, defaults::num("taskstate.store_file_max_bytes"));
     let fields = defaults::raw("taskstate.store_fields");
-    let (id_field, status_field) = (fields.str_field("id"), fields.str_field("status"));
+    let (id_field, status_field, subject_field) = (fields.str_field("id"), fields.str_field("status"), fields.str_field("subject"));
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for name in defaults::list("taskstate.store_dir_names") {
         let dir = base.join(defaults::fill(name, &[("sid", &session), ("sid8", &sid8)]));
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -38,24 +42,29 @@ pub fn statuses(home: &str, session: &str) -> Option<Vec<String>> {
         if files.len() > max_files {
             return None;
         }
-        let mut out: Vec<String> = Vec::new();
+        let mut here: Vec<String> = Vec::new(); // a copy in an EARLIER directory is dropped; two files of one directory are both kept
         for e in files {
             let mut raw = Vec::new();
             if std::fs::File::open(e.path()).and_then(|f| f.take(max_bytes).read_to_end(&mut raw)).is_err() {
                 continue;
             }
             let Ok(rec) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&raw)) else { continue };
-            if matches!(rec.get(id_field), Some(Value::String(_) | Value::Number(_)))
-                && let Some(status) = rec.get(status_field).and_then(Value::as_str)
+            let id = match rec.get(id_field) {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => continue,
+            };
+            let key = format!("{id}\u{0}{}", rec.get(subject_field).and_then(Value::as_str).unwrap_or_default());
+            if let Some(status) = rec.get(status_field).and_then(Value::as_str)
+                && !seen.contains(&key)
             {
+                here.push(key);
                 out.push(status.to_lowercase());
             }
         }
-        if !out.is_empty() {
-            return Some(out);
-        }
+        seen.extend(here);
     }
-    None
+    (!out.is_empty()).then_some(out)
 }
 
 /// Whether the session's task store holds an open task (`taskstate.open_statuses`): `None` when the session has no readable store
@@ -119,8 +128,8 @@ mod tests {
     fn a_store_is_found_under_either_directory_name_and_open_means_the_open_statuses() {
         let h = home("names");
         put(&h, "session-0a1b2c3d", "1.json", &task("pending"));
-        put(&h, "0a1b2c3d-1111-2222", "1.json", &task("completed"));
-        assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(true), "`session-<first 8>` is tried first");
+        put(&h, "0a1b2c3d-1111-2222", "2.json", r#"{"id":"2","subject":"y","status":"completed"}"#);
+        assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(true), "`session-<first 8>` is read too, its open task counts");
         assert_eq!(open(&h, "0a1b2c3d"), Some(true), "a session id of 8 characters is its own first 8");
         put(&h, "session-ffffffff", "1.json", &task("In_Progress"));
         assert_eq!(open(&h, "ffffffff-x"), Some(true), "any letter case, in_progress is open");
@@ -182,6 +191,23 @@ mod tests {
         std::fs::write(d.join("zz.json"), task("pending")).unwrap();
         put(&h, "s1", "1.json", &task("pending"));
         assert_eq!(open(&h, "s1"), None, "the guards read it as absent and do not try the next name either");
+        crate::discard::harmless(std::fs::remove_dir_all(&h));
+    }
+
+    #[test]
+    fn every_store_directory_of_the_session_is_read_and_merged_not_the_first_that_exists() {
+        let h = home("union");
+        let backlog = r#"{"id":"1","subject":"T-\u221e Backlog: 2 tasks","status":"completed"}"#;
+        put(&h, "session-0a1b2c3d", "1.json", backlog);
+        assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(false), "only the index-only directory exists: it is the store");
+        put(&h, "0a1b2c3d-1111-2222", "7.json", r#"{"id":"7","subject":"real","status":"in_progress"}"#);
+        assert_eq!(open(&h, "0a1b2c3d-1111-2222"), Some(true), "the real directory's open task counts beside the index-only one");
+        assert_eq!(statuses(h.to_str().unwrap(), "0a1b2c3d-1111-2222").unwrap().len(), 2, "both tasks are listed");
+        // the same task (id and subject) in both directories is one; the same id with another subject is another task
+        put(&h, "session-0a1b2c3d", "7.json", r#"{"id":"7","subject":"real","status":"in_progress"}"#);
+        assert_eq!(statuses(h.to_str().unwrap(), "0a1b2c3d-1111-2222").unwrap().len(), 2, "a copy is merged");
+        put(&h, "session-0a1b2c3d", "8.json", r#"{"id":"7","subject":"other list","status":"pending"}"#);
+        assert_eq!(statuses(h.to_str().unwrap(), "0a1b2c3d-1111-2222").unwrap().len(), 3, "ids restart per list: another subject is kept");
         crate::discard::harmless(std::fs::remove_dir_all(&h));
     }
 }

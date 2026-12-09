@@ -199,7 +199,7 @@ function prgDirRecords(dir) {
     if (raw === null) return;
     try { rec = JSON.parse(raw); } catch (e) { return; }
     if (rec === null || typeof rec !== 'object' || (typeof rec.id !== 'string' && typeof rec.id !== 'number') || typeof rec.status !== 'string') return;
-    out.push({ id: String(rec.id), status: rec.status, owner: typeof rec.owner === 'string' ? rec.owner.trim() : rec.owner });
+    out.push({ id: String(rec.id), status: rec.status, owner: typeof rec.owner === 'string' ? rec.owner.trim() : rec.owner, subject: typeof rec.subject === 'string' ? rec.subject : '' });
   });
   return out;
 }
@@ -208,8 +208,9 @@ function prgDirRecords(dir) {
 //   1. the NAMED list: the variable taskstate.list_id_env (Claude Code's own list selector) holds a valid id and its store directory exists.
 //      Claude Code then keeps the session's tasks only there and leaves `session-<8>` empty, so the named directory is the list, even when it
 //      is empty (the transcript is never consulted: it may hold stale or foreign tasks).
-//   2. the session's own store directory (taskstate.store_dir_names: the first that holds a task, else any that exists): the list, even when
-//      empty or holding nothing valid, for the same reason.
+//   2. the session's own store directories (taskstate.store_dir_names, every one that exists): their tasks, merged by id and subject. Claude Code keeps the
+//      real list in one of them and a stray sibling (empty, or holding only the backlog index) may sit beside it, so the first that exists
+//      is not THE list. Every directory that exists and lists is authoritative even when all are empty or hold nothing valid.
 //   3. no store directory at all: the transcript's reconstruction.
 // null: no readable list (denied).
 function prgByIdTasks(p, home) {
@@ -218,17 +219,17 @@ function prgByIdTasks(p, home) {
   if (typeof listId === 'string' && new RegExp(ah.cfg('taskstate.list_id_re')).test(listId) && ah.fs.isDir(base + listId)) return prgDirRecords(base + listId);
   var sid = p.session_id ? String(p.session_id) : '';
   if (home && sid !== '' && !/[^A-Za-z0-9_-]/.test(sid)) {
-    var names = ah.cfg('taskstate.store_dir_names'), seen = false;
-    for (var i = 0; i < names.length; i++) {
-      var own = base + text.render(names[i], { sid: sid, sid8: sid.slice(0, 8) });
-      if (!ah.fs.isDir(own)) continue;
-      var dir = tk.followPointer(base, own); // a pointer-only own directory: the list it names (GH #781), as the shared reader reads it
+    var dirs = tk.storeDirs(home, sid), seen = false, out = [], ids = {};
+    for (var i = 0; i < dirs.length; i++) {
+      if (!ah.fs.isDir(dirs[i])) continue;
       seen = true;
-      var recs = prgDirRecords(dir);
+      var recs = prgDirRecords(dirs[i]);
       if (recs === null) return null;
-      if (recs.length > 0) return recs;
+      var fresh = {};
+      recs.forEach(function (r) { var key = r.id + '\u0000' + r.subject; if (!Object.prototype.hasOwnProperty.call(ids, key)) { fresh[key] = true; out.push(r); } });
+      Object.keys(fresh).forEach(function (k) { ids[k] = true; }); // a copy in an EARLIER directory is dropped; two files of one directory are kept (an id that is not unique stays unclear)
     }
-    if (seen) return [];
+    if (seen) return out;
   }
   return prgAllTasks(p, home);
 }
