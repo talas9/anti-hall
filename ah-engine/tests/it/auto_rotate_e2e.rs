@@ -179,11 +179,15 @@ esac
 
     /// The Stop turn of the session (every other Stop check silent).
     fn stop(&self, brk: Break) {
+        self.stop_with(brk, false);
+    }
+
+    fn stop_with(&self, brk: Break, hook_active: bool) {
         let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
         let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         let map = self.dir.join("stop-map.json");
         std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
-        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": false, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")}).to_string();
+        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": hook_active, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")}).to_string();
         let c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], brk);
         let (code, _, err) = self.run(c, &payload);
         assert_eq!(code, 0, "{err}");
@@ -286,4 +290,30 @@ fn a_second_stop_while_a_send_awaits_its_clear_writes_no_new_request() {
     std::fs::remove_file(e.request_path()).ok();
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "a request was written while the send is unconfirmed");
+}
+
+#[test]
+fn a_turn_after_the_request_means_the_job_sends_nothing() {
+    let e = Env::new("turn-after", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    // the session worked on: its transcript moved a minute past the request
+    let when = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(e.dir.join("tr.jsonl")).unwrap().set_modified(when).unwrap();
+    let out = e.job(Break::None);
+    assert!(e.sends().is_empty(), "a clear reached a session that moved on: {out}");
+    assert!(out.contains("cancelled"), "{out}");
+}
+
+#[test]
+fn a_stop_that_declines_cancels_the_pending_request() {
+    // a Stop another hook continues (stop_hook_active) is a turn after the request
+    let e = Env::new("decline-cancels", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    e.stop_with(Break::None, true);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
+    assert!(req["cancelledAt"].is_number(), "{req}");
+    e.job(Break::None);
+    assert!(e.sends().is_empty());
 }

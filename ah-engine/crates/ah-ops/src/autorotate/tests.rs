@@ -38,6 +38,7 @@ case "$1 $2" in
       absent) echo '{{"ok":true,"result":{{"agents":[]}}}}';;
       terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
       working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
+      moved) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
     esac;;
   'agent send')
@@ -169,4 +170,65 @@ fn a_send_still_inside_the_verify_timeout_is_not_yet_unverified() {
     let soon = crate::health::now_ms() + 1000;
     assert!(f.run(soon, true).is_empty());
     assert!(!f.marker().unwrap().contains_key("unverifiedAt"));
+}
+
+/// A request that names a transcript, as the Stop check writes it.
+fn request_with_transcript(f: &Fixture, requested_at: u64, transcript: &Path) {
+    f.request(requested_at);
+    let path = dir_of(&f.home).join(file_name("auto_rotate.request_prefix", ID));
+    let mut req: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    req["transcript"] = json!(transcript);
+    std::fs::write(path, req.to_string()).unwrap();
+}
+
+#[test]
+fn a_turn_after_the_request_abandons_it_by_transcript_mtime() {
+    let f = Fixture::new("turn-mtime", "done");
+    let tr = f.dir.join("tr.jsonl");
+    std::fs::write(&tr, "{}\n").unwrap();
+    request_with_transcript(&f, NOW - 1000, &tr);
+    // the transcript was written a minute after the request: a turn ran since
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(NOW + 60_000);
+    std::fs::File::options().write(true).open(&tr).unwrap().set_modified(when).unwrap();
+    let out = f.run(NOW + 61_000, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("cancelled")], "{out:?}");
+    assert!(f.sends().is_empty() && f.marker().is_none());
+}
+
+#[test]
+fn a_transcript_touched_within_the_slack_does_not_abandon_the_request() {
+    let f = Fixture::new("turn-slack", "done");
+    let tr = f.dir.join("tr.jsonl");
+    std::fs::write(&tr, "{}\n").unwrap();
+    request_with_transcript(&f, NOW - 1000, &tr);
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(NOW - 1000 + 2_000);
+    std::fs::File::options().write(true).open(&tr).unwrap().set_modified(when).unwrap();
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+}
+
+#[test]
+fn a_turn_after_the_request_abandons_it_by_the_chat_rows_updated_at() {
+    let f = Fixture::new("turn-updated", "moved");
+    std::fs::write(f.dir.join("updated"), (NOW + 60_000).to_string()).unwrap();
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("cancelled")], "{out:?}");
+    assert!(f.sends().is_empty() && f.marker().is_none());
+    // an update inside the slack (the chat row flipping to done after the Stop) is not a turn
+    let g = Fixture::new("turn-updated-slack", "moved");
+    std::fs::write(g.dir.join("updated"), (NOW - 1000 + 3_000).to_string()).unwrap();
+    g.request(NOW - 1000);
+    assert_eq!(g.run(NOW, true)[0].outcome, outcome("sent"));
+}
+
+#[test]
+fn a_request_a_later_stop_cancelled_is_never_sent() {
+    let f = Fixture::new("cancelled", "done");
+    f.request(NOW - 1000);
+    let path = dir_of(&f.home).join(file_name("auto_rotate.request_prefix", ID));
+    let mut req: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    req["cancelledAt"] = json!(NOW - 500);
+    std::fs::write(path, req.to_string()).unwrap();
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("cancelled"));
+    assert!(f.sends().is_empty() && f.marker().is_none());
 }

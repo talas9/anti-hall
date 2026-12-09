@@ -139,6 +139,15 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     if (now_ms as f64) - at > defaults::num("auto_rotate.request_ttl_ms") as f64 {
         return done("expired", String::new());
     }
+    // a later Stop that declined marked the request, or the session ran a turn since: it moved on, nothing is sent
+    // (the next Stop that finds it large and quiet asks again)
+    let slack = defaults::num("auto_rotate.cancel_slack_ms") as f64;
+    if req.get("cancelledAt").and_then(Value::as_f64).is_some_and(|c| c.is_finite()) {
+        return done("cancelled", String::new());
+    }
+    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
+        return done("cancelled", String::new());
+    }
     let handover = req.get("handover").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute() && Path::new(p).is_file());
     let Some(handover) = handover else { return done("marker_failed", defaults::text("auto_rotate.msg_no_handover").to_string()) };
     // the harness environment of both ops: only the session's own id, the chat mark and the allow-listed process variables
@@ -159,6 +168,9 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     let Some(row) = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id)) else { return done("gone", String::new()) };
     if row.get("kind").and_then(Value::as_str) != Some(defaults::text("auto_rotate.chat_kind")) {
         return done("not_chat", String::new());
+    }
+    if row.get("updated_at").and_then(time_ms).is_some_and(|u| u > at + slack) {
+        return done("cancelled", String::new());
     }
     let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
     if !defaults::list("auto_rotate.idle_states").contains(&state) {
@@ -190,6 +202,22 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
         done("send_failed", why(&sent))
     }
+}
+
+/// The modification time of a file in ms since the epoch.
+fn mtime_ms(path: &str) -> Option<f64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64)
+}
+
+/// A harness timestamp (ms since the epoch as a number or numeric text, or ISO 8601 text) in ms.
+fn time_ms(v: &Value) -> Option<f64> {
+    let ms = match v {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok().or_else(|| ah_core::isotime::iso_ms(s.trim()))?,
+        _ => return None,
+    };
+    ms.is_finite().then_some(ms)
 }
 
 /// Mark every sent rotation that no SessionStart(source clear) confirmed within `verify_ms` as unverified (once).

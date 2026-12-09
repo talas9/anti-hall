@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	14712	0b8366e28b82cd33ad333d30b3c223f15a706e1c3ed7716a5b7bdf54e1d7e258
+auto_rotate.toml	15206	430bff67c624c2d2f89e91d4b4a3005d31668268a3467c58df6d513e0e7310bc
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
@@ -337,6 +337,12 @@ value = 300000
 unit = "ms"
 min = 1000
 
+[auto_rotate.cancel_slack_ms]
+doc = "A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request."
+value = 10000
+unit = "ms"
+min = 0
+
 [auto_rotate.marker_max_age_ms]
 doc = "handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear."
 value = 900000
@@ -352,12 +358,12 @@ min = 1000
 # ---- outcomes, metrics, log -------------------------------------------------------------------------------------------
 
 [auto_rotate.metric]
-doc = "The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, off, marker_failed, verified, unverified."
+doc = "The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, cancelled, off, marker_failed, verified, unverified."
 value = "auto_rotate_total"
 
 [auto_rotate.outcomes]
 doc = "The outcome words of the ledger, the metric label and the event log."
-value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks", skipped_threshold = "skipped_threshold" }
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks", skipped_threshold = "skipped_threshold" }
 
 [auto_rotate.log_kind]
 doc = "Engine log kind of every auto-rotate action."
@@ -445,7 +451,7 @@ doc = "The mistake kind of a send that no SessionStart(source clear) confirmed i
 value = "clear_not_confirmed"
 
 [metric.auto_rotate_total]
-doc = "Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs)."
+doc = "Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs)."
 value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 |AH-END
 |AH-ENTRY-0

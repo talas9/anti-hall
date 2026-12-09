@@ -61,7 +61,7 @@ function arPending(id, now) {
   if (mk !== null && mk.status === 'sent' && mk.consumedAt === undefined && mk.unverifiedAt === undefined && typeof mk.sentAt === 'number' && now - mk.sentAt < ah.settings.num('auto_rotate.set_verify_timeout_ms')) return true;
   var req = arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'));
   if (req === null || typeof req.requestedAt !== 'number') return false;
-  if (now - req.requestedAt > ah.cfgNum('auto_rotate.request_ttl_ms')) return false;
+  if (now - req.requestedAt > ah.cfgNum('auto_rotate.request_ttl_ms') || typeof req.cancelledAt === 'number') return false;
   var handled = arObject(arDir() + '/' + arC('auto_rotate.handled_file'));
   return !(handled !== null && typeof handled[id] === 'number' && handled[id] >= req.requestedAt);
 }
@@ -77,42 +77,63 @@ function arOpenTasks(p, lines) {
   return cb.hasOpenTasks(lines) === true;
 }
 
+// A Stop that declines is a turn after any request still waiting for the job: mark that request cancelled (the file stays; the job
+// records the outcome), so a /clear never reaches a session that moved on. Only a request the job has not handled is marked.
+function arCancel(id, now) {
+  var rel = arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext');
+  var req = arObject(rel);
+  if (req === null || typeof req.requestedAt !== 'number' || typeof req.cancelledAt === 'number') return;
+  var handled = arObject(arDir() + '/' + arC('auto_rotate.handled_file'));
+  if (handled !== null && typeof handled[id] === 'number' && handled[id] >= req.requestedAt) return;
+  req.cancelledAt = now;
+  try { ah.state.writeAtomic(rel, JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_cancel'); }
+}
+
 function decide(p) {
   if (ah.env.get(arC('ctxbudget.judge_child_env')) === arC('ctxbudget.judge_child_on')) return 'allow';
-  // a subagent's Stop is never a rotation point; neither is a Stop another hook already continues
-  if (p === null || typeof p !== 'object' || arC('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; }) || p.stop_hook_active === true) return 'allow';
+  // a subagent's Stop is never a rotation point
+  if (p === null || typeof p !== 'object' || arC('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return 'allow';
   if (!ah.settings.bool('auto_rotate.set_enabled')) return 'allow';
   if (ah.settings.skipped(arC('auto_rotate.skip_name'))) return 'allow';
   if (!arAdopt(p)) return 'allow';
+  var wrote = arRequest(p);
+  if (wrote === false) { var own = cb.codexPayload(p) ? null : arOwnChat(); if (own !== null) arCancel(own, ah.clock.now()); }
+  return 'allow';
+}
+
+// True when a request was written, false when this Stop declined (every `return false`).
+function arRequest(p) {
+  // a Stop another hook already continues is not a rotation point, but it is a turn
+  if (p.stop_hook_active === true) return false;
   var cfg = cb.resolveEffective();
-  if (!cfg.enabled) return 'allow'; // the handover must be written first: no auto-handover, no rotation
+  if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no rotation
   var tag = cb.sessionTag(p);
-  if (!tag) return 'allow';
+  if (!tag) return false;
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
   if (tp) tp = hookProc.open(p, tp);
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
-  if (!result || !isFinite(result.pct)) return 'allow';
+  if (!result || !isFinite(result.pct)) return false;
   // the threshold: never below the handover's own (autoRotate.* is a ceiling on top of it)
   var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
   var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
   var maxTokens = tokens > 0 ? Math.max(tokens, cfg.maxTokens > 0 ? cfg.maxTokens : 0) : 0;
   var over = (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
-  if (!over) return 'allow';
+  if (!over) return false;
   var id = cb.codexPayload(p) ? null : arOwnChat();
-  if (id === null) { arMetric('skipped_surface'); return 'allow'; } // terminal, Codex or another harness: the advisory stands
+  if (id === null) { arMetric('skipped_surface'); return false; } // terminal, Codex or another harness: the advisory stands
   var latch = cb.readLatch(tag), now = ah.clock.now();
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   var h = latch.fired === true ? cb.sessionHandover(p) : null;
   var dir = cb.cwdOf(p), fresh = null;
   if (h !== null && h.mtimeMs >= (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms')) fresh = cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir);
-  if (fresh !== true) { arMetric('skipped_stale'); return 'allow'; }
-  if (arOpenTasks(p, lines) || cb.recentSpawn(tag, now)) { arMetric('skipped_open_tasks'); return 'allow'; }
+  if (fresh !== true) { arMetric('skipped_stale'); return false; }
+  if (arOpenTasks(p, lines) || cb.recentSpawn(tag, now)) { arMetric('skipped_open_tasks'); return false; }
   var running = ah.transcript.agents(tp);
-  if (!running || running.unsure || (running.rows && running.rows.length > 0)) { arMetric('skipped_agents'); return 'allow'; } // unknown counts as running
-  if (arSentInWindow(now) >= Math.floor(ah.settings.num('auto_rotate.set_max_per_hour'))) { arMetric('skipped_cap'); return 'allow'; }
-  if (arPending(id, now)) return 'allow';
-  var req = { chatId: id, sessionId: String(p.session_id || ''), handover: h.filePath, cwd: dir, pct: Math.round(result.pct), requestedAt: now, notBefore: now + Math.floor(ah.settings.num('auto_rotate.set_delay_ms')) };
-  try { ah.state.writeAtomic(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return 'allow'; }
+  if (!running || running.unsure || (running.rows && running.rows.length > 0)) { arMetric('skipped_agents'); return false; } // unknown counts as running
+  if (arSentInWindow(now) >= Math.floor(ah.settings.num('auto_rotate.set_max_per_hour'))) { arMetric('skipped_cap'); return false; }
+  if (arPending(id, now)) return false;
+  var req = { chatId: id, sessionId: String(p.session_id || ''), handover: h.filePath, cwd: dir, transcript: tp, pct: Math.round(result.pct), requestedAt: now, notBefore: now + Math.floor(ah.settings.num('auto_rotate.set_delay_ms')) };
+  try { ah.state.writeAtomic(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
   arMetric('requested');
-  return 'allow';
+  return true;
 }
