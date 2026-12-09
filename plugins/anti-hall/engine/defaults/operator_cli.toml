@@ -222,7 +222,7 @@ value = "autoHandover"
 [opcli.ahc_current]
 doc = "The settings `writeConfig` and `resolveEffective` read, in order, each as `name:default` (the default is JSON): the value a verb starts from."
 value = [
-  "enabled:true", "pct:93", "nag:true", "nagStepPct:5", "nagQuietMin:15", "maxTokens:500000", "gateNewWork:true", "gateBudgetPct:5",
+  "enabled:true", "pct:93", "nag:true", "nagStepPct:5", "nagQuietMin:15", "maxTokens:270000", "gateNewWork:true", "gateBudgetPct:5",
   "decisivePrompt:true", "gateHousekeepingMarkers:\"\"",
 ]
 

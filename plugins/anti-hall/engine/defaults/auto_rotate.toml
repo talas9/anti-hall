@@ -272,7 +272,7 @@ min = 20
 
 [auto_rotate.summary]
 doc = "One-line description of the auto-rotate check in the generated reference."
-value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default."
+value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct) or at or above the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default."
 
 [auto_rotate.doctor_label]
 doc = "Doctor line label of the auto-rotate state."

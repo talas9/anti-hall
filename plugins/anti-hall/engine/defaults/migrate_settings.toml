@@ -13,7 +13,7 @@ value = [
   "{\"section\":\"devswarm\",\"key\":\"tokenFreshMs\",\"type\":\"number\",\"default\":1800000,\"env\":\"ANTIHALL_DEVSWARM_TOKEN_FRESH_MS\",\"min\":0}",
   "{\"section\":\"autoHandover\",\"key\":\"enabled\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"auto_handover_enabled\",\"headline\":true}",
   "{\"section\":\"autoHandover\",\"key\":\"pct\",\"type\":\"number\",\"default\":93,\"min\":1,\"max\":99,\"env\":\"ANTIHALL_AUTO_HANDOVER_PCT\",\"pluginOption\":\"auto_handover_pct\",\"headline\":true}",
-  "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":500000,\"min\":0,\"env\":\"ANTIHALL_AUTO_HANDOVER_MAX_TOKENS\",\"pluginOption\":\"auto_handover_max_tokens\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":270000,\"min\":0,\"env\":\"ANTIHALL_AUTO_HANDOVER_MAX_TOKENS\",\"pluginOption\":\"auto_handover_max_tokens\"}",
   "{\"section\":\"autoHandover\",\"key\":\"workspaceMaxTokens\",\"type\":\"number\",\"default\":150000,\"min\":0,\"env\":\"ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS\"}",
   "{\"section\":\"autoHandover\",\"key\":\"contextPctFromHooks\",\"type\":\"boolean\",\"default\":true}",
   "{\"section\":\"autoHandover\",\"key\":\"nag\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"auto_handover_nag\"}",
