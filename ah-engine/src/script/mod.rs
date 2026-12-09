@@ -47,5 +47,8 @@ mod tests_host_f;
 #[path = "omc_coexist/tests.rs"]
 mod tests_omc_coexist;
 #[cfg(test)]
+#[path = "tests_limit_account/tests.rs"]
+mod tests_limit_account;
+#[cfg(test)]
 #[path = "tests_scan_turn/tests.rs"]
 mod tests_scan_turn;

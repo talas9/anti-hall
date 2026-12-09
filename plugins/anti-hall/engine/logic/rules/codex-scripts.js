@@ -15,24 +15,25 @@ function csJson(path) {
   try { return { v: JSON.parse(raw) }; } catch (e) { return { bad: true }; }
 }
 
-// isAccountSwitchStale of limit-conserve.js: the account state file is read and kept current exactly as Node does.
+// isAccountSwitchStale of limit-conserve.js: the account state file is read and kept current as the shared lib helpers do
+// (hashed account of the session's config directory, one-time migration of a pre-hash state).
 function csAccountStale(home, input, cacheMtime) {
   if (!input.accountCheck) return false;
-  var cj = csJson(home + '/' + ah.cfg('ctxbudget.claude_json'));
-  var user = cj.v && typeof cj.v.userID === 'string' ? cj.v.userID : null;
-  if (user === null) return false;
+  var who = lcAccountIdentity(home);
+  if (who.big || who.id === null) return false;
   var rel = ah.cfg('ctxbudget.account_state'), acc = csJson(home + '/' + rel);
-  var stored = acc.v && typeof acc.v === 'object' && typeof acc.v.userID === 'string' && typeof acc.v.usageCacheMtime === 'number' ? acc.v : null;
+  var stored = acc.v && typeof acc.v === 'object' && typeof acc.v.usageCacheMtime === 'number' ? acc.v : null;
+  var changed = stored ? lcAccountChanged(stored, who) : null;
   var write = function (m) {
-    try { ah.state.writeAtomic(rel, JSON.stringify({ userID: user, usageCacheMtime: m })); } catch (e) { /* best effort, as in Node */ }
+    try { ah.state.writeAtomic(rel, lcAccountBody(who.id, m)); } catch (e) { /* best effort */ }
   };
-  if (!stored) { write(cacheMtime); return false; }
-  if (stored.userID !== user) {
+  if (changed === null) { write(cacheMtime); return false; }
+  if (changed) {
     if (cacheMtime !== null && cacheMtime <= stored.usageCacheMtime) return true;
     write(cacheMtime);
     return false;
   }
-  if (cacheMtime !== null && cacheMtime !== stored.usageCacheMtime) write(cacheMtime);
+  if ((cacheMtime !== null && cacheMtime !== stored.usageCacheMtime) || typeof stored[ah.cfg('ctxbudget.account_state_field')] !== 'string') write(cacheMtime);
   return false;
 }
 

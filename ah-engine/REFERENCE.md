@@ -3804,7 +3804,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `ctxbudget.account_fallback_field` | `userID` |  |  | The path of keys read only when ctxbudget.account_field is absent. userID is an install id, not the account, so it is a stand-in that still changes with a relocated config. |
+| `ctxbudget.account_field` | `oauthAccount, accountUuid` |  |  | The path of keys, inside ctxbudget.claude_json, of the logged-in account id (the account uuid, which changes when another account logs in). |
+| `ctxbudget.account_hash_len` | `16` |  |  | How many leading hex characters of the SHA-256 of the account id are stored and compared. The raw id is never stored or logged. |
 | `ctxbudget.account_state` | `.anti-hall/limit-conserve-account.json` |  |  | The account-switch state file of limit conservation, relative to the home directory. |
+| `ctxbudget.account_state_field` | `account` |  |  | The field of the account-switch state file holding the hashed account id. Migration: a state file written before this field existed holds the raw install id under ctxbudget.account_state_legacy_field instead; it is compared once against the current install id (equal: same account, differing: account switch) and the next write replaces it with the hashed field, so an old state never reports a false switch afterwards. |
+| `ctxbudget.account_state_legacy_field` | `userID` |  |  | The field of an account-switch state file written before hashing: the raw install id (see ctxbudget.account_state_field for the one-time migration). |
 | `ctxbudget.advice_good_word` | `good` |  |  | The word that opens the good-point-to recommendation wording. |
 | `ctxbudget.advice_needs_good` | `compact, clear, /new` |  |  | Words that, together with the word good, can form a good-point-to recommendation (good point to compact, /clear or /new). |
 | `ctxbudget.advice_needs_safe` | `compact, /clear, reset, /new` |  |  | Words that, together with the word safe, can form a compact recommendation (safe to compact, safe to /clear, safe for a reset or /new); a final text with none of the pairs holds no recommendation. |
@@ -3908,8 +3913,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ca_why_join` | `, and ` |  |  | What joins the reasons. |
 | `ctxbudget.ca_why_pct` | `context is {pct}% (auto-handover threshold {threshold}%)` |  |  | The reason when the context is known; {pct} rounded, {threshold} the auto-handover threshold. |
 | `ctxbudget.ca_why_unknown` | `context % is unknown` |  |  | The reason when the context is unknown. |
-| `ctxbudget.claude_json` | `.claude.json` |  |  | The host file whose top-level userID names the logged-in account, relative to the home directory (read only that field). |
+| `ctxbudget.claude_json` | `.claude.json` |  |  | The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env). |
 | `ctxbudget.codex_usage_key` | `last_token_usage` |  |  | The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is read only when this key is absent. |
+| `ctxbudget.config_dir_env` | `CLAUDE_CONFIG_DIR` |  |  | The environment variable naming the host config directory that holds ctxbudget.claude_json (an Orca profile or any other relocated config sets it). When it is unset or empty the home directory is used. Reading the home file while the session runs on another config directory reads the wrong account. |
 | `ctxbudget.context_window_env` | `ANTIHALL_CONTEXT_WINDOW_TOKENS` |  |  | Environment variable that overrides the context window size, in tokens (always wins over the other window sources). |
 | `ctxbudget.default_window` | `200000` |  | tokens | The context window assumed when no source states one, in tokens (the reading is then flagged as unknown). |
 | `ctxbudget.env_pct_off` | `ANTIHALL_AUTO_HANDOVER_PCT` |  |  | Environment variable that, when it parses to 0, disables auto-handover outright (the one rule the settings schema cannot express). |
@@ -3926,11 +3932,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.hb_why` | `A restart-ready declaration needs a consolidated task list and memory index.` |  |  | The Why line of the handover-budget block. |
 | `ctxbudget.inferred_suffix` | `.inferred-1m.json` |  |  | File name suffix of the inferred one-million-token window latch next to a session's context reading. |
 | `ctxbudget.inferred_window` | `1000000` |  | tokens | The window assumed once the observed usage has exceeded the default window, in tokens. |
-| `ctxbudget.json_null` | `null` |  |  | The JSON literal null. |
 | `ctxbudget.judge_child_env` | `ANTIHALL_JUDGE_CHILD` |  |  | Environment variable the judge child sets to 1 so that every hook is a no-op. |
 | `ctxbudget.judge_child_on` | `1` |  |  | The value of the judge child variable that turns the hooks into no-ops. |
 | `ctxbudget.latch_dir` | `auto-handover` |  |  | The directory under the state root that holds the per-session auto-handover latch files. |
-| `ctxbudget.lc_account_json` | `{"userID":{user},"usageCacheMtime":{mtime}}` |  |  | The account-switch state file body as Node writes it; {user} is the JSON-quoted account id, {mtime} the cache mtime in ms (or null). |
 | `ctxbudget.lc_bucket_pct` | `fiveHourPercent, weeklyPercent, sonnetWeeklyPercent` |  |  | The usage-cache fields holding each bucket percent, in the order the trips are listed. |
 | `ctxbudget.lc_bucket_resets` | `fiveHourResetsAt, weeklyResetsAt, sonnetWeeklyResetsAt` |  |  | The usage-cache fields holding each bucket reset time, parallel to lc_bucket_pct. |
 | `ctxbudget.lc_bucket_trip` | `5h, weekly, sonnetWeekly` |  |  | The name each tripped bucket has in the directive reason, parallel to lc_bucket_pct. |

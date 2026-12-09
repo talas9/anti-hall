@@ -811,6 +811,31 @@ fn cache_ttl_wait_guard_script_matches_its_corpus() {
     assert!(kinds.contains("advisory") && kinds.contains("allow") && !kinds.contains("block"), "an order is never a block: {kinds:?}");
 }
 
+/// The files a corpus recorded from Node, mapped to what the script intentionally writes instead. Node stored the raw install id as
+/// `"userID"` in the limit-conserve account state; the script stores `"account"`, the leading `ctxbudget.account_hash_len` hex
+/// characters of the SHA-256 of that id (the raw id is never stored). Every other check, and every other file, is compared as recorded.
+fn recorded_writes(check: &str, case: &Value, got: &Value) -> Value {
+    let writes = &case["writes"];
+    if check != "limit-conserve-inject" {
+        return writes.clone();
+    }
+    let re = regex::Regex::new(r#""userID":"([^"]*)""#).unwrap();
+    let n = defaults::num("ctxbudget.account_hash_len") as usize;
+    let mut out = writes.clone();
+    if let Some(m) = out.as_object_mut() {
+        for (path, body) in m.iter_mut() {
+            // a file the script left as it was found (no write) keeps the legacy body the case seeded; only a file it rewrote is mapped
+            let Some(text) = body.as_str().filter(|_| path.ends_with(defaults::text("ctxbudget.account_state").rsplit('/').next().unwrap_or("")) && got[path.as_str()].as_str().is_some_and(|g| g.contains(r#""account":"#))) else { continue };
+            let new = re.replace_all(text, |c: &regex::Captures| {
+                let h: String = ring::digest::digest(&ring::digest::SHA256, c[1].as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+                format!(r#""account":"{}""#, &h[..n])
+            });
+            *body = Value::String(new.into_owned());
+        }
+    }
+    out
+}
+
 /// Every case of a golden corpus through the script; mismatches are listed (up to `limit`) before the test fails.
 pub(super) fn golden_report(check: &str, limit: usize) {
     golden::regen_defers_local(check);
@@ -834,9 +859,10 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let mut ok = golden::intended(&got) == expect || policy;
         if ok && c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
-            ok = w == c["writes"];
+            let want = recorded_writes(check, c, &w);
+            ok = w == want;
             if !ok {
-                eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], c["writes"], w);
+                eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
             }
         }
         if !ok {

@@ -155,20 +155,36 @@ doc = "The limitConserve.accountCheck setting: hold a high usage reading stale a
 value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
 
 [ctxbudget.claude_json]
-doc = "The host file whose top-level userID names the logged-in account, relative to the home directory (read only that field)."
+doc = "The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env)."
 value = ".claude.json"
+
+[ctxbudget.config_dir_env]
+doc = "The environment variable naming the host config directory that holds ctxbudget.claude_json (an Orca profile or any other relocated config sets it). When it is unset or empty the home directory is used. Reading the home file while the session runs on another config directory reads the wrong account."
+value = "CLAUDE_CONFIG_DIR"
+
+[ctxbudget.account_field]
+doc = "The path of keys, inside ctxbudget.claude_json, of the logged-in account id (the account uuid, which changes when another account logs in)."
+value = ["oauthAccount", "accountUuid"]
+
+[ctxbudget.account_fallback_field]
+doc = "The path of keys read only when ctxbudget.account_field is absent. userID is an install id, not the account, so it is a stand-in that still changes with a relocated config."
+value = ["userID"]
+
+[ctxbudget.account_hash_len]
+doc = "How many leading hex characters of the SHA-256 of the account id are stored and compared. The raw id is never stored or logged."
+value = 16
+
+[ctxbudget.account_state_field]
+doc = "The field of the account-switch state file holding the hashed account id. Migration: a state file written before this field existed holds the raw install id under ctxbudget.account_state_legacy_field instead; it is compared once against the current install id (equal: same account, differing: account switch) and the next write replaces it with the hashed field, so an old state never reports a false switch afterwards."
+value = "account"
+
+[ctxbudget.account_state_legacy_field]
+doc = "The field of an account-switch state file written before hashing: the raw install id (see ctxbudget.account_state_field for the one-time migration)."
+value = "userID"
 
 [ctxbudget.account_state]
 doc = "The account-switch state file of limit conservation, relative to the home directory."
 value = ".anti-hall/limit-conserve-account.json"
-
-[ctxbudget.lc_account_json]
-doc = "The account-switch state file body as Node writes it; {user} is the JSON-quoted account id, {mtime} the cache mtime in ms (or null)."
-value = "{\"userID\":{user},\"usageCacheMtime\":{mtime}}"
-
-[ctxbudget.json_null]
-doc = "The JSON literal null."
-value = "null"
 
 [ctxbudget.lc_bucket_pct]
 doc = "The usage-cache fields holding each bucket percent, in the order the trips are listed."
