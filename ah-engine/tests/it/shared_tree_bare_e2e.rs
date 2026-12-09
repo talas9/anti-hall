@@ -9,6 +9,7 @@ use std::process::Stdio;
 /// One spawn with `prompt` through the real hook: stdout. Another async writer is running in the transcript; the cap is off.
 fn spawn_prompt(home: &Path, switch: bool, prompt: &str) -> String {
     let proj = home.join("proj");
+    crate::common::fresh_usage(home); // without a usage reading the turn also carries the once-per-state usage-source notice
     put(&proj, ".git/HEAD", "ref: refs/heads/main\n");
     put(home, ".anti-hall/settings.json", &format!(r#"{{"guards":{{"maxConcurrentAgents":0,"sharedTreeBareClone":{switch}}}}}"#));
     let launch = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"lane","subagent_type":"general-purpose","prompt":"fix it"}}]}});

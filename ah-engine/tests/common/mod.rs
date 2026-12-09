@@ -45,6 +45,17 @@ pub fn host_hooks(home: &std::path::Path, root: &std::path::Path) {
     std::fs::rename(tmp, f).unwrap();
 }
 
+/// A fresh usage reading (the statusline's snapshot) under every limit, written into the scratch home `home`: the usage guards
+/// can judge and have nothing to say, so the once-per-state usage-source notice (switch-notice) does not fire in a test whose
+/// output is asserted byte for byte.
+pub fn fresh_usage(home: &std::path::Path) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let body = serde_json::json!({"timestamp": now, "data": {"fiveHourPercent": 1, "weeklyPercent": 1, "sonnetWeeklyPercent": 1}});
+    let dir = home.join(".anti-hall");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("usage-statusline.json"), body.to_string()).unwrap();
+}
+
 /// Build an engine (or wrapper) command before applying the fixture's own environment.
 pub fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     use std::sync::LazyLock;
