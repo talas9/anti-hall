@@ -325,8 +325,14 @@ value = "auto"
 
 
 [usage_state.dedupe_key]
-doc = "Key of the session's usage-state memory ({key, told}) in the emit-dedupe state file."
+doc = "Key of the session's usage-state memory ({key, told, n}) in the emit-dedupe state file. The memory lives in that file, so turning emit dedupe off (guards.emitDedupe off, or context.dedupeWindowMin 0) drops the usage notice AND the usage_state_total transition count: with no memory there is no change to detect."
 value = "usage_state"
+
+[usage_state.max_notices]
+doc = "The most usage-source notices one session is told, however often the state changes. Counted per session in the usage-state memory."
+value = 5
+min = 1
+max = 1000
 
 
 [usage_state.guard_name]

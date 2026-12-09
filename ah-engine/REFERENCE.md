@@ -15242,12 +15242,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `usage_state.age_unit_ms` | `60000` |  | ms | Milliseconds in the unit the notice shows the age of the usage reading in (minutes). |
-| `usage_state.dedupe_key` | `usage_state` |  |  | Key of the session's usage-state memory ({key, told}) in the emit-dedupe state file. |
+| `usage_state.dedupe_key` | `usage_state` |  |  | Key of the session's usage-state memory ({key, told, n}) in the emit-dedupe state file. The memory lives in that file, so turning emit dedupe off (guards.emitDedupe off, or context.dedupeWindowMin 0) drops the usage notice AND the usage_state_total transition count: with no memory there is no change to detect. |
 | `usage_state.fresh` | `fresh` |  |  | Usage source state: the freshest snapshot is within ctxbudget.usage_max_stale_ms. |
 | `usage_state.guard_name` | `usage-source` |  |  | Name of the usage-source notice in its message. |
 | `usage_state.join` | `, ` |  |  | Text between names in the usage-source notice (paths, guards). |
 | `usage_state.lc_auto_mode` | `auto` |  |  | The limitConserve.mode value that reads the usage snapshot (on and off need no reading). |
 | `usage_state.line_join` | `\n` |  |  | Text between the lines of one up-front notice when the switch line and the usage-source line come together. |
+| `usage_state.max_notices` | `5` |  |  | The most usage-source notices one session is told, however often the state changes. Counted per session in the usage-state memory. |
 | `usage_state.msg_age` | `{n} min old` |  |  | The age of the newest usage reading in the notice; {n} the whole minutes. |
 | `usage_state.msg_age_none` | `age unknown` |  |  | The age in the notice when no usage reading exists or its age is unknown. |
 | `usage_state.msg_form` | `{icon} {name}: {what} {why}` |  |  | The layout of the usage-source line (not the guard-message form, which cuts its claim at 115 characters: this one names the source files whole). Placeholders: {icon}, {name}, {what}, {why}. |

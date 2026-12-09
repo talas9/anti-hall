@@ -216,10 +216,13 @@ fn check_entry(file: &str, key: &str, e: &toml::Table, kind: Option<Kind>) -> Re
         return Err(DefaultsError::new("type", file, key, "a setting with `env` is numeric: its value must be an integer"));
     }
     if min.is_some() || max.is_some() {
-        let Some(n) = value.and_then(toml::Value::as_integer) else {
-            return Err(DefaultsError::new("range", file, key, "`min` and `max` bound an integer value only"));
+        // an integer value, or a list of integers (each element is bounded)
+        let ints: Vec<i64> = match value {
+            Some(toml::Value::Integer(n)) => vec![*n],
+            Some(toml::Value::Array(a)) if a.iter().all(toml::Value::is_integer) => a.iter().filter_map(toml::Value::as_integer).collect(),
+            _ => return Err(DefaultsError::new("range", file, key, "`min` and `max` bound an integer value or a list of integers only")),
         };
-        if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
+        if let Some(n) = ints.into_iter().find(|n| min.is_some_and(|m| *n < m) || max.is_some_and(|m| *n > m)) {
             return Err(DefaultsError::new("range", file, key, format!("value {n} is outside min {min:?} .. max {max:?}")));
         }
     }

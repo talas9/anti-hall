@@ -2605,27 +2605,33 @@ var usage = {
     return null;
   },
   // The guards that WOULD have acted on a usage reading right now (on and not skipped): [names]. Limit conserve counts only in auto mode (on needs no reading).
-  actors: function () {
+  // The two spawn guards run inside swarm-guard, which allows every Codex call early and does nothing while swarm_guard.setting is off or the
+  // swarm-guard itself is skipped: they are listed only when swarm-guard would reach them for payload `p`.
+  actors: function (p) {
     var out = [];
-    if (ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) out.push(ah.cfg('spawn_usage.guard_name'));
-    if (ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) out.push(ah.cfg('spawn_ceiling.guard_name'));
+    var swarm = !coordinator.isCodexPayload(p) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'));
+    if (swarm && ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) out.push(ah.cfg('spawn_usage.guard_name'));
+    if (swarm && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) out.push(ah.cfg('spawn_ceiling.guard_name'));
     if (ah.settings.enum('ctxbudget.set_limit_mode') === ah.cfg('usage_state.lc_auto_mode') && !ah.settings.skipped(ah.cfg('ctxbudget.skip_limit_conserve'))) out.push(ah.cfg('ctxbudget.lc_guard'));
     return out;
   },
   // The one visible notice per state change of a session: '' or the line. A change of {state, reason} is counted (usage_state_total);
   // the line is told only while a guard would have acted on a reading it cannot have (stale, unavailable, unknown), once per state,
-  // and told again after the source was fresh in between. The session's {key, told} lives in the emit-dedupe state file.
-  notice: function (sid, home) {
+  // and told again after the source was fresh in between, at most usage_state.max_notices times per session. The session's {key, told, n}
+  // lives in the emit-dedupe state file. The write is not done here but left in `pend.w` (when given), to run after ah.commit(): a script cut
+  // between the write and the commit would otherwise save the state of a notice that was never shown.
+  notice: function (sid, home, p, pend) {
     if (typeof sid !== 'string' || sid === '' || dedupe.disabled() || spawn.osHome() === null) return '';
     var snap = usage.snapshot(home), key = snap.state + ':' + snap.reason, k = ah.cfg('usage_state.dedupe_key');
-    var prev = dedupe.readState(dedupe.stateRel(sid))[k], prevKey = prev && typeof prev.key === 'string' ? prev.key : '', told = prev && typeof prev.told === 'string' ? prev.told : '';
+    var prev = dedupe.readState(dedupe.stateRel(sid))[k], prevKey = prev && typeof prev.key === 'string' ? prev.key : '', told = prev && typeof prev.told === 'string' ? prev.told : '', n = prev && typeof prev.n === 'number' && isFinite(prev.n) && prev.n > 0 ? prev.n : 0;
     if (key !== prevKey) { try { ah.metric('usage_state_total', ['state', snap.state, 'reason', snap.reason]); } catch (e) { /* counting never fails a hook */ } }
-    var guards = snap.state === ah.cfg('usage_state.fresh') ? [] : usage.actors();
-    var say = guards.length > 0 && told !== key;
+    var guards = snap.state === ah.cfg('usage_state.fresh') ? [] : usage.actors(p);
+    var say = guards.length > 0 && told !== key && n < ah.cfgNum('usage_state.max_notices');
     var nextTold = snap.state === ah.cfg('usage_state.fresh') ? '' : (say ? key : told);
     if (key !== prevKey || nextTold !== told) {
-      var now = ah.clock.now();
-      dedupe.writeEntry(sid, k, { key: key, told: nextTold, hash: '', lastEmittedAt: now, lastSeenAt: now, sessionOnly: true }, now);
+      var now = ah.clock.now(), entry = { key: key, told: nextTold, n: say ? n + 1 : n, hash: '', lastEmittedAt: now, lastSeenAt: now, sessionOnly: true };
+      var write = function () { dedupe.writeEntry(sid, k, entry, now); };
+      if (pend) pend.w = write; else write();
     }
     if (!say) return '';
     var unit = ah.cfgNum('usage_state.age_unit_ms');

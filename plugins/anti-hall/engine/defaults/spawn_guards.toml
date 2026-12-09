@@ -626,6 +626,7 @@ max = 1000
 [spawn_ceiling.step_pct]
 doc = "Usage percents (the fuller of the 5-hour and weekly buckets) at which the ceiling is reduced, ascending; parallel to step_reduce."
 value = [70, 85, 92]
+min = 1
 
 [spawn_ceiling.step_reduce]
 doc = "How much the base ceiling shrinks once the matching step_pct is reached (the highest reached step applies)."

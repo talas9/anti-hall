@@ -1465,7 +1465,7 @@ doc = "Ladder state failures (the ladder takes no action on that call), by op: r
 value = { kind = "counter", unit = "failures", labels = ["op"] }
 |AH-END
 |AH-ENTRY-0
-omc_coexist.toml	25750	40fa97c44ba33eef99052f186f09aaa0dcecf358caf1dc71acef758bd55d5b3a
+omc_coexist.toml	26172	593862bb073dfde49dbd9e7b7e1939cfaea74fa904467a5a842c878101f06be6
 # ---- Coexistence with OMC / OMX text and plugins (GH #981) ----
 # Instruction text of another orchestration layer (OMC for Claude, OMX for Codex) can stay in a user's global instructions after its
 # plugin is switched off, and keeps steering models: handovers written to its folder, blocking questions, its usage cache, its loops.
@@ -1793,8 +1793,14 @@ value = "auto"
 
 
 [usage_state.dedupe_key]
-doc = "Key of the session's usage-state memory ({key, told}) in the emit-dedupe state file."
+doc = "Key of the session's usage-state memory ({key, told, n}) in the emit-dedupe state file. The memory lives in that file, so turning emit dedupe off (guards.emitDedupe off, or context.dedupeWindowMin 0) drops the usage notice AND the usage_state_total transition count: with no memory there is no change to detect."
 value = "usage_state"
+
+[usage_state.max_notices]
+doc = "The most usage-source notices one session is told, however often the state changes. Counted per session in the usage-state memory."
+value = 5
+min = 1
+max = 1000
 
 
 [usage_state.guard_name]
