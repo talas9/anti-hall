@@ -251,7 +251,17 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
 
 #[test]
 fn each_failing_condition_sends_nothing() {
-    for brk in [Break::SwitchOff, Break::RunningAgent, Break::HeadlessChild, Break::AgentOutsideWindow, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::CapByFailures, Break::Skipped] {
+    for brk in [
+        Break::SwitchOff,
+        Break::RunningAgent,
+        Break::HeadlessChild,
+        Break::AgentOutsideWindow,
+        Break::StaleHandover,
+        Break::TerminalSurface,
+        Break::CapReached,
+        Break::CapByFailures,
+        Break::Skipped,
+    ] {
         let e = Env::new(&format!("{brk:?}"), brk);
         e.stop(brk);
         let out = e.job(brk);

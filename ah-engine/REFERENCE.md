@@ -14553,7 +14553,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
 | `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
-| `auto_rotate.outcomes` | `21 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
+| `auto_rotate.outcomes` | `20 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
 | `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
@@ -14564,6 +14564,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.set_pct` | `10 entries` |  |  | The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first. |
 | `auto_rotate.set_verify_timeout_ms` | `9 entries` |  |  | The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified. |
 | `auto_rotate.skip_name` | `auto-rotate` |  |  | The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested. |
+| `auto_rotate.statuses` | `4 entries` |  |  | The words of a rotation marker's `status`: pending (written before the send), sent (the harness accepted it, or it may have), failed (refused: handover-resume ignores it), consumed (handover-resume used it). One list for the executor (Rust), the Stop check and handover-resume (JavaScript). |
 | `auto_rotate.structured_env` | `2 entries` |  |  | The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1. |
 | `auto_rotate.summary` | `Stop (Claude main session, Orca chat only): when context is at or above autoR...` |  |  | One-line description of the auto-rotate check in the generated reference. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |

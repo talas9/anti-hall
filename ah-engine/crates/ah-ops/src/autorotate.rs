@@ -38,6 +38,10 @@ fn outcome(key: &str) -> String {
     defaults::raw("auto_rotate.outcomes").str_field(key).to_string()
 }
 
+fn status(key: &str) -> String {
+    defaults::raw("auto_rotate.statuses").str_field(key).to_string()
+}
+
 fn dir_of(home: &Path) -> PathBuf {
     home.join(defaults::text("auto_rotate.dir"))
 }
@@ -128,11 +132,25 @@ pub fn has_pending(home: &Path) -> bool {
 
 /// The state of a marker: sent, not consumed and not already reported unverified.
 fn unconfirmed(m: Option<&Map<String, Value>>) -> bool {
-    m.is_some_and(|m| m.get("status").and_then(Value::as_str) == Some("sent") && !m.contains_key("consumedAt") && !m.contains_key("unverifiedAt"))
+    m.is_some_and(|m| {
+        m.get("status").and_then(Value::as_str) == Some(status("sent").as_str()) && !m.contains_key("consumedAt") && !m.contains_key("unverifiedAt")
+    })
 }
 
 #[allow(clippy::too_many_arguments)] // one request, its facts and the clock: splitting them would only rename the arguments
-fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, now_ms: u64, enabled: bool, max_per_hour: u64, base_env: &HashMap<String, String>, handled: &mut Map<String, Value>, handled_path: &Path) -> Done {
+fn handle(
+    home: &Path,
+    dir: &Path,
+    id: &str,
+    req: &Map<String, Value>,
+    at: f64,
+    now_ms: u64,
+    enabled: bool,
+    max_per_hour: u64,
+    base_env: &HashMap<String, String>,
+    handled: &mut Map<String, Value>,
+    handled_path: &Path,
+) -> Done {
     let done = |key: &str, detail: String| Done { id: id.to_string(), outcome: outcome(key), detail };
     if !enabled {
         return done("off", String::new());
@@ -184,16 +202,17 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     // an earlier send of this chat that nothing confirmed yet (a run killed after its send leaves exactly this): never a second clear
     let marker_path = dir.join(file_name("auto_rotate.marker_prefix", id));
     let earlier = read_object(&marker_path);
+    let (status_pending, status_sent) = (status("pending"), status("sent"));
     if earlier.as_ref().is_some_and(|m| {
         let status = m.get("status").and_then(Value::as_str);
-        (status == Some("pending") || status == Some("sent"))
+        (status == Some(status_pending.as_str()) || status == Some(status_sent.as_str()))
             && !m.contains_key("consumedAt")
             && m.get("writtenAt").and_then(Value::as_f64).is_some_and(|w| w >= at)
     }) {
         return done("in_flight", String::new());
     }
     // the marker first: handover-resume reads it when the SessionStart(clear) of this very send arrives
-    let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": "pending",
+    let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": status("pending"),
         "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null)});
     if write_file(&marker_path, &marker.to_string()).is_err() {
         return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());
@@ -215,12 +234,12 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     // a send that timed out or was killed may have gone out: it is kept as sent (the unconfirmed-send check covers it), never failed
     let doubt = !sent.call.ok && (sent.call.timed_out || sent.signal.is_some());
     if sent.call.ok || doubt {
-        marker["status"] = json!("sent");
+        marker["status"] = json!(status("sent"));
         marker["sentAt"] = json!(crate::health::now_ms());
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a marker still `pending` is accepted by handover-resume and confirmed the same way
         if doubt { done("in_doubt", why(&sent)) } else { done("sent", String::new()) }
     } else {
-        marker["status"] = json!("failed");
+        marker["status"] = json!(status("failed"));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
         done("send_failed", why(&sent))
     }

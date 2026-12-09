@@ -91,7 +91,7 @@ function hrRotation(root, source, now) {
   if (id === null || !ah.re.test(hrC('auto_rotate.id_re'), '', id)) return null;
   var rel = hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.marker_prefix') + id + hrC('auto_rotate.file_ext'), m = null;
   try { m = JSON.parse(ah.state.readText(rel)); } catch (e) { m = null; }
-  if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === 'failed' || m.consumedAt !== undefined || m.unverifiedAt !== undefined) return null;
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === hrC('auto_rotate.statuses').failed || m.consumedAt !== undefined || m.unverifiedAt !== undefined) return null;
   if (typeof m.writtenAt !== 'number' || now - m.writtenAt > Math.min(ah.cfgNum('auto_rotate.marker_max_age_ms'), ah.settings.num('auto_rotate.set_verify_timeout_ms')) || typeof m.handoverPath !== 'string') return null;
   var cand = ho.collect(root, ho.handoverRe, null).filter(function (x) { return x.filePath === m.handoverPath; })[0];
   return cand ? { rel: rel, marker: m, cand: cand, id: id } : null;
@@ -101,7 +101,7 @@ function hrRotation(root, source, now) {
 // the clear the job sent has arrived as a SessionStart(source clear).
 function hrConsumeRotation(rot, now) {
   try {
-    ah.state.writeAtomic(rot.rel, JSON.stringify(Object.assign({}, rot.marker, { status: 'consumed', consumedAt: now })));
+    ah.state.writeAtomic(rot.rel, JSON.stringify(Object.assign({}, rot.marker, { status: hrC('auto_rotate.statuses').consumed, consumedAt: now })));
     ah.state.appendFile(hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.ledger_file'), JSON.stringify({ ts: now, outcome: hrC('auto_rotate.outcomes').verified, chatId: rot.id, requestedAt: rot.marker.writtenAt, detail: '' }) + '\n');
   } catch (e) { ah.unable('handover-resume:rotation_marker'); }
   ah.metric(hrC('auto_rotate.metric'), ['outcome', hrC('auto_rotate.outcomes').verified]);

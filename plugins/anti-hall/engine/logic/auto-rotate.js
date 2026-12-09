@@ -58,7 +58,7 @@ function arPending(id, now) {
   // a send still waiting for its SessionStart(clear) holds the next request too: a second /clear must never reach a session that has
   // just been cleared (the executor marks the send unverified after autoRotate.verifyTimeoutMs; only then may a later Stop ask again)
   var mk = arObject(arDir() + '/' + arC('auto_rotate.marker_prefix') + id + arC('auto_rotate.file_ext'));
-  if (mk !== null && mk.status === 'sent' && mk.consumedAt === undefined && mk.unverifiedAt === undefined && typeof mk.sentAt === 'number' && now - mk.sentAt < ah.settings.num('auto_rotate.set_verify_timeout_ms')) return true;
+  if (mk !== null && mk.status === arC('auto_rotate.statuses').sent && mk.consumedAt === undefined && mk.unverifiedAt === undefined && typeof mk.sentAt === 'number' && now - mk.sentAt < ah.settings.num('auto_rotate.set_verify_timeout_ms')) return true;
   var req = arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'));
   if (req === null || typeof req.requestedAt !== 'number') return false;
   if (now - req.requestedAt > ah.cfgNum('auto_rotate.request_ttl_ms') || typeof req.cancelledAt === 'number') return false;

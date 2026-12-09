@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	16111	a3bb17f2961c498f111261725bfc6b13e479079268adff6211d96d2d603d73fd
+auto_rotate.toml	16482	ce5ba47d562fff543a55bea890345ab085a4772487bb6d21f25df16bd19da838
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
@@ -367,7 +367,11 @@ value = "auto_rotate_total"
 
 [auto_rotate.outcomes]
 doc = "The outcome words of the ledger, the metric label and the event log."
-value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks", skipped_threshold = "skipped_threshold" }
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks" }
+
+[auto_rotate.statuses]
+doc = "The words of a rotation marker's `status`: pending (written before the send), sent (the harness accepted it, or it may have), failed (refused: handover-resume ignores it), consumed (handover-resume used it). One list for the executor (Rust), the Stop check and handover-resume (JavaScript)."
+value = { pending = "pending", sent = "sent", failed = "failed", consumed = "consumed" }
 
 [auto_rotate.log_kind]
 doc = "Engine log kind of every auto-rotate action."

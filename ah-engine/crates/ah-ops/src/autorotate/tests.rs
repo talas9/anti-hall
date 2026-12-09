@@ -308,3 +308,16 @@ fn the_executor_rechecks_the_per_hour_cap_and_failed_attempts_count_toward_it() 
         assert_eq!(f.sends().len(), usize::from(expect == "sent"), "{key} x{n} {age}: {:?}", f.calls());
     }
 }
+
+#[test]
+fn the_marker_status_words_and_the_outcome_set_come_from_the_config() {
+    for k in ["pending", "sent", "failed", "consumed"] {
+        assert!(!status(k).is_empty(), "no status word for {k}");
+    }
+    // a word the check never emitted is not advertised
+    assert!(defaults::raw("auto_rotate.outcomes").str_field("skipped_threshold").is_empty());
+    let f = Fixture::new("statuses", "done");
+    f.request(NOW - 1000);
+    f.run(NOW, true);
+    assert_eq!(f.marker().unwrap()["status"], status("sent"));
+}
