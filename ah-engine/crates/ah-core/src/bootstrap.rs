@@ -73,6 +73,13 @@ pub const INSTALL_MANIFEST_FIELD: &str = "manifest_sha256";
 /// The temporary-file suffix of an atomic write made before any defaults are loaded (the same as the shipped
 /// `atomic.tmp_suffix`; a test keeps them equal).
 pub const TMP_SUFFIX: &str = ".tmp";
+/// The `getpwuid_r` buffer sizes of the passwd lookup that finds the install record ([`account_state_dir`]): the initial size when
+/// sysconf reports none, and the cap. That lookup runs while the plugin root (and so every setting) is still being located, so it
+/// cannot read `limits.passwd_buf_bytes` / `limits.passwd_buf_cap_bytes` (a settings read there re-enters `defaults::init` and
+/// recursed until the stack overflowed); each equals its shipped setting, which a test keeps true.
+pub const PASSWD_BUF_BYTES: usize = 16384;
+/// See [`PASSWD_BUF_BYTES`].
+pub const PASSWD_BUF_CAP_BYTES: usize = 1048576;
 /// The install record's names as the one shared writer takes them (#1282): every engine reader and writer passes these.
 pub const INSTALL_NAMES: ah_installrec::Names<'static> = ah_installrec::Names { file: INSTALL_FILE, root_field: INSTALL_ROOT_FIELD, tmp_suffix: TMP_SUFFIX };
 /// The exit code that tells the reliability wrapper "the engine cannot answer, run the Node hooks" (the wrapper's protocol; it equals
@@ -181,7 +188,14 @@ pub fn owner_state_dir() -> Option<PathBuf> {
     if cfg!(any(test, feature = "test-hooks")) {
         return state_dir();
     }
-    let home = crate::limits::passwd_home().filter(|h| !h.is_empty())?;
+    account_state_dir()
+}
+
+/// What [`owner_state_dir`] answers in a shipped build: `.anti-hall/ah-engine` under the real user's home from the user database.
+/// Public, and never switched off by a test build, so a test can run the real lookup in a process whose defaults are not loaded.
+/// It reads no setting: it is on the path that locates the settings ([`locate_root`] via [`installed_root`]).
+pub fn account_state_dir() -> Option<PathBuf> {
+    let home = crate::limits::passwd_home_sized(PASSWD_BUF_BYTES, PASSWD_BUF_CAP_BYTES).filter(|h| !h.is_empty())?;
     Some(STATE_REL.iter().fold(PathBuf::from(home), |p, s| p.join(s)))
 }
 
@@ -400,6 +414,8 @@ mod tests {
         assert!(home.is_none() || state_dir().is_some() || crate::defaults::env_var("dir").is_some());
         assert_eq!(crate::defaults::num("dispatch.defer_exit") as i32, UNAVAILABLE_EXIT);
         assert_eq!(crate::defaults::text("atomic.tmp_suffix"), TMP_SUFFIX);
+        assert_eq!(crate::defaults::num("limits.passwd_buf_bytes") as usize, PASSWD_BUF_BYTES);
+        assert_eq!(crate::defaults::num("limits.passwd_buf_cap_bytes") as usize, PASSWD_BUF_CAP_BYTES);
     }
 
     #[test]

@@ -539,7 +539,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     (
         "src/bootstrap.rs",
         "",
-        "the fixed layout the engine needs to find the plugin's files, which no file can say about itself: the plugin-relative index path, the root environment variables, the cache and error file names, the wrapper's fallback exit code, the dev-checkout search depth",
+        "the fixed layout the engine needs to find the plugin's files, which no file can say about itself: the plugin-relative index path, the root environment variables, the cache and error file names, the wrapper's fallback exit code, the dev-checkout search depth, the passwd buffer sizes of the lookup that finds the install record (it runs before any setting can be read)",
     ),
     (
         "src/defaults.rs",
