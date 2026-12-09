@@ -118,9 +118,10 @@ pub fn session_tasks(env: &Env, sid: &str) -> Vec<Task> {
     // the backlog line of the task window (GH #982) is an index of the backlog, not work: never a task the nudges count
     let backlog = regex::Regex::new(defaults::text("task_window.backlog_re")).ok();
     let ext = c.str_field("task_ext");
-    let files = dirs.into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flat_map(|rd| {
-        rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(ext)).take(max_files).collect::<Vec<_>>()
-    });
+    let files = dirs
+        .into_iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(ext)).take(max_files).collect::<Vec<_>>());
     for e in files {
         if e.metadata().is_ok_and(|m| m.len() > max_bytes) {
             continue;
