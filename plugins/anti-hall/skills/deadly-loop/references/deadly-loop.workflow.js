@@ -64,7 +64,7 @@
 //                                        // codexAvailable). Never a hardcoded slug. If
 //                                        // omitted/null, the -m flag is skipped and the
 //                                        // CLI uses its own configured default (fail-open).
-//     fableAvailable: true,             // true => Reviewer tries Fable before Sonnet
+//     fableAvailable: true,             // true => Reviewer tries Fable before Opus
 //   }
 //   If `args` is undefined the workflow exits with a usage note (no guessing).
 

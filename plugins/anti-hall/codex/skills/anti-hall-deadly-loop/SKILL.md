@@ -101,6 +101,15 @@ Treat this file's all-**frontier**-category roster as the Codex-only floor, not 
 For L-tier hard-risk work, use the opt-in escalation below to recover one
 cross-model seat.
 
+## Iteration caps (soft 10 / hard 15)
+
+The convergence loop (three-lens round, fix wave, re-run, "until zero NEW P0/P1 blockers") MUST be bounded: a loop that never converges is itself a failure signal, not a reason to keep grinding silently.
+
+- **SOFT CAP = 10 rounds.** When you reach round 10 without convergence, STOP and checkpoint with the user (the Claude port uses `AskUserQuestion`; on Codex ask in plain text): **continue** (keep iterating), **stop** (accept current state and report outstanding P0s/P1s), or **change scope** (narrow the target / split the work). Do NOT keep looping silently past this point.
+- **HARD CAP = 15 rounds.** At round 15, force-stop unconditionally, even if not converged. Report the remaining NEW P0s/P1s, the per-round trend, and why convergence was not reached. No further automatic rounds.
+
+Soft = ask the user what to do; hard = force-stop regardless. If the trend is not monotonically decreasing well before the soft cap, treat that as a process bug (rediscovery / scope too broad) and fix the process rather than burning rounds.
+
 ## Optional cross-model escalation (L-tier hard-risk work only)
 
 For L-tier hard-risk work only — security/auth/signing/redaction/prompt-injection,

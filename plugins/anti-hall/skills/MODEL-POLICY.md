@@ -24,7 +24,7 @@ This governs the MAIN agent's everyday model choices (distinct from the TRIO deb
 - **Codex second opinion is ALWAYS warranted on substantial code changes** (the `codex-nudge` Stop hook reminds the main agent; the deadly-loop/ship-it Critic seat already enforces it inside those skills). Keep the architecture/design lens on Opus — the two are complementary.
 - **In a Workflow, distribute models across stages/lenses** — never default every `agent()` to Opus. The model-routing-guard hook does NOT police models inside a workflow review fan-out (it exempts review tasks, and workflow-spawn advisories are not surfaced to the orchestrator), so distribution is the SCRIPT AUTHOR's responsibility.
 - **Route SMART, not blindly — weigh BOTH limits.** Codex has its OWN usage limit; don't treat "use Codex" as an unconditional rule. If Codex is unavailable or rate-limited, DEGRADE immediately to a cheap Claude (Sonnet) so work continues — never strand the main agent. Do NOT retry Codex every turn: re-attempt only after the reset/`retry-after` time Codex reports, or — if none is given — after a backoff (give it time), not on the next turn. (deadly-loop and ship-it both gate the Critic seat on `args.codexAvailable` — a caller-supplied flag that fail-opens to true, NOT a functional probe; the coordinator must thread codex-availability.json's PATH-only result into it, same as `args.fableAvailable`, and a null Codex spawn at runtime is still the real backstop no matter what the flag says. Both scripts also now census seats — a dead Critic sets `deadSeats>0`/`degraded:true` and blocks `converged`, so a lost seat can never pass silently.)
-- **`codex-availability.json` sets the default.** When the `codex-availability` SessionStart hook's fact (`~/.anti-hall/codex-availability.json`) says `available:true`, default everyday implementation and correctness-review load to `codex:codex-rescue` rather than defaulting to Opus/Sonnet by habit — Opus/Sonnet is the fallback, not the first choice, whenever Codex is on PATH.
+- **`codex-availability.json` sets the default.** When the `codex-availability` SessionStart hook's fact (`~/.anti-hall/codex-availability.json`) says `available:true`, default everyday implementation and correctness-review load to `codex:codex-rescue` rather than defaulting to Opus by habit — Opus is the fallback for a review seat (Sonnet is never a review seat), not the first choice, whenever Codex is on PATH.
 - See `docs/KB-codex-vs-opus-coding.md` in the anti-hall source repository for the evidence base; the "Codex=apply/Opus=think" split is a routing heuristic, not a capability wall.
 
 **Five governance rules (always apply):**
@@ -56,7 +56,7 @@ is Opus — never a weaker/cheaper model.
 |---|---|---|---|
 | **Reviewer** | Opus (`model: "opus"`; Fable first when available) | `xhigh` (→ `high`; never `max` in loops) | correctness / architecture auditor |
 | **Auditor** | Opus (`model: "opus"`) | `high` | divergent: regression & coupling hunter |
-| **Critic** | Codex pinned to the **frontier** category, resolved from the live catalog (`codex:codex-rescue`; model resolved+pinned via the brief prefix, not the spawn's `model:` option) — unless Codex implemented the diff, then Opus/Sonnet | `xhigh` reasoning (→ `high`) | adversarial failure-mode hunter |
+| **Critic** | Codex pinned to the **frontier** category, resolved from the live catalog (`codex:codex-rescue`; model resolved+pinned via the brief prefix, not the spawn's `model:` option) — unless Codex implemented the diff, then Opus | `xhigh` reasoning (→ `high`) | adversarial failure-mode hunter |
 
 *Fable routing is RE-ENABLED (2026-07-12, owner call): the earlier policy-disable
 (2026-07-02, reported over-restrictive/refusal-prone by the community) is reversed now that
@@ -159,12 +159,12 @@ Dynamic Workflow scripts cannot import a shared JavaScript helper, so every new
 script must copy this null-check shape instead of re-deriving it:
 
 ```js
-async function reviewerSeat(brief, label) {
+async function reviewerSeat(brief, label, fableAvailable) {
   const primary = await agent(brief, {
     schema: VERDICT_SCHEMA,
     run_in_background: true,
     label,
-    model: 'sonnet',
+    model: fableAvailable ? 'fable' : 'opus', // flagship-only: never sonnet/haiku
     effort: 'xhigh',
   });
   if (primary) return primary;
@@ -479,13 +479,13 @@ different issues.
 
 ## Why cross-model beats same-model
 
-- **Diverse failure modes.** Sonnet, Opus, and Codex are trained on different
+- **Diverse failure modes.** Claude (Fable/Opus) and Codex are trained on different
   data with different objectives and architectures. They are wrong about *different*
   things, so a bug invisible to one is often obvious to another.
 - **Independent training → fewer shared blind spots.** Two instances of the same
   model share systematic blind spots (the same tokenizer quirks, the same
   reasoning shortcuts, the same training-data gaps). The TRIO mixes two distinct
-  Claude generations (Sonnet + Opus) AND a non-Claude model (Codex) — a
+  Claude tiers (Fable/Opus reviewers and Auditor) AND a non-Claude model (Codex) — a
   genuinely independent set of second opinions is the whole point of a debate.
 - **Reduced correlated confidence.** Same-model agents tend to agree confidently
   on the same wrong answer. A cross-model disagreement is a high-signal flag that
