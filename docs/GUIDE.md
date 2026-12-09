@@ -992,20 +992,29 @@ port. Neither installs it. It is a read-only window onto the local engine:
 
 a status-bar item for engine health, and a sidebar panel with engine health and
 version, what needs you (mesh inbox), agents, today's guard checks and blocks, AFK and
-auto-update state, settings and the release check. The Simple view shows state only;
-copy-command buttons appear only in the Advanced view.
+auto-update state, settings, and the commands to check for or install an update. The Simple
+view shows state only; copy-command buttons appear only in the Advanced view.
 
-- **Data.** The worker runs only a fixed list of read-only `ah-engine … --json` verbs
-  (`argvFor` in `orca-plugin/src/worker/engine.ts`). A forbidden-word list
-  (`set`, `reset`, `send`, `ack`, `afk`, `update`, …) and unit tests keep any write verb
-  out. The mesh inbox comes from `mesh read`, which opens the store read-only.
-- **No writes.** It changes no setting, runs no update, and sends, acknowledges or
-  decides nothing. To change something, copy the shown command (Advanced view) and run
-  it yourself. "Mark read" only keeps a local marker in the plugin's own storage. The
-  "Check for updates" button runs only the updater's release check.
+- **Data.** The worker runs only a fixed list of `ah-engine … --json` argv
+  (`argvFor` in `orca-plugin/src/worker/engine.ts`). A test reads the engine's command
+  registry (`plugins/anti-hall/engine/defaults/commands.toml`) and fails on any argv it does
+  not mark read-only (`read_only`, `read_only_args`, `read_only_flags`); a forbidden-word list
+  (`set`, `reset`, `send`, `ack`, `afk`, `update`, …) is a second check. The mesh inbox comes
+  from `mesh unread` and `mesh read`, which open the store read-only. `mesh roster --all` is
+  not a read-only form, so mailboxes show their id rather than a workspace title.
+- **Other programs.** The Orca CLI (`orca plugin list` / `orca plugin open`), only to show
+  the panel when you click the status-bar item, and `/usr/sbin/sysctl -n
+  kern.memorystatus_level` for free memory. Every call has a time limit, and one snapshot
+  spends at most 60 s on engine calls.
+- **No writes.** It changes no setting, never runs the updater (the registry marks `update`
+  as not read-only: even `ah-engine update --check` fetches the marketplace clone), and sends,
+  acknowledges or decides nothing. To change something, copy the shown command (Advanced
+  view) and run it yourself: `ah-engine update` for the plugin, `ah-hook update --channel
+  stable` / `--rollback` / `--check-release` for the engine binaries. Copied values are
+  shell-quoted. "Mark read" only keeps a local marker in the plugin's own storage.
 - **One Orca action.** `workspace:write` is used only to open a worktree you click.
 - **Codex.** The panel reads the one shared engine, so health, guard blocks,
-  settings, the mesh and the release check are the same whichever harness you run.
+  settings and the mesh are the same whichever harness you run.
   There is nothing to install on the Codex side.
 - **Load and check.** `orca plugin dev load orca-plugin`; `orca plugin validate
   orca-plugin` and `orca plugin test orca-plugin`. Details:

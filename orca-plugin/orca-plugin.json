@@ -4,7 +4,7 @@
   "id": "anti-hall",
   "name": "anti-hall",
   "version": "0.1.0",
-  "description": "A read-only window onto your local anti-hall engine in Orca's sidebar: health, what needs you, agents, guard blocks, mesh inbox and settings. It changes no anti-hall setting or state, sends nothing and decides nothing; a change is a command you copy. Its one Orca action (workspace:write) opens a worktree you click.",
+  "description": "A read-only window onto your local anti-hall engine in Orca's sidebar: health, what needs you, agents, guard blocks, mesh inbox and settings. It runs only the engine's registered read-only commands, the Orca CLI (plugin list/open, to show its panel) and /usr/sbin/sysctl (free memory). It changes no setting, sends and decides nothing; a change is a command you copy. Its one Orca action (workspace:write) opens a worktree you click.",
   "author": {
     "name": "Mohammed Talas / talas9",
     "url": "https://github.com/talas9"
@@ -159,13 +159,6 @@
         "default": 20,
         "minimum": 1,
         "maximum": 1440
-      },
-      {
-        "key": "autoCheckUpdates",
-        "title": "Check for engine updates on its own",
-        "description": "When on, opening the panel runs the updater's release check (`update --check-release`, which changes nothing) at most once an hour. The updater, not this plugin, contacts GitHub. Off by default: use Check for updates in the Updates view instead.",
-        "type": "boolean",
-        "default": false
       },
       {
         "key": "statusBar",

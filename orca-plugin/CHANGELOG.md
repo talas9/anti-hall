@@ -18,8 +18,8 @@ First release.
   memory, hook latency, error lines); the mesh queue and heartbeats; each live session's task
   window; a searchable settings list that shows changes from defaults.
 - **Status bar item:** `ah ✅ <version> · N need you`; a click opens the panel on the inbox.
-- **Read-only.** The worker runs only engine verbs registered as read-only, plus the updater's
-  release check on a click. Every change (a setting, AFK, an update or rollback) is a command the
+- **Read-only.** The worker runs only argv the engine's own registry marks read-only (a test
+  checks each one against `commands.toml`), and never the updater. Every change (a setting, AFK, an update or rollback) is a command the
   panel copies for you to run; "Mark read" is kept in the plugin's own storage. Its one Orca action
   is opening a done worktree you click.
 - Sample data mode, light and dark themes, keyboard navigation, reduced motion.

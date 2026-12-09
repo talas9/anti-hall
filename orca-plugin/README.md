@@ -57,7 +57,7 @@ you. Click it to open the panel on the inbox.
 This is a `trusted-worker` plugin: part of it is Node code that runs on your computer
 with your user account. It needs that profile because the data lives in the anti-hall engine and
 its files, which only a Node worker can reach; a `sandboxed-ui` panel cannot start a program or
-read a file. The worker runs exactly two programs, both only on this computer:
+read a file. The worker runs exactly three programs, all only on this computer:
 
 1. **The anti-hall engine** (setting `enginePath`, default `$HOME/.anti-hall/ah-engine/bin/ah-engine`),
    with these arguments and no others:
@@ -71,28 +71,34 @@ read a file. The worker runs exactly two programs, both only on this computer:
    | `query guard_blocks --window 1d --limit 1000 --json` | blocks (shown as "N+" when the engine says there are more) |
    | `mesh unread --json` (in a project folder) | unread mail counts |
    | `mesh read admin --last 30 --json` (in a project folder) | the owner mailbox's messages. The engine's registered read-only reader: it moves no cursor, so reading marks nothing |
-   | `mesh roster --all --json` | workspace titles behind the mailbox ids |
    | `query outcomes --window 1d --json` | guard decisions today, by outcome |
    | `query checks --window 1d --limit 500 --json` | per-check decision counts today |
-   | `update --check-release --channel stable --json` | **Check for updates** in the Updates view (the updater, not this plugin, asks GitHub for the newest release; it changes nothing). Runs on its own at most once an hour only if you turn on the `autoCheckUpdates` setting |
 
-   Nothing else. Every change the panel offers (a setting, AFK on or off, an update, a rollback, a
-   client update) is a **Copy command** button: the panel copies the `ah-engine …` command and you
+   Nothing else, and never the updater: the engine registers `update` as not read-only (even
+   `update --check` fetches the marketplace clone). Every change the panel offers (a setting, AFK on
+   or off, a plugin or engine update, a rollback) is a **Copy command** button: the panel copies the
+   `ah-engine …` or `ah-hook …` command and you
    run it in a terminal. anti-hall counts a person typing a command as consent, so the plugin never
    runs one on your behalf. "Mark read" on an inbox item or a mailbox message is kept in the
    plugin's own storage only; the engine's mailbox is never changed.
 
-   Every verb is one the engine registers as read-only: it changes no state. The list is fixed in
-   [`src/worker/engine.ts`](src/worker/engine.ts); its tests fail on any other argument (`set`,
-   `reset`, `afk`, `ack`, `--owner-force` and the updater's write forms included), and the worker
-   has no request handler that writes. The engine runs as a plain process with
+   Every argument list is a read-only form in the engine's own command registry
+   (`plugins/anti-hall/engine/defaults/commands.toml`: `read_only`, `read_only_args` or
+   `read_only_flags`). The list is fixed in [`src/worker/engine.ts`](src/worker/engine.ts); its tests
+   read that registry and fail on any argv it does not mark read-only, and on any forbidden word
+   (`set`, `reset`, `afk`, `ack`, `--owner-force`, `update` and more). The worker has no request
+   handler that writes. Without a read-only roster form, mailboxes show their own id, not a
+   workspace title, and none is marked as owing a reply. The engine runs as a plain process with
    a minimal environment (home, path, locale), never through a shell.
 2. **The Orca CLI** (setting `orcaCliPath`, default the one that ships with Orca), only when you
    click the status bar item: `orca plugin list --json` to find this plugin, then
    `orca plugin open <key> --panel anti-hall --json` to show the panel. Orca's plugin API has no
    call that opens a panel; its CLI does.
+3. **`/usr/sbin/sysctl -n kern.memorystatus_level`** (macOS), for the free-memory figure in engine
+   health. A read with no side effect.
 
-It runs nothing else.
+Each program runs with a time limit, and one snapshot spends at most 60 seconds on engine calls in
+all; calls left when it runs out are skipped and shown as timed out. It runs nothing else.
 
 ### Files it reads
 
@@ -123,7 +129,7 @@ None. The panel shows each anti-hall setting and the command to change it; you r
 | Capability | Why |
 | --- | --- |
 | `settings:own` | Its own settings below. |
-| `storage:own` | UI state only: the view you picked, which inbox items you marked read, and the last release check. |
+| `storage:own` | UI state only: the view you picked and which inbox items you marked read. |
 | `workspace:read` | Finds worktrees Orca reports done (for the inbox and the agent cards), and the project folders whose mesh mailbox to read; hears workspace changes to refresh. |
 | `workspace:write` | Only to open a done worktree when you click **Open worktree** (`workspace.open`, as clicking it in Orca's sidebar does). It renames, hides and runs nothing. |
 | `agent:read` | Hears agent status changes, to refresh the status bar and the panel. |

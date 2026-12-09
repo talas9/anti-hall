@@ -8,7 +8,7 @@ the update.
 
 ## Unreleased
 
-- **Orca panel (`orca-plugin/`, optional).** A read-only anti-hall panel for Orca's sidebar and status bar: engine health and version, what needs you, agents, guard blocks, mesh inbox, settings and the release check. It runs only fixed read-only `ah-engine … --json` verbs, changes no setting, and sends, acknowledges or decides nothing; a change is a command you copy. It is separate from the Claude plugin and the Codex port and reads the same engine for both. Docs: README, docs/GUIDE.md, llms.txt.
+- **Orca panel (`orca-plugin/`, optional).** A read-only anti-hall panel for Orca's sidebar and status bar: engine health and version, what needs you, agents, guard blocks, mesh inbox, settings and update commands to copy. It runs only `ah-engine … --json` forms the engine's registry marks read-only (a test checks each against `commands.toml`) and never the updater, changes no setting, and sends, acknowledges or decides nothing; a change is a command you copy. It is separate from the Claude plugin and the Codex port and reads the same engine for both. Docs: README, docs/GUIDE.md, llms.txt.
 
 ## 0.311.0
 
