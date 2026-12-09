@@ -564,9 +564,30 @@ value = "🟢 **GOOD POINT TO {clear} NOW**: handover saved at {path}. Task look
 doc = "The good-point line otherwise; {clear} the fresh-session command, {path} the handover path."
 value = "🟢 **GOOD POINT TO /compact NOW**: handover saved at {path}. /compact keeps working on the same task; {clear} if the next task is different."
 
+[ctxbudget.compact_window_env]
+doc = "Claude Code's auto-compact window variable (tokens, clamped to the model window), read from the hook's own environment. When it, or the percent override below, puts the compaction before the model window, the post-handover budget, the backstop and the nag step are sized against that compaction point. Not used on Codex."
+value = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+[ctxbudget.compact_pct_env]
+doc = "Claude Code's auto-compact percent override (1-100, a percent of the compact window), read from the hook's own environment; see compact_window_env."
+value = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+
+[ctxbudget.compact_margin_pct]
+doc = "How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known."
+value = 3
+unit = "percent"
+
+[ctxbudget.ah_window_model]
+doc = "The window name in the budget label when the compaction point is unknown: the model's context window."
+value = "context window"
+
+[ctxbudget.ah_window_compact]
+doc = "The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens."
+value = "{k}K compact window"
+
 [ctxbudget.ah_budget]
-doc = "The budget label of the gate; {b} is the budget percent, {tok} the token clause."
-value = "~{b}% of the context window{tok}"
+doc = "The budget label of the gate; {b} is the budget percent, {win} the window it is a percent of, {tok} the token clause."
+value = "~{b}% of the {win}{tok}"
 
 [ctxbudget.ah_budget_tokens]
 doc = "The token clause of the budget label; {k} is the budget in thousands of tokens."
@@ -669,8 +690,8 @@ doc = "The Jev integration the post-handover gate consults (detached, never chan
 value = "postHandoverGate"
 
 [ctxbudget.ah_jev_instructions]
-doc = "The question put to Jev about the user's request; {b} is the budget percent and {tok} the token estimate text."
-value = "The session is past its auto-handover threshold and a handover is saved. Does the user's request below fit in the remaining post-handover budget of about {b}% of the context window{tok} \u2014 e.g. a quick question, finishing the in-flight task, or spawning a separate workspace \u2014 rather than needing a fresh context?"
+doc = "The question put to Jev about the user's request; {b} is the budget percent, {win} the window it is a percent of and {tok} the token estimate text."
+value = "The session is past its auto-handover threshold and a handover is saved. Does the user's request below fit in the remaining post-handover budget of about {b}% of the {win}{tok} \u2014 e.g. a quick question, finishing the in-flight task, or spawning a separate workspace \u2014 rather than needing a fresh context?"
 
 [ctxbudget.ah_jev_tokens]
 doc = "Token estimate appended to the Jev question; {k} is thousands of tokens."

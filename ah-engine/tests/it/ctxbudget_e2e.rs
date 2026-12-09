@@ -597,3 +597,61 @@ fn a_codex_row_without_a_last_request_is_skipped() {
     let v = read_pct(&e).expect("a marker");
     assert!(v["pct"].is_null(), "{v}");
 }
+
+// ---- the post-handover budgets follow the compaction point (CLAUDE_CODE_AUTO_COMPACT_WINDOW) ----
+
+/// Run one prompt past a saved handover (`handoverPct`) at `tokens` of context and return the context the hook added.
+fn armed_gate(name: &str, window: (&str, &str), handover_pct: u32, tokens: u64, extra: &[(&str, &str)]) -> String {
+    let e = Env::new(name);
+    let map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
+    let tr = e.transcript(tokens);
+    std::fs::create_dir_all(e.dir.join("home/.anti-hall/auto-handover")).unwrap();
+    std::fs::write(e.dir.join("home/.anti-hall/auto-handover/e2e.json"), format!(r#"{{"fired":true,"firedPct":{handover_pct},"lastNagPct":{handover_pct},"handoverPct":{handover_pct}}}"#)).unwrap();
+    let mut env = vec![window];
+    env.extend(extra);
+    e.run("UserPromptSubmit", &map, &prompt(&tr), &env).1
+}
+
+const BACKSTOP: &str = "past the post-handover budget";
+const COMPACT_300K: (&str, &str) = ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000");
+
+/// A 1M model that compacts at 300000: the handover fired at 270000 (27%), the budget (5 points of the 300K window = 15K tokens)
+/// puts the backstop at 285000, before the compaction. Before the fix it sat at 27% + 5% of 1M = 320000, after the compaction.
+#[test]
+fn a_1m_model_with_a_300k_compact_window_backstops_before_the_compaction() {
+    let out = armed_gate("cw-1m-300k", BIG_WINDOW, 27, 290_000, &[COMPACT_300K]);
+    assert!(out.contains(BACKSTOP), "290K of a 300K compact window is past the backstop: {out:?}");
+    assert!(out.contains("~5% of the 300K compact window (~15K tokens)"), "the budget is stated against the compact window: {out:?}");
+    assert!(!out.contains("50K"), "no 50K claim when only 30K are left: {out:?}");
+    let out = armed_gate("cw-1m-300k-early", BIG_WINDOW, 27, 280_000, &[COMPACT_300K]);
+    assert!(!out.contains(BACKSTOP), "280K is inside the 15K budget: {out:?}");
+}
+
+/// A 200k model: the compact window clamps to the model window, so nothing changes with or without the variable.
+#[test]
+fn a_200k_model_keeps_its_budgets_whatever_the_compact_window() {
+    for (name, extra) in [("cw-200k-env", vec![COMPACT_300K]), ("cw-200k-none", vec![])] {
+        let out = armed_gate(name, WINDOW, 90, 192_000, &extra); // 96%: past 90 + 5
+        assert!(out.contains(BACKSTOP), "{name}: {out:?}");
+        assert!(out.contains("~5% of the context window (~10K tokens)"), "{name}: {out:?}");
+    }
+    let out = armed_gate("cw-200k-before", WINDOW, 90, 188_000, &[COMPACT_300K]); // 94%: inside the budget
+    assert!(!out.contains(BACKSTOP), "{out:?}");
+}
+
+/// The compact window unknown: the 1M model keeps the old numbers (backstop at 32%, a 50K budget); and Codex ignores the variable.
+#[test]
+fn an_unknown_compact_window_keeps_the_old_budgets() {
+    let out = armed_gate("cw-1m-none", BIG_WINDOW, 27, 290_000, &[]);
+    assert!(!out.contains(BACKSTOP), "29% is inside 27% + 5%: {out:?}");
+    assert!(out.contains("~5% of the context window (~50K tokens)"), "{out:?}");
+    let out = armed_gate("cw-1m-none-late", BIG_WINDOW, 27, 330_000, &[]);
+    assert!(out.contains(BACKSTOP), "33% is past 27% + 5%: {out:?}");
+}
+
+/// The percent override alone also names the compaction point: 1M model at 30% compacts at 300000.
+#[test]
+fn the_compact_percent_override_alone_sizes_the_budgets() {
+    let out = armed_gate("cw-pct", BIG_WINDOW, 27, 290_000, &[("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "30")]);
+    assert!(out.contains(BACKSTOP) && out.contains("300K compact window"), "{out:?}");
+}

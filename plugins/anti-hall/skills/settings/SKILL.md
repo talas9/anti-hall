@@ -247,6 +247,14 @@ DevSwarm workspace pass straight through. A measured backstop sends ONE reminder
 per handover once usage grows more than `gateBudgetPct` points past where the
 handover was saved: refresh the handover and offer to park the rest.
 
+**Sized against the compaction point (Claude only).** `gateBudgetPct` and `nagStepPct` are percents of the MODEL window. When the hook's
+environment names an earlier compaction (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, clamped to the model window, and/or
+`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), both are taken as percents of THAT compact window instead, and the backstop never fires later than
+`ctxbudget.compact_margin_pct` (3%) before it. On a 1M model that compacts at 300000, the budget is 5% of 300K = about 15K tokens
+(shown as "~5% of the 300K compact window (~15K tokens)"), the nag step is 15K tokens, and the backstop sits at 285000, before the
+compaction, not at 320000. On a 200k model, or when neither variable is set, nothing changes (5% of the model window, about 10K on 200k
+and 50K on 1M). Codex has no such variable: it keeps the model-window percents.
+
 **Decisive compact/clear prompt (v0.109.5, `decisivePrompt`, on by default).** At a
 turn-ending Stop point (the fire-once or the natural-pause nag in
 `auto-handover-pause-nag`), once this session's `HANDOVER*.md` exists and
