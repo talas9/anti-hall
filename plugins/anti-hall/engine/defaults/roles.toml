@@ -92,10 +92,6 @@ value = { gh = { issue = ["--title", "--body", "-t", "-b", "--message", "-m"], p
 doc = "#1289: programs that may stand as another simple command on a command line whose quoted text is exempt by roles.text_programs (`cd repo && git commit -m \"...\"`): they read no quoted text as a script. Any other program there voids the exemption."
 value = ["cd"]
 
-[roles.help_args]
-doc = "A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list."
-value = ["--help"]
-
 [roles.refuse_exit]
 doc = "Exit status of the command line when the caller's role may not run the verb."
 value = 77
@@ -107,22 +103,6 @@ value = { harness = { group = "devswarm", roles = ["subagent", "workspace", "cod
 [roles.owner_roles]
 doc = "The roles allowed to run a verb with one of its owner_args."
 value = ["codex", "main"]
-
-[roles.agent_owner_forms]
-doc = "Per engine verb: the arguments (`--flag`, also as `--flag=value`) that make a call owner-only for EVERY agent caller under EVERY harness, the main session included; only owner force (owner_force.flag, a typed owner prompt within owner_force.prompt_window_ms) lifts it, and a human in a plain terminal keeps it. Unlike owner_args these hold even where no harness locks owner verbs (`[role] owner_agent_lock`) and with the role guard switched off. `install-codex --global` rewrites the host's own global hook file, the source of the installed plugin root the role gate trusts (#1282), so an agent that ran it could choose the plugin that judges its own owner verbs; `--root` names the plugin root that file is pointed at."
-value = { install-codex = ["--global", "--root"] }
-
-[roles.agent_owner_home_verbs]
-doc = "Per verb of roles.agent_owner_forms: the folder it writes under the working directory. The call is the owner-only form also without any listed argument when that folder is the home's own (canonical paths, so a link to `~/.codex` counts, as does a link whose target is missing), or, when the working directory has no such folder, when the working directory is the home (`cd ~ && ah-engine install-codex` writes the same global hook file as `--global`). The command line judges this on the real working directory; the PreToolUse guard sees only the arguments, so such a forced call finds no grant and stays refused (use the flag)."
-value = { install-codex = ".codex" }
-
-[roles.msg_agent_owner_form]
-doc = "The refusal of a roles.agent_owner_forms call to an agent caller; {verb} is the verb. The owner-force hint is appended."
-value = "anti-hall engine: `{verb}` in this form rewrites the host's own hook settings, which name the plugin the role gate trusts, so an agent runs it only on the owner's request. To install into the home folder, name `--global`: a bare `install-codex` run from the home folder is refused the same way, and an owner-forced call is judged on its arguments."
-
-[roles.msg_agent_owner_form_untrusted]
-doc = "The refusal of the hook-writing verb to an agent caller when the role gate cannot trust the plugin it reads (the install record is stale or missing, #1282 R10); {verb} is the verb. No form is named: every form is refused until the record is refreshed. The owner-force hint is appended."
-value = "anti-hall engine: `{verb}` is refused to an agent in every form: the engine's install record is stale or missing (a plugin update moved the plugin folder), so the gate cannot tell which forms are owner-only. The owner refreshes the record with `ah-engine update` from a terminal."
 
 [roles.groups]
 doc = "The feature areas, in skill order. `skill` is the sub-skill name (the main skill is `engine`), `title` its heading, `brief` the one line the main skill shows, `use_when` the sentence that makes the host load the sub-skill (a skill's description is what triggers loading), `prefixes` the engine checks (guards) it covers by name prefix and `settings_prefixes` the switches it lists by `section.key` prefix (first area that matches wins; the rest go to `guards`)."
@@ -201,10 +181,6 @@ value = "---\nname: {name}\ndescription: \"{description}\"\n---\n\n"
 [roles.skill_labels]
 doc = "Labels the generated skills use. `roles_head` heads the role table, `verbs_head` the verb table, `guards_head` the guard list, `settings_head` the switches, `none` marks an empty cell, `yes` an allowed role, `self` a self-only role."
 value = { roles_head = "Roles", verbs_head = "Verbs", guards_head = "Guards", settings_head = "Switches", areas_head = "Feature areas", none = "-", table_head = "| Verb | What it does | Roles |\n|---|---|---|", yes = "yes", self_only = "self only", owner = "owner args", generated = "Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand.", roles_note = "Your role is in the note injected at session start. A role marked `*` in a Roles cell may only name its own workspace; owner args need the main session (or the Codex main seat).", more = "Details: the area skills above; the full reference is `ah-engine docs`." }
-
-[roles.tty_device]
-doc = "The device a process opens to prove it has a controlling terminal: the positive signal that a HUMAN (not a daemon or scheduled job, which have none) runs an owner call that may move the install record's plugin root (#1272). Absence of agent evidence alone never grants it."
-value = "/dev/tty"
 
 [metric.role_note_emitted]
 doc = "Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list)."

@@ -653,6 +653,38 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
+roles_owner.toml	3936	ad12f890247c693c0da6a05ab1197959c585edd1a5358c6f829f3eae1faf696f
+# ah-engine shipped defaults for the role gate settings added after the pinned roles.toml fallback was released (help_args, tty_device,
+# the agent owner-only forms and their refusal texts). They live here, not in roles.toml, so the pristine copy carries them: the engine
+# reads each by a literal key, and a pristine roles.toml (immutable by SHA) that lacks them would make the engine reject the fallback.
+# Format: see the header of engine.toml.
+
+[roles.help_args]
+doc = "A call whose ONLY arguments are in this list is a help request: the engine prints the usage and nothing else, so every role and the owner-verb lock let it pass (`ah-engine update --help`, `ah-hook update --help`). Only `--help` is listed: `-h` is a different option in some verbs. A subcommand form such as `defect rule --help` carries another word and is not exempt. The hook judge (`roles.helpOnly`) and the command line (`help_only` in roles.rs) read this one list."
+value = ["--help"]
+
+[roles.agent_owner_forms]
+doc = "Per engine verb: the arguments (`--flag`, also as `--flag=value`) that make a call owner-only for EVERY agent caller under EVERY harness, the main session included; only owner force (owner_force.flag, a typed owner prompt within owner_force.prompt_window_ms) lifts it, and a human in a plain terminal keeps it. Unlike owner_args these hold even where no harness locks owner verbs (`[role] owner_agent_lock`) and with the role guard switched off. `install-codex --global` rewrites the host's own global hook file, the source of the installed plugin root the role gate trusts (#1282), so an agent that ran it could choose the plugin that judges its own owner verbs; `--root` names the plugin root that file is pointed at."
+value = { install-codex = ["--global", "--root"] }
+
+[roles.agent_owner_home_verbs]
+doc = "Per verb of roles.agent_owner_forms: the folder it writes under the working directory. The call is the owner-only form also without any listed argument when that folder is the home's own (canonical paths, so a link to `~/.codex` counts, as does a link whose target is missing), or, when the working directory has no such folder, when the working directory is the home (`cd ~ && ah-engine install-codex` writes the same global hook file as `--global`). The command line judges this on the real working directory; the PreToolUse guard sees only the arguments, so such a forced call finds no grant and stays refused (use the flag)."
+value = { install-codex = ".codex" }
+
+[roles.msg_agent_owner_form]
+doc = "The refusal of a roles.agent_owner_forms call to an agent caller; {verb} is the verb. The owner-force hint is appended."
+value = "anti-hall engine: `{verb}` in this form rewrites the host's own hook settings, which name the plugin the role gate trusts, so an agent runs it only on the owner's request. To install into the home folder, name `--global`: a bare `install-codex` run from the home folder is refused the same way, and an owner-forced call is judged on its arguments."
+
+[roles.msg_agent_owner_form_untrusted]
+doc = "The refusal of the hook-writing verb to an agent caller when the role gate cannot trust the plugin it reads (the install record is stale or missing, #1282 R10); {verb} is the verb. No form is named: every form is refused until the record is refreshed. The owner-force hint is appended."
+value = "anti-hall engine: `{verb}` is refused to an agent in every form: the engine's install record is stale or missing (a plugin update moved the plugin folder), so the gate cannot tell which forms are owner-only. The owner refreshes the record with `ah-engine update` from a terminal."
+
+[roles.tty_device]
+doc = "The device a process opens to prove it has a controlling terminal: the positive signal that a HUMAN (not a daemon or scheduled job, which have none) runs an owner call that may move the install record's plugin root (#1272). Absence of agent evidence alone never grants it."
+value = "/dev/tty"
+
+|AH-END
+|AH-ENTRY-0
 routine.toml	36178	36b3a836cd58a5e3b783267e086db16f63808debb9407bbb3572e2fb946d66cb
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and

@@ -139,7 +139,15 @@ fn order_and_max_rules_decide_which_entries_run() {
     );
     assert_eq!(
         e.plan("skipped_max_rules"),
-        ["git-guard:audit", "devswarm-parent-reply-tracker", "devswarm-child-drain", "agent-reminders", "advisor-guard:pass", "afk-mode:post", "context-pct-writer"],
+        [
+            "git-guard:audit",
+            "devswarm-parent-reply-tracker",
+            "devswarm-child-drain",
+            "agent-reminders",
+            "advisor-guard:pass",
+            "afk-mode:post",
+            "context-pct-writer"
+        ],
         "{}",
         e.log()
     );
