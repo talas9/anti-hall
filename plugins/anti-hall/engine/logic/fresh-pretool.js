@@ -24,7 +24,8 @@ function fpStr(v) { return typeof v === 'string' ? v : ''; }
 // A shell command read as the shell (bash or zsh) splits it: {bare, words}. `bare` is the command with its quoted text taken out, for
 // the chain test and the allow-list match: a single-quoted string never expands, so it goes whole; a double-quoted one keeps only its
 // substitutions ($( ${ and `), so a substitution inside it is still seen; an escaped character goes. `words` are the words with their
-// quotes removed (what the program receives), for the argument test. Null when the quoting cannot be read safely: an unterminated
+// quotes removed (what the program receives), for the argument test. Every $ outside single quotes stays in `bare` (an expansion), so
+// a test can refuse a word whose text the shell would replace. Null when the quoting cannot be read safely: an unterminated
 // quote, or ANSI-C or locale quoting ($'...', $"...": escapes inside them could hide any character).
 function fpUnquote(cmd) {
   var out = '', words = [], word = null, i = 0, ch;
@@ -50,7 +51,7 @@ function fpUnquote(cmd) {
         if (ch === '\\') { add(cmd.charAt(i + 1)); i += 2; continue; }
         if (ch === '"') { i++; break; }
         if (ch === '`') out += ch;
-        if (ch === '$' && (cmd.charAt(i + 1) === '(' || cmd.charAt(i + 1) === '{')) out += ch + cmd.charAt(i + 1);
+        if (ch === '$') out += ch + (cmd.charAt(i + 1) === '(' || cmd.charAt(i + 1) === '{' ? cmd.charAt(i + 1) : '');
         add(ch); i++;
       }
       continue;
@@ -62,17 +63,35 @@ function fpUnquote(cmd) {
   return { bare: out, words: words };
 }
 
-// Whether a word is the argument `a`: the same word, `a=value`, or (a one-letter option such as -f) a cluster of short options that
-// holds its letter (-uf).
+// Whether a word is the argument `a`: the same word, `a=value`, (a one-letter option such as -f) a cluster of short options that
+// holds its letter (-uf), or (a long option) its abbreviation, as git and GNU tools take it: the word up to `=`, at least
+// ctxbudget.fresh_block_abbrev.min letters after `--`, starts `a`, unless it is a whole option of its own (fresh_block_abbrev.exact).
 function fpIsArg(w, a) {
   if (w === a || w.indexOf(a + '=') === 0) return true;
-  return /^-[A-Za-z]$/.test(a) && /^-[A-Za-z]+$/.test(w) && w.indexOf(a.charAt(1)) > 0;
+  if (/^-[A-Za-z]$/.test(a)) return /^-[A-Za-z]+$/.test(w) && w.indexOf(a.charAt(1)) > 0;
+  if (a.indexOf('--') !== 0 || w.indexOf('--') !== 0) return false;
+  var ab = cb.c('ctxbudget.fresh_block_abbrev'), name = w.split('=')[0];
+  return name.length - 2 >= ab.min && a.indexOf(name) === 0 && ab.exact.indexOf(name) < 0;
+}
+
+// Whether sed may run: fail closed (ctxbudget.fresh_block_sed): only its allowed options (each required one present), then exactly
+// one script word that is a read-only line range (allow_script_re), then file words; no option after the script (GNU sed reads
+// options anywhere) and no expansion in the command (the shell would replace the script the test reads).
+function fpSedAllowed(read) {
+  var sed = cb.c('ctxbudget.fresh_block_sed'), args = read.words.slice(1), j = 0;
+  if (ah.re.test(sed.expand_re, '', read.bare)) return false;
+  while (j < args.length && args[j].charAt(0) === '-') { if (sed.allow_opts.indexOf(args[j]) < 0) return false; j++; }
+  var opts = args.slice(0, j);
+  if (!sed.require_opts.every(function (o) { return opts.indexOf(o) >= 0; })) return false;
+  if (j >= args.length || !ah.re.test(sed.allow_script_re, '', args[j])) return false;
+  return args.slice(j + 1).every(function (w) { return w.charAt(0) !== '-'; });
 }
 
 // Whether the words of an allow-listed command hold an argument it may not take (ctxbudget.fresh_block_shell_deny: per command, the
-// longest matching key wins after `*`, which applies to all) or, for sed, a script with a writing or executing command
-// (ctxbudget.fresh_block_sed).
-function fpBadArgs(words) {
+// longest matching key wins after `*`, which applies to all), a forcing or deleting push refspec, or (sed) are not a read-only
+// line range (fpSedAllowed).
+function fpBadArgs(read) {
+  var words = read.words;
   var line = words.join(' '), deny = cb.c('ctxbudget.fresh_block_shell_deny'), bad = (deny['*'] || []).slice();
   Object.keys(deny).forEach(function (k) { if (k !== '*' && (line === k || line.indexOf(k + ' ') === 0)) bad = bad.concat(deny[k]); });
   var args = words.slice(1);
@@ -83,38 +102,7 @@ function fpBadArgs(words) {
     var refArgs = words.slice(ref.cmd.split(' ').length);
     if (refArgs.some(function (w) { return ref.prefixes.some(function (p) { return w.indexOf(p) === 0; }); })) return true;
   }
-  var sed = cb.c('ctxbudget.fresh_block_sed');
-  if (words[0] !== sed.cmd) return false;
-  var scripts = [], given = false;
-  var letters = function (opts) { return opts.filter(function (o) { return /^-[A-Za-z]$/.test(o); }).map(function (o) { return o.charAt(1); }); };
-  var denyLetters = letters(sed.deny_opts), scriptLetters = letters(sed.script_opts);
-  var inlineScript = function (w) {
-    for (var k = 0; k < sed.script_opts.length; k++) if (sed.script_opts[k].indexOf('--') === 0 && w.indexOf(sed.script_opts[k] + '=') === 0) return w.slice(sed.script_opts[k].length + 1);
-    return null;
-  };
-  for (var j = 0; j < args.length; j++) {
-    var w = args[j], inl = inlineScript(w);
-    if (sed.deny_opts.some(function (a) { return a.indexOf('--') === 0 && fpIsArg(w, a); })) return true;
-    if (inl !== null) { scripts.push(inl); given = true; continue; }
-    if (sed.script_opts.indexOf(w) >= 0) { scripts.push(args[j + 1] || ''); given = true; j++; continue; }
-    if (w.length > 1 && w.charAt(0) === '-' && w.charAt(1) !== '-') {
-      // a cluster of one-letter options: a refused letter is refused whatever follows it (-i.bak, -fs.sed); a script letter takes
-      // the rest of the word as its script, or the next word when it ends the cluster (-ne'1w x', -ne '1w x')
-      for (var k = 1; k < w.length; k++) {
-        var ch = w.charAt(k);
-        if (denyLetters.indexOf(ch) >= 0) return true;
-        if (scriptLetters.indexOf(ch) >= 0) {
-          if (k + 1 < w.length) scripts.push(w.slice(k + 1)); else { scripts.push(args[j + 1] || ''); j++; }
-          given = true;
-          break;
-        }
-      }
-      continue;
-    }
-    if (w.charAt(0) === '-') continue;
-    if (!given) { scripts.push(w); given = true; }
-  }
-  return scripts.some(function (s) { return ah.re.test(sed.bad_re, '', s.replace(new RegExp(sed.strip_re, 'g'), '')); });
+  return words[0] === cb.c('ctxbudget.fresh_block_sed').cmd && !fpSedAllowed(read);
 }
 
 // Whether the shell command is ONE allowed command: the done command (its exact verb, alone or with arguments) or one of
@@ -127,7 +115,7 @@ function fpShellAllowed(command) {
   var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
   var cmd = read.bare.replace(/\s+/g, ' ');
-  return cb.c('ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read.words);
+  return cb.c('ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
 }
 
 // Whether the call is one a child past its hard ceiling may still make.

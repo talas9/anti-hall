@@ -1018,8 +1018,12 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         sh("git push origin feat/x"),
         sh("ls"),
         sh("sed -n 1,5p a.js"),
-        sh("sed -n '/where/p' a.js"),
-        sh("sed -n -e 's/a/b/p' a.js"),
+        // final round: sed passes only as -n with one read-only line-range script (ctxbudget.fresh_block_sed.allow_script_re)
+        sh("sed -n '1,40p' a.js"),
+        sh("sed -n '$p' a.js"),
+        sh("sed -n '5,$p' a.js b.js"),
+        // a whole option that is also the start of a denied one is not its abbreviation (ctxbudget.fresh_block_shell_exact)
+        sh("git diff --text"),
         sh("git commit -m \"fix (x): y\""),
         sh("git push -u origin feat/x"),
         sh("git diff --stat"),
@@ -1030,8 +1034,6 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         sh("ls -lc"),
         sh("git push origin HEAD:feat/x"),
         sh("sed -n -n 1p a.js"),
-        sh("sed -n '/a\\/w/p' a.js"),
-        sh("sed -n 's/x/where/p' a.js"),
         // P2: a quoted summary may hold ; & |, and the bare verb (no arguments) is the done command too
         sh(&format!("{bare} --summary \"handover: a; b & c | d\"")),
         sh(&bare),
@@ -1102,6 +1104,22 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         sh("sed -n 's/a/b/w /tmp/o' a.js"),
         sh("sed -n 's/a\\/b/c/w /tmp/o' a.js"),
         sh("sed -n 's/[/]/x/w /tmp/o' a.js"),
+        // final round: sed fails closed: another delimiter, -I (macOS in place), -E, -e, an address, no -n, a late option,
+        // an unquoted expansion as the script
+        sh("sed -n 's|a|/|w /tmp/o' a.js"),
+        sh("sed -n -I '' 's/a/b/' a.js"),
+        sh("sed -n -E 's/a/b/w x' a.js"),
+        sh("sed -n -e 's/a/b/p' a.js"),
+        sh("sed -n '/where/p' a.js"),
+        sh("sed -n 's/x/y/p' a.js"),
+        sh("sed 1p a.js"),
+        sh("sed -n 1p a.js -i"),
+        sh("sed -n $x a.js"),
+        // final round: an abbreviated long option is the option it abbreviates
+        sh("git push --forc"),
+        sh("git push --mirr origin"),
+        sh("git commit --amen"),
+        sh("git diff --outp=x.patch"),
         // zsh (the Bash tool's shell on macOS): =(...) process substitution, glob qualifiers, ${...} flags
         sh("cat =(touch x)"),
         sh("ls *(e:'touch x':)"),
