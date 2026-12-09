@@ -6,13 +6,13 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased
-
-- **Orca panel (`orca-plugin/`, optional).** A read-only anti-hall panel for Orca's sidebar and status bar: engine health and version, what needs you, agents, guard blocks, mesh inbox, settings and update commands to copy. It runs only `ah-engine … --json` forms the engine's registry marks read-only (a test checks each against `commands.toml`) and never the updater, changes no setting, and sends, acknowledges or decides nothing; a change is a command you copy. It is separate from the Claude plugin and the Codex port and reads the same engine for both. Docs: README, docs/GUIDE.md, llms.txt.
-
 ## 0.311.0
 
 Ships engine 0.3.54 (with hook client `ah-hook` 0.3.2). Engine versions 0.3.44 to 0.3.53 were development builds and were never published; all their changes ship in 0.3.54. Highlights:
+
+### Orca panel
+
+- **Orca panel (`orca-plugin/`, optional).** A read-only anti-hall panel for Orca's sidebar and status bar: engine health and version, what needs you, agents, guard blocks, mesh inbox, settings and update commands to copy. It runs only `ah-engine … --json` forms the engine's registry marks read-only (a test checks each against `commands.toml`) and never the updater, changes no setting, and sends, acknowledges or decides nothing; a change is a command you copy. It is separate from the Claude plugin and the Codex port and reads the same engine for both. Docs: README, docs/GUIDE.md, llms.txt (#1367).
 
 ### Context size and session rotation
 
@@ -54,6 +54,7 @@ Ships engine 0.3.54 (with hook client `ah-hook` 0.3.2). Engine versions 0.3.44 t
 ### Tasks, nudges and usage
 
 - The task guards read every native task-store directory of a session (a loss-free union, de-duplicated by id and subject) instead of the first that exists, and the index is written beside the real list (#1348).
+- TaskCreate no longer deadlocks between the task-window drift check and the saved-record refusal: both use one native task identity. A create of a task that is already live under another number is refused with "T-n is live as T-m" (#1368).
 - The task-pair guard no longer loops against the task window hook (#1278), and the task-window and pair guards no longer deadlock in a cwd without git (#1335).
 - A recorded nudge answer clears the Stop block (#1234, #430); nudges for ghost and compiling agents can be cleared (#1323, #1327).
 - Limit-conserve follows the session's config dir and account (#1340); usage states are explicit, with one notice per state change (#1341, #1342). The Codex quota cache recovers after a limit reset (#1250).
@@ -61,17 +62,18 @@ Ships engine 0.3.54 (with hook client `ah-hook` 0.3.2). Engine versions 0.3.44 t
 
 ### Engine and hook client
 
+- `ah-engine version` (and any command run on a fresh install with no plugin root and no cache) no longer aborts with a stack overflow: the plugin-root lookup reads no setting, which ended a recursion through the defaults loader (#1369).
 - New `ah-engine diag errors [--since] [--json]` groups every local engine error source (#1233).
 - Daemon requests carry the peer pid, so reader identity never falls back to the daemon (#1248).
 - Hook client: auto-update, a real `--force`, help exempt from the owner lock and a quoted-text guard fix (#1291).
 - CPU and memory budgets re-based on measured data (#1308); evidence cache and walk memory accounting fixed (#1298); `ah.re.find` returns null on no match (#1285).
 - Engine-rules and engine-guards skill size budgets and an external flag registry (#1313, #1326); two undocumented metrics documented (#1320); test environments isolated and nudge refusals handled correctly (#1266).
-- Dependencies: `rquickjs` 0.15.0 (#1218, #1219); `rustix` 1.1.6 for RUSTSEC-2026-0486 (#1212).
+- Dependencies: `rquickjs` 0.15.0 (#1218, #1219); `rustix` 1.1.6 for RUSTSEC-2026-0486 (#1212); `serde_json` 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659 (#1352); `serde`, `serde_core` and `serde_derive` 1.0.230, off the yanked 1.0.229 (#1355).
 
 ### Docs, CI and tests
 
-- Docs drift fixed (#1220); KB of Orca releases 1.4.281-1.4.291 (#1265).
-- CI and test fixes (#1224, #1231, #1237, #1238, #1249, #1293).
+- Docs drift fixed (#1220, #1337); KB of Orca releases 1.4.281-1.4.291 (#1265); the docs-site nav lists the Orca releases KB (#1352).
+- CI and test fixes (#1224, #1231, #1237, #1238, #1249, #1293, #1354).
 
 ## 0.310.0
 
