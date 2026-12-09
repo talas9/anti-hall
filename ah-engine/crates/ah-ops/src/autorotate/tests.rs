@@ -88,7 +88,19 @@ esac
     }
 
     fn run(&self, now: u64, enabled: bool) -> Vec<Done> {
-        run(&self.home, now, enabled, 60_000, &self.base_env()).expect("the lock is free")
+        self.run_cap(now, enabled, 2)
+    }
+
+    fn run_cap(&self, now: u64, enabled: bool, max_per_hour: u64) -> Vec<Done> {
+        run(&self.home, now, enabled, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
+    }
+
+    /// `n` ledger lines of `outcome_key`, written `age` ms before NOW.
+    fn ledger(&self, outcome_key: &str, n: usize, age: u64) {
+        let dir = dir_of(&self.home);
+        std::fs::create_dir_all(&dir).unwrap();
+        let row = json!({"ts": NOW - age, "outcome": outcome(outcome_key), "chatId": ID, "requestedAt": 0, "detail": ""}).to_string();
+        std::fs::write(dir.join(defaults::text("auto_rotate.ledger_file")), format!("{row}\n").repeat(n)).unwrap();
     }
 }
 
@@ -275,4 +287,24 @@ fn a_send_that_died_mid_call_is_in_doubt_not_failed_and_is_still_verified() {
     assert_eq!(f.sends().len(), 1);
     let later = crate::health::now_ms() + 120_000;
     assert_eq!(f.run(later, true)[0].outcome, outcome("unverified"));
+}
+
+#[test]
+fn the_executor_rechecks_the_per_hour_cap_and_failed_attempts_count_toward_it() {
+    // (ledger outcome, lines, age ms, expected): sends and failed or in-doubt attempts in the window fill the cap; old ones and refusals do not
+    for (key, n, age, expect) in [
+        ("sent", 2, 60_000, "skipped_cap"),
+        ("send_failed", 2, 60_000, "skipped_cap"),
+        ("in_doubt", 2, 60_000, "skipped_cap"),
+        ("sent", 1, 60_000, "sent"),
+        ("sent", 2, 4_000_000, "sent"),
+        ("busy", 5, 60_000, "sent"),
+    ] {
+        let f = Fixture::new(&format!("cap-{key}-{n}-{age}"), "done");
+        f.ledger(key, n, age);
+        f.request(NOW - 1000);
+        let out = f.run_cap(NOW, true, 2);
+        assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome(expect)], "{key} x{n} {age}: {out:?}");
+        assert_eq!(f.sends().len(), usize::from(expect == "sent"), "{key} x{n} {age}: {:?}", f.calls());
+    }
 }

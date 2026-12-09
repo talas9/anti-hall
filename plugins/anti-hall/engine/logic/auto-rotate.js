@@ -39,16 +39,16 @@ function arObject(rel) {
   try { var o = JSON.parse(raw); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; }
 }
 
-// Sends the ledger records in the cap window (the executor appends one line per outcome).
+// The attempts (auto_rotate.cap_outcomes: sends, failed and in-doubt sends) the ledger records in the cap window (the executor appends one line per outcome).
 function arSentInWindow(now) {
   var lines = ah.fs.tailLines(ah.home() + '/' + arDir() + '/' + arC('auto_rotate.ledger_file'), ah.cfgNum('auto_rotate.ledger_tail_bytes'), false);
   if (!lines) return 0;
-  var win = ah.cfgNum('auto_rotate.cap_window_ms'), sent = arC('auto_rotate.outcomes').sent, n = 0;
+  var win = ah.cfgNum('auto_rotate.cap_window_ms'), words = arC('auto_rotate.outcomes'), counted = arC('auto_rotate.cap_outcomes').map(function (k) { return words[k]; }), n = 0;
   for (var i = 0; i < lines.length; i++) {
     if (!lines[i]) continue;
     var r = jx.parse(lines[i]);
     if (r.unsure || r.invalid || !jx.isObj(r.v)) continue;
-    if (r.v.outcome === sent && typeof r.v.ts === 'number' && now - r.v.ts < win) n++;
+    if (counted.indexOf(r.v.outcome) >= 0 && typeof r.v.ts === 'number' && now - r.v.ts < win) n++;
   }
   return n;
 }

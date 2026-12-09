@@ -63,8 +63,9 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     let enabled =
         env.switch("auto_rotate.set_enabled") && !crate::checks::guardkit::settings::is_skipped(&env.settings, defaults::text("auto_rotate.skip_name"));
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
+    let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
     let base: HashMap<String, String> = std::env::vars().collect();
-    let Some(out) = run(&home, env.now_ms, enabled, verify_ms, &base) else {
+    let Some(out) = run(&home, env.now_ms, enabled, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
             println!("{}", json!({"busy": true, "detail": busy}));
@@ -86,7 +87,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
 
 /// Handle every due request and every unconfirmed send once, under the run lock. `None` when another run holds the lock.
 /// `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
-pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
+pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
     let dir = dir_of(home);
     crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: the lock and record writes below fail and say so
     let held = nodelock::acquire(&dir.join(defaults::text("auto_rotate.lock_file")).to_string_lossy(), lock_params())?;
@@ -103,7 +104,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, base_env: &H
         if (now_ms as f64) < due {
             continue;
         }
-        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, base_env, &mut handled, &handled_path);
+        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
         record(&dir, &done, at, now_ms);
         handled.insert(id, json!(at));
         out.push(done);
@@ -131,7 +132,7 @@ fn unconfirmed(m: Option<&Map<String, Value>>) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)] // one request, its facts and the clock: splitting them would only rename the arguments
-fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, now_ms: u64, enabled: bool, base_env: &HashMap<String, String>, handled: &mut Map<String, Value>, handled_path: &Path) -> Done {
+fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, now_ms: u64, enabled: bool, max_per_hour: u64, base_env: &HashMap<String, String>, handled: &mut Map<String, Value>, handled_path: &Path) -> Done {
     let done = |key: &str, detail: String| Done { id: id.to_string(), outcome: outcome(key), detail };
     if !enabled {
         return done("off", String::new());
@@ -147,6 +148,10 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     }
     if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
         return done("cancelled", String::new());
+    }
+    // the per-hour cap again, at send time (a failed attempt counts too): the Stop check's count may be stale by now
+    if attempts_in_window(dir, now_ms) >= max_per_hour {
+        return done("skipped_cap", String::new());
     }
     let handover = req.get("handover").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute() && Path::new(p).is_file());
     let Some(handover) = handover else { return done("marker_failed", defaults::text("auto_rotate.msg_no_handover").to_string()) };
@@ -219,6 +224,26 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
         done("send_failed", why(&sent))
     }
+}
+
+/// How many ledger lines in the cap window carry an outcome of `auto_rotate.cap_outcomes` (the tail of the ledger only).
+fn attempts_in_window(dir: &Path, now_ms: u64) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(dir.join(defaults::text("auto_rotate.ledger_file"))) else { return 0 };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let tail = defaults::num("auto_rotate.ledger_tail_bytes");
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(len.saturating_sub(tail))).and_then(|_| f.read_to_end(&mut buf)).is_err() {
+        return 0;
+    }
+    let counted: Vec<String> = defaults::list("auto_rotate.cap_outcomes").iter().map(|k| outcome(k)).collect();
+    let window = defaults::num("auto_rotate.cap_window_ms");
+    String::from_utf8_lossy(&buf)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v.get("outcome").and_then(Value::as_str).is_some_and(|o| counted.iter().any(|c| c == o)))
+        .filter(|v| v.get("ts").and_then(Value::as_u64).is_some_and(|ts| now_ms.saturating_sub(ts) < window))
+        .count() as u64
 }
 
 /// The modification time of a file in ms since the epoch.

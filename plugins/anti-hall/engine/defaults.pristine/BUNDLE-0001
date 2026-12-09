@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	15768	6652d7401f7144dc5beb5354c0e64968839a7c6f767bfe12a59cbe9452be457c
+auto_rotate.toml	16111	a3bb17f2961c498f111261725bfc6b13e479079268adff6211d96d2d603d73fd
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
@@ -348,6 +348,10 @@ doc = "handover-resume uses a rotation marker only within this age of the send, 
 value = 900000
 unit = "ms"
 min = 1000
+
+[auto_rotate.cap_outcomes]
+doc = "The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour: every attempt that may have reached the chat, a failed or in-doubt send included, so a failing send cannot repeat without bound. Counted by the Stop check and again by the executor."
+value = ["sent", "send_failed", "in_doubt"]
 
 [auto_rotate.cap_window_ms]
 doc = "The window the per-hour cap counts sends in."

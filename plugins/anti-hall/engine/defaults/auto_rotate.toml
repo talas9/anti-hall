@@ -199,6 +199,10 @@ value = 900000
 unit = "ms"
 min = 1000
 
+[auto_rotate.cap_outcomes]
+doc = "The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour: every attempt that may have reached the chat, a failed or in-doubt send included, so a failing send cannot repeat without bound. Counted by the Stop check and again by the executor."
+value = ["sent", "send_failed", "in_doubt"]
+
 [auto_rotate.cap_window_ms]
 doc = "The window the per-hour cap counts sends in."
 value = 3600000

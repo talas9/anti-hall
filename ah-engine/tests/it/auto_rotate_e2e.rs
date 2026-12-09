@@ -43,6 +43,7 @@ enum Break {
     StaleHandover,
     TerminalSurface,
     CapReached,
+    CapByFailures,
     Skipped,
 }
 
@@ -158,6 +159,10 @@ esac
             let row = serde_json::json!({"ts": now - 60_000, "outcome": "sent", "chatId": ID, "requestedAt": 0, "detail": ""}).to_string();
             std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
         }
+        if brk == Break::CapByFailures {
+            let row = serde_json::json!({"ts": now - 60_000, "outcome": "send_failed", "chatId": ID, "requestedAt": 0, "detail": "x"}).to_string();
+            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
+        }
         if brk == Break::Skipped {
             std::fs::write(self.home().join(".anti-hall/skip.json"), serde_json::json!({"auto-rotate": now + 3_600_000}).to_string()).unwrap();
         }
@@ -246,7 +251,7 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
 
 #[test]
 fn each_failing_condition_sends_nothing() {
-    for brk in [Break::SwitchOff, Break::RunningAgent, Break::HeadlessChild, Break::AgentOutsideWindow, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::Skipped] {
+    for brk in [Break::SwitchOff, Break::RunningAgent, Break::HeadlessChild, Break::AgentOutsideWindow, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::CapByFailures, Break::Skipped] {
         let e = Env::new(&format!("{brk:?}"), brk);
         e.stop(brk);
         let out = e.job(brk);

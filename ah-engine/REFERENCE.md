@@ -14512,6 +14512,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.act_ok` | `ok` |  |  | The action-log outcome of a send the harness accepted. |
 | `auto_rotate.auto_kind` | `rotate` |  |  | The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml). |
 | `auto_rotate.cancel_slack_ms` | `10000` |  | ms | A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request. |
+| `auto_rotate.cap_outcomes` | `sent, send_failed, in_doubt` |  |  | The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour: every attempt that may have reached the chat, a failed or in-doubt send included, so a failing send cannot repeat without bound. Counted by the Stop check and again by the executor. |
 | `auto_rotate.cap_window_ms` | `3600000` |  | ms | The window the per-hour cap counts sends in. |
 | `auto_rotate.chat_kind` | `chat` |  |  | The agent kind (`agent list`, harness field `kind`) the clear may target. |
 | `auto_rotate.detail_cap` | `300` |  |  | The most characters of a failure detail kept in a ledger line or log. |
