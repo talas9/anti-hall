@@ -606,7 +606,11 @@ fn armed_gate(name: &str, window: (&str, &str), handover_pct: u32, tokens: u64, 
     let map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
     let tr = e.transcript(tokens);
     std::fs::create_dir_all(e.dir.join("home/.anti-hall/auto-handover")).unwrap();
-    std::fs::write(e.dir.join("home/.anti-hall/auto-handover/e2e.json"), format!(r#"{{"fired":true,"firedPct":{handover_pct},"lastNagPct":{handover_pct},"handoverPct":{handover_pct}}}"#)).unwrap();
+    std::fs::write(
+        e.dir.join("home/.anti-hall/auto-handover/e2e.json"),
+        format!(r#"{{"fired":true,"firedPct":{handover_pct},"lastNagPct":{handover_pct},"handoverPct":{handover_pct}}}"#),
+    )
+    .unwrap();
     let mut env = vec![window];
     env.extend(extra);
     e.run("UserPromptSubmit", &map, &prompt(&tr), &env).1
