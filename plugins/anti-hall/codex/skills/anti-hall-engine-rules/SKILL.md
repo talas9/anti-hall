@@ -5,7 +5,7 @@ description: "Use when an anti-hall block or nudge names a rule, or you need the
 
 # Rules
 
-Every rule the engine states (enforced, or marked instruction only), with what, why and what to do instead.
+Every rule the engine states (enforced or instruction only): what, why, what to do instead.
 
 ## Rules the engine states
 
@@ -155,6 +155,8 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `task_window.drift` (skill, `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet. Instead: TaskCreate subject="..." (load the saved window first)
 - `task_window.import` (skill, `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded
 - `task_window.backlog_dup` (skill, `guards.taskWindow`): a backlog line already exists (task ...). Instead: TaskUpdate taskId=... with the new backlog subject
+- `task_window.backlog_unsaved` (skill, `guards.taskWindow`): T-... could not be saved to the backlog store (the write failed; window .../...). Instead: keep T-... in your own notes and create it again when a window slot frees.
+- `task_window.save_failed_window` (skill, `guards.taskWindow`): T-... was not saved to the task store (the write failed; window .../...); the create goes through unsaved. Instead: run from a git checkout so the store can be written.
 - `cache_wait.bash` (skill): this call waits ..., past the ...s cache limit: .... Instead: split the wait into parts of ...s or less and re-issue until done.
 - `cache_wait.tool` (skill): ... waits ... in one call, past the ...s cache limit. Instead: lower the deadline to ...s or less and re-issue until done.
 - `edit_guard.foreign` (skill): ... of a new handover outside .anti-hall/handovers/ is not allowed. Why: Handovers live under .anti-hall/handovers/<date>/<session>/, where resume finds them. Instead: write it yourself at ....

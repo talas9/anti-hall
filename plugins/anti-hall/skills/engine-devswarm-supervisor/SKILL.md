@@ -5,7 +5,7 @@ description: "Use when tuning or checking the DevSwarm supervisor sweep (auto-ar
 
 # DevSwarm supervisor
 
-The DevSwarm supervisor sweep: auto-archive, pokes, app sync, retention, reconcile and housekeeping.
+The supervisor sweep: auto-archive, pokes, app sync, retention, reconcile, housekeeping.
 
 ## Switches
 
@@ -29,6 +29,8 @@ The DevSwarm supervisor sweep: auto-archive, pokes, app sync, retention, reconci
 - `devswarm.nudgeMaxAttempts` = 2: Max nudge attempts before escalation
 - `devswarm.appSync` = true: Supervisor app-DB sync: apply the DevSwarm app database (archive state, names, drift) every tick
 - `devswarm.childGateRetentionDays` = 14: Days a per-session child-gate state file is kept before the housekeeping/doctor sweep removes it
+- `devswarm_sup.dryRun.retention` = false: Retention dry run (writes nothing)
+- `devswarm_sup.dryRun.verdicts` = false: Liveness sweep dry run (writes nothing)
 - `devswarm.housekeepingSweep` = "auto": Supervisor disk-hygiene sweep (reaped logs, child-gate state); only "off" disables it
 - `devswarm.housekeepingSweepSec` = 3600: Seconds between housekeeping sweeps, floor 300
 - `devswarm.idleSec` = 900: Supervisor idle threshold (sec)
@@ -41,7 +43,10 @@ The DevSwarm supervisor sweep: auto-archive, pokes, app sync, retention, reconci
 - `devswarm.reconcileSweepSec` = 900: Interval (sec) for the reconcile sweep, floor 300s
 - `devswarm.retention.archive` = true: Write pruned bodies to the gzip archive first (restorable via `ah-engine mesh retention restore`)
 - `devswarm.retention.archiveMaxMB` = 0: Archive size cap (MB); 0 (default) = never evict; above a set cap the oldest archive months are...
+- `devswarm_sup_env.retention_budget_ms` = 5000: Time budget of one store's tombstoning batches (environment only, as in Node:...
+- `devswarm_sup.retention.capAlone` = false: Owner-gated (OFF by default)
 - `devswarm.retention.days` = 30: Days of message bodies kept before archive+prune; 0 = retention off
+- `devswarm_sup.retention.foldAlone` = false: Owner-gated (OFF by default)
 - `devswarm.retention.keepPerPartition` = 200: Newest messages per partition that are never pruned (age or size)
 - `devswarm.retention.maxStoreMB` = 100: Store size limit (MB): above it, oldest bodies are pruned regardless of age; 0 = no limit
 - `devswarm.supervisorSweepBudgetMs` = 20000: Time budget (ms) for one supervisor sweep pass

@@ -2346,6 +2346,10 @@ value = "keep T-{n} in your own notes and create it again when a window slot fre
 doc = "Block (GH #1331): the task is headed for the backlog (the window has no free slot) and the save failed (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
 value = "T-{n} could not be saved to the backlog store (the write failed; window {open}/{max})."
 
+[task_window.instead_backlog_unsaved]
+doc = "Do instead when the backlog save failed (GH #1331); `{n}` the task."
+value = "keep T-{n} in your own notes and create it again when a window slot frees."
+
 [task_window.what_save_failed_window]
 doc = "Notice (GH #1331): the task has a free window slot, the save to the task store failed, and the create goes through unsaved; `{n}` the task, `{open}` the live window count, `{max}` the window size. Names the cause."
 value = "T-{n} was not saved to the task store (the write failed; window {open}/{max}); the create goes through unsaved."

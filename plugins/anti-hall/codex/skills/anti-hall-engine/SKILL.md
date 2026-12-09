@@ -13,7 +13,7 @@ The anti-hall engine (`ah-engine`) runs the guards and the state behind anti-hal
 - Questions, advisor and AFK (`$anti-hall-engine-ask-afk`): Questions to the owner, the advisor requirement and AFK mode.
 - Claims and notices (`$anti-hall-engine-claims`): API, claim, Stop and plan checks, notices.
 - DevSwarm (`$anti-hall-engine-devswarm`): The DevSwarm role, gate and wake guards.
-- DevSwarm supervisor (`$anti-hall-engine-devswarm-supervisor`): The DevSwarm supervisor sweep: auto-archive, pokes, app sync, retention, reconcile and housekeeping.
+- DevSwarm supervisor (`$anti-hall-engine-devswarm-supervisor`): The supervisor sweep: auto-archive, pokes, app sync, retention, reconcile, housekeeping.
 - Doctor and repair (`$anti-hall-engine-doctor`): Health check, repair, migrations and capability scans.
 - Git and GitHub (`$anti-hall-engine-github`): Git, merge and release guards.
 - Guards (`$anti-hall-engine-guards`): What the automatic guards check and how to read a block.
@@ -22,7 +22,7 @@ The anti-hall engine (`ah-engine`) runs the guards and the state behind anti-hal
 - Process, resource and disk watch (`$anti-hall-engine-processes`): Leftover processes, runaway CPU or memory and low disk space.
 - Reply length (`$anti-hall-engine-replies`): The final-reply length guard (R-style) and its limits.
 - Resources and state (`$anti-hall-engine-resources`): Daemon status, metrics, backups, schedules and limits.
-- Rules (`$anti-hall-engine-rules`): Every rule the engine states (enforced, or marked instruction only), with what, why and what to do instead.
+- Rules (`$anti-hall-engine-rules`): Every rule the engine states (enforced or instruction only): what, why, what to do instead.
 - Settings and Jev (`$anti-hall-engine-settings`): Settings switches, the generated reference and the Jev classifier.
 - Tasks and dispatch (`$anti-hall-engine-tasks`): Task-list, task-lifecycle and dispatch guards.
 

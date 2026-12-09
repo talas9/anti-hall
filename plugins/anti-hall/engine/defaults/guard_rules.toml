@@ -178,6 +178,8 @@ value = [
   { id = "task_window.drift", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_drift" },
   { id = "task_window.import", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_import" },
   { id = "task_window.backlog_dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_dup" },
+  { id = "task_window.backlog_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_unsaved" },
+  { id = "task_window.save_failed_window", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_save_failed_window" },
   { id = "cache_wait.bash", setting = "", tier = "skill", source = "cache_wait.msg_what_bash" },
   { id = "cache_wait.tool", setting = "", tier = "skill", source = "cache_wait.msg_what_tool" },
   { id = "edit_guard.foreign", setting = "", tier = "skill", source = "edit_guard.msg_foreign_what" },
