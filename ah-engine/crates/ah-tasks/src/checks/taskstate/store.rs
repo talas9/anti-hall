@@ -42,6 +42,7 @@ pub fn statuses(home: &str, session: &str) -> Option<Vec<String>> {
         if files.len() > max_files {
             return None;
         }
+        let mut here: Vec<String> = Vec::new(); // a copy in an EARLIER directory is dropped; two files of one directory are both kept
         for e in files {
             let mut raw = Vec::new();
             if std::fs::File::open(e.path()).and_then(|f| f.take(max_bytes).read_to_end(&mut raw)).is_err() {
@@ -53,12 +54,15 @@ pub fn statuses(home: &str, session: &str) -> Option<Vec<String>> {
                 Some(Value::Number(n)) => n.to_string(),
                 _ => continue,
             };
+            let key = format!("{id}\u{0}{}", rec.get(subject_field).and_then(Value::as_str).unwrap_or_default());
             if let Some(status) = rec.get(status_field).and_then(Value::as_str)
-                && seen.insert(format!("{id}\u{0}{}", rec.get(subject_field).and_then(Value::as_str).unwrap_or_default()))
+                && !seen.contains(&key)
             {
+                here.push(key);
                 out.push(status.to_lowercase());
             }
         }
+        seen.extend(here);
     }
     (!out.is_empty()).then_some(out)
 }

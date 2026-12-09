@@ -225,7 +225,9 @@ function prgByIdTasks(p, home) {
       seen = true;
       var recs = prgDirRecords(dirs[i]);
       if (recs === null) return null;
-      recs.forEach(function (r) { var key = r.id + '\u0000' + r.subject; if (!Object.prototype.hasOwnProperty.call(ids, key)) { ids[key] = true; out.push(r); } });
+      var fresh = {};
+      recs.forEach(function (r) { var key = r.id + '\u0000' + r.subject; if (!Object.prototype.hasOwnProperty.call(ids, key)) { fresh[key] = true; out.push(r); } });
+      Object.keys(fresh).forEach(function (k) { ids[k] = true; }); // a copy in an EARLIER directory is dropped; two files of one directory are kept (an id that is not unique stays unclear)
     }
     if (seen) return out;
   }

@@ -862,7 +862,9 @@ var tk = {
       // nothing and is not a store, so the transcript still answers when no other directory lists; a caller that counts gaps sees them.
       if (here.length === 0 && bad > 0) continue;
       listed = true;
-      here.forEach(function (t) { var key = t.id + '\u0000' + t.content; if (!Object.prototype.hasOwnProperty.call(seen, key)) { seen[key] = true; out.push(t); } });
+      var fresh = {};
+      here.forEach(function (t) { var key = t.id + '\u0000' + t.content; if (!Object.prototype.hasOwnProperty.call(seen, key)) { fresh[key] = true; out.push(t); } });
+      Object.keys(fresh).forEach(function (k) { seen[k] = true; }); // only a copy in an EARLIER directory is dropped; two files of one directory stay (the caller reads a repeated id as unclear)
     }
     return listed ? out : null;
   },
