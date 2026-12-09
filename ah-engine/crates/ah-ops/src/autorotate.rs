@@ -199,7 +199,8 @@ fn handle(
     if !defaults::list("auto_rotate.idle_states").contains(&state) {
         return done("busy", state.to_string());
     }
-    // an earlier send of this chat that nothing confirmed yet (a run killed after its send leaves exactly this): never a second clear
+    // an earlier marker of this chat still `pending` (written, send not finished: a run killed between the two) or `sent` (the send went
+    // out, nothing confirmed yet): never a second clear. A `failed` marker (a failed send or a failed handled write) does not count
     let marker_path = dir.join(file_name("auto_rotate.marker_prefix", id));
     let earlier = read_object(&marker_path);
     let (status_pending, status_sent) = (status("pending"), status("sent"));
@@ -221,7 +222,16 @@ fn handle(
     // the request is recorded as handled BEFORE the send (atomic write): a run killed anywhere after this point never sends it again
     handled.insert(id.to_string(), json!(at));
     if write_file(handled_path, &Value::Object(handled.clone()).to_string()).is_err() {
+        // nothing is sent: the marker must not stay `pending` (it would read as an in-flight send and block this chat)
+        marker["status"] = json!(status("failed"));
+        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("marker_failed", defaults::text("auto_rotate.msg_handled_unwritten").to_string());
+    }
+    // the transcript again, just before the send: a turn that began since the first check abandons the request (nothing is sent)
+    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
+        marker["status"] = json!(status("failed"));
+        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
+        return done("cancelled", String::new());
     }
     let target = format!("{}{id}", defaults::raw("agent_tracker.chat_wake").str_field("chat_prefix"));
     let sent = op_full(
@@ -231,8 +241,9 @@ fn handle(
         None,
         Caller::Automatic(defaults::text("auto_rotate.auto_kind").to_string()),
     );
-    // a send that timed out or was killed may have gone out: it is kept as sent (the unconfirmed-send check covers it), never failed
-    let doubt = !sent.call.ok && (sent.call.timed_out || sent.signal.is_some());
+    // a send that timed out, was killed, exited 0 with output nothing could parse (Orca's native path) or overflowed the buffer may have
+    // gone out: it is kept as sent (the unconfirmed-send check covers it), never failed
+    let doubt = !sent.call.ok && (sent.call.timed_out || sent.signal.is_some() || sent.code == Some(0) || sent.overflow);
     if sent.call.ok || doubt {
         marker["status"] = json!(status("sent"));
         marker["sentAt"] = json!(crate::health::now_ms());

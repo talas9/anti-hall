@@ -44,6 +44,7 @@ case "$1 $2" in
   'agent send')
     cp "$HOME/.anti-hall/auto-rotate/handled.json" "$d/handled_at_send" 2>/dev/null
     [ "$mode" = senddoubt ] && kill -9 $$
+    [ "$mode" = sendgarbled ] && {{ echo 'not json at all'; exit 0; }}
     [ "$mode" = sendfail ] && {{ echo '{{"ok":false,"error":{{"code":"x","message":"send broke"}}}}'; exit 1; }}
     echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
   *) exit 3;;
@@ -320,4 +321,27 @@ fn the_marker_status_words_and_the_outcome_set_come_from_the_config() {
     f.request(NOW - 1000);
     f.run(NOW, true);
     assert_eq!(f.marker().unwrap()["status"], status("sent"));
+}
+
+#[test]
+fn a_send_that_exited_zero_with_unparseable_output_is_in_doubt_not_failed() {
+    let f = Fixture::new("garbled", "sendgarbled");
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("in_doubt")], "{out:?}");
+    assert_eq!(f.marker().unwrap()["status"], "sent");
+    assert_eq!(f.sends().len(), 1);
+}
+
+#[test]
+fn a_failed_handled_write_leaves_a_failed_marker_and_sends_nothing() {
+    let f = Fixture::new("handledfail", "done");
+    f.request(NOW - 1000);
+    let dir = dir_of(&f.home);
+    // a directory where the handled file belongs: the write fails after the marker was written
+    std::fs::create_dir_all(dir.join("handled.json")).unwrap();
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("marker_failed")], "{out:?}");
+    assert_eq!(f.marker().unwrap()["status"], "failed");
+    assert!(f.sends().is_empty());
 }
