@@ -60,8 +60,7 @@ The 3N auditors are split **exactly in thirds** — one third per trio seat:
 > follows the same "resolve latest at runtime; version names are examples, not pins" rule.)
 
 Spawn mechanics (canonical forms + availability matrix live in [MODEL-POLICY.md](../MODEL-POLICY.md)):
-- Reviewer (Fable when available, else Opus): `Agent({ description: "<lens> Reviewer", subagent_type: "general-purpose", model: "opus",
- effort: "xhigh", run_in_background: true, prompt: <lens brief> })`
+- Reviewer (Fable when available, else Opus): `Agent({ description: "<lens> Reviewer", subagent_type: "general-purpose", model: "opus", effort: "xhigh", run_in_background: true, prompt: <lens brief> })`
 - Auditor (Opus): `Agent({ description: "<lens> Auditor", subagent_type: "general-purpose", model: "opus", run_in_background: true, prompt: <lens brief> })`
 - Critic (Codex): `Agent({ description: "<lens> Critic", subagent_type: "codex:codex-rescue", run_in_background: true, prompt: "--background --fresh <lens brief>" })`
 

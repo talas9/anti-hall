@@ -64,7 +64,7 @@ Round structure:
    unconfigured, or erroring → no groups, exit 0 — dedup by hand as before.
 5. Fix confirmed P0/P1 issues in scoped waves.
 6. Re-run the full three-lens round after any code change.
-7. Stop only when a non-degraded round has zero unadjudicated P0/P1 blockers and no new P0s or P1s.
+7. Stop only when a non-degraded round has zero unadjudicated P0/P1 blockers and no new P0s or P1s (or the hard cap, see Iteration caps).
 8. On convergence, write an advisory audit record to
    `~/.anti-hall/approvals/<repo>@<HEAD-sha>.json` — fields: `repo`, `sha`,
    `timestamp`, `roundTrend` (NEW confirmed P0/P1 count per round), `seatVerdicts`,

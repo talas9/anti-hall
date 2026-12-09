@@ -193,7 +193,7 @@ function contextBrief(a) {
 //   (correctness/architecture, effort xhigh — never max in loops),
 //   Auditor = Opus (regression/coupling, effort high),
 //   Critic = Codex (codex:codex-rescue, adversarial — unless Codex implemented the diff,
-//   then Opus/Sonnet). If codexAvailable === false the Critic degrades to an Opus
+//   then Opus). If codexAvailable === false the Critic degrades to an Opus
 //   adversarial persona. If args.seats is given, use it verbatim.
 function buildFormation(a) {
   if (Array.isArray(a.seats) && a.seats.length > 0) return a.seats;
