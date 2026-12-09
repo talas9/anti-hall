@@ -1753,8 +1753,9 @@ fn raw_store(s: &Scratch, resumed: bool, rows: &[(u64, &str, &str, &str)]) {
     std::fs::write(s.store_path(SID), v.to_string()).unwrap();
 }
 
-/// T-331 (loop 1): a window row whose native id is live under ANOTHER number is loaded (one identity for both checks), so the drift
-/// check demands no create and the saved-record refusal never fires: the drift demand and the refusal of what it demands were a closed loop.
+/// T-331 (loop 1): a window row whose native id is live under ANOTHER number never makes the drift check demand a create (the drift
+/// demand and the refusal of what it demands were a closed loop). Creating that row's own subject would make a second native task of the
+/// live one, so it is refused with the live number to update, and the row keeps its native id.
 #[test]
 fn a_row_whose_native_id_is_live_under_another_number_never_deadlocks_creates() {
     let s = Scratch::new("id-live-elsewhere");
@@ -1763,11 +1764,54 @@ fn a_row_whose_native_id_is_live_under_another_number_never_deadlocks_creates() 
     let other = s.create("T-400 [P1] Unrelated new work");
     assert!(!blocked(&other) && !other.contains("not loaded yet"), "no drift demand for a row whose id is live: {other}");
     let same = s.create("T-394 [P1] Cabin LAN research");
-    assert!(!blocked(&same) && !same.contains("already has a saved native task record"), "no refusal while the id is live: {same}");
+    assert!(blocked(&same) && same.contains("T-394 is live as T-378") && !same.contains("not loaded yet"), "update the live task: {same}");
     let st = s.store();
     assert_eq!(rows(&st, 378).len(), 1, "{st}");
     assert_eq!((item(&st, 378)["state"].clone(), item(&st, 378)["id"].clone()), (json!("window"), json!("9")), "{st}");
-    assert_eq!(rows(&st, 394).len(), 1, "never a second row for 394: {st}");
+    assert_eq!(item(&st, 394)["id"], "9", "the refused create never clears the row's native id: {st}");
+    assert!(st["tasks"].as_array().unwrap().iter().filter(|r| r["n"] == 394).count() == 1, "never a second row for 394: {st}");
+    assert!(!blocked(&s.create("T-401 [P1] More work")), "the refusal leaves no drift loop behind");
+}
+
+/// T-331 review P2-2: a copy row bound to the native id of a task under another number is retired (dropped and archived, kept) once the
+/// task's own row holds it, so it takes no window slot and no projection trips over its occupied id.
+#[test]
+fn a_phantom_copy_of_a_live_task_is_retired_and_kept() {
+    let s = Scratch::new("phantom-retired");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "completed", "")]);
+    raw_store(&s, false, &[(378, "Cabin LAN research", "window", "9"), (394, "Cabin LAN research", "window", "9")]);
+    s.post_update(json!({"taskId": "9", "status": "completed"}));
+    let st = s.store();
+    assert_eq!(item(&st, 378)["state"], "done", "{st}");
+    let copy = item(&st, 394);
+    assert_eq!((copy["state"].clone(), copy["archived"].clone(), copy["id"].clone()), (json!("dropped"), json!(true), json!("9")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 2, "kept, never deleted: {st}");
+}
+
+/// T-331 review P3-2: a row bound to a native id follows its task onto a free number (renumbered natively), one row, no copy.
+#[test]
+fn a_bound_row_follows_its_task_onto_a_free_number() {
+    let s = Scratch::new("bound-moves");
+    s.foreign_live(&[("9", "T-7 [P1] Moved task", "pending", "")]);
+    raw_store(&s, false, &[(5, "Moved task", "window", "9")]);
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 1, "{st}");
+    assert_eq!((item(&st, 7)["id"].clone(), item(&st, 7)["state"].clone()), (json!("9"), json!("window")), "{st}");
+}
+
+/// T-331 review P3-2: a dropped row bound to a native id now live under a free number is never reopened; the task gets its own row at
+/// its own number and the dropped row is kept as it was.
+#[test]
+fn a_dropped_bound_row_is_not_reopened_onto_a_free_number() {
+    let s = Scratch::new("dropped-free");
+    s.foreign_live(&[("9", "T-7 [P1] Reused id", "pending", "")]);
+    raw_store(&s, false, &[(5, "Old task", "dropped", "9")]);
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!((item(&st, 5)["state"].clone(), item(&st, 5)["title"].clone()), (json!("dropped"), json!("Old task")), "{st}");
+    assert_eq!((item(&st, 7)["id"].clone(), item(&st, 7)["state"].clone()), (json!("9"), json!("window")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 2, "{st}");
 }
 
 /// T-331: the saved-record refusal stays for what its doc names, a saved record whose native id is missing from the live list.
