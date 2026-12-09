@@ -173,6 +173,8 @@ pub struct Rule {
     pub hosts: Vec<&'static str>,
     /// The rule is enforced while its switch is off (an allow-style switch).
     pub inverted: bool,
+    /// A guard enforces the rule (row `enforced`, default true); false: an instruction to agents that no check blocks.
+    pub enforced: bool,
 }
 
 impl Rule {
@@ -243,6 +245,7 @@ pub fn rules() -> Vec<Rule> {
                     source: r.str_field("source"),
                     hosts: r.get("hosts").map(V::strings).unwrap_or_default(),
                     inverted: r.get("inverted").and_then(V::as_bool).unwrap_or(false),
+                    enforced: r.get("enforced").and_then(V::as_bool).unwrap_or(true),
                 })
                 .collect()
         })
@@ -462,7 +465,10 @@ pub fn rules_section(host: &str) -> String {
     let mut o = String::new();
     for r in rules().into_iter().filter(|r| r.tier != "off" && r.applies(host)) {
         let (what, why, instead) = rule_parts(r.source);
-        let setting = if r.setting.is_empty() { String::new() } else { defaults::render("guard_rules.skill_setting", &[("setting", &r.setting)]) };
+        let mut setting = if r.setting.is_empty() { String::new() } else { defaults::render("guard_rules.skill_setting", &[("setting", &r.setting)]) };
+        if !r.enforced {
+            setting.push_str(defaults::text("guard_rules.skill_unenforced"));
+        }
         let why = if why.is_empty() { String::new() } else { defaults::render("guard_rules.skill_why", &[("why", &why)]) };
         let instead = if instead.is_empty() { String::new() } else { defaults::render("guard_rules.skill_instead", &[("instead", &instead)]) };
         let line = defaults::render(

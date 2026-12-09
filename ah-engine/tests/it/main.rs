@@ -186,6 +186,7 @@ mod refresh_cli;
 mod regex_latch;
 mod relayed_text_guards;
 mod rule_digest_drift;
+mod rule_enforced_label;
 mod runtime_config;
 mod script_cut_knob;
 mod silent_nudge_fires;

@@ -5,11 +5,11 @@ description: "Use when an anti-hall block or nudge names a rule, or you need the
 
 # Rules
 
-Every rule the engine enforces, with what, why and what to do instead.
+Every rule the engine states (enforced, or marked instruction only), with what, why and what to do instead.
 
-## Rules the engine enforces
+## Rules the engine states
 
-Essential rules appear in the session-start digest. The setting beside each tier controls the rule.
+Essential rules appear in the session-start digest. The setting beside each tier controls the rule. A guard enforces each rule unless it is marked instruction only: no check blocks such a rule, so following it is up to you.
 
 - `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete a cron only when nothing is running: a fallback wake cron stays while agents run.
 - `advisor.review` (skill, `guards.advisorReview`): A review-shaped agent on ... is not allowed while the advisor is available. Instead: Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent, or call the advisor yourself; retry once if deliberate.
@@ -191,7 +191,7 @@ Essential rules appear in the session-start digest. The setting beside each tier
 - `pair_rule.stop` (skill, `guards.pairRule`): ... agent/task pairs are off: ....... Why: Each task should be owned by the name of the agent working on it. Instead: Create a task naming each listed agent, then TaskUpdate owner=its name.
 - `tasklist_guard.reset` (skill): the task list was lost during session restore. Why: The old tasks are gone, not finished. Instead: restore the open tasks, then stop again.
 - `rules_json.rm_rf_root` (essential): `rm -rf` on / or the home directory. Why: Deleting data cannot be undone and needs the owner's explicit confirmation. Instead: confirm with the owner before deleting data, and delete only the exact paths you created.
-- `write.no_heredoc` (essential): a file written through a Bash heredoc. Why: The guards scan the heredoc body as shell, so file content gets blocked or misread. Instead: write the file with the Write or Edit tool, history-ledger entries included.
+- `write.no_heredoc` (essential, instruction only, not enforced): a file written through a Bash heredoc. Why: The guards scan the heredoc body as shell, so file content gets blocked or misread. Instead: write the file with the Write or Edit tool, history-ledger entries included.
 - `tasklist_guard.no_tasks` (essential, `guards.tasklistGuard`): ... files changed but no tasks tracked. Why: Work this size needs a task list and a progress file.
 - `tasklist_guard.stalled` (skill): ... tasks are marked in progress with no active agent. Why: They are stalled, not running in parallel. Instead: assign an agent to each stalled task.
 - `tasklist_guard.progress` (skill): ... files changed but progress is missing or stale. Why: The progress file must record what was done. Instead: update the progress file, then stop again.

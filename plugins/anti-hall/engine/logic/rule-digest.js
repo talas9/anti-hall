@@ -1,6 +1,6 @@
 // check = "rule-digest" (SessionStart; a compaction restarts the session context through the same event). Puts the essentials of
-// the rules the engine enforces into the session context, from the file ah-regen generates out of the rule registry
-// (guard_rules.rules), so the agent sees the same rules the engine checks. Off switch context.ruleDigest; context.ruleDigestTier
+// the rules (enforced ones, and instruction-only rows with enforced = false) into the session context, from the file ah-regen
+// generates out of the rule registry (guard_rules.rules), so the agent sees the same rules the engine states. Off switch context.ruleDigest; context.ruleDigestTier
 // widens it to the other listed rules up to roles.digest_budget bytes. Records the session's digest state for the
 // blocks-per-100-calls comparison. A line whose rule switch is off (its gate, guard_rules.digest_gate_sep) is left out: the digest
 // never announces a rule the engine does not enforce. Keys and texts: guard_rules.toml (guard_rules.*).
