@@ -2,7 +2,8 @@
 // (cb.freshness): a child workspace or an Orca chat Primary in a long turn would otherwise run into the auto-compact before its next
 // prompt or Stop. It runs on EVERY tool call, so its call path is cheap by construction:
 //   1. the latch (one small file) decides first: once the order has fired, only the hard-ceiling block below remains; before that, a
-//      call within ctxbudget.fresh_pretool_interval_ms of the last evaluation (the latch's ctxbudget.fresh_pretool_at_key) stops here;
+//      call within ctxbudget.fresh_pretool_interval_ms of the last evaluation (the stamp file, ctxbudget.fresh_pretool_at_ext) stops
+//      here; only a call that fires writes the latch;
 //   2. the context reading is the session's small context file only (cb.cheapReading: the statusline's or context-pct-writer's record),
 //      NEVER the transcript; a stale or missing file says nothing (the next prompt or Stop decides from the transcript);
 //   3. over the shared threshold, for an action in ctxbudget.fresh_pretool_acts (finish: a child; rotate: the chat Primary), the SAME fire
@@ -20,47 +21,94 @@
 
 function fpStr(v) { return typeof v === 'string' ? v : ''; }
 
-// A shell command with its quoted text taken out, for the chain test and the word match: a single-quoted string never expands, so it
-// goes whole; a double-quoted one keeps only its substitution characters ($, (, `), so a substitution inside it is still seen; an
-// escaped character goes. Null for an unterminated quote (refused).
+// A shell command read as the shell (bash or zsh) splits it: {bare, words}. `bare` is the command with its quoted text taken out, for
+// the chain test and the allow-list match: a single-quoted string never expands, so it goes whole; a double-quoted one keeps only its
+// substitutions ($( ${ and `), so a substitution inside it is still seen; an escaped character goes. `words` are the words with their
+// quotes removed (what the program receives), for the argument test. Null when the quoting cannot be read safely: an unterminated
+// quote, or ANSI-C or locale quoting ($'...', $"...": escapes inside them could hide any character).
 function fpUnquote(cmd) {
-  var out = '', i = 0, ch;
+  var out = '', words = [], word = null, i = 0, ch;
+  var add = function (s) { word = (word === null ? '' : word) + s; };
+  var end = function () { if (word !== null) words.push(word); word = null; };
   while (i < cmd.length) {
     ch = cmd.charAt(i);
-    if (ch === '\\') { out += cmd.charAt(i + 1) === '\n' ? '\n' : 'Q'; i += 2; continue; }
+    if (ch === '$' && (cmd.charAt(i + 1) === "'" || cmd.charAt(i + 1) === '"')) return null;
+    if (ch === '\\') {
+      if (cmd.charAt(i + 1) === '\n') { i += 2; continue; } // a line continuation
+      out += 'Q'; add(cmd.charAt(i + 1)); i += 2; continue;
+    }
     if (ch === "'") {
-      var end = cmd.indexOf("'", i + 1);
-      if (end < 0) return null;
-      out += 'Q'; i = end + 1; continue;
+      var close = cmd.indexOf("'", i + 1);
+      if (close < 0) return null;
+      out += 'Q'; add(cmd.slice(i + 1, close)); i = close + 1; continue;
     }
     if (ch === '"') {
-      out += 'Q'; i++;
+      out += 'Q'; add(''); i++;
       for (;;) {
         if (i >= cmd.length) return null;
         ch = cmd.charAt(i);
-        if (ch === '\\') { i += 2; continue; }
+        if (ch === '\\') { add(cmd.charAt(i + 1)); i += 2; continue; }
         if (ch === '"') { i++; break; }
-        if (ch === '$' || ch === '(' || ch === '`') out += ch;
-        i++;
+        if (ch === '`') out += ch;
+        if (ch === '$' && (cmd.charAt(i + 1) === '(' || cmd.charAt(i + 1) === '{')) out += ch + cmd.charAt(i + 1);
+        add(ch); i++;
       }
       continue;
     }
+    if (/\s/.test(ch)) end(); else add(ch);
     out += ch; i++;
   }
-  return out;
+  end();
+  return { bare: out, words: words };
+}
+
+// Whether a word is the argument `a`: the same word, `a=value`, or (a one-letter option such as -f) a cluster of short options that
+// holds its letter (-uf).
+function fpIsArg(w, a) {
+  if (w === a || w.indexOf(a + '=') === 0) return true;
+  return /^-[A-Za-z]$/.test(a) && /^-[A-Za-z]+$/.test(w) && w.indexOf(a.charAt(1)) > 0;
+}
+
+// Whether the words of an allow-listed command hold an argument it may not take (ctxbudget.fresh_block_shell_deny: per command, the
+// longest matching key wins after `*`, which applies to all) or, for sed, a script with a writing or executing command
+// (ctxbudget.fresh_block_sed).
+function fpBadArgs(words) {
+  var line = words.join(' '), deny = cb.c('ctxbudget.fresh_block_shell_deny'), bad = (deny['*'] || []).slice();
+  Object.keys(deny).forEach(function (k) { if (k !== '*' && (line === k || line.indexOf(k + ' ') === 0)) bad = bad.concat(deny[k]); });
+  var args = words.slice(1);
+  if (args.some(function (w) { return bad.some(function (a) { return fpIsArg(w, a); }); })) return true;
+  var sed = cb.c('ctxbudget.fresh_block_sed');
+  if (words[0] !== sed.cmd) return false;
+  var scripts = [], given = false;
+  var takesScript = function (w) {
+    return sed.script_opts.some(function (o) { return w === o || (/^-[A-Za-z]$/.test(o) && /^-[A-Za-z]+$/.test(w) && w.charAt(w.length - 1) === o.charAt(1)); });
+  };
+  var inlineScript = function (w) {
+    for (var k = 0; k < sed.script_opts.length; k++) if (sed.script_opts[k].indexOf('--') === 0 && w.indexOf(sed.script_opts[k] + '=') === 0) return w.slice(sed.script_opts[k].length + 1);
+    return null;
+  };
+  for (var j = 0; j < args.length; j++) {
+    var w = args[j], inl = inlineScript(w);
+    if (sed.deny_opts.some(function (a) { return fpIsArg(w, a); })) return true;
+    if (inl !== null) { scripts.push(inl); given = true; continue; }
+    if (takesScript(w)) { scripts.push(args[j + 1] || ''); given = true; j++; continue; }
+    if (w.charAt(0) === '-') continue;
+    if (!given) { scripts.push(w); given = true; }
+  }
+  return scripts.some(function (s) { return ah.re.test(sed.bad_re, '', s.replace(new RegExp(sed.strip_re, 'g'), '')); });
 }
 
 // Whether the shell command is ONE allowed command: the done command (its exact verb, alone or with arguments) or one of
 // ctxbudget.fresh_block_shell_allow, with nothing of ctxbudget.fresh_block_chain_re outside quotes.
 function fpShellAllowed(command) {
-  var raw = fpStr(command).trim(), bare = fpUnquote(raw);
-  if (bare === null || ah.re.test(cb.c('ctxbudget.fresh_block_chain_re'), '', bare)) return false;
+  var raw = fpStr(command).trim(), read = fpUnquote(raw);
+  if (read === null || ah.re.test(cb.c('ctxbudget.fresh_block_chain_re'), '', read.bare)) return false;
   var starts = function (s, w) { return s === w || s.indexOf(w + ' ') === 0; };
   // the done command is matched on the command as written (its binary may be quoted); the list on the unquoted words
   var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
-  var cmd = bare.replace(/\s+/g, ' ');
-  return cb.c('ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); });
+  var cmd = read.bare.replace(/\s+/g, ' ');
+  return cb.c('ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read.words);
 }
 
 // Whether the call is one a child past its hard ceiling may still make.
@@ -108,16 +156,21 @@ function fpBlock(p, cfg) {
   return { exact: { code: 2, out: text.blockJson(reason), err: reason + '\n' } };
 }
 
-// The fire claim of one evaluation: every call of a batch read the same latch, so they name the same claim (the latch's last evaluation
-// time, `last`); the one call that creates it (created only when absent) fires, the others stay silent. Claims older than the rate
+// The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,
+// `last`); the one call that creates it (created only when absent) fires, the others stay silent. Claims older than the rate
 // limit are swept first (a later evaluation names a new one).
 function fpClaim(tag, last) {
   var home = ah.home();
   if (!home) return false;
   var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), prefix = tag + cb.c('ctxbudget.fresh_pretool_claim_suffix');
   ah.state.sweep(dir, prefix, cb.n('ctxbudget.fresh_pretool_interval_ms'), cb.n('ctxbudget.fresh_pretool_claim_sweep'));
-  return ah.state.op(home, 'create', dir + '/' + prefix + String(last), String(ah.clock.now()));
+  return ah.state.op(home, 'create', dir + '/' + prefix + String(last) + cb.c('ctxbudget.fresh_pretool_claim_ext'), String(ah.clock.now()));
 }
+
+// The rate-limit stamp of a session (when fresh-pretool last evaluated, ms): its own small file beside the latch, so a call that
+// does not fire never writes the latch and can never overwrite one another call armed.
+function fpStampRel(tag) { return cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_pretool_at_ext')); }
+function fpStamp(tag) { var n = Number(ah.state.readText(fpStampRel(tag))); return isFinite(n) && n > 0 ? n : 0; }
 
 function decide(p, opts, event) {
   if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on')) return 'allow';
@@ -128,12 +181,11 @@ function decide(p, opts, event) {
   if (!cfg.enabled) return 'allow';
   var tag = cb.sessionTag(p);
   if (!tag) return 'allow';
-  var latch = cb.readLatch(tag), now = ah.clock.now(), atKey = cb.c('ctxbudget.fresh_pretool_at_key');
+  var latch = cb.readLatch(tag), now = ah.clock.now();
   if (latch.fired === true) return fpBlock(p, cfg);
-  var last = typeof latch[atKey] === 'number' && isFinite(latch[atKey]) ? latch[atKey] : 0;
+  var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
-  var mark = Object.assign({}, latch);
-  mark[atKey] = now;
+  try { ah.state.writeAtomic(fpStampRel(tag), String(now)); } catch (e) { /* best effort: the next call evaluates again */ }
   var result = cb.cheapReading(p.session_id);
   var fr = result ? cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover) : null;
   var vias = [cb.c('ctxbudget.ah_via_pct'), cb.c('ctxbudget.ah_via_tokens'), cb.c('ctxbudget.ah_via_workspace')];
@@ -143,17 +195,12 @@ function decide(p, opts, event) {
   // a host whose PreToolUse context is not proven delivered (ctxbudget.fresh_pretool_codex_context) gets no mid-turn fire and no armed
   // latch: its prompt and Stop sides still deliver the order
   if (fire && cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true) fire = false;
-  if (!fire) {
-    // never stamp over a latch another call of the same batch armed meanwhile
-    if (cb.readLatch(tag).fired !== true) cb.writeLatch(tag, mark);
-    return 'allow';
-  }
+  if (!fire) return 'allow';
   // parallel calls of one batch read the same latch: one claim (created only when absent) lets exactly one of them fire
   if (!fpClaim(tag, last)) return 'allow';
   var hp = cb.expectedHandoverPath(p);
   var out = cb.fire(result, fr.via, p, fr.cfg.maxTokens, hp, fr.cfg);
   var w = { fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + fr.via, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true };
-  w[atKey] = now;
   cb.writeLatch(tag, w);
   ah.metric('auto_handover_fired', ['via', w.firedVia]);
   return { advisory: text.advisoryJson(event, out) };

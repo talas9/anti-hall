@@ -8052,7 +8052,14 @@ fn fresh_pretool_call_path_cost() {
     type Path6<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str, bool);
     let paths: [Path6; 6] = [
         ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory", true),
-        ("rate-limited", "fresh-pretool", vec![latch("{\"preToolAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "allow", true),
+        (
+            "rate-limited",
+            "fresh-pretool",
+            vec![latch("{}"), (".anti-hall/auto-handover/s1.pretool-at".to_string(), "{MS:0}".to_string()), ctx(190_000)],
+            "WebSearch",
+            "allow",
+            true,
+        ),
         ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
         ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
         ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),

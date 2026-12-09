@@ -846,10 +846,6 @@ impl Env {
             .unwrap()
     }
 
-    fn set_latch(&self, v: serde_json::Value) {
-        std::fs::write(self.home().join(format!(".anti-hall/auto-handover/{SID}.json")), v.to_string()).unwrap();
-    }
-
     fn done_cmd(&self) -> String {
         format!("{}/.anti-hall/ah-engine/bin/ah-engine mesh done --summary \"handover: x\"", self.home().display())
     }
@@ -918,14 +914,15 @@ fn parallel_calls_of_one_batch_give_the_order_once() {
     let e = Env::on("pre-claim", Surface::DevswarmChild);
     e.unfire();
     e.ctx(194_010);
-    // another call of the batch (the latch had no evaluation stamp: 0) holds the claim
-    let claim = e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-claim-0"));
+    // another call of the batch (no evaluation stamp yet: 0) holds the claim
+    let claim = e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-claim-0.pretool-claim"));
     std::fs::write(&claim, now_ms().to_string()).unwrap();
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(!out.contains("auto handover"), "a second call of the batch fired again: {out}");
     assert_ne!(e.latch()["fired"], true, "{}", e.latch());
-    // positive control: with the claim free the same call fires
+    // positive control: with the claim free (and the stamp the silent call wrote gone) the same call fires
     std::fs::remove_file(&claim).unwrap();
+    std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"))).unwrap();
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(out.contains("report DONE to the Primary"), "{out}");
     e.assert_no_script_error();
@@ -950,13 +947,16 @@ fn the_mid_turn_check_reads_only_the_context_file_and_is_rate_limited() {
     e.unfire();
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(!out.contains("auto handover"), "the session history was read on the call path: {out}");
-    let at = e.latch()["preToolAt"].as_u64().expect("an evaluation is stamped for the rate limit");
+    // the evaluation is stamped in its own file; a call that does not fire never writes the latch
+    let stamp = e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"));
+    let at: u64 = std::fs::read_to_string(&stamp).expect("an evaluation is stamped for the rate limit").trim().parse().unwrap();
+    assert!(!e.home().join(format!(".anti-hall/auto-handover/{SID}.json")).exists(), "a call that did not fire wrote the latch");
     e.ctx(194_010);
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(!out.contains("auto handover"), "the rate limit did not hold: {out}");
-    assert_eq!(e.latch()["preToolAt"].as_u64(), Some(at), "a rate-limited call wrote the latch");
+    assert_eq!(std::fs::read_to_string(&stamp).unwrap().trim().parse::<u64>().unwrap(), at, "a rate-limited call wrote the stamp");
     // the interval elapsed (ctxbudget.fresh_pretool_interval_ms = 20000): the next call evaluates and fires
-    e.set_latch(serde_json::json!({"preToolAt": at - 21_000}));
+    std::fs::write(&stamp, (at - 21_000).to_string()).unwrap();
     let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(out.contains("report DONE to the Primary"), "{out}");
     // a stale context file (older than ctxbudget.fresh_pretool_max_age_ms) says nothing
@@ -1018,6 +1018,11 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         sh("git push origin feat/x"),
         sh("ls"),
         sh("sed -n 1,5p a.js"),
+        sh("sed -n '/where/p' a.js"),
+        sh("sed -n -e 's/a/b/p' a.js"),
+        sh("git commit -m \"fix (x): y\""),
+        sh("git push -u origin feat/x"),
+        sh("git diff --stat"),
         // P2: a quoted summary may hold ; & |, and the bare verb (no arguments) is the done command too
         sh(&format!("{bare} --summary \"handover: a; b & c | d\"")),
         sh(&bare),
@@ -1043,6 +1048,38 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         sh("rm a.js"),
         sh("git reset --hard"),
         sh("lsof"),
+        // follow-up 1: ANSI-C and locale quoting can hide a separator
+        sh("cat $'\\'' ; touch x # '"),
+        sh("cat $\"a\""),
+        // follow-up 2: arguments that write a file, run a program or rewrite history (ctxbudget.fresh_block_shell_deny)
+        sh("git diff --output=x.patch"),
+        sh("git diff --output x.patch"),
+        sh("git log --ext-diff"),
+        sh("git show --textconv HEAD"),
+        sh("rg --pre ./run x"),
+        sh("git push --receive-pack=x origin"),
+        sh("git push --upload-pack x origin"),
+        sh("git push --exec=x origin"),
+        sh("git status -c core.pager=x"),
+        sh("git push --force"),
+        sh("git push -f origin x"),
+        sh("git push -uf origin x"),
+        sh("git push \"--force\""),
+        sh("git push --force-with-lease"),
+        // sed: a script that writes (w, s///w) or runs (e, s///e) a command, an in-place edit, a script file
+        sh("sed -n '1w out.txt' a.js"),
+        sh("sed -n 's/a/b/w out.txt' a.js"),
+        sh("sed -n 's/a/b/e' a.js"),
+        sh("sed -n '1e touch x' a.js"),
+        sh("sed -n -e '1w x' a.js"),
+        sh("sed -n --expression='1w x' a.js"),
+        sh("sed -n -i 's/a/b/' a.js"),
+        sh("sed -n -f s.sed a.js"),
+        // zsh (the Bash tool's shell on macOS): =(...) process substitution, glob qualifiers, ${...} flags
+        sh("cat =(touch x)"),
+        sh("ls *(e:'touch x':)"),
+        sh("ls *(+f)"),
+        sh("cat ${(e)x}"),
         ("Agent", serde_json::json!({"prompt": "x"})),
     ] {
         let (b, out) = blocked(tool, input.clone());
