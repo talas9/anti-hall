@@ -8048,20 +8048,24 @@ fn fresh_pretool_call_path_cost() {
         )
     };
     // the baseline: switch-notice, another check on every PreToolUse call (matcher ""), run the same way: what any check costs here
-    type Path5<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str);
-    let paths: [Path5; 5] = [
-        ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory"),
-        ("rate-limited", "fresh-pretool", vec![latch("{\"preToolAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "allow"),
-        ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow"),
-        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow"),
-        ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact"),
+    // (name, check, files, tool, verdict, a child workspace)
+    type Path6<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str, bool);
+    let paths: [Path6; 6] = [
+        ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory", true),
+        ("rate-limited", "fresh-pretool", vec![latch("{\"preToolAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "allow", true),
+        ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
+        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
+        ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),
+        // a main session with a fired latch: the child test (the environment) ends the call before any file is read
+        ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "allow", false),
     ];
     const RUNS: usize = 41;
     let mut report = vec![];
-    for (name, check, files, tool, want) in paths {
+    for (name, check, files, tool, want, child) in paths {
         let files: serde_json::Map<String, Value> = files.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+        let env = if child { json!({"HOME": "{HOME}", "DEVSWARM_SOURCE_BRANCH": "dev"}) } else { json!({"HOME": "{HOME}"}) };
         let case = json!({
-            "env": {"HOME": "{HOME}", "DEVSWARM_SOURCE_BRANCH": "dev"}, "event": "PreToolUse", "opts": {"plugin_root": "{PLUGIN}"}, "files": files,
+            "env": env, "event": "PreToolUse", "opts": {"plugin_root": "{PLUGIN}"}, "files": files,
             "payload": {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": "{HOME}", "tool_name": tool, "tool_input": {"query": "x", "file_path": "{HOME}/a"}},
         });
         // each run on its own fresh home (an evaluation stamps the rate limit), laid before the clock starts
