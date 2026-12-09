@@ -784,3 +784,201 @@ fn child_finish_is_counted_once_and_merged_into_the_latch() {
     let second: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&latch).unwrap()).unwrap();
     assert_eq!(first["childFinishAt"], second["childFinishAt"], "counted once per session: {second}");
 }
+
+// ---- the mid-turn side (GH #1356 slice 2: fresh-pretool, PreToolUse) ----
+
+impl Env {
+    /// The session's context file at `tokens` of the 200k window, written now (the statusline's exact record): the ONLY context source
+    /// fresh-pretool reads.
+    fn ctx(&self, tokens: u64) {
+        let d = self.home().join(".anti-hall/context-pct");
+        std::fs::create_dir_all(&d).unwrap();
+        let pct = tokens as f64 * 100.0 / 200_000.0;
+        std::fs::write(d.join(format!("{SID}.json")), serde_json::json!({"pct": pct, "usedTokens": tokens, "maxTokens": 200_000, "ts": now_ms()}).to_string())
+            .unwrap();
+    }
+
+    /// One PreToolUse call of `tool` with `input` (every PreToolUse check of both hosts served by the engine): (exit code, stdout +
+    /// stderr + any spilled details file).
+    fn pretool(&self, tool: &str, input: serde_json::Value) -> (i32, String) {
+        let mut ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "PreToolUse").into_iter().map(|x| x.id).collect();
+        ids.extend(ah_engine::dispatch::table::entries("codex", "PreToolUse").into_iter().map(|x| x.id));
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("pre-map.json");
+        std::fs::write(&map, serde_json::json!({ "PreToolUse": m }).to_string()).unwrap();
+        let mut payload = serde_json::json!({"session_id": SID, "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")});
+        if self.codex() {
+            payload["turn_id"] = "turn-1".into();
+        }
+        ah_engine::discard::harmless(std::fs::remove_dir_all(self.home().join(".anti-hall/block-details")));
+        let c = self.cmd(&["hook", "--event", "PreToolUse", "--fallback-map", map.to_str().unwrap()], Break::None);
+        let (code, out, err) = self.run(c, &payload.to_string());
+        (code, out + &err + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>())
+    }
+
+    fn latch(&self) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(self.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap_or_else(|_| "{}".into()))
+            .unwrap()
+    }
+
+    fn set_latch(&self, v: serde_json::Value) {
+        std::fs::write(self.home().join(format!(".anti-hall/auto-handover/{SID}.json")), v.to_string()).unwrap();
+    }
+
+    fn done_cmd(&self) -> String {
+        format!("{}/.anti-hall/ah-engine/bin/ah-engine mesh done --summary \"handover: x\"", self.home().display())
+    }
+}
+
+const HARD: &str = "hard ceiling";
+
+/// The surface table, mid-turn: the same context state on every surface, read from the context file alone. The surfaces whose next
+/// step needs the turn to end (a child's finish, the chat Primary's rotation) get the SAME fire as the prompt and Stop sides, once; the
+/// other main sessions are left to their next prompt or Stop (why: no actor acts on their turn end). The latch fired here is the shared
+/// one, so the prompt and Stop sides never send it again.
+#[test]
+fn the_mid_turn_check_gives_each_surface_the_same_order_once() {
+    // (surface, fires mid-turn, its fire is the finish order)
+    let rows = [
+        (Surface::ChatPrimary, true, false),
+        (Surface::OrcaChild, true, true),
+        (Surface::DevswarmChild, true, true),
+        (Surface::CodexDevswarmChild, true, true),
+        (Surface::TerminalPrimary, false, false),
+        (Surface::CodexPrimary, false, false),
+    ];
+    for (surface, fires, finish) in rows {
+        let e = Env::on(&format!("pre-{surface:?}"), surface);
+        e.unfire();
+        e.ctx(194_010);
+        let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+        assert_eq!(code, 0, "{surface:?}: a fire never blocks: {out}");
+        assert_eq!(out.contains("auto handover"), fires, "{surface:?}: {out}");
+        assert_eq!(out.contains("report DONE to the Primary") && out.contains(" mesh done --summary"), finish, "{surface:?}: {out}");
+        if finish {
+            assert!(out.contains("over its 150K ceiling") && !out.contains("/compact"), "{surface:?}: not the child's finish order: {out}");
+        } else if fires {
+            assert!(out.contains("97%"), "{surface:?}: not the shared crossing: {out}");
+        }
+        if !fires {
+            continue;
+        }
+        let via = e.latch()["firedVia"].as_str().unwrap_or_default().to_string();
+        assert!(via.starts_with("pretool-"), "{surface:?}: the shared latch is not armed: {}", e.latch());
+        // the prompt and Stop sides see the armed latch: neither re-fires (a re-fire rewrites firedVia)
+        e.prompt();
+        e.stop_out();
+        assert_eq!(e.latch()["firedVia"].as_str().unwrap_or_default(), via, "{surface:?}: fired twice: {}", e.latch());
+        // a later call never repeats the order; a child at 97% is past its hard ceiling (90%), so it gets the block instead
+        let (_, again) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+        assert!(!again.contains("over its 150K ceiling") && !again.contains("context is at ~97%"), "{surface:?}: the mid-turn order repeated: {again}");
+        assert_eq!(again.contains(HARD), finish, "{surface:?}: {again}");
+    }
+}
+
+/// The call path reads the latch and the context file only: with the session's history at 97% and no context file nothing fires;
+/// within the rate limit a crossing waits for the next evaluation; a stale context file says nothing.
+#[test]
+fn the_mid_turn_check_reads_only_the_context_file_and_is_rate_limited() {
+    let e = Env::on("pre-cheap", Surface::DevswarmChild);
+    e.unfire();
+    let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(!out.contains("auto handover"), "the session history was read on the call path: {out}");
+    let at = e.latch()["preToolAt"].as_u64().expect("an evaluation is stamped for the rate limit");
+    e.ctx(194_010);
+    let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(!out.contains("auto handover"), "the rate limit did not hold: {out}");
+    assert_eq!(e.latch()["preToolAt"].as_u64(), Some(at), "a rate-limited call wrote the latch");
+    // the interval elapsed (ctxbudget.fresh_pretool_interval_ms = 20000): the next call evaluates and fires
+    e.set_latch(serde_json::json!({"preToolAt": at - 21_000}));
+    let (_, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(out.contains("report DONE to the Primary"), "{out}");
+    // a stale context file (older than ctxbudget.fresh_pretool_max_age_ms) says nothing
+    let f = Env::on("pre-stale", Surface::DevswarmChild);
+    f.unfire();
+    f.ctx(194_010);
+    let p = f.home().join(format!(".anti-hall/context-pct/{SID}.json"));
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    v["ts"] = (now_ms() - 700_000).into();
+    std::fs::write(&p, v.to_string()).unwrap();
+    let (_, out) = f.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(!out.contains("auto handover"), "a stale reading was acted on: {out}");
+}
+
+/// Past the hard ceiling (autoHandover.preToolBlockPct, 90% of the compaction point) a child whose order fired may only read, write
+/// under .anti-hall/handovers/ and run its done command alone; the refusal names exactly that. A main session is never blocked, and the
+/// owner's key turns the block off.
+#[test]
+fn a_child_past_its_hard_ceiling_may_only_finish() {
+    let e = Env::on("pre-block", Surface::DevswarmChild);
+    e.unfire();
+    e.ctx(190_000);
+    let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(code == 0 && out.contains("report DONE to the Primary"), "the order comes first, never a block: {out}");
+    let ho = e.repo.join(".anti-hall/handovers/2026-01-01/s/HANDOVER.md");
+    let blocked = |tool: &str, input: serde_json::Value| {
+        let (code, out) = e.pretool(tool, input);
+        (code == 2 && out.contains(HARD), out)
+    };
+    let (b, out) = blocked("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(b, "{out}");
+    assert!(
+        out.contains("Read, Grep, Glob") && out.contains(".anti-hall/handovers/") && out.contains(" mesh done "),
+        "the refusal must say exactly what is allowed: {out}"
+    );
+    for (tool, input) in [
+        ("Read", serde_json::json!({"file_path": e.repo.join("a.js")})),
+        ("Grep", serde_json::json!({"pattern": "x"})),
+        ("Write", serde_json::json!({"file_path": ho, "content": "# h"})),
+        ("Edit", serde_json::json!({"file_path": ho, "old_string": "a", "new_string": "b"})),
+        ("Bash", serde_json::json!({"command": e.done_cmd()})),
+    ] {
+        let (b, out) = blocked(tool, input.clone());
+        assert!(!b, "{tool} {input} was refused: {out}");
+    }
+    for (tool, input) in [
+        ("Write", serde_json::json!({"file_path": e.repo.join("a.js"), "content": "x"})),
+        ("Write", serde_json::json!({"file_path": e.repo.join(".anti-hall/handovers/../a.js"), "content": "x"})),
+        ("Bash", serde_json::json!({"command": "ls"})),
+        ("Bash", serde_json::json!({"command": format!("{}; ls", e.done_cmd())})),
+        ("Agent", serde_json::json!({"prompt": "x"})),
+    ] {
+        let (b, out) = blocked(tool, input.clone());
+        assert!(b, "{tool} {input} passed: {out}");
+    }
+    // under the hard ceiling (85% of the window): the order stands, nothing is refused
+    e.ctx(170_000);
+    assert!(!blocked("WebSearch", serde_json::json!({"query": "x"})).0);
+    // the owner's key
+    e.ctx(190_000);
+    std::fs::write(
+        e.home().join(".anti-hall/settings.json"),
+        serde_json::json!({"autoRotate": {"enabled": true}, "autoHandover": {"pct": 85, "preToolBlock": false}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+    )
+    .unwrap();
+    assert!(!blocked("WebSearch", serde_json::json!({"query": "x"})).0, "preToolBlock false still blocks");
+    // a main session is never blocked
+    let m = Env::on("pre-block-main", Surface::ChatPrimary);
+    m.unfire();
+    m.ctx(190_000);
+    m.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    let (code, out) = m.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(code == 0 && !out.contains(HARD), "a main session was blocked: {out}");
+}
+
+/// Codex parity: the same check on the Codex hook map; an apply_patch that only touches the handovers folder passes, any other is refused.
+#[test]
+fn a_codex_child_past_its_hard_ceiling_may_only_patch_its_handover() {
+    let e = Env::on("pre-block-codex", Surface::CodexDevswarmChild);
+    e.unfire();
+    e.ctx(190_000);
+    let (_, out) = e.pretool("Bash", serde_json::json!({"command": "ls"}));
+    assert!(out.contains("report DONE to the Primary"), "no order on the Codex hook map: {out}");
+    let patch = |path: &str| format!("*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch");
+    let (code, out) = e.pretool("apply_patch", serde_json::json!({"command": patch(".anti-hall/handovers/2026-01-01/s/HANDOVER.md")}));
+    assert!(!(code == 2 && out.contains(HARD)), "a handover patch was refused: {out}");
+    let (code, out) = e.pretool("apply_patch", serde_json::json!({"command": patch("b.js")}));
+    assert!(code == 2 && out.contains(HARD), "a work patch passed: {out}");
+    let (code, out) = e.pretool("Bash", serde_json::json!({"command": "ls"}));
+    assert!(code == 2 && out.contains(HARD), "{out}");
+}

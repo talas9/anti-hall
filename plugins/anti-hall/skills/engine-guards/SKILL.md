@@ -22,6 +22,7 @@ What the automatic guards check and how to read a block.
 - `inbox-read-guard`: Require bounded DevSwarm inbox reads
 - `auto-rotate`: Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never...
 - `context-pct-writer`: UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's...
+- `fresh-pretool`: PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356)
 
 ## Switches
 

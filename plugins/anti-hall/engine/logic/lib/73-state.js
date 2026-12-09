@@ -600,6 +600,32 @@ var cb = {
       instead: cb.r('ctxbudget.ah_instead_workspace', { skill: w.skill, file: hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '', done: cb.doneCmd() }),
     });
   },
+  // ---- the mid-turn freshness check (GH #1356 slice 2: fresh-pretool) ----
+  // The cheap context reading: the session's small context file only (an exact statusline reading or a hook-writer record), never the
+  // transcript, younger than ctxbudget.fresh_pretool_max_age_ms. Shaped as getContextPct's result; null when absent, stale or empty.
+  // A hook record of an unknown window has no percent (pct NaN, windowKnown false) but keeps its tokens.
+  cheapReading: function (sessionId) {
+    var tag = cb.tagFromSessionId(sessionId);
+    if (!tag) return null;
+    var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
+    if (!raw || typeof raw.ts !== 'number' || !isFinite(raw.ts)) return null;
+    var age = ah.clock.now() - raw.ts;
+    if (age < 0 || age > cb.n('ctxbudget.fresh_pretool_max_age_ms')) return null;
+    var num = function (v) { return typeof v === 'number' && isFinite(v) ? v : null; };
+    var pct = num(raw.pct), used = num(raw.usedTokens), max = num(raw.maxTokens), hook = cb.isHookRecord(raw);
+    if (pct === null && used === null) return null;
+    var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
+    return { pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+  },
+  // The percent of the compaction point a reading stands at (the compact window when the session states one, else the model window);
+  // null when the window is unknown. The hard ceiling (autoHandover.preToolBlockPct) is compared against it.
+  pointPct: function (result, fit) {
+    if (!result || result.windowKnown === false || !isFinite(result.max) || result.max <= 0) return null;
+    var used = typeof result.used === 'number' && isFinite(result.used) ? result.used : (isFinite(result.pct) ? (result.pct * result.max) / 100 : null);
+    if (used === null) return null;
+    var base = fit && typeof fit.compactTokens === 'number' && fit.compactTokens > 0 ? fit.compactTokens : result.max;
+    return (used / base) * 100;
+  },
   // ---- platform, handover paths ----
   codexPayload: function (p) {
     if (!p || typeof p !== 'object') return false;

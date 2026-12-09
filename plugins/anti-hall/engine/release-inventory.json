@@ -283,6 +283,7 @@
   "engine/logic/engine-role-note.js",
   "engine/logic/fable-availability.js",
   "engine/logic/failure-root-cause-nudge.js",
+  "engine/logic/fresh-pretool.js",
   "engine/logic/gh-rt-advisory.js",
   "engine/logic/git-audit.js",
   "engine/logic/git.js",
