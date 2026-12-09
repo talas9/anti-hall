@@ -101,7 +101,17 @@ function decide(p) {
   return 'allow';
 }
 
-// True when a request was written, false when this Stop declined (every `return false`).
+// Whether a transcript tail names a headless entrypoint (agent_tracker.headless: the host's `entrypoint` field, `sdk-cli`).
+function arHeadless(lines) {
+  if (!lines) return false;
+  var h = arC('agent_tracker.headless'), vals = h.values || [];
+  for (var i = 0; i < lines.length; i++) {
+    for (var j = 0; j < vals.length; j++) if (lines[i] && lines[i].indexOf('"' + h.key + '":"' + vals[j] + '"') >= 0) return true;
+  }
+  return false;
+}
+
+// True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop.
 function arRequest(p) {
   // a Stop another hook already continues is not a rotation point, but it is a turn
   if (p.stop_hook_active === true) return false;
@@ -111,6 +121,8 @@ function arRequest(p) {
   if (!tag) return false;
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
   if (tp) tp = hookProc.open(p, tp);
+  var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
+  if (arHeadless(lines)) return null; // a one-shot `claude -p` child that inherited the chat's environment: not the session, not a turn of it
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
   if (!result || !isFinite(result.pct)) return false;
   // the threshold: never below the handover's own (autoRotate.* is a ceiling on top of it)
@@ -122,7 +134,6 @@ function arRequest(p) {
   var id = cb.codexPayload(p) ? null : arOwnChat();
   if (id === null) { arMetric('skipped_surface'); return false; } // terminal, Codex or another harness: the advisory stands
   var latch = cb.readLatch(tag), now = ah.clock.now();
-  var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   var h = latch.fired === true ? cb.sessionHandover(p) : null;
   var dir = cb.cwdOf(p), fresh = null;
   if (h !== null && h.mtimeMs >= (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms')) fresh = cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir);

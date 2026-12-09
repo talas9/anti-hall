@@ -38,6 +38,7 @@ enum Break {
     None,
     SwitchOff,
     RunningAgent,
+    HeadlessChild,
     AgentOutsideWindow,
     StaleHandover,
     TerminalSurface,
@@ -122,6 +123,13 @@ esac
             lines = vec![launch];
             lines.extend(std::iter::repeat_n(pad, 13_000));
             lines.push(usage_line);
+        }
+        if brk == Break::HeadlessChild {
+            // a `claude -p` child that inherited the Orca environment: its transcript names the headless entrypoint
+            let first = lines.remove(0);
+            let mut v: serde_json::Value = serde_json::from_str(&first).unwrap();
+            v["entrypoint"] = "sdk-cli".into();
+            lines.insert(0, v.to_string());
         }
         if brk == Break::RunningAgent {
             let ts = ah_engine::checks::agent_scan::iso_utc((now - 60_000) as f64);
@@ -238,7 +246,7 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
 
 #[test]
 fn each_failing_condition_sends_nothing() {
-    for brk in [Break::SwitchOff, Break::RunningAgent, Break::AgentOutsideWindow, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::Skipped] {
+    for brk in [Break::SwitchOff, Break::RunningAgent, Break::HeadlessChild, Break::AgentOutsideWindow, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::Skipped] {
         let e = Env::new(&format!("{brk:?}"), brk);
         e.stop(brk);
         let out = e.job(brk);
