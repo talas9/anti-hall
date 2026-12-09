@@ -1,0 +1,3 @@
+{"ts":"2026-01-05T10:00:00Z","project":"shop-api","from":"Primary 1","check":"claim-evidence","text":"flagged a quoted test name","count":1}
+not json
+{"ts":"2026-01-01T10:00:00Z","project":"docs","from":"reviewer","check":"disk-usage","text":"work folder is large"}

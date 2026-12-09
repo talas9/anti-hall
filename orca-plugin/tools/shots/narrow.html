@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>anti-hall panel at a fixed width (harness)</title>
+    <style>
+      html, body { margin: 0; background: #888; }
+      iframe { display: block; border: 0; height: 900px; }
+    </style>
+  </head>
+  <body>
+    <script>
+      // Headless Chrome will not open a window narrower than about 500px, so the panel is framed
+      // at the sidebar width instead: ?w=280&<the frame.html query>.
+      const q = new URLSearchParams(location.search)
+      const w = q.get('w') || '349'
+      q.delete('w')
+      document.body.innerHTML = `<iframe src="frame.html?${q}" style="width:${w}px"></iframe>`
+      // reports the panel's own overflow flag in the page title, for `--dump-dom` checks
+      const frame = document.querySelector('iframe')
+      frame.addEventListener('load', () => setTimeout(() => { document.title = 'overflow=' + frame.contentDocument.body.dataset.overflow }, 1500))
+    </script>
+  </body>
+</html>

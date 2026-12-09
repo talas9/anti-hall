@@ -1,0 +1,2 @@
+{"t":"report","at":"2026-01-02T10:00:00.000Z","proj":"shop-api","class":"guard-false-positive","sev":"p1","sym":"flagged a quote","component":"task-guard"}
+{"t":"report","at":"2026-01-03T10:00:00.000Z","proj":"shop-api","class":"guard-false-positive","sev":"p1","sym":"again"}

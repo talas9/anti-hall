@@ -319,6 +319,15 @@ sub-guards.
 
 Per-project: `.anti-hall/progress/`, `.anti-hall/history/`, `.anti-hall/handovers/`.
 
+## Orca panel (optional, `orca-plugin/`)
+
+A read-only Orca extension (manifest `orca-plugin/orca-plugin.json`, key `local.anti-hall`). It is not part of the Claude plugin or the Codex port, and nothing in either installs it. It shows the local engine in Orca's sidebar and status bar: health and version, what needs you, agents, guard blocks, mesh inbox, settings and the update commands to copy.
+- Data: a fixed list of `ah-engine … --json` argv (`argvFor` in `src/worker/engine.ts`). A test checks each against the engine's registry (`engine/defaults/commands.toml`: `read_only`, `read_only_args`, `read_only_flags`); a forbidden-word list is a second check. The mesh inbox uses `mesh unread` and `mesh read`, which open the store read-only.
+- Writes: none, and never the updater (`update` is not read-only; even `--check` fetches). It sets no setting, sends, acknowledges or decides nothing; a change is a shell-quoted command you copy and run yourself. "Mark read" is a local marker in plugin storage. Its one Orca action (`workspace:write`) opens a worktree you click.
+- Other programs: the Orca CLI (`plugin list`/`open`, to show the panel from the status bar) and `/usr/sbin/sysctl` (free memory). Each call has a time limit; a snapshot spends at most 60 s on engine calls.
+- Codex: the panel reads the one shared engine, so health, guard blocks, settings and the mesh are the same whichever harness you run; there is nothing to install on the Codex side.
+- Load: `orca plugin dev load orca-plugin`. Checks: `orca plugin validate orca-plugin`, `orca plugin test orca-plugin`.
+
 ## DevSwarm coordination (optional)
 
 Dormant unless in a DevSwarm session (`DEVSWARM_REPO_ID`) or an opt-in companion is

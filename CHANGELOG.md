@@ -6,6 +6,10 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased
+
+- **Orca panel (`orca-plugin/`, optional).** A read-only anti-hall panel for Orca's sidebar and status bar: engine health and version, what needs you, agents, guard blocks, mesh inbox, settings and update commands to copy. It runs only `ah-engine … --json` forms the engine's registry marks read-only (a test checks each against `commands.toml`) and never the updater, changes no setting, and sends, acknowledges or decides nothing; a change is a command you copy. It is separate from the Claude plugin and the Codex port and reads the same engine for both. Docs: README, docs/GUIDE.md, llms.txt.
+
 ## 0.311.0
 
 Ships engine 0.3.54 (with hook client `ah-hook` 0.3.2). Engine versions 0.3.44 to 0.3.53 were development builds and were never published; all their changes ship in 0.3.54. Highlights:

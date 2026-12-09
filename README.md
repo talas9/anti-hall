@@ -103,6 +103,10 @@ These are the notable things it runs and writes outside the project. Hook state 
 
 Details and every setting: [PRIVACY.md](PRIVACY.md).
 
+## Orca panel (optional)
+
+If you use Orca, [`orca-plugin/`](orca-plugin/README.md) adds a read-only anti-hall panel to its sidebar: engine health and version, what needs you, agents, guard blocks, mesh inbox and settings. It runs only `ah-engine … --json` forms the engine's own registry marks read-only (a test checks each), never the updater. It changes no setting and sends, acknowledges or decides nothing: a change is a command you copy. It reads the same local engine for Claude Code and Codex sessions. Load it with `orca plugin dev load orca-plugin`.
+
 ## Documentation
 
 **[Documentation start page](docs/README.md)**: install and uninstall, what each guard blocks and how to turn it off, settings, Jev, DevSwarm, troubleshooting, contributing, security and the changelog.

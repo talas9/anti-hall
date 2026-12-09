@@ -1,0 +1,2 @@
+{"t":"report","at":"2026-01-01T10:00:00.000Z","proj":"docs","class":"hook-crash","sev":"p0","sym":"crash"}
+{"t":"ruling","at":"2026-01-04T10:00:00.000Z","status":"fixed","fixedIn":"1.0.0"}

@@ -1,0 +1,6 @@
+{"metrics":{"counters":[
+ {"labels":{},"name":"owner_force_minted","value":2},
+ {"labels":{"reason":"notice_turn"},"name":"owner_force_refused","value":7},
+ {"labels":{"reason":"child"},"name":"owner_force_refused","value":3},
+ {"labels":{"reason":"spent"},"name":"owner_force_refused","value":0},
+ {"labels":{"code":"x"},"name":"accept_errors","value":1}],"gauges":[],"histograms":[]},"running":true}

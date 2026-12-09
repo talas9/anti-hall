@@ -1,0 +1,87 @@
+{
+ "count": 6,
+ "has_more": true,
+ "limit": 500,
+ "meta": {
+  "window": {
+   "days": 1
+  }
+ },
+ "offset": 0,
+ "rows": [
+  {
+   "agent": "a0000000000000028",
+   "event": "PreToolUse",
+   "guard": "engine-role-guard",
+   "project": "/home/user/projects/project-5",
+   "reason": "reason text 0029",
+   "repeat": 0,
+   "rule": "engine-role-guard",
+   "session": "sess-002a",
+   "tool": "Bash",
+   "ts_ms": 1796497337959
+  },
+  {
+   "agent": "",
+   "event": "Stop",
+   "guard": "speculation-guard",
+   "project": "/home/user/projects/project-6",
+   "reason": "reason text 002b",
+   "repeat": 3,
+   "rule": "speculation-guard",
+   "session": "sess-002c",
+   "tool": "",
+   "ts_ms": 1796497166655
+  },
+  {
+   "agent": "",
+   "event": "Stop",
+   "guard": "claim-evidence-guard",
+   "project": "/home/user/projects/project-7",
+   "reason": "reason text 002d",
+   "repeat": 2,
+   "rule": "claim-evidence-guard",
+   "session": "sess-002e",
+   "tool": "",
+   "ts_ms": 1796497150166
+  },
+  {
+   "agent": "",
+   "event": "Stop",
+   "guard": "task-pair-guard",
+   "project": "/home/user/projects/project-7",
+   "reason": "reason text 002f",
+   "repeat": 3,
+   "rule": "task-pair-guard:stop",
+   "session": "sess-002e",
+   "tool": "",
+   "ts_ms": 1796497150073
+  },
+  {
+   "agent": "",
+   "event": "Stop",
+   "guard": "silent-agent-nudge",
+   "project": "/home/user/projects/project-8",
+   "reason": "reason text 0030",
+   "repeat": 0,
+   "rule": "silent-agent-nudge",
+   "session": "sess-0031",
+   "tool": "",
+   "ts_ms": 1796497133449
+  },
+  {
+   "agent": "",
+   "event": "Stop",
+   "guard": "task-guard",
+   "project": "/home/user/projects/project-9",
+   "reason": "reason text 0032",
+   "repeat": 0,
+   "rule": "task-guard",
+   "session": "sess-0033",
+   "tool": "",
+   "ts_ms": 1796496990662
+  }
+ ],
+ "source": "guard_blocks",
+ "total": 501
+}
