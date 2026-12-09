@@ -54,6 +54,12 @@ impl Env {
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string())
     }
 
+    /// A fresh usage reading (the statusline's snapshot) under every limit: the usage guards can judge and have nothing to say.
+    fn fresh_usage(&self) {
+        let body = serde_json::json!({"timestamp": now_ms() as u64, "data": {"fiveHourPercent": 1, "weeklyPercent": 1, "sonnetWeeklyPercent": 1}});
+        std::fs::write(self.dir.join("home/.anti-hall/usage-statusline.json"), body.to_string()).unwrap();
+    }
+
     fn transcript(&self, tokens: u64) -> String {
         let line = serde_json::json!({"type":"assistant","message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":tokens - 10,"cache_read_input_tokens":0},"content":[{"type":"text","text":"x"}]}});
         let p = self.dir.join("tr.jsonl");
@@ -95,14 +101,27 @@ fn a_quiet_prompt_is_answered_without_running_any_node_hook_and_adds_no_joiner()
     let loud = ["limit-conserve-inject", "auto-handover"];
     let map = e.map("UserPromptSubmit", &loud, "echo NODE-{id}");
     let tr = e.transcript(50_000);
+    // a quiet session has a fresh usage reading under every limit: without one the usage guards cannot judge, a state the session
+    // is told about once (usage-source, switch-notice; pinned below), which is not a quiet turn
+    e.fresh_usage();
+    let off = [WINDOW, ("CLAUDE_PLUGIN_OPTION_CONTEXT_VERIFY_FIRST_TURN", "false"), ("CLAUDE_PLUGIN_OPTION_CONTEXT_TASK_TRACKER", "false")];
     // with the verify-first reminder switched off the turn is no output at all
-    let (code, out, err) = e.run(
-        "UserPromptSubmit",
-        &map,
-        &prompt(&tr),
-        &[WINDOW, ("CLAUDE_PLUGIN_OPTION_CONTEXT_VERIFY_FIRST_TURN", "false"), ("CLAUDE_PLUGIN_OPTION_CONTEXT_TASK_TRACKER", "false")],
-    );
+    let (code, out, err) = e.run("UserPromptSubmit", &map, &prompt(&tr), &off);
     assert_eq!((code, out.as_str(), err.as_str()), (0, QUIET_PROMPT, ""));
+}
+
+/// The usage-source notice (c31bb452e, 9d74694c2): with no usage source the usage guards cannot judge, and the session is told so
+/// ONCE per state; the next quiet prompt says nothing again.
+#[test]
+fn a_session_without_a_usage_source_is_told_once_then_its_prompts_are_quiet() {
+    let e = Env::new("ups-nosource");
+    let map = e.map("UserPromptSubmit", &["limit-conserve-inject", "auto-handover"], "echo NODE-{id}");
+    let tr = e.transcript(50_000);
+    let off = [WINDOW, ("CLAUDE_PLUGIN_OPTION_CONTEXT_VERIFY_FIRST_TURN", "false"), ("CLAUDE_PLUGIN_OPTION_CONTEXT_TASK_TRACKER", "false")];
+    let (code, out, _) = e.run("UserPromptSubmit", &map, &prompt(&tr), &off);
+    assert!(code == 0 && out.contains("usage-source") && out.contains("no_source_file") && !out.contains("NODE-"), "{out:?}");
+    let (code, out, err) = e.run("UserPromptSubmit", &map, &prompt(&tr), &off);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, QUIET_PROMPT, ""), "the notice repeated");
 }
 
 /// Regression for the empty-context rule of `dispatch::combine` (a quiet hook adds no joiner): on a UserPromptSubmit turn every
