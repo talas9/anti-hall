@@ -77,21 +77,40 @@ function fpBadArgs(words) {
   Object.keys(deny).forEach(function (k) { if (k !== '*' && (line === k || line.indexOf(k + ' ') === 0)) bad = bad.concat(deny[k]); });
   var args = words.slice(1);
   if (args.some(function (w) { return bad.some(function (a) { return fpIsArg(w, a); }); })) return true;
+  // a refspec that forces (+) or deletes (:) the branch it names (ctxbudget.fresh_block_refspec); no remote starts with either
+  var ref = cb.c('ctxbudget.fresh_block_refspec');
+  if (line === ref.cmd || line.indexOf(ref.cmd + ' ') === 0) {
+    var refArgs = words.slice(ref.cmd.split(' ').length);
+    if (refArgs.some(function (w) { return ref.prefixes.some(function (p) { return w.indexOf(p) === 0; }); })) return true;
+  }
   var sed = cb.c('ctxbudget.fresh_block_sed');
   if (words[0] !== sed.cmd) return false;
   var scripts = [], given = false;
-  var takesScript = function (w) {
-    return sed.script_opts.some(function (o) { return w === o || (/^-[A-Za-z]$/.test(o) && /^-[A-Za-z]+$/.test(w) && w.charAt(w.length - 1) === o.charAt(1)); });
-  };
+  var letters = function (opts) { return opts.filter(function (o) { return /^-[A-Za-z]$/.test(o); }).map(function (o) { return o.charAt(1); }); };
+  var denyLetters = letters(sed.deny_opts), scriptLetters = letters(sed.script_opts);
   var inlineScript = function (w) {
     for (var k = 0; k < sed.script_opts.length; k++) if (sed.script_opts[k].indexOf('--') === 0 && w.indexOf(sed.script_opts[k] + '=') === 0) return w.slice(sed.script_opts[k].length + 1);
     return null;
   };
   for (var j = 0; j < args.length; j++) {
     var w = args[j], inl = inlineScript(w);
-    if (sed.deny_opts.some(function (a) { return fpIsArg(w, a); })) return true;
+    if (sed.deny_opts.some(function (a) { return a.indexOf('--') === 0 && fpIsArg(w, a); })) return true;
     if (inl !== null) { scripts.push(inl); given = true; continue; }
-    if (takesScript(w)) { scripts.push(args[j + 1] || ''); given = true; j++; continue; }
+    if (sed.script_opts.indexOf(w) >= 0) { scripts.push(args[j + 1] || ''); given = true; j++; continue; }
+    if (w.length > 1 && w.charAt(0) === '-' && w.charAt(1) !== '-') {
+      // a cluster of one-letter options: a refused letter is refused whatever follows it (-i.bak, -fs.sed); a script letter takes
+      // the rest of the word as its script, or the next word when it ends the cluster (-ne'1w x', -ne '1w x')
+      for (var k = 1; k < w.length; k++) {
+        var ch = w.charAt(k);
+        if (denyLetters.indexOf(ch) >= 0) return true;
+        if (scriptLetters.indexOf(ch) >= 0) {
+          if (k + 1 < w.length) scripts.push(w.slice(k + 1)); else { scripts.push(args[j + 1] || ''); j++; }
+          given = true;
+          break;
+        }
+      }
+      continue;
+    }
     if (w.charAt(0) === '-') continue;
     if (!given) { scripts.push(w); given = true; }
   }

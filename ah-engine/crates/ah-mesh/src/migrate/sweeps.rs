@@ -587,17 +587,22 @@ mod tests {
         let old = dir.join(format!("s1{pre}0{ext}"));
         let fresh = dir.join(format!("s2{pre}0{ext}"));
         let latch = dir.join("s1.json");
-        for f in [&old, &fresh, &latch] {
+        // the rate-limit stamps (`<tag><fresh_pretool_at_ext>`) of an ended session go the same way, on their own retention
+        let at = defaults::text("ctxbudget.fresh_pretool_at_ext");
+        let (old_at, fresh_at) = (dir.join(format!("s1{at}")), dir.join(format!("s2{at}")));
+        for f in [&old, &fresh, &latch, &old_at, &fresh_at] {
             std::fs::write(f, "1").expect("write");
         }
         let days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
         std::fs::File::options().write(true).open(&old).and_then(|f| f.set_modified(days_ago)).expect("age");
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 86_400);
+        std::fs::File::options().write(true).open(&old_at).and_then(|f| f.set_modified(long_ago)).expect("age");
         let ctx = Ctx::new(home.to_string_lossy().into_owned(), home.to_string_lossy().into_owned(), Default::default(), false, None, None);
         let mut rows = Vec::new();
         all(&ctx, &mut rows);
-        let state = (!old.exists(), fresh.exists(), latch.exists());
+        let state = (!old.exists(), fresh.exists(), latch.exists(), !old_at.exists(), fresh_at.exists());
         std::fs::remove_dir_all(&home).expect("cleanup of the test's own scratch directory");
-        assert_eq!(state, (true, true, true));
+        assert_eq!(state, (true, true, true, true, true));
     }
 
     #[test]

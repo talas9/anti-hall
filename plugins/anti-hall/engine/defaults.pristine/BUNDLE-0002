@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	63556	fe6e57e8747daf8582b8a2a25a70cafa8230ccd342cb715f34194a7e1255c397
+ctxbudget.toml	64367	644ee1fade30d67214b60fa9e3eb05da7ab08940fc6762668a3f48e3de8323c5
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1499,11 +1499,15 @@ value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git 
 
 [ctxbudget.fresh_block_shell_deny]
 doc = "GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, or (a one-letter option) a cluster of short options holding its letter."
-value = { "*" = ["--output", "--pre", "--receive-pack", "--upload-pack", "--exec", "--ext-diff", "--textconv", "-c"], "git push" = ["--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "-d"] }
+value = { "*" = ["--output", "--pre", "--receive-pack", "--upload-pack", "--exec", "--ext-diff", "--textconv"], "git push" = ["--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "-d", "--prune"], "git commit" = ["--amend"] }
+
+[ctxbudget.fresh_block_refspec]
+doc = "GH #1356 slice 2: the push refspecs refused past the hard ceiling: after cmd (a word of ctxbudget.fresh_block_shell_allow), a word that starts with one of prefixes (+ forces the branch it names, a leading : deletes it). No remote name starts with either, so every word after cmd is checked."
+value = { cmd = "git push", prefixes = ["+", ":"] }
 
 [ctxbudget.fresh_block_sed]
-doc = "GH #1356 slice 2: sed past the hard ceiling: cmd the program; deny_opts the options refused (in-place edit, a script file); script_opts the options whose next word is a script (else the first non-option word is); a script is refused when, with its /.../ parts taken out (strip_re), it still holds a command letter of bad_re (w and W write a file, e runs one)."
-value = { cmd = "sed", deny_opts = ["-i", "--in-place", "-f", "--file"], script_opts = ["-e", "--expression"], strip_re = "/[^/\\n]*/", bad_re = "[wWeE]" }
+doc = "GH #1356 slice 2: sed past the hard ceiling: cmd the program; deny_opts the options refused (in-place edit, a script file), a one-letter one whatever follows it in its word (-i.bak) or cluster (-ni.bak); script_opts the options whose next word is a script, or for a one-letter one the rest of its word when anything follows it (-e's/a/b/p', -ne'1p') (else the first non-option word is); a script is refused when, with its /.../ parts taken out (strip_re: an s/pattern/replacement/ whole, else an /address/, with escaped and bracketed slashes kept inside, so a slash after a w flag cannot hide it), it still holds a command letter of bad_re (w and W write a file, e runs one)."
+value = { cmd = "sed", deny_opts = ["-i", "--in-place", "-f", "--file"], script_opts = ["-e", "--expression"], strip_re = 's/(?:[^/\\\n\[]|\\.|\[[^\]\n]*\])*/(?:[^/\\\n]|\\.)*/|/(?:[^/\\\n\[]|\\.|\[[^\]\n]*\])*/', bad_re = "[wWeE]" }
 
 [ctxbudget.fresh_block_write_tools]
 doc = "GH #1356 slice 2: the file-writing tools a child past its hard ceiling may call when every target path matches ctxbudget.fresh_block_path_re (Claude tool_input.file_path / notebook_path; Codex apply_patch, every touched path)."
