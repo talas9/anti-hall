@@ -68,6 +68,7 @@ function csEvaluate(input) {
     var pcts = ah.cfg('ctxbudget.lc_bucket_pct'), resets = ah.cfg('ctxbudget.lc_bucket_resets'), names = ah.cfg('ctxbudget.lc_bucket_trip');
     var level = [], trips = [];
     for (var i = 0; i < pcts.length; i++) {
+      if (typeof d[pcts[i]] !== 'number') { level.push(null); usage.unjudged(ah.cfg('ctxbudget.usage_reader_conserve'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket')); continue; } // a missing bucket is unknown, never 0%
       level.push(eff(d[pcts[i]], d[resets[i]]));
       if (level[i] >= threshold) trips.push(i);
     }

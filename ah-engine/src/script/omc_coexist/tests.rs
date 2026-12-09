@@ -253,6 +253,8 @@ mod usage_source {
     use super::*;
 
     fn ups(h: &str, envs: &[(&str, &str)]) -> String {
+        // these runs count into the process-wide metric table that the usage_states tests read: not while one of them holds the write side
+        let _shared = crate::script::tests::claim_evidence_guard::COUNTS.read().unwrap_or_else(|e| e.into_inner());
         let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "lc1", "cwd": h, "prompt": "go on"});
         let mut all = vec![("ANTIHALL_LIMIT_THRESHOLD", "60")];
         all.extend_from_slice(envs);
@@ -298,6 +300,136 @@ mod usage_source {
         omc_cache(&omc_only, 2 * 86_400_000, 10);
         snap(&omc_only);
         assert!(!ups(&omc_only, &[("ANTIHALL_LIMIT_USAGE_SOURCE", "omc-cache")]).contains("limit conservation is active"));
+    }
+}
+
+/// The usage source states (fresh, stale, unavailable) and the one notice per state change of a session: told through the up-front
+/// switch notice when a guard would have acted on a reading it cannot have; a bucket the snapshot does not hold is unknown, never 0%.
+mod usage_states {
+    use super::*;
+    use crate::script::tests::claim_evidence_guard::COUNTS;
+
+    const CACHE: &str = ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json";
+
+    fn notice(h: &str, sid: &str, envs: &[(&str, &str)]) -> String {
+        let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": h, "prompt": "go on"});
+        run("switch-notice", "UserPromptSubmit", p, envs).1
+    }
+
+    fn cache(h: &str, age_ms: i64, data: Value) {
+        let now = crate::checks::taskkit::time::now_ms();
+        std::fs::create_dir_all(format!("{h}/.claude/plugins/oh-my-claudecode")).unwrap();
+        std::fs::write(format!("{h}/{CACHE}"), json!({"timestamp": now - age_ms, "data": data}).to_string()).unwrap();
+    }
+
+    /// Every run counts into the process-wide metric table: one test of this module at a time, and nothing else counting meanwhile.
+    fn only() -> std::sync::RwLockWriteGuard<'static, ()> {
+        COUNTS.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn counts(f: impl FnOnce()) -> crate::metrics::Metrics {
+        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
+        f();
+        let mut m = crate::metrics::Metrics::default();
+        crate::metrics::drain_pending(&mut m);
+        m
+    }
+
+    #[test]
+    fn a_fresh_source_is_silent_and_counted_as_fresh() {
+        let _g = only();
+        let h = home("us-fresh");
+        cache(&h, 60_000, json!({"weeklyPercent": 10}));
+        let m = counts(|| assert!(!notice(&h, "s1", &[]).contains("Usage is"), "fresh: nothing to tell"));
+        assert_eq!(m.counter("usage_state_total", &[("state", "fresh"), ("reason", "within_max_age")]), 1);
+    }
+
+    /// The reported case: a 2-day-old cache made every usage guard inert and nothing said so. Now one visible notice names the state,
+    /// its age and the source files, and is not repeated for the same state.
+    #[test]
+    fn a_stale_source_is_told_once_with_state_age_and_paths() {
+        let _g = only();
+        let h = home("us-stale");
+        cache(&h, 2 * 86_400_000, json!({"weeklyPercent": 70}));
+        let mut first = String::new();
+        let m = counts(|| {
+            first = notice(&h, "s1", &[]);
+            assert!(!notice(&h, "s1", &[]).contains("Usage is"), "the same state is told once");
+            assert!(notice(&h, "s2", &[]).contains("Usage is stale"), "another session is told on its own");
+        });
+        assert!(first.contains("Usage is stale (older_than_max, reading 2880 min old;"), "{first}");
+        assert!(first.contains(&format!("{h}/{CACHE}")) && first.contains(".anti-hall/usage-statusline.json"), "names the source files: {first}");
+        assert!(first.contains("spawn-usage") && first.contains("limit-conserve"), "names the guards that cannot judge: {first}");
+        assert_eq!(m.counter("usage_state_total", &[("state", "stale"), ("reason", "older_than_max")]), 2, "one change per session");
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_source_is_unavailable() {
+        let _g = only();
+        let none = home("us-none");
+        let out = notice(&none, "s1", &[]);
+        assert!(out.contains("Usage is unavailable (no_source_file, reading age unknown;"), "{out}");
+        let bad = home("us-bad");
+        std::fs::create_dir_all(format!("{bad}/.claude/plugins/oh-my-claudecode")).unwrap();
+        std::fs::write(format!("{bad}/{CACHE}"), "not json").unwrap();
+        let out = notice(&bad, "s1", &[]);
+        assert!(out.contains("Usage is unavailable (unreadable"), "{out}");
+    }
+
+    /// A change of state is told again; going fresh in between resets it.
+    #[test]
+    fn a_new_state_or_a_return_after_fresh_is_told_again() {
+        let _g = only();
+        let h = home("us-change");
+        cache(&h, 2 * 86_400_000, json!({"weeklyPercent": 70}));
+        assert!(notice(&h, "s1", &[]).contains("Usage is stale"));
+        std::fs::remove_file(format!("{h}/{CACHE}")).unwrap();
+        assert!(notice(&h, "s1", &[]).contains("Usage is unavailable"), "stale -> unavailable");
+        cache(&h, 1_000, json!({"weeklyPercent": 10}));
+        assert!(!notice(&h, "s1", &[]).contains("Usage is"), "fresh again: silent");
+        cache(&h, 3 * 86_400_000, json!({"weeklyPercent": 10}));
+        assert!(notice(&h, "s1", &[]).contains("Usage is stale"), "stale after fresh: told again");
+    }
+
+    /// No guard would have acted: nothing is told, whatever the state.
+    #[test]
+    fn no_notice_when_no_usage_guard_is_on() {
+        let _g = only();
+        let h = home("us-off");
+        let off = [("ANTIHALL_LIMIT_CONSERVE", "off"), ("ANTIHALL_SPAWN_CEILING", "0"), ("ANTIHALL_USAGE_AWARE_DISPATCH", "0")];
+        assert!(!notice(&h, "s1", &off).contains("Usage is"));
+    }
+
+    /// A bucket the snapshot does not hold is unknown: counted as unjudged, never as 0%, and it trips nothing.
+    #[test]
+    fn a_missing_bucket_is_unknown_not_zero() {
+        let _g = only();
+        let h = home("us-bucket");
+        cache(&h, 60_000, json!({"fiveHourPercent": 5}));
+        let m = counts(|| {
+            assert!(!ups_lc(&h).contains("limit conservation is active"), "weekly missing: nothing trips");
+        });
+        let l = [("reader", "limit-conserve"), ("state", "unknown"), ("reason", "missing_bucket")];
+        assert_eq!(m.counter("usage_unjudged_total", &l), 2, "weekly and sonnet weekly are missing");
+        // a fresh weekly reading over the threshold still trips (the known bucket is judged)
+        cache(&h, 60_000, json!({"fiveHourPercent": 5, "weeklyPercent": 90}));
+        assert!(ups_lc(&h).contains("limit conservation is active"));
+    }
+
+    fn ups_lc(h: &str) -> String {
+        let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "lc1", "cwd": h, "prompt": "go on"});
+        run("limit-conserve-inject", "UserPromptSubmit", p, &[("ANTIHALL_LIMIT_THRESHOLD", "60")]).1
+    }
+
+    /// A stale snapshot still allows (no behaviour change) and is counted per reader with its state and reason.
+    #[test]
+    fn a_stale_reading_is_counted_as_unjudged_by_the_reader() {
+        let _g = only();
+        let h = home("us-unjudged");
+        cache(&h, 2 * 86_400_000, json!({"weeklyPercent": 90}));
+        let m = counts(|| assert!(!ups_lc(&h).contains("limit conservation is active")));
+        assert_eq!(m.counter("usage_unjudged_total", &[("reader", "limit-conserve"), ("state", "stale"), ("reason", "older_than_max")]), 1);
+        assert_eq!(m.counter("usage_snapshot_stale", &[("reader", "limit-conserve")]), 1, "the existing counter is kept");
     }
 }
 
