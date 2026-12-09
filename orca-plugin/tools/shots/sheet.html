@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>anti-hall screenshot sheet (harness)</title>
+    <style>
+      html, body { margin: 0; height: 100%; }
+      body { display: flex; align-items: center; justify-content: center; gap: 44px; background: var(--orca-background); }
+      body.cover { justify-content: flex-start; padding-left: 64px; gap: 48px; }
+      iframe { width: 400px; height: var(--h, 740px); border: 1px solid var(--orca-border); border-radius: 14px; background: var(--orca-background); }
+      .intro { width: 240px; color: var(--orca-foreground); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .intro svg { width: 64px; height: 64px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+      .intro h1 { font-size: 34px; letter-spacing: -0.02em; margin: 14px 0 8px; }
+      .intro p { margin: 0; color: var(--orca-muted-foreground); }
+    </style>
+  </head>
+  <body>
+    <script type="module">
+      import { applyTokens } from './tokens.js'
+      const params = new URLSearchParams(location.search)
+      const theme = params.get('theme') === 'light' ? 'light' : 'dark'
+      applyTokens(document, theme)
+      if (params.get('h')) document.body.style.setProperty('--h', `${params.get('h')}px`)
+      if (params.get('cover')) {
+        document.body.classList.add('cover')
+        const intro = document.createElement('div')
+        intro.className = 'intro'
+        intro.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.5 14a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0 M11.5 10.5v7 M14.5 5v12.5 M14.5 12.5a3 3 0 0 1 6 0v5"/></svg><h1>anti-hall</h1><p>What needs you, your agents and the engine, in Orca’s sidebar. Local and read-only.</p>'
+        document.body.append(intro)
+      }
+      for (const frame of params.getAll('f')) {
+        const el = document.createElement('iframe')
+        el.src = `frame.html?theme=${theme}&${frame}`
+        el.title = 'anti-hall panel'
+        document.body.append(el)
+      }
+    </script>
+  </body>
+</html>

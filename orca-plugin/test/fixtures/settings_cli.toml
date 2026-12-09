@@ -1,0 +1,19 @@
+[settings_cli.sections]
+doc = "Sections."
+value = [
+  "{\"key\":\"guards\",\"label\":\"Guards\"}",
+]
+
+[settings_cli.items]
+doc = "Every setting."
+value = [
+  "{\"section\":\"autoHandover\",\"key\":\"pct\",\"type\":\"number\",\"default\":93,\"description\":\"Percent.\"}",
+  "{\"section\":\"nudges\",\"key\":\"enabled\",\"type\":\"boolean\",\"default\":true}",
+  "{\"section\":\"guards\",\"key\":\"mergeGate\",\"type\":\"boolean\",\"default\":false}",
+  "{\"section\":\"jev\",\"key\":\"allowKey\",\"type\":\"boolean\",\"default\":false,\"locked\":true,\"safetyNote\":\"x\"}",
+]
+
+[settings_cli.not_toggleable]
+value = [
+  "{\"section\":\"ignored\",\"key\":\"x\",\"type\":\"boolean\",\"default\":true}",
+]

@@ -1,0 +1,5 @@
+cut-off first line {"type":"assis
+{"type":"user","timestamp":"2026-12-05T19:40:00.000Z","message":{"role":"user","content":"hello"}}
+{"type":"assistant","timestamp":"2026-12-05T19:41:00.000Z","message":{"model":"model-a","usage":{"input_tokens":2,"cache_creation_input_tokens":300,"cache_read_input_tokens":99698,"output_tokens":50}}}
+{"type":"assistant","isSidechain":true,"timestamp":"2026-12-05T19:43:00.000Z","message":{"usage":{"input_tokens":9,"cache_read_input_tokens":900000}}}
+{"type":"assistant","timestamp":"2026-12-05T19:44:27.566Z","message":{"model":"model-a","usage":{"input_tokens":2,"cache_creation_input_tokens":349,"cache_read_input_tokens":99649,"output_tokens":680}}}

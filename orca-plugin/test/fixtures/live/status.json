@@ -1,0 +1,61 @@
+{
+ "version": "0.3.47+3505c0b6",
+ "plugin_version": "0.310.0",
+ "running": true,
+ "degraded": false,
+ "breaker": "closed",
+ "crashloop": "clear",
+ "uptime_s": 7205,
+ "budget": {
+  "breached": [
+   "mem"
+  ],
+  "breaches": 24,
+  "cpu_budget_pct": 10,
+  "cpu_hard_breaches": 0,
+  "cpu_hard_budget_pct": 20,
+  "cpu_over_windows": 1,
+  "cpu_pct": 14.06,
+  "mem_budget_mb": 150,
+  "mem_mb": 181,
+  "mem_target_mb": 100,
+  "over_target": true,
+  "shed_by_session": {},
+  "shed_skipped": 0,
+  "shedding": false
+ },
+ "mem_kb": 185504,
+ "rss_kb": 184624,
+ "summary": {
+  "advisories": 234788,
+  "blocks": 16620,
+  "check_runs": 13163803,
+  "context_injected": 0,
+  "fallbacks": 112648,
+  "requests": 1689827,
+  "warnings": 0
+ },
+ "compat": {
+  "ok": true
+ },
+ "health": {
+  "breaker": {
+   "open": false
+  },
+  "crashloop": {
+   "tripped": false
+  }
+ },
+ "phases": {
+  "PreToolUse": {
+   "judge": {
+    "count": 519885,
+    "exact_count": 5304,
+    "max_us": 11661242,
+    "p50_us": 272383,
+    "p95_us": 1302527,
+    "p99_us": 2129919
+   }
+  }
+ }
+}

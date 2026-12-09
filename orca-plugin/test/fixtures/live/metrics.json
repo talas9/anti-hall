@@ -1,0 +1,77 @@
+{
+ "metrics": {
+  "counters": [
+   {
+    "labels": {
+     "reason": "child"
+    },
+    "name": "owner_force_refused",
+    "value": 90
+   },
+   {
+    "labels": {
+     "reason": "no_anchor"
+    },
+    "name": "owner_force_refused",
+    "value": 7
+   },
+   {
+    "labels": {
+     "reason": "notice_turn"
+    },
+    "name": "owner_force_refused",
+    "value": 812
+   },
+   {
+    "labels": {
+     "reason": "orca_agent_turn"
+    },
+    "name": "owner_force_refused",
+    "value": 5
+   },
+   {
+    "labels": {
+     "reason": "spent"
+    },
+    "name": "owner_force_refused",
+    "value": 2
+   },
+   {
+    "labels": {
+     "code": "os24"
+    },
+    "name": "accept_errors",
+    "value": 3
+   },
+   {
+    "labels": {
+     "reason": "routine_description"
+    },
+    "name": "advisor_exempt",
+    "value": 10
+   },
+   {
+    "labels": {
+     "result": "applied"
+    },
+    "name": "advisor_rank",
+    "value": 4
+   }
+  ],
+  "gauges": [
+   {
+    "name": "bus_dropped",
+    "value": 0
+   },
+   {
+    "name": "bus_published",
+    "value": 0
+   }
+  ],
+  "histograms": []
+ },
+ "note": "counters and histograms are snapshotted to hot.db every telemetry.snapshot_ms and at exit, and rolled up into archive.db; gauges are live readings",
+ "persisted": true,
+ "running": true,
+ "snapshot_ms": 1796497285163
+}
