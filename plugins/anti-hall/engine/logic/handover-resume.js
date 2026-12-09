@@ -91,8 +91,8 @@ function hrRotation(root, source, now) {
   if (id === null || !ah.re.test(hrC('auto_rotate.id_re'), '', id)) return null;
   var rel = hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.marker_prefix') + id + hrC('auto_rotate.file_ext'), m = null;
   try { m = JSON.parse(ah.state.readText(rel)); } catch (e) { m = null; }
-  if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === 'failed' || m.consumedAt !== undefined) return null;
-  if (typeof m.writtenAt !== 'number' || now - m.writtenAt > ah.cfgNum('auto_rotate.marker_max_age_ms') || typeof m.handoverPath !== 'string') return null;
+  if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === 'failed' || m.consumedAt !== undefined || m.unverifiedAt !== undefined) return null;
+  if (typeof m.writtenAt !== 'number' || now - m.writtenAt > Math.min(ah.cfgNum('auto_rotate.marker_max_age_ms'), ah.settings.num('auto_rotate.set_verify_timeout_ms')) || typeof m.handoverPath !== 'string') return null;
   var cand = ho.collect(root, ho.handoverRe, null).filter(function (x) { return x.filePath === m.handoverPath; })[0];
   return cand ? { rel: rel, marker: m, cand: cand, id: id } : null;
 }

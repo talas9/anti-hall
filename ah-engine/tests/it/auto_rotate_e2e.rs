@@ -336,3 +336,37 @@ fn a_stop_that_declines_cancels_the_pending_request() {
     e.job(Break::None);
     assert!(e.sends().is_empty());
 }
+
+/// A SessionStart(source clear) with a NEW session id, after the marker was edited by `edit`; true when the rotation marker was consumed.
+fn clear_start_consumes(name: &str, edit: impl Fn(&mut serde_json::Value)) -> bool {
+    let e = Env::new(name, Break::None);
+    e.stop(Break::None);
+    e.job(Break::None);
+    let marker_path = e.rot_dir().join(format!("marker-{ID}.json"));
+    let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    edit(&mut m);
+    std::fs::write(&marker_path, m.to_string()).unwrap();
+    let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "SessionStart").into_iter().map(|x| x.id).collect();
+    let map_obj: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+    let map = e.dir.join("ss-map.json");
+    std::fs::write(&map, serde_json::json!({ "SessionStart": map_obj }).to_string()).unwrap();
+    let p = serde_json::json!({"session_id": "sess-NEW", "hook_event_name": "SessionStart", "source": "clear", "cwd": e.repo}).to_string();
+    e.run(e.cmd(&["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()], Break::None), &p);
+    let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    let ledger = std::fs::read_to_string(e.rot_dir().join("ledger.ndjson")).unwrap();
+    let verified = ledger.lines().any(|l| l.contains("\"verified\""));
+    assert_eq!(after["consumedAt"].is_number(), verified, "marker and ledger disagree: {after} {ledger}");
+    verified
+}
+
+#[test]
+fn a_marker_already_reported_unverified_is_never_consumed() {
+    assert!(clear_start_consumes("resume-fresh", |_| {}), "the control case must consume");
+    assert!(!clear_start_consumes("resume-unverified", |m| m["unverifiedAt"] = now_ms().into()));
+}
+
+#[test]
+fn a_marker_older_than_the_verify_timeout_is_never_consumed() {
+    // the default verify timeout is 120 s; the marker is 5 minutes old (inside marker_max_age_ms, past the timeout)
+    assert!(!clear_start_consumes("resume-old", |m| m["writtenAt"] = (now_ms() - 300_000).into()));
+}
