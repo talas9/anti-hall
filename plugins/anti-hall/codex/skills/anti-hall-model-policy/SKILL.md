@@ -77,6 +77,6 @@ Claude-side role assignments:
 - Implementation failover (when Codex unavailable): `model:"sonnet"` = Sonnet, effort `high`
 - Main coordinator, planning top-level, deep debug: `model:"opus"` = Opus
 
-Cross-model rule: if Codex implements, Claude (Sonnet or Opus) reviews. If Sonnet implements, Codex or Opus reviews. No agent reviews its own implementation.
+Cross-model rule: if Codex implements, Claude (Opus or Fable, never Sonnet/Haiku) reviews. If Sonnet implements, Codex or Opus reviews. No agent reviews its own implementation.
 
 **Never pin a model version.** Route by tier token (`opus`/`sonnet`/`haiku`/`fable`) on the Claude side, and by CATEGORY (`frontier`/`workhorse`/`fast`) resolved from the live catalog on the Codex side — the harness/resolver picks the newest match each time. A version number written into a policy, prompt, or workflow goes stale the day a new model ships.
