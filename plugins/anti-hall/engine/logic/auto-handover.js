@@ -13,10 +13,12 @@ function ahOut(t) { return t === '' ? ahEmpty() : { exact: { code: 0, out: text.
 
 function ahConsultJev(p, cfg, result) {
   if (typeof p.prompt !== 'string' || !p.prompt.trim()) return;
-  var tokK = isFinite(result.max) && result.max > 0 ? text.render(ah.cfg('ctxbudget.ah_jev_tokens'), { k: Math.round((result.max * cfg.gateBudgetPct) / 100 / 1000) }) : '';
+  var base = typeof cfg.compactTokens === 'number' ? cfg.compactTokens : result.max;
+  var tokK = isFinite(base) && base > 0 ? text.render(ah.cfg('ctxbudget.ah_jev_tokens'), { k: Math.round((base * cfg.gateBudgetPct) / 100 / 1000) }) : '';
+  var win = typeof cfg.compactTokens === 'number' ? text.render(ah.cfg('ctxbudget.ah_window_compact'), { k: Math.round(cfg.compactTokens / 1000) }) : ah.cfg('ctxbudget.ah_window_model');
   var spec = {
     id: ah.cfg('ctxbudget.ah_jev_id'),
-    question: { type: 'noul', instructions: text.render(ah.cfg('ctxbudget.ah_jev_instructions'), { b: cfg.gateBudgetPct, tok: tokK }), criteria: [['true', ah.cfg('ctxbudget.ah_jev_true')], ['false', ah.cfg('ctxbudget.ah_jev_false')]] },
+    question: { type: 'noul', instructions: text.render(ah.cfg('ctxbudget.ah_jev_instructions'), { b: cfg.gateBudgetPct, win: win, tok: tokK }), criteria: [['true', ah.cfg('ctxbudget.ah_jev_true')], ['false', ah.cfg('ctxbudget.ah_jev_false')]] },
     state: p.prompt.slice(0, ah.cfgNum('ctxbudget.ah_jev_state_chars')), trust: 'advisory', baseline: null,
   };
   if (p.session_id) spec.sessionId = String(p.session_id);
@@ -69,6 +71,7 @@ function decide(p) {
   if (tp && hookProc.openKnown(p, tp) === null) ah.unable('auto-handover:relative_transcript');
   var result = cb.getContextPct(tp ? hookProc.open(p, tp) : tp, p.session_id, w);
   if (result && isFinite(result.pct)) {
+    cfg = cb.fit(cfg, result, p); // budgets and nag step sized against the compaction point when it is known
     var now = ah.clock.now(), over = cb.overThreshold(result, cfg);
     if (!over) {
       if (fired || latch.softFired) w.latch = { fired: false, softFired: false };

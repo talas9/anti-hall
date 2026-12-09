@@ -510,6 +510,30 @@ var cb = {
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
     };
   },
+  // The token count at which the host compacts, from the hook's own environment: CLAUDE_CODE_AUTO_COMPACT_WINDOW (clamped to the model
+  // window) and/or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percent of that window). null on Codex (neither variable applies), when neither is
+  // set, or when the compaction point is not below the model window (nothing to fit).
+  compactPoint: function (result, p) {
+    if (!result || !isFinite(result.max) || result.max <= 0 || cb.codexPayload(p)) return null;
+    var wRaw = ah.env.get(cb.c('ctxbudget.compact_window_env')), pRaw = ah.env.get(cb.c('ctxbudget.compact_pct_env'));
+    var win = wRaw === null ? NaN : parseInt(wRaw, 10), ovr = pRaw === null ? NaN : parseInt(pRaw, 10);
+    var base = isFinite(win) && win > 0 ? Math.min(win, result.max) : result.max, point = base;
+    if (isFinite(ovr) && ovr > 0 && ovr <= 100) point = Math.floor((base * ovr) / 100);
+    return point > 0 && point < result.max ? point : null;
+  },
+  // `fit(cfg, result, p)`: the settings with the budgets sized against the compaction point when it is known. gateBudgetPct and
+  // nagStepPct are percents of the MODEL window; on a 1M model that compacts at 300000 they are re-based onto the compact window
+  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. Unknown: cfg unchanged.
+  fit: function (cfg, result, p) {
+    if (!cfg || !cfg.enabled) return cfg;
+    var point = cb.compactPoint(result, p);
+    if (point === null) return cfg;
+    var scale = point / result.max, margin = cb.n('ctxbudget.compact_margin_pct');
+    return Object.assign({}, cfg, {
+      compactTokens: point, nagStepPct: cfg.nagStepPct * scale, budgetEffPct: cfg.gateBudgetPct * scale,
+      backstopCapPct: ((point * (100 - margin)) / 100 / result.max) * 100,
+    });
+  },
   overThreshold: function (result, cfg) {
     if (!result || !cfg || !cfg.enabled) return null;
     var used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
@@ -584,7 +608,9 @@ var cb = {
   backstopDue: function (cfg, latch, pct) {
     if (!cb.isArmed(cfg, latch) || !isFinite(pct)) return false;
     if (typeof latch.gateBackstopAt === 'number' && isFinite(latch.gateBackstopAt)) return false;
-    return pct > latch.handoverPct + cfg.gateBudgetPct;
+    var eff = typeof cfg.budgetEffPct === 'number' ? cfg.budgetEffPct : cfg.gateBudgetPct, at = latch.handoverPct + eff;
+    if (typeof cfg.backstopCapPct === 'number') at = Math.min(at, Math.max(cfg.backstopCapPct, latch.handoverPct));
+    return pct > at;
   },
   // `noteHandover`: the latch with the newest handover recorded, null when none is new.
   noteHandover: function (latch, p, pct, now) {
@@ -662,14 +688,17 @@ var cb = {
   soft: function (pct) {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_soft_what', { pct: Math.round(pct) }), why: cb.c('ctxbudget.ah_soft_why'), instead: cb.r('ctxbudget.ah_soft_instead', { bloat: cb.c('ctxbudget.ah_bloat') }) });
   },
-  budgetLabel: function (b, max) {
-    var tokK = isFinite(max) && max > 0 ? Math.round((max * b) / 100 / 1000) : null;
-    return cb.r('ctxbudget.ah_budget', { b: b, tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
+  // The window the budget is a percent of, and its token size: the compact window when the hook knows it, else the model window.
+  budgetLabel: function (cfg, max) {
+    var b = cfg.gateBudgetPct, base = typeof cfg.compactTokens === 'number' ? cfg.compactTokens : max;
+    var tokK = isFinite(base) && base > 0 ? Math.round((base * b) / 100 / 1000) : null;
+    var win = typeof cfg.compactTokens === 'number' ? cb.r('ctxbudget.ah_window_compact', { k: Math.round(cfg.compactTokens / 1000) }) : cb.c('ctxbudget.ah_window_model');
+    return cb.r('ctxbudget.ah_budget', { b: b, win: win, tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
   },
   gateDirective: function (result, latch, cfg, p) {
     var codex = cb.codexPayload(p), w = cb.words(p);
     return text.message('warn', cb.c('ctxbudget.ah_guard'), {
-      what: cb.r('ctxbudget.ah_gate_what', { pct: Math.round(result.pct), hp: Math.round(latch.handoverPct), budget: cb.budgetLabel(cfg.gateBudgetPct, result.max) }),
+      what: cb.r('ctxbudget.ah_gate_what', { pct: Math.round(result.pct), hp: Math.round(latch.handoverPct), budget: cb.budgetLabel(cfg, result.max) }),
       why: cb.c('ctxbudget.ah_gate_why'), instead: cb.r('ctxbudget.ah_gate_instead', { ask: codex ? cb.c('ctxbudget.ah_gate_ask_codex') : cb.c('ctxbudget.ah_gate_ask_claude'), reset: w.reset }),
       allowed: cb.c('ctxbudget.ah_gate_allowed'), override: cb.c('ctxbudget.ah_gate_override'),
     });
