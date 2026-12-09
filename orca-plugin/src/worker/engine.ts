@@ -1,9 +1,9 @@
 // The only code that starts the anti-hall engine. It runs a fixed list of verbs the engine
 // registers as read-only (`read_only = true` in its commands.toml, or a form listed in
-// `read_only_args`): those change no state. The plugin is read-only: it never sets a setting,
-// never runs the updater beyond its release check, never sends, acknowledges or decides anything.
-// Every change is shown as a command for the person to type (copyCommand, UPDATE_COMMANDS).
-// engine.test.ts holds this file to that contract.
+// `read_only_args` / `read_only_flags`): those change no state. The plugin is read-only: it never
+// sets a setting, never runs the updater (not even its check, which fetches), never sends,
+// acknowledges or decides anything. Every change is shown as a command for the person to type
+// in the panel. engine.test.ts checks every argv against the engine's registry.
 import { execFile } from 'node:child_process'
 import { access, constants } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -18,8 +18,6 @@ export const READ_VERBS = {
   blocks: ['query', 'guard_blocks', '--window', '1d', '--limit', '1000', '--json'],
   metrics: ['metrics', '--json'],
   meshUnread: ['mesh', 'unread', '--json'],
-  /** Every workspace the engine knows, archived ones too: the titles behind the mailbox ids. */
-  meshRoster: ['mesh', 'roster', '--all', '--json'],
   /** Guard decisions today: rows by outcome, the full telemetry summary in meta (`query` is read-only). */
   outcomes: ['query', 'outcomes', '--window', '1d', '--json'],
   /** Per-check decision counts today (`query` is read-only): which rules advised or blocked. */
@@ -28,31 +26,10 @@ export const READ_VERBS = {
 
 export type ReadVerb = keyof typeof READ_VERBS
 
-/** The updater's release check (`--check-release`): it asks for the newest release of the channel
- *  and changes nothing (the updater, not this plugin, contacts GitHub). The only updater call this
- *  plugin runs: on a click, or hourly when the plugin setting allows it. */
-export const UPDATE_CHECK_ARGV = ['update', '--check-release', '--channel', 'stable', '--json'] as const
-
-/** The updater commands a person types. The plugin never runs them; the panel copies them. */
-export const UPDATE_COMMANDS = {
-  check: 'ah-engine update --check-release --channel stable',
-  now: 'ah-engine update --channel stable',
-  force: 'ah-engine update --channel stable --force --yes',
-  rollback: 'ah-engine update --rollback',
-  client: 'ah-engine update'
-} as const satisfies Record<string, string>
-
-export type UpdateAction = keyof typeof UPDATE_COMMANDS
-
 /** The owner's mailbox (`admin`), newest messages. `mesh read <id>` is the engine's read-only
  *  reader: it opens the store read-only and moves no cursor, so reading never marks anything read.
  *  The word `read` is in NEVER_WORDS for every other call; this fixed argv is the one exception. */
 export const MAIL_READ_ARGV = ['mesh', 'read', 'admin', '--last', '30', '--json'] as const
-
-/** The command a person types for an update action. */
-export function updateCopyCommand(action: UpdateAction): string {
-  return UPDATE_COMMANDS[action]
-}
 
 /** A setting key as the engine names it: `section.key` (keys may be dotted further). */
 export const SETTING_KEY = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/
@@ -61,7 +38,7 @@ export const SETTING_KEY = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/
 export const SAFETY_SECTIONS = new Set(['safety', 'guards'])
 
 /** Words that make an engine call owner-level, mutating or message-sending. argvFor refuses any
- *  read argv holding one. `read` and `update` appear only in their one fixed argv each. */
+ *  read argv holding one. `read` appears only in the one fixed mailbox argv. */
 export const NEVER_WORDS = [
   'set',
   'reset',
@@ -98,7 +75,7 @@ export const NEVER_WORDS = [
   'trust-edit-allow'
 ] as const
 
-export type EngineCall = { kind: 'read'; verb: ReadVerb } | { kind: 'updateCheck' } | { kind: 'mailRead' }
+export type EngineCall = { kind: 'read'; verb: ReadVerb } | { kind: 'mailRead' }
 
 /** NEVER_WORDS without leading dashes, so `--fix`, `-fix` and `fix` are all caught. */
 const NEVER = new Set<string>(NEVER_WORDS.map((w) => w.replace(/^-+/, '')))
@@ -114,9 +91,6 @@ export function argvFor(call: EngineCall): string[] | null {
     case 'mailRead':
       // fixed argv, checked by engine.test.ts: the only call allowed to hold the word `read`
       return [...MAIL_READ_ARGV]
-    case 'updateCheck':
-      // fixed argv, checked by engine.test.ts: the only call allowed to hold the word `update`
-      return [...UPDATE_CHECK_ARGV]
     default:
       return null
   }
@@ -127,16 +101,18 @@ export function isSafetyKey(key: string): boolean {
   return SAFETY_SECTIONS.has(key.split('.')[0] ?? '')
 }
 
-/** The command a person types to change (`value`) or reset (`null`) a setting themselves. */
-export function copyCommand(key: string, value: string | null): string {
-  return value === null ? `ah-engine settings reset ${key}` : `ah-engine settings set ${key} ${value}`
-}
-
 export type Answer = { ok: true; json: unknown } | { ok: false; state: Exclude<SourceState, 'ok'>; message: string }
 
 export type RunResult = Answer & { ms: number }
 
-export type Runner = (call: EngineCall, options?: { cwd?: string }) => Promise<RunResult>
+/** `deadline` (epoch ms): a call that starts after it is not run, and one that starts before it is
+ *  stopped at it. One snapshot shares one deadline, so a slow engine never holds the panel. */
+export type Runner = (call: EngineCall, options?: { cwd?: string; deadline?: number }) => Promise<RunResult>
+
+/** The same runner with every call bound to one deadline. */
+export function withDeadline(run: Runner, deadline: number): Runner {
+  return (call, options = {}) => run(call, { ...options, deadline: Math.min(deadline, options.deadline ?? Infinity) })
+}
 
 /** The engine path from the setting, or the default install location. `~` expands to home. */
 export function resolveEnginePath(setting: unknown, home: string = homedir()): string {
@@ -183,7 +159,6 @@ export function engineEnv(source: NodeJS.ProcessEnv = process.env): Record<strin
 }
 
 const ROLE_REFUSED_EXIT = 77
-const CHECK_TIMEOUT_MS = 45_000
 
 /** Reads the engine's answer: JSON on stdout, or `{"error": …}`, or a non-zero exit. */
 export function interpret(stdout: string, stderr: string, exitCode: number | null): Answer {
@@ -226,24 +201,6 @@ export function interpretLines(stdout: string, stderr: string, exitCode: number 
   return interpret(stdout, stderr, exitCode)
 }
 
-/** Reads the updater's release check: its last stdout line is JSON. A role refusal and every
- *  failure keep the engine's own first line, so the panel can show it plainly. */
-export function interpretCheck(stdout: string, stderr: string, exitCode: number | null): Answer {
-  const all = `${stdout}\n${stderr}`
-  if (exitCode === ROLE_REFUSED_EXIT || /owner-level verb|not available to|--owner-force/i.test(all)) {
-    const line = all.split('\n').map((l) => l.trim()).find((l) => /owner-level|not available to|owner-force/i.test(l)) ?? firstLine(all)
-    return { ok: false, state: 'refused', message: firstLine(line) || 'the engine refused this check' }
-  }
-  const last = stdout.trim().split('\n').filter(Boolean).pop() ?? ''
-  try {
-    const j = JSON.parse(last) as Record<string, unknown>
-    if (typeof j.error === 'string') return { ok: false, state: 'unavailable', message: firstLine(j.error) }
-    return { ok: true, json: j }
-  } catch {
-    return { ok: false, state: 'error', message: firstLine(stderr) || firstLine(stdout) || 'the updater did not answer JSON' }
-  }
-}
-
 export function firstLine(text: string | null | undefined): string {
   const stripped = String(text ?? '').replace(/\u001b\[[0-9;]*m/g, '')
   const line = stripped.split('\n').find((l) => l.trim()) ?? ''
@@ -262,12 +219,14 @@ export function makeRunner(options: RunnerOptions): Runner {
       const started = Date.now()
       const argv = argvFor(call)
       if (!argv) return { ok: false, state: 'error', message: 'not a call this plugin makes', ms: 0 }
+      const left = runOptions.deadline === undefined ? timeoutMs : Math.min(timeoutMs, runOptions.deadline - Date.now())
+      if (left <= 0) return { ok: false, state: 'timeout', message: 'skipped: the snapshot ran out of time', ms: 0 }
       if (!(await engineExists(enginePath))) return { ok: false, state: 'missing', message: 'anti-hall engine not found', ms: 0 }
       return await new Promise<RunResult>((resolve) => {
         execFile(
           enginePath,
           argv,
-          { cwd: runOptions.cwd, env, timeout: call.kind === 'updateCheck' ? CHECK_TIMEOUT_MS : timeoutMs, maxBuffer: maxBytes, windowsHide: true, encoding: 'utf8' },
+          { cwd: runOptions.cwd, env, timeout: left, maxBuffer: maxBytes, windowsHide: true, encoding: 'utf8' },
           (error, stdout, stderr) => {
             const ms = Date.now() - started
             const err = error as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null
@@ -276,11 +235,7 @@ export function makeRunner(options: RunnerOptions): Runner {
             if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve({ ok: false, state: 'error', message: 'answer too large', ms })
             const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0
             const answer =
-              call.kind === 'updateCheck'
-                ? interpretCheck(String(stdout), String(stderr), exitCode)
-                : call.kind === 'mailRead'
-                  ? interpretLines(String(stdout), String(stderr), exitCode)
-                  : interpret(String(stdout), String(stderr), exitCode)
+              call.kind === 'mailRead' ? interpretLines(String(stdout), String(stderr), exitCode) : interpret(String(stdout), String(stderr), exitCode)
             resolve({ ...answer, ms } as RunResult)
           }
         )

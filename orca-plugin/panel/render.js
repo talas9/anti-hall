@@ -1,6 +1,6 @@
 // Pure render functions: (state) -> HTML string. Every value from the engine passes through esc().
 // main.js owns the DOM, events and Orca calls; this file has none, so it runs in Node tests too.
-import { ago, agoMs, clock, compact, esc, plural, shortVersion } from './format.js'
+import { ago, agoMs, clock, compact, esc, plural, shortVersion, shq } from './format.js'
 import { effectiveProject, scopeSnapshot } from './scope.js'
 import { renderLive } from './live.js'
 import { renderAgents, renderAh, renderHealthProblems, renderNeedsYou, renderProgress, renderToggles, safe, needsItems, healthProblems } from './simple.js'
@@ -383,7 +383,7 @@ export function renderSettingControl(s, keyPrefix) {
   const id = `${keyPrefix}-${s.key}`
   if (s.state === 'unavailable') return `<span class="muted small-text">not available</span>`
   const next = s.type === 'boolean' ? String(!s.value) : String(s.value)
-  return `<span class="mono val">${esc(valueText(s.value))}</span>${cmdButton(`ah-engine settings set ${s.key} ${next}`, id, s.type === 'boolean' ? (s.value === true ? 'Copy: turn off' : 'Copy: turn on') : 'Copy command')}`
+  return `<span class="mono val">${esc(valueText(s.value))}</span>${cmdButton(`ah-engine settings set ${shq(s.key)} ${shq(next)}`, id, s.type === 'boolean' ? (s.value === true ? 'Copy: turn off' : 'Copy: turn on') : 'Copy command')}`
 }
 
 const AFK_HELP = "Agents work silently and log a digest while you're away."
@@ -472,50 +472,50 @@ export function renderAdvanced(state) {
     <section class="tabpanel" role="tabpanel" id="panel-${esc(tab)}" aria-labelledby="tab-${esc(tab)}">${body}</section>`
 }
 
-/** The updater commands the person runs. The panel runs only the release check. */
-const UPDATE_COMMANDS = [
-  { action: 'now', label: 'Update now', command: 'ah-engine update --channel stable' },
-  { action: 'force', label: 'Force update', command: 'ah-engine update --channel stable --force --yes', warn: 'Force can DOWNGRADE the engine and overrides the dirty-tree and version-mismatch refusals.' },
-  { action: 'rollback', label: 'Roll back', command: 'ah-engine update --rollback', warn: 'Restores the previous engine and hook binaries.' }
+/** The update commands the person runs. The panel runs none of them: the engine registers `update` as
+ *  not read-only (even its check fetches). `ah-engine update` updates the plugin from its marketplace;
+ *  the thin client (`ah-hook update`) alone knows `--channel`, `--force`, `--rollback` and `--check-release`. */
+const PLUGIN_COMMANDS = [
+  { action: 'plugin-check', label: 'Check the plugin', command: 'ah-engine update --check', note: 'Fetches the marketplace clone and compares versions; installs nothing.' },
+  { action: 'plugin', label: 'Update the plugin', command: 'ah-engine update' }
+]
+const ENGINE_COMMANDS = [
+  { action: 'release-check', label: 'Check for a new engine', command: 'ah-hook update --check-release', note: 'Asks GitHub for the newest release; installs nothing.' },
+  { action: 'now', label: 'Update the engine', command: 'ah-hook update --channel stable' },
+  { action: 'force', label: 'Force update', command: 'ah-hook update --channel stable --force', warn: 'Force can DOWNGRADE the engine and overrides the dirty-tree and version-mismatch refusals.' },
+  { action: 'rollback', label: 'Roll back', command: 'ah-hook update --rollback', warn: 'Restores the previous engine and hook binaries.' }
 ]
 
-/** The Updates card: versions, the release check, and the commands to update. Read-only. */
+function commandRows(list) {
+  return list
+    .map((b) => {
+      const fine = b.warn ?? b.note
+      return `<li class="setting-row"><span class="setting-name">${esc(b.label)}${fine ? `<p class="fine">${esc(fine)}</p>` : ''}</span>${cmdButton(b.command, `update-${b.action}`, 'Copy command', b.warn ? ' danger' : '')}</li>`
+    })
+    .join('')
+}
+
+/** The Updates card: installed versions, what the engine's own record says is newer, and the
+ *  commands to check or update. Read-only: the panel runs nothing here. */
 export function renderUpdates(state) {
   const snap = state.snapshot
   const v = snap.versions ?? {}
   const u = snap.update ?? {}
-  const c = snap.updateCheck
-  const busy = state.updateBusy === 'check'
   const au = autoUpdateValue(snap)
-  const check = `<button type="button" class="btn small" data-action="update-check" data-key="update-check" title="Asks the updater for the newest stable release. It changes nothing; the updater contacts GitHub, not this plugin."${busy ? ' disabled' : ''}>${busy ? 'Checking…' : 'Check for updates'}</button>`
-  const commands = UPDATE_COMMANDS.map(
-    (b) => `<li class="setting-row"><span class="setting-name">${esc(b.label)}${b.warn ? `<p class="fine">${esc(b.warn)}</p>` : ''}</span>${cmdButton(b.command, `update-${b.action}`, 'Copy command', b.warn ? ' danger' : '')}</li>`
-  ).join('')
-  const r = state.updateResult
-  const result = r
-    ? `<div class="update-result${r.ok ? '' : ' failed'}" role="status"><pre>${esc(r.message)}</pre>${!r.ok && r.copy ? cmdButton(r.copy, 'update-copy', 'Run in terminal') : ''}</div>`
-    : ''
-  const latest = c ? (c.error && !c.version ? `check failed: ${esc(c.error)}` : `${c.version ? esc(c.version) : 'none'} · ${agoMs(c.checkedAt, state.now)} ago`) : 'not checked'
   return `
     <div class="block-head"><h2>Updates</h2></div>
     <ul class="settings">
       <li class="setting-row"><span class="setting-name">Auto update${au === 'dev' ? ' <span class="chip">dev</span>' : ''}</span>${autoUpdateSwitch(snap, 'adv')}</li>
     </ul>
     <p class="fine">Auto update checks at most once a day. Channel: <span class="mono">${esc(au ?? '—')}</span>.</p>
-    <h3 class="sub-head">Engine</h3>
-    <ul class="kvs">
-      <li class="kv"><span>Installed</span><span class="mono">${esc(v.engine ?? '—')}</span></li>
-      <li class="kv"><span>Latest stable</span><span class="mono${u.engine ? ' update' : ''}">${latest}</span></li>
-    </ul>
-    ${u.engine ? `<p class="fine update">update ready → ${esc(u.engine)}</p>` : ''}
-    <div class="row-actions wrap">${check}</div>
-    ${result}
-    <ul class="settings">${commands}</ul>
-    <h3 class="sub-head">Client</h3>
-    <ul class="kvs"><li class="kv"><span>anti-hall plugin</span><span class="mono">${esc(v.client ?? '—')}</span></li></ul>
+    <h3 class="sub-head">anti-hall plugin</h3>
+    <ul class="kvs"><li class="kv"><span>Installed</span><span class="mono">${esc(v.client ?? '—')}</span></li></ul>
     ${u.client ? `<p class="fine update">update ready → ${esc(u.client)}</p>` : ''}
-    <ul class="settings"><li class="setting-row"><span class="setting-name">Update client</span>${cmdButton('ah-engine update', 'update-client')}</li></ul>
-    <p class="fine">The panel is read-only: it runs only the release check. Copy a command and run it in a terminal; restart sessions to apply.</p>`
+    <ul class="settings">${commandRows(PLUGIN_COMMANDS)}</ul>
+    <h3 class="sub-head">Engine</h3>
+    <ul class="kvs"><li class="kv"><span>Installed</span><span class="mono">${esc(v.engine ?? '—')}</span></li></ul>
+    <ul class="settings">${commandRows(ENGINE_COMMANDS)}</ul>
+    <p class="fine">The panel is read-only and runs no updater call. Copy a command and run it in a terminal; restart sessions to apply.</p>`
 }
 
 /** Everything the Simple view leaves out: the full inbox with every category, agent cards with
@@ -545,8 +545,8 @@ export function guardFeed(blocks, since) {
 }
 
 export function misfireCommand(block) {
-  const title = `${block.guard} misfire: ${block.reason}`.slice(0, 160).replace(/'/g, '’')
-  return `ah-engine defect report --class guard-false-positive --component ${block.guard} --title '${title}'`
+  const title = `${block.guard} misfire: ${block.reason}`.slice(0, 160)
+  return `ah-engine defect report --class guard-false-positive --component ${shq(block.guard)} --title ${shq(title)}`
 }
 
 export function renderGuards(state) {
@@ -743,7 +743,7 @@ export function renderSettings(state) {
   const rows = shown
     .map((s) => {
       const changed = s.defaultValue !== null && String(s.value) !== String(s.defaultValue)
-      const reset = changed ? cmdButton(`ah-engine settings reset ${s.key}`, `reset-${s.key}`, 'Copy reset', ' ghost') : ''
+      const reset = changed ? cmdButton(`ah-engine settings reset ${shq(s.key)}`, `reset-${s.key}`, 'Copy reset', ' ghost') : ''
       return `<li class="setting-row wide${changed ? ' changed' : ''}">
         <div class="setting-name"><code>${esc(s.key)}</code>${s.safety ? ' <span class="chip">safety</span>' : ''}
           ${changed ? `<p class="fine">default <span class="mono">${esc(s.defaultValue)}</span> · now <span class="mono">${esc(s.value)}</span></p>` : ''}</div>

@@ -8,21 +8,16 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import '../shared/protocol.ts'
-import type { Pulse, ScopeProject, ScopeWorkspace, Snapshot, UpdateCheck, UpdateResult } from '../shared/types.ts'
+import type { Pulse, ScopeProject, ScopeWorkspace, Snapshot } from '../shared/types.ts'
 import { demoPulse, demoSnapshot } from './demo.ts'
-import { antiHallHome, updateCopyCommand, engineExists, engineHome, makeRunner, resolveEnginePath, type Runner } from './engine.ts'
-import { DEFAULT_MESH_STALE_DAYS } from '../shared/defaults.ts'
+import { antiHallHome, engineExists, engineHome, makeRunner, resolveEnginePath, withDeadline, type Runner } from './engine.ts'
+import { DEFAULT_MESH_STALE_DAYS, PULSE_BUDGET_MS, SNAPSHOT_BUDGET_MS } from '../shared/defaults.ts'
 import { openOwnPanel } from './open-panel.ts'
-import { parseUpdateCheck, readStoredCheck } from './parse.ts'
 import { buildPulse, buildSnapshot, type DoneWorktree } from './snapshot.ts'
 
 /** Storage keys the panel writes (UI state only). */
 export const READ_IDS_KEY = 'readIds'
 export const FOCUS_KEY = 'focus'
-/** The last update check (what the updater said is newest), so the footer can say "update ready". */
-export const UPDATE_CHECK_KEY = 'updateCheck'
-/** An automatic check runs at most this often. */
-const AUTO_CHECK_MS = 3_600_000
 
 type Settings = {
   enginePath: string
@@ -31,13 +26,14 @@ type Settings = {
   holdWindowMinutes: number
   meshStaleDays: number
   stuckMinutes: number
-  autoCheckUpdates: boolean
   statusBar: boolean
   demo: boolean
   orcaCliPath: string
 }
 
 const SNAPSHOT_CACHE_MS = 10_000
+/** A workspace id as Orca gives it (`<repo id>::<path>`): a non-empty string with no control characters. */
+const WORKSPACE_ID = /^[^\u0000-\u001f\u007f]{1,4096}$/
 /** A snapshot this recent still counts its stuck agents in the status bar. */
 const STUCK_CACHE_MS = 10 * 60_000
 const EVENT_DEBOUNCE_MS = 3_000
@@ -57,7 +53,7 @@ export function deactivate(): void {
 export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { dispose(): void } {
   active?.dispose()
   const now = deps.now ?? Date.now
-  let settings: Settings = { enginePath: '', projectFolder: '', pollSeconds: 60, holdWindowMinutes: 60, meshStaleDays: DEFAULT_MESH_STALE_DAYS, stuckMinutes: 20, autoCheckUpdates: false, statusBar: true, demo: false, orcaCliPath: '' }
+  let settings: Settings = { enginePath: '', projectFolder: '', pollSeconds: 60, holdWindowMinutes: 60, meshStaleDays: DEFAULT_MESH_STALE_DAYS, stuckMinutes: 20, statusBar: true, demo: false, orcaCliPath: '' }
   let run: Runner = (deps.makeRun ?? ((p) => makeRunner({ enginePath: p })))(resolveEnginePath(''))
   let cached: { at: number; snapshot: Snapshot } | null = null
   let lastPulse: Pulse | null = null
@@ -77,7 +73,6 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { 
         holdWindowMinutes: clamp(all.holdWindowMinutes, 5, 1440, 60),
         meshStaleDays: clamp(all.meshStaleDays, 1, 365, DEFAULT_MESH_STALE_DAYS),
         stuckMinutes: clamp(all.stuckMinutes, 1, 1440, 20),
-        autoCheckUpdates: all.autoCheckUpdates === true,
         statusBar: all.statusBar !== false,
         demo: all.demo === true,
         orcaCliPath: typeof all.orcaCliPath === 'string' ? all.orcaCliPath : ''
@@ -160,59 +155,22 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { 
     }
   }
 
-  async function storedCheck(): Promise<UpdateCheck | null> {
-    try {
-      return readStoredCheck(await orca.storage.get(UPDATE_CHECK_KEY))
-    } catch {
-      return null
-    }
+  /** One snapshot at a time: a request while one is being built shares it. */
+  let building: Promise<Snapshot> | null = null
+
+  function snapshot(fresh: boolean): Promise<Snapshot> {
+    if (settings.demo) return Promise.resolve(demoSnapshot(now()))
+    if (!fresh && cached && now() - cached.at < SNAPSHOT_CACHE_MS) return Promise.resolve(cached.snapshot)
+    if (!building) building = buildOne().finally(() => (building = null))
+    return building
   }
 
-  /** Runs the updater's release check and keeps its answer. A failed check keeps the old answer's
-   *  version and records the error, so a network blip never erases "update ready". */
-  async function runCheck(): Promise<{ result: UpdateResult; check: UpdateCheck | null }> {
-    const answer = await run({ kind: 'updateCheck' })
-    const previous = await storedCheck()
-    if (!answer.ok) {
-      const check: UpdateCheck = { checkedAt: now(), version: previous?.version ?? null, tag: previous?.tag ?? null, assetAvailable: previous?.assetAvailable ?? false, error: answer.message }
-      try {
-        await orca.storage.set(UPDATE_CHECK_KEY, check)
-      } catch {
-        // storage unavailable: the answer still reaches the panel
-      }
-      return { result: { ok: false, action: 'check', message: answer.message, refused: answer.state === 'refused', copy: updateCopyCommand('check') }, check }
-    }
-    const check = parseUpdateCheck(answer.json, now())
-    if (!check.error) {
-      try {
-        await orca.storage.set(UPDATE_CHECK_KEY, check)
-      } catch {
-        // storage unavailable
-      }
-    }
-    return { result: { ok: !check.error, action: 'check', message: check.error ?? (check.version ? `Latest stable release: ${check.version}${check.assetAvailable ? '' : ' (no build for this computer yet)'}` : 'No stable release found'), copy: updateCopyCommand('check') }, check }
-  }
-
-  /** An automatic check, only when the plugin setting allows it, at most once an hour. The updater
-   *  (not this plugin) contacts GitHub, so it is off by default. */
-  async function maybeAutoCheck(): Promise<void> {
-    if (!settings.autoCheckUpdates) return
-    const last = await storedCheck()
-    if (last && now() - last.checkedAt < AUTO_CHECK_MS) return
-    await runCheck()
-  }
-
-  async function snapshot(fresh: boolean): Promise<Snapshot> {
-    if (settings.demo) return demoSnapshot(now())
-    if (!fresh && cached && now() - cached.at < SNAPSHOT_CACHE_MS) return cached.snapshot
-    await maybeAutoCheck()
-    if (!fresh && cached && now() - cached.at < SNAPSHOT_CACHE_MS) return cached.snapshot
+  async function buildOne(): Promise<Snapshot> {
     const path = enginePath()
     const rows = await workspaces()
     const scope = await scopeData(rows)
-    const updateCheck = await storedCheck()
     const result = await buildSnapshot({
-      run,
+      run: withDeadline(run, Date.now() + SNAPSHOT_BUDGET_MS),
       enginePath: path,
       engineHome: engineHome(path),
       antiHallHome: antiHallHome(path),
@@ -226,8 +184,7 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { 
       installedPluginsFile: join(homedir(), '.claude', 'plugins', 'installed_plugins.json'),
       projects: scope.projects,
       workspaces: scope.workspaces,
-      titles: rows.map((w) => ({ path: w.path, name: w.name })),
-      updateCheck
+      titles: rows.map((w) => ({ path: w.path, name: w.name }))
     })
     result.versions.plugin = pluginVersion()
     cached = { at: now(), snapshot: result }
@@ -244,7 +201,7 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { 
     const path = enginePath()
     const rows = await workspaces()
     const p = await buildPulse({
-      run,
+      run: withDeadline(run, Date.now() + PULSE_BUDGET_MS),
       exists: await engineExists(path),
       engineHome: engineHome(path),
       antiHallHome: antiHallHome(path),
@@ -258,14 +215,21 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { 
     return { ...p, needsYou: p.needsYou + stuckFromCache() }
   }
 
+  /** Set while a status bar refresh runs: a tick or event that lands meanwhile is dropped, so a
+   *  slow engine never stacks refreshes. */
+  let pulsing = false
+
   async function refreshPulse(): Promise<void> {
-    if (disposed) return
+    if (disposed || pulsing) return
+    pulsing = true
     let next: Pulse
     try {
       next = await pulse()
     } catch (error) {
       orca.log(`pulse failed: ${(error as Error).message}`)
       return
+    } finally {
+      pulsing = false
     }
     try {
       await orca.host.call('statusBar.update', { id: 'health', ...statusBarItem(next, settings.statusBar) })
@@ -307,16 +271,12 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { 
     await ready
     return lastPulse ?? (await pulse())
   })
-  // The updater's release check, on a click: it changes nothing (see engine.ts UPDATE_CHECK_ARGV).
-  orca.panels.handle('update.check', async () => {
-    await ready
-    if (settings.demo) return { ok: false, action: 'check', message: 'Sample data: nothing is run', copy: updateCopyCommand('check') }
-    const { result } = await runCheck()
-    cached = null
-    return result
-  })
+  // The one Orca action: open the worktree the person clicked, as the sidebar does.
   orca.panels.handle('worktree.open', async (input) => {
-    await orca.host.call('workspace.open', { workspaceId: input.workspaceId })
+    await ready
+    const id = (input as { workspaceId?: unknown } | undefined)?.workspaceId
+    if (typeof id !== 'string' || !WORKSPACE_ID.test(id)) return { opened: false }
+    await orca.host.call('workspace.open', { workspaceId: id })
     return { opened: true }
   })
 

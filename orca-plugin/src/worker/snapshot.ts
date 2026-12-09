@@ -3,7 +3,7 @@
 // `sources` with why, so the panel can say "not available" instead of guessing.
 import { join } from 'node:path'
 import { DEFAULT_MESH_STALE_DAYS } from '../shared/defaults.ts'
-import type { Insight, MailItem, AgentCard, Block, Defect, Dogfood, Engine, Grant, Heartbeat, Hold, InboxItem, LogLine, MeshBox, MeshProject, Plan, Pulse, QuickSetting, Refusal, ScopeProject, ScopeWorkspace, Setting, TaskWindow, UpdateCheck, Snapshot, SourceReport, Diagnostics } from '../shared/types.ts'
+import type { Insight, MailItem, AgentCard, Block, Defect, Dogfood, Engine, Grant, Heartbeat, Hold, InboxItem, LogLine, MeshBox, MeshProject, Plan, Pulse, QuickSetting, Refusal, ScopeProject, ScopeWorkspace, Setting, TaskWindow, Snapshot, SourceReport, Diagnostics } from '../shared/types.ts'
 import type { ReadVerb, RunResult, Runner } from './engine.ts'
 import { createdAt, engineDefaultText, taskStore, DEFECT_FILE_CAP, defectFiles, heartbeat, pluginRoot, readSmall, readTail, settingsRegistryText, taskSnapshots } from './files.ts'
 import { type LiveSession, memoryFreePct, homeDisk, parseChecks, parseGhState, parseProcwatch, readGhState, readSessions } from './insight.ts'
@@ -32,7 +32,6 @@ import {
   parseLogErrors,
   parseMail,
   parseMeshUnread,
-  parseMeshRoster,
   emptyRoster,
   classifyMeshBoxes,
   splitOwnerMail,
@@ -96,8 +95,6 @@ export type SnapshotDeps = {
   /** Orca's projects and workspaces, for scoping the panel to the focused project. */
   projects?: ScopeProject[]
   workspaces?: ScopeWorkspace[]
-  /** The cached `update --check-release` result, from plugin storage. */
-  updateCheck?: UpdateCheck | null
   /** Orca's display title for each workspace folder, to name agents by it instead of their slug. */
   titles?: { path: string; name: string }[]
 }
@@ -185,7 +182,6 @@ export function missingSnapshot(now: number, holdWindowMin: number): Snapshot {
     partial: { agents: false, inbox: false, dogfood: false, grants: false, defects: false },
     versions: { plugin: null, engine: null, client: null },
     update: { engine: null, client: null, checkedAt: null },
-    updateCheck: null,
     projects: [],
     workspaces: [],
     quick: [],
@@ -282,13 +278,9 @@ export async function buildSnapshot(deps: SnapshotDeps): Promise<Snapshot> {
   const mail: MailItem[] = []
   const boxNames = new Map<string, string>([[OWNER_BOX, 'owner mailbox']])
   const folders = deps.meshFolders.slice(0, MAX_MESH_PROJECTS)
-  // The roster is engine-wide (`--all`), so one read serves every project: it names each mailbox.
-  let roster = emptyRoster()
-  if (folders.length) {
-    const r = await deps.run({ kind: 'read', verb: 'meshRoster' }, { cwd: folders[0] })
-    sources.push(r.ok ? { name: 'mesh roster', state: 'ok', ms: r.ms } : { name: 'mesh roster', state: r.state, message: r.message, ms: r.ms })
-    if (r.ok) roster = guarded(sources, 'mesh roster (parse)', emptyRoster(), () => parseMeshRoster(r.json))
-  }
+  // No roster: `mesh roster --all` is not a read-only form in the engine's registry, so mailboxes
+  // keep their own label and no box is marked live (no "reply owed" chip, no archived fold).
+  const roster = emptyRoster()
   const staleDays = deps.meshStaleDays ?? DEFAULT_MESH_STALE_DAYS
   for (const folder of folders) {
     const result = await deps.run({ kind: 'read', verb: 'meshUnread' }, { cwd: folder })
@@ -340,7 +332,7 @@ export async function buildSnapshot(deps: SnapshotDeps): Promise<Snapshot> {
   const afk = parseAfk(await readSmall(join(deps.antiHallHome, 'afk.json'), 64 * 1024))
   const installedClient = parseInstalledClient(await readSmall(deps.installedPluginsFile ?? '', 1024 * 1024))
   const clientVersion = cleanVersion(facts?.pluginVersion) ?? installedClient
-  const update = parseUpdate(await readSmall(join(deps.antiHallHome, 'version-check.json'), 64 * 1024), clientVersion, deps.updateCheck?.assetAvailable ? (deps.updateCheck.version ?? null) : null, cleanVersion(engine.version))
+  const update = parseUpdate(await readSmall(join(deps.antiHallHome, 'version-check.json'), 64 * 1024), clientVersion)
 
   // Task windows of live sessions.
   const liveSessions = new Set<string>()
@@ -416,7 +408,6 @@ export async function buildSnapshot(deps: SnapshotDeps): Promise<Snapshot> {
     partial: { agents: parsedAgents.capped, inbox: inboxCapped(inboxInput), dogfood: dogfood.length > DOGFOOD_SHOWN, grants: grants.length > GRANTS_SHOWN, defects: defectRaw.length > DEFECT_FILE_CAP },
     versions: { plugin: null, engine: cleanVersion(engine.version), client: clientVersion },
     update,
-    updateCheck: deps.updateCheck ?? null,
     projects: deps.projects ?? [],
     workspaces: deps.workspaces ?? [],
     quick,

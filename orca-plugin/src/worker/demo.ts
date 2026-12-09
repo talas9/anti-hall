@@ -181,7 +181,6 @@ export function demoSnapshot(now: number): Snapshot {
     partial: { agents: false, inbox: false, dogfood: false, grants: false, defects: false },
     versions: { plugin: '0.1.0', engine: '0.3.46', client: '0.310.0' },
     update: { engine: null, client: '0.311.0', checkedAt: now - 5 * MIN },
-    updateCheck: { checkedAt: now - 20 * MIN, version: '0.3.46', tag: 'ah-engine-v0.3.46', assetAvailable: true, error: null },
     projects: [
       { id: 'pr-aurora', name: 'aurora-checkout', paths: ['/work/aurora-checkout'], names: ['aurora-checkout'] },
       { id: 'pr-ledger', name: 'ledger-sync', paths: ['/work/ledger-sync'], names: ['ledger-sync'] },

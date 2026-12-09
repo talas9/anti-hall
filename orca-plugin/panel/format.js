@@ -10,6 +10,13 @@ export function esc(value) {
     .replace(/'/g, '&#39;')
 }
 
+/** One word for a POSIX shell: as is when it holds only safe characters, else single-quoted with
+ *  every `'` closed, escaped and reopened, so a copied command never runs what a value holds. */
+export function shq(value) {
+  const w = String(value ?? '')
+  return /^[A-Za-z0-9_.,:/@%+=-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`
+}
+
 /** "now", "42s", "8m", "3h", "2d". */
 export function ago(seconds) {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—'

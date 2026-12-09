@@ -20,7 +20,6 @@ const FILES: Record<string, string> = {
   blocks: 'guard_blocks.json',
   metrics: 'metrics.json',
   meshUnread: 'mesh_unread.json',
-  meshRoster: 'mesh_roster.json',
   outcomes: 'outcomes.json',
   checks: 'checks.json'
 }
@@ -170,29 +169,29 @@ test('a project task store gives done of done + window + blocked + backlog, drop
   assert.equal(parseTaskStore('nope', '/x', 0), null)
 })
 
-test('the mesh view names live boxes, folds an archived one and owes no reply there', async () => {
+test('the mesh view without a roster: boxes keep their label, none is live, old ones fold as stale', async () => {
   await withHome(async (home) => {
     const now = 1796497345946
     const box = (id: string, unread: number, needsReply: number, ageDays: number) => ({ id, count: 5, unread, needsReply, last: { sender: 'primary-x', ts: now - ageDays * 86_400_000 } })
     const unread = [
       box('admin', 3, 0, 0),
       box('11111111-1111-4111-8111-111111111111', 2, 1, 1),
-      box('22222222-2222-4222-8222-222222222222', 4, 2, 2),
       box('33333333-3333-4333-8333-333333333333', 1, 0, 30)
     ]
-    const run = fixtureRunner((call) => (call.kind === 'read' && call.verb === 'meshUnread' ? unread : undefined))
+    const calls: EngineCall[] = []
+    const run = fixtureRunner((call) => {
+      calls.push(call)
+      return call.kind === 'read' && call.verb === 'meshUnread' ? unread : undefined
+    })
     const snap = await buildSnapshot({ ...deps(home, run), now })
+    assert.ok(!calls.some((c) => c.kind === 'read' && String(c.verb).toLowerCase().includes('roster')), 'no roster read')
     const p = snap.mesh.projects[0]!
-    const live = p.boxes.find((b) => b.id.startsWith('11111111'))!
-    assert.equal(live.title, 'Fix the checkout rounding bug in the cart totals and tax lines')
-    assert.equal(live.live, true)
-    assert.equal(live.ended, null)
-    assert.equal(live.needsReply, 1)
-    const archived = p.boxes.find((b) => b.id.startsWith('22222222'))!
-    assert.equal(archived.ended, 'archived')
-    assert.equal(archived.live, false)
+    const recent = p.boxes.find((b) => b.id.startsWith('11111111'))!
+    assert.equal(recent.title, null)
+    assert.equal(recent.live, false, 'without a roster no box is live')
+    assert.equal(recent.ended, null)
+    assert.equal(recent.needsReply, 1)
     assert.equal(p.boxes.find((b) => b.id.startsWith('33333333'))!.ended, 'stale')
-    assert.equal(p.boxes[0]!.id, live.id, 'live boxes come first')
     assert.ok(!p.boxes.some((b) => b.id === 'admin'), 'the owner mailbox is not a box row')
     assert.equal(p.owner?.unread, 3)
   })

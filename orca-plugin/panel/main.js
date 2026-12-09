@@ -21,8 +21,6 @@ const state = {
   showIdle: false,
   healthOpen: false,
   notice: null,
-  updateBusy: null,
-  updateResult: null,
   guardWindow: '1h',
   readIds: new Set(),
   showRead: false,
@@ -133,22 +131,6 @@ async function copy(text) {
   toast(ok ? 'Copied' : `Copy this: ${text}`)
 }
 
-/** The release check, on a click. It changes nothing; every other update is a command to copy. */
-async function runCheck() {
-  state.updateBusy = 'check'
-  state.updateResult = null
-  draw()
-  try {
-    state.updateResult = await orca.plugin.request('update.check', undefined, { timeoutMs: 60_000 })
-  } catch (error) {
-    state.updateResult = { ok: false, action: 'check', message: error?.message || 'The check did not answer' }
-  } finally {
-    state.updateBusy = null
-    draw()
-  }
-  await refresh(true)
-}
-
 const actions = {
   'toggle-msg'(el) {
     const id = el.dataset.id
@@ -190,9 +172,6 @@ const actions = {
     for (const p of plan) for (const id of p.ids ?? []) state.readIds.add(id)
     saveReadIds()
     draw()
-  },
-  'update-check'() {
-    void runCheck()
   },
   'goto-updates'() {
     state.view = 'advanced'

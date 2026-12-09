@@ -31,11 +31,11 @@ import {
   parseHolds,
   parseLogErrors,
   parseMeshUnread,
-  parseMeshRoster,
   classifyMeshBoxes,
   splitOwnerMail,
   isAuditNote,
   emptyRoster,
+  type Roster,
   parseRefusals,
   parseSettingsRegistry,
   parseStatus,
@@ -348,13 +348,20 @@ test('inbox and list caps: partial flags say when a count is a floor', () => {
 
 const NOW = 1_800_000_000_000
 const DAY = 86_400_000
-const ROSTER = parseMeshRoster({
-  workspaces: [
-    { id: 'live-ws', meshId: 'primary-aaaaaaaa', source: 'store', hints: [], appArchived: false, wsName: 'Fix the cart rounding' },
-    { id: 'gone-ws', meshId: 'primary-bbbbbbbb', source: 'archived', hints: ['archived'], appArchived: true, wsName: 'Old retry lane' },
-    { id: 'hint-ws', meshId: 'primary-cccccccc', source: 'archived', hints: ['archived'], wsName: 'Hinted lane' }
-  ]
-})
+// A roster as classifyMeshBoxes takes it (the worker passes an empty one: no read-only roster source).
+const entry = (title: string, archived: boolean) => ({ title, archived })
+const ROSTER: Roster = {
+  byId: new Map([
+    ['live-ws', entry('Fix the cart rounding', false)],
+    ['gone-ws', entry('Old retry lane', true)],
+    ['hint-ws', entry('Hinted lane', true)]
+  ]),
+  byMeshId: new Map([
+    ['primary-aaaaaaaa', entry('Fix the cart rounding', false)],
+    ['primary-bbbbbbbb', entry('Old retry lane', true)],
+    ['primary-cccccccc', entry('Hinted lane', true)]
+  ])
+}
 const mbox = (id: string, needsReply: number, ageDays: number) => ({ id, label: id, unread: 2, count: 4, needsReply, lastTs: NOW - ageDays * DAY, lastSender: null, title: null, live: false, ended: null as null })
 
 test('a live box shows its workspace title, first, with reply owed kept', () => {

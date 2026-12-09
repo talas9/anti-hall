@@ -232,13 +232,6 @@ export type Partial = { agents: boolean; inbox: boolean; dogfood: boolean; grant
 
 export type Afk = { on: boolean | null; since: number | null }
 
-/** The last `update --check-release` the person ran (or the hourly one, when allowed): what the
- *  updater said the newest release of the channel is. Cached in plugin storage. */
-export type UpdateCheck = { checkedAt: number; version: string | null; tag: string | null; assetAvailable: boolean; error: string | null }
-
-/** What the release check answered, shown plainly; `copy` is the command to type when the worker was refused. */
-export type UpdateResult = { ok: boolean; action: string; message: string; refused?: boolean; copy?: string }
-
 export type Versions = { plugin: string | null; engine: string | null; client: string | null }
 
 /** Updates the engine's own local records show; each null when nothing local says. */
@@ -274,7 +267,6 @@ export type Snapshot = {
   partial: Partial
   versions: Versions
   update: UpdateInfo
-  updateCheck: UpdateCheck | null
   projects: ScopeProject[]
   workspaces: ScopeWorkspace[]
   quick: QuickSetting[]

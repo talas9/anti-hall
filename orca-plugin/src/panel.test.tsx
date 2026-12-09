@@ -10,6 +10,8 @@ import * as live from '../panel/live.js'
 import * as scope from '../panel/scope.js'
 // @ts-expect-error plain JS module without type declarations
 import * as simple from '../panel/simple.js'
+// @ts-expect-error plain JS module without type declarations
+import { shq } from '../panel/format.js'
 import { demoSnapshot, busySnapshot } from './worker/demo.ts'
 
 const now = Date.now()
@@ -245,8 +247,11 @@ test('read-only: no rendered view holds a control that asks the worker to change
     assert.doesNotMatch(html, /role="switch"/, `${state.view}/${state.tab}`)
   }
   const updates = render.renderApp({ ...baseState(), view: 'advanced', tab: 'updates' })
-  assert.match(updates, /data-action="update-check"/)
-  assert.match(updates, /data-text="ah-engine update --channel stable --force --yes"/)
+  assert.doesNotMatch(updates, /data-action="update-check"/, 'no button runs the updater')
+  assert.match(updates, /data-text="ah-hook update --channel stable --force"/)
+  assert.match(updates, /data-text="ah-hook update --check-release"/)
+  assert.match(updates, /data-text="ah-engine update --check"/)
+  assert.doesNotMatch(updates, /ah-engine update --(channel|rollback|check-release|force)/, 'those flags belong to the thin client')
 })
 
 test('advanced tabs all render', () => {
@@ -274,8 +279,19 @@ test('missing engine shows the install state', () => {
 
 test('report misfire builds a defect report command', () => {
   const cmd = render.misfireCommand({ guard: 'git', reason: "it's wrong" })
-  assert.match(cmd, /^ah-engine defect report --class guard-false-positive --component git --title '/)
-  assert.doesNotMatch(cmd.slice(cmd.indexOf("'") + 1, -1), /'/)
+  assert.equal(cmd, `ah-engine defect report --class guard-false-positive --component git --title 'git misfire: it'\\''s wrong'`)
+})
+
+test('copied commands quote every value for a POSIX shell', () => {
+  assert.equal(shq('guards.broadKill'), 'guards.broadKill')
+  const nasty = `a b'c $(touch x); rm -rf ~ \`id\``
+  const quoted = shq(nasty)
+  assert.ok(quoted.startsWith("'") && quoted.endsWith("'"))
+  // undo the quoting the way a shell does: what comes back is the value, unchanged
+  assert.equal(quoted.slice(1, -1).split(`'\\''`).join("'"), nasty)
+  assert.equal(shq(''), "''")
+  const html = render.renderSettingControl({ key: 'x.y', type: 'string', value: "v'; reboot", state: 'ok' }, 'adv')
+  assert.ok(html.includes(`data-text="ah-engine settings set x.y &#39;v&#39;\\&#39;&#39;; reboot&#39;"`), html)
 })
 
 test('stylesheet uses only Orca theme variables for colour', () => {

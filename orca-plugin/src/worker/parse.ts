@@ -28,7 +28,6 @@ import type {
   AhToday,
   Plan,
   Tone,
-  UpdateCheck,
   UpdateInfo
 } from '../shared/types.ts'
 
@@ -477,28 +476,6 @@ export type Roster = { byId: ReadonlyMap<string, RosterEntry>; byMeshId: Readonl
 export function emptyRoster(): Roster {
   return { byId: new Map(), byMeshId: new Map() }
 }
-
-/** `ah-engine mesh roster --all --json`: every workspace the engine knows, keyed by its workspace id
- *  and by its mesh id (a mailbox id is either). Archived = `appArchived`, or an archived source or hint.
- *  When several workspaces share one mesh id, the mesh id is live if any of them is. */
-export function parseMeshRoster(json: unknown): Roster {
-  const byId = new Map<string, RosterEntry>()
-  const byMeshId = new Map<string, RosterEntry>()
-  for (const row of arr(obj(json).workspaces).map(obj)) {
-    const hints = arr(row.hints).map((h) => str(h))
-    const entry: RosterEntry = {
-      title: str(row.wsName).trim() || null,
-      archived: row.appArchived === true || str(row.source) === 'archived' || hints.includes('archived')
-    }
-    const id = str(row.id)
-    const meshId = str(row.meshId)
-    if (id) byId.set(id, entry)
-    const held = meshId ? byMeshId.get(meshId) : undefined
-    if (meshId && (!held || (held.archived && !entry.archived))) byMeshId.set(meshId, entry)
-  }
-  return { byId, byMeshId }
-}
-
 
 /** Joins each mailbox to the roster and decides what is shown first and what folds away: a box is
  *  ended when its workspace is archived, stale when its last message is older than `staleDays`.
@@ -990,26 +967,6 @@ export function parseAfk(text: string | null): Afk {
   } catch {
     return { on: null, since: null }
   }
-}
-
-/** One `update --check-release` answer (`{channel, tag, version, asset_available, ...}`) as the cached check. */
-export function parseUpdateCheck(json: unknown, now: number): UpdateCheck {
-  const j = obj(json)
-  return {
-    checkedAt: now,
-    version: cleanVersion(str(j.version)) ?? cleanVersion(str(j.tag).replace(/^ah-engine-/, '')),
-    tag: str(j.tag) || null,
-    assetAvailable: j.asset_available === true,
-    error: str(j.error) || null
-  }
-}
-
-/** A stored check as the panel may trust it: the right shape, else null. */
-export function readStoredCheck(value: unknown): UpdateCheck | null {
-  const j = obj(value)
-  const at = num(j.checkedAt)
-  if (at === null) return null
-  return { checkedAt: at, version: str(j.version) || null, tag: str(j.tag) || null, assetAvailable: j.assetAvailable === true, error: str(j.error) || null }
 }
 
 function firstLineOf(text: string): string {
