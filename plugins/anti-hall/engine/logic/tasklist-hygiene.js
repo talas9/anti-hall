@@ -173,8 +173,8 @@ function twSync(st, live, now) {
     st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) { bound = r; if (r.n === pr.n) it = r; } });
     // a row of another number follows its task only onto a free number, and a dropped row is never reopened through an id live elsewhere
     if (it === null && bound !== null && numbered === null && !(bound.state === S.dropped && !done)) it = bound;
-    // the row of this number with the same title whose native id is empty or no longer live is this task (a stale id mints no copy)
-    if (it === null && numbered !== null && twNorm(numbered.title) === twNorm(pr.title) && (!numbered.id || (!numbered.recoveryStore && !twIdLive(numbered, live)))) it = numbered;
+    // a row of this number keeps its own native id (its archive restores by it): only an id-less row of the same title is this task
+    if (it === null && numbered !== null && !numbered.id && twNorm(numbered.title) === twNorm(pr.title)) it = numbered;
     if (it === null) {
       if (numbered !== null && bound !== null) return; // the id is already bound to a row: never mint a new number for it
       var n = numbered === null ? pr.n : twNextN(st, live);

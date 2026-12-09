@@ -1796,15 +1796,20 @@ fn a_dropped_row_whose_id_is_live_under_another_number_stays_dropped() {
     assert_eq!(st["tasks"].as_array().unwrap().len(), 3, "only the new task's row was added: {st}");
 }
 
-/// T-331: a live task whose own-number row holds the same title under a stale native id (no longer live) is that row, never a phantom
-/// row minted under the next free number (the rows 391-394 of the incident).
+/// T-331: a live task whose own-number row keeps a stale native id (its archive restores by it) gets at most one preserved copy row,
+/// never a new one per sync (the rows 391-394 of the incident), and that copy never blocks a create of a resumed list.
 #[test]
-fn a_stale_native_id_on_the_numbered_row_mints_no_phantom_row() {
+fn a_stale_native_id_on_the_numbered_row_mints_one_copy_that_never_blocks() {
     let s = Scratch::new("stale-id");
     s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
-    raw_store(&s, false, &[(378, "Cabin LAN research", "window", "4")]);
+    raw_store(&s, true, &[(378, "Cabin LAN research", "window", "4")]);
+    let out = s.create("T-400 [P1] Unrelated new work");
+    assert!(!blocked(&out), "{out}");
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
     s.post_update(json!({"taskId": "9", "status": "pending"}));
     let st = s.store();
-    assert_eq!(st["tasks"].as_array().unwrap().len(), 1, "no phantom row: {st}");
-    assert_eq!(item(&st, 378)["id"], "9", "{st}");
+    let bound = st["tasks"].as_array().unwrap().iter().filter(|r| r["id"] == "9").count();
+    assert_eq!(bound, 1, "one row for the live id, never one per sync: {st}");
+    assert_eq!(item(&st, 378)["id"], "4", "the original row keeps its own native id: {st}");
+    assert!(!blocked(&s.create("T-401 [P1] More work")), "the copy never blocks a later create");
 }
