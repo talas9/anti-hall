@@ -159,6 +159,7 @@ nav:
           - cmux: KB-cmux.md
           - DevSwarm and hivecontrol: KB-devswarm-hivecontrol.md
           - DevSwarm app database: KB-devswarm-app-db.md
+          - Orca releases: KB-orca-releases.md
           - Agent messaging comparison: KB-agent-messaging-comparison.md
           - Fable 5: KB-fable-5.md
           - Sonnet 5: KB-sonnet-5.md
