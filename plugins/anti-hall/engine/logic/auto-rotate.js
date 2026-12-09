@@ -129,7 +129,7 @@ function arRequest(p) {
   if (fresh !== true) { arMetric('skipped_stale'); return false; }
   if (arOpenTasks(p, lines) || cb.recentSpawn(tag, now)) { arMetric('skipped_open_tasks'); return false; }
   var running = ah.transcript.agents(tp);
-  if (!running || running.unsure || (running.rows && running.rows.length > 0)) { arMetric('skipped_agents'); return false; } // unknown counts as running
+  if (!running || running.unsure || running.truncated === true || (running.rows && running.rows.length > 0)) { arMetric('skipped_agents'); return false; } // unknown counts as running; a count from a tail of a longer transcript proves no absence
   if (arSentInWindow(now) >= Math.floor(ah.settings.num('auto_rotate.set_max_per_hour'))) { arMetric('skipped_cap'); return false; }
   if (arPending(id, now)) return false;
   var req = { chatId: id, sessionId: String(p.session_id || ''), handover: h.filePath, cwd: dir, transcript: tp, pct: Math.round(result.pct), requestedAt: now, notBefore: now + Math.floor(ah.settings.num('auto_rotate.set_delay_ms')) };

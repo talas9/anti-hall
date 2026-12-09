@@ -38,6 +38,7 @@ enum Break {
     None,
     SwitchOff,
     RunningAgent,
+    AgentOutsideWindow,
     StaleHandover,
     TerminalSurface,
     CapReached,
@@ -112,6 +113,16 @@ esac
         let now = now_ms();
         let usage = serde_json::json!({"input_tokens": 10, "cache_creation_input_tokens": 194_000, "cache_read_input_tokens": 0});
         let mut lines = vec![serde_json::json!({"type": "assistant", "message": {"usage": usage, "content": [{"type": "text", "text": "x"}]}}).to_string()];
+        if brk == Break::AgentOutsideWindow {
+            // an agent launched before the widest window the scan reads, then enough ordinary lines to push it out, then the usage line
+            let ts = ah_engine::checks::agent_scan::iso_utc((now - 600_000) as f64);
+            let launch = serde_json::json!({"type": "user", "timestamp": ts, "message": {"role": "user", "content": [{"tool_use_id": "tu_1", "type": "tool_result", "content": [{"type": "text", "text": "Async agent launched successfully.\nagentId: a1b2c3d4e5f601 (x)\noutput_file: /nonexistent/out.txt\n"}]}]}}).to_string();
+            let pad = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "p".repeat(1000)}]}}).to_string();
+            let usage_line = lines.remove(0);
+            lines = vec![launch];
+            lines.extend(std::iter::repeat_n(pad, 13_000));
+            lines.push(usage_line);
+        }
         if brk == Break::RunningAgent {
             let ts = ah_engine::checks::agent_scan::iso_utc((now - 60_000) as f64);
             lines.push(
@@ -227,7 +238,7 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
 
 #[test]
 fn each_failing_condition_sends_nothing() {
-    for brk in [Break::SwitchOff, Break::RunningAgent, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::Skipped] {
+    for brk in [Break::SwitchOff, Break::RunningAgent, Break::AgentOutsideWindow, Break::StaleHandover, Break::TerminalSurface, Break::CapReached, Break::Skipped] {
         let e = Env::new(&format!("{brk:?}"), brk);
         e.stop(brk);
         let out = e.job(brk);
