@@ -2,7 +2,7 @@
 //! `devswarm_cli.done_gate`) is finished; new scope sent to it would roll it into compaction instead of starting fresh. The first such
 //! send is let through with a warning (recorded per workspace); every later one is refused until the Primary spawns a fresh workspace
 //! seeded from the handover. A question, an answer, a reply or an ack-only message is not new scope and is never judged here;
-//! `--allow-reuse` sends anyway. Keys and texts: mesh_write.toml (`mesh_write.reuse_*`).
+//! `--allow-reuse` sends anyway (and `relay` passes it through). Keys and texts: mesh_write.toml (`mesh_write.reuse_*`).
 
 use crate::defaults;
 use crate::meshw::common::Inv;
@@ -27,24 +27,38 @@ fn marker(inv: &Inv, id: &str) -> std::path::PathBuf {
         .join(format!("{}{}", crate::meshw::send::hash_from_workspace_id(id), defaults::text("mesh_write.json_suffix")))
 }
 
-/// Decides a direct send of new scope to workspace `id` (`done`: its done gate is set). `plan` decides without writing; the real
-/// pass records the warning so the next send is refused.
-pub fn check(inv: &Inv, id: &str, done: bool, allow: bool, plan: bool) -> R<Reuse> {
-    if !done || allow || defaults::num("mesh_write.reuse_guard") == 0 {
+/// Decides a direct send of new scope to workspace `id` (`done`: its done gate is set). Nothing is written here: a warned send is
+/// recorded by [`record_warned`] only once its message is stored. A workspace whose done gate is no longer set drops its marker.
+pub fn check(inv: &Inv, id: &str, done: bool, allow: bool) -> R<Reuse> {
+    if !done {
+        clear(inv, id);
         return Ok(Reuse::Pass);
     }
-    let path = marker(inv, id);
-    if path.is_file() {
+    if allow || defaults::num("mesh_write.reuse_guard") == 0 {
+        return Ok(Reuse::Pass);
+    }
+    if marker(inv, id).is_file() {
         crate::metrics::bump_shared(defaults::text("mesh_write.reuse_metric"), &[("outcome", defaults::text("mesh_write.reuse_blocked"))]);
         return Ok(Reuse::Block(defaults::render("mesh_write.reuse_msg_block", &[("id", &id)])));
     }
-    if !plan {
-        if let Some(dir) = path.parent() {
-            crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: a marker that cannot be written only delays the block
-        }
-        let body = serde_json::json!({ "id": id, "warnedAt": inv.now }).to_string();
-        crate::discard::harmless(std::fs::write(&path, body)); // keep: as above
-        crate::metrics::bump_shared(defaults::text("mesh_write.reuse_metric"), &[("outcome", defaults::text("mesh_write.reuse_warned"))]);
-    }
     Ok(Reuse::Warn(defaults::render("mesh_write.reuse_msg_warn", &[("id", &id)])))
+}
+
+/// Records the warning of a send that was stored, so the next new scope to `id` is refused.
+pub fn record_warned(inv: &Inv, id: &str) {
+    let path = marker(inv, id);
+    if let Some(dir) = path.parent() {
+        crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: a marker that cannot be written only delays the block
+    }
+    let body = serde_json::json!({ "id": id, "warnedAt": inv.now }).to_string();
+    crate::discard::harmless(std::fs::write(&path, body)); // keep: as above
+    crate::metrics::bump_shared(defaults::text("mesh_write.reuse_metric"), &[("outcome", defaults::text("mesh_write.reuse_warned"))]);
+}
+
+/// Drops the warning marker of `id` (its done gate was cleared: a later DONE starts with a warning again).
+pub fn clear(inv: &Inv, id: &str) {
+    let path = marker(inv, id);
+    if path.is_file() {
+        crate::discard::harmless(std::fs::remove_file(path)); // keep: a marker that stays only blocks until the next check clears it
+    }
 }

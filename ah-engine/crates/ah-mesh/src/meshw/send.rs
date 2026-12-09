@@ -993,7 +993,7 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
         Some(t) if !broadcast && mailbox_to.is_none() && !question && !answers && !ack_only && replied.is_none() => {
             let done =
                 st.reader().gates(&t.id).map(|(g, _)| g.get(defaults::text("devswarm_cli.done_gate")) == Some(&serde_json::Value::Bool(true))).unwrap_or(false);
-            crate::meshw::reuse::check(inv, &t.id, done, a.has(defaults::text("mesh_write.reuse_flag_allow")), plan)?
+            crate::meshw::reuse::check(inv, &t.id, done, a.has(defaults::text("mesh_write.reuse_flag_allow")))?
         }
         _ => crate::meshw::reuse::Reuse::Pass,
     };
@@ -1059,7 +1059,11 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
             let still = st.reader().roster().map(|r| ident::rows_of(&r).iter().any(|x| x.id == pid)).unwrap_or(false);
             let r = if still {
                 do_append(&ctx).map(|mut o| {
-                    if let crate::meshw::reuse::Reuse::Warn(w) = &reuse {
+                    // the warning is recorded only once the message is stored: a failed send never arms the block
+                    if let crate::meshw::reuse::Reuse::Warn(w) = &reuse
+                        && is_ok(&o)
+                    {
+                        crate::meshw::reuse::record_warned(inv, &pid);
                         o.put(defaults::text("mesh_write.reuse_key"), s(w));
                     }
                     o

@@ -50,10 +50,14 @@ impl World {
     }
 
     fn mesh(&self, argv: &[&str]) -> Output {
+        self.mesh_in(&self.repo, argv)
+    }
+
+    fn mesh_in(&self, cwd: &Path, argv: &[&str]) -> Output {
         crate::common::engine_command(BIN)
             .arg("mesh")
             .args(argv)
-            .current_dir(&self.repo)
+            .current_dir(cwd)
             .env_clear()
             .env("HOME", &self.home)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -108,4 +112,54 @@ fn the_warning_survives_quiet() {
     w.done();
     let (ok, out) = w.send(&["--quiet"]);
     assert!(ok && out.contains("reported DONE"), "{out}");
+}
+
+fn text(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)
+}
+
+#[test]
+fn a_cleared_done_gate_drops_the_warning_so_a_later_done_warns_again() {
+    let w = World::new("cleared");
+    w.done();
+    assert!(w.send(&[]).1.contains("reuseWarning"));
+    let o = w.mesh(&["gate", "ws-child", "--clear", "done"]);
+    assert!(o.status.success(), "{}", text(&o));
+    w.done();
+    let (ok, out) = w.send(&[]);
+    assert!(ok && out.contains("reuseWarning"), "a new DONE warns first, never blocks at once: {out}");
+}
+
+#[test]
+fn a_send_that_is_not_stored_never_arms_the_block() {
+    let w = World::new("unstored");
+    w.done();
+    // the workspace's id lock is held by a live process (this test): the send gives up with lockBusy after the guard decided to warn
+    let lock = w.home.join(".anti-hall/devswarm/locks/ws-child.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let host = String::from_utf8_lossy(&Command::new("hostname").output().unwrap().stdout).trim().to_string();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    fs::write(&lock, serde_json::json!({"pid": std::process::id(), "host": host, "ts": now, "token": "held-by-test"}).to_string()).unwrap();
+    let (ok, out) = w.send(&[]);
+    ah_engine::discard::harmless(fs::remove_file(&lock)); // keep: our own lock file
+    assert!(!ok && out.contains("lockBusy"), "the send was not stopped by the held lock: {out}");
+    let (ok, out) = w.send(&[]);
+    assert!(ok && out.contains("reuseWarning"), "the unstored send armed the block: {out}");
+}
+
+#[test]
+fn relay_meets_the_guard_and_passes_allow_reuse_through() {
+    let w = World::new("relay");
+    // a message in the Primary's own inbox to relay: the child writes it
+    let o = w.mesh(&["register-primary"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let o = w.mesh_in(&w.child, &["send", "--to-primary", "--message", "T-1000: a task to pass on"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let seq = serde_json::from_str::<serde_json::Value>(text(&o).lines().next().unwrap()).unwrap()["seq"].to_string();
+    w.done();
+    assert!(w.send(&[]).1.contains("reuseWarning"));
+    let o = w.mesh(&["relay", &seq, "--to", "ws-child"]);
+    assert!(!o.status.success(), "a relay of new scope to a warned DONE workspace: {}", text(&o));
+    let o = w.mesh(&["relay", &seq, "--to", "ws-child", "--allow-reuse"]);
+    assert!(o.status.success(), "--allow-reuse on relay: {}", text(&o));
 }

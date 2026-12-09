@@ -770,3 +770,17 @@ fn every_surface_and_both_hook_sides_cross_at_the_same_point() {
         }
     }
 }
+
+#[test]
+fn child_finish_is_counted_once_and_merged_into_the_latch() {
+    // the Stop checks of one request run in order (dispatch evaluate: one loop), so the pause nag's latch write lands before
+    // auto-rotate reads it; auto-rotate merges its mark into the latch it reads, never replacing the nag's fields
+    let e = Env::on("child-once", Surface::DevswarmChild);
+    let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+    e.stop(Break::None);
+    let first: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&latch).unwrap()).unwrap();
+    assert!(first["childFinishAt"].is_number() && first["fired"] == true && first["handoverPct"].is_number(), "{first}");
+    e.stop(Break::None);
+    let second: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&latch).unwrap()).unwrap();
+    assert_eq!(first["childFinishAt"], second["childFinishAt"], "counted once per session: {second}");
+}

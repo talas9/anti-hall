@@ -112,7 +112,9 @@ function arHeadless(lines) {
   return false;
 }
 
-// A child workspace past the rotation threshold: counted once per session (the auto-handover latch carries the mark).
+// A child workspace past the rotation threshold: counted once per session (the auto-handover latch carries the mark). The Stop checks of
+// one request run in order (the dispatcher's evaluate loop), so the pause nag's latch write is already on disk: the mark is merged into
+// the latch read here, never written over it.
 function arChildFinish(tag) {
   var latch = cb.readLatch(tag);
   if (typeof latch.childFinishAt === 'number') return;
