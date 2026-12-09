@@ -2,15 +2,15 @@
   "schema": 1,
   "version": "0.3.54",
   "tag": "ah-engine-v0.3.54",
-  "fingerprint": "46902540876627afd5d0e2d103c527f2741fe556790e837047b23846e4cb11cd",
-  "prepare_run": 48328543319,
+  "fingerprint": "6e74a84a9f6b9f73f3461423824e270b267e3452d32095b0047be9a177c0d386",
+  "prepare_run": 48349164881,
   "assets": {
-    "ah-engine-v0.3.54-aarch64-apple-darwin.tar.gz": "6c3a08eaa80ce81f3578c25409ad6e7b051bd912060161938433824ce1259434",
-    "ah-engine-v0.3.54-aarch64-unknown-linux-gnu.tar.gz": "72caac3ee911aa2116e13d39824b0099f42b44a83a7a9c23eda94bbd0bec0878",
-    "ah-engine-v0.3.54-aarch64-unknown-linux-musl.tar.gz": "9d6c50083cd2835d9ac491a9e2517083a0bbe44316ea0d76e4614f323abcf141",
-    "ah-engine-v0.3.54-src.tar.gz": "eb62ff07eca909cbe6b7a1635e98afac2a70b618e2bbd1470fc7e6e015020cec",
-    "ah-engine-v0.3.54-x86_64-apple-darwin.tar.gz": "bef73b0d47623b8dcba10d849ae033332856aa54d7acab746e87ea5d6a77be04",
-    "ah-engine-v0.3.54-x86_64-unknown-linux-gnu.tar.gz": "0b79ee519ad38509601b58160436c253a9bade799d510d221780e398282c64eb",
-    "ah-engine-v0.3.54-x86_64-unknown-linux-musl.tar.gz": "f844ee293cec606ef447925fc747e59469ba66f6dcae80ea9e3d33a52a0d5ca8"
+    "ah-engine-v0.3.54-aarch64-apple-darwin.tar.gz": "0d8d7e097678655cb0dfb86adc778e2f2c0bc9eafe48ef46b2ff6b61146d5ff0",
+    "ah-engine-v0.3.54-aarch64-unknown-linux-gnu.tar.gz": "bb0c81b49f92fe766f0758cfa098c114e233bacc566e7d002d432560587f6484",
+    "ah-engine-v0.3.54-aarch64-unknown-linux-musl.tar.gz": "9b89bd8915acb5b4f876f5a896177c3b8adb8ddd033a9acb8ec50c1659e26db4",
+    "ah-engine-v0.3.54-src.tar.gz": "089bcba484994cfaef4bfb6d4f657ada5b0dab42709e45ce491ef098789c4408",
+    "ah-engine-v0.3.54-x86_64-apple-darwin.tar.gz": "b6b74a0a5bead8b87907c3941fed2972ebe1afc608e656fa544fac29da42722c",
+    "ah-engine-v0.3.54-x86_64-unknown-linux-gnu.tar.gz": "eebdf032a853b06bdca4339d37844c19313d7c70e22d282441a121e217178704",
+    "ah-engine-v0.3.54-x86_64-unknown-linux-musl.tar.gz": "cf5d5a105b0e8f08cd1a0202cf2d2390d15c546fab4d905fcecaf1689549471f"
   }
 }
