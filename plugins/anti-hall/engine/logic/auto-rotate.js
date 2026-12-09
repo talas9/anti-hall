@@ -90,19 +90,19 @@ function arCancel(id, now) {
 }
 
 function decide(p) {
-  // FIRST, before every early return: a Stop of a transcript that is not the chat's own entrypoint (a one-shot `claude -p` child that
-  // inherited the chat's environment) is not the session and not a turn of it: it neither requests nor cancels anything
-  if (p !== null && typeof p === 'object' && typeof p.transcript_path === 'string') {
-    var htp = hookProc.open(p, p.transcript_path);
-    if (htp && arHeadless(ah.fs.tailLines(htp, cb.n('ctxbudget.tail_bytes'), false))) return null;
-  }
   if (ah.env.get(arC('ctxbudget.judge_child_env')) === arC('ctxbudget.judge_child_on')) return 'allow';
   // a subagent's Stop is never a rotation point
   if (p === null || typeof p !== 'object' || arC('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return 'allow';
   if (!ah.settings.bool('auto_rotate.set_enabled')) return 'allow';
   if (ah.settings.skipped(arC('auto_rotate.skip_name'))) return 'allow';
   if (!arAdopt(p)) return 'allow';
-  var wrote = arRequest(p);
+  // A Stop of a transcript that is not the chat's own entrypoint (a one-shot `claude -p` child that inherited the chat's environment) is
+  // not the session and not a turn of it: it neither requests nor cancels anything. Checked after the enabled test (a disabled install
+  // reads no transcript) and before the only two calls that act (arRequest, arCancel); the tail is read once and handed to arRequest.
+  var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
+  var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
+  if (arHeadless(lines)) return null;
+  var wrote = arRequest(p, tp, lines);
   if (wrote === false) { var own = cb.codexPayload(p) ? null : arOwnChat(); if (own !== null) arCancel(own, ah.clock.now()); }
   return 'allow';
 }
@@ -122,16 +122,13 @@ function arHeadless(lines) {
 }
 
 // True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop.
-function arRequest(p) {
+function arRequest(p, tp, lines) {
   // a Stop another hook already continues is not a rotation point, but it is a turn
   if (p.stop_hook_active === true) return false;
   var cfg = cb.resolveEffective();
   if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no rotation
   var tag = cb.sessionTag(p);
   if (!tag) return false;
-  var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
-  if (tp) tp = hookProc.open(p, tp);
-  var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
   if (!result || !isFinite(result.pct)) return false;
   // the threshold: never below the handover's own (autoRotate.* is a ceiling on top of it)

@@ -17,7 +17,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// `mode` is the fake chat: `done` (idle), `working`, `terminal` (kind is not chat), `absent` (not listed), `listfail`, `sendfail`.
+    /// `mode` is the fake chat: `done` (idle), `working`, `terminal` (kind is not chat), `absent` (not listed), `listfail`, `sendfail`, `touch` (idle, but listing it touches the file named in `transcript`: a turn began after the first check).
     fn new(tag: &str, mode: &str) -> Fixture {
         let dir = crate::tmpsweep::scratch("ah-autorotate-", tag);
         let home = dir.join("home");
@@ -38,6 +38,7 @@ case "$1 $2" in
       absent) echo '{{"ok":true,"result":{{"agents":[]}}}}';;
       terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
       working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
+      touch) touch "$(cat "$d/transcript")"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
       moved) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
     esac;;
@@ -208,6 +209,22 @@ fn a_turn_after_the_request_abandons_it_by_transcript_mtime() {
     let out = f.run(NOW + 61_000, true);
     assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("cancelled")], "{out:?}");
     assert!(f.sends().is_empty() && f.marker().is_none());
+}
+
+#[test]
+fn a_turn_that_begins_after_the_first_check_abandons_the_request_before_the_send() {
+    let f = Fixture::new("turn-late", "touch");
+    let tr = f.dir.join("tr.jsonl");
+    std::fs::write(&tr, "{}\n").unwrap();
+    std::fs::write(f.dir.join("transcript"), tr.display().to_string()).unwrap();
+    request_with_transcript(&f, NOW - 1000, &tr);
+    // quiet at the first check (inside the slack); the fake `agent list` then touches it to the real clock, far past request + slack
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(NOW - 1000);
+    std::fs::File::options().write(true).open(&tr).unwrap().set_modified(when).unwrap();
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("cancelled")], "{out:?}");
+    assert!(f.sends().is_empty(), "a clear was sent: {:?}", f.calls());
+    assert_eq!(f.marker().unwrap()["status"], status("failed"));
 }
 
 #[test]

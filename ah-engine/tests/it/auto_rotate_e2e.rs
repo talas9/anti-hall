@@ -431,3 +431,27 @@ fn a_stop_of_a_foreign_entrypoint_neither_requests_nor_cancels() {
     let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
     assert!(req.get("cancelledAt").is_none_or(|c| c.is_null()), "a headless Stop cancelled the parent's request: {req}");
 }
+
+#[test]
+fn a_disabled_install_reads_no_transcript() {
+    // A black-box probe cannot isolate this check: the engine's Stop memo and other Stop checks read the same transcript. So the
+    // shipped logic is checked for its order: nothing in `decide` touches the transcript before the enabled test, the tail is read
+    // once in `decide`, and `arRequest` is handed it (it reads no tail of its own).
+    let js = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/logic/auto-rotate.js")).unwrap();
+    let body = |from: &str, to: &str| {
+        let a = js.find(from).unwrap_or_else(|| panic!("no {from}"));
+        let b = js[a..].find(to).map_or(js.len(), |i| a + i);
+        js[a..b].to_string()
+    };
+    let decide = body("function decide(p) {", "\n}\n");
+    let enabled = decide.find("auto_rotate.set_enabled").expect("decide tests the switch");
+    for touch in ["tailLines", "hookProc.open", "transcript_path", "arHeadless(", "arRequest(", "arCancel("] {
+        let at = decide.find(touch).unwrap_or_else(|| panic!("decide no longer mentions {touch}"));
+        assert!(enabled < at, "decide reaches `{touch}` before the enabled test: a disabled install would read the transcript");
+    }
+    assert_eq!(decide.matches("tailLines").count(), 1, "decide reads the tail more than once");
+    let request = body("function arRequest(", "\n}\n");
+    assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
+    let headless = decide.find("arHeadless(").unwrap();
+    assert!(headless < decide.find("arRequest(").unwrap() && headless < decide.find("arCancel(").unwrap(), "the headless test must precede every acting call");
+}
