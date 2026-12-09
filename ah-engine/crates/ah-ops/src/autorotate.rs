@@ -103,7 +103,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, base_env: &H
         if (now_ms as f64) < due {
             continue;
         }
-        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, base_env);
+        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, base_env, &mut handled, &handled_path);
         record(&dir, &done, at, now_ms);
         handled.insert(id, json!(at));
         out.push(done);
@@ -131,7 +131,7 @@ fn unconfirmed(m: Option<&Map<String, Value>>) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)] // one request, its facts and the clock: splitting them would only rename the arguments
-fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, now_ms: u64, enabled: bool, base_env: &HashMap<String, String>) -> Done {
+fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, now_ms: u64, enabled: bool, base_env: &HashMap<String, String>, handled: &mut Map<String, Value>, handled_path: &Path) -> Done {
     let done = |key: &str, detail: String| Done { id: id.to_string(), outcome: outcome(key), detail };
     if !enabled {
         return done("off", String::new());
@@ -176,14 +176,29 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     if !defaults::list("auto_rotate.idle_states").contains(&state) {
         return done("busy", state.to_string());
     }
+    // an earlier send of this chat that nothing confirmed yet (a run killed after its send leaves exactly this): never a second clear
+    let marker_path = dir.join(file_name("auto_rotate.marker_prefix", id));
+    let earlier = read_object(&marker_path);
+    if earlier.as_ref().is_some_and(|m| {
+        let status = m.get("status").and_then(Value::as_str);
+        (status == Some("pending") || status == Some("sent"))
+            && !m.contains_key("consumedAt")
+            && m.get("writtenAt").and_then(Value::as_f64).is_some_and(|w| w >= at)
+    }) {
+        return done("in_flight", String::new());
+    }
     // the marker first: handover-resume reads it when the SessionStart(clear) of this very send arrives
     let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": "pending",
         "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null)});
-    let marker_path = dir.join(file_name("auto_rotate.marker_prefix", id));
     if write_file(&marker_path, &marker.to_string()).is_err() {
         return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());
     }
     let _ = home; // the home only locates the directory; the marker path above is already under it
+    // the request is recorded as handled BEFORE the send (atomic write): a run killed anywhere after this point never sends it again
+    handled.insert(id.to_string(), json!(at));
+    if write_file(handled_path, &Value::Object(handled.clone()).to_string()).is_err() {
+        return done("marker_failed", defaults::text("auto_rotate.msg_handled_unwritten").to_string());
+    }
     let target = format!("{}{id}", defaults::raw("agent_tracker.chat_wake").str_field("chat_prefix"));
     let sent = op_full(
         defaults::text("auto_rotate.op_clear"),

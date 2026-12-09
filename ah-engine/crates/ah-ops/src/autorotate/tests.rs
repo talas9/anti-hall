@@ -42,6 +42,7 @@ case "$1 $2" in
       *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
     esac;;
   'agent send')
+    cp "$HOME/.anti-hall/auto-rotate/handled.json" "$d/handled_at_send" 2>/dev/null
     [ "$mode" = sendfail ] && {{ echo '{{"ok":false,"error":{{"code":"x","message":"send broke"}}}}'; exit 1; }}
     echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
   *) exit 3;;
@@ -231,4 +232,32 @@ fn a_request_a_later_stop_cancelled_is_never_sent() {
     std::fs::write(path, req.to_string()).unwrap();
     assert_eq!(f.run(NOW, true)[0].outcome, outcome("cancelled"));
     assert!(f.sends().is_empty() && f.marker().is_none());
+}
+
+#[test]
+fn the_request_is_recorded_as_handled_before_the_clear_is_sent() {
+    let f = Fixture::new("handled-first", "done");
+    f.request(NOW - 1000);
+    f.run(NOW, true);
+    let at_send = std::fs::read_to_string(f.dir.join("handled_at_send")).expect("the record did not exist when the clear was sent");
+    let rec: Value = serde_json::from_str(&at_send).unwrap();
+    assert_eq!(rec[ID].as_f64(), Some((NOW - 1000) as f64), "{at_send}");
+}
+
+#[test]
+fn a_run_killed_after_the_send_never_sends_a_second_clear() {
+    // the state a kill leaves: the clear went out (marker sent, unconsumed) and the handled record was never written
+    for status in ["sent", "pending"] {
+        let f = Fixture::new(&format!("killed-{status}"), "done");
+        f.request(NOW - 1000);
+        assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+        let rec = dir_of(&f.home).join(defaults::text("auto_rotate.handled_file"));
+        std::fs::remove_file(&rec).unwrap();
+        let mut m = f.marker().unwrap();
+        m.insert("status".into(), json!(status));
+        write_file(&dir_of(&f.home).join(file_name("auto_rotate.marker_prefix", ID)), &Value::Object(m).to_string()).unwrap();
+        let out = f.run(NOW + 5, true);
+        assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("in_flight")], "{status}: {out:?}");
+        assert_eq!(f.sends().len(), 1, "{status}: a second clear was sent");
+    }
 }
