@@ -9,9 +9,9 @@ Thanks for helping. anti-hall is a Rust engine (`ah-engine`) behind a Rust thin 
 | `plugins/anti-hall/hooks/` | `hooks.json` (one thin trigger per event, generated from `engine/defaults/dispatch.toml`) and `install.sh`, the plugin's one shell file (first install only) |
 | `plugins/anti-hall/engine/` | The engine's plugin files: `logic/*.js` (rule logic run by the engine's script host, not Node) and `defaults/*.toml` (every setting, table and text; `defaults.pristine/` holds SHA-verified read-only copies in generated bundles plus loose pinned files) |
 | `ah-engine/`, `ah-launcher/` | The Rust engine and the thin client `ah-hook` |
-| `plugins/anti-hall-node/` | The Node backup (not published): the original hooks, `doctor.js`, `lib/` |
-| `plugins/anti-hall/codex/` | The Codex port: `hooks/hooks.json`, `skills/`, `scripts/`, `install-codex.js` |
-| `plugins/anti-hall/skills/`, `monitors/`, `statusline/` | Claude skills, monitors, statusline docs |
+| `plugins/anti-hall-node/` | The Node backup (not published): the original hooks, `doctor.js`, `lib/`, `statusline/`, and the Codex installer `codex/install-codex.js` |
+| `plugins/anti-hall/codex/` | The Codex port: `hooks/`, `skills/`, `agents/`, `README.md` |
+| `plugins/anti-hall/skills/`, `monitors/` | Claude skills, monitors |
 | `docs/` | `GUIDE.md` (extended guide, hook and settings tables) and the knowledge-base files |
 | `README.md`, `llms.txt`, `AGENTS.md` | Public docs, the LLM-readable index, and the cross-tool agent protocol |
 
@@ -68,7 +68,7 @@ Every piece of work has an issue. Feature requests and bugs go through the [issu
 ### Branch model
 
 - **`dev`** is the working branch. Day-to-day work is committed and pushed there; pushes to `dev` run no CI. A ruleset blocks force pushes and deletion of `dev`; direct pushes stay allowed.
-- **`main`** is what users and the plugin directory install from. It changes only through a pull request from `dev`: the required `dev-only` check (`.github/workflows/pr-source.yml`) fails for any other source, and the `main protection` ruleset also requires `tests-passed`, blocks direct pushes, force pushes and deletion, and allows merge commits only (never squash or rebase, so `dev` and `main` stay in step). Every merge to `main` is a release-quality event.
+- **`main`** is what users and the plugin directory install from. It changes only through a pull request from `dev`: the required `dev-only` check (`.github/workflows/pr-source.yml`) fails for any other source, and the `main protection` ruleset also requires `privacy-scan` (not `tests-passed`), blocks direct pushes, force pushes and deletion, and allows merge commits only (never squash or rebase, so `dev` and `main` stay in step). Every merge to `main` is a release-quality event.
 - **Contributors: open your pull request against `dev`.** A pull request to `main` from a fork or from any other branch cannot merge.
 - **Short-lived branches** (a contributor's change, a parallel lane) are named `<type>/<issue#>-<slug>`, for example `fix/42-statusline-deadline`. They branch from `dev`, merge back into `dev` and are deleted after the merge. Long-lived branches (`dev`, `main` and the engine integration branches) are never deleted, and a ruleset blocks force pushes to them.
 - Dependabot opens its pull requests against `dev` (`.github/dependabot.yml`, `target-branch: dev`).
@@ -90,7 +90,7 @@ Maintainers follow [RELEASING.md](RELEASING.md); this section does not repeat it
 
 ### Tags
 
-- `vX.Y.Z` marks a plugin release; `ah-engine-vX.Y.Z` marks an engine release (pushing it runs the engine publish workflow); `rc-vX.Y.Z[.N]` marks a release candidate for the full CI matrix.
+- `vX.Y.Z` marks a plugin release; `ah-engine-vX.Y.Z` marks an engine release (pushing it runs the engine publish workflow); `rc-vX.Y.Z[.N]` names a release candidate only: pushing it starts no CI (dispatch `ah-engine.yml` or label the pull request `full-ci` for the full pack).
 - Never move or delete a `v*` or `ah-engine-v*` tag. A tag ruleset blocks deletion, updates and force updates of both; creating a new tag stays allowed. A wrong release is fixed with a new version, never by re-tagging.
 - Release-candidate tags are not protected; the maintainer prunes old ones (RELEASING.md).
 
