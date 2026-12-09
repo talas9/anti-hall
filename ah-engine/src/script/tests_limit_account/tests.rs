@@ -37,10 +37,8 @@ fn run_with(files: Value, env: Value, seeds: &[Seed], state: Option<&str>) -> (b
         if seeds.is_empty() {
             return None;
         }
-        let dirs: serde_json::Map<String, Value> = seeds
-            .iter()
-            .map(|(rel, acct)| (id(&dir_of(&l.home, rel)), json!({"account": id(acct), "usageCacheMtime": 99999999999999u64})))
-            .collect();
+        let dirs: serde_json::Map<String, Value> =
+            seeds.iter().map(|(rel, acct)| (id(&dir_of(&l.home, rel)), json!({"account": id(acct), "usageCacheMtime": 99999999999999u64}))).collect();
         Some(json!({"dirs": dirs}).to_string())
     });
     if let Some(b) = body {

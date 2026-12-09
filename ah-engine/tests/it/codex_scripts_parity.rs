@@ -81,9 +81,7 @@ fn limit_status_follows_the_config_dir_account_and_stores_a_hash() {
         }
         String::from_utf8(cmd.output().unwrap().stdout).unwrap()
     }
-    let hash = |raw: &str| -> String {
-        ring::digest::digest(&ring::digest::SHA256, raw.as_bytes()).as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect()
-    };
+    let hash = |raw: &str| -> String { ring::digest::digest(&ring::digest::SHA256, raw.as_bytes()).as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect() };
     // the state holds this account for the profile directory only: the home directory has no entry (its first reading)
     let seed = |h: &Home| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();

@@ -1638,7 +1638,12 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     h.set("cfgProject", Function::new(c.clone(), |k: String, cwd: String| -> rquickjs::Result<String> { cfg_project(&k, &cwd) })?)?;
     h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
     h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;
-    h.set("sha256", Function::new(c.clone(), |t: String| ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect::<String>())?)?;
+    h.set(
+        "sha256",
+        Function::new(c.clone(), |t: String| {
+            ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect::<String>()
+        })?,
+    )?;
     h.set("ownerNamed", Function::new(c.clone(), |t: String| owner_named(&t))?)?;
     h.set("tailLines", Function::new(c.clone(), |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?)?;
     h.set("tailEntries", Function::new(c.clone(), |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?)?;
