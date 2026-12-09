@@ -24,7 +24,6 @@
 //! scheduler units, the leaked-unit and other store reports, and the flags `--prune-cache` and `--reclaim-ingest-lock` (each is
 //! reported when given; the Node doctor stays in place for them).
 mod ctxpct;
-mod rotate;
 mod detect;
 mod devswarm;
 pub(crate) mod facts;
@@ -35,6 +34,7 @@ mod logs;
 mod orphans;
 mod plugin;
 mod render;
+mod rotate;
 mod runtime;
 mod selftest;
 mod stores;

@@ -125,14 +125,18 @@ esac
             lines.push(serde_json::json!({"type": "assistant", "timestamp": ts, "message": {"content": [{"type": "tool_use", "id": "tu_2", "name": "Write", "input": input}]}}).to_string());
         }
         std::fs::write(self.dir.join("tr.jsonl"), lines.join("\n") + "\n").unwrap();
-        std::fs::write(self.home().join(format!(".anti-hall/auto-handover/{SID}.json")), serde_json::json!({"fired": true, "firedAt": now - 120_000, "firedPct": 90, "handoverPct": 85}).to_string()).unwrap();
+        std::fs::write(
+            self.home().join(format!(".anti-hall/auto-handover/{SID}.json")),
+            serde_json::json!({"fired": true, "firedAt": now - 120_000, "firedPct": 90, "handoverPct": 85}).to_string(),
+        )
+        .unwrap();
         let day = String::from_utf8_lossy(&Command::new("date").arg("+%F").output().unwrap().stdout).trim().to_string();
         let h = self.repo.join(format!(".anti-hall/handovers/{day}/{SID}/HANDOVER.md"));
         std::fs::create_dir_all(h.parent().unwrap()).unwrap();
         std::fs::write(&h, "# handover\n").unwrap();
         std::fs::create_dir_all(self.rot_dir()).unwrap();
         if brk == Break::CapReached {
-            let row = serde_json::json!({"ts": now - 60_000, "outcome": "sent", "orcaSessionId": ID, "requestedAt": 0, "detail": ""}).to_string();
+            let row = serde_json::json!({"ts": now - 60_000, "outcome": "sent", "chatId": ID, "requestedAt": 0, "detail": ""}).to_string();
             std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
         }
         if brk == Break::Skipped {
@@ -214,7 +218,7 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
     e.job(Break::None);
     assert_eq!(e.sends().len(), 1);
     let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.rot_dir().join(format!("marker-{ID}.json"))).unwrap()).unwrap();
-    assert_eq!((marker["orcaSessionId"].as_str(), marker["status"].as_str()), (Some(ID), Some("sent")));
+    assert_eq!((marker["chatId"].as_str(), marker["status"].as_str()), (Some(ID), Some("sent")));
 }
 
 #[test]

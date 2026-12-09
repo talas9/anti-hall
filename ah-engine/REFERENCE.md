@@ -14542,7 +14542,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.metric` | `auto_rotate_total` |  |  | The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, off, marker_failed, verified, unverified. |
 | `auto_rotate.msg_action` | `auto-rotate {id}: {outcome} {detail}` |  |  | The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}. |
 | `auto_rotate.msg_busy` | `auto-rotate: another run is in progress` |  |  | Printed when another run holds the run lock. |
+| `auto_rotate.msg_marker_unwritten` | `marker not written` |  |  | The detail when the rotation marker could not be written (nothing is sent). |
+| `auto_rotate.msg_no_handover` | `no handover file` |  |  | The detail of a request whose handover file is gone or not an absolute path (nothing is sent). |
 | `auto_rotate.msg_no_home` | `auto-rotate: no home directory` |  |  | Printed when no home directory is known. |
+| `auto_rotate.msg_unverified` | `no SessionStart(clear) within {ms} ms of the send` |  |  | The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout. |
 | `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
 | `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |

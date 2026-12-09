@@ -111,7 +111,7 @@ function decide(p) {
   if (!running || running.unsure || (running.rows && running.rows.length > 0)) { arMetric('skipped_agents'); return 'allow'; } // unknown counts as running
   if (arSentInWindow(now) >= Math.floor(ah.settings.num('auto_rotate.set_max_per_hour'))) { arMetric('skipped_cap'); return 'allow'; }
   if (arPending(id, now)) return 'allow';
-  var req = { orcaSessionId: id, sessionId: String(p.session_id || ''), handover: h.filePath, cwd: dir, pct: Math.round(result.pct), requestedAt: now, notBefore: now + Math.floor(ah.settings.num('auto_rotate.set_delay_ms')) };
+  var req = { chatId: id, sessionId: String(p.session_id || ''), handover: h.filePath, cwd: dir, pct: Math.round(result.pct), requestedAt: now, notBefore: now + Math.floor(ah.settings.num('auto_rotate.set_delay_ms')) };
   try { ah.state.writeAtomic(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return 'allow'; }
   arMetric('requested');
   return 'allow';

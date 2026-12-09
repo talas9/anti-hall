@@ -225,6 +225,18 @@ value = "auto-rotate {id}: {outcome} {detail}"
 doc = "Printed when no home directory is known."
 value = "auto-rotate: no home directory"
 
+[auto_rotate.msg_no_handover]
+doc = "The detail of a request whose handover file is gone or not an absolute path (nothing is sent)."
+value = "no handover file"
+
+[auto_rotate.msg_marker_unwritten]
+doc = "The detail when the rotation marker could not be written (nothing is sent)."
+value = "marker not written"
+
+[auto_rotate.msg_unverified]
+doc = "The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout."
+value = "no SessionStart(clear) within {ms} ms of the send"
+
 [auto_rotate.msg_busy]
 doc = "Printed when another run holds the run lock."
 value = "auto-rotate: another run is in progress"

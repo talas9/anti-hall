@@ -17,7 +17,7 @@ use crate::checks::guardkit::nodelock::{self, Params};
 use crate::clidata::Parsed;
 use crate::defaults;
 use crate::harness::safety::Caller;
-use crate::meshw::hivecontrol;
+use crate::meshw::hivecontrol::{Full, op_full};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -60,7 +60,8 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     };
     let home = flag.map(PathBuf::from).unwrap_or_else(|| env.home.clone());
     // a skip (the owner's `skip.json`) stops a send already requested, as the switch does
-    let enabled = env.switch("auto_rotate.set_enabled") && !crate::checks::guardkit::settings::is_skipped(&env.settings, defaults::text("auto_rotate.skip_name"));
+    let enabled =
+        env.switch("auto_rotate.set_enabled") && !crate::checks::guardkit::settings::is_skipped(&env.settings, defaults::text("auto_rotate.skip_name"));
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let base: HashMap<String, String> = std::env::vars().collect();
     let Some(out) = run(&home, env.now_ms, enabled, verify_ms, &base) else {
@@ -139,7 +140,7 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
         return done("expired", String::new());
     }
     let handover = req.get("handover").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute() && Path::new(p).is_file());
-    let Some(handover) = handover else { return done("marker_failed", "no handover file".into()) };
+    let Some(handover) = handover else { return done("marker_failed", defaults::text("auto_rotate.msg_no_handover").to_string()) };
     // the harness environment of both ops: only the session's own id, the chat mark and the allow-listed process variables
     let cfg = defaults::raw("auto_rotate.env_forward");
     let mut env: HashMap<String, String> = HashMap::new();
@@ -151,7 +152,7 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
     env.insert(cfg.str_field("session").to_string(), id.to_string());
     env.insert(cfg.str_field("structured").to_string(), cfg.str_field("structured_on").to_string());
     // live re-check: the chat exists, is a chat and is idle right now (a turn since the request abandons it; the next Stop asks again)
-    let list = hivecontrol::op_full(defaults::text("auto_rotate.op_list"), &[], &env, None, Caller::Agent);
+    let list = op_full(defaults::text("auto_rotate.op_list"), &[], &env, None, Caller::Agent);
     if !list.call.ok {
         return done("list_failed", why(&list));
     }
@@ -164,15 +165,21 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
         return done("busy", state.to_string());
     }
     // the marker first: handover-resume reads it when the SessionStart(clear) of this very send arrives
-    let mut marker = json!({"orcaSessionId": id, "handoverPath": handover, "writtenAt": now_ms, "status": "pending",
+    let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": "pending",
         "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null)});
     let marker_path = dir.join(file_name("auto_rotate.marker_prefix", id));
     if write_file(&marker_path, &marker.to_string()).is_err() {
-        return done("marker_failed", "marker not written".into());
+        return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());
     }
     let _ = home; // the home only locates the directory; the marker path above is already under it
     let target = format!("{}{id}", defaults::raw("agent_tracker.chat_wake").str_field("chat_prefix"));
-    let sent = hivecontrol::op_full(defaults::text("auto_rotate.op_clear"), &[(defaults::text("auto_rotate.op_id_arg"), target.as_str())], &env, None, Caller::Automatic(defaults::text("auto_rotate.auto_kind").to_string()));
+    let sent = op_full(
+        defaults::text("auto_rotate.op_clear"),
+        &[(defaults::text("auto_rotate.op_id_arg"), target.as_str())],
+        &env,
+        None,
+        Caller::Automatic(defaults::text("auto_rotate.auto_kind").to_string()),
+    );
     if sent.call.ok {
         marker["status"] = json!("sent");
         marker["sentAt"] = json!(crate::health::now_ms());
@@ -199,7 +206,7 @@ fn verify(dir: &Path, now_ms: u64, verify_ms: u64) -> Vec<Done> {
         }
         m.insert("unverifiedAt".into(), json!(now_ms));
         crate::discard::harmless(write_file(&path, &Value::Object(m).to_string())); // keep: an unwritten mark only repeats the report next tick
-        let d = Done { id, outcome: outcome("unverified"), detail: format!("no SessionStart(clear) within {verify_ms} ms of the send") };
+        let d = Done { id, outcome: outcome("unverified"), detail: defaults::render("auto_rotate.msg_unverified", &[("ms", &verify_ms)]) };
         record(dir, &d, sent as f64, now_ms);
         // the engine log is the `ah.unable` of this feature: a send that no clear followed
         crate::health::log_event(defaults::text("auto_rotate.log_kind"), defaults::text("auto_rotate.unable_site"), &line(&d));
@@ -211,7 +218,7 @@ fn verify(dir: &Path, now_ms: u64, verify_ms: u64) -> Vec<Done> {
 /// One ledger line, one metric, one event-log line.
 fn record(dir: &Path, d: &Done, requested_at: f64, now_ms: u64) {
     let detail: String = d.detail.chars().take(defaults::num("auto_rotate.detail_cap") as usize).collect();
-    let row = json!({"ts": now_ms, "outcome": d.outcome, "orcaSessionId": d.id, "requestedAt": requested_at, "detail": detail});
+    let row = json!({"ts": now_ms, "outcome": d.outcome, "chatId": d.id, "requestedAt": requested_at, "detail": detail});
     append_line(&dir.join(defaults::text("auto_rotate.ledger_file")), &row.to_string());
     crate::metrics::bump(defaults::text("auto_rotate.metric"), &[("outcome", d.outcome.as_str())]);
     crate::health::log_event(defaults::text("auto_rotate.log_kind"), &d.outcome, &line(d));
@@ -224,7 +231,15 @@ fn act_log(d: &Done, now_ms: u64) {
     let feature = defaults::text("auto_rotate.act_feature");
     let target = crate::actlog::token(&d.id);
     if d.outcome == outcome("unverified") {
-        crate::actlog::mistake(&state, feature, defaults::text("auto_rotate.act_action"), &target, defaults::text("auto_rotate.act_mistake"), &d.detail, now_ms);
+        crate::actlog::mistake(
+            &state,
+            feature,
+            defaults::text("auto_rotate.act_action"),
+            &target,
+            defaults::text("auto_rotate.act_mistake"),
+            &d.detail,
+            now_ms,
+        );
         return;
     }
     let (result, reason) = if d.outcome == outcome("sent") {
@@ -234,7 +249,15 @@ fn act_log(d: &Done, now_ms: u64) {
     } else {
         return; // the other outcomes sent nothing: the ledger and the metric hold them
     };
-    let action = crate::actlog::Action { feature, action: defaults::text("auto_rotate.act_action"), target: &target, inputs: json!({}), outcome: result, reason: &reason, latency_ms: 0 };
+    let action = crate::actlog::Action {
+        feature,
+        action: defaults::text("auto_rotate.act_action"),
+        target: &target,
+        inputs: json!({}),
+        outcome: result,
+        reason: &reason,
+        latency_ms: 0,
+    };
     crate::actlog::record(&state, &action, now_ms);
 }
 
@@ -243,7 +266,7 @@ fn line(d: &Done) -> String {
 }
 
 /// The text a failed call reports: the CLI's own stderr, else its stdout, else the seam's reason.
-fn why(f: &hivecontrol::Full) -> String {
+fn why(f: &Full) -> String {
     let e = f.stderr.trim();
     let e = if e.is_empty() { f.call.raw.trim() } else { e };
     let e = if e.is_empty() { f.call.error.as_str() } else { e };
@@ -321,7 +344,7 @@ pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
     let path = dir_of(home).join(defaults::text("auto_rotate.ledger_file"));
     let text = std::fs::read_to_string(path).ok()?;
     let v: Value = serde_json::from_str(text.lines().rev().find(|l| !l.trim().is_empty())?).ok()?;
-    Some((v["outcome"].as_str()?.to_string(), v["orcaSessionId"].as_str()?.to_string(), v["ts"].as_u64()?))
+    Some((v["outcome"].as_str()?.to_string(), v["chatId"].as_str()?.to_string(), v["ts"].as_u64()?))
 }
 
 #[cfg(test)]

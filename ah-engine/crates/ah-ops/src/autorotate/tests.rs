@@ -67,7 +67,8 @@ esac
         std::fs::create_dir_all(&dir).unwrap();
         let handover = self.dir.join("HANDOVER.md");
         std::fs::write(&handover, "# handover").unwrap();
-        let req = json!({"orcaSessionId": ID, "sessionId": "s1", "handover": handover, "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
+        let req =
+            json!({"chatId": ID, "sessionId": "s1", "handover": handover, "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
         std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
     }
 
@@ -96,7 +97,7 @@ fn a_due_request_for_an_idle_chat_sends_exactly_one_clear_to_its_own_id() {
     assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("sent")], "{out:?}");
     assert_eq!(f.sends(), [format!("agent send orca_session_id:{ID} /clear --json")]);
     let m = f.marker().expect("the marker is written before the send");
-    assert_eq!(m["orcaSessionId"], ID);
+    assert_eq!(m["chatId"], ID);
     assert_eq!(m["status"], "sent");
     assert!(m["handoverPath"].as_str().unwrap().ends_with("HANDOVER.md"));
     // handled once: a second run sends nothing more

@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	14204	2757dc8f3e04e5746e29d5b434c5d4f994ea1c64dc7d63eb827665378fb474f7
+auto_rotate.toml	14713	579698a1835822f2249e8e726c19813484d56c85444c25f2a1adf30908009ad1
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. OFF by default (owner opt-in).
@@ -374,6 +374,18 @@ value = "auto-rotate {id}: {outcome} {detail}"
 [auto_rotate.msg_no_home]
 doc = "Printed when no home directory is known."
 value = "auto-rotate: no home directory"
+
+[auto_rotate.msg_no_handover]
+doc = "The detail of a request whose handover file is gone or not an absolute path (nothing is sent)."
+value = "no handover file"
+
+[auto_rotate.msg_marker_unwritten]
+doc = "The detail when the rotation marker could not be written (nothing is sent)."
+value = "marker not written"
+
+[auto_rotate.msg_unverified]
+doc = "The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout."
+value = "no SessionStart(clear) within {ms} ms of the send"
 
 [auto_rotate.msg_busy]
 doc = "Printed when another run holds the run lock."
