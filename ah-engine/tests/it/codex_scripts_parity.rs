@@ -84,6 +84,7 @@ fn limit_status_follows_the_config_dir_account_and_stores_a_hash() {
     let hash = |raw: &str| -> String {
         ring::digest::digest(&ring::digest::SHA256, raw.as_bytes()).as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect()
     };
+    // the state holds this account for the profile directory only: the home directory has no entry (its first reading)
     let seed = |h: &Home| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
         let soon = "2099-01-01T00:00:00.000Z";
@@ -91,7 +92,11 @@ fn limit_status_follows_the_config_dir_account_and_stores_a_hash() {
             ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json",
             &format!(r#"{{"timestamp":{now},"data":{{"fiveHourPercent":95,"weeklyPercent":10,"sonnetWeeklyPercent":10,"fiveHourResetsAt":"{soon}","weeklyResetsAt":"{soon}","sonnetWeeklyResetsAt":"{soon}"}}}}"#),
         );
-        h.put(".anti-hall/limit-conserve-account.json", &format!(r#"{{"account":"{}","usageCacheMtime":99999999999999}}"#, hash("profile-acct")));
+        let profile = h.path().join("profile");
+        h.put(
+            ".anti-hall/limit-conserve-account.json",
+            &format!(r#"{{"dirs":{{"{}":{{"account":"{}","usageCacheMtime":99999999999999}}}}}}"#, hash(profile.to_str().unwrap()), hash("profile-acct")),
+        );
         h.put(".claude.json", r#"{"userID":"i","oauthAccount":{"accountUuid":"home-acct"}}"#);
         h.put("profile/.claude.json", r#"{"userID":"i","oauthAccount":{"accountUuid":"profile-acct"}}"#);
     };
@@ -100,9 +105,11 @@ fn limit_status_follows_the_config_dir_account_and_stores_a_hash() {
     let profile = a.path().join("profile");
     let out = status(&a, &[("CLAUDE_CONFIG_DIR", profile.to_str().unwrap())]);
     assert!(out.contains("\"active\": true"), "{out}");
+    // another session on the home config sees no entry of its own: no switch either, and the profile's entry is kept
     let b = Home::new();
     seed(&b);
     let out = status(&b, &[]);
-    assert!(out.contains("\"active\": false"), "HOME's other account is a switch: {out}");
-    assert!(!fs::read_to_string(b.path().join(".anti-hall/limit-conserve-account.json")).unwrap().contains("acct"));
+    assert!(out.contains("\"active\": true"), "{out}");
+    let st = fs::read_to_string(b.path().join(".anti-hall/limit-conserve-account.json")).unwrap();
+    assert!(st.contains(&hash("profile-acct")) && st.contains(&hash("home-acct")) && !st.contains("-acct\""), "{st}");
 }

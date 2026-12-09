@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	47511	acd9f47fdedb91f456039ad7bf44b4c518896c38df503312c40f009cde5ad264
+ctxbudget.toml	48232	67ab51a92ec4168adf93b718daae53e8cf4644201c949ae4101890213bae4e80
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -694,12 +694,20 @@ doc = "How many leading hex characters of the SHA-256 of the account id are stor
 value = 16
 
 [ctxbudget.account_state_field]
-doc = "The field of the account-switch state file holding the hashed account id. Migration: a state file written before this field existed holds the raw install id under ctxbudget.account_state_legacy_field instead; it is compared once against the current install id (equal: same account, differing: account switch) and the next write replaces it with the hashed field, so an old state never reports a false switch afterwards."
+doc = "The field of a config directory's entry in the account-switch state file holding the hashed account id."
 value = "account"
 
-[ctxbudget.account_state_legacy_field]
-doc = "The field of an account-switch state file written before hashing: the raw install id (see ctxbudget.account_state_field for the one-time migration)."
-value = "userID"
+[ctxbudget.account_state_dirs_field]
+doc = "The field of the account-switch state file holding one entry per config directory, keyed by the leading ctxbudget.account_hash_len hex characters of the SHA-256 of the resolved config directory. One file under the home directory serves every config directory, so two sessions on different accounts never read each other's account as a switch. Migration: a state file written before this field existed (raw install id at the top level) counts as no state yet: no switch is reported and the next write replaces it with the hashed per-directory form."
+value = "dirs"
+
+[ctxbudget.account_unable_dir_relative]
+doc = "The native_unable kind logged when the config directory variable (ctxbudget.config_dir_env) holds a relative path: it resolves against an unknown directory, so no account change is assumed."
+value = "limit-conserve-inject:config_dir_relative"
+
+[ctxbudget.account_unable_dir_missing]
+doc = "The native_unable kind logged when the config directory variable (ctxbudget.config_dir_env) is set but ctxbudget.claude_json is absent there: no account change is assumed (HOME's file is not read in its place)."
+value = "limit-conserve-inject:config_dir_missing"
 
 [ctxbudget.account_state]
 doc = "The account-switch state file of limit conservation, relative to the home directory."
@@ -1218,7 +1226,7 @@ doc = "The guards.compactAdviceRecentTurns setting: a compact boundary within th
 value = { section = "guards", key = "compactAdviceRecentTurns", kind = "num", env = "", aliases = [], option = "guards_compact_advice_recent_turns", manifest_default = "10", default = 10, min = 0, max = 100 }
 
 [ctxbudget.ah_unsure_log_kind]
-doc = "Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads)."
+doc = "Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, config_dir_relative, config_dir_missing, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads)."
 value = "ctxbudget_unsure"
 
 [ctxbudget.ca_unsure_log_kind]
