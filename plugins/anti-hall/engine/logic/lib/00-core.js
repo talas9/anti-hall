@@ -1469,6 +1469,14 @@ var shellScan = (function () {
     }
     if (!word.join('')) return null;
     var openerEnd = j, lineEnd = cmd.indexOf('\n', openerEnd);
+    // the shell deletes a backslash-newline before it reads the line, so a continued opener line (`cat <<'EOF' \<NL>> notes.md`) is one
+    // line and the body starts after the LAST of its physical lines (bash: the next line is the redirect, the body follows it)
+    while (lineEnd > 0) {
+      var bs = 0;
+      while (lineEnd - 1 - bs >= openerEnd && cmd[lineEnd - 1 - bs] === '\\') bs++;
+      if (bs % 2 === 0) break;
+      lineEnd = cmd.indexOf('\n', lineEnd + 1);
+    }
     // a quote, `$(` or backtick the rest of the opener line leaves open runs the command on into the next line: where the body starts
     // cannot be told, so no body is skipped (fail closed)
     if (lineEnd !== -1 && openerLineOpen(cmd, openerEnd, lineEnd)) return null;
