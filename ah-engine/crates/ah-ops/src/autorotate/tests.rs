@@ -43,6 +43,7 @@ case "$1 $2" in
     esac;;
   'agent send')
     cp "$HOME/.anti-hall/auto-rotate/handled.json" "$d/handled_at_send" 2>/dev/null
+    [ "$mode" = senddoubt ] && kill -9 $$
     [ "$mode" = sendfail ] && {{ echo '{{"ok":false,"error":{{"code":"x","message":"send broke"}}}}'; exit 1; }}
     echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
   *) exit 3;;
@@ -260,4 +261,18 @@ fn a_run_killed_after_the_send_never_sends_a_second_clear() {
         assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("in_flight")], "{status}: {out:?}");
         assert_eq!(f.sends().len(), 1, "{status}: a second clear was sent");
     }
+}
+
+#[test]
+fn a_send_that_died_mid_call_is_in_doubt_not_failed_and_is_still_verified() {
+    let f = Fixture::new("indoubt", "senddoubt");
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("in_doubt")], "{out:?}");
+    // the clear may have gone out: the marker stays usable (not failed) and the unconfirmed-send check covers it
+    assert_eq!(f.marker().unwrap()["status"], "sent");
+    assert!(f.run(NOW + 5, true).is_empty());
+    assert_eq!(f.sends().len(), 1);
+    let later = crate::health::now_ms() + 120_000;
+    assert_eq!(f.run(later, true)[0].outcome, outcome("unverified"));
 }

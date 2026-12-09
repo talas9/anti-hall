@@ -207,11 +207,13 @@ fn handle(home: &Path, dir: &Path, id: &str, req: &Map<String, Value>, at: f64, 
         None,
         Caller::Automatic(defaults::text("auto_rotate.auto_kind").to_string()),
     );
-    if sent.call.ok {
+    // a send that timed out or was killed may have gone out: it is kept as sent (the unconfirmed-send check covers it), never failed
+    let doubt = !sent.call.ok && (sent.call.timed_out || sent.signal.is_some());
+    if sent.call.ok || doubt {
         marker["status"] = json!("sent");
         marker["sentAt"] = json!(crate::health::now_ms());
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a marker still `pending` is accepted by handover-resume and confirmed the same way
-        done("sent", String::new())
+        if doubt { done("in_doubt", why(&sent)) } else { done("sent", String::new()) }
     } else {
         marker["status"] = json!("failed");
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
@@ -287,6 +289,8 @@ fn act_log(d: &Done, now_ms: u64) {
     }
     let (result, reason) = if d.outcome == outcome("sent") {
         (defaults::text("auto_rotate.act_ok"), String::new())
+    } else if d.outcome == outcome("in_doubt") {
+        (defaults::text("auto_rotate.act_in_doubt"), d.detail.clone())
     } else if d.outcome == outcome("send_failed") {
         (defaults::text("auto_rotate.act_failed"), d.detail.clone())
     } else {

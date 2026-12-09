@@ -14507,6 +14507,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.act_action` | `clear` |  |  | The action word of the clear in the action log. |
 | `auto_rotate.act_failed` | `failed` |  |  | The action-log outcome of a send the harness refused or that failed. |
 | `auto_rotate.act_feature` | `auto_rotate` |  |  | The feature name of auto-rotate in the action log (it is also a row of actions.features). |
+| `auto_rotate.act_in_doubt` | `in_doubt` |  |  | The action-log outcome of a send that timed out or was killed (it may have gone out). |
 | `auto_rotate.act_mistake` | `clear_not_confirmed` |  |  | The mistake kind of a send that no SessionStart(source clear) confirmed in time. |
 | `auto_rotate.act_ok` | `ok` |  |  | The action-log outcome of a send the harness accepted. |
 | `auto_rotate.auto_kind` | `rotate` |  |  | The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml). |
@@ -14551,7 +14552,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
 | `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
-| `auto_rotate.outcomes` | `20 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
+| `auto_rotate.outcomes` | `21 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
 | `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
@@ -17800,7 +17801,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `ingest_drops` | counter | paths | reason | Paths found as ingest projects that were not drained, counted when the reason is first seen or changes, by reason. |
 | `wake_watch_coalesced` | counter | wakes | role | New-mail wake lines the wake-watch held back because the workspace had not read the mail of its previous wake yet (GH #884, devswarm.wakeWatchCoalesce), by watcher role. Each is a woken turn not spent. |
 | `wake_watch_rebin` | counter | lines | line | #968: lines a binary-replace restart of the wake-watch sent to the engine log instead of the Monitor stream (wake_watch.rebin_quiet), by line: restart_quiet (the restart notice), arm_quiet (the successor's arm line). |
-| `auto_rotate_total` | counter | steps | outcome | Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs). |
+| `auto_rotate_total` | counter | steps | outcome | Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_doubt (the send timed out or was killed: it may have gone out, so it is verified like a send), in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs). |
 | `engine_currency_check` | counter | checks | result | Engine currency checks (diagnostics.engineCurrency on, a checkout set), by result: ok, behind, files_differ, unreadable. |
 | `auto_handover_hint` | counter | prompts | host | Prompts that asked for a handover in plain words and got the handover skill and path line (autoHandover.promptHint), by host. |
 | `auto_handover_quiet_omc` | counter | checks |  | Context checks that stayed quiet about stopping points because an OMC autonomous loop was active (autoHandover.quietOnOmcLoop). |
