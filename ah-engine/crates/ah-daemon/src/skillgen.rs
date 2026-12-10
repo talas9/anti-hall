@@ -133,10 +133,7 @@ fn main_skill(host: &str) -> Skill {
 
 /// Areas that have at least one verb, guard or switch (an empty area gets no skill).
 fn sub_areas() -> Vec<&'static str> {
-    areas()
-        .into_iter()
-        .filter(|a| *a == defaults::text("guard_rules.area") || !area_verbs(a).is_empty() || !area_checks(a).is_empty() || !area_settings(a).is_empty())
-        .collect()
+    areas().into_iter().filter(|a| is_rules_area(a) || !area_verbs(a).is_empty() || !area_checks(a).is_empty() || !area_settings(a).is_empty()).collect()
 }
 
 fn area_verbs(a: &str) -> Vec<(cli::CommandInfo, roles::Row)> {
@@ -156,6 +153,27 @@ fn area_settings(a: &str) -> Vec<&'static defaults::Entry> {
         .filter(|e| seen.insert(format!("{}.{}", e.value.str_field("section"), e.value.str_field("key"))))
         .filter(|e| setting_area(&format!("{}.{}", e.value.str_field("section"), e.value.str_field("key"))) == a)
         .collect()
+}
+
+/// The areas whose skills list rules: `guard_rules.area` (every rule no other area claims) and each key of `guard_rules.area_prefixes`.
+fn rules_areas() -> Vec<&'static str> {
+    let mut v = vec![defaults::text("guard_rules.area")];
+    if let Some(t) = defaults::raw("guard_rules.area_prefixes").as_table() {
+        v.extend(t.iter().map(|(k, _)| *k));
+    }
+    v
+}
+
+fn is_rules_area(a: &str) -> bool {
+    rules_areas().contains(&a)
+}
+
+/// The rules area that lists rule `id`: the one whose `guard_rules.area_prefixes` name the part of the id before its first `.`, else
+/// `guard_rules.area`.
+fn rule_area(id: &str) -> &'static str {
+    let head = id.split('.').next().unwrap_or(id);
+    let table = defaults::raw("guard_rules.area_prefixes");
+    rules_areas().into_iter().skip(1).find(|a| table.get(a).is_some_and(|p| p.strings().contains(&head))).unwrap_or_else(|| defaults::text("guard_rules.area"))
 }
 
 /// One row of the rule registry (`guard_rules.rules`).
@@ -407,7 +425,7 @@ pub fn rule_problems() -> Vec<String> {
     let mut sources = std::collections::BTreeSet::new();
     let digests: Vec<(&str, String)> = digest_hosts().into_iter().map(|h| (h, digest_file_for(h))).collect();
     let filler = defaults::text("guard_rules.placeholder");
-    let skill: String = hosts().into_iter().map(rules_section).collect();
+    let skill: String = hosts().into_iter().flat_map(|h| rules_areas().into_iter().map(move |a| rules_section(h, a))).collect();
     let allow: std::collections::BTreeSet<&str> = defaults::list("guard_rules.no_step_allow").into_iter().collect();
     for r in rules() {
         if r.id.is_empty() || !ids.insert(r.id) {
@@ -461,9 +479,9 @@ pub fn rule_problems() -> Vec<String> {
 }
 
 /// The rules section of the rules skill of `host`: every non-off rule that runs on that host, with its full what, why and instead.
-pub fn rules_section(host: &str) -> String {
+pub fn rules_section(host: &str, area: &str) -> String {
     let mut o = String::new();
-    for r in rules().into_iter().filter(|r| r.tier != "off" && r.applies(host)) {
+    for r in rules().into_iter().filter(|r| r.tier != "off" && r.applies(host) && rule_area(r.id) == area) {
         let (what, why, instead) = rule_parts(r.source);
         let mut setting = if r.setting.is_empty() { String::new() } else { defaults::render("guard_rules.skill_setting", &[("setting", &r.setting)]) };
         if !r.enforced {
@@ -487,7 +505,7 @@ fn rules_skill(host: &str, a: &str) -> Skill {
     let mut o = frontmatter(&name, &defaults::render("guard_rules.skill_use_when", &[("use_when", &g.str_field("use_when"))]));
     crate::discard::harmless(writeln!(o, "# {}\n\n{}\n", g.str_field("title"), g.str_field("brief"))); // keep: formatting into a String cannot fail
     crate::discard::harmless(writeln!(o, "## {}\n\n{}\n", defaults::text("guard_rules.skill_head"), defaults::text("guard_rules.skill_intro"))); // keep: formatting into a String cannot fail
-    o.push_str(&rules_section(host));
+    o.push_str(&rules_section(host, a));
     crate::discard::harmless(writeln!(o, "\n_{}_", label("generated"))); // keep: formatting into a String cannot fail
     Skill { name, path: skill_path(host, sub), text: o, main: false }
 }
@@ -502,7 +520,7 @@ fn settings_cli_description(section: &str, key: &str) -> Option<String> {
 }
 
 fn sub_skill(host: &str, a: &str) -> Skill {
-    if a == defaults::text("guard_rules.area") {
+    if is_rules_area(a) {
         return rules_skill(host, a);
     }
     let g = area(a);
@@ -568,7 +586,7 @@ pub fn budget(s: &Skill) -> usize {
     defaults::raw("roles.skill_budget")
         .get(if s.main {
             "main"
-        } else if s.name.ends_with(area(defaults::text("guard_rules.area")).str_field("skill")) {
+        } else if rules_areas().iter().any(|a| s.name.ends_with(area(a).str_field("skill"))) {
             defaults::text("guard_rules.area")
         } else {
             "sub"

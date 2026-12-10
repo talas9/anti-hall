@@ -165,7 +165,6 @@ value = [
   { id = "task_window.format", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_format" },
   { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
   { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
-  { id = "task_window.full_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full_unsaved" },
   { id = "task_window.existing", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing" },
   { id = "task_window.live_as", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_live_as" },
   { id = "task_window.ranked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_ranked" },
@@ -330,7 +329,7 @@ value = "Why: {why}"
 
 [guard_rules.skill_instead]
 doc = "Label in front of a rule's instead. Placeholder: {instead}."
-value = "Fix: {instead}"
+value = "Instead: {instead}"
 
 [guard_rules.sw_digest]
 doc = "Where the rule-digest on/off switch is read from (context.ruleDigest, default on): off keeps the digest out of the session-start and post-compact context."
@@ -547,6 +546,10 @@ value = "- {id}: {what}"
 [guard_rules.area]
 doc = "The key of the feature area (roles.groups) whose skill lists the rules."
 value = "rules"
+
+[guard_rules.area_prefixes]
+doc = "Further rules skills: per area key (a key of roles.groups), the rule-id prefixes (the part of an id before its first `.`) whose rules that area's skill lists instead of the `guard_rules.area` skill. Every other rule stays in `guard_rules.area`. Splitting keeps each rules skill within roles.skill_budget.rules."
+value = { rules_git_tasks = ["git", "git_audit", "merge_gate", "merge_side_pick", "uncommitted", "task_window", "tasklist_guard", "task_tracker", "task_guard", "codex_handover", "handovers", "ctxbudget"] }
 
 [guard_rules.blocks_limit]
 doc = "How many recorded blocks the banner and summary read at most."

@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	145531	1fd4a4c31a422c836401328bf7b5ee2755fb273374a9d59455908200a2575b2f
+task_guards.toml	145016	3ba0a4ce9d82adb3ab5a1649baba1b522e7641874fecb67b1e8c23d9302eb74b
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2677,14 +2677,6 @@ value = "Task store saved; native window update is pending. Run {skill} to retry
 [task_window.instead_projection_failed]
 doc = "Action for the projection failed task-window notice."
 value = "Run {skill} to retry the native window update."
-
-[task_window.what_full_unsaved]
-doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
-value = "window full ({open}/{max}): T-{n} could not be saved to the backlog."
-
-[task_window.instead_full_unsaved]
-doc = "Do instead when the full-window save failed; `{n}` the task."
-value = "keep T-{n} in your own notes and create it again when a window slot frees."
 
 [task_window.what_backlog_unsaved]
 doc = "Block (GH #1331): the task is headed for the backlog (the window has no free slot) and the save failed (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."

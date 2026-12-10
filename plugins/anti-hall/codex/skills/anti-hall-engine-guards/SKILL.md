@@ -5,7 +5,7 @@ description: "Use when an anti-hall guard blocked, warned or injected something,
 
 # Guards
 
-What the automatic guards check and how to read a block.
+What the guards check and how to read a block.
 
 ## Verbs
 

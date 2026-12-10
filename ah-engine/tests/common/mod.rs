@@ -49,11 +49,17 @@ pub fn host_hooks(home: &std::path::Path, root: &std::path::Path) {
 /// can judge and have nothing to say, so the once-per-state usage-source notice (switch-notice) does not fire in a test whose
 /// output is asserted byte for byte.
 pub fn fresh_usage(home: &std::path::Path) {
+    // the snapshot's path and its bucket fields are the plugin's settings, read from the shipped files (the defaults may not be loaded here)
+    let file: toml::Value = toml::from_str(include_str!("../../../plugins/anti-hall/engine/defaults/omc_coexist.toml")).unwrap();
+    let ctx: toml::Value = toml::from_str(include_str!("../../../plugins/anti-hall/engine/defaults/ctxbudget.toml")).unwrap();
+    let rel = file["ctxbudget"]["usage_statusline_file"]["value"].as_str().unwrap();
+    let buckets = ctx["ctxbudget"]["lc_bucket_pct"]["value"].as_array().unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-    let body = serde_json::json!({"timestamp": now, "data": {"fiveHourPercent": 1, "weeklyPercent": 1, "sonnetWeeklyPercent": 1}});
-    let dir = home.join(".anti-hall");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("usage-statusline.json"), body.to_string()).unwrap();
+    let data: serde_json::Map<String, serde_json::Value> = buckets.iter().map(|k| (k.as_str().unwrap().to_string(), 1.into())).collect();
+    let body = serde_json::json!({"timestamp": now, "data": data});
+    let path = home.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body.to_string()).unwrap();
 }
 
 /// Build an engine (or wrapper) command before applying the fixture's own environment.

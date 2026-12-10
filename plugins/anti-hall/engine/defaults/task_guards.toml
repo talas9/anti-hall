@@ -2334,14 +2334,6 @@ value = "Task store saved; native window update is pending. Run {skill} to retry
 doc = "Action for the projection failed task-window notice."
 value = "Run {skill} to retry the native window update."
 
-[task_window.what_full_unsaved]
-doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
-value = "window full ({open}/{max}): T-{n} could not be saved to the backlog."
-
-[task_window.instead_full_unsaved]
-doc = "Do instead when the full-window save failed; `{n}` the task."
-value = "keep T-{n} in your own notes and create it again when a window slot frees."
-
 [task_window.what_backlog_unsaved]
 doc = "Block (GH #1331): the task is headed for the backlog (the window has no free slot) and the save failed (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
 value = "T-{n} could not be saved to the backlog store (the write failed; window {open}/{max})."

@@ -182,7 +182,6 @@ esac
             .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
             .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
-            .env("ANTIHALL_ROLE_GUARD", "0") // the fake Orca cannot answer the role lookup; the role gate is not what this file tests
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -229,7 +228,10 @@ esac
             v["notBefore"] = 0.into();
             std::fs::write(self.request_path(), v.to_string()).unwrap();
         }
-        let (code, out, err) = self.run(self.cmd(&["auto-rotate", "--json"], brk), "");
+        // the scheduler's job is a daemon-like caller: no harness detects it, so it passes the verb's role row as the main seat
+        let mut job = self.cmd(&["auto-rotate", "--json"], brk);
+        job.env_remove("ORCA_AGENT_SESSION_ID").env_remove("ORCA_STRUCTURED_SESSION").env_remove("ORCA_TERMINAL_HANDLE");
+        let (code, out, err) = self.run(job, "");
         assert_eq!(code, 0, "{out} {err}");
         out
     }

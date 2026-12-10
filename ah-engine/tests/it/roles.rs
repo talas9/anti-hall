@@ -206,6 +206,33 @@ fn env(pairs: &[(&str, &str)]) -> RequestEnv {
     RequestEnv::from_pairs(pairs.iter().copied())
 }
 
+/// The scheduler's `auto-rotate` job sends `/clear` to the owner's chat, so it is a main-seat verb (like `mcp-reaper` and
+/// `engine-update`): a caller no harness serves (the daemon-run job) passes, a subagent, a workspace child and an unresolved
+/// session of a serving harness are refused.
+#[test]
+fn auto_rotate_is_a_main_seat_verb_the_unserved_scheduler_caller_may_run() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let verb = "auto-rotate";
+    let row = roles::row(verb).unwrap();
+    assert_eq!(row.roles, ["codex", "main"], "no subagent or child may send /clear to the owner's chat");
+    let plain = env(&[("HOME", "/nonexistent")]);
+    let unserved = ah_engine::harness::detect::RequestHarness::default();
+    assert!(roles::gate_for(verb, &args(&["--json"]), &plain, &unserved, false).is_ok(), "the daemon-run job: no harness serves it");
+    let ws = env(&[("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    assert!(roles::gate_for(verb, &args(&["--json"]), &ws, &unserved, false).is_err(), "a workspace child");
+    let served = |f: &dyn Fn(&mut ah_engine::harness::detect::RequestHarness)| {
+        let mut h = ah_engine::harness::detect::RequestHarness::default();
+        h.name = Some("orca".to_string());
+        h.identity.insert("workspace_id".to_string(), Some("wt-1".to_string()));
+        h.require_resolved_lookup = true;
+        f(&mut h);
+        h
+    };
+    assert!(roles::gate_for(verb, &args(&["--json"]), &plain, &served(&|h| h.role_unresolved = true), false).is_err(), "unresolved");
+    assert!(roles::gate_for(verb, &args(&["--json"]), &plain, &served(&|h| h.is_child = true), false).is_err(), "a harness child");
+}
+
 #[test]
 fn the_command_line_role_comes_from_the_environment_and_a_declaration_only_narrows() {
     assert_eq!(roles::role_from_env(&env(&[("HOME", "/h")])), "main");
