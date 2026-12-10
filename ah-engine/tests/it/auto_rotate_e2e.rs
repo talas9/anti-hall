@@ -601,8 +601,22 @@ impl Env {
         assert_eq!(code, 0, "{err}");
     }
 
-    fn any_state_has(&self, needle: &str) -> bool {
-        [self.dir.join("state"), self.home().join(".anti-hall")].iter().any(|d| walk(d).iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains(needle))))
+    /// The state files that mention `needle`, each as `path: the text around the first hit` (for a failure message).
+    fn state_hits(&self, needle: &str) -> Vec<String> {
+        let mut hits = Vec::new();
+        for d in [self.dir.join("state"), self.home().join(".anti-hall")] {
+            for f in walk(&d) {
+                if f.file_name().is_some_and(|n| n == "defaults.cache") {
+                    continue; // the loaded defaults name every metric: only a recorded count is a hit
+                }
+                if let Ok(t) = std::fs::read_to_string(&f)
+                    && let Some(at) = t.find(needle)
+                {
+                    hits.push(format!("{}: {}", f.display(), &t[at.saturating_sub(60)..(at + 120).min(t.len())]));
+                }
+            }
+        }
+        hits
     }
 }
 
@@ -626,11 +640,12 @@ fn a_stop_under_the_threshold_is_decided_from_the_stored_reading_and_counts_near
     let e = Env::new("near-miss", Break::None);
     e.ctx(100_000); // 50% of 200K: nowhere near the 95% rotation threshold
     e.stop(Break::None);
-    assert!(!e.request_path().exists() && !e.any_state_has("auto_rotate_near_miss"), "a reading far under the threshold counted a near miss");
+    assert!(!e.request_path().exists(), "a reading far under the threshold still wrote a request (the stored reading was not used)");
+    assert!(e.state_hits("auto_rotate_near_miss").is_empty(), "a reading far under the threshold counted a near miss: {:?}", e.state_hits("auto_rotate_near_miss"));
     e.ctx(185_000); // 92.5%: within 5% of the 95% threshold
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "92.5% is under the threshold");
-    assert!(e.any_state_has("auto_rotate_near_miss"), "a reading within 5% of the threshold was not counted");
+    assert!(!e.state_hits("auto_rotate_near_miss").is_empty(), "a reading within 5% of the threshold was not counted");
     e.assert_no_script_error();
 }
 
