@@ -1,0 +1,112 @@
+{
+ "repos": {
+  "/home/user/projects/app-1": {
+   "root": "/home/user/projects/app-1",
+   "slug": "example-org/app-1",
+   "kind": "github",
+   "branch": "feature",
+   "pr": {
+    "base": "main",
+    "draft": false,
+    "number": 54,
+    "state": "merged",
+    "title": "Example change 1"
+   },
+   "checks": {
+    "failing": [],
+    "names": [],
+    "passed": 0,
+    "running": 0,
+    "total": 0
+   },
+   "last_poll_ms": 1796498871673
+  },
+  "/home/user/projects/app-2": {
+   "root": "/home/user/projects/app-2",
+   "slug": "example-org/app-2",
+   "kind": "github",
+   "branch": "HEAD",
+   "pr": null,
+   "checks": {
+    "failing": [],
+    "names": [],
+    "passed": 56,
+    "running": 0,
+    "total": 56
+   },
+   "last_poll_ms": 1796499246778
+  },
+  "/home/user/projects/app-3": {
+   "root": "/home/user/projects/app-3",
+   "slug": "example-org/app-3",
+   "kind": "github",
+   "branch": "HEAD",
+   "pr": null,
+   "checks": {
+    "failing": [
+     "unit-tests"
+    ],
+    "names": [],
+    "passed": 0,
+    "running": 0,
+    "total": 1
+   },
+   "last_poll_ms": 1796498807673
+  },
+  "/home/user/projects/app-4": {
+   "root": "/home/user/projects/app-4",
+   "slug": "example-org/app-4",
+   "kind": "github",
+   "branch": "feature/feature-feature-featur",
+   "pr": null,
+   "checks": {
+    "failing": [
+     "unit-tests"
+    ],
+    "names": [],
+    "passed": 0,
+    "running": 0,
+    "total": 1
+   },
+   "last_poll_ms": 1796497025460
+  },
+  "/home/user/projects/app-5": {
+   "root": "/home/user/projects/app-5",
+   "slug": "example-org/app-5",
+   "kind": "github",
+   "branch": "feature",
+   "pr": null,
+   "checks": {
+    "failing": [],
+    "names": [],
+    "passed": 21,
+    "running": 0,
+    "total": 21
+   },
+   "last_poll_ms": 1796498913995
+  },
+  "/home/user/projects/app-6": {
+   "root": "/home/user/projects/app-6",
+   "slug": "example-org/app-6",
+   "kind": "github",
+   "branch": "feature-x",
+   "pr": {
+    "base": "main",
+    "draft": false,
+    "number": 71,
+    "state": "open",
+    "title": "Example open change"
+   },
+   "checks": {
+    "failing": [
+     "unit-tests"
+    ],
+    "names": [],
+    "passed": 3,
+    "running": 1,
+    "total": 5
+   },
+   "last_poll_ms": 1796499000000
+  }
+ }
+}

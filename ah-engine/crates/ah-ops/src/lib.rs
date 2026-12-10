@@ -29,6 +29,7 @@ pub use ah_checks::checks;
 #[rustfmt::skip]
 pub use ah_checks::script;
 pub mod audit;
+pub mod autorotate;
 pub mod currency;
 #[cfg(feature = "diag")]
 pub mod diag;

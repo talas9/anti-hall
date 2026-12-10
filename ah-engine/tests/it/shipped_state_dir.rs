@@ -2,14 +2,14 @@
 //! shipped build, so with no AH_ENGINE_DIR it resolves its state directory from HOME and writes its real event log there. A test
 //! switch compiled into it (a cargo feature, a `cfg(test)` that leaked) would send the log to a scratch dir instead.
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[test]
 fn the_binary_under_test_keeps_its_state_under_home() {
     let root = crate::common::TempDir::at(crate::common::testtmp::path(format!("ah-shipped-state-{}", std::process::id())));
     let home = root.path().join("home");
     std::fs::create_dir_all(home.join("proj")).unwrap();
-    let mut ch = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let mut ch = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .arg("hook")
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

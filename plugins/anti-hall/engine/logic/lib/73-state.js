@@ -381,15 +381,20 @@ var cb = {
   readLatch: function (tag) { return cb.readObj(cb.latchRel(tag)) || {}; },
   writeLatch: function (tag, obj) { cb.atomic(cb.latchRel(tag), obj); },
   // ---- the context reading ----
+  // A record the hook writer made (`ctxbudget.pct_source_key` = `ctxbudget.pct_source_hook`) is an estimate from this same transcript, so it is
+  // never the exact reading and never a stored window (#1310): the callers below recompute it from the transcript.
+  isHookRecord: function (raw) { return !!raw && raw[cb.c('ctxbudget.pct_source_key')] === cb.c('ctxbudget.pct_source_hook'); },
   readStore: function (tag, maxAge) {
     var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
-    if (!raw || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
+    if (!raw || cb.isHookRecord(raw) || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
     var ts = typeof raw.ts === 'number' ? raw.ts : 0;
     if (!ts || (ah.clock.now() - ts) > maxAge) return null;
     return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null };
   },
   readSticky: function (tag) {
     var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
+    // a hook record's window counts only when it was itself carried over from a statusline reading (label `sticky`), never a guess
+    if (cb.isHookRecord(raw) && raw[cb.c('ctxbudget.pct_hook_label_key')] !== 'sticky') return null;
     return raw && typeof raw.maxTokens === 'number' && isFinite(raw.maxTokens) && raw.maxTokens > 0 ? { maxTokens: raw.maxTokens } : null;
   },
   inferredRel: function (tag) { return cb.rel(cb.c('ctxbudget.pct_dir'), tag + cb.c('ctxbudget.inferred_suffix')); },
@@ -438,7 +443,7 @@ var cb = {
       var info = pl.info;
       if (!info || typeof info !== 'object') continue;
       var lastKey = cb.c('ctxbudget.codex_usage_key'), last = info[lastKey]; // the last request's usage is the context; total_token_usage is the session's cumulative billing total
-      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : info.total_token_usage && typeof info.total_token_usage.total_tokens === 'number' ? info.total_token_usage.total_tokens : null;
+      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : null; // no fallback to total_token_usage: that cumulative billing total is not the context, so the row is skipped
       var max = typeof info.model_context_window === 'number' ? info.model_context_window : null;
       if (used === null || max === null || max <= 0) continue;
       return { used: used, max: max };
@@ -454,6 +459,11 @@ var cb = {
       var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
       if (stored) return { pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null };
     }
+    return cb.estimate(tp, tag, writes);
+  },
+  // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
+  // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
+  estimate: function (tp, tag, writes) {
     if (typeof tp !== 'string' || !tp) return null;
     var size = ah.fs.size(tp);
     if (size === null || size <= 0) return null;
@@ -499,6 +509,30 @@ var cb = {
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
     };
+  },
+  // The token count at which the host compacts, from the hook's own environment: CLAUDE_CODE_AUTO_COMPACT_WINDOW (clamped to the model
+  // window) and/or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percent of that window). null on Codex (neither variable applies), when neither is
+  // set, or when the compaction point is not below the model window (nothing to fit).
+  compactPoint: function (result, p) {
+    if (!result || !isFinite(result.max) || result.max <= 0 || cb.codexPayload(p)) return null;
+    var wRaw = ah.env.get(cb.c('ctxbudget.compact_window_env')), pRaw = ah.env.get(cb.c('ctxbudget.compact_pct_env'));
+    var win = wRaw === null ? NaN : parseInt(wRaw, 10), ovr = pRaw === null ? NaN : parseInt(pRaw, 10);
+    var base = isFinite(win) && win > 0 ? Math.min(win, result.max) : result.max, point = base;
+    if (isFinite(ovr) && ovr > 0 && ovr <= 100) point = Math.floor((base * ovr) / 100);
+    return point > 0 && point < result.max ? point : null;
+  },
+  // `fit(cfg, result, p)`: the settings with the budgets sized against the compaction point when it is known. gateBudgetPct and
+  // nagStepPct are percents of the MODEL window; on a 1M model that compacts at 300000 they are re-based onto the compact window
+  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. Unknown: cfg unchanged.
+  fit: function (cfg, result, p) {
+    if (!cfg || !cfg.enabled) return cfg;
+    var point = cb.compactPoint(result, p);
+    if (point === null) return cfg;
+    var scale = point / result.max, margin = cb.n('ctxbudget.compact_margin_pct');
+    return Object.assign({}, cfg, {
+      compactTokens: point, nagStepPct: cfg.nagStepPct * scale, budgetEffPct: cfg.gateBudgetPct * scale,
+      backstopCapPct: ((point * (100 - margin)) / 100 / result.max) * 100,
+    });
   },
   overThreshold: function (result, cfg) {
     if (!result || !cfg || !cfg.enabled) return null;
@@ -574,7 +608,9 @@ var cb = {
   backstopDue: function (cfg, latch, pct) {
     if (!cb.isArmed(cfg, latch) || !isFinite(pct)) return false;
     if (typeof latch.gateBackstopAt === 'number' && isFinite(latch.gateBackstopAt)) return false;
-    return pct > latch.handoverPct + cfg.gateBudgetPct;
+    var eff = typeof cfg.budgetEffPct === 'number' ? cfg.budgetEffPct : cfg.gateBudgetPct, at = latch.handoverPct + eff;
+    if (typeof cfg.backstopCapPct === 'number') at = Math.min(at, Math.max(cfg.backstopCapPct, latch.handoverPct));
+    return pct > at;
   },
   // `noteHandover`: the latch with the newest handover recorded, null when none is new.
   noteHandover: function (latch, p, pct, now) {
@@ -652,14 +688,17 @@ var cb = {
   soft: function (pct) {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_soft_what', { pct: Math.round(pct) }), why: cb.c('ctxbudget.ah_soft_why'), instead: cb.r('ctxbudget.ah_soft_instead', { bloat: cb.c('ctxbudget.ah_bloat') }) });
   },
-  budgetLabel: function (b, max) {
-    var tokK = isFinite(max) && max > 0 ? Math.round((max * b) / 100 / 1000) : null;
-    return cb.r('ctxbudget.ah_budget', { b: b, tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
+  // The window the budget is a percent of, and its token size: the compact window when the hook knows it, else the model window.
+  budgetLabel: function (cfg, max) {
+    var b = cfg.gateBudgetPct, base = typeof cfg.compactTokens === 'number' ? cfg.compactTokens : max;
+    var tokK = isFinite(base) && base > 0 ? Math.round((base * b) / 100 / 1000) : null;
+    var win = typeof cfg.compactTokens === 'number' ? cb.r('ctxbudget.ah_window_compact', { k: Math.round(cfg.compactTokens / 1000) }) : cb.c('ctxbudget.ah_window_model');
+    return cb.r('ctxbudget.ah_budget', { b: b, win: win, tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
   },
   gateDirective: function (result, latch, cfg, p) {
     var codex = cb.codexPayload(p), w = cb.words(p);
     return text.message('warn', cb.c('ctxbudget.ah_guard'), {
-      what: cb.r('ctxbudget.ah_gate_what', { pct: Math.round(result.pct), hp: Math.round(latch.handoverPct), budget: cb.budgetLabel(cfg.gateBudgetPct, result.max) }),
+      what: cb.r('ctxbudget.ah_gate_what', { pct: Math.round(result.pct), hp: Math.round(latch.handoverPct), budget: cb.budgetLabel(cfg, result.max) }),
       why: cb.c('ctxbudget.ah_gate_why'), instead: cb.r('ctxbudget.ah_gate_instead', { ask: codex ? cb.c('ctxbudget.ah_gate_ask_codex') : cb.c('ctxbudget.ah_gate_ask_claude'), reset: w.reset }),
       allowed: cb.c('ctxbudget.ah_gate_allowed'), override: cb.c('ctxbudget.ah_gate_override'),
     });
@@ -1558,7 +1597,8 @@ function swgUsageBuckets(home) {
   var d = parsed.data, ts = typeof parsed.timestamp === 'number' ? parsed.timestamp : 0, now = ah.clock.now();
   var pcts = ah.cfg('spawn_usage.bucket_pct'), resets = ah.cfg('spawn_usage.bucket_resets'), names = ah.cfg('spawn_usage.bucket_names'), out = [];
   for (var i = 0; i < pcts.length; i++) {
-    var at = typeof d[resets[i]] === 'string' ? d[resets[i]] : null, pct = typeof d[pcts[i]] === 'number' ? d[pcts[i]] : 0;
+    var at = typeof d[resets[i]] === 'string' ? d[resets[i]] : null, pct = typeof d[pcts[i]] === 'number' ? d[pcts[i]] : null;
+    if (pct === null) { usage.unjudged(ah.cfg('ctxbudget.usage_reader_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket')); out.push({ name: names[i], pct: null, resetsAt: at, unknown: true }); continue; } // a missing bucket is unknown, never 0%
     if (at) { var rt = new Date(at).getTime(); if (isFinite(rt) && rt < now) pct = 0; } // a window that already reset counts as empty
     else if (ts > 0 && (now - ts) > ah.cfgNum('ctxbudget.usage_max_stale_ms')) pct = 0; // a stale reading with no reset time
     out.push({ name: names[i], pct: pct, resetsAt: at });
@@ -1568,8 +1608,9 @@ function swgUsageBuckets(home) {
 
 // The fullest bucket {name, pct, resetsAt}, or null when there is no reading.
 function swgFullest(buckets) {
-  if (!buckets || !buckets.length) return null;
-  return buckets.reduce(function (a, b) { return b.pct > a.pct ? b : a; });
+  var known = (buckets || []).filter(function (b) { return typeof b.pct === 'number'; }); // an unknown bucket is never compared
+  if (!known.length) return null;
+  return known.reduce(function (a, b) { return b.pct > a.pct ? b : a; });
 }
 
 function swgResetText(b) {
@@ -1804,26 +1845,80 @@ function lcReadJson(path) {
   try { return { v: JSON.parse(raw) }; } catch (e) { return { bad: true }; }
 }
 
+// The host config directory the session runs on: the variable ctxbudget.config_dir_env names (a relocated profile), else the home.
+function lcConfigDir(home) {
+  var v = ah.env.get(ah.cfg('ctxbudget.config_dir_env'));
+  return typeof v === 'string' && v !== '' ? v : home;
+}
+
+// A string at a key path inside a parsed object, or null.
+function lcPathStr(obj, path) {
+  var cur = obj;
+  for (var i = 0; i < path.length; i++) {
+    if (!cur || typeof cur !== 'object') return null;
+    cur = cur[path[i]];
+  }
+  return typeof cur === 'string' && cur !== '' ? cur : null;
+}
+
+// {big} when the host config is too large to read, {id: null} when no account can be read, else {id, dir}: id is the leading
+// ctxbudget.account_hash_len hex characters of the SHA-256 of the account uuid (the install id when the account field is absent),
+// dir the same prefix of the resolved config directory (the key of this account's entry in the state file). The raw ids are never
+// stored or logged. A config directory variable that is relative, or whose config file is absent, is logged and reads no account.
+function lcAccountIdentity(home) {
+  var dir = lcConfigDir(home), n = ah.cfgNum('ctxbudget.account_hash_len'), file = dir + '/' + ah.cfg('ctxbudget.claude_json');
+  if (dir !== home) {
+    if (dir.charAt(0) !== '/') { ah.unable(ah.cfg('ctxbudget.account_unable_dir_relative')); return { id: null }; }
+    if (ah.fs.size(file) === null) { ah.unable(ah.cfg('ctxbudget.account_unable_dir_missing')); return { id: null }; }
+  }
+  var cj = lcReadJson(file);
+  if (cj.big) return { big: true };
+  var raw = lcPathStr(cj.v, ah.cfg('ctxbudget.account_field'));
+  if (raw === null) raw = lcPathStr(cj.v, ah.cfg('ctxbudget.account_fallback_field'));
+  if (raw === null) return { id: null };
+  return { id: ah.sha256(raw).slice(0, n), dir: ah.sha256(dir).slice(0, n) };
+}
+
+// This config directory's entry {account, usageCacheMtime} of the parsed state file `st`, or null (no state yet: a missing entry, or
+// a state written before per-directory entries, whose raw install id cannot be compared with an account).
+function lcAccountEntry(st, who) {
+  var d = st && typeof st === 'object' ? st[ah.cfg('ctxbudget.account_state_dirs_field')] : null;
+  var e = d && typeof d === 'object' ? d[who.dir] : null;
+  return e && typeof e === 'object' && typeof e[ah.cfg('ctxbudget.account_state_field')] === 'string' && typeof e.usageCacheMtime === 'number' ? e : null;
+}
+
+// The state file body with this directory's entry set to hashed id `who.id` and cache mtime `m` (a number or null); the entries of
+// other directories are kept.
+function lcAccountBody(st, who, m) {
+  var field = ah.cfg('ctxbudget.account_state_dirs_field'), dirs = {}, old = st && typeof st === 'object' ? st[field] : null;
+  if (old && typeof old === 'object') for (var k in old) if (Object.prototype.hasOwnProperty.call(old, k)) dirs[k] = old[k];
+  var e = {};
+  e[ah.cfg('ctxbudget.account_state_field')] = who.id;
+  e.usageCacheMtime = m;
+  dirs[who.dir] = e;
+  var o = {};
+  o[field] = dirs;
+  return JSON.stringify(o);
+}
+
 // The account-switch guard: true when the logged-in account changed and the usage cache has not been refreshed since. The write of
-// the account state Node makes at this point is not done here but left in `pend.w`: a case that cannot be settled must find nothing written.
+// the account state is not done here but left in `pend.w`: a case that cannot be settled must find nothing written.
 function lcAccountStale(home, pend, cachePath) {
   if (!ah.settings.bool('ctxbudget.set_limit_account_check')) return false;
-  var cj = lcReadJson(home + '/' + ah.cfg('ctxbudget.claude_json'));
-  if (cj.big) { ah.unable('limit-conserve-inject:claude_json_big'); return false; } // the account cannot be read: no account change is assumed
-  var user = cj.v && typeof cj.v.userID === 'string' ? cj.v.userID : null;
-  if (user === null) return false;
+  var who = lcAccountIdentity(home);
+  if (who.big) { ah.unable('limit-conserve-inject:claude_json_big'); return false; } // the account cannot be read: no account change is assumed
+  if (who.id === null) return false;
   var accountRel = ah.cfg('ctxbudget.account_state'), acc = lcReadJson(home + '/' + accountRel);
   if (acc.big) { ah.unable('limit-conserve-inject:account_big'); return false; } // the stored account state is left as it is
-  var stored = acc.v && typeof acc.v === 'object' && typeof acc.v.userID === 'string' && typeof acc.v.usageCacheMtime === 'number' ? acc.v : null;
-  var mtime = ah.fs.mtimeMs(cachePath);
-  var write = function (m) { pend.w = function () { try { ah.state.writeAtomic(accountRel, text.render(ah.cfg('ctxbudget.lc_account_json'), { user: JSON.stringify(user), mtime: m === null ? ah.cfg('ctxbudget.json_null') : String(m) })); } catch (e) { /* best effort */ } }; };
-  if (!stored) { write(mtime); return false; }
-  if (stored.userID !== user) {
-    if (mtime !== null && mtime <= stored.usageCacheMtime) return true;
+  var entry = lcAccountEntry(acc.v, who), mtime = ah.fs.mtimeMs(cachePath);
+  var write = function (m) { pend.w = function () { try { ah.state.writeAtomic(accountRel, lcAccountBody(acc.v, who, m)); } catch (e) { /* best effort */ } }; };
+  if (!entry) { write(mtime); return false; }
+  if (entry[ah.cfg('ctxbudget.account_state_field')] !== who.id) {
+    if (mtime !== null && mtime <= entry.usageCacheMtime) return true;
     write(mtime);
     return false;
   }
-  if (mtime !== null && mtime !== stored.usageCacheMtime) write(mtime);
+  if (mtime !== null && mtime !== entry.usageCacheMtime) write(mtime);
   return false;
 }
 
@@ -1848,6 +1943,7 @@ function lcConserving(home, pend) {
   var pcts = ah.cfg('ctxbudget.lc_bucket_pct'), resets = ah.cfg('ctxbudget.lc_bucket_resets'), names = ah.cfg('ctxbudget.lc_bucket_trip');
   var trips = [], candidates = [];
   for (var i = 0; i < pcts.length; i++) {
+    if (typeof d[pcts[i]] !== 'number') { usage.unjudged(ah.cfg('ctxbudget.usage_reader_conserve'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket')); continue; } // a missing bucket is unknown, never 0%
     if (effective(d[pcts[i]], d[resets[i]]) < threshold) continue;
     trips.push(names[i]);
     if (d[resets[i]]) {
@@ -2355,9 +2451,7 @@ var nostop = {
   lastChangeMs: function (p) {
     var best = 0, home = ah.home(), sid = p && p.session_id ? String(p.session_id) : '';
     if (home && sid !== '' && !/[^A-Za-z0-9_-]/.test(sid)) {
-      var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), dirs = [];
-      if (named !== null) dirs.push(base + named);
-      else ah.cfg('taskstate.store_dir_names').forEach(function (n) { dirs.push(tk.followPointer(base, base + text.render(n, { sid: sid, sid8: sid.slice(0, 8) }))); });
+      var dirs = tk.storeDirs(home, sid);
       var suffix = ah.cfg('taskstate.store_file_suffix'), cap = ah.cfgNum('taskstate.store_max_files');
       dirs.forEach(function (d) {
         var names = ah.fs.readdir(d);
@@ -2503,24 +2597,74 @@ var usage = {
     if (src === ah.cfg('ctxbudget.usage_source_statusline')) return [sl];
     return [sl, omc];
   },
-  // The freshest snapshot of the configured source: {path, parsed, ts, stale}, or null when there is none. `stale`: older than
-  // ctxbudget.usage_max_stale_ms (or of unknown age); a caller treats a stale snapshot as no reading.
+  // The state of the configured source: always an object, never null. {state, reason, ageMs, ts, paths, path, parsed, stale}.
+  //   fresh        the freshest snapshot is within ctxbudget.usage_max_stale_ms
+  //   stale        a snapshot exists but is older than that (reason older_than_max) or of unknown age (no_timestamp)
+  //   unavailable  no source file (no_source_file) or none readable as a snapshot (unreadable)
+  //   unknown      reserved: a source that belongs to another account
+  // `path`/`parsed` are the freshest snapshot (absent when unavailable); `stale` is true for every state but fresh.
   snapshot: function (home) {
-    var best = null;
-    usage.paths(home).forEach(function (p) {
+    var best = null, paths = usage.paths(home), present = 0;
+    paths.forEach(function (p) {
       var s = usage.readOne(p);
+      if (ah.fs.size(p) !== null) present++;
       if (s !== null && (best === null || s.ts > best.ts)) best = s;
     });
-    if (best === null) return null;
+    var out = { state: ah.cfg('usage_state.unavailable'), reason: ah.cfg(present > 0 ? 'usage_state.reason_unreadable' : 'usage_state.reason_no_source'), ageMs: null, ts: 0, paths: paths, stale: true };
+    if (best === null) return out;
     var age = ah.clock.now() - best.ts;
-    best.stale = !(best.ts > 0) || age > ah.cfgNum('ctxbudget.usage_max_stale_ms');
-    return best;
+    out.path = best.path; out.parsed = best.parsed; out.ts = best.ts; out.ageMs = best.ts > 0 ? age : null;
+    if (!(best.ts > 0)) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_no_age'); }
+    else if (age > ah.cfgNum('ctxbudget.usage_max_stale_ms')) { out.state = ah.cfg('usage_state.stale'); out.reason = ah.cfg('usage_state.reason_older'); }
+    else { out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false; }
+    return out;
   },
-  // The snapshot to act on, or null: none, or stale (counted per reader, `tag`).
+  // A reader that could not judge (state, reason): counted by reader. It never changes a decision.
+  unjudged: function (tag, state, reason) {
+    try { ah.metric('usage_unjudged_total', ['reader', tag, 'state', state, 'reason', reason]); } catch (e) { /* counting never fails a hook */ }
+  },
+  // The snapshot to act on, or null: not fresh (counted per reader, `tag`, with its state and reason).
   fresh: function (home, tag) {
     var s = usage.snapshot(home);
-    if (s === null) return null;
-    if (s.stale) { try { ah.metric('usage_snapshot_stale', ['reader', tag]); } catch (e) { /* counting never fails a hook */ } return null; }
-    return s;
+    if (s.state === ah.cfg('usage_state.fresh')) return s;
+    if (s.state === ah.cfg('usage_state.stale')) { try { ah.metric('usage_snapshot_stale', ['reader', tag]); } catch (e) { /* counting never fails a hook */ } }
+    usage.unjudged(tag, s.state, s.reason);
+    return null;
+  },
+  // The guards that WOULD have acted on a usage reading right now (on and not skipped): [names]. Limit conserve counts only in auto mode (on needs no reading).
+  // The two spawn guards run inside swarm-guard, which allows every Codex call early and does nothing while swarm_guard.setting is off or the
+  // swarm-guard itself is skipped: they are listed only when swarm-guard would reach them for payload `p`.
+  actors: function (p) {
+    var out = [];
+    var swarm = !coordinator.isCodexPayload(p) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'));
+    if (swarm && ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) out.push(ah.cfg('spawn_usage.guard_name'));
+    if (swarm && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) out.push(ah.cfg('spawn_ceiling.guard_name'));
+    if (ah.settings.enum('ctxbudget.set_limit_mode') === ah.cfg('usage_state.lc_auto_mode') && !ah.settings.skipped(ah.cfg('ctxbudget.skip_limit_conserve'))) out.push(ah.cfg('ctxbudget.lc_guard'));
+    return out;
+  },
+  // The one visible notice per state change of a session: '' or the line. A change of {state, reason} is counted (usage_state_total);
+  // the line is told only while a guard would have acted on a reading it cannot have (stale, unavailable, unknown), once per state,
+  // and told again after the source was fresh in between, at most usage_state.max_notices times per session. The session's {key, told, n}
+  // lives in the emit-dedupe state file. The write is not done here but left in `pend.w` (when given), to run after ah.commit(): a script cut
+  // between the write and the commit would otherwise save the state of a notice that was never shown.
+  notice: function (sid, home, p, pend) {
+    if (typeof sid !== 'string' || sid === '' || dedupe.disabled() || spawn.osHome() === null) return '';
+    var snap = usage.snapshot(home), key = snap.state + ':' + snap.reason, k = ah.cfg('usage_state.dedupe_key');
+    var prev = dedupe.readState(dedupe.stateRel(sid))[k], prevKey = prev && typeof prev.key === 'string' ? prev.key : '', told = prev && typeof prev.told === 'string' ? prev.told : '', n = prev && typeof prev.n === 'number' && isFinite(prev.n) && prev.n > 0 ? prev.n : 0;
+    if (key !== prevKey) { try { ah.metric('usage_state_total', ['state', snap.state, 'reason', snap.reason]); } catch (e) { /* counting never fails a hook */ } }
+    var guards = snap.state === ah.cfg('usage_state.fresh') ? [] : usage.actors(p);
+    var say = guards.length > 0 && told !== key && n < ah.cfgNum('usage_state.max_notices');
+    var nextTold = snap.state === ah.cfg('usage_state.fresh') ? '' : (say ? key : told);
+    if (key !== prevKey || nextTold !== told) {
+      var now = ah.clock.now(), entry = { key: key, told: nextTold, n: say ? n + 1 : n, hash: '', lastEmittedAt: now, lastSeenAt: now, sessionOnly: true };
+      var write = function () { dedupe.writeEntry(sid, k, entry, now); };
+      if (pend) pend.w = write; else write();
+    }
+    if (!say) return '';
+    var unit = ah.cfgNum('usage_state.age_unit_ms');
+    return text.render(ah.cfg('usage_state.msg_notice'), {
+      state: snap.state, reason: snap.reason, guards: guards.join(ah.cfg('usage_state.join')), paths: snap.paths.join(ah.cfg('usage_state.join')),
+      age: snap.ageMs === null ? ah.cfg('usage_state.msg_age_none') : text.render(ah.cfg('usage_state.msg_age'), { n: Math.max(0, Math.round(snap.ageMs / unit)) }),
+    });
   }
 };

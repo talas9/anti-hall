@@ -92,6 +92,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("devswarm", crate::dswire::cli::run),
         ("web", crate::webcli::run_cmd),
         ("refresh", crate::refresh::run_cmd),
+        ("auto-rotate", crate::autorotate::run_cmd),
         ("units", crate::setup::units::cmd_units),
         ("mcp-reaper", crate::checks::mcp_reaper::run_cmd),
         ("describe", crate::web::cmd_describe),
@@ -99,7 +100,14 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("proc", crate::web::actions::run_proc),
         ("audit", crate::audit::run_cmd),
         ("harness", cmd_harness),
+        ("workspace", cmd_workspace),
     ]
+}
+
+/// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).
+fn cmd_workspace(p: &Parsed) -> i32 {
+    let func = defaults::text("harness.record_derive_fn");
+    crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input))
 }
 
 /// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).
@@ -215,9 +223,6 @@ pub fn run(args: &[String]) -> i32 {
     }
     // debug mode for this process (the environment variable or the flag); the daemon also follows the config setting
     crate::debug::init(&p.rest);
-    // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
-    // config store takes this over with its own snapshots, see `cfgstore::ConfigStore::load`)
-    crate::cfgstore::install_process_overlay();
     let infos = commands();
     let Some(info) = infos.iter().find(|c| c.name == p.command) else {
         let names: Vec<String> = infos.iter().map(|c| c.name.clone()).collect();
@@ -253,14 +258,37 @@ pub fn run(args: &[String]) -> i32 {
         return 64;
     }
     // role gate (owner feature 22), on the words as typed (`--json` in place: mesh parses the whole line); the hook path is every role's plumbing and stays out of it
-    if !hook && let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw) {
-        if p.json {
-            println!("{}", json!({"error": msg}));
-        } else {
-            eprintln!("{msg}");
+    // owner force: a refused call that carries the flag runs only with the one-shot grant the daemon minted for it; the verb then
+    // runs with the flag removed (no daemon, no grant: the refusal stands)
+    if !hook {
+        // the ask goes to the daemon of the account's own state directory only (an override cannot point it at another daemon), with
+        // the session the caller's environment names (a grant of another session is not used)
+        let consume = |verb: &str, args: &[String]| {
+            let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            let session = crate::ownerforce::session_from(&|n| std::env::var(n).ok());
+            client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
+        };
+        // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
+        let proven = |harness: &str| {
+            client::ctl_owner_within(&crate::primproof::ctl_request(harness), defaults::millis("primary_proof.ctl_timeout_ms"))
+                .is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
+        };
+        if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume, &proven) {
+            if p.json {
+                println!("{}", json!({"error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return code;
         }
-        return code;
+        p.raw = crate::ownerforce::strip_flag(&p.raw);
+        p.rest = crate::ownerforce::strip_flag(&p.rest);
     }
+    // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
+    // config store takes this over with its own snapshots, see `cfgstore::ConfigStore::load`). Installed only AFTER the role gate
+    // (#1282): those files' paths come from the environment (the config variable, HOME, the state directory override), and their
+    // user layer can set any key that is not locked, the role matrix included, so the gate judges on the installed plugin alone
+    crate::cfgstore::install_process_overlay();
     // a read-only command (or form) writes nothing, not even the telemetry its in-process checks would leave in the state directory
     if read_only_form(info, &p.rest) {
         crate::telemetry::emit::set_read_only();
@@ -497,6 +525,25 @@ fn cmd_diag(p: &Parsed) -> i32 {
         };
         emit(p, msg.clone(), json!({"error": msg}));
         return 64;
+    }
+    if topic == defaults::text("diagnostics.errors_topic") {
+        use crate::obs::diagverbs::errors;
+        let Some(window) = errors::window(p.rest.get(1..).unwrap_or_default()) else {
+            let usage = defaults::text("diagnostics.errors_usage");
+            emit(p, usage.into(), json!({"error": usage}));
+            return 64;
+        };
+        return match errors::run(&crate::paths::dir(), window, health::now_ms()) {
+            Ok(report) => {
+                if p.json {
+                    println!("{}", json!(report));
+                } else {
+                    println!("{}", report.human());
+                }
+                0
+            }
+            Err(e) => report_result(p, Err(e)),
+        };
     }
     if topic == defaults::text("diagnostics.burst_dump_topic") {
         let v = crate::burstsym::run(&p.rest[1..]);

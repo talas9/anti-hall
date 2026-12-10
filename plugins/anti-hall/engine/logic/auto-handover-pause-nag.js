@@ -58,6 +58,7 @@ function decide(p) {
   } else if (cfg.nag) {
     result = cb.getContextPct(tp, p.session_id, w);
     if (result && isFinite(result.pct)) {
+      cfg = cb.fit(cfg, result, p);
       if (!cb.overThreshold(result, cfg)) {
         w.latch = { fired: false }; // dropped back below: re-arm
       } else {

@@ -42,6 +42,18 @@ value = [
 doc = "A statusLine command that contains this is the anti-hall dispatcher."
 value = "statusline.js"
 
+[doctor.ctxpct_active_s]
+doc = "A session whose auto-handover latch changed within this many seconds counts as active for the context-reading staleness check (0 turns the check off)."
+value = 1800
+
+[doctor.ctxpct_fresh_s]
+doc = "A context reading (context-pct/<session>.json) that changed within this many seconds is fresh; an active session without one is reported (0 turns the check off)."
+value = 900
+
+[doctor.ctxpct_list_max]
+doc = "How many session tags the staleness finding lists."
+value = 5
+
 [doctor.statusline_shown]
 doc = "How many UTF-16 units of a custom statusLine command the doctor shows."
 value = 48
@@ -237,6 +249,22 @@ value = "the engine daemon is running ({reply})"
 doc = "The engine daemon is not running, which is normal until the first hook call."
 value = "the engine daemon is not running (it starts on the first hook call)"
 
+[doctor_msg.install_record_stale]
+doc = "The engine's install record names a plugin root that is not the host's live hook root now (a plugin update moved the plugin folder, or the record was planted): the role gate fails closed on it (role_gate_installed_root, outcome stale_record). Nothing is repaired automatically: only an owner-run update moves the record (#1272)."
+value = "install record is stale: it names a plugin folder the host no longer runs hooks from (a plugin update moves it), so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to record the new one."
+
+[doctor_msg.install_record_missing]
+doc = "The account has no install record (or it names no plugin root): the role gate treats every agent as untrusted until the owner records the plugin (#1272). Nothing writes it automatically."
+value = "install record is missing: the role gate refuses owner verbs to agents until you record the plugin. Run `ah-engine update` in a terminal."
+
+[doctor_msg.install_record_manifest]
+doc = "The install record's manifest pin does not match the recorded plugin's `engine/defaults.pristine/index.sha256` now (that release manifest file changed since it was pinned, for example a plugin update that kept the folder): stale for agents until the owner's next update (#1272). It does not say the owner-editable `engine/defaults/*.toml` were edited: the pin does not cover them (a known limit, #1319)."
+value = "install record is stale: the plugin's release manifest (engine/defaults.pristine/index.sha256) no longer matches the pin recorded for it, so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to re-pin it."
+
+[doctor_msg.install_record_nopin]
+doc = "The install record has no manifest pin (it was written before the pin existed): stale for agents until the owner's next update pins it (#1272)."
+value = "install record has no manifest pin (it was written before the pin existed), so the role gate refuses owner verbs to agents. Run `ah-engine update` in a terminal to pin it."
+
 [doctor_msg.no_plugin_root]
 doc = "The doctor could not find the plugin root, so the checks that read the plugin's files were skipped."
 value = "plugin root not found (pass --plugin-root <dir> or set AH_ENGINE_PLUGIN_ROOT): the checks that read the plugin's own files were skipped"
@@ -268,6 +296,10 @@ value = "the anti-hall statusLine in {label} is the retired Node form: the scrip
 [doctor_msg.statusline_set]
 doc = "A custom statusline is configured. Placeholders: {label}, {command}."
 value = "statusline set ({label}) -> {command}…"
+
+[doctor_msg.ctxpct_stale]
+doc = "Active sessions have no fresh context reading. Placeholders: {n}, {minutes}, {sessions}, {more}."
+value = "{n} active session(s) have no context reading newer than {minutes} min ({sessions}, +{more} more): no statusLine runs `ah-hook statusline` (another tool's statusLine may have replaced it), so the hooks use the transcript estimate - Fix (owner): point statusLine.command at \"<home>/.anti-hall/ah-engine/bin/ah-hook\" statusline, or run it from your own statusLine command"
 
 [doctor_msg.statusline_none]
 doc = "No statusLine is configured."
@@ -1046,7 +1078,7 @@ value = "{file}: {detail}; using the {layer} copy instead - Fix: correct the edi
 
 [doctor_msg.config_missing_keys]
 doc = "CF-03. Placeholders: {file}, {n}, {keys}."
-value = "{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is used - Fix: ah-engine config heal (ah-engine doctor --repair does this)"
+value = "{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is used - Fix: ask the owner; once they ask in chat, run `ah-engine config heal --owner-force` (or the owner runs `ah-engine config heal` from a plain terminal)"
 
 [doctor_msg.config_no_pristine]
 doc = "CF-04. Placeholder: {dir}."
@@ -1255,6 +1287,10 @@ value = "the witness log has not changed for {days} days - Fix: check that node 
 [doctor_msg.witness_ok]
 doc = "SH-02. Placeholders: {mb}, {n}."
 value = "Node witness installed ({n} hook entries, log {mb} MB)"
+
+[doctor_msg.path_link]
+doc = "Copyable command to create a missing owner CLI link. Both shell arguments are quoted."
+value = "Missing command link. Run: ln -s {source} {directory}/"
 
 [doctor_msg.fix_exec]
 doc = "Repair row. Placeholder: {path}."
@@ -1465,7 +1501,7 @@ value = ["flags.toml", "roles.toml", "script.toml", "telemetry.toml"]
 
 [doctor.fix_ids]
 doc = "The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id."
-value = { exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal" }
+value = { link = "path-link", exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal" }
 
 [doctor.repair_only_flag]
 doc = "The flag that limits `doctor --repair` to ONE repair step, named by its id (`--only units-heal`). Nothing else is repaired, migrated or swept."

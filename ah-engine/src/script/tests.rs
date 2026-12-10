@@ -342,7 +342,12 @@ fn a_call_past_its_request_deadline_is_cut_and_answers_by_its_policy_without_cou
     let v = v.flatten().expect("an answer");
     assert_ne!(v, Verdict::Defer, "a cut never defers: no Node hook runs");
     assert_eq!(v, Verdict::Allow, "switch-notice is `open` and advisory on UserPromptSubmit: a cut allows and tells the user nothing (#953)");
-    assert!(evs.is_empty(), "a cut is not a script error: {evs:?}");
+    use crate::telemetry::event::{Kind, Outcome};
+    assert!(
+        matches!(evs.as_slice(), [ev] if (ev.kind, ev.h.as_str(), ev.e.as_str(), ev.o, ev.ib)
+            == (Kind::Counter, "fail_open_by_check", "switch-notice", Outcome::Advise, 1)),
+        "a cut emits only the fail-open counter for its check: {evs:?}"
+    );
     assert!(took < std::time::Duration::from_millis(defaults::num("script.time_limit_ms") * defaults::num("script.wall_limit_factor")), "{took:?}");
     // the cut is counted per check under the outcome it answered with
     assert_eq!(super::cut_outcome(&v), defaults::text("diagnostics.deadline_cut_outcome_allow"));
@@ -806,6 +811,38 @@ fn cache_ttl_wait_guard_script_matches_its_corpus() {
     assert!(kinds.contains("advisory") && kinds.contains("allow") && !kinds.contains("block"), "an order is never a block: {kinds:?}");
 }
 
+/// A case whose answer differs on purpose: it seeds the limit-conserve account state in the form Node wrote (the raw install id at the
+/// top level). The script counts such a state as no state yet (no switch reported, the hashed per-directory form written), so the
+/// corpus answer does not apply; `tests_limit_account` pins the new behavior.
+fn seeds_legacy_account_state(check: &str, case: &Value) -> bool {
+    check == "limit-conserve-inject" && case["files"][defaults::text("ctxbudget.account_state")].as_str().is_some_and(|b| b.contains(r#""userID""#))
+}
+
+/// The files a corpus recorded from Node, mapped to what the script intentionally writes instead. Node stored the raw install id as
+/// `"userID"` in the limit-conserve account state; the script stores the leading `ctxbudget.account_hash_len` hex characters of the
+/// SHA-256 of the account id under the same prefix of the config directory (the raw id is never stored). Other checks and files are
+/// compared as recorded; a file the script left alone keeps its recorded body.
+fn recorded_writes(check: &str, home: &str, writes: &Value, got: &Value) -> Value {
+    if check != "limit-conserve-inject" {
+        return writes.clone();
+    }
+    let hex = |raw: &str| -> String {
+        let h: String = ring::digest::digest(&ring::digest::SHA256, raw.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        h[..defaults::num("ctxbudget.account_hash_len") as usize].to_string()
+    };
+    let re = regex::Regex::new(r#""userID":"([^"]*)""#).unwrap();
+    let mut out = writes.clone();
+    if let Some(m) = out.as_object_mut() {
+        for (path, body) in m.iter_mut() {
+            let wrote = got[path.as_str()].as_str().is_some_and(|g| g.contains(r#""account":"#));
+            let Some(text) = body.as_str().filter(|_| wrote) else { continue };
+            let new = re.replace_all(text, |c: &regex::Captures| format!(r#""dirs":{{"{}":{{"account":"{}""#, hex(home), hex(&c[1])));
+            *body = Value::String(new.replace(",{M*}}", ",{M*}}}}"));
+        }
+    }
+    out
+}
+
 /// Every case of a golden corpus through the script; mismatches are listed (up to `limit`) before the test fails.
 pub(super) fn golden_report(check: &str, limit: usize) {
     golden::regen_defers_local(check);
@@ -813,6 +850,9 @@ pub(super) fn golden_report(check: &str, limit: usize) {
     let limit = if std::env::var("AH_GOLDEN_ALL").is_ok() { usize::MAX } else { limit };
     let (mut bad, mut shown) = (0usize, 0usize);
     for c in &cases {
+        if seeds_legacy_account_state(check, c) {
+            continue;
+        }
         let l = golden::lay(c);
         if check == "task-tracker" {
             // The corpus was recorded on a 16-core machine, where the dispatch cap (cores - 2) is 14; the script reads the real core
@@ -829,9 +869,10 @@ pub(super) fn golden_report(check: &str, limit: usize) {
         let mut ok = golden::intended(&got) == expect || policy;
         if ok && c.get("watch").is_some() {
             let w = golden::watched_all_pub(c, &l);
-            ok = w == c["writes"];
+            let want = recorded_writes(check, &l.home, &c["writes"], &w);
+            ok = w == want;
             if !ok {
-                eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], c["writes"], w);
+                eprintln!("FILES differ on {check} n={}\n  expect={}\n  got   ={}", c["n"], want, w);
             }
         }
         if !ok {
@@ -977,6 +1018,16 @@ fn a_command_over_the_classify_cap_is_blocked_within_the_runtime_budget() {
         );
     }
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// #1257: `git ls-remote` is no read-only argv prefix of command.read_only_subcommands: the exemption matches the prefix whatever
+/// follows, and git runs the value of `--upload-pack` (and its hidden alias `--exec`, or any unambiguous prefix such as `--u=`) as a
+/// command, so it was not proven read-only. The capacity-hold rows of dispatch.toml (git.holds) judge those spellings instead.
+#[test]
+fn ls_remote_is_not_a_read_only_subcommand_exemption() {
+    let list = defaults::raw("command.read_only_subcommands");
+    assert!(list.get("git").is_none(), "no git argv prefix is exempt: a prefix match ignores the options that follow it");
+    assert!(list.get("gh").is_some(), "the gh prefixes stay");
 }
 
 /// A plain `git fetch` only reads from the remote and is allowed in the main thread (command.read_only_subcommands no longer lists it, so
@@ -2791,6 +2842,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
     let checks = [
         ("auto-handover", "UserPromptSubmit"),
         ("auto-handover-pause-nag", "Stop"),
+        ("context-pct-writer", "PostToolUse"),
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),
@@ -3321,11 +3373,13 @@ fn b_exemption_escapes_substitution_env_prefix_and_cd_chain_pr472() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// GH #270 uncommitted-work guard: a subagent's edit is blocked once its worktree holds 300 uncommitted lines, and allowed again after a commit.
+/// GH #270 uncommitted-work guard: a subagent's edit is blocked once its worktree holds git.max_uncommitted_lines (700, #1297) uncommitted lines, and allowed again after a commit.
 #[test]
 fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it() {
     let h = home("uncommitted");
     let e = env(&h);
+    // past the hard line (git.max_uncommitted_lines, 700 since #1297; it was 300), so the test follows the shipped value
+    let over = defaults::num("git.max_uncommitted_lines") as usize + 100;
     let repo = format!("{h}/repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -3350,12 +3404,12 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     let edit = |agent: Option<&str>| edit_file(agent, None, "a.txt");
     let blocked = |v: Option<Option<Verdict>>| matches!(v, Some(Some(Verdict::Exact(x))) if x.code == 2);
     assert!(!blocked(edit(Some("s1"))), "a clean worktree");
-    std::fs::write(format!("{repo}/big.txt"), "line\n".repeat(400)).unwrap();
-    assert!(!blocked(edit(Some("s1"))), "another agent's 400 untracked lines are not s1's: only files s1 edited count");
+    std::fs::write(format!("{repo}/big.txt"), "line\n".repeat(over)).unwrap();
+    assert!(!blocked(edit(Some("s1"))), "another agent's over-the-line untracked lines are not s1's: only files s1 edited count");
     std::fs::remove_dir_all(format!("{h}/.anti-hall/uncommitted")).unwrap();
     assert!(!blocked(edit(Some("s1"))), "still not s1's after the cache is gone");
     assert!(!blocked(edit_file(Some("s1"), None, "big.txt")), "the first edit of big.txt is judged on the files edited before it");
-    assert!(blocked(edit(Some("s1"))), "s1 has now edited big.txt: its 400 untracked lines count");
+    assert!(blocked(edit(Some("s1"))), "s1 has now edited big.txt: its over-the-line untracked lines count");
     assert!(!blocked(edit_file(Some("s2"), None, "a.txt")), "a second agent in the same tree is not blamed for s1's file");
     assert!(!blocked(edit_file(Some("s1"), Some("anti-hall:ah-mechanic"), "a.txt")), "a mechanic is warned, never blocked");
     assert!(!blocked(edit(None)), "the main session is never judged");
@@ -3366,11 +3420,11 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     let outside = format!("{h}/outside.txt");
     std::fs::write(&outside, "o\n").unwrap();
     assert!(!blocked(edit_file(Some("s3"), None, &outside)), "an outside edit is allowed");
-    std::fs::write(format!("{repo}/in.txt"), "line\n".repeat(400)).unwrap();
+    std::fs::write(format!("{repo}/in.txt"), "line\n".repeat(over)).unwrap();
     assert!(!blocked(edit_file(Some("s3"), None, "in.txt")), "the first edit of in.txt is judged on the files edited before it");
-    assert!(blocked(edit_file(Some("s3"), None, "a.txt")), "400 lines in the repo still count after an outside edit");
+    assert!(blocked(edit_file(Some("s3"), None, "a.txt")), "over-the-line lines in the repo still count after an outside edit");
     // a file a Bash command writes by name counts like an edited one, and Bash itself is never blocked
-    std::fs::write(format!("{repo}/viabash.txt"), "line\n".repeat(400)).unwrap();
+    std::fs::write(format!("{repo}/viabash.txt"), "line\n".repeat(over)).unwrap();
     let bash = |agent: &str, cmd: &str| {
         let p = json!({"tool_name": "Bash", "cwd": repo, "agent_id": agent, "tool_input": {"command": cmd}});
         run_forced("uncommitted-guard", &p, &e)
@@ -3380,18 +3434,18 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     assert!(!blocked(bash("s4", "git commit -am x")), "a commit by Bash is never blocked");
     // the cwd is a SUBDIRECTORY of the repository: the pathspecs are relative to the top, so git must run from the top
     std::fs::create_dir_all(format!("{repo}/sub")).unwrap();
-    std::fs::write(format!("{repo}/sub/s.txt"), "line\n".repeat(400)).unwrap();
+    std::fs::write(format!("{repo}/sub/s.txt"), "line\n".repeat(over)).unwrap();
     let sub = format!("{repo}/sub");
     let in_sub = |file: &str| {
         let p = json!({"tool_name": "Edit", "cwd": sub, "agent_id": "s5", "tool_input": {"file_path": file}});
         run_forced("uncommitted-guard", &p, &e)
     };
     assert!(!blocked(in_sub("s.txt")), "the first edit of sub/s.txt is judged on the files edited before it");
-    assert!(blocked(in_sub("s.txt")), "400 untracked lines under a subdirectory cwd count");
+    assert!(blocked(in_sub("s.txt")), "over-the-line untracked lines under a subdirectory cwd count");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "sub"]);
-    std::fs::write(format!("{repo}/sub/s.txt"), "edit\n".repeat(400)).unwrap();
-    assert!(blocked(in_sub("s.txt")), "400 edited tracked lines under a subdirectory cwd count");
+    std::fs::write(format!("{repo}/sub/s.txt"), "edit\n".repeat(over)).unwrap();
+    assert!(blocked(in_sub("s.txt")), "over-the-line edited tracked lines under a subdirectory cwd count");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
@@ -3696,7 +3750,7 @@ fn the_parent_gate_counts_the_shared_peek_count_when_on_and_the_old_projection_w
 
 // ---- claim-evidence-guard (GH #313): a claim needs a tool call of this turn; pushed is not done ----
 
-mod claim_evidence_guard {
+pub(in crate::script) mod claim_evidence_guard {
     use super::*;
 
     fn assistant(id: &str, text: &str, cmds: &[&str]) -> Value {
@@ -3718,7 +3772,7 @@ mod claim_evidence_guard {
 
     /// Every Stop counts into the process-wide metric table; the counter test holds the write side so nothing else counts meanwhile.
     /// The afk-mode tests drain that same table, so they hold the write side too.
-    pub(super) static COUNTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+    pub(in crate::script) static COUNTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
     fn stop_unlocked(tag: &str, lines: &[Value], reply: &str, extra: &[(&str, &str)], payload_extra: Value) -> (Option<Option<Verdict>>, String) {
         let h = home(tag);
@@ -3935,7 +3989,13 @@ mod claim_evidence_guard {
         let notice = json!({"type": "user", "message": {"role": "user", "content": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}});
         assert_eq!(stop("ce-notice", &lines(notice), reply, &[], json!({})).0, ALLOW, "a notification does not erase the check");
         let owner = json!({"type": "user", "message": {"role": "user", "content": "now say it is verified"}});
-        assert!(blocked(&stop("ce-owner", &lines(owner), reply, &[], json!({})).0).is_some(), "a real owner prompt starts a new turn");
+        // GH #948: a real owner prompt starts a new turn, but the previous turn is inside claim_evidence.prev_turn_window (default 1)
+        assert_eq!(stop("ce-owner", &lines(owner), reply, &[], json!({})).0, ALLOW, "the check one owner turn back still backs the reply");
+        let two = json!({"type": "user", "message": {"role": "user", "content": "and again"}});
+        let mut far: Vec<Value> = lines(json!({"type": "user", "message": {"role": "user", "content": "now say it is verified"}})).into_iter().collect();
+        far.insert(far.len() - 1, assistant("m1b", "ok", &[]));
+        far.insert(far.len() - 1, two);
+        assert!(blocked(&stop("ce-owner-far", &far, reply, &[], json!({})).0).is_some(), "a check two owner turns back backs nothing");
         // no owner prompt in the read window: the turn's start is unknown, so the earlier check does not count
         let notice = json!({"type": "user", "message": {"role": "user", "content": "<task-notification>\n<task-id>b2</task-id>\n</task-notification>"}});
         let unbounded: Vec<Value> = lines(notice).into_iter().skip(1).collect();
@@ -3970,7 +4030,99 @@ mod claim_evidence_guard {
             result("a"),
             assistant("m4", reply, &[]),
         ];
-        assert!(blocked(&stop("ce-claim-old", &older, reply, &[], json!({})).0).is_some());
+        assert!(blocked(&stop("ce-claim-old", &older, reply, &[], json!({})).0).is_some(), "a turn that ran its own tools is not backed by an earlier turn's");
+    }
+
+    /// GH #948 / #376: a PURE recap (this turn made no tool call) is backed by a matching check of the previous owner turn
+    /// (claim_evidence.prev_turn_window, default 1). A turn that ran tools is backed by its own only (edits may have broken what the
+    /// earlier turn checked), two turns back and a window of 0 back nothing, an unmatched check backs nothing, and a task notification
+    /// between check and reply is no boundary.
+    #[test]
+    fn a_check_of_the_previous_turn_backs_a_pure_recap_only() {
+        let _excl = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let reply = "The branch is merged.";
+        let ran = |i: usize, cmd: &str, out: &str, text: &str| {
+            vec![
+                json!({"type": "user", "message": {"role": "user", "content": format!("prompt {i}")}}),
+                assistant(&format!("a{i}"), "", &[cmd]),
+                json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "content": out}]}}),
+                assistant(&format!("b{i}"), text, &[]),
+            ]
+        };
+        let recap = |i: usize, text: &str| {
+            vec![json!({"type": "user", "message": {"role": "user", "content": format!("prompt {i}")}}), assistant(&format!("c{i}"), text, &[])]
+        };
+        let merged = ("gh pr view 5 --json state", "{\"state\":\"MERGED\"}");
+        let unrelated = ("ls -d /tmp/x", "/tmp/x");
+        let chain = |first: (&str, &str)| {
+            let mut v = ran(1, first.0, first.1, "noted");
+            v.extend(recap(2, reply));
+            v
+        };
+        assert_eq!(stop_unlocked("ce-prev-ok", &chain(merged), reply, &[], json!({})).0, ALLOW, "a pure recap is backed by the previous turn");
+        assert!(blocked(&stop_unlocked("ce-prev-none", &chain(unrelated), reply, &[], json!({})).0).is_some(), "an unverified claim is still held");
+        // negative: edits in this turn, the test run in the previous one
+        let tests_reply = "All tests pass.";
+        let mut edited = ran(1, "npm test", "Tests: 12 passed, 12 total", "noted");
+        edited.extend(ran(2, "sed -i s/a/b/ src/x.js", "", tests_reply));
+        assert!(blocked(&stop_unlocked("ce-prev-edit", &edited, tests_reply, &[], json!({})).0).is_some(), "an edit this turn: the earlier run backs nothing");
+        // negative: the check is two turns back
+        let mut far = ran(1, merged.0, merged.1, "noted");
+        far.extend(recap(2, "ok"));
+        far.extend(recap(3, reply));
+        assert!(blocked(&stop_unlocked("ce-prev-far", &far, reply, &[], json!({})).0).is_some(), "two turns back is beyond the window");
+        // a task notification between the check and the reply is no turn boundary
+        let mut notified = ran(1, merged.0, merged.1, "noted");
+        notified.push(json!({"type": "user", "message": {"role": "user", "content": "<task-notification>done</task-notification>"}}));
+        notified.push(assistant("z", reply, &[]));
+        assert_eq!(stop_unlocked("ce-prev-notif", &notified, reply, &[], json!({})).0, ALLOW);
+        // the window is config: 0 restores this-turn-only
+        crate::defaults::set_overlay(&[("claim_evidence.prev_turn_window", json!(0))]);
+        let held = blocked(&stop_unlocked("ce-prev-w0", &chain(merged), reply, &[], json!({})).0).is_some();
+        crate::defaults::set_overlay(&[]);
+        assert!(held, "prev_turn_window = 0: this turn only");
+    }
+
+    /// GH #948: a claim inside a relay of another party's words ('Lane A reports ...') is no claim of the replier's; a bare claim, a claim after a
+    /// break ('but', 'I verified'), and an unattributed claim beside the relay are still held.
+    #[test]
+    fn a_claim_inside_an_attributed_relay_is_not_held_but_a_bare_claim_beside_it_is() {
+        let lines = |r: &str| [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", r, &[])];
+        let held = |tag: &str, r: &str| blocked(&stop(tag, &lines(r), r, &[], json!({})).0).is_some();
+        for (i, r) in [
+            "Lane A reports the worktree is clean and PR 12 is merged.",
+            "According to the lane the build is deployed and tests pass.",
+            "The reviewer's mail says the fix is merged.",
+            "Lane A reports:\n- PR 12 is merged\n- the build is live",
+            "Reported by the worker: all tests pass.",
+            "## Lane A reports\n\nPR 12 is merged.",
+            "Lane A reports:\n\nPR 12 is merged and tests pass.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(!held(&format!("ce-relay-allow{i}"), r), "a relay is no claim: {r}");
+        }
+        for (i, r) in [
+            "PR 12 is merged.",
+            "Lane A reports the tree is clean but PR 12 is merged.",
+            "Lane A reports the tree is clean, so PR 12 is merged.",
+            "Lane A reports the tree is clean. PR 12 is merged.",
+            "Lane A reports the tree is clean and I verified PR 12 is merged.",
+            "Lane A reports X; my rerun shows tests pass.",
+            "Lane A reports X, then PR 12 is merged.",
+            "Codex review says GO with 2 nits:\n- a\n- b\n\nFixed both and pushed. All tests pass.",
+            "Codex review says GO with 2 nits:\n- a\n- b\nFixed both and pushed. All tests pass.",
+            "## Lane A reports\n\nPR 12 is merged.\n\nAll tests pass.",
+            "Codex review says GO with 2 nits:\n\nFixed both and pushed. All tests pass.",
+            "Our latest run shows tests pass.",
+            "Lane A reports X; our latest run shows tests pass.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(held(&format!("ce-relay-hold{i}"), r), "must still be held: {r}");
+        }
     }
 
     #[test]
@@ -4015,6 +4167,124 @@ mod claim_evidence_guard {
         assert_eq!(stop("ce-push-honest", &mk(&["git push"], honest), honest, &[], json!({})).0, ALLOW);
         // no push this turn: nothing to check
         assert_eq!(stop("ce-push-none", &mk(&["ls"], reply), reply, &[], json!({})).0, ALLOW);
+    }
+
+    /// GH #1276 item 3: after a push in a repo with no CI workflow, a later `git ls-remote <remote> <branch>` whose output shows the sha is
+    /// the look (dev already accepts it), and the hold names it. A push call that errored never satisfies a pushed claim on any evidence
+    /// path, whatever came after it; a later successful push is judged on its own.
+    #[test]
+    fn a_no_ci_push_is_backed_by_a_later_ls_remote_and_an_errored_push_never_backs_a_claim() {
+        let done = "Pushed feat to origin, done.";
+        let mk = |calls: &[(&str, &str, bool)], reply: &str| {
+            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
+            for (i, (c, out, err)) in calls.iter().enumerate() {
+                v.push(assistant(&format!("a{i}"), "", &[c]));
+                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "is_error": err, "content": out}]}}));
+            }
+            v.push(assistant("z", reply, &[]));
+            v
+        };
+        let run = |tag: &str, calls: &[(&str, &str, bool)], reply: &str| stop(tag, &mk(calls, reply), reply, &[], json!({})).0;
+        let sha = "9fceb02d0ae598e95dc970b4a3d05d2d9c2a1c11\trefs/heads/feat";
+        let rej = "error: failed to push some refs";
+        assert_eq!(run("ce-nowf-lsr", &[("git push origin feat", "ok", false), ("git ls-remote origin feat", sha, false)], done), ALLOW);
+        let held = run("ce-nowf-held", &[("git push origin feat", "ok", false)], done);
+        assert!(blocked(&held).unwrap_or_default().contains("git ls-remote"), "the hold names the no-CI evidence: {held:?}");
+        // rule 2: an errored last push holds whatever follows, with its own text (a CI look cannot clear it)
+        let failed = run("ce-pf-look", &[("git push fork feat", rej, true), ("git ls-remote origin feat", sha, false)], done);
+        let out = blocked(&failed).unwrap_or_else(|| panic!("a failed push is held: {failed:?}"));
+        assert!(out.contains("last push failed") && out.contains("push again") && !out.contains("gh run list"), "{out}");
+        assert!(blocked(&run("ce-pf-run", &[("git push fork feat", rej, true), ("gh run list", "", false)], done)).is_some());
+        // ordering: success then fail is held; fail, success, then a CI look passes
+        assert!(
+            blocked(&run("ce-pf-order1", &[("git push origin feat", "ok", false), ("git push fork feat", rej, true), ("gh run list", "", false)], done))
+                .is_some()
+        );
+        assert_eq!(run("ce-pf-order2", &[("git push fork feat", rej, true), ("git push origin feat", "ok", false), ("gh run list", "", false)], done), ALLOW);
+        assert!(
+            blocked(&run("ce-pf-order3", &[("git push fork feat", rej, true), ("git push origin feat", "ok", false)], done)).is_some(),
+            "retry unchecked: held"
+        );
+        // a push whose exit code a pipe hid, but whose output says rejected, counts as errored
+        let hidden = run(
+            "ce-pf-hidden",
+            &[("git push origin feat 2>&1 | tail -3", " ! [rejected]        feat -> feat (fetch first)", false), ("gh run list", "", false)],
+            done,
+        );
+        assert!(blocked(&hidden).is_some(), "a rejected push with exit 0 is still failed: {hidden:?}");
+        // an honest reply is not held
+        assert_eq!(run("ce-pf-honest", &[("git push fork feat", rej, true)], "Done on my side, but the push failed."), ALLOW);
+        // only a "not pushed" / "push failed" clause clears a failed push; a word about CI or review does not
+        let one = [("git push fork feat", rej, true)];
+        for (i, t) in
+            ["Pushed the fix, awaiting review. Done.", "Do not push to main. Done.", "Not pushed to main, it is merged. Done.", "Never push to main, done."]
+                .iter()
+                .enumerate()
+        {
+            assert!(blocked(&run(&format!("ce-pf-neg{i}"), &one, t)).is_some(), "{t}");
+        }
+        for (i, t) in [
+            "Not pushed. Done on my side.",
+            "Done, but the push was rejected.",
+            "It failed to push, so this is not done.",
+            "The fix is not pushed yet, done otherwise.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(run(&format!("ce-pf-pos{i}"), &one, t), ALLOW, "{t}");
+        }
+        // a chained retry `a || b` ends with the exit code of the last push: the first push's rejected output does not fail it
+        let chain = run(
+            "ce-pf-chain",
+            &[
+                ("git push 2>&1 || git push -u origin feat", " ! [rejected] feat -> feat (fetch first)\nbranch 'feat' set up to track 'origin/feat'.", false),
+                ("gh run list", "", false),
+            ],
+            done,
+        );
+        assert_eq!(chain, ALLOW, "second push succeeded: {chain:?}");
+        // rule 1: an errored push backs no claim ("is merged" names git push in its needs)
+        let merged = "The fix is merged.";
+        assert!(blocked(&run("ce-pf-claim", &[("git push fork feat", rej, true)], merged)).is_some(), "an errored push backs no claim");
+        assert_eq!(run("ce-pf-claim-ok", &[("git push origin feat", "ok", false)], merged), ALLOW, "a successful push still backs it");
+    }
+
+    /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
+    #[test]
+    fn a_gcloud_describe_of_this_turn_backs_a_deployed_claim_and_an_unrelated_command_does_not() {
+        let reply = "The service is deployed and live.";
+        let mk = |cmd: &str| {
+            vec![json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("a0", "", &[cmd]), result("ok"), assistant("z", reply, &[])]
+        };
+        assert_eq!(
+            stop(
+                "ce-gcloud-1",
+                &mk("gcloud run services describe api --region us-east1 --format='value(status.latestReadyRevisionName)'"),
+                reply,
+                &[],
+                json!({})
+            )
+            .0,
+            ALLOW
+        );
+        assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(stop("ce-gcloud-7", &mk("gcloud --project=p beta run services describe api"), reply, &[], json!({})).0, ALLOW, "global flag and track");
+        assert!(blocked(&stop("ce-gcloud-8", &mk("gcloud app describe"), reply, &[], json!({})).0).is_some(), "gcloud app describe backs nothing");
+        assert!(
+            blocked(&stop("ce-gcloud-4", &mk("gcloud functions describe fn --region r"), reply, &[], json!({})).0).is_some(),
+            "only run services|revisions describe"
+        );
+        assert!(blocked(&stop("ce-gcloud-6", &mk("gcloud run services list"), reply, &[], json!({})).0).is_some(), "a listing names no revision: held");
+        let live = "The Cloud Run service is now live.";
+        let lines = vec![
+            json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+            assistant("a0", "", &["gcloud run services describe api --region r"]),
+            result("ok"),
+            assistant("z", live, &[]),
+        ];
+        assert_eq!(stop("ce-gcloud-live", &lines, live, &[], json!({})).0, ALLOW, "the process-live row accepts it too");
+        assert!(blocked(&stop("ce-gcloud-3", &mk("gcloud auth list"), reply, &[], json!({})).0).is_some(), "an unrelated gcloud call backs nothing");
     }
 
     #[test]
@@ -4254,7 +4524,10 @@ mod claim_evidence_guard {
             answer("test result: ok. 12 passed"),
             assistant("m2", reply, &[]),
         ];
-        assert!(blocked(&stop_unlocked("ce-log-earlier", &earlier, reply, &[], json!({})).0).is_some(), "a figure from an earlier turn is no evidence");
+        assert!(
+            blocked(&stop_unlocked("ce-log-earlier", &earlier, reply, &[], json!({})).0).is_some(),
+            "a figure from an earlier turn is no evidence once this turn ran its own tools"
+        );
         let off = stop_unlocked("ce-log-off", &ok, reply, &[("ANTIHALL_CLAIM_EVIDENCE_LOG_READ", "0")], json!({})).0;
         assert!(blocked(&off).is_some(), "the switch off restores the earlier reading");
         // the hold names the check that would satisfy it, inside two lines and the advice cap (no details file)
@@ -5295,9 +5568,17 @@ mod afk_mode {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-back-forms");
         drained();
+        for typed in [" AFK ON ", "Start Afk"] {
+            run(&h, "UserPromptSubmit", json!({"prompt": typed}), &[]);
+            assert_eq!(flag(&h)["on"], true);
+            run(&h, "UserPromptSubmit", json!({"prompt": "please stop afk later"}), &[]);
+            assert_eq!(flag(&h)["on"], true);
+            run(&h, "UserPromptSubmit", json!({"prompt": "back"}), &[]);
+        }
         let fp = format!("{h}/.anti-hall/afk.json");
         let on = json!({"on": true, "how": "manual", "since": 1, "epoch": "1", "counted": true}).to_string();
-        for typed in ["  BACK \n", "Back", "back"] {
+        for typed in ["  BACK \n", "Back", "back", "  STOP AFK ", "afk off", "end afk", "exit afk", "i'm back", "im back", "i’m back", "i‘m back", "stop  afk"]
+        {
             std::fs::write(&fp, &on).unwrap();
             run(&h, "UserPromptSubmit", json!({"prompt": typed}), &[]);
             assert_eq!(flag(&h)["on"], json!(false), "{typed:?} ends AFK");
@@ -7188,7 +7469,7 @@ mod pair_rule_pairing {
             let (got, reason) = stop_with(&format!("pp-slot-{tag}"), &tasks, &agents, true);
             assert!(!got.f2.is_empty(), "{tag}: blocks: {reason}");
             assert!(
-                reason.contains("TaskCreate") && reason.contains("TaskUpdate"),
+                reason.contains("Create a task") && reason.contains("TaskUpdate"),
                 "{tag}: a missing task slot is cleared by creating a task and then setting its owner, so the block names both: {reason}"
             );
             let fixed = apply(&tasks, &got);
@@ -7239,7 +7520,7 @@ mod pair_rule_pairing {
                 assert_eq!(got, Out { f2: want.clone(), f3: vec![] }, "agents {ag:?} tasks {tk:?}: {reason}");
                 if !want.is_empty() {
                     blocked += 1;
-                    assert!(reason.contains("TaskCreate"), "agents {ag:?} tasks {tk:?}: {reason}");
+                    assert!(reason.contains("Create a task"), "agents {ag:?} tasks {tk:?}: {reason}");
                     assert_eq!(stop(&format!("pp-dom-{ai}-{ti}-fixed"), &apply(&tasks, &got), &agents), clean(), "agents {ag:?} tasks {tk:?} must clear");
                 }
                 checked += 1;

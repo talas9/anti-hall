@@ -7,13 +7,13 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 struct Env {
     dir: PathBuf,
 }
 
-const POST_BASH: [&str; 9] = [
+const POST_BASH: [&str; 10] = [
     "merge-side-pick:post",
     "git-guard:audit",
     "output-verify-guard",
@@ -23,6 +23,7 @@ const POST_BASH: [&str; 9] = [
     "agent-reminders",
     "advisor-guard:pass",
     "afk-mode:post",
+    "context-pct-writer",
 ];
 
 impl Env {
@@ -66,7 +67,7 @@ impl Env {
 
     /// The built-in checks answered in the client (`in_process`), as the shipped hooks run them.
     fn run(&self, event: &str, payload: &str, extra: &[(&str, &str)]) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -138,7 +139,15 @@ fn order_and_max_rules_decide_which_entries_run() {
     );
     assert_eq!(
         e.plan("skipped_max_rules"),
-        ["git-guard:audit", "devswarm-parent-reply-tracker", "devswarm-child-drain", "agent-reminders", "advisor-guard:pass", "afk-mode:post"],
+        [
+            "git-guard:audit",
+            "devswarm-parent-reply-tracker",
+            "devswarm-child-drain",
+            "agent-reminders",
+            "advisor-guard:pass",
+            "afk-mode:post",
+            "context-pct-writer"
+        ],
         "{}",
         e.log()
     );
@@ -212,7 +221,7 @@ fn config_validate_enforces_the_guard_rule_on_the_real_command() {
     let validate = |text: &str| {
         let f = e.dir.join("v.toml");
         std::fs::write(&f, text).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["config", "validate", f.to_str().unwrap(), "--json"])
             .env_clear()
             .env("HOME", e.dir.join("home"))
@@ -306,6 +315,10 @@ fn a_non_guard_events_budget_accounts_for_every_entry_exactly_once() {
     assert_eq!(code, 0);
     let (ran, skipped) = (e.plan("ran"), e.plan("skipped_budget"));
     assert_eq!(ran.len() + skipped.len(), POST_BASH.len(), "ran {ran:?} + skipped_budget {skipped:?}: {}", e.log());
+    let log = e.log();
+    let line = log.lines().rfind(|l| l.contains("dispatch_plan")).expect("a plan event");
+    let want = if skipped.is_empty() { "ran" } else { "skipped_budget" };
+    assert_eq!(line.split('\t').nth(2), Some(want), "the code column names the budget cut when there is one: {line}");
     e.config("[events.PostToolUse]\nbudget_ms = 600000\n");
     e.run("PostToolUse", &post("ls", &e.dir), &[]);
     assert_eq!(e.plan("ran").len(), POST_BASH.len(), "a budget that is not reached skips nothing");

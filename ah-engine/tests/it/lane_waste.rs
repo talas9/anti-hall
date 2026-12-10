@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn plugin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
@@ -16,7 +16,7 @@ fn plugin() -> PathBuf {
 pub(crate) fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("lanewaste-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -523,6 +523,18 @@ fn the_wait_guard_is_wired_for_both_hosts_and_both_orchestration_ports() {
 
 fn wide_guard(cmd: &str, who: &str, env_pairs: &[(&str, &str)]) -> (i32, String, String) {
     run(&["check", "wide-search-guard"], env_pairs, &payload(cmd, who).to_string())
+}
+
+/// Round 9: a multi-line `gh pr create` (continuation, conventional-commit title) whose single-quoted body has prose lines starting with
+/// a sleep, a recursive grep or a test runner is text for every lane-waste guard: reading (d) is not added for it.
+#[test]
+fn a_multi_line_gh_pr_create_body_is_prose_for_every_lane_waste_guard() {
+    let cmd = "gh pr create --title \"fix(engine): x #12\" \\\n --body 'Notes\nsleep 600\ngrep -r foo /\ncargo test --workspace\nfind / -name x'";
+    for who in ["subagent", "codex-subagent"] {
+        assert_eq!(test_guard(cmd, who, &[]).0, 0, "lane-test-guard held prose: {who}");
+        assert_eq!(wait_guard(cmd, who, true, &[]).0, 0, "queued-wait-guard held prose: {who}");
+        assert_eq!(wide_guard(cmd, who, &[]).0, 0, "wide-search-guard held prose: {who}");
+    }
 }
 
 #[test]

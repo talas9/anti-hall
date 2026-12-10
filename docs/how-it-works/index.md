@@ -92,7 +92,7 @@ what that does. Every point below is read from the code in this repository.
 | Install location | `~/.anti-hall/ah-engine/bin/ah-engine`, replaced atomically, previous copy kept as `ah-engine.prev`. |
 | Provenance | Each release carries `SHA256SUMS` and a GitHub build-provenance attestation, created by `.github/workflows/ah-engine-release.yml`. Check one with `gh attestation verify <archive> --repo talas9/anti-hall`. |
 | Immutability | Tags `v*` and `ah-engine-v*` are covered by a repository ruleset that blocks deletion and updates, and the repository has immutable releases enabled, so a published release's assets and tag cannot be changed. |
-| Opt in | Nothing is downloaded on its own. You install it with `/anti-hall:setup` or `sh hooks/install.sh --download`; the setting `engine.bootstrap` = true (or `AH_ENGINE_BOOTSTRAP=1`, which overrides the setting) makes the download happen automatically on SessionStart. |
+| Opt in | Nothing is downloaded on its own. You install it with `/anti-hall:activate` or `sh hooks/install.sh --download`; the setting `engine.bootstrap` = true (or `AH_ENGINE_BOOTSTRAP=1`, which overrides the setting) makes the download happen automatically on SessionStart. |
 
 **What the binary does on the network.** The engine runs as a per-user background process that
 listens only on a private Unix socket. Its only HTTP client (`ureq` with `rustls`) lives in the

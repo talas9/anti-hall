@@ -8,6 +8,7 @@
 
 mod advisor_mode;
 mod agent_scan_host;
+mod bootstrap_no_defaults;
 mod broad_kill;
 mod child_owner_broadcast;
 #[path = "../common/mod.rs"]
@@ -22,10 +23,13 @@ mod event_budgets;
 mod funnel_delivery;
 mod fw1_command;
 mod guard_conflicts;
+mod host_env;
 mod install_codex_agents;
 mod invisible_channel;
 mod jev_sweep_host;
 mod lane_waste;
+mod orca_child_self_id;
+mod owner_force;
 mod procwatch_sweep;
 mod registry;
 mod replies;
@@ -34,10 +38,12 @@ mod scan_upward;
 mod shipped_state_dir;
 mod tasks_cache;
 mod transcript_support;
+mod uncommitted_task_nudge;
 
 mod agent_cli;
 mod agent_scan_kept;
 mod archived_children;
+mod auto_rotate_e2e;
 mod cascade_judge;
 mod cli_pipe;
 mod client_no_hooks;
@@ -176,10 +182,12 @@ mod mesh_group_union;
 mod mesh_read_primary_hops;
 mod mesh_shipped_commands_never_unable;
 mod monitor_engine_only;
+mod push_cadence;
 mod refresh_cli;
 mod regex_latch;
 mod relayed_text_guards;
 mod rule_digest_drift;
+mod rule_enforced_label;
 mod runtime_config;
 mod script_cut_knob;
 mod silent_nudge_fires;

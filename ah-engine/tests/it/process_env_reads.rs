@@ -13,6 +13,10 @@ const ALLOW: &[(&str, &str)] = &[
     ("src/operator/routine.rs", "one-shot install/update commands locate caller PATH tools and explicitly configured roots"),
     ("src/doctor/mod.rs", "degraded doctor runs before defaults load and locates the callers installed thin client from HOME"),
     ("src/audit/mod.rs", "the one-shot audit CLI selects the callers HOME when --home was not supplied"),
+    (
+        "src/harness/lineage/tests.rs",
+        "the opt-in live Primary proof test (#1141, ignored by default): its own switch, expected session and a second pid to probe, given by whoever runs it",
+    ),
     ("src/hcguard.rs", "the test-build guard: the scratch-stub roots and HOME of the process it guards (read only while the guard is active, a test build)"),
     (
         "src/daemonenv.rs",
@@ -57,6 +61,10 @@ const ALLOW: &[(&str, &str)] = &[
     (
         "src/envsnap.rs",
         "`env_snapshot`, moved down from `ops` (#848): the operator command-line tools' one-shot processes, whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
+    ),
+    (
+        "src/autorotate/tests.rs",
+        "test builds only (`#[cfg(test)]`): forwards the test process's PATH into a fixture's request environment; no request is answered from it",
     ),
     (
         "src/checks/agent_scan/tests.rs",
@@ -143,6 +151,10 @@ const ALLOW: &[(&str, &str)] = &[
         "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_OVERLOAD_T16_SECS`, the run length of the sustained-load test; no request is ever answered from it",
     ),
     (
+        "src/cli.rs",
+        "the owner-force consume in the `ah-engine` command-line process (not a hook, no request): it names the caller's own session from its own environment, and the daemon only honours a grant minted for that session",
+    ),
+    (
         "src/dswire/cli.rs",
         "the `ah-engine devswarm` command-line process (and its one-shot state read): its own environment IS the caller's (the daemon is not involved, D76)",
     ),
@@ -161,6 +173,65 @@ fn reads_env(l: &str) -> bool {
         && l.split("env::{")
             .nth(1)
             .is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "var" | "var_os" | "vars" | "vars_os")))))
+}
+
+/// The files that may list the whole process environment: `envsnap.rs` (the one door, which drops the daemon's peer-pid stamp)
+/// and the three that only REMOVE variables or whose allowlist drops the key. Everything else goes through `envsnap::process_vars`.
+const LISTING_ALLOW: &[&str] = &["src/envsnap.rs", "src/daemonenv.rs", "src/harness/runner.rs", "src/reqenv.rs"];
+
+/// Scan whole import statements, including module aliases and multiline use trees.
+fn lists_env(code: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static DIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*(?:vars(?:_os)?\b|\*|\{[^}]*?(?:\bvars(?:_os)?\b|\*))").unwrap());
+    static ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s+as\s+(\w+)").unwrap());
+    // `use std::env::{self as e}` (the alias hides inside the braces)
+    static SELF_ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*\{[^}]*?\bself\s+as\s+(\w+)").unwrap());
+    let code = code.lines().map(strip_line_comment).collect::<Vec<_>>().join("\n");
+    let lists_through = |m: regex::Captures| Regex::new(&format!(r"\b{}\s*::\s*vars(?:_os)?\b", &m[1])).unwrap().is_match(&code);
+    DIRECT.is_match(&code) || ALIAS.captures_iter(&code).any(lists_through) || SELF_ALIAS.captures_iter(&code).any(lists_through)
+}
+
+/// The line without its trailing `//` comment; a `//` inside a string literal (`"https://x"`) or a char literal is not a comment.
+fn strip_line_comment(line: &str) -> &str {
+    let b = line.as_bytes();
+    let (mut i, mut in_str) = (0, false);
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'\'' if !in_str && b.get(i + 2) == Some(&b'\'') => i += 2, // 'x' (a quote or slash char literal)
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
+}
+
+#[test]
+fn listing_the_environment_is_confined() {
+    assert!(lists_env("std::env::vars_os().filter_map(f)") && lists_env("std::env::vars().any(f)") && lists_env("use std::env::{args, vars};"));
+    for form in [
+        "use std::env as e;\ne::vars_os()",
+        "use std::env::*;",
+        "use std::env::{\n args,\n vars as entries,\n};",
+        "use std::env::{self as e};\ne::vars()",
+        "let u = \"https://x\"; std::env::vars()",
+    ] {
+        assert!(lists_env(form), "{form}");
+    }
+    assert!(!lists_env("std::env::var(\"A\")") && !lists_env("env::var_os(\"A\")") && !lists_env("env::VarsOs"));
+    assert!(!lists_env("use std::env::{self}; // e::vars()") && !lists_env("// std::env::vars()"));
+    let mut bad = Vec::new();
+    for (rel, f) in crate::common::srcroots::rs_files() {
+        let text = fs::read_to_string(&f).unwrap();
+        let code = text.split("#[cfg(test)]").next().unwrap_or("");
+        if lists_env(code) && !LISTING_ALLOW.iter().any(|s| rel.ends_with(s)) {
+            bad.push(rel);
+        }
+    }
+    assert!(bad.is_empty(), "these files list the process environment directly; use `ah_core::envsnap::process_vars()` (it drops the peer-pid stamp): {bad:?}");
 }
 
 #[test]

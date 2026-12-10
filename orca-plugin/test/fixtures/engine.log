@@ -1,0 +1,8 @@
+1700000000000	schedule	skipped	job x skipped
+1700000100000	dispatch_capacity_hold	PreToolUse	script:deploy
+1700000200000	owner_force	minted	["workspace","archive","--id","ws-1"] in /home/user/work/shop-api (session s-1)
+1700000210000	owner_force	used	["workspace","archive","--id","ws-1"] in /home/user/work/shop-api <- /home/user/work/other (session s-1)
+1700000300000	client_fail	PostToolUse	reply write failed
+1700000310000	fail_open	deadline_cut	check=command
+not a log line
+1699000000000	dispatch_capacity_hold	PreToolUse	script:old

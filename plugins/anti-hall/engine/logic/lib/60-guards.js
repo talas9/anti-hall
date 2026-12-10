@@ -387,6 +387,8 @@ ah.project = {
 ah.date = { parse: function (text) { return JSON.parse(ahHost.dateParse(text)); } };
 // The last `bytes` bytes of a file as text (the whole file when smaller), no line handling; null when unreadable.
 ah.fs.readEnd = function (p, bytes) { return ahNull(ahHost.readEnd(p, bytes || 0)); };
+// Newest regular file by modification time within a depth-bounded tree, skipping directory links and optional excluded paths.
+ah.fs.newestFile = function (p, prefix, suffix, depth, excluded) { return ahNull(ahHost.newestFile(p, prefix, suffix, depth, JSON.stringify(excluded || []))); };
 // `n` bytes of a regular file from byte `from` as lowercase hex (fewer at the end of the file); null when unreadable.
 ah.fs.readRangeHex = function (p, from, n) { return ahNull(ahHost.readRangeHex(p, from || 0, n || 0)); };
 // The lowercase hex SHA-1 of the lowercase hex text of exactly `n` bytes from byte `from` (= ah.sha1 of ah.fs.readRangeHex, computed in
@@ -564,6 +566,10 @@ ah.harness = {
   workspaceId: function () { return JSON.parse(ahHost.harnessInfo()).workspaceId; },
   role: function () { return JSON.parse(ahHost.harnessInfo()).role; },
   ownerAgentLock: function () { return JSON.parse(ahHost.harnessInfo()).ownerAgentLock === true; },
+  agentOwnerAllow: function () { var a = JSON.parse(ahHost.harnessInfo()).agentOwnerAllow; return Array.isArray(a) ? a : []; },
+  requireResolvedLookup: function () { return JSON.parse(ahHost.harnessInfo()).requireResolvedLookup === true; },
+  // Whether the harness's lineage Primary proof is active on this system (#1141): agentOwnerAllow() then carries `[role] proven_primary_verbs`.
+  proofActive: function () { return JSON.parse(ahHost.harnessInfo()).proofActive === true; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
@@ -796,22 +802,32 @@ var tk = {
   // but holds no readable task (authoritative, no tasks: callers must not fall back to the transcript), or null when there is none or it
   // cannot be read within the bounds. A long session's transcript tail no longer holds the creates, so the store is the source of
   // what is done and open; the transcript's tasks only add what the store does not carry.
+  // The directories of a session's task list, in read order and without repeats: the NAMED list alone when it applies, else every
+  // candidate of taskstate.store_dir_names (each followed through its pointer file). Claude Code keeps the real list in one of them and a
+  // stray sibling may exist beside it (an empty or index-only `session-<8>`), so every reader that asks "what are the session's tasks"
+  // reads ALL of them and merges, never the first that exists. `sid` must already be a safe id.
+  storeDirs: function (home, sid) {
+    var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), names = ah.cfg('taskstate.store_dir_names'), dirs = [];
+    if (named !== null) return [base + named];
+    for (var j = 0; j < names.length; j++) {
+      var d = tk.followPointer(base, base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) }));
+      if (dirs.indexOf(d) < 0) dirs.push(d);
+    }
+    return dirs;
+  },
   // `gaps` (optional `{n, strict}`): `gaps.n` counts what could not be read exactly (a file unreadable, over the cap or not a task record,
   // a directory that exists and cannot be listed, too many files), so a caller can tell a complete list from a partial one; `gaps.strict`
   // makes an unlistable directory end the read (null) instead of trying the next directory.
+  // Every candidate directory that lists is read and their tasks are merged by id and subject (list ids restart at 1 per list; the earlier directory of the order wins a clash), so a
+  // session whose real list sits beside a stray index-only directory still shows its tasks.
   storeTasks: function (home, sid, gaps) {
     var bad = 0; // files of the directory in hand that could not be read as a task (local: `gaps` is optional)
     var gap = function () { bad++; if (gaps !== null && typeof gaps === 'object') gaps.n = (gaps.n || 0) + 1; };
     if (!home || typeof sid !== 'string' || sid === '' || /[^A-Za-z0-9_-]/.test(sid)) return null;
-    var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', names = ah.cfg('taskstate.store_dir_names');
     var suffix = ah.cfg('taskstate.store_file_suffix'), maxFiles = ah.cfgNum('taskstate.store_max_files'), maxBytes = ah.cfgNum('taskstate.store_file_max_bytes');
     // the NAMED list (taskstate.list_id_env) is where Claude Code writes the session's tasks when it is set and its directory exists: it is
     // THE list, and the session's own `session-<8>` directory is then stale or empty (a read of it would name another list's ids)
-    var named = tk.namedList(home), dirs = [];
-    if (named !== null) dirs.push(base + named);
-    else for (var j = 0; j < names.length; j++) {
-      dirs.push(tk.followPointer(base, base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) })));
-    }
+    var named = tk.namedList(home), dirs = tk.storeDirs(home, sid), out = [], seen = {}, listed = false;
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i];
       var files = ah.fs.readdir(dir);
@@ -824,7 +840,7 @@ var tk = {
       }
       files = files.filter(function (f) { return f.length > suffix.length && f.slice(-suffix.length) === suffix; });
       if (files.length > maxFiles) { ah.unable('tasks:store_big'); gap(); return null; }
-      var out = [];
+      var here = [];
       bad = 0;
       for (var k = 0; k < files.length; k++) {
         var raw = ah.fs.readText(dir + '/' + files[k], maxBytes);
@@ -832,7 +848,7 @@ var tk = {
         var rec;
         try { rec = JSON.parse(raw); } catch (e) { gap(); continue; }
         if (rec === null || typeof rec !== 'object' || (typeof rec.id !== 'string' && typeof rec.id !== 'number') || typeof rec.status !== 'string') { gap(); continue; }
-        out.push({
+        here.push({
           id: String(rec.id), content: typeof rec.subject === 'string' ? rec.subject : String(rec.id),
           description: typeof rec.description === 'string' ? rec.description : '', status: rec.status,
           owner: typeof rec.owner === 'string' ? rec.owner.trim() : '',
@@ -842,13 +858,15 @@ var tk = {
           blockedOn: rec.metadata !== null && typeof rec.metadata === 'object' && typeof rec.metadata.blockedOn === 'string' ? rec.metadata.blockedOn : undefined,
         });
       }
-      // a listable store directory is THE store, even with no task in it: never fall through to another alias's directory. But a directory
-      // whose every file was unreadable is not a proven empty list (an open task may sit in a file the read dropped): absent, so the
-      // transcript still answers; a caller that counts gaps sees them.
-      if (out.length === 0 && bad > 0) return null;
-      return out;
+      // a directory whose every file was unreadable is not a proven empty list (an open task may sit in a file the read dropped): it adds
+      // nothing and is not a store, so the transcript still answers when no other directory lists; a caller that counts gaps sees them.
+      if (here.length === 0 && bad > 0) continue;
+      listed = true;
+      var fresh = {};
+      here.forEach(function (t) { var key = t.id + '\u0000' + t.content; if (!Object.prototype.hasOwnProperty.call(seen, key)) { fresh[key] = true; out.push(t); } });
+      Object.keys(fresh).forEach(function (k) { seen[k] = true; }); // only a copy in an EARLIER directory is dropped; two files of one directory stay (the caller reads a repeated id as unclear)
     }
-    return null;
+    return listed ? out : null;
   },
   // The store's tasks laid over the transcript's: the store is the list (a task it lacks is gone), and for a task both hold the store
   // gives subject, status, owner and blockers while the transcript keeps its other facts (blockedOn marker, time).
@@ -913,6 +931,208 @@ var tk = {
   // ended (an in-process teammate the tracker has no row for). Holding a stop is only an order to keep working: unknown is covered.
   runningOrUnknown: function (r) { return r.live === true || (r.scanned === true && r.live !== false); },
   attendedOwner: function (owner, rows) { return tk.matchingOwners(owner, rows).some(tk.runningOrUnknown); },
+  // ---- GH #1277: ONE reading of "which live agents own no task", shared by task-pair-guard (Stop) and tasklist-hygiene (the pair create), so
+  // the two guards cannot disagree on who is unpaired: pairRows (the launched agents and their names), pairAdopt (an agent whose description
+  // starts with `#<id>` of an unowned task owns it), pairStoreRows (parked backlog rows) and pairFacts (the pairing by launch name).
+  // The pairing key of an owner or an agent name: control characters and white space runs read as one space, trimmed, case-insensitive.
+  pairLc: function (s) { return tk.oneLine(String(s === undefined || s === null ? '' : s), Number.MAX_SAFE_INTEGER).toLowerCase(); },
+  // The key of a name in a lookup table: prefixed, so no name (`__proto__`, `constructor`, ...) can be an inherited member of the table.
+  pairKey: function (s) { return 'n:' + tk.pairLc(s); },
+  // The launch name of an Agent/Task call input in the form every message shows ('' when there is none).
+  pairName: function (inp) {
+    var v = inp !== null && typeof inp === 'object' && !Array.isArray(inp) ? inp[ah.cfg('task_guard.owner_name_key')] : undefined;
+    return typeof v === 'string' ? tk.oneLine(v, Number.MAX_SAFE_INTEGER) : '';
+  },
+  // The loose reading of an owner without the launch name: the agent's id, its whole description or a description substring of at least
+  // task_guard.owner_match_min characters.
+  pairLoose: function (owner, row) {
+    var o = tk.pairLc(owner), id = tk.pairLc(row.id), d = tk.pairLc(row.description);
+    return o === id || (d !== '' && o === d) || (o.length >= ah.cfgNum('task_guard.owner_match_min') && d.indexOf(o) >= 0);
+  },
+  pairRules: function () {
+    var inProgress = ah.cfg('taskstate.in_progress_statuses');
+    return {
+      coordinator: function (owner) { return new RegExp(ah.cfg('task_guard.coordinator_owner_re'), 'i').test(owner); },
+      loose: tk.pairLoose,
+      // F3 speaks only for an in-progress task; a task in another open status that names the agent loosely does not attend it (F2 fires)
+      inProgress: function (t) { return inProgress.indexOf(tk.statusLc(t)) >= 0; },
+    };
+  },
+  // The reference of an Agent/Task call's description (a bounded LINEAR scan, no regex): skip leading characters of pair_rule.ref_lead_chars,
+  // then pair_rule.ref_sigil, then a run of ASCII digits, then the end of the FULL description or a character of pair_rule.ref_end_chars.
+  // Only the first pair_rule.description_scan_max characters are read. {id} the digits; {none: true} the description has no leading reference;
+  // {unclear: true} it starts like one but the scan cannot be sure (the first token lies at or after the scan limit, the digits touch the end
+  // of the scan window so a cut may have made them, or anything but the end/a delimiter follows them): denied. A leading no-break space, byte
+  // order mark or zero-width character is not in ref_lead_chars: such a description has no reference (denied), never a guessed one.
+  pairRef: function (inp) {
+    var d = (inp !== null && typeof inp === 'object' && !Array.isArray(inp)) && typeof inp.description === 'string' ? inp.description : '';
+    var cap = ah.cfgNum('pair_rule.description_scan_max'), lead = ah.cfg('pair_rule.ref_lead_chars'), sigil = ah.cfg('pair_rule.ref_sigil');
+    var ends = ah.cfg('pair_rule.ref_end_chars'), len = d.length, win = Math.min(len, cap), i = 0;
+    while (i < win && lead.indexOf(d.charAt(i)) >= 0) i++;
+    if (i >= len) return { none: true }; // nothing but leading characters
+    if (i >= cap) return { unclear: true }; // the first token lies beyond what is scanned
+    if (d.charAt(i) !== sigil) return { none: true };
+    var j = i + 1;
+    while (j < win && d.charCodeAt(j) >= 48 && d.charCodeAt(j) <= 57) j++;
+    if (j === i + 1) return { none: true }; // a sigil with no digits
+    if (j >= cap && j < len) return { unclear: true }; // the digit run reaches the end of the window: more digits may follow
+    if (j < len && ends.indexOf(d.charAt(j)) < 0) return { unclear: true }; // `#400a`, `#400,#401`, `#400#401`
+    return { id: d.slice(i + 1, j) };
+  },
+  // GH #794: the task a leading `#<id>` of an agent's description names is that agent's task. With guards.pairRuleByTaskId on, an open task with
+  // no owner that a live named agent's description names reads as owned by that agent's name (the first agent that names it; a task already
+  // owned stays as it is). Returns the tasks with that owner filled in (copies; the list given is not changed). `agents`: [{description, name}].
+  pairAdopt: function (tasks, agents) {
+    if (!ah.settings.bool('pair_rule.sw_by_id')) return tasks;
+    var taken = {}, byId = {};
+    tasks.forEach(function (t) { if (tk.pairLc(t.owner) === '') byId['i:' + t.id] = t; });
+    agents.forEach(function (a) {
+      if (a.name === '') return;
+      var ref = tk.pairRef({ description: a.description });
+      var t = ref.id !== undefined ? byId['i:' + ref.id] : undefined;
+      if (t !== undefined && taken['i:' + t.id] !== true) taken['i:' + t.id] = a.name;
+    });
+    return tasks.map(function (t) { return taken['i:' + t.id] === undefined ? t : Object.assign({}, t, { owner: taken['i:' + t.id] }); });
+  },
+  // The launched agents of the transcript with their launch name and liveness: [{id, description, name, live}] (null when unreadable). Only
+  // agents whose Agent/Task launch was seen count: adopted rows (a task_status attachment: a Workflow agent, a background shell) carry no
+  // launch input and are left out. A name below pair_rule.name_min_chars is no name when pair_rule.sw_by_id is on.
+  pairRows: function (p) {
+    var own = ah.transcript.agents(p.transcript_path);
+    if (own === null || own.unsure) return null;
+    var tracked = ah.transcript.trackedAgents(p), out = [];
+    own.rows.forEach(function (r) {
+      if (r.adopted === true || r.spawnInput === null || typeof r.spawnInput !== 'object' || Array.isArray(r.spawnInput)) return;
+      out.push({ id: String(r.id || ''), description: String(r.description || ''), name: tk.pairName(r.spawnInput), live: ah.transcript.trackedLiveness(r.id, tracked) });
+    });
+    if (ah.settings.bool('pair_rule.sw_by_id')) out.forEach(function (r) { if (r.name.length < ah.cfgNum('pair_rule.name_min_chars')) r.name = ''; });
+    return out;
+  },
+  // GH #1331: may session state live under `root`? The host writes to a root only when it is the home directory or holds a git entry
+  // (`state.dead_root` otherwise), so a working folder with neither has NO task store: the task guards then fail open instead of blocking
+  // on a save that can never happen.
+  storeLive: function (root, home) {
+    if (typeof root !== 'string' || root === '') return false;
+    if (typeof home !== 'string' || home === '') return true;
+    if (root === home) return true;
+    var a = ah.fs.realpath(root), b = ah.fs.realpath(home);
+    if (a !== null && b !== null && a === b) return true;
+    return ah.fs.kind((root === '/' ? '' : root) + '/' + ah.cfg('taskkit.git_entry')) !== null;
+  },
+  // GH #1331: the per-session stamp the task window leaves when it refuses a TaskCreate because the task could not be saved (the actions of
+  // task_window.refused_actions), naming the agent the create was for (its `owner` input). The pair guard reads it so that agent, short of a
+  // task only because of that refusal, is not held on `owns no task`. The state-relative path, or null for an unusable session id.
+  refusedRel: function (session) {
+    var s = typeof session === 'string' ? session : '';
+    if (s === '' || s.replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '') !== s) return null;
+    return text.render(ah.cfg('task_window.refused_rel'), { sid: s });
+  },
+  refusedSet: function (session, agent) {
+    var rel = tk.refusedRel(session), name = tk.pairLc(agent);
+    if (rel === null || name === '') return false;
+    try { return ah.state.writeAtomic(rel, JSON.stringify({ at: ah.clock.now(), agent: name })) === true; } catch (e) { return false; }
+  },
+  refusedClear: function (session) {
+    var rel = tk.refusedRel(session);
+    if (rel === null) return;
+    try { if (ah.state.readText(rel) !== null) ah.state.remove(rel); } catch (e) { /* no stamp to clear */ }
+  },
+  // The agent (pairing key) whose latest TaskCreate was refused less than task_window.refused_ttl_ms ago, or null.
+  refusedAgent: function (session) {
+    var rel = tk.refusedRel(session);
+    if (rel === null) return null;
+    var raw = null, rec = null;
+    try { raw = ah.state.readText(rel); rec = raw === null ? null : JSON.parse(raw); } catch (e) { return null; }
+    if (rec === null || typeof rec !== 'object' || typeof rec.agent !== 'string' || rec.agent === '' || typeof rec.at !== 'number') return null;
+    return ah.clock.now() - rec.at < ah.cfgNum('task_window.refused_ttl_ms') ? rec.agent : null;
+  },
+  // The rows of the session's task-window store that wait in the backlog (or blocked) under an owner, as open tasks the pairing counts
+  // (pair_rule.sw_backlog): a parked task is not a missing one. `st`: the parsed store; `session`: the asking session (a row another session
+  // created is not this session's pairing).
+  pairStoreRows: function (st, session) {
+    if (!ah.settings.bool('pair_rule.sw_backlog') || st === null || typeof st !== 'object' || !Array.isArray(st.tasks)) return [];
+    var states = ah.cfg('task_window.states'), out = [];
+    st.tasks.forEach(function (it) {
+      if (it === null || typeof it !== 'object' || it.archived === true || it.recoveryStore || (it.state !== states.backlog && it.state !== states.blocked)) return;
+      if (typeof it.createdBy === 'string' && it.createdBy !== session) return;
+      var owner = typeof it.owner === 'string' ? it.owner.trim() : '';
+      if (owner === '') return;
+      out.push({
+        id: ah.cfg('pair_rule.backlog_id_prefix') + String(it.n),
+        content: text.render(ah.cfg('task_window.subject_form'), { n: String(it.n), p: String(it.p), title: String(it.title || '') }),
+        status: ah.cfg('taskstate.open_statuses')[0], owner: owner,
+      });
+    });
+    return out;
+  },
+  // ---- the pairing: a pure function of (tasks, agents) ----
+  // Pairing is by agent NAME, as a multiset: an open task owned by a name pairs with ONE live agent of that name and a live agent with ONE
+  // task of its name (a name's pairs = min(tasks owned by it, live agents launched with it); tasks and agents are matched one to one, the
+  // surplus of either side is the unpaired rest). A name is compared by prgLc. What is left over:
+  //   f2: per name, the live agents with no task of their name left (n of them), after the loose attendance below;
+  //   f3: the in-progress tasks whose owner is not any named agent's name but loosely names a live agent (its id or description): the owner
+  //       must become that agent's name. A task that names an agent of its launch name (live or not, whatever its liveness) is never f3;
+  //       a coordinator-like owner never matches loosely (an agent literally named like it pairs by name, above).
+  // An f3 task attends an unpaired agent (fixing the task pairs it), by a maximum matching of the f3 tasks onto the unpaired agents, so a
+  // block's stated step (TaskUpdate owner to the listed name, TaskCreate/TaskUpdate one task per listed agent) always clears it: the next
+  // Stop over the fixed list is clean. Open tasks with no owner, surplus tasks and owners naming no live agent are not this check's facts.
+  // tasks: [{id, owner, status}] (open tasks); agents: [{id, description, name, live}] (live: true | false | null = unknown);
+  // The rules are tk.pairRules(). Returns {f2: [{name, n, agents, owned}], f3: [{task, row}]}.
+  pairFacts: function (tasks, agents) {
+    var rules = tk.pairRules();
+    // Every map below is keyed by tk.pairKey (a prefixed name), never by the bare name: a name is data, and a plain object resolves `__proto__` and
+    // `constructor` to inherited members (a throw in `.push`, or a phantom count), so no name may ever be a bare property key.
+    var seenId = {}, rows = [], known = {}, live = [];
+    agents.forEach(function (r) {
+      if (r.name === '') return; // an unnamed agent cannot be paired (the spawn check's fact)
+      if (r.id !== '') { if (seenId['id:' + r.id] === true) return; seenId['id:' + r.id] = true; } // one agent seen twice is one agent
+      rows.push(r);
+      known[tk.pairKey(r.name)] = true;
+      if (r.live === true) live.push(r);
+    });
+    var taskCount = {}, byName = {}, names = [];
+    tasks.forEach(function (t) { var k = tk.pairKey(t.owner); if (tk.pairLc(t.owner) !== '') taskCount[k] = (taskCount[k] || 0) + 1; });
+    live.forEach(function (r) {
+      var k = tk.pairKey(r.name);
+      if (byName[k] === undefined) { byName[k] = []; names.push(k); }
+      byName[k].push(r);
+    });
+    var slots = []; // one per unpaired agent: the name key it belongs to
+    names.forEach(function (k) { for (var i = byName[k].length - (taskCount[k] || 0); i > 0; i--) slots.push(k); });
+    var cand = []; // the f3 tasks with the names of the live agents each loosely names
+    tasks.forEach(function (t) {
+      if (tk.pairLc(t.owner) === '' || known[tk.pairKey(t.owner)] === true || rules.coordinator(t.owner) || !rules.inProgress(t)) return;
+      var near = live.filter(function (r) { return rules.loose(t.owner, r); });
+      if (near.length > 0) cand.push({ task: t, near: near });
+    });
+    var slotOf = []; // slot -> index of the f3 task attending it (-1 free)
+    slots.forEach(function () { slotOf.push(-1); });
+    function attend(ci, seen) {
+      for (var si = 0; si < slots.length; si++) {
+        if (seen[si] === true || !cand[ci].near.some(function (r) { return tk.pairKey(r.name) === slots[si]; })) continue;
+        seen[si] = true;
+        if (slotOf[si] < 0 || attend(slotOf[si], seen)) { slotOf[si] = ci; return true; }
+      }
+      return false;
+    }
+    cand.forEach(function (c, ci) { attend(ci, {}); });
+    var left = {}, f3 = [];
+    slots.forEach(function (k, si) { if (slotOf[si] < 0) left[k] = (left[k] || 0) + 1; });
+    cand.forEach(function (c, ci) {
+      var row = c.near[0]; // listed with the agent it attends; an unattending one (its agents are paired) with the first it names
+      for (var si = 0; si < slots.length; si++) {
+        if (slotOf[si] !== ci) continue;
+        for (var j = 0; j < c.near.length; j++) if (tk.pairKey(c.near[j].name) === slots[si]) { row = c.near[j]; break; }
+        break;
+      }
+      f3.push({ task: c.task, row: row });
+    });
+    // f2: per name, n agents have no task of their name; `agents` live agents bear the name and `owned` open tasks are owned by it (owned > 0:
+    // the name has tasks, but fewer than agents, so only a NEW task clears it: changing the owner of a task the name already owns cannot).
+    var f2 = [];
+    names.forEach(function (k) { if (left[k] > 0) f2.push({ name: byName[k][0].name, n: left[k], agents: byName[k].length, owned: taskCount[k] || 0 }); });
+    return { f2: f2, f3: f3 };
+  },
   // A live background shell or Monitor among the rows (the transcript scan's shellKind; a tracker job row is kind
   // agent_tracker.guard_job_kind): the work an in-progress task waits on.
   bgLive: function (rows) {
@@ -1471,6 +1691,27 @@ var sess = {
 // Bash write targets come from the shared parser (wd.bashWrites, lib/72-workdetect.js), so write detection is one definition.
 'use strict';
 var tp = {
+  // which protected set the lists below come from: '' the session transcripts, 'record' the engine's install record (#1282: the
+  // `record_` twins of globs, hints, anchors and probe_name, with `{state_file}` the record's file name, routine.state_file)
+  set: '',
+  keys: {
+    '': { globs: 'transcript_protect.globs', hints: 'transcript_protect.hints', anchors: 'transcript_protect.anchors', probe_name: 'transcript_protect.probe_name' },
+    record: { globs: 'transcript_protect.record_globs', hints: 'transcript_protect.record_hints', anchors: 'transcript_protect.record_anchors', probe_name: 'transcript_protect.record_probe_name' }
+  },
+  list: function (name) {
+    var v = ah.cfg(tp.keys[tp.set][name]);
+    if (!tp.set) return v;
+    // `{base_dir}` / `{state_dir}`: the record's parent folders (paths.base_dir, paths.state_dir), so a move of a parent is parsed too
+    var file = ah.cfg('routine.state_file'), base = ah.cfg('paths.base_dir'), state = ah.cfg('paths.state_dir');
+    var sub = function (x) { return String(x).split('{state_file}').join(file).split('{base_dir}').join(base).split('{state_dir}').join(state); };
+    return Array.isArray(v) ? v.map(sub) : sub(v);
+  },
+  // run f with the set `set` in force (always restored)
+  within: function (set, f) {
+    var was = tp.set;
+    tp.set = set;
+    try { return f(); } finally { tp.set = was; }
+  },
   homes: function () {
     var h = ah.home() || '', out = [];
     if (h) {
@@ -1498,7 +1739,7 @@ var tp = {
   },
   // {res: [RegExp], roots: [dir], exact: [path]} for this payload: the protected globs under every spelling of the home, and the payload's own transcript
   build: function (payload) {
-    var homes = tp.homes(), globs = ah.cfg('transcript_protect.globs'), f = tp.flags(), pat = { res: [], roots: [], exact: [] };
+    var homes = tp.homes(), globs = tp.list('globs'), f = tp.flags(), pat = { res: [], roots: [], exact: [] };
     globs.forEach(function (g) {
       var variants = [];
       if (g.charAt(0) === '~') homes.forEach(function (h) { variants.push(h + g.slice(1)); }); else variants.push(g);
@@ -1509,7 +1750,7 @@ var tp = {
         if (pre) pat.roots.push(tp.fold(pre.replace(/\/+$/, '')));
       });
     });
-    var t = payload && typeof payload.transcript_path === 'string' ? payload.transcript_path : '';
+    var t = !tp.set && payload && typeof payload.transcript_path === 'string' ? payload.transcript_path : ''; // the payload's own transcript: the transcript set only
     if (t && t.charAt(0) === '/') {
       var abs = ah.path.resolveAbs(t), r = tp.real(abs);
       pat.exact.push(tp.fold(abs));
@@ -1642,7 +1883,7 @@ var tp = {
     parsed = parsed || tp.parts(seg);
     if (parsed.overflow) return true;
     return parsed.cands.some(function (p) {
-      var probe = w.abs + '/' + ah.cfg('transcript_protect.probe_name'), joined = [p.verb].concat(p.args).join(' ');
+      var probe = w.abs + '/' + tp.list('probe_name'), joined = [p.verb].concat(p.args).join(' ');
       if (ah.cfg('transcript_protect.extract_res').some(function (r) { return new RegExp(r).test(joined); })) return tp.isProtected(probe, pat);
       if (ah.cfg('transcript_protect.copy_verbs').indexOf(p.verb) < 0 || p.plain.length < 2) return false;
       // `cp -t DIR files`: the parser already names each file under DIR
@@ -1661,11 +1902,14 @@ var tp = {
   // A write whose target the parser cannot name (`perl -pi`, `find -delete`, `truncate $(...)`): blocked when a word of its command part
   // names a protected folder mention (transcript_protect.anchors) that is, or holds, a protected path, or cannot be resolved (a glob, an
   // unknown variable). A part whose every such word is a plain non-protected path (`perl -pi -e .. <memory note>`) is allowed.
-  unnamedHit: function (seg, pat, vars) {
-    var ws = wd.words(seg).words;
+  // A relative word that holds a transcript_protect.cwd_relative_anchors fragment (a name that is also a project's own file) is resolved
+  // against the directory the part runs in (`cwd`, after any `cd` of the command; null when unknown, which refuses it).
+  unnamedHit: function (seg, pat, vars, cwd) {
+    var ws = wd.words(seg).words, rel = ah.cfg('transcript_protect.cwd_relative_anchors').map(tp.fold);
     for (var i = 0; i < ws.length; i++) {
       if (tp.anchorAt(ws[i]) < 0) continue;
       var e = /[*?[]/.test(ws[i]) ? null : wd.expand(ws[i], vars);
+      if (e !== null && e.charAt(0) !== '/' && typeof cwd === 'string' && cwd.charAt(0) === '/' && rel.some(function (r) { return tp.fold(e).indexOf(r) >= 0; })) e = ah.path.resolve(cwd, e);
       if (e === null || e.charAt(0) !== '/') return true;
       var abs = ah.path.resolveAbs(e);
       if (tp.isProtected(abs, pat) || tp.isParent(abs, pat)) return true;
@@ -1684,7 +1928,7 @@ var tp = {
   // where an anchor fragment (transcript_protect.anchors) starts in a word, or -1 (an anchor glued to a name, an escape or a pattern
   // delimiter, transcript_protect.anchor_glued_re, is no folder mention)
   anchorAt: function (w) {
-    var f = tp.fold(w), anchors = ah.cfg('transcript_protect.anchors').map(tp.fold), glued = new RegExp(ah.cfg('transcript_protect.anchor_glued_re'));
+    var f = tp.fold(w), anchors = tp.list('anchors').map(tp.fold), glued = new RegExp(ah.cfg('transcript_protect.anchor_glued_re'));
     for (var j = 0; j < anchors.length; j++) {
       var x = f.indexOf(anchors[j]);
       while (x >= 0) {
@@ -1743,9 +1987,10 @@ var tp = {
     }
     return out;
   },
-  // Does a piece of code (a write call's own target argument, a receiver chain, a value a variable is assigned) hold a protected path LITERAL?
+  // Does a piece of code (a write call's own target argument, a receiver chain, a value a variable is assigned) hold a protected path LITERAL,
+  // or a folder holding one (`shutil.move('<the protected file's folder>', ..)`, `rmtree`, `renameSync`: the protected file goes along)?
   litHit: function (text, pat, ctx) {
-    return tp.litPaths(text, ctx, 0).some(function (p) { return tp.isProtected(p, pat); });
+    return tp.litPaths(text, ctx, 0).some(function (p) { return tp.isProtected(p, pat) || tp.isParent(p, pat); });
   },
   // the values the code assigns a variable (`name = <value>`, to the end of the line or statement)
   assigned: function (id, code) {
@@ -1879,7 +2124,7 @@ var tp = {
     var cwd = payload && typeof payload.cwd === 'string' && payload.cwd.charAt(0) === '/' ? payload.cwd : null;
     // the parse is for a command that can name a protected path (a long commit message or script that never does is not parsed): it holds one of transcript_protect.hints, or runs inside a protected folder
     var low = tp.fold(command);
-    if (!ah.cfg('transcript_protect.hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
+    if (!tp.list('hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
     var sv = tp.shellVars(command), ws = wd.bashWrites(tp.bodies(command).shell, { cwd: cwd }), destr = new RegExp(ah.cfg('transcript_protect.destructive_re'), 'i'), i;
     var link = new RegExp(ah.cfg('transcript_protect.link_re'), 'i');
     var lastSegs = [], lastWrites = [], parts = new Map();
@@ -1890,7 +2135,7 @@ var tp = {
     for (i = 0; i < ws.length; i++) {
       var w = ws[i];
       if (w.abs === null) {
-        if (tp.unnamedHit(w.seg, pat, sv)) return kinds.unnamed;
+        if (tp.unnamedHit(w.seg, pat, sv, w.cwd)) return kinds.unnamed;
         continue;
       }
       if (tp.isProtected(w.abs, pat)) return kinds.write;
@@ -2502,7 +2747,7 @@ var wd = {
         named++;
       }
       nestedWrites.forEach(function (w) { out.push(w); });
-      if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown' });
+      if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown', cwd: dir || null });
     }
     return out;
   },

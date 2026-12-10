@@ -33,7 +33,7 @@
 //
 // INPUT (`args`): an object describing the approved plan, e.g.
 //   {
-//     fableAvailable: true, // true => Reviewer tries Fable before Sonnet
+//     fableAvailable: true, // true => Reviewer tries Fable before Opus
 //     codexAvailable: true, // false => Codex critic becomes Opus adversarial persona
 //                            // (mirrors deadly-loop.workflow.js). codex-availability.js is a
 //                            // PATH-only probe and this script has no filesystem access, so
@@ -171,14 +171,14 @@ async function buildAgent(p) {
   return { ...sonnet, implementerModel: 'sonnet' };
 }
 
-// deadly-loop per-phase gate: Reviewer (Sonnet, or Fable when args.fableAvailable
+// deadly-loop per-phase gate: Reviewer (Opus, or Fable when args.fableAvailable
 // is true) + Auditor (Opus) + Critic (Codex) in a BARRIER parallel. The roster,
 // availability fallback matrix, and canonical Codex spawn
 // form live in deadly-loop/references/MODEL-POLICY.md. Model tokens are tier tokens
 // (fable/opus) resolved to the latest of that tier at call time — never versioned ids.
 function reviewerBrief(phase) {
   return [
-    'You are the deadly-loop REVIEWER (Sonnet, effort xhigh — never max in loops) for phase ' + phase.label + '.',
+    'You are the deadly-loop REVIEWER (flagship Opus/Fable, effort xhigh — never max in loops) for phase ' + phase.label + '.',
     'Audit this phase diff for: correctness vs the plan, edge cases actually handled,',
     'regressions, security on security-relevant phases, full blast radius.',
     'Phase files: ' + ((phase.files || []).join(', ') || '(unspecified)') + '.',
@@ -384,7 +384,7 @@ async function main() {
       phase('deadly-loop gate: ' + p.label);
       // B5 cross-model self-review guard (implementer≠reviewer). The build seat that
       // produced this phase must NOT also review it:
-      //   - Sonnet-built => Reviewer skips its own Sonnet attempt, goes straight to Opus.
+      //   - Sonnet-built => Opus/Fable reviewer (never self-review).
       //   - Codex-built    => Critic skips its own Codex attempt, seats an Opus Critic.
       // The Auditor is always Opus and is never the implementer, so it needs no guard.
       const implementerModel = results[p.label].build && results[p.label].build.implementerModel;

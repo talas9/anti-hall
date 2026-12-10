@@ -21,7 +21,7 @@ fn has(p: &Parsed, name: &str) -> bool {
 
 /// The context of a run: flags first, then this process's environment and working directory.
 pub fn context(p: &Parsed) -> Result<(Ctx, String), String> {
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env: BTreeMap<String, String> = ah_core::envsnap::process_vars().collect();
     let home = flag(p, "home")
         .or_else(|| env.get(defaults::env_name("home")).cloned())
         .or_else(|| env.get(defaults::env_name("home_alt")).cloned())

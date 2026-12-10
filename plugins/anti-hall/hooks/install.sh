@@ -322,6 +322,39 @@ rollback_install() {
   fi
   published_engine=0; published_hook=0; published_marker=0
 }
+link_installed() {
+  rel=$(c paths.local_bin)
+  [ -n "$rel" ] && [ -d "$HOME/$rel" ] || return 0
+  sf=$base/$(c install.settings_file)
+  if [ -f "$sf" ]; then
+    setting=$(c paths.link_setting)
+    [ -n "$setting" ] || return 0
+    # Match only this top-level section and direct member, including in pretty-printed settings.
+    if awk -v section="\"${setting%%.*}\"" -v key="\"${setting#*.}\"" '
+      {
+        while (match($0, /"([^"\\]|\\.)*"|[][{}:,]|[[:alnum:].+-]+/)) {
+          token = substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH)
+          if (token == "{" || token == "[") {
+            if (depth == 1) active = (token == "{" && prev == ":" && member == section)
+            depth++
+          } else if (token == "}" || token == "]") {
+            depth--
+            if (depth < 2) active = 0
+          } else if (token == ":") member = prev
+          else if (active && depth == 2 && prev == ":" && member == key)
+            off = (tolower(token) ~ /^(false|0|"[[:space:]]*(false|off|no|0)[[:space:]]*")$/)
+          prev = token
+        }
+      }
+      END { exit !off }
+    ' "$sf"; then
+      return 0
+    fi
+  fi
+  for name in "$engine_name" "$hook_name"; do
+    [ ! -f "$bindir/$name" ] || ln -s "$bindir/$name" "$HOME/$rel/" 2>/dev/null || :
+  done
+}
 verify_install() {
   env "$(c env.plugin_root)=$root" "$bindir/$engine_name" "$(v launcher.cli_doctor_verb)" "$(v install.check_flag)" >>"$log" 2>&1
 }
@@ -416,6 +449,7 @@ if [ "$kept" -eq 1 ]; then
     if [ "$verbose" -eq 1 ]; then "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock" -v || fail verification_failed
     else "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock" || fail verification_failed; fi
     verify_install || fail verification_failed
+    link_installed
     exit 0
   fi
   say "skip why=engine_kept_no_client"
@@ -424,6 +458,7 @@ fi
 printf '%s %s %s %s\n' "$version" "$sha" "$esha" "$hsha" >"$marker"
 published_marker=1
 verify_install || fail verification_failed
+link_installed
 # remember this engine as the expected one (the thin client owns the integrity record); best effort
 [ ! -x "$bindir/$hook_name" ] || AH_ENGINE_DIR=$state "$bindir/$hook_name" --plugin-root "$root" integrity record </dev/null >/dev/null 2>&1
 say "installed version=$version triple=$triple path=$bindir"

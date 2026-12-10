@@ -89,6 +89,10 @@ value = "--fix"
 doc = "Go past the usual skip: `gh poll` polls now, `handovers index` rebuilds every day, `devswarm register-primary` overrides the existing registration."
 value = "--force"
 
+[flag.owner-force]
+doc = "Run a refused engine call once because the owner asked for it in chat (an agent adds it after the verb; the engine removes it before the call is judged or run, and it works only with a one-shot grant minted for that exact call). Setting: `owner_force.flag`."
+value = "--owner-force"
+
 [flag.for]
 doc = "How long a runtime switch stays on (`ctl profile on --for 10m`: a number with an optional ms, s, m or h suffix; a bare number is seconds)."
 value = "--for"
@@ -392,7 +396,7 @@ value = "--steps-file"
 [docs.external_flags]
 # --unknown is the synthetic outer wrapper option in the shared-grammar conformance fixture.
 doc = "Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol), to the thin client (`ah-hook`), or to synthetic external wrappers in parser conformance fixtures, so the flag drift test does not ask for a `[flag.*]` entry."
-value = ["--activate", "--body", "--body-file", "--notes", "--title", "--allow-empty", "--builtin", "--detach", "--doctor", "--exact", "--help", "--split-string", "--ignored", "--is-ancestor", "--model", "--no-concurrent-recompilation", "--no-concurrent-sparkplug", "--nocapture", "--porcelain", "--reparent-children", "--repo", "--squash", "--system-prompt", "--verify", "--version", "--amend", "--bare", "--config", "--engine", "--socket", "--state", "--require-token", "--first-parent", "--unknown", "--resume"]
+value = ["--activate", "--body", "--body-file", "--notes", "--title", "--allow-empty", "--builtin", "--detach", "--doctor", "--exact", "--help", "--split-string", "--ignored", "--is-ancestor", "--model", "--no-concurrent-recompilation", "--no-concurrent-sparkplug", "--nocapture", "--porcelain", "--reparent-children", "--repo", "--squash", "--system-prompt", "--verify", "--version", "--amend", "--bare", "--config", "--config-env", "--engine", "--socket", "--state", "--require-token", "--first-parent", "--unknown", "--resume", "--exec", "--upload-pack", "--no-plugin"]
 
 
 [flag.key]

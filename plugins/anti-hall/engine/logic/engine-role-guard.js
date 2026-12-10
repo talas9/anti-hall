@@ -1,23 +1,103 @@
-// check = "engine-role-guard" (PreToolUse on Bash; engine-only, no Node twin). Refuses an `ah-engine` command that the caller's
-// role may not run, per roles.matrix: a subagent from the payload, a workspace child from the environment. The command line
-// enforces the same matrix for what the environment alone proves. Texts, the matrix and the switch: roles.toml.
+// check = "engine-role-guard" (PreToolUse on Bash; engine-only, no Node twin). Refuses an engine command that the caller's role may
+// not run, per roles.matrix: a subagent from the payload, a workspace child from the environment. The command line enforces the same
+// matrix for what the environment alone proves. Engine calls are found after shell normalisation (roles.engineCalls: quotes, escapes,
+// variables the command assigns, wrappers, `sh -c`, `eval`, `$(...)`), never on literal text. Texts, the matrix and the switch: roles.toml; the owner-force settings: owner_force.toml.
 'use strict';
 
 function decide(p, opts) {
   if (!ah.settings.bool('roles.sw_guard') || ah.settings.skipped(ah.cfg('roles.guard_name'))) return 'allow';
   var cmd = p && p.tool_input && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
-  if (cmd.indexOf(ah.cfg('roles.engine_bin')) < 0) return 'allow';
+  if (cmd.trim() === '') return 'allow';
+  var calls = roles.invocations(cmd), norm = roles.engineCalls(cmd);
+  if (calls.length === 0 && norm.length === 0) return 'allow';
+  var block = function (why) { return { exact: { code: 2, out: text.blockJson(why), err: '' } }; };
+  var force = ah.settings.bool('owner_force.sw_main');
+  if (force) {
+    // owner force: an agent's Bash call never feeds the engine a hook event, whatever the event (the real hook launcher never runs as a
+    // Bash tool call; a forged typed prompt would be forged owner consent)
+    for (var h = 0; h < norm.length; h++) if (norm[h].hook) return block(ah.cfg('owner_force.msg_hook_refused'));
+    // a call the shell builds at run time (its program or verb a variable or a substitution) that is a forced or hook call: the
+    // guard cannot read what it would mint for or feed, so it refuses it
+    for (var d = 0; d < norm.length; d++) {
+      var n = norm[d];
+      if (n.dynamic && (n.verb === null ? roles.forceRelevant(n.args) : true)) return block(ah.cfg('owner_force.msg_dynamic'));
+    }
+  }
   var role = roles.detect(p, opts && opts.host);
-  var calls = roles.invocations(cmd);
-  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent)
-  var hh = calls.length > 0 ? spawn.harness() : null;
-  if (hh !== null && hh.ownerAgentLock === true) {
-    var used = roles.guardedEnvUse(cmd);
-    if (used !== null) return { exact: { code: 2, out: text.blockJson(text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: used })), err: '' } };
+  var child = role === ah.cfg('owner_force.child_role');
+  var tail = function (forced) { return roles.forceText(child ? 'owner_force.msg_child' : forced ? 'owner_force.msg_no_grant' : 'owner_force.msg_hint'); };
+  // an engine call only normalisation finds (quotes or escapes in the program, a variable it assigns): judged like any other, but
+  // never minted for (its words need not be the command line's argv), so a forced one is refused with the way to spell it
+  var literal = {};
+  for (var c = 0; c < calls.length; c++) literal[calls[c].verb] = (literal[calls[c].verb] || 0) + 1;
+  for (var m = 0; m < norm.length; m++) {
+    var x = norm[m];
+    if (x.verb === null || x.dynamic) continue;
+    if (literal[x.verb] > 0) { literal[x.verb]--; continue; }
+    var xForced = x.args.indexOf(roles.forceFlag()) >= 0;
+    if (force && xForced) return block(ah.cfg('owner_force.msg_dynamic'));
+    var xWhy = roles.refusal(role, x.verb, roles.forceStrip(x.args));
+    if (xWhy !== null) return block(xWhy + ' ' + tail(xForced));
   }
+  // every refusal first, the flag removed before anything is judged (`mesh --owner-force dump` is the owner-level dump)
+  var refusals = [], forced = 0;
   for (var i = 0; i < calls.length; i++) {
-    var why = roles.refusal(role, calls[i].verb, calls[i].args);
-    if (why !== null) return { exact: { code: 2, out: text.blockJson(why), err: '' } };
+    var isForced = calls[i].args.indexOf(roles.forceFlag()) >= 0;
+    if (isForced) forced++;
+    var args = roles.forceStrip(calls[i].args);
+    var judged = roles.judge(role, calls[i].verb, args);
+    refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: judged.why, viaAllow: judged.viaAllow });
   }
-  return 'allow';
+  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent).
+  // Defence in depth on the command TEXT only (quoting, variables and script files get past it): the command line's role gate reads the
+  // installed plugin whatever root a call names (#1282), which is what holds
+  // Every harness applies the same text checks to an installer call (mesh_write.roles_installer_verbs, through ah-hook or ah-engine):
+  // it records the plugin root its caller names, and every Bash call this hook sees is an agent's (#1282 R7)
+  var hh = calls.length > 0 ? spawn.harness() : null;
+  var installers = ah.cfg('mesh_write.roles_installer_verbs');
+  var installer = calls.concat(norm).some(function (k) { return k.verb !== null && installers.indexOf(k.verb) >= 0; });
+  var textCheck = installer || (hh !== null && hh.ownerAgentLock === true);
+  var envUsed = textCheck ? roles.guardedEnvUse(cmd) : null;
+  // and one that carries a flag choosing which plugin's files the command runs on (--plugin-root; the same defence in depth)
+  var flagUsed = textCheck && envUsed === null ? roles.guardedFlagUse(cmd) : null;
+  var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed })
+    : flagUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_flag_refused'), { name: flagUsed }) : null;
+  // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window).
+  // Every refusal is judged before anything is minted: a refused call without the flag, or a child (it asks its Primary), blocks the
+  // command and spends nothing. The variable refusal stands aside only when every engine call is forced. Then ONE mint covers every
+  // refused forced call of the command (one prompt, one owner command); a forced call the hook allows for any other reason is never
+  // minted for, so a needless flag spends nothing. A forced call allowed ONLY by the harness's `[role] agent_owner_allow` joins the
+  // same batch: the command line re-judges it and refuses it when its role lookup fails (`require_resolved_lookup`, a timeout under
+  // load), and the grant lets the owner's call through then. It joins only while the whole batch fits the cap, and alone it is minted
+  // best effort: no prompt (or a spent one) mints nothing and the hook still allows it. A lifted call minted alone spends the prompt's
+  // one consent (owner_force.mints_per_prompt) even when the command line would have resolved it: the hook cannot know that. If the
+  // combined mint fails, the needed calls are minted again without it.
+  if (envWhy !== null) {
+    // an installer call only normalisation finds (`"ah-hook" install`): no literal call to judge, refused as it stands
+    if (refusals.length === 0) return block(envWhy + ' ' + tail(false));
+    for (var e = 0; e < refusals.length; e++) if (child || !refusals[e].forced) return block(envWhy + ' ' + tail(forced > 0));
+  }
+  var need = [], lifted = [];
+  for (var j = 0; j < refusals.length; j++) {
+    var r = refusals[j];
+    if (r.why === null && envWhy === null) {
+      if (r.forced && r.viaAllow && !child) lifted.push(r);
+      continue;
+    }
+    if (child || !r.forced) return block((r.why !== null ? r.why : envWhy) + ' ' + tail(r.forced));
+    need.push(r);
+  }
+  var cap = Math.min(ah.cfgNum('owner_force.max_calls_per_command'), ah.cfgNum('owner_force.max_grants'));
+  if (need.length === 0) {
+    if (lifted.length > 0 && lifted.length <= cap) roles.forceMintBatch(p, lifted);
+    return 'allow';
+  }
+  var first = (need[0].why !== null ? need[0].why : envWhy);
+  if (need.length > cap) return block(first + ' ' + text.render(ah.cfg('owner_force.msg_split'), { count: String(need.length), max: String(cap), flag: roles.forceFlag() }));
+  var withLifted = lifted.length > 0 && need.length + lifted.length <= cap;
+  if (roles.forceMintBatch(p, withLifted ? need.concat(lifted) : need)) return 'allow';
+  // a mint is all or none, and a lifted call is best effort: when the combined one fails (a lifted call the prompt does not mention or
+  // the narrowed verbs do not cover), retry with only the needed calls so the owner's refused forced calls are never locked out by it
+  if (withLifted && roles.forceMintBatch(p, need)) return 'allow';
+  return block(first + ' ' + tail(true));
 }

@@ -443,7 +443,7 @@ pub(crate) fn plan_ack(inv: &Inv, id: &str, rid: &str, ack_as_owner: bool, fresh
             ));
         }
     }
-    let reader = cursors::reader_key(ident::reader_nonce(home).as_deref());
+    let reader = cursors::reader_key(ident::reader_nonce_in(home, &inv.env).as_deref());
     // `(rec.reader || null) !== (reader || null)`: a truthy reader that is no string never matches
     let reader_matches = match rec.get("reader") {
         None | Some(OVal::Null | OVal::Bool(false)) => reader.is_none(),

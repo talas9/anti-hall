@@ -3,6 +3,7 @@
 //! transient or in-doubt outcome goes back to the caller, whose ledger decides (a writing op is never re-run blindly).
 use super::detect::{self, EnvMap};
 use super::load::Harness;
+use super::lookup_cache::{self, Session};
 use super::parse::{self, Parsed};
 use super::render;
 use super::runner::{RunSpec, Runner, at_least, parse_version};
@@ -92,12 +93,43 @@ fn action_id() -> String {
     format!("{t:x}-{:x}", N.fetch_add(1, Ordering::Relaxed))
 }
 
+fn event_hash(bytes: &[u8]) -> String {
+    let mut hash = crate::hex::sha256_hex(bytes);
+    hash.truncate(defaults::num("harness.event_hash_chars") as usize);
+    hash
+}
+
+fn worktree_hash(cwd: Option<&str>) -> Option<String> {
+    let cwd = std::path::Path::new(cwd?);
+    if !cwd.is_absolute() {
+        return None;
+    }
+    let cwd = cwd.canonicalize().ok()?;
+    let marker = defaults::text("gitcache.dot_git");
+    let root = cwd.ancestors().find(|dir| dir.join(marker).exists())?;
+    Some(event_hash(root.as_os_str().as_encoded_bytes()))
+}
+
 /// Run `req` against harness `h`.
 pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, sink: &dyn Sink) -> Outcome {
+    let session = lookup_cache::session_key(h, req.env);
+    let cache = (req.caller == Caller::Lookup).then_some("bypass");
+    run_attributed(h, table, req, runner, sink, session.as_ref(), cache)
+}
+
+fn run_attributed(
+    h: &Harness,
+    table: &Table,
+    req: &Request<'_>,
+    runner: &dyn Runner,
+    sink: &dyn Sink,
+    session: Option<&Session>,
+    cache: Option<&str>,
+) -> Outcome {
     let started = Instant::now();
     let out = run_inner(h, table, req, runner, 0);
     let outcome = out.kind.map_or_else(|| defaults::text("harness.word_ok").to_string(), |k| json!(k).as_str().unwrap_or_default().to_string());
-    sink.emit(&json!({
+    let mut event = json!({
         "ts": crate::isotime::iso(crate::health::now_ms() as i64),
         "harness": h.name,
         "op": req.op,
@@ -108,13 +140,30 @@ pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, s
         "latency_ms": started.elapsed().as_millis() as u64,
         "argv_len": out.argv.len(),
         "action_id": action_id(),
-    }));
+        "session_key": session.map(|key| event_hash(json!(key).to_string().as_bytes())),
+        "worktree_hash": worktree_hash(req.cwd.as_deref()),
+        "pid": std::process::id(),
+    });
+    if !out.ok {
+        let stderr = out.stderr.trim();
+        let error = if stderr.is_empty() { &out.detail } else { stderr };
+        if let Some(fields) = event.as_object_mut() {
+            fields.insert(
+                "error".into(),
+                json!(crate::health::scrub(error).chars().take(defaults::num("harness.event_error_chars") as usize).collect::<String>()),
+            );
+        }
+    }
+    if let Some(cache) = cache {
+        event["cache"] = json!(cache);
+    }
+    sink.emit(&event);
     out
 }
 
 /// `depth` counts the derive hops taken so far: a chain longer than the file has ops is a cycle the validator missed, refused
 /// instead of recursing until the stack overflows.
-fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
+pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
     let name = req.op;
     let f = &h.file;
     if !f.harness.active {
@@ -138,7 +187,7 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         }
         return base;
     }
-    let class = table.row(name).map_or(Class::Read, |r| r.class);
+    let class = table.row(name).map_or(Class::Read, |r| r.class_for(&h.name));
     if let Some(p) = op.parse.as_ref().filter(|p| p.format == Format::Sqlite) {
         let src = p.source.clone().unwrap_or_default();
         return match f.sources.get(&src).map(|s| sql::read(&src, s, req.env)) {
@@ -151,7 +200,55 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
             None => err(ErrorKind::Parse, src),
         };
     }
-    let rendered = match render::render(table, name, op, &req.args, &req.passthrough) {
+    let mut args = req.args.clone();
+    for (arg, source) in &op.resolve {
+        if depth >= f.ops.len() {
+            return err(ErrorKind::Refused, defaults::render("harness.err_derive_depth", &[("op", &name), ("name", &h.name)]));
+        }
+        let value = |v: &str| match super::validate::placeholder(v) {
+            Some((key, _)) => req.args.get(key).cloned(),
+            None => Some(v.to_string()),
+        };
+        let Some(read_args) = source.args.iter().map(|(k, v)| value(v).map(|v| (k.clone(), v))).collect::<Option<BTreeMap<_, _>>>() else {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        };
+        let read = run_inner(
+            h,
+            table,
+            &Request { op: &source.op, args: read_args, passthrough: Vec::new(), caller: Caller::Lookup, ..req.clone() },
+            runner,
+            depth + 1,
+        );
+        if !read.ok || read.truncated || read.capped {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        }
+        let rows: Vec<_> = read
+            .rows
+            .iter()
+            .filter(|row| {
+                source.matches.iter().all(|(field, wanted)| {
+                    value(wanted).is_some_and(|wanted| parse::first(row, field).and_then(|v| v.as_str().map(str::to_owned)).as_deref() == Some(wanted.as_str()))
+                })
+            })
+            .collect();
+        let resolved = match rows.as_slice() {
+            [row] => parse::first(row, &source.field).and_then(|v| v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_owned)),
+            _ => None,
+        };
+        let Some(resolved) = resolved else {
+            return err(ErrorKind::Refused, defaults::render("harness.err_resolve", &[("op", &name), ("arg", &arg)]));
+        };
+        args.insert(arg.clone(), resolved);
+    }
+    let retirement = match op.retire.as_ref().map(|policy| super::retire::prepare(h, table, req, runner, depth, policy)) {
+        Some(Ok(retirement)) => {
+            args.insert(defaults::text("harness.retire_id_arg").into(), retirement.selector.clone());
+            Some(retirement)
+        }
+        Some(Err(why)) => return err(ErrorKind::Refused, why),
+        None => None,
+    };
+    let rendered = match render::render(table, name, op, &args, &req.passthrough) {
         Ok(r) => r,
         Err((kind, why)) => return err(kind, why),
     };
@@ -175,6 +272,11 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
                 ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)]))
             };
         }
+    }
+    if let Some(retirement) = &retirement
+        && let Err(why) = retirement.record(defaults::text("harness.retire_pending"))
+    {
+        return err(ErrorKind::Refused, why);
     }
     let res = runner.run_env(
         &RunSpec {
@@ -224,8 +326,21 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     }
     if kind.is_some() && out.detail.is_empty() {
         out.detail = res.error.clone().unwrap_or_else(|| {
-            defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())])
+            let detail = op.parse.as_ref().and_then(|p| p.error_text.as_deref()).and_then(|paths| {
+                let doc = doc.as_ref()?;
+                paths.split('|').find_map(|p| parse::first(doc, p).and_then(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)))
+            });
+            defaults::render(
+                "harness.err_failed",
+                &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &detail.as_deref().unwrap_or(res.stderr.trim()))],
+            )
         });
+    }
+    if let Some(retirement) = retirement {
+        let state = if kind.is_none() { defaults::text("harness.retire_removed") } else { defaults::text("harness.retire_in_doubt") };
+        if let Err(why) = retirement.record(state) {
+            return Outcome { ok: false, kind: Some(ErrorKind::InDoubt), detail: why, ..out };
+        }
     }
     Outcome { ok: kind.is_none(), kind, ..out }
 }
@@ -264,6 +379,18 @@ pub fn lookup_in<'a>(
     lookup_fields(h, table, cwd, None, runner, sink)
 }
 
+/// Every row of read op `op` (target `{id}` = `target` when given), run as a [`Caller::Lookup`] on the known-location CLI under
+/// [`lookup_env`] with no working directory: the daemon's own question (the lineage Primary proof's session -> checkout check), never
+/// answered from a cache or the caller's environment. `None` when the op is unavailable, held or fails.
+pub fn lookup_rows(h: &Harness, table: &Table, op: &str, target: Option<&str>, runner: &dyn Runner, sink: &dyn Sink) -> Option<Vec<Value>> {
+    let env = lookup_env()?;
+    let args = target.map(|t| (defaults::text("harness.proof_target_arg").to_string(), t.to_string())).into_iter().collect();
+    let req = Request { op, args, passthrough: Vec::new(), caller: Caller::Lookup, env: &env, cwd: None, own_bin: false, known_bin_only: true };
+    let out = run_attributed(h, table, &req, runner, sink, None, Some("bypass"));
+    out.ok.then_some(out.rows)
+}
+
+/// A hook supplies its payload cwd to checks that omit one so the CLI resolves the caller's workspace.
 pub(super) fn lookup_fields<'a>(
     h: &'a Harness,
     table: &'a Table,
@@ -281,7 +408,8 @@ pub(super) fn lookup_fields<'a>(
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let read = || {
+                let session = caller.and_then(|env| lookup_cache::session_key(h, env));
+                let read = |cache: &str| {
                     let req = Request {
                         op,
                         args: BTreeMap::new(),
@@ -292,12 +420,12 @@ pub(super) fn lookup_fields<'a>(
                         own_bin: false,
                         known_bin_only: true,
                     };
-                    let out = run(h, table, &req, runner, sink);
+                    let out = run_attributed(h, table, &req, runner, sink, session.as_ref(), Some(cache));
                     out.ok.then(|| out.rows.into_iter().next()).flatten()
                 };
                 match caller {
-                    Some(caller) => super::lookup_cache::workspace_row(h, caller, cwd.as_deref(), table, op, read),
-                    None => read(),
+                    Some(caller) => super::lookup_cache::workspace_row(h, caller, cwd.as_deref(), table, op, session.as_ref(), read),
+                    None => read("bypass"),
                 }
             })
             .clone();

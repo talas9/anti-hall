@@ -3132,7 +3132,7 @@ value = "origin/"
 [devswarm_cli.rs_plan_dryrun]
 doc = "The five steps a respawn dry run prints. {id}, {wip_wait}, {park}, {handover}, {next}, {default}."
 value = [
-  "(a) send {id} \"commit and push WIP now\"; wait up to {wip_wait}s for a clean, pushed worktree",
+  "(a) send {id} \"commit and push WIP now\" (the replacement starts from the remote); wait up to {wip_wait}s for a clean, pushed worktree",
   "(b) if still dirty/unpushed: commit it to a new branch {park} and push it (abort on failure)",
   "(c) write {handover}",
   "(d) spawn {next} from {default} (step 1 merges the old work, then the remaining steps)",
@@ -3145,7 +3145,7 @@ value = "park/{branch}-<ts>"
 
 [devswarm_cli.rs_msg_child]
 doc = "The message respawn sends the child before replacing it. {branch}."
-value = "RESPAWN: the Primary is replacing this workspace with {branch}. Commit and push ALL your work now (`git add -A && git commit -m \"wip\" && git push -u origin HEAD`), then stop. Anything left uncommitted is parked on a new branch."
+value = "RESPAWN: the Primary is replacing this workspace with {branch}. Commit and push ALL your work now (`git add -A && git commit -m \"wip\" && git push -u origin HEAD`), then stop: the replacement starts from the remote, so a commit that is not pushed is lost to it. Anything left uncommitted is parked on a new branch."
 
 [devswarm_cli.rs_reason_worktree_error]
 doc = "The `reason` of the refusal when the worktree cannot be read while waiting for the child."

@@ -18,12 +18,19 @@ pub fn uid() -> u32 {
 }
 
 /// The home directory of this process's account in the password database (`getpwuid_r` of the real uid).
-/// An unknown sysconf size uses the configured fallback. ERANGE retries grow the buffer up to the configured cap.
-/// Missing entries and errors fail closed. The caller's HOME is never read.
+/// An unknown sysconf size uses the configured fallback (`limits.passwd_buf_bytes`). ERANGE retries grow the buffer up to the
+/// configured cap (`limits.passwd_buf_cap_bytes`). Missing entries and errors fail closed. The caller's HOME is never read.
 pub fn passwd_home() -> Option<String> {
-    // SAFETY: `sysconf` has no preconditions. An unknown size is handled by the configured fallback.
+    passwd_home_sized(crate::defaults::num("limits.passwd_buf_bytes") as usize, crate::defaults::num("limits.passwd_buf_cap_bytes") as usize)
+}
+
+/// [`passwd_home`] with the buffer sizes given: `initial` when sysconf reports no positive size, `cap` for every allocation. It
+/// reads no setting, so the lookup that finds the plugin root (whose settings are not loaded yet) passes the bootstrap sizes
+/// ([`crate::bootstrap::PASSWD_BUF_BYTES`]); a settings read there would re-enter `defaults::init` and recurse without end.
+pub fn passwd_home_sized(initial: usize, cap: usize) -> Option<String> {
+    // SAFETY: `sysconf` has no preconditions. An unknown size is handled by the `initial` fallback.
     let size = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
-    passwd_home_with(size, |buf| {
+    passwd_home_with(size, initial, cap, |buf| {
         // SAFETY: `passwd` is a plain C struct and zeroed storage is valid for this out-parameter.
         let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
         let mut out: *mut libc::passwd = std::ptr::null_mut();
@@ -41,9 +48,11 @@ pub fn passwd_home() -> Option<String> {
     })
 }
 
-fn passwd_home_with(size: libc::c_long, mut lookup: impl FnMut(&mut [u8]) -> Result<Option<String>, i32>) -> Option<String> {
-    let cap = crate::defaults::num("limits.passwd_buf_cap_bytes") as usize;
-    let size = usize::try_from(size).ok().filter(|n| *n > 0).unwrap_or_else(|| crate::defaults::num("limits.passwd_buf_bytes") as usize).min(cap);
+/// The buffer a passwd lookup fills.
+type LookupBuf = [u8];
+
+fn passwd_home_with(size: libc::c_long, initial: usize, cap: usize, mut lookup: impl FnMut(&mut LookupBuf) -> Result<Option<String>, i32>) -> Option<String> {
+    let size = usize::try_from(size).ok().filter(|n| *n > 0).unwrap_or(initial).min(cap);
     if size == 0 {
         return None;
     }
@@ -631,7 +640,7 @@ mod tests {
         let cap = crate::defaults::num("limits.passwd_buf_cap_bytes") as usize;
         assert!(initial < cap);
         let mut sizes = Vec::new();
-        let home = super::passwd_home_with(-1, |buf| {
+        let home = super::passwd_home_with(-1, initial, cap, |buf| {
             sizes.push(buf.len());
             if sizes.len() == 1 { Err(libc::ERANGE) } else { Ok(Some("/account/home".into())) }
         });
@@ -645,15 +654,15 @@ mod tests {
         let cap = crate::defaults::num("limits.passwd_buf_cap_bytes") as usize;
         let mut sizes = Vec::new();
         assert_eq!(
-            super::passwd_home_with((cap - 1) as libc::c_long, |buf| {
+            super::passwd_home_with((cap - 1) as libc::c_long, cap / 2, cap, |buf| {
                 sizes.push(buf.len());
                 Err(libc::ERANGE)
             }),
             None
         );
         assert_eq!(sizes, vec![cap - 1, cap]);
-        assert_eq!(super::passwd_home_with(-1, |_| Err(libc::EIO)), None);
-        assert_eq!(super::passwd_home_with(-1, |_| Ok(None)), None);
+        assert_eq!(super::passwd_home_with(-1, cap / 2, cap, |_| Err(libc::EIO)), None);
+        assert_eq!(super::passwd_home_with(-1, cap / 2, cap, |_| Ok(None)), None);
     }
 
     #[test]

@@ -1086,6 +1086,11 @@ pub fn set_call_env(env: &crate::reqenv::RequestEnv) {
     CALL_ENV.with(|e| *e.borrow_mut() = env.clone());
 }
 
+/// The environment [`set_call_env`] last named on this thread (the request the checks of this thread are answering).
+pub fn call_env() -> crate::reqenv::RequestEnv {
+    CALL_ENV.with(|e| e.borrow().clone())
+}
+
 /// Whether `name` is risk-weighted (`script.failure_risk_weighted`) and `payload` is a call outside every hold class of
 /// `dispatch.capacity_hold` (a push, a merge, a delete, a deploy ...): a read-only or reversible call. Only a call of a tool the
 /// hold rules read (`dispatch.capacity_hold.tools`) is judged; any other stays with the check's failure mode.
@@ -1430,7 +1435,7 @@ pub fn call_fn(name: &str, func: &str, args: &Value) -> Option<Value> {
     if defaults::num("script.enabled") == 0 {
         return None;
     }
-    let env = RequestEnv::from_pairs(std::env::vars());
+    let env = RequestEnv::from_pairs(ah_core::envsnap::process_vars());
     let st = Settings::from_env(&env);
     let (libs, own) = resolve(name, &st.home)?;
     let key = format!("{name}#{func}");
@@ -1525,9 +1530,11 @@ pub fn deadline_grace_ms(check: &str) -> u64 {
 /// entry as a drop (`diagnostics.drop_reason_check_cut`), so an open guard's allow here cannot hide the block it might have given.
 pub fn cut(name: &str, event: &str) -> Verdict {
     let at_cap = crate::deadline::cap_passed();
-    crate::failopen::note(defaults::text("fail_open.reason_deadline"), name, event);
     crate::discard::note("script_deadline", &defaults::render("script.msg_deadline_cut", &[("check", &name), ("event", &event)]));
     let v = unanswered(name, event);
+    if !matches!(v, Verdict::Block(_)) {
+        crate::failopen::note(defaults::text("fail_open.reason_deadline"), name, event);
+    }
     let outcome = if at_cap {
         crate::deadline::note_cap_cut();
         defaults::text("diagnostics.deadline_cut_outcome_unsure")
@@ -1606,6 +1613,9 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
                 })
             };
             let out = held_or(name, js);
+            // a check asks its evidence walk questions inside its own call: the walk dies with the call instead of staying on this
+            // worker until its next walk (unaccounted once the cache entry's idle time ends)
+            evidence_walk::release_thread_walk();
             was_cut = out.is_err() && pool.past_request();
             timed_out = out.is_err() && matches!(Trip::of(pool.deadline.trip.load(Ordering::Relaxed)), Some(Trip::Cpu | Trip::Wall)); // a limit of its own, not the client's deadline
             starved = out.is_err() && Trip::of(pool.deadline.trip.load(Ordering::Relaxed)) == Some(Trip::Wall); // waited for a core, used no CPU

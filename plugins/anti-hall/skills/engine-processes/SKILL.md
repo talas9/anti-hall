@@ -5,7 +5,7 @@ description: "Use when a warning names an orphaned process, a stuck agent, heavy
 
 # Process, resource and disk watch
 
-Leftover processes, runaway CPU or memory and low disk space.
+Leftover processes, runaway CPU or memory, low disk.
 
 ## Verbs
 

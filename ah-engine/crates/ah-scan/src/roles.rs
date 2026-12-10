@@ -7,7 +7,8 @@
 //! declare a narrower role in `ANTIHALL_ROLE`; it can never widen what the environment allows.
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
-use ah_harness::harness::detect::{RequestHarness, for_request_current};
+use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli, for_request_current_in};
+pub use ah_harness::harness::lineage::ChainHarness;
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +51,16 @@ pub fn names() -> Vec<&'static str> {
 /// What the harness serving this request says about the caller. Role and identity come from the harness file (#1106); an op-backed
 /// answer runs the seam's read-only lookup, an env-only one (DevSwarm) runs no op.
 fn resolve(env: &RequestEnv) -> RequestHarness {
-    for_request_current(&env.to_map())
+    let mut map = env.to_map();
+    match env.peer_pid() {
+        // a daemon request: the ancestry walk starts at the sender (0 = unknown, an agent)
+        Some(pid) => {
+            map.insert(defaults::text("request_env.peer_pid_key").to_string(), pid.to_string());
+            for_request_current(&map)
+        }
+        // the command line, in the caller's own process
+        None => for_request_current_cli(&map),
+    }
 }
 
 /// Whether the caller is inside a child workspace: the serving harness's answer, or, when no harness serves the call (none
@@ -67,6 +77,86 @@ fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
     } else {
         env.get(defaults::text("roles.builder_env")).map(str::to_string).unwrap_or_default()
     }
+}
+
+/// Owner force: why a prompt delivered with the daemon request environment `env` (its sender named, see [`resolve`]) from the
+/// session directory `cwd` (the payload's) is not the owner's consent, as the label key of the refusal; `None` when the caller is the
+/// main session or a harness's Primary, the same resolution the command-line gate makes (which runs its lookups in the caller's own
+/// directory: a lookup such as Orca's `worktree current` answers for the directory it runs in, so the daemon runs it in the
+/// session's). A workspace child, a harness child, an unresolved caller, an incomplete environment and a declared role narrower than
+/// an owner role never give consent.
+pub fn consent_refusal(env: &RequestEnv, cwd: Option<&str>) -> Option<&'static str> {
+    consent_refusal_with(env, cwd, &consent_resolve)
+}
+
+/// Whether this process's settings ARE the installed plugin's (#1282): an install record names a root and the active snapshot was
+/// read from it. The daemon asks this: a hook request's plugin-root variable can move its settings to another root (`cfgstore`
+/// offer_root, then the watcher's reload).
+pub fn daemon_on_installed_root() -> bool {
+    crate::bootstrap::owner_installed_root().is_some_and(|i| defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, &i)))
+}
+
+/// The harness resolution of owner-force consent, daemon side (#1282): the INSTALLED plugin's harness files whenever the daemon's
+/// settings were moved to another root, so a copy a hook request named cannot make a child's prompt count as the Primary's. The
+/// running plugin's files when they are the installed ones (one cached registry), and when no install record exists (owner force
+/// is the way past the fail-closed owner lock, so it is not failed closed itself: a residual, see #1282).
+pub fn consent_resolve(map: &ah_harness::harness::detect::EnvMap, cwd: Option<&str>) -> RequestHarness {
+    consent_resolve_in(crate::bootstrap::owner_installed_root().as_deref(), map, cwd)
+}
+
+/// [`consent_resolve`] with the installed root given (`None`: no install record).
+pub fn consent_resolve_in(installed: Option<&std::path::Path>, map: &ah_harness::harness::detect::EnvMap, cwd: Option<&str>) -> RequestHarness {
+    match installed {
+        Some(root) if !defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, root)) => {
+            crate::metrics::bump("owner_force_installed_root", &[]);
+            let reg = ah_harness::harness::load::current_readonly_for(root, crate::bootstrap::owner_lkg_dir().as_deref());
+            ah_harness::harness::detect::for_request_with_cwd(
+                &reg,
+                map,
+                cwd,
+                &ah_harness::harness::runner::System::configured(),
+                &ah_harness::harness::tele::FileSink,
+            )
+        }
+        _ => for_request_current_in(map, cwd),
+    }
+}
+
+/// [`consent_refusal`] with the harness resolution given (`resolve(request environment map, session directory)`): the daemon passes
+/// the running plugin's harnesses ([`for_request_current_in`]); a test passes the shipped harness files with a stub host CLI.
+pub fn consent_refusal_with(
+    env: &RequestEnv,
+    cwd: Option<&str>,
+    resolve: &dyn Fn(&ah_harness::harness::detect::EnvMap, Option<&str>) -> RequestHarness,
+) -> Option<&'static str> {
+    if env.is_incomplete() {
+        return Some("owner_force.reason_unresolved");
+    }
+    let mut map = env.to_map();
+    map.insert(defaults::text("request_env.peer_pid_key").to_string(), env.peer_pid().unwrap_or(0).to_string());
+    consent_refusal_for(env, &resolve(&map, cwd.filter(|c| !c.is_empty())))
+}
+
+/// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
+pub fn consent_refusal_for(env: &RequestEnv, h: &RequestHarness) -> Option<&'static str> {
+    if env.is_incomplete() {
+        return Some("owner_force.reason_unresolved");
+    }
+    // a detection tie (several harnesses matched, none named) is no failed lookup: its own label, which the role-lookup fallback
+    // never reuses (owner_force.primary_reuse_ms covers a lookup that gave no answer, not an ambiguous harness)
+    if h.role_unresolved && h.name.is_none() && !h.tie.is_empty() {
+        return Some("owner_force.reason_tie");
+    }
+    if h.role_unresolved {
+        return Some("owner_force.reason_unresolved");
+    }
+    if h.is_child || in_workspace(env, h) {
+        return Some("owner_force.reason_child");
+    }
+    if !defaults::list("roles.owner_roles").contains(&role_for(env, h)) {
+        return Some("owner_force.reason_not_primary");
+    }
+    None
 }
 
 /// The role of a command-line caller, from its environment.
@@ -88,6 +178,14 @@ pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
     }
 }
 
+/// A call whose only arguments are help requests (`roles.help_args`): the engine prints usage and nothing else, so no role and no
+/// owner-verb lock refuses it. This is the command-line twin of `roles.helpOnly` in `engine/logic/lib/00-core.js` (the hook judge):
+/// both read the same list and must change together.
+pub fn help_only(args: &[String]) -> bool {
+    let help = defaults::list("roles.help_args");
+    !args.is_empty() && args.iter().all(|a| help.contains(&a.as_str()))
+}
+
 fn has_owner_argument(r: &Row, args: &[String]) -> bool {
     let is_owner_arg = |a: &str| r.owner_args.contains(&a);
     // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
@@ -101,6 +199,14 @@ fn owner_level(r: &Row, args: &[String]) -> bool {
     has_owner_argument(r, args) || r.roles.iter().all(|role| owner_roles.contains(role))
 }
 
+fn owner_hint(verb: &str, mut refusal: String) -> String {
+    if defaults::list("mesh_write.roles_afk_hint_verbs").contains(&verb) {
+        refusal.push(' ');
+        refusal.push_str(defaults::text("mesh_write.roles_msg_afk_hint"));
+    }
+    refusal
+}
+
 /// Whether `role` may run `verb` with `args`, and the refusal text when not. A verb with no row is not this module's to
 /// judge (an unknown verb fails elsewhere); the switch `context.roleGuard` is read by the caller.
 pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Result<(), String> {
@@ -110,6 +216,9 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
+    if help_only(args) {
+        return Ok(());
+    }
     let owner = has_owner_argument(&r, args);
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
@@ -119,7 +228,10 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
     let owner_level = owner_level(&r, args);
     if !r.roles.contains(&role) || (owner && !owner_roles.contains(&role)) || (owner_level && h.require_resolved_lookup && !h.is_primary()) {
         let why = if owner { defaults::text("roles.msg_why_owner") } else { defaults::text("roles.msg_why_other") };
-        return Err(defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]));
+        return Err(owner_hint(
+            verb,
+            defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]),
+        ));
     }
     if r.self_only.contains(&role) {
         let me = own_id(env, h);
@@ -201,32 +313,413 @@ pub fn caller_is_agent(env: &RequestEnv) -> bool {
 }
 
 /// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
-fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args))
+/// `proven` asks the daemon's lineage Primary proof (asked only for a listed form while the harness's proof is active).
+fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> bool {
+    lock_applies(verb, args, h, agent).is_some_and(|r| !agent_owner_allowed(&r, verb, args, h, proven))
 }
 
-/// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
-/// operator (`agent` false) keeps them.
+/// The row of `verb` when the owner-verb lock applies to this call (`[role] owner_agent_lock`, an agent caller, an owner-level call).
+fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Option<Row> {
+    if !(h.owner_agent_lock && agent) || help_only(args) {
+        return None;
+    }
+    row(verb).filter(|r| owner_level(r, args))
+}
+
+/// Whether the owner-verb lock would refuse this call and the harness's allow list alone lifts it (`[role] agent_owner_allow` for a
+/// Primary resolved by `require_resolved_lookup`; under an active lineage proof `[role] proven_primary_verbs`, see below). The
+/// PreToolUse guard's twin is `roles.judge(...).viaAllow`, the same condition. This function has no runtime caller (the hook is a
+/// script and decides in JS); it is the tested twin that pins the condition the script mirrors. Such a forced call gets a one-shot
+/// grant at the hook ([`crate::ownerforce`]): the command line re-judges it and refuses it when the role lookup fails
+/// (`require_resolved_lookup`, a timeout under load) or the proof does, and the grant lets it run.
+///
+/// Under an active lineage proof the hook cannot run the daemon's process proof, so this twin takes it as given (`proven` true): any
+/// caller that is neither a child nor unresolved and names a listed form passes the hook, and the command line asks the daemon and
+/// refuses an unproven one. An unresolved caller's forced call is a plain refusal that needs the owner's grant. A lift at the hook mints a grant only for a forced call backed by a typed owner prompt, so it opens nothing by itself.
+pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
+    allowed_via_owner_allowlist_proven(verb, args, h, agent, &|| true)
+}
+
+/// [`allowed_via_owner_allowlist`] with the lineage Primary proof's answer (`proven`, asked only while the harness's proof is active).
+pub fn allowed_via_owner_allowlist_proven(verb: &str, args: &[String], h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> bool {
+    lock_applies(verb, args, h, agent).is_some_and(|r| agent_owner_allowed(&r, verb, args, h, proven))
+}
+
+/// Whether the harness lets a Primary agent run this owner-level call despite the lock. The call is owner-level only through owner
+/// arguments, and every owner argument it carries is listed as `"verb arg"`. While the harness's lineage proof is active on this
+/// system (`[role] primary_proof`, #1141) the list is `[role] proven_primary_verbs` and the Primary must be PROVEN by the daemon's
+/// process proof (`proven`; a lookup child stays refused); the role lookup, which answers for a caller-chosen directory, is not
+/// enough, and an unresolved caller is never lifted. Otherwise the list is `[role] agent_owner_allow` and the Primary is the role
+/// lookup's (`require_resolved_lookup`, not child, not unresolved). Anything else stays locked.
+fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness, proven: &dyn Fn() -> bool) -> bool {
+    let list = if h.proof_active { &h.proven_primary_verbs } else { &h.agent_owner_allow };
+    let present: Vec<&str> = r.owner_args.iter().copied().filter(|o| args.iter().any(|a| a == o)).collect();
+    // an owner verb with no owner argument is owner-level by its roles alone: never covered
+    let listed = has_owner_argument(r, args) && !present.is_empty() && present.iter().all(|o| list.iter().any(|e| e.split_whitespace().eq([verb, *o])));
+    // the form is checked first: an unlisted form never costs a daemon round trip
+    listed && if h.proof_active { !h.is_child && !h.role_unresolved && proven() } else { h.require_resolved_lookup && h.is_primary() }
+}
+
+/// Refuses an owner-level verb to an agent caller of a harness that locks them (only the hardened process proof lifts a listed form).
+/// A human operator (`agent` false) keeps them.
 pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
-    if agent_owner_locked(verb, args, h, agent) { Err(defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])) } else { Ok(()) }
+    check_agent_owner_lock_proven(verb, args, h, agent, &|| false)
 }
 
-/// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
-pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
+/// [`check_agent_owner_lock`] with the lineage Primary proof's answer (`proven`).
+pub fn check_agent_owner_lock_proven(verb: &str, args: &[String], h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), String> {
+    if agent_owner_locked(verb, args, h, agent, proven) {
+        Err(owner_hint(verb, defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])))
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether `verb` with `args` is an owner-only form for every agent caller under every harness (`roles.agent_owner_forms`, #1282
+/// R7): one of the verb's listed arguments is present (`--flag` or `--flag=value`), or `roles.agent_owner_home_verbs` names the
+/// folder the verb writes under the working directory and `at_home(folder)` (asked only then) says that write lands in the
+/// account's home.
+pub fn agent_owner_form(verb: &str, args: &[String], at_home: &dyn Fn(&str) -> bool) -> bool {
+    let Some(listed) = defaults::raw("roles.agent_owner_forms").get(verb).and_then(V::as_array) else { return false };
+    let flags: Vec<&str> = listed.iter().filter_map(V::as_str).collect();
+    let named = args.iter().any(|a| flags.iter().any(|f| a == f || a.strip_prefix(f).is_some_and(|rest| rest.starts_with('='))));
+    named || defaults::raw("roles.agent_owner_home_verbs").get(verb).and_then(V::as_str).is_some_and(at_home)
+}
+
+/// Refuses an [`agent_owner_form`] call to an agent caller (`agent`: the ancestry walk or an agent marker, whatever the harness); a
+/// human operator keeps it. The refusal goes through owner force like every other ([`forced_gate`]). Judged on the active config,
+/// so only for a gate that runs on the installed plugin; see [`check_agent_owner_form_in`].
+pub fn check_agent_owner_form(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    check_agent_owner_form_in(verb, args, agent, at_home, true)
+}
+
+/// The verb that rewrites the host's own global hook file, the source of the installed plugin root the role gate trusts. A
+/// structural name of the engine's command line (never a tunable): when the gate has no trusted plugin config it cannot read which
+/// forms are owner-only, so every call of this verb is (see [`check_agent_owner_form_in`]).
+const HOOK_WRITER_VERB: &str = "install-codex";
+
+/// [`check_agent_owner_form`] for a gate that may not trust the config it reads (`trusted` false: the install record is stale, or
+/// there is none and the gate runs on a root a flag, a variable or the cache chose rather than the host's live hook root, #1282 R9). `roles.agent_owner_forms` is read from
+/// whatever plugin root the call runs on, and a key an old plugin lacks (or an empty table) reads as "no owner form", so a caller
+/// who chose that root would pass `install-codex --global --root /evil`. With such a gate the config is therefore not asked:
+/// an agent caller is refused every form of the hook-writing verb ([`HOOK_WRITER_VERB`]), whatever any config lists.
+pub fn check_agent_owner_form_in(verb: &str, args: &[String], agent: bool, at_home: &dyn Fn(&str) -> bool, trusted: bool) -> Result<(), String> {
+    if !agent {
+        return Ok(());
+    }
+    let refused = if trusted { agent_owner_form(verb, args, at_home) } else { verb == HOOK_WRITER_VERB };
+    if !refused {
+        return Ok(());
+    }
+    // a gate that cannot trust its config names no form (`--global` would be wrong advice: every form is refused until the record is refreshed)
+    Err(defaults::render(if trusted { "roles.msg_agent_owner_form" } else { "roles.msg_agent_owner_form_untrusted" }, &[("verb", &verb)]))
+}
+
+/// Whether `folder` under the process's working directory is the same directory as `folder` under the account's home
+/// ([`crate::bootstrap::owner_home`]), judged on canonical paths, so a link to the home's folder counts; or, when the working
+/// directory has no such folder yet, whether the working directory is the home itself.
+pub fn writes_owner_home(cwd: &std::path::Path, home: &std::path::Path, folder: &str) -> bool {
+    let here = cwd.join(folder);
+    if std::fs::symlink_metadata(&here).is_ok() {
+        // a link whose target is missing still writes there: compare the link's target too
+        let target = std::fs::read_link(&here).ok().map(|t| if t.is_absolute() { t } else { cwd.join(t) });
+        return crate::bootstrap::same_root(&here, &home.join(folder)) || target.is_some_and(|t| crate::bootstrap::same_root(&t, &home.join(folder)));
+    }
+    crate::bootstrap::same_root(cwd, home)
+}
+
+/// [`writes_owner_home`] for this process.
+fn cwd_writes_owner_home(folder: &str) -> bool {
+    let cwd = std::env::current_dir().ok();
+    cwd.zip(crate::bootstrap::owner_home()).is_some_and(|(c, h)| writes_owner_home(&c, &h, folder))
+}
+
+/// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
+/// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
+/// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
+/// call ([`crate::ownerforce`]), and the call runs only with one. `proven(harness)` asks the daemon's lineage Primary proof of this
+/// process ([`crate::primproof`]; no daemon = not proven). The caller runs the verb with the flag removed.
+///
+/// Who is an agent never depends on the environment (#1141): the ancestry walk always runs, and when this process's real chain runs
+/// under a harness's signed lineage chain ([`ah_harness::harness::lineage::harness_of_chain`]) that harness's role rules apply even
+/// when the environment detects another one, none (`env -i`) or switches it off (its kill variable).
+///
+/// Which plugin's files judge the call never depends on the caller either (#1282): the gate runs on the INSTALLED plugin root (the
+/// engine's own install record in the account's state directory, [`crate::bootstrap::owner_installed_root`]), never on the root a
+/// `--plugin-root` flag, a plugin-root variable or a state directory override chose; the verb itself still runs on that root
+/// afterwards. The harness files, the matrix, the lock and proof keys, the owner-force and proof reply texts and the pristine twins
+/// are all read from it. The record is trusted only while it still names the host's live hook root ([`crate::bootstrap::recorded_root`],
+/// read at every gate call); a record naming any other root fails closed. With no install record (missing or broken; a broken one is
+/// warned about on every read) the gate fails closed too ([`fail_closed`]: the served harness's lock on, its proof off): a record is
+/// only ever written by an owner-run install or update (#1272), and a record with no manifest pin (an older one) or a pin that no
+/// longer matches the root's manifest is stale, so it fails closed as well. An install record whose plugin cannot
+/// be loaded fails closed too.
+pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool) -> Result<(), (i32, String)> {
+    let root = match crate::bootstrap::owner_installed() {
+        crate::bootstrap::Installed::Trusted(root) => root,
+        // a record naming a root that is no longer the host's live hook root, or whose manifest pin does not match (planted, edited,
+        // or out of date until the owner's next update): never trusted, the served harness fails closed
+        crate::bootstrap::Installed::Stale => {
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "stale_record")]);
+            return gate_on(verb, args, consume, proven, Trust::Untrusted);
+        }
+        // no record names the installed plugin (missing, unreadable or broken; a broken one is warned about on every read): untrusted for
+        // agents, never the pre-proof gate. Only an owner-run engine update writes the record (#1272), so a host that has none fails
+        // closed until the owner runs it.
+        crate::bootstrap::Installed::NoRecord => {
+            if crate::bootstrap::owner_record_unparseable() {
+                warn_record_broken();
+            }
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "no_record")]);
+            return gate_on(verb, args, consume, proven, Trust::Untrusted);
+        }
+    };
+    if on_installed_root(&root) {
+        return gate_on(verb, args, consume, proven, Trust::Installed);
+    }
+    match defaults::with_root(&root, crate::bootstrap::owner_lkg_dir().as_deref(), || gate_on(verb, args, consume, proven, Trust::Installed)) {
+        Ok(judged) => {
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "swapped")]);
+            judged
+        }
+        Err(_) => {
+            crate::metrics::bump("role_gate_installed_root", &[("outcome", "load_failed")]);
+            gate_on(verb, args, consume, proven, Trust::Untrusted)
+        }
+    }
+}
+
+/// The loud warning of a broken install record (#1282): the engine log (its code from the settings) and stderr, on every gate read.
+fn warn_record_broken() {
+    crate::metrics::bump("role_gate_installed_root", &[("outcome", "record_broken")]);
+    let path = crate::bootstrap::owner_state_dir().map(|d| d.join(crate::bootstrap::INSTALL_FILE)).unwrap_or_default();
+    let msg = defaults::render("primary_proof.msg_record_broken", &[("path", &path.display())]);
+    crate::health::log_event(defaults::text("primary_proof.log_kind"), defaults::text("primary_proof.code_record_broken"), &msg);
+    eprintln!("{msg}");
+}
+
+/// Whether the active snapshot already IS the installed plugin's: read from the installed root's own files, or (the thin client's
+/// cache view) from the snapshot cache in the account's own state directory, whose recorded root is the installed one. A cache in a
+/// state directory an override chose is never taken as the installed plugin's.
+fn on_installed_root(installed: &std::path::Path) -> bool {
+    let root_matches = defaults::root().is_some_and(|r| crate::bootstrap::same_root(&r, installed));
+    let from_owner_cache = || {
+        let owner = crate::bootstrap::owner_state_dir().map(|d| d.join(crate::bootstrap::CACHE_FILE));
+        crate::bootstrap::cache_path().zip(owner).is_some_and(|(a, b)| crate::bootstrap::same_root(&a, &b))
+    };
+    root_matches && (!defaults::is_cache_snapshot() || from_owner_cache())
+}
+
+/// The served harness of a gate that could not read the installed plugin (#1282, fail closed): owner verbs locked against agents,
+/// no lineage proof and no allow list (nothing lifts the lock). A call no harness serves keeps its answer.
+pub fn fail_closed(mut h: RequestHarness) -> RequestHarness {
+    if h.name.is_some() {
+        h.owner_agent_lock = true;
+        h.proof_active = false;
+        h.proven_primary_verbs.clear();
+        h.agent_owner_allow.clear();
+    }
+    h
+}
+
+/// Which files [`gate`] judges a call with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    /// The installed plugin's.
+    Installed,
+    /// A record names a plugin that could not be loaded ([`fail_closed`]).
+    Untrusted,
+}
+
+/// [`gate`] on the active snapshot, judged as `trust` says.
+fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool, proven: &dyn Fn(&str) -> bool, trust: Trust) -> Result<(), (i32, String)> {
+    let forced = crate::ownerforce::has_flag(args);
+    let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
-    let h = resolve(&env);
-    // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
-    let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
+    // the process's own environment: the request one drops most markers; the ancestry walk is the kernel's answer
+    let marked = defaults::list("mesh_identity.agent_env_markers").iter().any(|k| RequestEnv::process_has(k));
+    let ancestry = crate::procid::agent_ancestry();
+    let walked = marked || ancestry.is_agent();
+    let h = chain_harness(
+        walked,
+        resolve(&env),
+        &|| {
+            if crate::testkit::isolated() || !chain_detect_active() {
+                return None;
+            }
+            let reg = ah_harness::harness::load::current_readonly();
+            Some(ah_harness::harness::lineage::harness_of_chain(&reg, &ah_harness::harness::lineage::Live, std::process::id()))
+        },
+        &|name| ah_harness::harness::detect::for_named_current_cli(name, &env.to_map()),
+    );
+    let h = match trust {
+        Trust::Installed => h,
+        Trust::Untrusted => fail_closed(h),
+    };
+    let agent = h.owner_agent_lock && walked;
+    let name = h.name.clone().unwrap_or_default();
+    // one daemon round trip at most per call (the switch path and the lock both ask)
+    let asked = std::cell::OnceCell::new();
+    let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
+    // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
+    // after the role guard's switch, which never lifts them
+    let judged = gate_for_proven(verb, &args, &env, &h, agent, &proven).and_then(|()| {
+        check_agent_owner_form_in(verb, &args, walked, &cwd_writes_owner_home, trust != Trust::Untrusted)
+            .map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
+    });
+    let judged = depth_hint(verb, judged, ancestry, marked);
+    // who is the owner for the install record (#1272): a caller no agent ancestry or marker names (a human terminal), or one whose
+    // forced call consumed the owner-force grant. Nothing else may move the record's plugin root.
+    let granted = std::cell::Cell::new(false);
+    let consume_noting = |v: &str, a: &[String]| {
+        let ok = consume(v, a);
+        granted.set(ok);
+        ok
+    };
+    let verdict = forced_gate(verb, &args, forced, child_caller(&env, &h), judged, &consume_noting);
+    crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get(), has_terminal()));
+    verdict
+}
+
+/// Whether a call the gate judged is an OWNER call for the install record (#1272): it ran (`ok`), and a POSITIVE signal says so: its
+/// forced call consumed the owner-force grant (`granted`), or no agent evidence names the caller (`walked` false) AND it holds a
+/// controlling terminal (`terminal`: a human at a terminal). Absence of agent evidence alone never grants it: a daemon or a scheduled
+/// job has none either, and (started in its own session) it has no terminal.
+pub fn is_owner_call(ok: bool, walked: bool, granted: bool, terminal: bool) -> bool {
+    ok && (granted || (!walked && terminal))
+}
+
+/// Whether this process holds a controlling terminal (`roles.tty_device` opens): a human's shell has one; the daemon and what it
+/// spawns have none only because the engine starts the daemon in its own session (`setsid`), not as a rule of the platform. A test build (the `test-hooks` feature) reads `env.test_terminal` instead, so a test is the same on a machine with
+/// or without a terminal.
+fn has_terminal() -> bool {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return defaults::env_var("test_terminal").is_some();
+    }
+    std::fs::OpenOptions::new().read(true).open(defaults::text("roles.tty_device")).is_ok()
+}
+
+/// A refusal of a caller whose ONLY agent evidence is an ancestry walk that ran out of depth (more than
+/// `mesh_identity.agent_ancestor_depth` parents, no agent among them, no environment marker): it stays refused (fail closed: an
+/// agent can nest itself that deep), and is logged, counted (`role_ancestry_depth_refused`) and told how to run it
+/// (`mesh_write.roles_msg_depth_unknown`). Anything else is returned as it is.
+pub fn depth_hint(verb: &str, judged: Result<(), (i32, String)>, ancestry: crate::procid::Classification, marked: bool) -> Result<(), (i32, String)> {
+    use crate::procid::{Classification, UnknownReason};
+    match judged {
+        Err((code, msg)) if !marked && ancestry == Classification::Unknown(UnknownReason::Depth) => {
+            let depth = defaults::num("mesh_identity.agent_ancestor_depth");
+            crate::metrics::bump("role_ancestry_depth_refused", &[]);
+            let detail = defaults::render("mesh_write.roles_depth_log_msg", &[("verb", &verb), ("depth", &depth)]);
+            crate::health::log_event(defaults::text("mesh_write.roles_depth_log_kind"), defaults::text("mesh_write.roles_depth_log_code"), &detail);
+            Err((code, format!("{msg} {}", defaults::render("mesh_write.roles_msg_depth_unknown", &[("depth", &depth)]))))
+        }
+        other => other,
+    }
+}
+
+/// Whether the command line applies the chain harness (`primary_proof.chain_detect`): always in a release build, in a debug build
+/// only when set to `primary_proof.chain_detect_on`.
+fn chain_detect_active() -> bool {
+    defaults::text("primary_proof.chain_detect") == defaults::text("primary_proof.chain_detect_on") || !cfg!(debug_assertions)
+}
+
+/// The harness whose role rules judge an agent caller (`chain` is asked only for an agent; `None` = not asked, see
+/// `primary_proof.chain_detect`): the one its real process chain runs under when that differs from what the environment resolved
+/// (`env_h`), built by `named`. When the chain could not be read to the end, the environment's answer stands but with the owner lock
+/// held (fail closed: a chain an agent made unreadable, or deeper than the walk, never lifts the lock). A chain under no harness, and
+/// a human (no agent ancestor), keep the environment's answer.
+pub fn chain_harness(
+    agent: bool,
+    env_h: RequestHarness,
+    chain: &dyn Fn() -> Option<ChainHarness>,
+    named: &dyn Fn(&str) -> Option<RequestHarness>,
+) -> RequestHarness {
+    if !agent {
+        return env_h;
+    }
+    let locked = |mut h: RequestHarness| {
+        h.owner_agent_lock = true;
+        h
+    };
+    match chain() {
+        Some(ChainHarness::Hosted(name)) if env_h.name.as_deref() != Some(name.as_str()) => {
+            crate::metrics::bump("role_chain_harness", &[("harness", &name)]);
+            named(&name).unwrap_or_else(|| locked(env_h))
+        }
+        Some(ChainHarness::Unknown(name)) => {
+            crate::metrics::bump("role_chain_harness", &[("harness", &name)]);
+            locked(env_h)
+        }
+        _ => env_h,
+    }
+}
+
+/// Whether the command-line caller is positively a child (a DevSwarm workspace child or a harness's resolved child): owner force
+/// never covers it, it asks its Primary. An unresolved caller is not a child here: its grant still needs a typed prompt of a
+/// resolved Primary under the same harness process.
+pub fn child_caller(env: &RequestEnv, h: &RequestHarness) -> bool {
+    !h.role_unresolved && (h.is_child || in_workspace(env, h))
+}
+
+/// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a forced call that is allowed
+/// anyway still consumes its grant (the owner signal); a refusal of a forced call
+/// stands aside only for a grant `consume` finds, and never for a `child` caller (it is told to ask its Primary); every refusal
+/// names the path that works.
+pub fn forced_gate(
+    verb: &str,
+    args: &[String],
+    forced: bool,
+    child: bool,
+    judged: Result<(), (i32, String)>,
+    consume: &dyn Fn(&str, &[String]) -> bool,
+) -> Result<(), (i32, String)> {
+    match judged {
+        // a forced call the role gates already allow (the proven Primary running a listed form) still consumes its grant: the
+        // consumed grant is the owner signal for the install record, and a grant left standing would let the call fall back to
+        // not-owner (the record then goes stale right after the owner's own deploy). No valid grant: it runs, with no owner status.
+        Ok(()) => {
+            if forced && !child && crate::ownerforce::verb_covered(verb) {
+                consume(verb, args);
+            }
+            Ok(())
+        }
+        Err(_) if forced && !child && crate::ownerforce::verb_covered(verb) && consume(verb, args) => Ok(()),
+        Err((code, msg)) => {
+            let key = if child {
+                "owner_force.msg_child"
+            } else if forced {
+                "owner_force.msg_no_grant"
+            } else {
+                "owner_force.msg_hint"
+            };
+            Err((code, format!("{msg} {}", force_text(key))))
+        }
+    }
+}
+
+/// An owner-force text with the flag and the window filled in.
+pub fn force_text(key: &str) -> String {
+    let minutes = defaults::num("owner_force.prompt_window_ms") / defaults::num("owner_force.ms_per_minute").max(1);
+    defaults::render(key, &[("flag", &crate::ownerforce::flag()), ("minutes", &minutes)])
+}
+
+/// The role gates for an already resolved caller (the pure core of [`gate`]; tests drive it with a scripted harness).
+pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool) -> Result<(), (i32, String)> {
+    gate_for_proven(verb, args, env, h, agent, &|| false)
+}
+
+/// [`gate_for`] with the lineage Primary proof's answer (`proven`, asked only for a listed form under an active proof).
+pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), (i32, String)> {
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
         && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
-        && !agent_owner_locked(verb, args, &h, agent)
+        && !agent_owner_locked(verb, args, h, agent, proven)
     {
         return Ok(());
     }
-    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(refuse)?;
-    check_agent_owner_lock(verb, args, &h, agent).map_err(refuse)
+    check_for(role_for(env, h), verb, args, env, h).map_err(refuse)?;
+    check_agent_owner_lock_proven(verb, args, h, agent, proven).map_err(refuse)
 }

@@ -111,6 +111,7 @@ impl Win {
 /// Count and log one fail-open and remember it in the window and for the request in progress on this thread. The counter is added
 /// to the telemetry by [`drain_into`], so a site needs no handle.
 pub fn note(reason: &str, check: &str, detail: &str) {
+    crate::metrics::bump_shared("fail_open_by_check", &[("check", check)]);
     {
         let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         if (p.len() as u64) < defaults::num("fail_open.pending_max") {
@@ -120,7 +121,11 @@ pub fn note(reason: &str, check: &str, detail: &str) {
     requests().entry(thread_key()).or_insert_with(|| (reason.to_string(), check.to_string()));
     let max = defaults::num("fail_open.log_detail_max") as usize;
     let detail: String = detail.chars().take(max).collect();
-    crate::health::log_event("fail_open", reason, &defaults::render("fail_open.msg_log", &[("check", &check), ("detail", &detail)]));
+    crate::health::log_event(
+        "fail_open",
+        reason,
+        &defaults::render("fail_open.msg_log", &[("check", &check), ("detail", &detail), ("request_id", &crate::deadline::request_id())]),
+    );
     lock().push(Instant::now(), reason);
     sync_notice(true);
 }
@@ -285,6 +290,20 @@ mod tests {
         assert_eq!(st, defaults::text("fail_open.state_soft"), "only the skipped class counts");
         let text = notice.expect("a notice");
         assert!(text.contains("busy") && !text.contains("undelivered_verdict"), "{text}");
+    }
+
+    #[test]
+    fn fail_opens_with_different_reasons_count_under_the_same_check() {
+        let labels = [("check", "command")];
+        let count = || crate::metrics::bumped_on_this_thread("fail_open_by_check", &labels);
+        std::fs::create_dir_all(crate::paths::dir()).unwrap();
+        crate::deadline::begin(Instant::now());
+        let request_id = format!("request_id={}", crate::deadline::request_id());
+        let before = count();
+        note("deadline_cut", "command", "PreToolUse");
+        note("script_timeout", "command", "PreToolUse");
+        assert_eq!(count() - before, 2);
+        assert_eq!(crate::health::events().iter().filter(|e| e.kind == "fail_open" && e.detail.contains(&request_id)).count(), 2);
     }
 
     #[test]

@@ -84,7 +84,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
         // second), and every wrapper-driven call runs the engine through this script. That is the OS scanning a new file, not the
         // wrapper, so it is paid here, before any timed call; the real engine binary is never a new file per call. The engine dir is
         // a throwaway one so the invocation log the tests read stays empty.
-        let warm = Command::new(&bin_wrap)
+        let warm = crate::common::engine_command(&bin_wrap)
             .env("AH_ENGINE_DIR", dir.join("warm"))
             .env("REAL_AH_ENGINE_BIN", "/usr/bin/true")
             .stdin(Stdio::null())
@@ -144,7 +144,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
             .collect()
     }
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.eng())
             .env("AH_ENGINE_PLUGIN_ROOT", plugin_root())
@@ -195,7 +195,7 @@ exec "$REAL_AH_ENGINE_BIN" "$@"
         self.wrapper_cmd_for("PreToolUse")
     }
     fn wrapper_cmd_for(&self, event: &str) -> Command {
-        let mut c = Command::new(common::launcher_bin());
+        let mut c = crate::common::engine_command(common::launcher_bin());
         c.arg(event)
             .arg("--tool-from-payload")
             .env("AH_WRAPPER_TEST", "1")
@@ -470,6 +470,16 @@ fn clamped_num(key: &str, value: u64) -> u64 {
     value.max(min).min(max)
 }
 
+/// The fixed text of `msg.client_no_progress` after its last placeholder: what the client logs, and only then, when it stops
+/// waiting for a daemon that shows no progress on the call's request. Read from the config so a reworded message cannot leave a
+/// presence check failing or an absence check passing on text that is no longer logged.
+fn no_progress_note() -> String {
+    let template = ah_engine::defaults::text("msg.client_no_progress");
+    let tail = template.rsplit('}').next().unwrap_or_default().trim().to_string();
+    assert!(tail.len() >= 10, "msg.client_no_progress has no distinctive fixed tail: {template:?}");
+    tail
+}
+
 fn assert_twenty_wrappers_exit(e: &Env) {
     let mut children: Vec<_> = (0..20).map(|_| wrapper_child_in(e, READ_IN)).collect();
     std::thread::sleep(Duration::from_secs(2));
@@ -724,7 +734,7 @@ fn a_daemon_that_cannot_be_forked_is_logged_with_its_errno() {
     std::fs::create_dir_all(e.eng()).unwrap();
     let c = e.cmd();
     let envs: Vec<(std::ffi::OsString, std::ffi::OsString)> = c.get_envs().filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned()))).collect();
-    let mut sh = Command::new("/bin/sh");
+    let mut sh = crate::common::engine_command("/bin/sh");
     // a process limit below what this user already runs: every fork fails with EAGAIN, exec does not fork
     sh.args(["-c", "ulimit -u 1 2>/dev/null; exec \"$0\" hook", BIN]).envs(envs).env_remove("AH_ENGINE_NOSPAWN");
     let mut ch = sh.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
@@ -1223,7 +1233,7 @@ fn a_full_descriptor_table_backs_the_accept_loop_off_instead_of_spinning() {
     // the daemon under a small descriptor limit (a child-process rlimit, so the test process keeps its own)
     let c = e.cmd();
     let envs: Vec<(std::ffi::OsString, std::ffi::OsString)> = c.get_envs().filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned()))).collect();
-    let mut sh = Command::new("/bin/sh");
+    let mut sh = crate::common::engine_command("/bin/sh");
     sh.args(["-c", "ulimit -n 48 && exec \"$0\" serve", BIN]).envs(envs).env_remove("AH_ENGINE_NOSPAWN");
     let mut daemon = sh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     assert!(wait_for(|| e.pid().is_some()), "daemon never came up under the descriptor limit");
@@ -2241,12 +2251,38 @@ fn fake_heartbeat_line(e: &Env, pid: u32, fresh: bool, progress: &str) {
     std::fs::File::options().write(true).open(&p).unwrap().set_modified(old).unwrap();
     if fresh {
         std::thread::spawn(move || {
+            let mut last = Instant::now();
             while let Ok(f) = std::fs::File::options().write(true).open(&p) {
                 ah_engine::discard::harmless(f.set_modified(std::time::SystemTime::now()));
+                let gap = last.elapsed().as_millis() as u64;
+                last = Instant::now();
+                let mut touches = lk_touch();
+                let t = touches.entry(p.clone()).or_default();
+                t.0 = t.0.max(gap);
+                drop(touches);
                 std::thread::sleep(Duration::from_millis(100));
             }
+            lk_touch().entry(p.clone()).or_default().1 = true;
         });
     }
+}
+
+/// Per fresh fake heartbeat file: the longest gap in ms between two of its stand-in's touches, and whether the stand-in stopped. A
+/// heartbeat older than `client.heartbeat_stale_ms` at a read reads as not fresh; this tells a starved stand-in from a client fault.
+static TOUCHES: Mutex<std::collections::BTreeMap<PathBuf, (u64, bool)>> = Mutex::new(std::collections::BTreeMap::new());
+
+fn lk_touch() -> MutexGuard<'static, std::collections::BTreeMap<PathBuf, (u64, bool)>> {
+    TOUCHES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The stand-in heartbeat's touch record for `e` (see [`TOUCHES`]), for a failure message.
+fn touch_report(e: &Env) -> String {
+    let p = e.eng().join("daemon.heartbeat");
+    let (gap, stopped) = lk_touch().get(&p).copied().unwrap_or_default();
+    format!(
+        "stand-in heartbeat: longest touch gap {gap} ms, stopped {stopped}, client.heartbeat_stale_ms {}",
+        ah_engine::defaults::num("client.heartbeat_stale_ms")
+    )
 }
 
 /// A slow-but-ALIVE daemon (its heartbeat fresh) still gets the slow window: a deny 1.5 s late blocks (rc 2).
@@ -2289,7 +2325,7 @@ fn a_live_daemon_that_shows_no_progress_fails_the_call_open_within_a_second() {
         assert_eq!(held, 2, "{name}: a force push is held on the ah-hook path: {}", e.health_log());
         assert!(dt < common::scaled(Duration::from_secs(1)), "{name}: failed open after {dt:?}");
         let log = e.health_log();
-        assert!(log.contains("client_slow") && log.contains("not working on the request"), "{name}: the client counted a slow call by itself: {log}");
+        assert!(log.contains("client_slow") && log.contains(&no_progress_note()), "{name}: the client counted a slow call by itself: {log}");
     }
 }
 
@@ -2325,7 +2361,7 @@ fn a_call_whose_own_worker_progresses_is_not_failed_open_by_another_silent_worke
     ah_engine::discard::harmless(stand_in.kill());
     ah_engine::discard::harmless(stand_in.wait());
     assert_eq!(code, 2, "the call's own worker progressed, so its late deny blocks: out={out:?} {}", e.health_log());
-    assert!(!e.health_log().contains("not working on the request"), "no progress-gate fail-open: {}", e.health_log());
+    assert!(!e.health_log().contains(&no_progress_note()), "no progress-gate give-up: {}", e.health_log());
 }
 
 /// #684 (review of #690): the long wait is for Stop and SubagentStop only. SessionEnd (5 s hook timeout) with a daemon that shows
@@ -2961,8 +2997,10 @@ fn an_engine_fail_open_reaches_the_ack_client_the_counters_and_the_degraded_stat
             if let ah_engine::wire::AckSeen::Req { len, .. } = ah_engine::wire::parse_ack_req(&buf) {
                 buf.drain(..len);
             }
-            if let ah_engine::wire::FoSeen::Fo { len, reason, check } = ah_engine::wire::parse_fail_open(&buf) {
+            if let ah_engine::wire::FoSeen::Fo { len, reason, check, request_id, command_class } = ah_engine::wire::parse_fail_open(&buf) {
                 buf.drain(..len);
+                assert!(request_id.is_some_and(|id| !id.is_empty()));
+                assert_eq!(command_class.as_deref(), Some("none"));
                 seen = Some((reason, check));
             }
             if ah_engine::frame::total_len(&buf).is_some_and(|t| buf.len() >= t) {
@@ -3031,6 +3069,125 @@ fn a_stop_call_to_a_daemon_with_no_busy_worker_fails_open_within_the_progress_bo
     }
 }
 
+/// Fresh idle beats can mean the request is queued. Both client entry points must
+/// still apply the configured hold rules, even after the continuous slow timer.
+#[test]
+fn idle_queue_applies_the_hold_class_in_both_clients() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "idled" } else { "idlev" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "iiiiiiiiii\n");
+        fake_server(&e, || None);
+        for (cmd, want) in [("git stash clear", 2), ("git stash show", 0)] {
+            let now = ah_engine::health::now_ms();
+            let max = ah_engine::defaults::num("client.load_hold_max_ms");
+            std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+            let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"idle", "tool_input":{"command":cmd}}).to_string();
+            let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+            assert_eq!(code, want, "{cmd}: {}", e.health_log());
+            assert!(e.health_log().contains("progress age idle"), "{}", e.health_log());
+        }
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
+/// A heartbeat that is busy only because accepted work is queued (the queued marker, no worker age) is queue depth, not a dead daemon:
+/// a request left unanswered for the whole window, past `client.load_hold_max_ms`, still applies the hold class (a destructive call
+/// is held, a read passes) and never writes the down marker, so later calls are not passed unchecked for `down_marker_ttl_ms`.
+#[test]
+fn a_queue_only_busy_heartbeat_never_marks_the_daemon_down() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "queuedd" } else { "queuedv" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "qqqqqqqqqq\n");
+        fake_server(&e, || None); // accepts, never answers: the request sits in the queue
+        for (cmd, want) in [("git stash clear", 2), ("git stash show", 0)] {
+            let now = ah_engine::health::now_ms();
+            let max = ah_engine::defaults::num("client.load_hold_max_ms");
+            std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+            let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"queued", "tool_input":{"command":cmd}}).to_string();
+            let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+            assert_eq!(code, want, "{cmd} (dispatch {dispatch}): {}\n{}", e.health_log(), touch_report(&e));
+            assert!(
+                !e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists() && !e.health_log().contains("hold_expired"),
+                "queue depth marked the daemon down: {}",
+                e.health_log()
+            );
+        }
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
+/// #1257: a stuck queue (a live daemon that answers its beats, accepted work, no reply) holds risky calls only for
+/// `client.queue_hold_max_ms`: past it the run marks the daemon down (counted hold_expired) and the call passes, in both clients. Under
+/// the cap a queued request is still held (the test above).
+#[test]
+fn a_queue_that_outlasts_queue_hold_max_ms_stops_holding_risky_calls() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "stuckqd" } else { "stuckqv" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "qqqqqqqqqq\n");
+        fake_server(&e, || None); // accepts, never answers
+        let now = ah_engine::health::now_ms();
+        let max = ah_engine::defaults::num("client.queue_hold_max_ms");
+        std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+        let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"stuck", "tool_input":{"command":"git stash clear"}})
+            .to_string();
+        let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+        assert_eq!(code, 0, "a queue past client.queue_hold_max_ms no longer holds the call: {}", e.health_log());
+        assert!(e.health_log().contains("hold_expired") || e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists(), "{}", e.health_log());
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
+/// #1257: a `queued` beat counts as queue depth only while it is fresh. One older than `client.heartbeat_stale_ms` (a stopped or
+/// wedged daemon that stopped rewriting it) says nothing about the queue, so a call whose whole window passes unanswered is
+/// `Exch::Slow` (the load cap, which marks the daemon down), never `Exch::QueueIdle` (the longer queue cap that holds risky calls).
+/// `exchange` gives the window the deadline's length, so the window ends on the first read timeout and the stale-beat check in
+/// `window_expired` is what decides the class; the control run with a fresh beat must still be `QueueIdle`.
+#[test]
+fn a_stale_queued_heartbeat_is_slow_not_queue_idle() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("stalequeued", &[("AH_ENGINE_NOSPAWN", "1")]);
+    let stale = ah_engine::defaults::num("client.heartbeat_stale_ms");
+    assert!(stale != 0 && stale < 60_000, "the fixture beat (60 s old) must be older than client.heartbeat_stale_ms ({stale} ms)");
+    /// Points AH_ENGINE_DIR at the test's state dir and restores the old value on drop, also when an assertion fails.
+    struct DirGuard(Option<std::ffi::OsString>);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            // SAFETY: serialised by the reliability env lock, which the test holds for the guard's whole life.
+            unsafe {
+                match self.0.take() {
+                    Some(d) => std::env::set_var("AH_ENGINE_DIR", d),
+                    None => std::env::remove_var("AH_ENGINE_DIR"),
+                }
+            }
+        }
+    }
+    let _dir_guard = DirGuard(std::env::var_os("AH_ENGINE_DIR"));
+    // SAFETY: serialised by the reliability env lock; restored by the guard, and the daemon-facing calls here read the variable per call.
+    unsafe { std::env::set_var("AH_ENGINE_DIR", e.eng()) };
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    fake_heartbeat_line(&e, stand_in.id(), false, "qqqqqqqqqq\n"); // queued marker, mtime 60 s old, never rewritten
+    fake_server(&e, || None); // accepts, never answers
+    let sock = e.eng().join("e.sock");
+    let stale_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
+    // control: the same beat made fresh is queue depth
+    let hb = e.eng().join("daemon.heartbeat");
+    std::fs::File::options().write(true).open(&hb).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    let fresh_class = ah_engine::client::exchange(&sock, b"x", Duration::from_millis(400));
+    ah_engine::discard::harmless(stand_in.kill());
+    ah_engine::discard::harmless(stand_in.wait());
+    assert!(matches!(stale_class, ah_engine::client::Exch::Slow(_)), "a stale queued beat is not queue depth: {stale_class:?}");
+    assert!(matches!(fresh_class, ah_engine::client::Exch::QueueIdle(_)), "a fresh queued beat is queue depth: {fresh_class:?}");
+}
+
 /// #684 (review of #690, P1-1): an idle beat written BEFORE a worker picked the request up must not fail the call open. The beat is
 /// fresh and idle when the call is sent, a worker takes the request at once and serves it for 600 ms, and the watchdog's next beat
 /// (now busy) comes 700 ms after the idle one, late as under load. The call waits for the real reply: one idle beat is not progress
@@ -3066,7 +3223,7 @@ fn an_idle_beat_written_before_the_request_was_picked_up_does_not_fail_a_served_
     // the fake's reply is not a dispatch verdict, so the call ends open either way; what matters is WHEN and WHY: it waited for the
     // worker's reply (600 ms), and never gave up on "no worker busy"
     let log = e.health_log();
-    assert!(!log.contains("not working on the request"), "failed open on a stale idle beat: {out:?} {log}");
+    assert!(!log.contains(&no_progress_note()), "gave up on a stale idle beat: {out:?} {log}");
     assert!(dt >= Duration::from_millis(600), "the call returned before the served reply ({dt:?}): {log}");
     assert_eq!(code, 0, "{out}");
 }

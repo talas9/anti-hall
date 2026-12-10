@@ -21,12 +21,16 @@ struct Harness {
 
 impl Harness {
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.dir.join("eng"))
             .env("AH_ENGINE_VERSION", "0.1.0")
             .env_remove("AH_ENGINE_NOSPAWN")
             .env_remove("AH_ENGINE_IDLE_EXIT_S");
+        // `engine_command` passes only the allow-listed host variables; the cap this scenario was started with is the case's own input.
+        if let Some(cap) = std::env::var_os("AH_ENGINE_SCRATCH_IDLE_EXIT_S") {
+            c.env("AH_ENGINE_SCRATCH_IDLE_EXIT_S", cap);
+        }
         c
     }
 }
@@ -168,7 +172,7 @@ fn daemon_idle_exit(root: &Path, tmpdir: Option<&str>) -> Option<u64> {
     let state = root.join("state");
     std::fs::create_dir_all(root.join("home")).unwrap();
     let cmd = || {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())

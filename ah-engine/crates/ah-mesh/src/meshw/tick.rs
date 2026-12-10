@@ -151,11 +151,14 @@ pub(crate) fn open_reader_creating(inv: &Inv, repo_key: &str) -> R<MeshReader> {
     }
 }
 
-/// The reader nonce of this process, derived once (it walks the process table): the tick reads it and the background
-/// verifier is handed the same value.
-pub fn reader_nonce_cached(home: &Path) -> Option<String> {
+/// The reader nonce of the caller of `inv`: a daemon request's sender (its walk differs per request, so it is never cached), else
+/// this process, derived once (it walks the process table): the tick reads it and the background verifier is handed the same value.
+pub fn reader_nonce_cached(inv: &Inv) -> Option<String> {
+    if inv.env.contains_key(defaults::text("request_env.peer_pid_key")) {
+        return ident::reader_nonce_in(&inv.home, &inv.env);
+    }
     static NONCE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    NONCE.get_or_init(|| ident::reader_nonce(home)).clone()
+    NONCE.get_or_init(|| ident::reader_nonce(&inv.home)).clone()
 }
 
 /// The project's open reader and its registry rows, as `resolveWorkspaceStoreForRead` settles them for a read of `id`.
@@ -338,7 +341,7 @@ pub(crate) fn open_partition(inv: &Inv, id: &str, desc: &OVal) -> R<Opened> {
 
 /// `positions()`: the floor rows, then this reader's own rows when it is a declared reader: `(store base, nd base)`.
 pub(crate) fn read_bases(inv: &Inv, reader: &MeshReader, id: &str, cursor_file: Option<&str>) -> R<(f64, f64)> {
-    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(&inv.home).as_deref());
+    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(inv).as_deref());
     union::read_bases(reader, &inv.home, id, cursor_file, me.as_deref())
 }
 
@@ -546,7 +549,7 @@ pub(crate) fn count_mail(inv: &Inv, id: &str, desc: &OVal, limit: usize) -> R<Co
         }
         PartitionOpen::Unavailable { why, store_key, repo_key } => (None, store_key, repo_key, Some(why)),
     };
-    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(&inv.home).as_deref());
+    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(inv).as_deref());
     // the union at the reader's bases; a store read that fails is the store side unknown (`store-read-error`), counted without it
     let mut counted = None;
     // devswarm.noiseProvenance of this request (GH #429), not of the process that serves it
@@ -1253,5 +1256,33 @@ mod tests {
         assert!(!line_of(&result(2.0, 2.0), None).contains(defaults::text("mesh_wake.tick_field_wake")));
         let woken = line_of(&result(0.0, 1.0), None);
         assert!(woken.ends_with(&defaults::render("mesh_wake.tick_line_wake", &[("wake", &"1")])), "{woken}");
+    }
+
+    /// P2 (#1248 review): a call carrying the sender key is never served from the once-per-process cache; each request walks from
+    /// its own sender (a record for this pid answers, a key naming no process has no identity).
+    #[test]
+    fn a_request_with_a_sender_key_walks_per_request_not_from_the_cache() {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-tick-peer-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: a stale directory of an earlier run of this test
+        let sess = home.join(defaults::text("mesh_write.claude_dir")).join(defaults::text("mesh_write.sessions_dir"));
+        std::fs::create_dir_all(&sess).unwrap();
+        let pid = std::process::id();
+        std::fs::write(sess.join(format!("{pid}{}", defaults::text("mesh_write.json_suffix"))), format!(r#"{{"pid":{pid},"startedAt":1700000000000}}"#))
+            .unwrap();
+        let key = defaults::text("request_env.peer_pid_key").to_string();
+        let inv_with = |peer: &str| Inv {
+            home: home.clone(),
+            write_home: home.clone(),
+            env: std::collections::HashMap::from([(key.clone(), peer.to_string())]),
+            cwd: "/".into(),
+            now: 1_795_000_000_000,
+            stdin: None,
+            store_override: None,
+        };
+        let want = format!("{}{pid}:1700000000000", defaults::text("mesh_write.nonce_prefix"));
+        assert_eq!(reader_nonce_cached(&inv_with(&pid.to_string())).as_deref(), Some(want.as_str()), "the sender's own record answers");
+        assert_eq!(reader_nonce_cached(&inv_with("0")), None, "a second request naming no process gets no identity, not the first one's");
+        assert_eq!(reader_nonce_cached(&inv_with(&pid.to_string())).as_deref(), Some(want.as_str()), "and the first sender is still answered");
     }
 }

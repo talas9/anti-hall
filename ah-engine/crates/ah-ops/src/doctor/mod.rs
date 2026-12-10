@@ -23,6 +23,7 @@
 //! verdicts, app-database view, delivery log, wake monitor; the report says so), the default repair rows that install or reap
 //! scheduler units, the leaked-unit and other store reports, and the flags `--prune-cache` and `--reclaim-ingest-lock` (each is
 //! reported when given; the Node doctor stays in place for them).
+mod ctxpct;
 mod detect;
 mod devswarm;
 pub(crate) mod facts;
@@ -33,6 +34,7 @@ mod logs;
 mod orphans;
 mod plugin;
 mod render;
+mod rotate;
 mod runtime;
 mod selftest;
 mod stores;
@@ -63,6 +65,8 @@ pub enum Level {
 /// A safe, idempotent repair (never a delete) that `--repair` may apply for a finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fix {
+    /// Link an installed command into an existing user bin directory.
+    PathLink(PathBuf, PathBuf),
     /// Set the owner execute bit on the engine binary.
     MakeExecutable(PathBuf),
     /// Remove the macOS quarantine attribute from the verified engine binary.
@@ -326,6 +330,22 @@ fn audit_section(doc: &mut Doc) {
     }
 }
 
+/// The install record against the host (#1282 R10, #1272): a Claude plugin update moves the versioned plugin folder, so the record goes
+/// stale and the role gate fails closed (`role_gate_installed_root{outcome=stale_record}`); a missing record, an old record with no
+/// manifest pin and a pin that no longer matches fail closed the same way. Each warning tells the owner to run the update in a
+/// terminal; nothing is repaired here.
+fn install_record_line(doc: &mut Doc) {
+    use crate::bootstrap::{Installed, StaleWhy};
+    let key = match crate::bootstrap::owner_installed_why() {
+        (Installed::Trusted(_), _) => return,
+        (Installed::NoRecord, _) => "doctor_msg.install_record_missing",
+        (Installed::Stale, Some(StaleWhy::NoPin)) => "doctor_msg.install_record_nopin",
+        (Installed::Stale, Some(StaleWhy::Manifest)) => "doctor_msg.install_record_manifest",
+        (Installed::Stale, _) => "doctor_msg.install_record_stale",
+    };
+    doc.warnl(defaults::text(key).to_string());
+}
+
 /// The entry-path audit's summary line (`ah-engine audit entry-paths` has the table): a warning when the plugin tree or the machine has a
 /// js/sh/wrong-entry leftover, an ok line otherwise.
 fn entry_paths_section(doc: &mut Doc, root: Option<&Path>, home: &str) {
@@ -372,6 +392,11 @@ fn apply_fix(fix: &Fix, dry: bool, root: Option<&Path>) -> (&'static str, Result
         std::fs::set_permissions(p, std::fs::Permissions::from_mode(cur | add))
     };
     match fix {
+        Fix::PathLink(source, link) => {
+            let msg = link.display().to_string();
+            let result = if dry { Ok(msg) } else { std::os::unix::fs::symlink(source, link).map(|()| msg).map_err(|e| e.to_string()) };
+            (defaults::raw("doctor.fix_ids").str_field("link"), result)
+        }
         Fix::MakeExecutable(p) => {
             let id = defaults::raw("doctor.fix_ids").str_field("exec");
             let msg = defaults::render("doctor_msg.fix_exec", &[("path", &p.display())]);
@@ -573,6 +598,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     plugin::config_section(&mut doc, &mut fixes, &ctx);
     detect::stray_submodule_state(&mut doc, &ctx);
     plugin::registry_section(&mut doc, &ctx, root_path, &version);
+    install_record_line(&mut doc);
     for flag in defaults::list("doctor.unhandled_flags") {
         if p.rest.iter().any(|a| a == flag) {
             if doc.sections.last().is_none_or(|s| s.0 != defaults::text("doctor_msg.head_unhandled")) {
@@ -597,6 +623,8 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     } else {
         crate::metrics::bump_shared("doctor_statusline_skipped", &[]);
     }
+    ctxpct::check(&mut doc, &ctx.home);
+    rotate::section(&mut doc, &ctx);
     devswarm::section(&mut doc, &ctx, root_path);
     system::harness_section(&mut doc);
     let absent: Vec<&str> = [detect::omc_section(&mut doc, &ctx), detect::codex_section(&mut doc, &ctx, root_path)].into_iter().flatten().collect();

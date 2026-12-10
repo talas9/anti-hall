@@ -8,8 +8,11 @@ use crate::util::fill;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+// formatted by the engine's rustfmt.toml, not the launcher's
+#[rustfmt::skip]
 #[path = "../../ah-engine/crates/ah-scan/src/owner_schema.rs"]
 mod owner_schema;
+#[rustfmt::skip]
 #[path = "../../ah-engine/crates/ah-scan/src/checks/guardkit/settings_json.rs"]
 mod settings_json;
 
@@ -48,6 +51,7 @@ pub struct Settings {
     dispatch: Cfg,
     /// Shared release ownership is needed only by updates and bootstrap parity checks.
     routine: OnceLock<Cfg>,
+    wire: OnceLock<Cfg>,
     routine_file: PathBuf,
     messages: Cfg,
     /// Owner-layer path metadata, also audited by the selftest against its shipped file.
@@ -187,6 +191,7 @@ impl Settings {
             engine,
             dispatch,
             routine: OnceLock::new(),
+            wire: OnceLock::new(),
             routine_file: dir.join(builtin::CFG_ROUTINE_FILE),
             messages,
             config: std::sync::OnceLock::new(),
@@ -307,6 +312,10 @@ impl Settings {
             Some("shell") => self
                 .wrappers
                 .get_or_init(|| Cfg::load_why(&self.wrappers_path).unwrap_or_default()),
+            Some("fail_open") => self.wire.get_or_init(|| {
+                Cfg::load_why(&self.wrappers_path.with_file_name(builtin::CFG_WIRE_FILE))
+                    .unwrap_or_default()
+            }),
             Some("routine") => self
                 .routine
                 .get_or_init(|| Cfg::load_why(&self.routine_file).unwrap_or_default()),

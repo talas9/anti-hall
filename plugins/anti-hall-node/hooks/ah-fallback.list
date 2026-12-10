@@ -1,4 +1,5 @@
 # Generated from the dispatch table by `ah-engine gen-hooks`. Event rows are: @Event<TAB>timeout[<TAB>empty]; hook rows are: matcher<TAB>timeout<TAB>command.
+@PostCompact	10	empty
 @PostToolUse	10
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/merge-side-pick.js" --post
 Bash	10	node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/hooks/git-guard.js" --audit
@@ -92,7 +93,6 @@ TaskStop	10	node --no-concurrent-recompilation --no-concurrent-sparkplug "${CLAU
 @CwdChanged	10	empty
 @DirectoryAdded	10	empty
 @FileChanged	10	empty
-@PostCompact	10	empty
 @PreModelSwitch	10	empty
 @PostModelSwitch	10	empty
 @Notification	10	empty

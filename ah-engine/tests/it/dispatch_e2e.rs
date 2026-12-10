@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -25,6 +25,9 @@ impl Env {
         let dir = crate::common::testtmp::path(format!("ahd-e2e-{name}-{}", std::process::id()));
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home")).unwrap();
+        // a fresh usage reading: without one every turn also carries the once-per-state usage-source notice (which names the home),
+        // and these tests assert the dispatcher's own output byte for byte
+        crate::common::fresh_usage(&dir.join("home"));
         Env { dir }
     }
 
@@ -76,7 +79,7 @@ impl Env {
 
     /// `run` with extra environment variables for the client (and for a daemon it starts).
     fn run_with(&self, args: &[&str], in_process: bool, payload: &str, root: bool, extra: &[(&str, &str)]) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(args)
             .env_clear()
             // External CARGO_TARGET_DIR builds cannot discover the checkout by walking up from the executable.
@@ -126,7 +129,7 @@ impl Env {
         extra: &[(&str, &str)],
         file_size: libc::rlim_t,
     ) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(args)
             .env_clear()
             // External CARGO_TARGET_DIR builds cannot discover the checkout by walking up from the executable.
@@ -198,7 +201,11 @@ impl Env {
         let st = self.state();
         common::reap(&st, || {
             ah_engine::discard::harmless(
-                Command::new(env!("CARGO_BIN_EXE_ah-engine")).arg("stop").env("AH_ENGINE_DIR", &st).env("HOME", self.dir.join("home")).output(),
+                crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
+                    .arg("stop")
+                    .env("AH_ENGINE_DIR", &st)
+                    .env("HOME", self.dir.join("home"))
+                    .output(),
             );
         });
     }
@@ -914,7 +921,7 @@ fn over_cap_non_guard_payload_reports_when_anonymous_spool_write_fails() {
 fn killed_dispatcher_leaves_no_spool_file(signal: i32, tag: &str) {
     let e = Env::new(tag);
     let payload = session_payload_len(ah_engine::defaults::num("client.max_stdin") as usize + 4097);
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", "SessionStart"])
         .env_clear()
         // External CARGO_TARGET_DIR builds cannot discover the checkout by walking up from the executable.
@@ -1076,7 +1083,7 @@ fn the_engine_fails_closed_on_unparsable_guard_payloads() {
         b"{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"session_id\":\"s\",\"cwd\":\"/tmp\",\"tool_input\":{\"command\":\"echo \xffhi\"}}"
             .to_vec();
     let run = |payload: &[u8]| -> (i32, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "PreToolUse"])
             .env_clear()
             // External CARGO_TARGET_DIR builds cannot discover the checkout by walking up from the executable.

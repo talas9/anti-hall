@@ -1,0 +1,82 @@
+{
+ "broker_leaks": {
+  "count": 0,
+  "kills": [],
+  "listed": [],
+  "mode": "report",
+  "withheld": 0
+ },
+ "cost_ms": 14,
+ "disk": {
+  "growth": [],
+  "reclaim": [],
+  "volumes": [
+   {
+    "dev": 16777234,
+    "free": "162.0 GB",
+    "level": "ok",
+    "path": "/home/user/projects",
+    "pct": "17"
+   }
+  ]
+ },
+ "kills": [],
+ "modes": {
+  "build_daemon": "report",
+  "dev_server": "report",
+  "mcp_server": "report",
+  "other": "report",
+  "shell_task": "report",
+  "test_runner": "report"
+ },
+ "orphan_scan_s": 1796499157,
+ "orphans": {
+  "count": 0,
+  "listed": []
+ },
+ "procs": 1425,
+ "resource": [
+  {
+   "kind": "memory",
+   "limit": "4096 MB",
+   "name": "SWBBuildService",
+   "pid": 24721,
+   "session": "",
+   "session_pid": 79705,
+   "ts_s": 1796495746,
+   "usage": "4127 MB memory"
+  },
+  {
+   "kind": "memory",
+   "limit": "4096 MB",
+   "name": "rustc",
+   "pid": 12117,
+   "session": "",
+   "session_pid": 8655,
+   "ts_s": 1796497695,
+   "usage": "4314 MB memory"
+  },
+  {
+   "kind": "memory",
+   "limit": "4096 MB",
+   "name": "rustc",
+   "pid": 70338,
+   "session": "",
+   "session_pid": 8655,
+   "ts_s": 1796498006,
+   "usage": "5744 MB memory"
+  },
+  {
+   "kind": "cpu",
+   "limit": "90% over 120s",
+   "name": "rustc",
+   "pid": 70338,
+   "session": "",
+   "session_pid": 8655,
+   "ts_s": 1796498037,
+   "usage": "96% CPU for 120s"
+  }
+ ],
+ "scanned": false,
+ "ts_s": 1796499343
+}

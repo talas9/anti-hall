@@ -172,6 +172,7 @@ function dsNag(p) {
   var f = p.facts || {}, s = p.settings || {}, n = p.nag || {}, now = p.now, b = [];
   var id = dsStr(f.id);
   if (f.lifecycle !== 'active') b.push(dsBlock('not-active', dsStr(f.lifecycle)));
+  if (f.isPrimary !== false) b.push(dsBlock('primary', 'primary builder: the archive is always refused'));
   if (p.owned === true) b.push(dsBlock('auto-archive-owns', 'auto-archive will archive it'));
   var req = s.doneRequires || [];
   if (dsHas(req, 'merged') && !(f.merged && f.merged.merged === true)) b.push(dsBlock('merged', dsStr((f.merged || {}).via)));

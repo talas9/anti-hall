@@ -31,7 +31,7 @@ fn editing_an_enforced_rule_message_changes_the_digest_and_makes_the_committed_d
     assert!(!before.contains(EDITED));
     // the unedited scratch copy generates the committed digest: nothing is stale
     let regen = |plugin: &Path| {
-        Command::new(env!("CARGO_BIN_EXE_ah-regen"))
+        common::engine_command(env!("CARGO_BIN_EXE_ah-regen"))
             .args(["--check", "--repo"])
             .arg(&repo)
             .env("HOME", root.join("home"))

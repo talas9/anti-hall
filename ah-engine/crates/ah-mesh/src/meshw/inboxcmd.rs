@@ -570,7 +570,7 @@ pub fn run_ack(inv: &Inv, a: &Args) -> R<Answer> {
     }
     let mut live_skipped: Vec<OVal> = Vec::new();
     // ---- writes ----
-    let reader = cursors::reader_key(tick::reader_nonce_cached(&inv.home).as_deref());
+    let reader = cursors::reader_key(tick::reader_nonce_cached(inv).as_deref());
     let nonce = reader.as_deref().map(cursors::short_nonce);
     let mut procs = cursors::Procs::default();
     // `ackFor` imports a partition's legacy cursor files into floor rows the first time it moves it

@@ -33,11 +33,13 @@ name = "tcli"
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["check", "--peek", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", body = "body" } }
+parse = { format = "json", ok_when = "ok", error_text = "error.message|error.code", rows = "result.messages[]", map = { id = "id", body = "body" } }
 [ops."msg.send"]
 argv = ["send", "--to", "{to}", "--type", "{type?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]", held_when_warning = "recipient_delivery_held" }
+[ops."workspace.list"]
+argv = ["workspace", "list", "all"]
 [ops."workspace.archive"]
 target = "{id}"
 argv = ["w", "archive", "{id}"]
@@ -106,6 +108,18 @@ fn a_read_renders_whole_elements_parses_rows_and_emits_one_event() {
     // a derived count runs the base op and counts its rows
     let out = run(&h, &Table::current(), &req("msg.count", &[("mailbox", "term_1")], Caller::Agent, &env), &r, &sink);
     assert_eq!(out.rows, vec![json!({"count": 1})]);
+}
+
+#[test]
+fn missing_and_relative_cwd_emit_a_null_worktree_hash() {
+    let (h, env) = setup("worktree-hash", true);
+    let runner = scripted(true, r#"{"ok":true,"result":{"messages":[]}}"#);
+    for cwd in [None, Some(".")] {
+        let sink = MemSink::default();
+        let request = Request { cwd: cwd.map(str::to_owned), ..req("msg.peek", &[("mailbox", "term_1")], Caller::Agent, &env) };
+        assert!(run(&h, &Table::current(), &request, &runner, &sink).ok);
+        assert_eq!(sink.0.lock().unwrap()[0].get("worktree_hash"), Some(&Value::Null), "cwd = {cwd:?}");
+    }
 }
 
 #[test]
@@ -197,6 +211,13 @@ fn host_errors_map_onto_the_closed_kinds_and_a_bad_output_is_a_parse_error_with_
     let fenced = scripted(false, r#"{"ok":false,"error":{"code":"consumer_fenced"}}"#);
     let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &fenced, &MemSink::default());
     assert_eq!(out.kind, Some(ErrorKind::Refused));
+    assert!(out.detail.contains("consumer_fenced"), "{}", out.detail);
+    for (stdout, expected) in [(r#"{"ok":false,"error":{"message":"archive refused","code":"denied"}}"#, "archive refused"), ("{}", "fallback")] {
+        let mut host = scripted(false, stdout);
+        host.reply.stderr = "fallback".into();
+        let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &host, &MemSink::default());
+        assert!(out.detail.ends_with(expected), "{}", out.detail);
+    }
     let garbage = scripted(true, &"x".repeat(5000));
     let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &garbage, &MemSink::default());
     assert_eq!(out.kind, Some(ErrorKind::Parse));
@@ -230,8 +251,8 @@ fn detection_identity_and_role_read_the_request_environment_only() {
     assert!(is_child(&ds.file, &child, &no_op) && !is_child(&ds.file, &primary, &no_op));
     // an op-backed field asks the lookup; nothing evaluable means Primary
     let oenv = env(&[("ORCA_AGENT_SESSION_ID", "s1")]);
-    let parent = |op: &str, field: &str| (op == "self.workspace" && field == "parentWorktreeId").then(|| json!("wt-parent"));
-    assert!(is_child(&orca.file, &oenv, &parent));
+    let child_flag = |op: &str, field: &str| (op == "self.workspace" && field == "isMainWorktree").then_some(json!(false));
+    assert!(is_child(&orca.file, &oenv, &child_flag));
     assert!(!is_child(&orca.file, &oenv, &no_op));
     assert_eq!(identity(&orca.file, &env(&[("ORCA_ENVIRONMENT", "")]), &no_op).get("environment").cloned().flatten().as_deref(), Some("local"));
     // two detected harnesses: none is used, with a notice
@@ -386,8 +407,9 @@ fn identity_and_role_lookup_use_the_request_cwd_and_none_keeps_the_process_cwd()
         r#"#!/bin/sh
 [ "$1" = worktree ] && [ "$2" = current ] && [ "$3" = --json ] || exit 2
 parent=null
-if [ "$PWD" != '{}' ]; then parent='"request-parent"'; fi
-printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-project","parentWorktreeId":%s}}}}}}' "$PWD" "$parent"
+main=true
+if [ "$PWD" != '{}' ]; then parent='"request-parent"'; main=false; fi
+printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-project","isMainWorktree":%s,"parentWorktreeId":%s}}}}}}' "$PWD" "$main" "$parent"
 "#,
         process_cwd.display()
     );
@@ -411,6 +433,9 @@ printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-proje
     let inherited = for_request_with_cwd(&reg, &env, None, &runner, &sink);
     assert_eq!(inherited.identity["worktree_id"].as_deref(), process_cwd.to_str());
     assert!(!inherited.is_child, "the process checkout has no parent");
+    let from_hook = super::super::lookup_cache::with_hook(request_cwd.to_str(), || for_request_with_cwd(&reg, &env, None, &runner, &sink));
+    assert_eq!(from_hook.identity["worktree_id"].as_deref(), request_cwd.to_str());
+    assert!(from_hook.is_child);
     let missing_cwd = request_cwd.join("absent-directory");
     let failed = for_request_with_cwd(&reg, &env, missing_cwd.to_str(), &runner, &sink);
     assert_eq!(failed.identity["worktree_id"], None, "a failed chdir must not run the lookup in the process checkout");
@@ -425,12 +450,13 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     let cwd = crate::testtmp::path("workspace-cache");
     let other = cwd.join("child");
     std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(cwd.join(".git"), "gitdir: ../linked-worktree").unwrap();
     let bin = cwd.join("host");
     std::fs::write(&bin, "").unwrap();
     let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
     h.file.harness.bin.known_locations = vec![bin.display().to_string()];
     let session: EnvMap = [("ORCA_AGENT_SESSION_ID".into(), "cache-count".into())].into();
-    let runner = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"w","parentWorktreeId":null}}}"#);
+    let runner = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"w","isMainWorktree":true,"parentWorktreeId":null}}}"#);
     let failed = scripted(false, "");
     let sink = MemSink::default();
     let resolve =
@@ -447,15 +473,38 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     with_hook(cwd.to_str(), twice);
     assert_eq!(runner.seen.lock().unwrap().len(), 3, "zero warm lookups");
 
+    let prefix = defaults::num("harness.event_hash_chars") as usize;
+    let session_hash = crate::hex::sha256_hex(br#"["orca","session_id","cache-count"]"#);
+    let root_hash = crate::hex::sha256_hex(cwd.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    {
+        let events = sink.0.lock().unwrap();
+        assert_eq!(events.len(), 3, "hits emit no row");
+        for (event, expected) in events.iter().zip(["bypass", "bypass", "miss"]) {
+            assert_eq!(event["cache"], expected);
+            assert_eq!(event["session_key"], &session_hash[..prefix]);
+            assert_eq!(event["worktree_hash"], &root_hash[..prefix]);
+            assert_eq!(event["pid"], std::process::id());
+            let line = event.to_string();
+            assert!(!line.contains("cache-count") && !line.contains(cwd.to_str().unwrap()));
+        }
+    }
+
     let fail = || resolve(&reg, &session, &other, &failed);
     with_hook(cwd.to_str(), || {
         assert!(fail().role_unresolved);
         assert!(!fail().is_primary());
     });
     assert_eq!(failed.seen.lock().unwrap().len(), 1, "cwd miss; both checks share the failure");
+    assert_eq!(sink.0.lock().unwrap().last().unwrap()["worktree_hash"], &root_hash[..prefix], "nested cwd shares its worktree root");
     assert!(with_hook(cwd.to_str(), fail).role_unresolved);
     assert_eq!(failed.seen.lock().unwrap().len(), 2, "the next hook retries");
-    assert!(with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &failed)).role_unresolved, "returning to the first cwd cannot restore its Primary");
+    with_hook(cwd.to_str(), || {
+        assert!(resolve(&reg, &session, &cwd, &failed).role_unresolved);
+        let cached = resolve(&reg, &session, &cwd, &runner);
+        assert!(cached.role_unresolved && !cached.is_primary(), "a cached failure cannot restore its Primary");
+    });
+    assert_eq!(failed.seen.lock().unwrap().len(), 3);
+    assert_eq!(runner.seen.lock().unwrap().len(), 3, "the second check used the cached failure");
 
     let partial = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"partial"}}}"#);
     for _ in 0..2 {
@@ -463,6 +512,11 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     }
     assert_eq!(partial.seen.lock().unwrap().len(), 2, "incomplete evidence is retried");
     let terminal = [("ORCA_TERMINAL_HANDLE".to_string(), "cache-count".to_string())].into();
+    // an agent ancestor makes a terminal handle a child (a human terminal has none: see the detect tests)
+    let resolve_agent = |reg: &crate::harness::Registry, env: &EnvMap, path: &std::path::Path, runner: &Scripted| {
+        crate::harness::detect::for_request_with_ancestry(reg, env, path.to_str(), runner, &sink, &|| true)
+    };
+    let resolve = resolve_agent;
     assert!(with_hook(cwd.to_str(), || resolve(&reg, &terminal, &cwd, &runner)).is_child);
     assert!(with_hook(cwd.to_str(), || resolve(&reg, &terminal, &cwd, &runner)).is_child);
     assert_eq!(runner.seen.lock().unwrap().len(), 4, "terminal fallback also hits");
@@ -478,4 +532,205 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     let denied = with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &runner));
     assert!(denied.role_unresolved && !denied.is_primary());
     assert_eq!(denied.workspace_id(), None);
+}
+
+#[test]
+fn failed_workspace_list_records_bounded_stderr_or_runner_error() {
+    let (h, env) = setup("list-error", true);
+    let cap = defaults::num("harness.event_error_chars") as usize;
+    for (stderr, expected) in [("é".repeat(cap + 1), "é".repeat(cap)), (String::new(), "poll unavailable".into())] {
+        let mut runner = scripted(false, "");
+        runner.reply.stderr = stderr;
+        runner.reply.error = Some("poll unavailable".into());
+        let sink = MemSink::default();
+        let out = run(&h, &Table::current(), &req("workspace.list", &[], Caller::Agent, &env), &runner, &sink);
+        assert!(!out.ok);
+        assert_eq!(sink.0.lock().unwrap()[0]["error"], expected);
+    }
+}
+
+#[test]
+fn orca_poke_resolves_one_chat_session_and_refuses_incomplete_or_ambiguous_reads() {
+    let (mut h, env) = setup("orca-poke", true);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    let mut file = read_text("orca", &std::fs::read_to_string(root).unwrap()).unwrap();
+    file.harness.bin = h.file.harness.bin.clone();
+    h.file = file;
+    struct PokeRunner {
+        doc: Value,
+        seen: Mutex<Vec<RunSpec>>,
+    }
+    impl Runner for PokeRunner {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.seen.lock().unwrap().push(spec.clone());
+            let doc = if spec.args.get(1).map(String::as_str) == Some("list") {
+                self.doc.clone()
+            } else {
+                json!({"ok":true,"result":{"receipt":{"requestId":"r1"}}})
+            };
+            RunResult { ok: true, status: Some(0), stdout: doc.to_string(), ..RunResult::default() }
+        }
+    }
+    let chat = json!({"orcaSessionId":"orca_session_id:chat-1","kind":"chat","worktreeId":"repo::/w"});
+    for (agents, truncated, allowed) in [
+        (json!([chat.clone()]), false, true),
+        (json!([]), false, false),
+        (json!([chat.clone(), chat.clone()]), false, false),
+        (json!([{"orcaSessionId":"term","kind":"terminal","worktreeId":"repo::/w"}]), false, false),
+        (json!([{"orcaSessionId":"other","kind":"chat","worktreeId":"other"}]), false, false),
+        (json!([chat]), true, false),
+        (json!([{"kind":"chat","worktreeId":"repo::/w"}]), false, false),
+        (json!([{"orcaSessionId":" ","kind":"chat","worktreeId":"repo::/w"}]), false, false),
+    ] {
+        let runner = PokeRunner { doc: json!({"ok":true,"result":{"agents":agents,"truncated":truncated}}), seen: Mutex::new(Vec::new()) };
+        let out = run(
+            &h,
+            &Table::current(),
+            &req("workspace.poke", &[("id", "repo::/w"), ("prompt", "hello"), ("session_id", "forged")], Caller::Owner, &env),
+            &runner,
+            &MemSink::default(),
+        );
+        assert_eq!(out.ok, allowed, "{out:?}");
+        let seen = runner.seen.lock().unwrap();
+        assert_eq!(seen[0].args, ["agent", "list", "--worktree", "repo::/w", "--json"]);
+        assert_eq!(seen.len(), if allowed { 2 } else { 1 });
+        if allowed {
+            assert_eq!(seen[1].args, ["agent", "send", "orca_session_id:chat-1", "hello", "--json"]);
+        }
+    }
+    h.file.ops.get_mut("workspace.poke").unwrap().argv.push("--now".into());
+    let runner = PokeRunner {
+        doc: json!({"ok":true,"result":{"agents":[{"orcaSessionId":"chat","kind":"chat","worktreeId":"repo::/w"}]}}),
+        seen: Mutex::new(Vec::new()),
+    };
+    let out = run(&h, &Table::current(), &req("workspace.poke", &[("id", "repo::/w"), ("prompt", "hello")], Caller::Owner, &env), &runner, &MemSink::default());
+    assert!(!out.ok);
+    assert_eq!(runner.seen.lock().unwrap().len(), 1, "--now is refused before sending even in an edited adapter");
+}
+
+#[test]
+fn orca_retirement_requires_owner_clean_pushed_child_and_keeps_instance_audit() {
+    let (mut h, mut env) = setup("orca-retire", true);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    let mut file = read_text("orca", &std::fs::read_to_string(root).unwrap()).unwrap();
+    file.harness.bin = h.file.harness.bin.clone();
+    h.name = "orca".into();
+    h.file = file;
+    let home = crate::testtmp::path(format!("retire-home-{}", std::process::id()));
+    env.insert("HOME".into(), home.display().to_string());
+    struct RetireRunner {
+        row: Value,
+        failure: Option<&'static str>,
+        seen: Mutex<Vec<RunSpec>>,
+    }
+    impl Runner for RetireRunner {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.seen.lock().unwrap().push(spec.clone());
+            let git = spec.bin.as_deref() == Some("git");
+            let key = spec.args.join(" ");
+            let fail = self.failure.is_some_and(|part| key.contains(part));
+            let stdout = if !git {
+                if spec.args.get(1).map(String::as_str) == Some("show") {
+                    json!({"ok":true,"result":{"worktree":self.row}}).to_string()
+                } else {
+                    json!({"ok":true}).to_string()
+                }
+            } else if key.contains("--show-toplevel") {
+                if self.failure == Some("wrong-root") { "/work/other\n".into() } else { "/work/child\n".into() }
+            } else if key.contains("--symbolic-full-name") {
+                if self.failure == Some("local-upstream") { "refs/heads/local\n".into() } else { "refs/remotes/origin/child\n".into() }
+            } else if key.contains("symbolic-ref") {
+                "refs/heads/child\n".into()
+            } else if key.contains("for-each-ref") {
+                if self.failure == Some("missing-remote") { String::new() } else { "origin refs/heads/child\n".into() }
+            } else if key.contains("ls-remote") {
+                if self.failure == Some("stale-remote") { "different refs/heads/child\n".into() } else { "abc123 refs/heads/child\n".into() }
+            } else if key.contains("submodule") && self.failure == Some("dirty-submodule") {
+                "ignored.local\n".into()
+            } else if key.contains("ls-files") && self.failure == Some("ignored") {
+                "nested/ignored.local\n".into()
+            } else if key.contains("ls-files") && !key.contains("submodule") && self.failure == Some("regenerable") {
+                assert!(key.contains("node_modules"), "the probe excludes regenerable build directories: {key}");
+                String::new()
+            } else if key.contains("--verify") {
+                if self.failure == Some("empty-head") { String::new() } else { "abc123\n".into() }
+            } else if key.contains("status") && self.failure == Some("dirty") {
+                "?? untracked\n".into()
+            } else {
+                String::new()
+            };
+            RunResult { ok: !fail, status: Some(if fail { 1 } else { 0 }), stdout, truncated: self.failure == Some("truncated"), ..RunResult::default() }
+        }
+    }
+    let row = json!({"id":"repo::/work/child","path":"/work/child","identity":{"key":"wt2:local:one"},"workspaceStatus":"completed","isMainWorktree":false});
+    let table = Table::current();
+    for field in ["isMainWorktree", "identity", "path"] {
+        let mut malformed = row.clone();
+        malformed.as_object_mut().unwrap().remove(field);
+        let runner = RetireRunner { row: malformed, failure: None, seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert!(!out.ok, "{field}: {out:?}");
+        assert!(!runner.seen.lock().unwrap().iter().any(|s| s.args.get(1).map(String::as_str) == Some("rm")));
+    }
+    for failure in [
+        Some("status"),
+        Some("@{upstream}"),
+        Some("merge-base"),
+        Some("--verify"),
+        Some("dirty"),
+        Some("local-upstream"),
+        Some("wrong-root"),
+        Some("empty-head"),
+        Some("truncated"),
+        Some("ignored"),
+        Some("dirty-submodule"),
+        Some("missing-remote"),
+        Some("stale-remote"),
+        Some("ls-remote"),
+        Some("regenerable"),
+        None,
+    ] {
+        let runner = RetireRunner { row: row.clone(), failure, seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert_eq!(out.ok, matches!(failure, None | Some("regenerable")), "{failure:?}: {out:?}");
+        if out.ok {
+            assert_eq!(out.argv, ["worktree", "rm", "--worktree", "identity:wt2:local:one", "--json"]);
+        }
+    }
+    let file = home.join(".anti-hall/orca/archives").join(format!("{}.jsonl", crate::harness::load::sha256_hex(b"wt2:local:one")));
+    let marker = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(marker.lines().count(), 4, "two eligible removals, each pending then removed");
+    assert!(marker.contains("pending") && marker.contains("removed"));
+    let mut recreated = row.clone();
+    recreated["identity"]["key"] = json!("wt2:local:two");
+    let runner = RetireRunner { row: recreated, failure: None, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+    assert!(out.ok);
+    let second = home.join(".anti-hall/orca/archives").join(format!("{}.jsonl", crate::harness::load::sha256_hex(b"wt2:local:two")));
+    assert_eq!(std::fs::read_to_string(second).unwrap().lines().count(), 2);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), marker, "a reused path never reuses the old instance's marker");
+    let blocked = home.join("blocked-marker-directory");
+    std::fs::write(&blocked, "existing data").unwrap();
+    h.file.ops.get_mut("workspace.archive").unwrap().retire.as_mut().unwrap().marker_dir = blocked.display().to_string();
+    let runner = RetireRunner { row: row.clone(), failure: None, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+    assert!(!out.ok);
+    assert!(!runner.seen.lock().unwrap().iter().any(|s| s.args.get(1).map(String::as_str) == Some("rm")));
+    assert_eq!(std::fs::read_to_string(blocked).unwrap(), "existing data");
+    let auto = RetireRunner { row, failure: None, seen: Mutex::new(Vec::new()) };
+    let out =
+        run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Automatic("auto-archive".into()), &env), &auto, &MemSink::default());
+    assert!(!out.ok && auto.seen.lock().unwrap().is_empty());
+    // the board column is never eligibility: an in-progress or column-less checkout that is clean and pushed is removed
+    h.file.ops.get_mut("workspace.archive").unwrap().retire.as_mut().unwrap().marker_dir = home.join("board").display().to_string();
+    for status in [Some("in-progress"), None] {
+        let mut board = auto.row.clone();
+        match status {
+            Some(s) => board["workspaceStatus"] = json!(s),
+            None => drop(board.as_object_mut().unwrap().remove("workspaceStatus")),
+        }
+        let runner = RetireRunner { row: board, failure: None, seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert!(out.ok, "{status:?}: {out:?}");
+    }
 }

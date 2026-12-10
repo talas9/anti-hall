@@ -158,9 +158,17 @@ value = 200
 unit = "chars"
 min = 20
 
+[fail_open.class_none]
+doc = "Redacted command class when no capacity hold family matched."
+value = "none"
+
+[fail_open.marker_line]
+doc = "Launcher marker detail for a daemon fail-open. The request id correlates the check cut and the command class is a configured hold family."
+value = "reason={reason} check={check} request_id={request_id} command_class={command_class}"
+
 [fail_open.msg_log]
-doc = "Health-log detail of one fail-open. Placeholders: {check}, {detail}."
-value = "check={check} {detail}"
+doc = "Health-log detail of one fail-open. Placeholders: {check}, {request_id}, {detail}."
+value = "check={check} request_id={request_id} {detail}"
 
 [fail_open.msg_notice]
 doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n}, {window}, {top}, {effect} (the fail_open.effects text of {top})."
@@ -212,7 +220,7 @@ value = 1024
 min = 16
 
 [wire.fo_word]
-doc = "Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check>`, sent just before the reply frame."
+doc = "Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check> <request_id> <command_class>`, sent just before the reply frame."
 value = "FO"
 
 [fail_open.notice_file]

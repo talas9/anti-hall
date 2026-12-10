@@ -217,7 +217,8 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
             RunResult {
                 ok: true,
                 status: Some(0),
-                stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(),
+                stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","isMainWorktree":false,"parentWorktreeId":"wt-parent"}}}"#
+                    .into(),
                 ..RunResult::default()
             }
         }
@@ -242,7 +243,7 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
     let r = for_request_with(&live, &env.to_map(), &runner, &MemSink::default());
     assert_eq!(r.name.as_deref(), Some("orca"));
     assert_eq!(r.identity["project_key"].as_deref(), Some("github:o/r"), "op-sourced identity comes from the Lookup op");
-    assert!(r.is_child, "an op-based child condition (parentWorktreeId) holds");
+    assert!(r.is_child, "the caller is outside the main worktree");
     assert_eq!(runner.0.lock().unwrap().len(), 1, "one host call serves every op-backed field of the request");
     // DevSwarm's builder id passes the same filter and resolves
     let ds = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_SOURCE_BRANCH", "main"), ("HOME", "/nonexistent-home")]);
@@ -262,7 +263,7 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
 }
 
 /// L3 (#1106): the B1 role / identity sites read the harness resolver. An Orca chat (orca set active in the registry) is a child
-/// or the Primary by `parentWorktreeId`, through the scripted lookup; DevSwarm answers are what the legacy variables gave.
+/// or the Primary by `isMainWorktree`, through the scripted lookup; DevSwarm answers are what the legacy variables gave.
 #[test]
 fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was() {
     use ah_engine::checks::git::util::Settings;
@@ -282,7 +283,11 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
             RunResult {
                 ok: true,
                 status: Some(0),
-                stdout: format!(r#"{{"ok":true,"result":{{"worktree":{{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":{}}}}}}}"#, self.0),
+                stdout: format!(
+                    r#"{{"ok":true,"result":{{"worktree":{{"id":"r::/w","projectId":"github:o/r","isMainWorktree":{},"parentWorktreeId":{}}}}}}}"#,
+                    self.0 == "null",
+                    self.0
+                ),
                 ..RunResult::default()
             }
         }
@@ -305,7 +310,7 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
         let h = for_request_with(&live, &env.to_map(), &Scripted(parent), &MemSink::default());
         assert_eq!((h.name.as_deref(), h.is_child), (Some("orca"), child));
         assert_eq!(h.role(), if child { "child" } else { "primary" });
-        assert_eq!(ah_engine::roles::role_for(&env, &h), if child { "workspace" } else { "main" }, "roles.rs: role from parentWorktreeId");
+        assert_eq!(ah_engine::roles::role_for(&env, &h), if child { "workspace" } else { "main" }, "roles.rs: role from isMainWorktree");
         assert_eq!(child_workspace_for(&proc_of(&env), &h), child, "who.rs: the same answer");
         assert_eq!(builder_id_for(&proc_of(&env), &h), None, "orca declares no workspace_id: no DevSwarm builder id is invented");
         assert!(!repo_marked(&env.to_map(), &h) && !devswarm_active_for(&proc_of(&env).st, &h), "an Orca session is not a DevSwarm one");
@@ -502,6 +507,12 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         "env -u ORCA_AGENT_SESSION_ID ah-engine status",
         "unset ORCA_AGENT_SESSION_ID; ah-engine status",
         "FOO=1 ANTIHALL_HARNESS=none ah-engine status",
+        // Opus P1-B, defence in depth on the text (the role gate reads the installed plugin whatever root is named, #1282)
+        "AH_ENGINE_PLUGIN_ROOT=/tmp/fake ah-engine status",
+        "export CLAUDE_PLUGIN_ROOT=/tmp/fake; ah-engine status",
+        "PLUGIN_ROOT=/tmp/fake ah-engine status",
+        "ah-engine --plugin-root /tmp/fake devswarm archive --id w",
+        "ah-engine status --plugin-root=/tmp/fake",
     ];
     for info in [&orca_primary, &orca_child, &orca_unresolved] {
         for cmd in guarded {
@@ -512,14 +523,55 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     assert!(ask("FOO=1 ah-engine mesh read --db x", orca_primary.clone(), &[]).is_none(), "an unrelated assignment, a non-owner verb: allowed for a Primary");
     assert!(ask("ah-engine status", orca_primary.clone(), &[]).is_none());
     assert!(ask("echo ORCA_X=1", orca_primary.clone(), &[]).is_none(), "no engine call: not this guard's");
+    assert!(ask("ah-engine status --plugin-rootish", orca_primary.clone(), &[]).is_none(), "a longer word is not the flag");
     // an owner verb is refused to an agent even though the lookup proved a Primary: the lock text, not a role refusal
     for cmd in ["ah-engine mesh dump --db x", "ah-engine restore snap"] {
         let out = ask(cmd, orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
-        assert!(out.contains("until a non-spoofable Primary proof exists"), "{cmd}: {out}");
+        assert!(out.contains("runs it only on the owner's request") && out.contains("--owner-force"), "{cmd}: {out}");
+        // owner force with no grant (no typed prompt reached this unarmed process): still the lock, with the no-grant path
+        let forced = ask(&format!("{cmd} --owner-force"), orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd} --owner-force: allowed"));
+        assert!(forced.contains("runs it only on the owner's request") && forced.contains("found no grant"), "{cmd}: {forced}");
     }
+    // `[role] agent_owner_allow`: a resolved Primary may archive, still not prune or settings set; a child and an unresolved caller may not archive
+    let allow = json!(["devswarm archive"]);
+    let with_allow = |mut v: serde_json::Value| {
+        v["agentOwnerAllow"] = allow.clone();
+        v["requireResolvedLookup"] = json!(true);
+        v
+    };
+    assert!(ask("ah-engine devswarm archive --id w", with_allow(orca_primary.clone()), &[]).is_none(), "a resolved Orca Primary may archive");
+    // forced, with no typed prompt for the grant the guard now tries to mint for it: still allowed (minting it is best effort)
+    assert!(ask("ah-engine devswarm archive --id w --owner-force", with_allow(orca_primary.clone()), &[]).is_none(), "a forced allowlisted archive");
+    for cmd in ["ah-engine devswarm prune", "ah-engine settings set a b", "ah-engine harness trust orca", "ah-engine devswarm archive prune"] {
+        let out = ask(cmd, with_allow(orca_primary.clone()), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
+        assert!(out.contains("runs it only on the owner's request") && out.contains("--owner-force"), "{cmd}: {out}");
+        // owner force with no grant (no typed prompt reached this unarmed process): still the lock, with the no-grant path
+        let forced = ask(&format!("{cmd} --owner-force"), orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd} --owner-force: allowed"));
+        assert!(forced.contains("runs it only on the owner's request") && forced.contains("found no grant"), "{cmd}: {forced}");
+    }
+    for info in [orca_child.clone(), orca_unresolved.clone()] {
+        assert!(ask("ah-engine devswarm archive --id w", with_allow(info.clone()), &[]).is_some(), "{info}: refused archive");
+    }
+    // under an active lineage proof (#1141) the hook cannot run the process proof: a listed form of a caller that is neither a child nor
+    // unresolved passes (the command line proves it), forced or not; an UNRESOLVED caller is never lifted (Opus round 3 P2): its call is
+    // refused, and its forced call is a refused one that needs the owner's grant (none here: the no-grant text), so owner force still works
+    let with_proof = |v: serde_json::Value| {
+        let mut v = with_allow(v);
+        v["proofActive"] = json!(true);
+        v
+    };
+    assert!(ask("ah-engine devswarm archive --id w", with_proof(orca_primary.clone()), &[]).is_none(), "a listed form under a proof");
+    assert!(ask("ah-engine devswarm archive --id w --owner-force", with_proof(orca_primary.clone()), &[]).is_none(), "a forced listed form under a proof");
+    for info in [orca_child.clone(), orca_unresolved.clone()] {
+        let out = ask("ah-engine devswarm archive --id w", with_proof(info.clone()), &[]).unwrap_or_else(|| panic!("{info}: allowed under a proof"));
+        assert!(out.contains("runs it only on the owner's request"), "{info}: {out}");
+    }
+    let forced = ask("ah-engine devswarm archive --id w --owner-force", with_proof(orca_unresolved.clone()), &[])
+        .unwrap_or_else(|| panic!("an unresolved forced call was lifted under a proof"));
+    assert!(forced.contains("runs it only on the owner's request") && forced.contains("found no grant"), "{forced}");
     // an Orca child (no DevSwarm branch variable) is a workspace; an unresolved role is neither main nor workspace
     let out = ask("ah-engine restore snap", orca_child.clone(), &[]).unwrap();
-    assert!(out.contains("until a non-spoofable Primary proof exists"), "{out}");
+    assert!(out.contains("runs it only on the owner's request"), "{out}");
     let out = ask("ah-engine mesh read --db x --id other", orca_child.clone(), &[]);
     assert!(out.is_some_and(|o| o.contains("other")), "an Orca child may not name a sibling");
     let out = ask("ah-engine mesh read --db x", orca_unresolved.clone(), &[]).unwrap();
@@ -539,4 +591,17 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         "a DevSwarm child is refused dump as before"
     );
     assert!(ask("ah-engine mesh read --db x --id c", devswarm_child.clone(), &ws).is_none());
+}
+
+#[test]
+fn orca_watch_and_native_ops_have_host_specific_safety_classes() {
+    use ah_engine::harness::safety::Class::{DestructiveRead, Read, SoftWrite};
+    let table = Table::current();
+    for op in ["msg.watch", "msg.inbox", "agent.wait", "workspace.ps"] {
+        assert_eq!(table.row(op).unwrap().class_for("orca"), Read, "{op}");
+    }
+    for op in ["workspace.wake", "workspace.poke"] {
+        assert_eq!(table.row(op).unwrap().class_for("orca"), SoftWrite, "{op}");
+    }
+    assert_eq!(table.row("msg.watch").unwrap().class_for("devswarm"), DestructiveRead);
 }

@@ -66,6 +66,16 @@ pub fn sender_of_seq(r: &crate::mesh::MeshReader, seq: i64) -> Option<String> {
     r.conn().prepare_cached(crate::sql::MESH_SENDER_OF_SEQ).ok()?.query_row(rusqlite::params![seq], |row| row.get::<_, String>(0)).ok()
 }
 
+/// Whether the stored message with mesh seq `seq` was addressed to `who` (`send --reply-to`: only the addressee's reply links to it).
+pub fn seq_addressed_to(r: &crate::mesh::MeshReader, seq: i64, who: &str) -> bool {
+    r.conn().prepare_cached(crate::sql::MESH_SEQ_ADDRESSED_TO).ok().is_some_and(|mut s| s.exists(rusqlite::params![seq, who]).unwrap_or(false))
+}
+
+/// Whether the stored row `seq` is a direct question (needs a reply, not a broadcast).
+pub fn seq_is_direct_question(r: &crate::mesh::MeshReader, seq: i64) -> bool {
+    r.conn().prepare_cached(crate::sql::MESH_SEQ_IS_DIRECT_QUESTION).ok().is_some_and(|mut s| s.exists(rusqlite::params![seq]).unwrap_or(false))
+}
+
 /// The declared identity whose stored kind is `kind`, if any.
 pub fn by_kind(kind: &str) -> Option<Declared> {
     all().into_iter().find(|d| d.kind == kind)
@@ -135,7 +145,7 @@ pub fn append_as_engine(
     let hash = mesh_message_hash(Some(me.id), to, mtype, urgency, body, &ts.to_string(), false);
     let row = mesh_message_row(Some(me.id), to, to.is_none(), body, ts, urgency, &hash, false, None);
     let audience = to.is_none().then(|| defaults::text("mesh_wake.audience_all"));
-    st.append_mesh_row_with(&row, None, audience, Some(me.kind)).map_err(|e| e.to_string())
+    st.append_mesh_row_with(&row, None, audience, Some(me.kind), None).map_err(|e| e.to_string())
 }
 
 /// The rank of a sender: its stored kind's declared rank when the row carries one, else the Primary's or a child's (by its id).

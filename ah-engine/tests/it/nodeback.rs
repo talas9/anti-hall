@@ -44,7 +44,7 @@ impl Env {
     }
 
     fn cmd(&self, bin: &Path) -> Command {
-        let mut c = Command::new(bin);
+        let mut c = crate::common::engine_command(bin);
         c.env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.dir.join("home"))

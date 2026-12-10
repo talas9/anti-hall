@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93814	e8cc4135b261dfe45b2bcb5e3fe4a4703583977ea66e4954098056edada5b215
+git.toml	93668	869497ffa0743c085a0906d7633a542a8881077bc05523e6021601a98dd750cf
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -812,7 +812,7 @@ max = 100000
 
 [git_audit.msg_published]
 doc = "Block after a commit git stored with an AI credit that a remote already has (committed and pushed in one call). Placeholders: {hits} (short hashes), {remotes} (the remote-tracking refs that have them)."
-value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit. It is published: an amend or new commit leaves it in the remote's history; rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) and refs ({remotes}) to the owner and wait. Commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
+value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, an amend or new commit leaves it in the remote's history, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
 
 [git_audit.block_reason]
 doc = "The reason label of git_blocked for an audit block."
@@ -1026,7 +1026,7 @@ value = "query"
 
 [git.msg_push_over_cap]
 doc = "Block: more local commits are on no remote than the pre-push credit check reads, so a credit past the cap could not be ruled out. Placeholders: {cap}, {repo} (the repository directory the push runs in) and {count} (the commits counted, read up to one past the cap)."
-value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out; the guard never allows what it did not read.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
+value = { what = "more than {cap} local commits are on no remote in {repo} (counted up to {count}), more than the credit check reads.", why = "A credit past the cap could not be ruled out.", instead = "check them yourself (git log <branch> --not --remotes, or --all), reword any with an AI credit, then push.", override = "turn off guards.gitPushCreditCheck for this push, only after you checked the range." }
 
 [git.push_unchecked_advisory]
 doc = "Advisory when a git query of the pre-push credit check could not run (unavailable), failed (non-zero exit, e.g. not a repository) or passed push_timeout_ms: the push is let through unchecked."
@@ -1070,7 +1070,7 @@ value = "<<<"
 
 [git.msg_push_same_call]
 doc = "Block: one Bash call creates a commit whose message layer 1 cannot read and pushes. Placeholder: {sub} (the subcommand)."
-value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
+value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in it would be published unchecked, and cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
 
 [git.script_run_verbs]
 doc = "Commands whose first argument is a script file run in the current shell (source, .); the file is scanned like a script run by path (msg_script_credit)."
@@ -1088,7 +1088,7 @@ value = "^[ \\t]*(?:#|(?:(?:e|f)?grep|rg)\\b[^|<>;&`$]*$)"
 
 [git.msg_script_credit]
 doc = "Block: a Bash call runs a script whose text carries an AI credit line. Placeholders: {file} (the script path), {line} (the first line with the credit)."
-value = { what = "this call runs {file}, whose line {line} carries an AI credit line.", why = "The script would commit or publish that line before any check saw the stored message.", instead = "remove the credit line from {file} and run it again; credit lines never go into commits, pushes or PR text." }
+value = { what = "this call runs {file}, whose line {line} carries an AI credit line.", why = "The script would commit or publish that line before any check saw the stored message.", instead = "remove the credit line from {file} and run it again." }
 
 [git.script_redirect_re]
 doc = "A word that is a redirection (2>/dev/null, >out, <in, 2>&1): never a script path. Matched against the word as written."
@@ -1810,9 +1810,9 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	41434	c047f7bc83c6ff060c50871fd45c80d6c72de7db1af08061dc9b55d87a3d07f8
+guard_rules.toml	43550	e8006bbed8a0a4e3198366777bb54205f6bf8d6352b6b3b5954053ced6dd82d7
 [guard_rules.rules]
-doc = "Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
+doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
   { id = "waste.msg", setting = "", tier = "skill", source = "waste.msg_what" },
   { id = "advisor.review", setting = "guards.advisorReview", hosts = ["claude"], tier = "skill", source = "advisor.msg_review_what" },
@@ -1835,6 +1835,7 @@ value = [
   { id = "burn.msg", setting = "", tier = "skill", source = "burn.msg_what" },
   { id = "burn.waste", setting = "", tier = "skill", source = "burn.msg_what_waste" },
   { id = "claim_evidence.claim", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_claim_what" },
+  { id = "claim_evidence.push_failed", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_push_failed_what" },
   { id = "claim_evidence.pushed", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_pushed_what" },
   { id = "codex_handover.avail_note", setting = "", tier = "skill", source = "codex_handover.avail_note_what" },
   { id = "codex_handover.avail", setting = "", tier = "skill", source = "codex_handover.avail_what" },
@@ -1853,6 +1854,7 @@ value = [
   { id = "command.hostcmd_consuming", setting = "", tier = "skill", source = "command.msg_hostcmd_consuming_what" },
   { id = "command.hostcmd_destructive", setting = "", tier = "skill", source = "command.msg_hostcmd_destructive_what" },
   { id = "command.hostcmd_focus", setting = "", tier = "skill", source = "command.msg_hostcmd_focus_what" },
+  { id = "command.hostcmd_interrupt", setting = "", tier = "skill", source = "command.msg_hostcmd_interrupt_what" },
   { id = "ctxbudget.lc", setting = "", tier = "skill", source = "ctxbudget.lc_what" },
   { id = "ctxbudget.ah_tokens", setting = "", tier = "skill", source = "ctxbudget.ah_what_tokens" },
   { id = "ctxbudget.ah_pct", setting = "", tier = "skill", source = "ctxbudget.ah_what_pct" },
@@ -1956,6 +1958,7 @@ value = [
   { id = "edit_guard.read_only", setting = "", tier = "skill", source = "edit_guard.msg_read_only_what" },
   { id = "edit_guard.cap", setting = "", tier = "skill", source = "edit_guard.msg_cap_what" },
   { id = "transcript_protect.write", setting = "guards.transcriptProtect", tier = "skill", source = "transcript_protect.msg_what" },
+  { id = "transcript_protect.record_write", setting = "guards.transcriptProtect", tier = "skill", source = "transcript_protect.record_msg_what" },
   { id = "inbox_read.inbox", setting = "", tier = "skill", source = "inbox_read.msg_inbox_what" },
   { id = "devswarm_comms.main", setting = "", tier = "skill", source = "devswarm_comms.msg_main_what" },
   { id = "devswarm_comms.block", setting = "", tier = "skill", source = "devswarm_comms.msg_block_what" },
@@ -1975,8 +1978,8 @@ value = [
   { id = "task_window.format", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_format" },
   { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
   { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
-  { id = "task_window.full_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full_unsaved" },
   { id = "task_window.existing", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing" },
+  { id = "task_window.live_as", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_live_as" },
   { id = "task_window.ranked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_ranked" },
   { id = "task_window.projection_failed", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_failed" },
   { id = "task_window.projection_foreign", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_foreign" },
@@ -1987,6 +1990,8 @@ value = [
   { id = "task_window.drift", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_drift" },
   { id = "task_window.import", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_import" },
   { id = "task_window.backlog_dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_dup" },
+  { id = "task_window.backlog_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_unsaved" },
+  { id = "task_window.save_failed_window", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_save_failed_window" },
   { id = "cache_wait.bash", setting = "", tier = "skill", source = "cache_wait.msg_what_bash" },
   { id = "cache_wait.tool", setting = "", tier = "skill", source = "cache_wait.msg_what_tool" },
   { id = "edit_guard.foreign", setting = "", tier = "skill", source = "edit_guard.msg_foreign_what" },
@@ -2009,7 +2014,7 @@ value = [
   { id = "pair_rule.stop", setting = "guards.pairRule", hosts = ["claude"], tier = "skill", source = "pair_rule.msg_stop_what" },
   { id = "tasklist_guard.reset", setting = "", tier = "skill", source = "tasklist_guard.what_reset" },
   { id = "rules_json.rm_rf_root", setting = "", tier = "essential", source = "guard_rules.msg_rm_rf_root" },
-  { id = "write.no_heredoc", setting = "", tier = "essential", source = "guard_rules.msg_no_heredoc" },
+  { id = "write.no_heredoc", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_no_heredoc" },
   { id = "tasklist_guard.no_tasks", setting = "guards.tasklistGuard", tier = "essential", source = "tasklist_guard.what_no_tasks" },
   { id = "tasklist_guard.stalled", setting = "", tier = "skill", source = "tasklist_guard.what_stalled" },
   { id = "tasklist_guard.progress", setting = "", tier = "skill", source = "tasklist_guard.what_progress" },
@@ -2023,9 +2028,11 @@ value = [
 ]
 
 [guard_rules.exempt]
-doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), and the overload.what_* metric label names (a label value, not an instruction to the agent)."
+doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill)."
 value = [
   "silent_nudge.msg_rt_block_what",
+  "push_cadence.msg_deny_what",
+  "push_cadence.msg_count_what",
   "overload.what_evicted",
   "overload.what_rejected",
   "overload.what_limited",
@@ -2111,11 +2118,15 @@ value = "..."
 
 [guard_rules.skill_head]
 doc = "Heading of the rules section in the engine-guards skill."
-value = "Rules the engine enforces"
+value = "Rules the engine states"
 
 [guard_rules.skill_intro]
 doc = "Lead-in of the rules section in the engine-guards skill."
-value = "Essential rules appear in the session-start digest. The setting beside each tier controls the rule."
+value = "Essential rules are in the session-start digest. The setting beside a tier switches the rule. A guard enforces each rule unless it is marked instruction only (no check blocks it; following it is up to you)."
+
+[guard_rules.skill_unenforced]
+doc = "Appended to the tier of a rule row with enforced = false (guard_rules.rules): an instruction to agents that no check blocks."
+value = ", instruction only, not enforced"
 
 [guard_rules.skill_rule]
 doc = "One rule in the skill. Placeholders: {id}, {tier}, {setting}, {what}, {why}, {instead}."
@@ -2150,7 +2161,7 @@ doc = "When the session summary is shown to the user (ui.sessionSummary, default
 value = { section = "ui", key = "sessionSummary", env = "ANTIHALL_UI_SESSION_SUMMARY", aliases = [], option = "", default = "end", values = ["off", "end"] }
 
 [guard_rules.banner_text]
-doc = "The session banner; the host shows it as \"SessionStart says: ...\", so it states it is info. Placeholders: {version} the plugin version, {rules} the number of rules the engine enforces, {last} the last-session clause."
+doc = "The session banner; the host shows it as \"SessionStart says: ...\", so it states it is info. Placeholders: {version} the plugin version, {rules} the number of rules that are on, {last} the last-session clause."
 value = "ℹ️ anti-hall {version} OK (info, not an error) · {rules} rules on{last}"
 
 [guard_rules.banner_last]
@@ -2208,6 +2219,10 @@ value = "engine/rule-digest.codex.txt"
 [guard_rules.digest_hosts]
 doc = "The hosts a digest is generated for, each from the host's own digest text (a `digest` table by host, or one string for all)."
 value = ["claude", "codex"]
+
+[guard_rules.id_sep]
+doc = "Separator in a rule id between its prefix and the rest (guard_rules.area_prefixes lists the prefixes)."
+value = "."
 
 [guard_rules.setting_sep]
 doc = "Separator of several settings keys in one rule row's setting (each must be on for the rule to be enforced)."
@@ -2349,6 +2364,10 @@ value = "- {id}: {what}"
 doc = "The key of the feature area (roles.groups) whose skill lists the rules."
 value = "rules"
 
+[guard_rules.area_prefixes]
+doc = "Further rules skills: per area key (a key of roles.groups), the rule-id prefixes (the part of an id before its first `.`) whose rules that area's skill lists instead of the `guard_rules.area` skill. Every other rule stays in `guard_rules.area`. Splitting keeps each rules skill within roles.skill_budget.rules."
+value = { rules_git_tasks = ["git", "git_audit", "merge_gate", "merge_side_pick", "uncommitted", "task_window", "tasklist_guard", "task_tracker", "task_guard", "codex_handover", "handovers", "ctxbudget"] }
+
 [guard_rules.blocks_limit]
 doc = "How many recorded blocks the banner and summary read at most."
 value = 2000
@@ -2360,7 +2379,7 @@ value = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]
 
 [guard_rules.summary]
 doc = "One-line description of the rule-digest check in the generated reference."
-value = "SessionStart: puts the essential rules the engine enforces (one source with the engine-rules skill) into the session context; context.ruleDigest turns it off."
+value = "SessionStart: puts the essential rules (enforced ones and instruction-only ones, one source with the engine-rules skill) into the session context; context.ruleDigest turns it off."
 
 [guard_rules.summary_banner]
 doc = "One-line description of the session-banner check in the generated reference."
@@ -2371,7 +2390,7 @@ doc = "One-line description of the session-summary check in the generated refere
 value = "SessionEnd: one user-visible line with this session's blocks and the rules that fired most; ui.sessionSummary = off turns it off."
 |AH-END
 |AH-ENTRY-0
-guards_l12.toml	13207	6e5a8792c12322daffce64d0597594df969a658bb5ca066a87c19661e5a38bda
+guards_l12.toml	13172	6eca3d189f2f8caa066ed6b8e9cac847519a4ea6523f30df790444b498a60cac
 # Lane L12 (v1.0): the keys the main-thread half of edit-guard and the pending-marker half of orch-on-spawn read beyond small_guards.toml
 # (edit_guard.*), spawn_context.toml (orch_on_spawn.*, orch_state.*) and command.toml (command.eg_*, command.msg_edit_*), whose texts and
 # tables they share with the Bash edit parity of command-guard.
@@ -2406,7 +2425,7 @@ value = "Handovers live inside the project, where they are found on resume."
 
 [edit_guard.msg_outside_instead]
 doc = "What to do instead ({path} is the canonical handover path)."
-value = "write it yourself at {path}; no subagent or override is needed."
+value = "write it yourself at {path}."
 
 [edit_guard.msg_new_what]
 doc = "Heading of the block on a new handover document at the wrong place ({tool} is the tool name)."
@@ -2657,7 +2676,7 @@ doc = "What to do instead ({max} the limit, {resets} the reset text). It never p
 value = "split the change into edits of {max} lines or fewer, or wait for the reset ({resets})."
 |AH-END
 |AH-ENTRY-0
-guards_v1.toml	14060	ba7ca63a7f6868c28a2dddfe3b14467670269a6f3b74acce20f0d840de9fdfc1
+guards_v1.toml	14039	9cfc5db629dc5b29573d990806a5cfa9182eda560ee2dbd77a60afdd6efcaf0c
 # ah-engine defaults of the v1.0 lane L07 (PreToolUse guards answered without the Node hook): the bounded host spawn primitive,
 # api-guard's interpreter probes and texts, the shell-write parser's limits, and the stand-ins for what only the Node hook
 # process could see (its working directory). Format: see the header of engine.toml.
@@ -2866,7 +2885,7 @@ value = "Verify API names against the installed runtime before writing calls to 
 
 [api_guard_v1.msg_why]
 doc = "Block message: why."
-value = "These attributes are absent from the real module/object; they look like fabrications."
+value = "Absent from the real module/object; they look like fabrications."
 
 [api_guard_v1.msg_instead]
 doc = "Block message: what to do instead."

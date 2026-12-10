@@ -244,7 +244,23 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             if window.as_ref().is_some_and(crate::deadline::CheckWindow::cut) {
                 // cut at its cap: its answer is a drop (counted with its own reason), and the checks after it keep their time
                 let ran = started.elapsed().as_millis();
-                log_cut("check_cut", check, &crate::defaults::render("msg.log_check_cut", &[("check", &check), ("event", &meta.event), ("ran_ms", &ran)]));
+                log_cut(
+                    "check_cut",
+                    check,
+                    &crate::defaults::render(
+                        "msg.log_check_cut",
+                        &[
+                            ("check", &check),
+                            ("event", &meta.event),
+                            ("ran_ms", &ran),
+                            ("cpu_us", &crate::limits::thread_cpu_us().saturating_sub(cpu_before)),
+                            ("queue_ms", &crate::deadline::queue_wait_ms()),
+                            ("elapsed_ms", &crate::deadline::elapsed_ms().unwrap_or(0)),
+                            ("request_id", &crate::deadline::request_id()),
+                            ("command_class", &crate::capcore::command_class(p, &meta.env)),
+                        ],
+                    ),
+                );
                 crate::budget::note_dropped(guard_event, check, &meta.event, crate::defaults::text("diagnostics.drop_reason_check_cut"));
             }
             drop(window);
@@ -557,6 +573,7 @@ mod tests {
                 "command-guard",
                 "coordinator-work-guard",
                 "merge-side-pick",
+                "push-cadence",
                 "merge-gate",
                 "scan-throttle",
                 "api-guard",
@@ -1000,7 +1017,10 @@ mod tests {
         assert!(reasons.contains(&"task-guard:check_cut".to_string()), "the cut is a drop with its own reason: {reasons:?}");
         assert!(!blocks(&got, "task-guard"), "the held verdict never came: {got:?}");
         let lines = CUT_LINES.with(|l| l.borrow().clone());
-        assert!(lines.iter().any(|l| l.starts_with("check_cut|task-guard|")), "the cut is logged by name: {lines:?}");
+        assert!(
+            lines.iter().any(|l| l.starts_with("check_cut|task-guard|") && l.contains("request_id=") && l.contains("command_class=none")),
+            "the cut is logged by name: {lines:?}"
+        );
         // and a task-guard that answers inside its cap keeps its block
         let quick = [("task-guard", std::time::Duration::from_millis(20), Some(r#"{"block":"open tasks have no agent working on them"}"#))];
         let (got, reasons, _) = run_chain("Stop", &stop, &quick, 0);

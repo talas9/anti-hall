@@ -100,7 +100,7 @@ and getting a yes); re-arming a guard never does. /config, env and a `settings.j
 | UserPromptSubmit | task-tracker | Task-list discipline directive plus a freshness note when tasks are open/stale. | ✓ | context.taskTracker |
 | UserPromptSubmit | idle-agent-sweep | Advisory (never blocks), once per user prompt: lists agents that finished but were never stopped (Claude named teammates whose last report has idleReason available/failed, with no later SendMessage or TaskStop; Codex multi_agent_v1 agents completed/errored in wait_agent and never closed), oldest first, up to 10 names, with the exact `TaskStop` / `close_agent` call. Fires at ≥ 3 idle or any idle ≥ 15 min. | ✓ | guards.idleAgentSweep, guards.idleAgentSweepCount (3), guards.idleAgentSweepMin (15) |
 | UserPromptSubmit | limit-conserve-inject | Token-conservation nudge at the usage threshold (auto mode reads the OMC usage cache). | ✓ | `ANTIHALL_LIMIT_CONSERVE`, `ANTIHALL_LIMIT_THRESHOLD` |
-| UserPromptSubmit | auto-handover | At 93% context by default (known window) or 500000 tokens, whichever comes first; set to fire 5% before auto-compact (Claude auto-compact at 98% on 200k models; `CLAUDE_CODE_AUTO_COMPACT_WINDOW=550000` on 1M): write a handover unasked, tell the user, urge `/compact`/`/clear`; milestone nags every +5 points; unknown window → one soft advisory only. | ✓ | `ANTIHALL_AUTO_HANDOVER_PCT` (`0` = off) |
+| UserPromptSubmit | auto-handover | At 93% context by default (known window) or 270000 tokens, whichever comes first; set to fire before auto-compact (Claude auto-compact at 98% on 200k models; `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000` on 1M): write a handover unasked, tell the user, urge `/compact`/`/clear`; milestone nags every +5 points; unknown window → one soft advisory only. | ✓ | `ANTIHALL_AUTO_HANDOVER_PCT` (`0` = off) |
 | UserPromptSubmit | devswarm-parent-inbox | DevSwarm Primary: per-turn workspace table (app titles, sidebar order, finish/PR state, unread, `stale anti-hall <v>`) and neglect nags (after a 120 s grace for fresh unread). | ✓ | devswarm.parentInbox |
 | UserPromptSubmit | devswarm-child-turn | DevSwarm child: turn-authored heartbeat, keep-parent-updated reminder, unread-inbox surfacing. | ✓ | devswarm.childTurn |
 | TaskCreated, TaskCompleted | task-lifecycle-log | Appends task events to `.anti-hall/history/<date>/<session>.md`. | — | maintenance.taskLifecycleLog |
@@ -245,7 +245,7 @@ Codex: no `/config`, use the skill.
 
 | Setting | Default | Env |
 |---|---|---|
-| autoHandover.enabled / pct / maxTokens / nag / nagStepPct / nagQuietMin / gateNewWork / gateBudgetPct | true / 93 / 500000 / true / 5 / 15 / true / 5 | `ANTIHALL_AUTO_HANDOVER_PCT`, `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS` |
+| autoHandover.enabled / pct / maxTokens / nag / nagStepPct / nagQuietMin / gateNewWork / gateBudgetPct | true / 93 / 270000 / true / 5 / 15 / true / 5 | `ANTIHALL_AUTO_HANDOVER_PCT`, `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS` |
 | guards.mergeGate / shipitGate | false / false | `ANTIHALL_MERGE_GATE`, `ANTIHALL_SHIPIT_GATE` |
 | guards.outputVerifyGuard / failureRootCauseNudge / repoSelfDrift / emitDedupe | true | `ANTIHALL_OUTPUT_VERIFY_GUARD`, … |
 | guards.stashGuard (safety: --confirmed) | false | `ANTIHALL_STASH_GUARD` |
@@ -318,6 +318,15 @@ sub-guards.
 | devswarm/ | mesh stores, summaries, heartbeats, capabilities.json, app-state.json, archive/ (retention) |
 
 Per-project: `.anti-hall/progress/`, `.anti-hall/history/`, `.anti-hall/handovers/`.
+
+## Orca panel (optional, `orca-plugin/`)
+
+A read-only Orca extension (manifest `orca-plugin/orca-plugin.json`, key `talas9.anti-hall`: publisher `talas9`, the repository owner). It is not part of the Claude plugin or the Codex port, and nothing in either installs it. It shows the local engine in Orca's sidebar and status bar: health and version, what needs you, agents, guard blocks, mesh inbox, settings and the update commands to copy.
+- Data: a fixed list of `ah-engine … --json` argv (`argvFor` in `src/worker/engine.ts`). A test checks each against the engine's registry (`engine/defaults/commands.toml`: `read_only`, `read_only_args`, `read_only_flags`); a forbidden-word list is a second check. The mesh inbox uses `mesh unread` and `mesh read`, which open the store read-only.
+- Writes: none, and never the updater (`update` is not read-only; even `--check` fetches). It sets no setting, sends, acknowledges or decides nothing; a change is a shell-quoted command you copy and run yourself. "Mark read" is a local marker in plugin storage. Its one Orca action (`workspace:write`) opens a worktree you click.
+- Other programs: the Orca CLI (`plugin list`/`open`, to show the panel from the status bar) and `/usr/sbin/sysctl` (free memory). Each call has a time limit; a snapshot spends at most 60 s on engine calls.
+- Codex: the panel reads the one shared engine, so health, guard blocks, settings and the mesh are the same whichever harness you run; there is nothing to install on the Codex side.
+- Load: `orca plugin dev load orca-plugin`. Checks: `orca plugin validate orca-plugin`, `orca plugin test orca-plugin`.
 
 ## DevSwarm coordination (optional)
 

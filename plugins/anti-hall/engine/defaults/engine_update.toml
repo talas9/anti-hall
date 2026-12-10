@@ -26,3 +26,43 @@ value = "engine-update: the thin client is not installed: {path}\n  state: nothi
 [engine_update.msg_spawn_failed]
 doc = "Printed when the thin client cannot be started. Placeholders: {path}, {why}."
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
+
+[engine_update.auto_flag]
+doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
+value = "--auto"
+
+[engine_update.dry_flag]
+doc = "A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped)."
+value = "--dry-run"
+
+[engine_update.no_plugin_flag]
+doc = "A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped)."
+value = "--no-plugin"
+
+[engine_update.log_kind]
+doc = "The event-log kind of the line written after the scheduled client plugin check re-registered the client."
+value = "client_update"
+
+[engine_update.log_code_client]
+doc = "The event-log code of that line."
+value = "registered"
+
+[engine_update.msg_client_skipped]
+doc = "The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}."
+value = "engine-update --auto: the client plugin check was skipped, the updater refused the call (exit {code})"
+
+[engine_update.log_code_failed]
+doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
+value = "failed"
+
+[engine_update.client_checked_file]
+doc = "File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s."
+value = "client-checked"
+
+[engine_update.usage_exit]
+doc = "The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check."
+value = 2
+
+[engine_update.log_code_skipped]
+doc = "The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error)."
+value = "skipped"

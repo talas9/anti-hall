@@ -44,8 +44,10 @@ Edit it yourself (Write/Edit tool) only in the steps below. Never delete the fil
    for finished ones.
 3. Finished: for each completed task created by this session, write its Cause/Fix/Verified entry in the history ledger
    (`.anti-hall/history/<date>/<session>.md`), then `TaskUpdate status=deleted`.
-4. Duplicates belonging to this session: keep the lower number and note the merge in the ledger.
-   Preserve every task created by another session.
+4. Duplicates belonging to this session: keep the lower number, set the other row's store state to `dropped` with
+   `archived: true` (kept, never deleted, so no guard reads it again), and note the merge in the ledger. When both are
+   live native tasks, merge the other one's notes into the kept task and `TaskUpdate status=deleted` the other (a live
+   duplicate is saved again by the guard). Preserve every task created by another session.
 5. Re-rank eligible pending, unowned items by `p`, then `n` when `guards.taskWindowPriority` is on. Preserve
    every owned or in-progress task and every native task whose creation belongs to another session. Protected
    tasks can leave the visible list above the window target. With priority ranking off, retain eligible window order.

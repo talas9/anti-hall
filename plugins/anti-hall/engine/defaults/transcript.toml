@@ -142,7 +142,7 @@ min = 65536
 unit = "bytes"
 
 [transcript.evidence_walk_max_entries]
-doc = "How many evidence walks (`ah.transcript.evidenceWalk`, the claim ledger's) are kept at once: one per script run in flight, replaced by the next walk of the same worker. The least recently used is dropped first, and a question about a dropped walk makes the check fail open."
+doc = "How many evidence walks (`ah.transcript.evidenceWalk`, the claim ledger's) are kept at once: one per script run in flight, released when that run ends. The least recently used is dropped first, and a question about a dropped walk makes the check fail open."
 value = 16
 min = 1
 unit = "count"

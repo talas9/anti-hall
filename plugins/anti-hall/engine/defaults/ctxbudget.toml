@@ -63,6 +63,31 @@ value = ".inferred-1m.json"
 doc = "Environment variable that overrides the context window size, in tokens (always wins over the other window sources)."
 value = "ANTIHALL_CONTEXT_WINDOW_TOKENS"
 
+[ctxbudget.pct_source_key]
+doc = "Field of a context reading that names who wrote it. The statusline writer leaves it out (an exact reading); the hook writer (context-pct-writer, GH #1310) sets it to ctxbudget.pct_source_hook (an estimate from the transcript)."
+value = "source"
+
+[ctxbudget.pct_source_hook]
+doc = "The value of ctxbudget.pct_source_key on a reading the hook writer made."
+value = "hook"
+
+[ctxbudget.pct_hook_known_key]
+doc = "Field of a hook-written reading that says whether its window size was stated by a source (true) or guessed from the default (false)."
+value = "windowKnown"
+
+[ctxbudget.pct_hook_label_key]
+doc = "Field of a hook-written reading that names where its window size came from (env, sticky, inferred-1m or default)."
+value = "windowLabel"
+
+[ctxbudget.pct_reset_event]
+doc = "The hook event after which the hook writer drops its stored context figure (a marker with no percent): right after a compaction the transcript's newest usage row is still the pre-compact one."
+value = "PostCompact"
+
+[ctxbudget.pct_hook_interval_ms]
+doc = "Least time between two writes of the context reading by the hook writer for one session, in milliseconds. Within it the writer does not even open the transcript."
+value = 30000
+unit = "ms"
+
 [ctxbudget.pct_fresh_ms]
 doc = "How old a statusline context reading may be and still be used before the transcript is consulted instead."
 value = 600000
@@ -130,20 +155,44 @@ doc = "The limitConserve.accountCheck setting: hold a high usage reading stale a
 value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
 
 [ctxbudget.claude_json]
-doc = "The host file whose top-level userID names the logged-in account, relative to the home directory (read only that field)."
+doc = "The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env)."
 value = ".claude.json"
+
+[ctxbudget.config_dir_env]
+doc = "The environment variable naming the host config directory that holds ctxbudget.claude_json (an Orca profile or any other relocated config sets it). When it is unset or empty the home directory is used. Reading the home file while the session runs on another config directory reads the wrong account."
+value = "CLAUDE_CONFIG_DIR"
+
+[ctxbudget.account_field]
+doc = "The path of keys, inside ctxbudget.claude_json, of the logged-in account id (the account uuid, which changes when another account logs in)."
+value = ["oauthAccount", "accountUuid"]
+
+[ctxbudget.account_fallback_field]
+doc = "The path of keys read only when ctxbudget.account_field is absent. userID is an install id, not the account, so it is a stand-in that still changes with a relocated config."
+value = ["userID"]
+
+[ctxbudget.account_hash_len]
+doc = "How many leading hex characters of the SHA-256 of the account id are stored and compared. The raw id is never stored or logged."
+value = 16
+
+[ctxbudget.account_state_field]
+doc = "The field of a config directory's entry in the account-switch state file holding the hashed account id."
+value = "account"
+
+[ctxbudget.account_state_dirs_field]
+doc = "The field of the account-switch state file holding one entry per config directory, keyed by the leading ctxbudget.account_hash_len hex characters of the SHA-256 of the resolved config directory. One file under the home directory serves every config directory, so two sessions on different accounts never read each other's account as a switch. Migration: a state file written before this field existed (raw install id at the top level) counts as no state yet: no switch is reported and the next write replaces it with the hashed per-directory form."
+value = "dirs"
+
+[ctxbudget.account_unable_dir_relative]
+doc = "The native_unable kind logged when the config directory variable (ctxbudget.config_dir_env) holds a relative path: it resolves against an unknown directory, so no account change is assumed."
+value = "limit-conserve-inject:config_dir_relative"
+
+[ctxbudget.account_unable_dir_missing]
+doc = "The native_unable kind logged when the config directory variable (ctxbudget.config_dir_env) is set but ctxbudget.claude_json is absent there: no account change is assumed (HOME's file is not read in its place)."
+value = "limit-conserve-inject:config_dir_missing"
 
 [ctxbudget.account_state]
 doc = "The account-switch state file of limit conservation, relative to the home directory."
 value = ".anti-hall/limit-conserve-account.json"
-
-[ctxbudget.lc_account_json]
-doc = "The account-switch state file body as Node writes it; {user} is the JSON-quoted account id, {mtime} the cache mtime in ms (or null)."
-value = "{\"userID\":{user},\"usageCacheMtime\":{mtime}}"
-
-[ctxbudget.json_null]
-doc = "The JSON literal null."
-value = "null"
 
 [ctxbudget.lc_bucket_pct]
 doc = "The usage-cache fields holding each bucket percent, in the order the trips are listed."
@@ -234,7 +283,7 @@ value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_A
 
 [ctxbudget.set_ah_max_tokens]
 doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover (0 means none)."
-value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "500000", default = 500000, min = 0 }
+value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "270000", default = 270000, min = 0 }
 
 [ctxbudget.set_ah_ws_max_tokens]
 doc = "The autoHandover.workspaceMaxTokens setting (GH #884): the context ceiling of a DevSwarm workspace (child) session, in tokens (0 means none). A workspace that crosses it gets the auto-handover fire as an order to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. A main session is not affected (autoHandover.pct and maxTokens apply there and here)."
@@ -251,6 +300,14 @@ value = { section = "autoHandover", key = "nagStepPct", kind = "num", env = "", 
 [ctxbudget.set_ah_nag_quiet]
 doc = "The autoHandover.nagQuietMin setting: the minutes between two nags at a quiet pause."
 value = { section = "autoHandover", key = "nagQuietMin", kind = "num", env = "", aliases = [], option = "auto_handover_nag_quiet_min", manifest_default = "15", default = 15, min = 1 }
+
+[ctxbudget.set_ah_pct_hooks]
+doc = "The autoHandover.contextPctFromHooks setting (GH #1310): keep the session's context reading (context-pct/<session>.json) current from the hook payloads' transcript when no fresh statusline reading exists (the host statusLine belongs to another tool). A fresh exact statusline reading is never overwritten."
+value = { section = "autoHandover", key = "contextPctFromHooks", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.summary_pct_writer]
+doc = "One-line description of the context-pct-writer check in the generated reference."
+value = "UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing."
 
 [ctxbudget.ah_guard]
 doc = "The guard name every auto-handover message carries."
@@ -507,9 +564,30 @@ value = "🟢 **GOOD POINT TO {clear} NOW**: handover saved at {path}. Task look
 doc = "The good-point line otherwise; {clear} the fresh-session command, {path} the handover path."
 value = "🟢 **GOOD POINT TO /compact NOW**: handover saved at {path}. /compact keeps working on the same task; {clear} if the next task is different."
 
+[ctxbudget.compact_window_env]
+doc = "Claude Code's auto-compact window variable (tokens, clamped to the model window), read from the hook's own environment. When it, or the percent override below, puts the compaction before the model window, the post-handover budget, the backstop and the nag step are sized against that compaction point. Not used on Codex."
+value = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+[ctxbudget.compact_pct_env]
+doc = "Claude Code's auto-compact percent override (1-100, a percent of the compact window), read from the hook's own environment; see compact_window_env."
+value = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+
+[ctxbudget.compact_margin_pct]
+doc = "How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known."
+value = 3
+unit = "percent"
+
+[ctxbudget.ah_window_model]
+doc = "The window name in the budget label when the compaction point is unknown: the model's context window."
+value = "context window"
+
+[ctxbudget.ah_window_compact]
+doc = "The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens."
+value = "{k}K compact window"
+
 [ctxbudget.ah_budget]
-doc = "The budget label of the gate; {b} is the budget percent, {tok} the token clause."
-value = "~{b}% of the context window{tok}"
+doc = "The budget label of the gate; {b} is the budget percent, {win} the window it is a percent of, {tok} the token clause."
+value = "~{b}% of the {win}{tok}"
 
 [ctxbudget.ah_budget_tokens]
 doc = "The token clause of the budget label; {k} is the budget in thousands of tokens."
@@ -585,7 +663,11 @@ value = "Carrying one PR's context on costs tokens every turn."
 
 [ctxbudget.ah_instead_workspace]
 doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
-value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace, or this one cleared with the handover). Fires once per session."
+value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace or cleared). Fires once per session."
+
+[metric.context_pct_hook_writes]
+doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript."
+value = { kind = "counter", unit = "writes", labels = ["source"] }
 
 [metric.auto_handover_fired]
 doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
@@ -608,8 +690,8 @@ doc = "The Jev integration the post-handover gate consults (detached, never chan
 value = "postHandoverGate"
 
 [ctxbudget.ah_jev_instructions]
-doc = "The question put to Jev about the user's request; {b} is the budget percent and {tok} the token estimate text."
-value = "The session is past its auto-handover threshold and a handover is saved. Does the user's request below fit in the remaining post-handover budget of about {b}% of the context window{tok} \u2014 e.g. a quick question, finishing the in-flight task, or spawning a separate workspace \u2014 rather than needing a fresh context?"
+doc = "The question put to Jev about the user's request; {b} is the budget percent, {win} the window it is a percent of and {tok} the token estimate text."
+value = "The session is past its auto-handover threshold and a handover is saved. Does the user's request below fit in the remaining post-handover budget of about {b}% of the {win}{tok} \u2014 e.g. a quick question, finishing the in-flight task, or spawning a separate workspace \u2014 rather than needing a fresh context?"
 
 [ctxbudget.ah_jev_tokens]
 doc = "Token estimate appended to the Jev question; {k} is thousands of tokens."
@@ -646,7 +728,7 @@ doc = "The guards.compactAdviceRecentTurns setting: a compact boundary within th
 value = { section = "guards", key = "compactAdviceRecentTurns", kind = "num", env = "", aliases = [], option = "guards_compact_advice_recent_turns", manifest_default = "10", default = 10, min = 0, max = 100 }
 
 [ctxbudget.ah_unsure_log_kind]
-doc = "Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads)."
+doc = "Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, config_dir_relative, config_dir_missing, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads)."
 value = "ctxbudget_unsure"
 
 [ctxbudget.ca_unsure_log_kind]

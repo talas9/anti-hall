@@ -1180,7 +1180,9 @@ function detectHivectlMessageSend(command, depth) {
 // word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
 // present, except an entry that itself names a flag, which holds whatever else is there. A flag counts only before a `--` separator, never as the
 // value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
-// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
+// An `interrupt` entry (a verb that cuts or steers another session's running turn, #1260) holds only when `opts.interruptAllowed()` is not
+// true: the caller asks for the role lazily, after a hit, since resolving it may run a host lookup.
+// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read' | 'interrupt', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
 function hostGuardSplit(entry) {
   const words = String(entry).split(/\s+/).filter(Boolean);
   return { pos: words.filter((w) => w[0] !== '-'), flags: words.filter((w) => w[0] === '-') };
@@ -1212,10 +1214,34 @@ function hostGuardHasFlag(toks, flag, valueFlags) {
   }
   return false;
 }
-function detectHostCommandGuard(command, rules, depth) {
+// Only a literal, top-level Orca invocation can claim the caller's mailbox. Never
+// infer ownership for shell expansions, wrappers, remote environments or runs.
+function ownOrcaCheck(command, cliName, toks, harness) {
+  if (!harness || /[^a-zA-Z0-9_./:=,@'" \t-]/.test(command) || cliName !== ah.cfg('harness.own_mailbox_cli') || harness.name() !== cliName) return false;
+  let terminal = null;
+  for (let i = 0; i < toks.length; i++) {
+    const word = toks[i];
+    if (['orchestration', 'check', '--json', '--format', '--full', '--wait', '--unread'].includes(word)) continue;
+    const eq = word.indexOf('=');
+    const flag = eq < 0 ? word : word.slice(0, eq);
+    if (!['--terminal', '--types', '--timeout-ms', '--retry-request'].includes(flag)) return false;
+    const value = eq < 0 ? toks[++i] : word.slice(eq + 1);
+    if (!value || value[0] === '-') return false;
+    if (flag === '--terminal') {
+      if (terminal !== null) return false;
+      terminal = value;
+    }
+  }
+  if (terminal === null || terminal === harness.envIdentity(ah.cfg('harness.field_terminal_handle'))) return true;
+  const session = harness.envIdentity(ah.cfg('harness.field_session_id'));
+  return !!session && terminal === ah.cfg('harness.mailbox_session_prefix') + session;
+}
+
+function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
   if (!cli.length) return null;
+  const guardedClis = cli.includes(ah.cfg('harness.own_mailbox_cli')) ? cli.concat(ah.cfg('harness.mailbox_cli_aliases')) : cli;
   const d = typeof depth === 'number' ? depth : 0;
   const list = (k) => (Array.isArray(rules[k]) ? rules[k] : []);
   const safe = list('consuming_read_safe_flags'), valueFlags = list('value_flags');
@@ -1225,16 +1251,19 @@ function detectHostCommandGuard(command, rules, depth) {
     const parsed = effectiveVerbCandidates(all);
     if (parsed.overflow) return { kind: 'destructive', entry: '', flagged: true };
     for (const cand of parsed.cands) {
-      if (cand.idx < all.length && cli.indexOf(basename(all[cand.idx]).toLowerCase()) >= 0) {
+      if (cand.idx < all.length && guardedClis.indexOf(basename(all[cand.idx]).toLowerCase()) >= 0) {
         const toks = all.slice(cand.idx + 1);
         if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
-        for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
+        for (const kind of ['destructive', 'focus_steal', 'consuming_read', 'interrupt']) {
           for (const entry of list(kind)) {
             const m = hostGuardSplit(entry);
             if (!m.flags.length && !m.pos.length) continue;
             if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
             if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            if (kind === 'interrupt' && opts && typeof opts.interruptAllowed === 'function' && opts.interruptAllowed() === true) continue;
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            if (kind === 'consuming_read' && entry === 'orchestration check' && d === 0 && cand.idx === 0
+              && guarded(() => ownOrcaCheck(command, basename(all[0]), toks, harness))) continue;
             return { kind, entry, flagged: m.flags.length > 0 };
           }
         }
@@ -1242,12 +1271,12 @@ function detectHostCommandGuard(command, rules, depth) {
     }
     if (d < T.maxDepth) {
       for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg), extractEnvSplitPayload(seg)]) {
-        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1); if (found) return found; }
+        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1, undefined, opts); if (found) return found; }
       }
     }
   }
   if (d < T.maxDepth) {
-    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1); if (found) return found; }
+    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1, undefined, opts); if (found) return found; }
   }
   return null;
 }
@@ -1256,14 +1285,32 @@ function wrapperGrammarCases(args) {
   if (args.grammar) wgCache = { gen: ah.cfgGen(), g: { splitAppend: args.splitAppend || ah.cfg('shell.wrapper_split_append'), rows: new Map(Object.keys(args.grammar).map((n) => [n, args.grammar[n]])), max: args.max, maxDepth: args.maxDepth } };
   try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws, r.wrappers, r.prefixes, r.stopAtSplit, r.denyOptional)); } finally { wgCache = { gen: -1, g: null }; }
 }
-function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
+function hostGuardCases(args) {
+  cmdTables();
+  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field], role: () => args.role };
+  return args.cmds.map((c) => detectHostCommandGuard(c, args.rules, 0, harness, hostGuardOpts(harness)));
+}
+
+// The role gate of the `interrupt` kind: true only when the serving harness resolves the caller to a role of command.hostcmd_interrupt_roles.
+// Resolved once, on the first interrupt hit; an error or any other answer (a child, unresolved) refuses (fail closed).
+function hostGuardOpts(harness) {
+  let memo = null;
+  return {
+    interruptAllowed: () => {
+      if (memo === null) memo = !!guarded(() => ah.cfg('command.hostcmd_interrupt_roles').indexOf(harness.role()) >= 0);
+      return memo;
+    },
+  };
+}
 
 function buildHostCommandReason(hit) {
   const t = hit.kind === 'consuming_read'
     ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
-      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
+      : hit.kind === 'interrupt'
+        ? [ah.cfg('command.msg_hostcmd_interrupt_what'), ah.cfg('command.msg_hostcmd_interrupt_why'), ah.cfg('command.msg_hostcmd_interrupt_instead')]
+        : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
     what: t[0].replace('{cmd}', hit.entry),
@@ -1608,7 +1655,7 @@ function scannersWith(cmds, fns) {
     return { segments: sp.segments, delims: sp.delims, tokens: sp.segments.map(fns.tok), subs: subs };
   });
 }
-function scannersReference(args) { return scannersWith(args.cmds, { split: splitSegmentsDetailedJs, subs: extractSubstitutionsJs, tok: tokenizeQuotedJs }); }
+function scannersReference(args) { return scannersWith(args.cmds, { split: splitSegmentsDetailedJs, subs: extractSubstitutionsJs, tok: function (s) { return tokenizeQuotedJs(s); } }); }
 function scannersNative(args) { return scannersWith(args.cmds, { split: splitSegmentsDetailedRaw, subs: extractSubstitutionsRaw, tok: tokenizeQuotedRaw }); }
 
 // basename() is imported from ./lib/shell-scan.js (shared with git-guard.js).
@@ -3534,6 +3581,12 @@ function mainFlow(payload) {
         ah.metric('transcript_write_blocked', ['kind', kind]);
         return blockExact(text.message('block', ah.cfg('command.guard_name'), { what: ah.cfg('transcript_protect.msg_what'), why: ah.cfg('transcript_protect.msg_why'), instead: ah.cfg('transcript_protect.msg_instead') }));
       }
+      // #1282: the engine's install record (its installers write it from their own process, never through a tool call)
+      const rkind = tp.within('record', function () { return tp.bashHit(scans[i], payload); });
+      if (rkind) {
+        ah.metric('install_record_write_blocked', ['kind', rkind]);
+        return blockExact(text.message('block', ah.cfg('command.guard_name'), { what: ah.cfg('transcript_protect.record_msg_what'), why: ah.cfg('transcript_protect.record_msg_why'), instead: ah.cfg('transcript_protect.record_msg_instead') }));
+      }
     }
     return undefined;
   });
@@ -3555,7 +3608,7 @@ function mainFlow(payload) {
     if (!isSkipped(ah.cfg('command.hostcmd_guard'))) {
       const rules = guarded(() => ah.harness.guards());
       // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
-      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules) : null;
+      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness, hostGuardOpts(ah.harness)) : null;
       if (hostHit) return blockExact(buildHostCommandReason(hostHit));
     }
     return undefined;

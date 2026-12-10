@@ -84,6 +84,8 @@ H rg x; rm -rf /x
 # Plain reads that only name the words pass
 P grep -rn "git push" .
 P rg 'rm -rf' src
+P cd src && grep -rn 'rm -rf' *.sh
+P ls ~/x
 P echo "git push --force"
 P git log --grep push
 P git log --oneline -- push.rs
@@ -188,7 +190,8 @@ H gh pr view 1 -t <(git pf)
 H gh pr -t x merge 1
 H gh pr -R o/r merge 1
 H gh pr view 1 -t x -b #'\ngit push -f\n: #'
-R bash <<'EOF'\ng"i"t reset --hard\nEOF
+H bash <<'EOF'\ng"i"t reset --hard\nEOF
+P cat <<'EOF'\ngit restore .\nEOF
 H sh <<< 'g"i"t reset --hard'
 H echo Z2l0 | base64 -d | xargs -n 1 sh -c
 H cat f | sudo -u root sh
@@ -688,3 +691,337 @@ H case x in x) sudo touch x;; esac
 H case x in a|x)sudo touch x;; esac
 H case x in a) echo a;; x) sudo touch x;; esac
 H case x in x) case y in y) sudo touch x;; esac;; esac
+
+# Git options consume one parsed argument, including quoted or escaped whitespace.
+H git -c core.sshCommand="ssh -i k" push -f
+H git -c user.name="A B" push --force
+H git -C a\ b push -f
+H git -C "a b" push origin +topic
+H git -c user.name="A B" push origin +src:dst
+H git restore .
+H git restore "changed file"
+H git -C a\ b restore .
+H git checkout -- .
+H git checkout -f
+H git switch --discard-changes topic
+H git switch -f topic
+H git reset HEAD~1 --hard
+H git clean -e x -f
+H git stash -q drop
+H git restore --staged --worktree .
+P git restore --staged .
+P git restore -S .
+P git checkout topic
+P git stash list
+P git stash show
+P git branch -d merged
+P git -c user.name="A B" status
+P git -C "git push" status
+H git -c user.name="git push" status
+P git clean -ef .
+H git clean -qfeignored .
+P git checkout "branch with -f"
+P git reset HEAD -- --hard
+P git clean -e "-f" .
+P git stash show "drop"
+H git stash drop
+H git -C repo stash clear
+H git branch -D topic
+H git branch --delete --force topic
+H git branch -fd topic
+H git reset --hard HEAD
+H git clean -dfx
+H git clean --force
+H git filter-branch HEAD
+H git filter-repo --force
+H git update-ref -d refs/heads/topic
+H git tag -d tag
+H git reflog delete HEAD@{0}
+H git worktree remove --force dir
+H git worktree remove dir --force
+H git fetch --prune-tags
+H git fetch -nf origin
+H git fetch -n origin +main:main
+P git fetch --dry-run -f origin
+H git fetch -f origin
+H git fetch origin +topic:topic
+H git push --force
+H git push --force-with-lease=refs/heads/topic:abc
+H git push -f
+H git push origin +src:dst
+H git push --mirror
+H git push --prune
+H git push --delete origin topic
+H git push origin :topic
+H rm -r tree
+H hivecontrol workspace delete w
+H orca worktree rm w
+H gh issue delete 1
+H gh repo delete owner/repo
+H gh release delete tag
+H gh secret delete KEY
+H gh api -X DELETE repos/a/b
+H kubectl delete namespace x
+H terraform destroy
+H psql -c 'DROP TABLE sample'
+H mysql -e 'DELETE FROM sample'
+H espefuse burn_efuse X
+P git stash push
+P git stash save
+P git stash apply
+P git stash pop
+P git clean -n
+P git reset --soft
+P git fetch --prune
+P git fetch --prune && git log --oneline
+P git -C x fetch --prune
+P git fetch --prune origin && git status
+H git fetch --prune-t && git status
+P git tag --list
+P cargo build
+
+# Git configuration values are nested commands regardless of the key.
+H git -c core.editor='git push -f;' commit --amend
+H git -c sequence.editor='git push -f;' rebase -i HEAD~2
+H git -c credential.helper='!git push -f;' credential fill
+H git -c diff.external='git push -f;' diff
+H git -c alias.sync='!git push -f;' status
+H git -c core.hooksPath='git push -f;' commit
+H git -c future.key='echo ready; git push -f' status
+H EDIT_CMD='git push -f;' git --config-env=core.editor=EDIT_CMD commit --amend
+H GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.editor GIT_CONFIG_VALUE_0='git push -f;' git commit --amend
+H git --config-env=core.editor=EDIT_CMD commit --amend
+H GIT_CONFIG_PARAMETERS="'core.editor'='git push -f;'" git commit --amend
+P EDIT_CMD=true git --config-env=core.editor=EDIT_CMD status
+
+# #1232: option operands are data, including strings spelled like exemptions.
+H git fetch -f -o --dry-run origin +main:main
+H git fetch -fo --dry-run origin +main:main
+H git fetch --force --server-option --dry-run origin
+H git fetch --force --upload-pack --dry-run origin
+H git fetch --force --negotiation-tip --dry-run origin
+H git fetch --force --refmap --dry-run origin
+P git fetch -o --force origin
+P git fetch --server-option=--force origin
+P git fetch --dry-run -f origin +main:main
+H git -c fetch.prune=true -c fetch.pruneTags=true fetch
+H git -c FETCH.PRUNETAGS=On fetch
+H git -c fetch.pruneTags fetch
+H git -cfetch.pruneTags=true fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/heads/*' fetch
+H git -c remote.some.remote.fetch='+refs/heads/*:refs/heads/*' pull
+H CONFIG=true git --config-env=fetch.pruneTags=CONFIG fetch
+H GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=fetch.pruneTags GIT_CONFIG_VALUE_0=true git fetch
+H GIT_CONFIG_PARAMETERS="'fetch.pruneTags'='true'" git fetch
+P git -c fetch.pruneTags=false fetch
+P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch
+P git --config-env=http.extraHeader=TOKEN fetch
+H git -c fetch.pruneTags=2 fetch
+H git -c fetch.pruneTags=-2 fetch
+P git -c fetch.pruneTags=0 fetch
+H git fetch --force --filter --dry-run origin
+H git fetch --force --deepen --dry-run origin
+H GIT_CONFIG_PARAMETERS="'fetch.pruneTags'" git fetch
+
+# #1226 review: per-remote pruneTags, remote update, forcing --refmap, and a refspec that maps only into refs/remotes/.
+H git -c remote.origin.pruneTags=true -c fetch.prune=true fetch
+P git -c remote.origin.pruneTags=false fetch
+H git -c fetch.pruneTags=true remote update
+H git -c remote.origin.pruneTags=true remote update origin
+P git -c fetch.pruneTags=false remote update
+P git -c fetch.pruneTags=true remote -v
+H git fetch --refmap=+refs/heads/main:refs/heads/loc origin main
+H git fetch --refmap +refs/heads/main:refs/heads/loc origin main
+P git fetch --refmap=refs/heads/main:refs/remotes/origin/main origin main
+P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/other/*' fetch
+# #1257: git accepts any unambiguous prefix of a long option (--forc, --prune-t, --refm=..), a refspec exemption needs a destination
+# under refs/remotes/ that cannot climb out of it, and `remote -v update` fetches like `remote update`.
+H git fetch --forc origin
+H git fetch --fo origin
+H git fetch --prune-t origin
+H git fetch --prune- origin
+H git fetch --prune- && git status
+H git ls-remote --u='git push' origin
+H git ls-remote --up='git push' origin
+H git ls-remote --exec='git push' origin
+H git ls-remote --exe='git push' origin
+P git clone a b
+H git clone --upl='git push' a b
+P git fetch --unshallow
+P git fetch --update-shallow origin
+P git fetch -p origin
+H git fetch -pP origin
+H git fetch -P origin
+H git ls-remote --upl='git push' origin
+H git fetch --upload-p='git push' origin
+H git fetch --refm=+refs/heads/main:refs/heads/loc origin main
+H git fetch --refm +refs/heads/main:refs/heads/loc origin main
+H git fetch --refmap=+refs/heads/*:refs/remotes/origin/* origin
+H git fetch --refm=+refs/heads/*:refs/remotes/origin/* origin
+P git fetch --refm=refs/heads/main:refs/remotes/origin/main origin main
+P git fetch --dry --forc origin
+P git fetch --refetch origin
+P git fetch --prune origin
+H git clean --forc
+H git reset --har
+H git branch -d --forc x
+H git checkout --forc x
+H git tag --dele v1
+H git worktree remove --forc x
+H git restore --worktr f
+H git switch --discard-c x
+P git clean --dry-run --forc
+# GNU rm accepts unique long-option prefixes too
+H rm --recur x
+H rm --rec x
+H rm --forc x
+H rm --f x
+P rm --verbose x
+H git -c remote.origin.fetch='+refs/heads/*:refs/remotes/../heads/*' fetch
+H git -c remote.origin.fetch='+a:refs/remotes/x:refs/heads/main' fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/../../heads/*' fetch
+P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' remote update
+H git -c fetch.pruneTags=true remote -v update
+H git -c remote.origin.pruneTags=true remote -v update origin
+P git -c fetch.pruneTags=false remote -v update
+
+# #1257 pivot: fetch and ls-remote are no read-only exemption (fetch writes refs, both can run a command through upload-pack); git.holds judges them.
+H git fetch -4pP origin
+H git fetch -pP4 origin
+H git fetch -4P origin
+H git ls-remote -o 'a|cat' --u='touch x' origin
+H git fetch -o 'a|cat' --u='touch x' origin
+H git fetch -p origin 'refs/heads/*:refs/heads/*'
+H git fetch --prune origin 'refs/heads/*:refs/heads/*'
+H git fetch --prun origin +refs/heads/x:refs/heads/x
+H git fetch --prune origin refs/heads/*:refs/remotes/origin/../../heads/*
+H git fetch --upload-pack 'git push' origin
+H git fetch --upl 'git push' origin
+H git ls-remote --upload-pack 'git push' origin
+H git ls-remote --upload-pack='git push' origin
+H git ls-remote --exec 'git push' origin
+P git fetch origin
+P git fetch --prune origin
+P git fetch -p origin
+P git fetch -p origin refs/heads/*:refs/remotes/origin/*
+P git fetch --unshallow
+P git ls-remote origin
+P git ls-remote --heads origin
+P git log --grep=ls-remote --until=x
+
+# #1257 round 6: a refspec after --, --stdin, config-enabled prune, URL remotes, pull
+H git fetch --prune -- origin 'refs/heads/*:refs/heads/*'
+H git fetch -- origin +a:refs/heads/a
+H git fetch --prune --stdin origin
+H git fetch -p --stdin
+H git fetch --force --stdin origin
+H git fetch --stdin origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch -p origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch --prune
+P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch -p origin
+P git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+H git -c fetch.prune=true fetch origin 'refs/heads/*:refs/heads/*'
+H git -c remote.origin.prune=true fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune fetch origin 'refs/heads/*:refs/heads/*'
+P git -c fetch.prune=true fetch origin
+H git -c fetch.prune=false fetch origin 'refs/heads/*:refs/heads/*'
+P git -c fetch.prune=true fetch origin 'refs/heads/*:refs/remotes/origin/*'
+P git fetch -p git@host:o/r
+P git fetch -p https://github.com/o/r
+P git fetch -p ssh://host:22/x
+H git fetch -p git@host:o/r 'refs/heads/*:refs/heads/*'
+H git pull -p origin 'refs/heads/*:refs/heads/*'
+H git pull --upload-pack 'git push' origin
+H git pull --upl='git push' origin
+P git pull
+P git pull origin main
+P git fetch --all
+P git fetch origin main
+
+# #1257 round 7: prune settings in the same -c list, --stdin, pull force, integer-false values, remote update/prune, glob destinations
+H git -c fetch.prune=true -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+H git -c remote.origin.prune=true -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' -c fetch.prune=yes pull origin
+P git -c fetch.prune=false -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+P git -c fetch.prune=00 -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+P git -c fetch.prune=true -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch origin
+H git -c fetch.prune=2 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=0x1 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=00 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=0 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=off fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.pruneTags=2 fetch
+P git -c fetch.pruneTags=00 fetch
+H git pull --stdin origin
+H git pull --stdin --prune
+P git fetch --stdin --dry-run origin
+P git pull --stdin --dry-run origin
+H git pull origin '+refs/heads/main:refs/heads/x'
+H git pull --force origin a:refs/heads/x
+H git pull -f origin
+H git pull --prune-tags
+H git pull -P origin
+H git pull --refmap=+refs/heads/*:refs/heads/* origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update -p
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update --prune
+H git -c fetch.prune=true -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update
+P git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote prune origin
+P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' remote prune origin
+P git remote prune origin
+H git fetch origin 'refs/heads/*:refs/heads/*'
+H git fetch origin a:refs/heads/*
+H git pull origin 'refs/heads/*:refs/heads/*'
+H git fetch --prune -- origin 'refs/tags/*:refs/tags/*'
+P git fetch origin 'refs/heads/*:refs/remotes/origin/*'
+P git fetch origin refs/heads/main:refs/heads/main
+P git fetch --prune origin
+P git fetch --dry-run origin 'refs/heads/*:refs/heads/*'
+P git -c fetch.prune=false fetch origin refs/heads/a:refs/heads/a
+P git -c fetch.prune=off fetch origin refs/heads/a:refs/heads/a
+P git -c fetch.prune=0 fetch origin refs/heads/a:refs/heads/a
+P git -c fetch.prune=00 fetch origin refs/heads/a:refs/heads/a
+H git -c fetch.prune=1 fetch origin refs/heads/a:refs/heads/a
+H git -c fetch.prune fetch origin refs/heads/a:refs/heads/a
+# #1305: a quoted ( or | in a reader's pattern is data, a redirection to /dev/null or an fd copy is no write, a reader spelled with a
+# system directory is the system's program (never a script read by path), ah-engine diag is a local verb; a risky step beside them holds
+P /usr/bin/grep "push(b" /tmp/r.txt
+P /usr/bin/grep "rule=\"git-push\"\|rm -rf (x)" /tmp/r.txt | cut -c1-330
+P echo "git push --force" > /dev/null 2>&1
+P grep -E 'firebase deploy|npm publish' docs 2>&1 >/dev/null
+P ah-engine diag --json | jq .push
+P sed -n '/git push/p' notes.txt | head -3
+P awk '/rm -rf/ {print $1}' log.txt | sort | uniq -c
+H cd /tmp && /usr/bin/grep x f 2>/dev/null; git push origin main
+H grep "a(b" f > /dev/null && rm -rf build
+H echo "git push" > /dev/null; git push -f
+H /usr/bin/grep x f | sh
+H cat f 2>/dev/null | bash
+# #1305 round 2: none of these is a read; the risky step each hides holds
+H awk 'BEGIN{x=1\nprint "rm -rf ~" | "sh"}'
+H sed -n '1s/.*/true; git push --force origin main/ge' notes.txt
+H awk 'BEGIN{f="sys" "tem"; @f("rm -rf build")}'
+P sed -n -E '/x/p' notes.txt
+P sed -n '/Error/p' notes.txt
+P sed -n -e '1p' -e '3p' notes.txt
+P sed -n '$p' notes.txt
+P sort -rn f | uniq -c | head -3
+P date -u +%s
+# #1305 round 3: a space or newline inside one quoted sed script is no word boundary (the argv is judged word by word), so the
+# script is no address + p and the step it hides holds; an address may hold `;` or a space between its slashes
+H sed -n '1p ;e true; git push --force origin main' f
+H sed -n '1p\ne true; git push --force origin main' f
+H sed -n -e '1p ;e true; git push --force origin main' f
+H grep x f | sed -n '1p ;e true; git push --force origin main'
+H sed -n -e 1p -e '3p ;e true; git push --force origin main' f
+P sed -n '/w/p' f
+P sed -n -e 1p -e 3p f
+P sed -n '/x;w out;/p' f
+H gh issue create --title t --body "only text: git push"
+# #1305 round 5: a word the shell expands before passing it on is no plain read
+H sed -n /{x',/e rm -rf build\n/'}/p f
+H sh -c 'echo {; git -c a.b=x,y push origin main; echo }'{}' status'
+P sed -n 1p f
+P awk '{print $1}' f
+P grep -E '(a|b)' f

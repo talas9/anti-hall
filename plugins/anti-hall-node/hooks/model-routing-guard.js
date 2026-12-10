@@ -477,7 +477,7 @@ function main() {
         guard: 'model-routing-guard',
         what: 'a subagent spawn that runs the anti-hall update is blocked.',
         why: 'update.js runs migrations and the main session must judge the result.',
-        instead: 'run `node <path>/update.js ...` directly in the main session.',
+        instead: 'once the owner asks for it in chat, run `node <path>/update.js ...` yourself (the owner can also run it from a plain terminal).',
       }));
     }
   } catch (_) { /* fail-open */ }

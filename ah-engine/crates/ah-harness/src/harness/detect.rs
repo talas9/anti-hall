@@ -179,6 +179,17 @@ fn value_text(v: &Value) -> Option<String> {
 }
 
 fn source_value(s: &Source, env: &EnvMap, ignored_env: &[String], lookup: Lookup<'_>) -> Option<String> {
+    let alternatives = defaults::text("harness.field_alternatives");
+    let read = |op: &str, fields: &str| {
+        fields.split(alternatives).find_map(|field| {
+            let v = lookup(op, field.trim())?;
+            if s.encoding.is_some() {
+                v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string)
+            } else {
+                value_text(&v).filter(|v| !fields.contains(alternatives) || !v.trim().is_empty())
+            }
+        })
+    };
     if let Some(k) = &s.env {
         match env.get(k).filter(|_| !ignored_env.contains(k)) {
             Some(v) if !v.trim().is_empty() => return Some(v.clone()),
@@ -186,14 +197,12 @@ fn source_value(s: &Source, env: &EnvMap, ignored_env: &[String], lookup: Lookup
             _ => {}
         }
         if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
-            return lookup(op, field)
-                .as_ref()
-                .and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) });
+            return read(op, field);
         }
         s.op.as_ref()?;
     }
     let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
-    lookup(op, field).as_ref().and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) })
+    read(op, field)
 }
 
 /// One uniform identity field that comes from the request environment alone (its source names a variable): its non-blank value, `None`
@@ -202,21 +211,25 @@ pub fn env_identity(f: &File, env: &EnvMap, field: &str) -> Option<String> {
     nonblank(env, f.identity.get(field)?.env.as_deref()?).map(str::to_string)
 }
 
+fn encode_identity(value: String, encoding: Option<&super::schema::IdentityEncoding>) -> String {
+    match encoding {
+        Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
+        None => value,
+    }
+}
+
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
     f.identity
         .iter()
         .map(|(k, s)| {
-            let value = source_value(s, env, &f.role.lookup_ignore_env, lookup).map(|value| match s.encoding {
-                Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
-                None => value,
-            });
+            let value = source_value(s, env, &f.role.lookup_ignore_env, lookup).map(|value| encode_identity(value, s.encoding.as_ref()));
             (k.clone(), value)
         })
         .collect()
 }
 
-fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
+fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() -> bool) -> bool {
     let v: Option<Value> = match (&c.env, &c.op, &c.field) {
         (Some(k), _, _) => env.get(k).map(|s| Value::String(s.clone())),
         (None, Some(op), Some(field)) => lookup(op, field),
@@ -224,16 +237,38 @@ fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
     };
     let Some(v) = v else { return false };
     let text = value_text(&v);
-    (!c.nonnull || !v.is_null())
+    c.bool_equals.is_none_or(|expected| v.as_bool() == Some(expected))
+        && (!c.nonnull || !v.is_null())
         && (!c.nonblank || text.as_deref().is_some_and(|t| !t.trim().is_empty()))
         && c.equals.as_ref().is_none_or(|e| text.as_deref() == Some(e.as_str()))
         && c.matches.as_ref().is_none_or(|re| regex::Regex::new(re).is_ok_and(|re| text.as_deref().is_some_and(|t| re.is_match(t))))
+        && (!c.agent_ancestor || ancestor()) // last: the process walk runs only when every other test already holds
 }
 
 /// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
 /// evaluated) this predicate alone supplies no positive Primary evidence.
 pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
-    f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup))
+    is_child_with(f, env, lookup, &|| request_ancestor(env))
+}
+
+/// Whether the request's sender has an agent harness among its ancestors. Server side the walk starts at the sender's pid (the
+/// request's `request_env.peer_pid_key`), never at this process: the daemon's own parent is init. A missing, zero or unparsable
+/// peer pid is an agent (fail closed, never a human).
+pub fn request_ancestor(env: &EnvMap) -> bool {
+    request_ancestor_with(env, &ah_core::procid::agent_ancestor_from)
+}
+
+/// [`request_ancestor`] with the walk from a pid injected.
+pub fn request_ancestor_with(env: &EnvMap, walk: &dyn Fn(u32) -> bool) -> bool {
+    match env.get(defaults::text("request_env.peer_pid_key")).and_then(|v| v.parse::<u32>().ok()) {
+        Some(pid) if pid > 0 => walk(pid),
+        _ => true,
+    }
+}
+
+/// [`is_child`] with the agent-ancestry answer injected (`agent_ancestor` conditions ask it).
+pub fn is_child_with(f: &File, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() -> bool) -> bool {
+    f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup, ancestor))
 }
 
 /// Whether `path` lies inside a child workspace of harness `f`.
@@ -286,6 +321,13 @@ pub struct RequestHarness {
     pub require_resolved_lookup: bool,
     /// Owner-level verbs are refused to agent callers of the serving harness (also set when any tied harness locks them).
     pub owner_agent_lock: bool,
+    /// The `"verb subverb"` owner forms a resolved Primary agent may still run under the lock (`[role] agent_owner_allow`).
+    pub agent_owner_allow: Vec<String>,
+    /// The harness's lineage Primary proof runs on this system (`[role] primary_proof = "lineage"`, `proof_chain.os`): lifting the
+    /// owner lock for an agent then needs the daemon's process proof, never the role lookup.
+    pub proof_active: bool,
+    /// The `"verb subverb"` owner forms a PROVEN Primary agent may run under the lock (`[role] proven_primary_verbs`).
+    pub proven_primary_verbs: Vec<String>,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
@@ -300,6 +342,16 @@ impl RequestHarness {
     pub fn workspace_id(&self) -> Option<&str> {
         let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
         self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
+    /// Compare a raw host id in the same representation as the caller's workspace identity.
+    pub(super) fn owns_workspace(&self, file: &File, id: &str) -> bool {
+        if let Some(field) = &file.role.workspace_address_field {
+            return self.identity.get(field).and_then(|v| v.as_deref()) == Some(id);
+        }
+        let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+        let encoding = file.identity.get(field).and_then(|s| s.encoding.as_ref());
+        self.workspace_id().is_some_and(|own| own == encode_identity(id.to_owned(), encoding))
     }
 
     /// Whether the harness positively resolved the caller as Primary.
@@ -346,15 +398,56 @@ pub fn for_request_with_cwd(
     runner: &dyn super::runner::Runner,
     sink: &dyn super::tele::Sink,
 ) -> RequestHarness {
-    let mut r = for_request_static(reg, env);
+    for_request_with_ancestry(reg, env, cwd, runner, sink, &|| request_ancestor(env))
+}
+
+/// [`for_request_with_cwd`] with the agent-ancestry answer injected (asked by `agent_ancestor` role conditions only).
+pub fn for_request_with_ancestry(
+    reg: &Registry,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> RequestHarness {
+    let r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
+    with_role(r, h, env, cwd, runner, sink, ancestor)
+}
+
+/// The request harness of the harness named `name`, whatever the request environment detects or switches off: the command line uses
+/// it when the caller's real process chain proves it runs under that harness ([`super::lineage::harness_of_chain`]), so clearing the
+/// environment (`env -i`) or setting a kill variable never takes the caller out of the harness's role rules. `None` when no such
+/// harness is loaded.
+pub fn for_named_with_ancestry(
+    reg: &Registry,
+    name: &str,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> Option<RequestHarness> {
+    let h = reg.get(name)?;
+    Some(with_role(static_of(h, Vec::new()), h, env, cwd, runner, sink, ancestor))
+}
+
+fn with_role(
+    mut r: RequestHarness,
+    h: &super::Harness,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> RequestHarness {
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
-    r.is_child = is_child(&h.file, env, &lookup);
+    r.is_child = is_child_with(&h.file, env, &lookup, ancestor);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
         && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
-            (Some(op), Some(field)) => lookup(op, field).is_none(),
+            (Some(op), Some(field)) => lookup(op, field).is_none_or(|v| c.bool_equals.is_some() && !v.is_boolean()),
             _ => false,
         });
     r.child_identity_field = h.file.role.child_identity_field.clone();
@@ -373,15 +466,24 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
     let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else {
         // a detection tie never clears the role evidence to the Primary: when any tied harness requires resolved role evidence the role stays unresolved
         let unresolved = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.require_resolved_lookup));
-        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
+        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| super::safety::guarded_role(t).owner_agent_lock));
         return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
     };
+    static_of(h, tie)
+}
+
+fn static_of(h: &super::Harness, tie: Vec<String>) -> RequestHarness {
+    // the lock and proof keys of an untrusted file are its pristine twin's (an unreviewed edit never lifts the lock)
+    let role = super::safety::guarded_role(h);
     RequestHarness {
         name: Some(h.name.clone()),
         tie,
         role_unresolved: h.file.role.require_resolved_lookup,
-        require_resolved_lookup: h.file.role.require_resolved_lookup,
-        owner_agent_lock: h.file.role.owner_agent_lock,
+        require_resolved_lookup: role.require_resolved_lookup,
+        owner_agent_lock: role.owner_agent_lock,
+        agent_owner_allow: role.agent_owner_allow.clone(),
+        proof_active: super::lineage::active(&role).is_some(),
+        proven_primary_verbs: role.proven_primary_verbs.clone(),
         guards: h.file.guards.clone(),
         paths: h.file.paths.clone(),
         ..RequestHarness::default()
@@ -391,6 +493,33 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
 /// [`for_request`] on the running plugin's harnesses.
 pub fn for_request_current(env: &EnvMap) -> RequestHarness {
     for_request(&super::load::current_readonly(), env)
+}
+
+/// [`for_request_current`] for the command line, which runs in the caller's own process: its ancestry is this process's. Never use
+/// it server side.
+pub fn for_request_current_cli(env: &EnvMap) -> RequestHarness {
+    for_request_with_ancestry(
+        &super::load::current_readonly(),
+        env,
+        None,
+        &super::runner::System::configured(),
+        &super::tele::FileSink,
+        &ah_core::procid::agent_ancestor,
+    )
+}
+
+/// [`for_named_with_ancestry`] for the command line on the running plugin's harnesses (its ancestry is this process's). Never use it
+/// server side.
+pub fn for_named_current_cli(name: &str, env: &EnvMap) -> Option<RequestHarness> {
+    for_named_with_ancestry(
+        &super::load::current_readonly(),
+        name,
+        env,
+        None,
+        &super::runner::System::configured(),
+        &super::tele::FileSink,
+        &ah_core::procid::agent_ancestor,
+    )
 }
 
 /// [`for_request_current`] with the request's working directory for lookup ops.
@@ -406,6 +535,103 @@ pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ROLE_FIXTURE: &str = r#"
+[harness]
+name = "test"
+schema_version = 1
+[harness.bin]
+name = "test"
+[detect]
+env_nonblank = ["TEST_HOST"]
+[role]
+owner_agent_lock = true
+child_when_any = [{ env = "TEST_CHILD", nonblank = true }]
+"#;
+
+    #[test]
+    fn primary_proof_defaults_to_none_and_unknown_modes_reject_the_file() {
+        use crate::harness::schema::PrimaryProof;
+        let absent: File = toml::from_str(ROLE_FIXTURE).unwrap();
+        assert_eq!(absent.role.primary_proof, PrimaryProof::None);
+        assert!(absent.role.proof.is_none());
+        let invalid = format!("{ROLE_FIXTURE}primary_proof = 'unknown'");
+        assert!(toml::from_str::<File>(&invalid).unwrap_err().to_string().contains("unknown variant"));
+    }
+
+    #[test]
+    fn lineage_parses_the_host_proof_parameters() {
+        use crate::harness::schema::PrimaryProof;
+        let config = r#"
+primary_proof = "lineage"
+[role.proof]
+proof_agents = ["agent"]
+launcher_exe = "/launcher"
+launcher_sig = { team = "LT", identifier = "launcher" }
+launcher_hops = []
+anchor_op = "anchor"
+anchor_field = "pid"
+anchor_exe_glob = "/hosts/*"
+anchor_sig = { team = "AT", identifier = "host" }
+anchor_ppid = 1
+session_exec_env = "SESSION"
+structured_exec_env = { var = "STRUCTURED", value = "yes" }
+child_exec_env = ["CHILD"]
+session_op = "sessions"
+session_match = "id"
+session_worktree_field = "workspace"
+root_when = { op = "workspace", field = "parent", null = true }
+hop_allow = ["/shell"]
+seat_scope = "project"
+seat_key_field = "project_id"
+seat_rule = "refuse_ambiguous"
+seat_first = "human"
+seat_pin = "session"
+seat_reseat = "same_session"
+takeover = "human"
+seat_audit_path = "test/audit"
+seat_audit_required = true
+seat_notify = "admin"
+seat_notify_required = false
+seat_ack_verb = "test ack"
+seat_unacked_doctor = true
+seat_unacked_statusline = true
+"#;
+        let file: File = toml::from_str(&format!("{ROLE_FIXTURE}{config}")).unwrap();
+        assert_eq!(file.role.primary_proof, PrimaryProof::Lineage);
+        let proof = file.role.proof.unwrap();
+        assert_eq!(proof.anchor_sig.team, "AT");
+        assert!(proof.root_when.null && proof.seat_audit_required);
+    }
+
+    #[test]
+    fn absent_and_explicit_none_keep_role_resolution_and_the_owner_lock() {
+        crate::defaults::init().unwrap();
+        for mode in ["", "primary_proof = 'none'"] {
+            for (lookup, child, role) in [(false, "", "primary"), (false, "child", "child"), (true, "", "unresolved")] {
+                let mut file: File = toml::from_str(&format!("{ROLE_FIXTURE}{mode}")).unwrap();
+                if lookup {
+                    file.role.require_resolved_lookup = true;
+                    file.role.child_when_any.push(Cond { op: Some("missing".into()), field: Some("parent".into()), nonnull: true, ..Cond::default() });
+                }
+                let harness = crate::harness::Harness {
+                    name: file.harness.name.clone(),
+                    file,
+                    layer: crate::harness::Layer::Edited,
+                    sha256: String::new(),
+                    fill: String::new(),
+                    pristine_identical: false,
+                    rejected: None,
+                };
+                let registry = Registry { harnesses: vec![harness], ..Registry::default() };
+                let env = [("TEST_HOST".into(), "yes".into()), ("TEST_CHILD".into(), child.into())].into();
+                let resolved = for_request(&registry, &env);
+                assert_eq!(resolved.name.as_deref(), Some("test"));
+                assert_eq!(resolved.role(), role);
+                assert!(resolved.owner_agent_lock);
+            }
+        }
+    }
 
     #[test]
     fn env_identity_reads_only_a_variable_backed_field_and_starts_no_op() {
@@ -618,7 +844,23 @@ field = "id""#,
             let h = for_request_static(&reg, &ds);
             assert_eq!(h.name.as_deref(), Some("devswarm"));
             assert!(!h.role_unresolved && !h.owner_agent_lock && !h.require_resolved_lookup, "DevSwarm never requires lookup evidence or locks owner verbs");
-            assert_eq!(is_child(&reg.get("devswarm").unwrap().file, &ds, &none), !branch.is_empty());
+            let ds_file = &reg.get("devswarm").unwrap().file;
+            assert_eq!(is_child(ds_file, &ds, &none), !branch.is_empty());
+            assert_eq!(is_child_with(ds_file, &ds, &none, &|| true), !branch.is_empty(), "DevSwarm verdicts ignore ancestry");
+        }
+    }
+
+    /// Server side the ancestry walk starts at the request's peer pid; a missing, zero or unparsable one is an agent, never a human.
+    #[test]
+    fn the_request_ancestry_walks_from_the_peer_pid_and_a_missing_one_is_an_agent() {
+        crate::defaults::init().unwrap();
+        let key = defaults::text("request_env.peer_pid_key").to_string();
+        let with = |v: Option<&str>| -> EnvMap { v.map(|v| (key.clone(), v.to_string())).into_iter().collect() };
+        let walk = |pid: u32| pid == 42;
+        assert!(request_ancestor_with(&with(Some("42")), &walk), "the peer's own answer");
+        assert!(!request_ancestor_with(&with(Some("7")), &walk), "another pid answers no");
+        for missing in [None, Some("0"), Some("x"), Some("")] {
+            assert!(request_ancestor_with(&with(missing), &walk), "{missing:?}: a child, never a human");
         }
     }
 
@@ -631,11 +873,23 @@ field = "id""#,
         let none = |_: &str, _: &str| None;
         assert!(orca.role.owner_agent_lock && orca.role.require_resolved_lookup);
         assert_eq!(orca.role.lookup_ignore_env, vec!["ORCA_CLI_COMMAND".to_string(), "ORCA_WORKTREE_ID".to_string()]);
+        let (agent, human) = (|| true, || false);
         for handle in ["term_abc", "t-1", "anything-at-all"] {
-            assert!(is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", handle)]), &none), "handle {handle}: fail closed until the real pattern is verified live");
+            let e = env(&[("ORCA_TERMINAL_HANDLE", handle)]);
+            assert!(
+                is_child_with(orca, &e, &none, &agent),
+                "handle {handle} with an agent ancestor: a child (fail closed until the real pattern is verified live)"
+            );
+            assert!(!is_child_with(orca, &e, &none, &human), "handle {handle} in a human terminal (no agent ancestor): main");
         }
-        assert!(!is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none));
-        assert!(!is_child(orca, &env(&[]), &none));
+        assert!(!is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none, &agent));
+        assert!(!is_child_with(orca, &env(&[]), &none, &agent));
+        // a non-main worktree stays a child whatever the ancestry says
+        let child_flag = |op: &str, field: &str| (op == "self.workspace" && field == "isMainWorktree").then_some(serde_json::json!(false));
+        for who in [&agent as &dyn Fn() -> bool, &human] {
+            assert!(is_child_with(orca, &env(&[]), &child_flag, who));
+            assert!(is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", "t-1")]), &child_flag, who));
+        }
     }
 
     /// #1166: the lookup environment is the engine's own, in a test exactly as in production: `harness.lookup_path` and the passwd
@@ -685,6 +939,35 @@ field = "id""#,
         let no_op = |_: &str, _: &str| None;
         for (v, child) in [(" ", true), ("\n", true), ("b", true), ("", false)] {
             assert_eq!(is_child(ds, &env(&[("DEVSWARM_SOURCE_BRANCH", v)]), &no_op), child, "source branch {v:?}: non-empty, not trimmed (roles.rs parity)");
+        }
+    }
+}
+
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+    #[test]
+    fn orca_instance_identity_precedence_path_reuse_and_legacy_fallback() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let f = &reg.get("orca").unwrap().file;
+        let env = EnvMap::from([("ORCA_WORKTREE_ID".into(), "forged".into())]);
+        for (key, instance, expected) in [
+            (Some("wt2:local:first"), Some("one"), "wt2:local:first"),
+            (Some("wt2:local:second"), Some("two"), "wt2:local:second"),
+            (Some(" "), Some("two"), "two"),
+            (None, None, "repo::/same/path"),
+        ] {
+            let lookup = |_: &str, field: &str| match field {
+                "identity.key" => key.map(|s| Value::String(s.into())),
+                "instanceId" => instance.map(|s| Value::String(s.into())),
+                "id" => Some(Value::String("repo::/same/path".into())),
+                _ => None,
+            };
+            let result = identity(f, &env, &lookup);
+            assert_eq!(result["mesh_workspace_id"], Some(crate::harness::load::sha256_hex(expected.as_bytes())));
+            assert_eq!(result["worktree_id"].as_deref(), Some("repo::/same/path"));
         }
     }
 }

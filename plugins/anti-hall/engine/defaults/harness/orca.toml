@@ -1,6 +1,6 @@
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
-# Known limitation: a non-spoofable Primary proof (#1141) is still open.
+# Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
 # Markers: `# UNVERIFIED: <what>` = not proven live; `# SRC-only` = proven in 1.4.214 source only.
@@ -35,12 +35,16 @@ kill_env = "DISABLE_ANTIHALL_ORCA"
 
 [env_forward]
 # The client forwards these to the daemon. Never ORCA_PAIRING_CODE or ORCA_AGENT_SESSION_SPAWN_TOKEN.
-names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND"]
+# ORCA_USER_DATA_PATH locates Orca's session store for the owner-force consent check (owner_force.origin_db_dir_env, #1259).
+names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"]
 
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
-mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
+mesh_workspace_id = { op = "self.workspace", field = "identity.key|instanceId|id", encoding = "sha256" }
+legacy_mesh_workspace_id = { op = "self.workspace", field = "id", encoding = "sha256" }
+workspace_instance = { op = "self.workspace", field = "identity.key|instanceId" }
+# Keep the CLI address separate. The instance digest changes when a path is reused.
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -50,20 +54,81 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 
 [role]
 require_resolved_lookup = true
-# Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
+# Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
+# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
+agent_owner_allow = ["devswarm archive"]
+# Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
+# nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
+# ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
+# Each hop is matched by the kernel-held code signature (valid, team + identifier), never by path: the daemon-host copy lives in a
+# directory the account can write. The session comes from P's SPAWN environment (KERN_PROCARGS2), never claude's own (~/bin/claude
+# is a writable wrapper). The daemon binds {session, P pid+start}, refuses a session a second host-spawned provider carries
+# (proof_unique_sid), and checks the session's checkout is the main one (proof_root; lineage fields are agent-writable, KB C8).
+# A caller whose chain matches is judged by this file's role rules even under `env -i` or DISABLE_ANTIHALL_ORCA.
+# While active, a Primary AGENT runs proven_primary_verbs (instead of agent_owner_allow) only with the daemon's proof; everything
+# else goes through owner force. Other systems (proof_chain.os) keep the role lookup and agent_owner_allow.
+# LIVE 2026-12-05 (Orca 1.4.291): A = ~/.local/bin/claude (Q6L2SF6YDW / com.anthropic.claude-code), P = orca-provider-exec
+# (6CX3WHS9HZ / orca-provider-exec), H = "Orca Agents" daemon-host copy and Orca.app (both 6CX3WHS9HZ / com.stablyai.orca).
+# Every claude also runs a helper orca-provider-exec child carrying the same session: not host-spawned, so not a second holder.
+# UNVERIFIED: Codex under Orca (no codex agent entry: a Codex agent never proves and stays locked).
+primary_proof = "lineage"
+# proof_chain: the [role.proof_chain] table below.
+proof_host_ppid = 1
+proof_unique_sid = true
+proof_sid_env = "ORCA_AGENT_SESSION_ID"
+proven_primary_verbs = ["devswarm archive"]
+# The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
+# provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
+# The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
+# result.daemon.pid (the headless agent host, 2116 live) or `status --json` result.app.pid (the app, 1320 live). A copy of the signed
+# host binary launched beside it, with any script, is never that pid.
+# Each must be reported LIVE (P2-A, LIVE 1.4.291: result.daemon.verdict "live", result.app.running true).
+proof_host_pid = [{ op = "proof.daemon", field = "pid", live_field = "verdict", live_equals = "live" }, { op = "proof.app", field = "pid", live_field = "running", live_equals = true }]
+proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree", state_field = "state", live_states = ["working", "blocked", "waiting"] }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
 # Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
+workspace_address_field = "worktree_id"
 child_when_any = [
-  { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
-  { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
-  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
-  { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
+  { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
+  # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
+  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, any terminal-handle caller with an agent ancestor is a child (fail closed).
+  { env = "ORCA_TERMINAL_HANDLE", nonblank = true, agent_ancestor = true },
 ]
+
+[role.proof_chain]
+# The signed chain of the lineage Primary proof (see [role] above). LIVE 2026-12-05 (Orca 1.4.291).
+os = ["macos"]
+agent = [{ team = "Q6L2SF6YDW", identifier = "com.anthropic.claude-code" }]
+provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }]
+host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }]
+# The signed host is a Node / Electron binary that runs any script it is given (Orca.app has the RunAsNode and NODE_OPTIONS fuses
+# on), so the host must also be LAUNCHED as Orca launches it: its own script, no other script, no code-loading option (P1-1b).
+# Presence (even empty) of one of these in the host's spawn environment refuses it; an entry ending in `*` matches by prefix
+# (`DYLD_*`: library injection through dyld).
+host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]
+
+# The headless agent host (`ps -ww`, 1.4.291): `Orca Agents --max-semi-space-size=4 <its daemon-entry.js> --socket ... --entry-path
+# <the app's daemon-entry.js> ...`. Whole-string patterns; the terminal-host directory is the 40-hex one Orca creates. The copy is in
+# a directory the account can write: editing that daemon-entry.js takes over the real host after its next restart (documented
+# residual); the daemon's binding to the host pid Orca reports (proof_host_pid) is what a fake host launched beside it never passes.
+[[role.proof_chain.host_argv]]
+exec = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+argv0 = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+options = ['--max-semi-space-size=[0-9]+']
+script = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/Resources/daemon/out/main/daemon-entry\.js'
+script_like = '\.(?:[cm]?js|node)$'
+flag_values = { "--entry-path" = '/Applications/Orca\.app/Contents/Resources/app\.asar\.unpacked/out/main/daemon-entry\.js' }
+
+# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it. argv[0] is pinned
+# to the exec path in both shapes: an empty argv[0] reads like padding and would shift every argument (Opus P1-A).
+[[role.proof_chain.host_argv]]
+exec = '/Applications/Orca\.app/Contents/MacOS/Orca'
+argv0 = '/Applications/Orca\.app/Contents/MacOS/Orca'
 
 [paths]
 workspace_root_regex = ['^/Users/[^/]+/orca/workspaces/[^/]+/']   # UNVERIFIED: the root is configurable in Orca; prefer `self.workspace` path
@@ -73,7 +138,7 @@ probe_argv = ["agent-context", "--json"]      # no envelope: {schemaVersion, com
 format = "agent_context"
 cache_key = ["bin_path", "bin_mtime", "bin_size"]
 version_argv = ["--version"]
-# `orca <cmd> --help` is unsupported ("Unknown command"); never probe with --help.
+# Orca 1.4.290 supports per-command --help; agent-context remains the structured probe.
 
 [record]
 # The uniform workspace record (§4) comes from the worktree JSON (LIVE, 1.4.285).
@@ -83,18 +148,15 @@ branch    = "branch"             # "refs/heads/<name>": the derive script strips
 title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
-# (parentWorktreeId, or lineage.parentWorktreeId), and [role] child_when_any reads the same two fields (its second condition falls back
-# from a null lineage to parentWorktreeId, so a main caller stays resolved): record and role agree on lineage. isMainWorktree with no
-# parent gives is_primary true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved
-# (never a Primary).
+# The derive script reads the configured main-worktree boolean as the protected workspace role.
+# Parent metadata is independent of whether this checkout can be archived.
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
-# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# lifecycle: archived only on the host archive flag. Board columns are owner-managed. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"
 
 [record_words]
-archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
+main_worktree = "isMainWorktree"
 branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
@@ -105,38 +167,66 @@ branch_prefix   = "refs/heads/"
 argv = ["worktree", "current", "--json"]
 timeout_ms = 5000
 # no map: [identity] / [role] read the HOST's own fields here (projectId, repoId, parentWorktreeId), which the uniform record omits
-parse = { format = "json", ok_when = "ok", rows = "result.worktree" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
 
 [ops."workspace.list"]
 argv = ["worktree", "list", "--repo", "{repo?}", "--limit", "{limit?}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
 
 [ops."workspace.info"]
 target = "{id}"
 argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }
 # LIVE (1.4.287): --worktree accepts the bare full id returned by create/list.
+
+[ops."proof.root"]
+# The lineage Primary proof's checkout check (daemon, known-location CLI, no request env): the host's own fields, no record map.
+target = "{id}"
+argv = ["worktree", "show", "--worktree", "{id}", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
+
+[ops."proof.daemon"]
+# The lineage Primary proof's host binding (daemon, known-location CLI, read only): the agent host pid Orca reports.
+argv = ["terminal-daemon", "status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.daemon" }
+
+[ops."proof.app"]
+# The same for the app's own pid.
+argv = ["status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.app" }
 
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
-# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED: retry semantics (also --retry-launch <operationId>)
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
+# Orca documents --retry-request for replay and --retry-launch for retrying the launch; the adapter never retries a write.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
 
 [ops."workspace.set_title"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--display-name", "{title}", "--json"]
 timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
+# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
+# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
+# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
-timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
+timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
+
+[ops."workspace.unarchive"]
+# Removed checkouts cannot be revived. Old mesh archive records remain readable.
+unavailable = true
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -144,6 +234,7 @@ argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
 # Deletes the checkout and keeps the branch by default (LIVE). Safety class + deny-list (--force, --delete-branch,
 # --allow-failed-archive-hook, --run-hooks?) live in harness_ops.toml.
 timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.merge_check"]
 unavailable = true
@@ -151,10 +242,51 @@ unavailable = true
 # UNVERIFIED: workspace.merge has not been verified live.
 unavailable = true
 
+[ops."workspace.ps"]
+argv = ["worktree", "ps", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = { id = "worktreeId", agents = "agents" }, truncated = "result.truncated" }
+
+[ops."workspace.poke"]
+target = "{id}"
+argv = ["agent", "send", "{session_id}", "{prompt}", "--json"]
+resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches = { kind = "chat", worktree_id = "{id}" }, field = "session_id" }
+# Exactly one chat in this workspace is required. The action template stays unwired pending the consent fix.
+# Queued delivery only. --now steers an active turn and must never be used.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."session.poke"]
+# The native wake (agent_tracker.chat_wake): the caller has already picked the one chat to wake (by its mailbox, through `workspace.ps`
+# or `agent.list`) and passes its full selector (`orca_session_id:<chat id>`), so nothing is resolved here, unlike `workspace.poke`
+# (a workspace id, resolved to the workspace's only chat). Queued delivery only: --now steers an active turn and must never be used.
+target = "{id}"
+argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."session.clear"]
+# T-321 auto-rotate: clear the session's OWN chat. The caller passes the full selector (`orca_session_id:<own chat id>`, prefix from
+# agent_tracker.chat_wake.chat_prefix), never another id. `/clear` is queued behind a running turn (no --now: the deny list refuses it),
+# so the engine only sends once the chat reads as idle. LIVE 2026-12-09 (Orca 1.4.299, throwaway chat): the send was accepted and a
+# SessionStart(source clear) followed with the same Orca session id; `agent wait` does NOT report it (timed_out, stage submitted).
+# Terminal agents are refused by the host (not supported).
+target = "{id}"
+argv = ["agent", "send", "{id}", "/clear", "--json"]
+timeout_ms = 15000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."agent.wait"]
+target = "{request_id}"
+argv = ["agent", "wait", "{request_id}", "--timeout", "{timeout}", "--json"]
+defaults = { timeout = 60 }
+wait = { arg = "timeout", unit_ms = 1000 }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result" }
+
+[ops."workspace.wake"]
+unavailable = true
+
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -166,11 +298,16 @@ parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.ag
 # So daemon ingest works for terminal mailboxes by handle, and for a chat only via that chat's own forwarded
 # session id. UNVERIFIED: run:/dispatch: mailboxes; daemon send via forwarded env.
 
+[ops."msg.inbox"]
+target = "{mailbox}"
+argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
 
 [ops."msg.count"]
 derive = { op = "msg.peek", count_rows = true }
@@ -180,21 +317,22 @@ target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_ms}", "--terminal", "{mailbox}", "--json"]
 defaults = { timeout_ms = 120000 }
 wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
-# FUTURE (not read by the engine yet, so not a field): stderr lines with JSON key _keepalive are keepalives (one every 15 s)
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
+# Orca emits _keepalive on stderr every 15 s; only stdout carries the result.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
 [ops."msg.take"]
 # UNVERIFIED: msg.take has not been verified live; Orca has no per-message selector.
 # The consuming check. Only the agent itself may run it (safety class destructive_read in harness_ops.toml).
 argv = ["orchestration", "check", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."msg.send"]
 argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--type", "{type?}", "--priority", "{priority?}", "--thread-id", "{thread?}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED
-parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
+# Orca supports replay by --retry-request; the adapter does not retry sends.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
 
@@ -202,11 +340,11 @@ parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_wa
 argv = ["orchestration", "reply", "--id", "{msg_id}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
 
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
-parse = { format = "json", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
+parse = { format = "json", error_text = "error.message|error.code", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
 
 # ---------------- errors ----------------
 [[errors]]
@@ -220,8 +358,14 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt"]
-focus_steal = ["open", "--activate"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
+# Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
+# command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
+# `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary
+# from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
+# back to ["primary"] and move `terminal send --interrupt` here.
+interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
+focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.

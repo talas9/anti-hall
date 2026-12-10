@@ -36,6 +36,9 @@ pub enum Class {
 pub struct Row {
     /// The class.
     pub class: Class,
+    /// Engine-owned class overrides for host-specific effects.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_harness: BTreeMap<String, Class>,
     /// The automatic kinds that may reach it.
     #[serde(default)]
     pub auto: Vec<String>,
@@ -48,6 +51,13 @@ pub struct Row {
     /// Whether the op waits on the host (a long poll): its harness file must say how long, so the call is not killed mid-wait.
     #[serde(default)]
     pub wait: bool,
+}
+
+impl Row {
+    /// Effect on the selected host.
+    pub fn class_for(&self, host: &str) -> Class {
+        self.by_harness.get(host).copied().unwrap_or(self.class)
+    }
 }
 
 /// The table.
@@ -120,6 +130,72 @@ pub fn trusted(h: &Harness) -> bool {
     h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
 }
 
+/// The harness the daemon's lineage Primary proof runs on (#1141 P2-B): `h` itself only when its bytes matched their shipped manifest
+/// SHA, otherwise its SHA-verified pristine twin as a whole file (role, ops, `[harness.bin]`), `None` when there is none. A trust
+/// record never counts here: it lives in a file any agent running as the owner's account can write, so an edited harness file plus
+/// a matching record would otherwise choose the proof's known locations, ops, host launch and uniqueness rule.
+pub fn proof_harness(h: &Harness) -> Option<std::borrow::Cow<'_, Harness>> {
+    if h.pristine_identical {
+        return Some(std::borrow::Cow::Borrowed(h));
+    }
+    let twin = super::load::pristine_twin_cached(&h.name)?;
+    Some(std::borrow::Cow::Owned(Harness {
+        name: h.name.clone(),
+        file: (*twin).clone(),
+        layer: Layer::Pristine,
+        // no hash is claimed: the loaded (edited) file's hash is not the twin's, and nothing keys on a proof harness's hash (it is never
+        // matched against a trust record: `pristine_identical` below already answers that)
+        sha256: String::new(),
+        fill: String::new(),
+        // the twin's bytes are the shipped ones (read only while their manifest SHA matches)
+        pristine_identical: true,
+        rejected: None,
+    }))
+}
+
+/// The `[role]` of `h` the owner lock and the lineage Primary proof may act on. A trusted file's own role; for an untrusted one (an
+/// edit nobody reviewed, which any agent running as the owner's account can write) the guarded keys come from its verified pristine
+/// twin ([`guard_keys`]), so such an edit can neither switch the process proof or the chain check off nor lift the owner lock.
+pub fn guarded_role(h: &Harness) -> std::borrow::Cow<'_, super::schema::Role> {
+    if trusted(h) {
+        return std::borrow::Cow::Borrowed(&h.file.role);
+    }
+    let twin = super::load::pristine_twin_cached(&h.name);
+    std::borrow::Cow::Owned(guard_keys(&h.file.role, twin.as_ref().map(|f| &f.role)))
+}
+
+/// Whether the lineage chain check runs for `h` (`[harness] active`): a trusted file's own switch, an untrusted one's pristine twin's
+/// (no twin: off, so an untrusted file with no shipped twin never names the harness a chain runs under).
+pub fn guarded_active(h: &Harness) -> bool {
+    if trusted(h) {
+        return h.file.harness.active;
+    }
+    super::load::pristine_twin_cached(&h.name).is_some_and(|f| f.harness.active)
+}
+
+/// `file` with its guarded keys (the proof keys `primary_proof`, `proof`, `proof_*`, `proven_primary_verbs`, and the owner lock
+/// `owner_agent_lock`, `agent_owner_allow`, `require_resolved_lookup`) taken from `pristine`; with no pristine twin the proof is off
+/// and the lock holds (fail closed). Every other key stays the file's.
+pub fn guard_keys(file: &super::schema::Role, pristine: Option<&super::schema::Role>) -> super::schema::Role {
+    let closed = super::schema::Role { owner_agent_lock: true, require_resolved_lookup: true, ..super::schema::Role::default() };
+    let p = pristine.unwrap_or(&closed);
+    super::schema::Role {
+        primary_proof: p.primary_proof,
+        proof: p.proof.clone(),
+        proof_chain: p.proof_chain.clone(),
+        proof_host_ppid: p.proof_host_ppid,
+        proof_unique_sid: p.proof_unique_sid,
+        proof_sid_env: p.proof_sid_env.clone(),
+        proven_primary_verbs: p.proven_primary_verbs.clone(),
+        proof_root: p.proof_root.clone(),
+        proof_host_pid: p.proof_host_pid.clone(),
+        owner_agent_lock: p.owner_agent_lock,
+        agent_owner_allow: p.agent_owner_allow.clone(),
+        require_resolved_lookup: p.require_resolved_lookup,
+        ..file.clone()
+    }
+}
+
 /// Why `harness trust` must not record `h`, given the editable file's bytes on disk now (`None`: it may). Trust names what the
 /// owner reviewed: the edited file. When another layer answered (a broken edit fell back to a last-known-good copy) or the file
 /// changed since it loaded, recording the loaded hash would trust bytes the owner did not choose, so it is refused, saying why.
@@ -150,7 +226,7 @@ pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<()
     use super::ErrorKind::Refused;
     let Some(row) = table.row(op) else { return Err((Refused, defaults::render("harness.err_no_row", &[("op", &op)]))) };
     // deletes: the owner's own request only (an agent, a lookup or an automatic kind never reaches one)
-    if row.class == Class::OwnerDestructive && *caller != Caller::Owner {
+    if row.class_for(&h.name) == Class::OwnerDestructive && *caller != Caller::Owner {
         return Err((Refused, defaults::render("harness.err_owner_destructive", &[("op", &op), ("kind", &caller.word())])));
     }
     if let Caller::Automatic(kind) = caller
@@ -158,10 +234,10 @@ pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<()
     {
         return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
     }
-    if *caller == Caller::Lookup && row.class != Class::Read {
+    if *caller == Caller::Lookup && row.class_for(&h.name) != Class::Read {
         return Err((Refused, defaults::render("harness.err_lookup_class", &[("op", &op)])));
     }
-    let gated = !row.auto.is_empty() || row.class >= Class::DestructiveRead || *caller == Caller::Lookup;
+    let gated = !row.auto.is_empty() || row.class_for(&h.name) >= Class::DestructiveRead || *caller == Caller::Lookup;
     if gated && !trusted(h) {
         return Err((Refused, defaults::render("harness.err_untrusted", &[("op", &op), ("name", &h.name)])));
     }

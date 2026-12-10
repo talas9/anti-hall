@@ -203,7 +203,7 @@ describe the behavior for a scenario, that's the hole the deadly-loop will find 
 PLAN.md** using the Workflow tool to fan out a parallel `parallel([...])` barrier stage with
 the three concurrent TRIO seats:
 
-- **Reviewer agent** (Sonnet `model:"sonnet"`, effort `xhigh`): read `PLAN.md`,
+- **Reviewer agent** (Fable when available, else Opus `model:"opus"`, effort `xhigh`; never Sonnet/Haiku): read `PLAN.md`,
   audit for narrow vision / missed blast radius, unsound phase decomposition or sequencing,
   schema/migration/rollback gaps, assumptions stated as fact without evidence, and whether the
   `## Goal coverage` map's every intent clause is actually backed by a real phase's `acceptance:`
@@ -221,7 +221,7 @@ Codex critic is preserved (canonical Codex form + availability fallback matrix i
 
 ```js
 parallel([
-  () => agent(reviewerBrief, { model: "sonnet", effort: "xhigh", run_in_background: true, label: "reviewer" }),
+  () => agent(reviewerBrief, { model: "opus", effort: "xhigh", run_in_background: true, label: "reviewer" }),
   () => agent(auditorBrief,  { model: "opus",  run_in_background: true, label: "auditor" }),
   () => agent(criticBrief,   { agentType: "codex:codex-rescue", run_in_background: true, label: "critic" }),
 ])
@@ -233,14 +233,14 @@ orchestrator's model — so set `model` EXPLICITLY on the Reviewer and Auditor a
 `agentType` for the Critic. Read the `codex-availability` fact
 (`~/.anti-hall/codex-availability.json`) first; Codex (`agentType:"codex:codex-rescue"`)
 is the DEFAULT for this seat, `{model:"opus"}` is the FALLBACK only, taken only when
-Codex is unavailable. The Reviewer uses `model: "sonnet"` (Sonnet) at effort
+Codex is unavailable. The Reviewer uses `model: "opus"` (Opus; a review seat is flagship-only) at effort
 `xhigh` — never `max` inside loops (TTFT ~163 s) — unless Fable is available, in
 which case it tries Fable first. See `references/ship-it.workflow.js`
 for the canonical spawn. *Fable routing is RE-ENABLED (2026-07-12, owner call): the
 earlier policy-disable (2026-07-02, over-restrictive/refusal-prone reports) is reversed
 now that Fable is available. When `fable-availability` detects Fable is available
 and threads `args.fableAvailable=true`, the Reviewer seat tries `model: "fable"` FIRST,
-falling back to Sonnet then Opus if Fable returns null/falsy. Revisit if Fable's track
+falling back to Opus if Fable returns null/falsy. Revisit if Fable's track
 record regresses.*
 The main thread **stays coordinator**: it synthesizes their
 findings, dispatches fix-waves, and loops to re-debate.
@@ -577,6 +577,15 @@ guards (git-guard / command-guard / etc.) — not a bespoke per-feature sentinel
 inherit these guards; a background agent cannot bypass a gate the main thread couldn't.
 
 ---
+
+## Push cadence and CI cost
+
+Every push to an open PR starts CI. Commit per item locally; push when the PR is ready, to fix CI, or for review comments.
+The `push-cadence` guard warns past `push_cadence.max_pushes_per_pr` pushes (default 5) or a push within `push_cadence.min_gap_s` seconds (default 120)
+of the last, warns at `gh pr create` / `gh pr ready` above `push_cadence.pr_size_max_lines` changed non-test lines (default 700),
+and holds a push to a branch in `push_cadence.deny_branches`. A repo tightens these in `<root>/.anti-hall/engine.toml`
+(a project file may only tighten). Each push is judged on its own directory (`cd X`, `git -C X`) and a branch it cannot read is held when a denylist is set;
+known limits: a git alias or a push through `gh api` is not detected. Re-run CI only on the latest head, and merge the base branch into a PR only when GitHub reports it CONFLICTING.
 
 ## What this depends on
 

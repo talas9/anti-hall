@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	30100	9a4f62e15c4e44ba7de814ae2f711c6a3778be9fc6ca11070c2be1af0ef1468d
+harness.toml	40197	6258f1958c49b942a608b125b87325e78687a774d5d34ea3fc63f14db5599ef3
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -57,6 +57,11 @@ value = "harness/probe-cache.json"
 [harness.events_file]
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
+
+[harness.event_error_chars]
+doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed harness event."
+value = 512
+min = 1
 
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."
@@ -154,12 +159,22 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.event_hash_chars]
+doc = "Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events."
+value = 16
+min = 8
+max = 64
+
 [harness.lookup_cache_ttl_ms]
-doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks."
+doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."
 value = 5000
 min = 0
 max = 60000
 unit = "ms"
+
+[metric.harness_lookup_cache]
+doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup."
+value = { kind = "counter", unit = "lookups", labels = ["result"] }
 
 [harness.lookup_cache_max_entries]
 doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."
@@ -307,8 +322,8 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
-value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards (interrupt = a verb that cuts or steers another session's running turn, refused unless the caller's role is one of command.hostcmd_interrupt_roles), the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "interrupt", "cli_verbs"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
@@ -320,7 +335,7 @@ value = ["consuming_read_safe_flags", "value_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
-value = ["consuming_read", "destructive", "focus_steal"]
+value = ["consuming_read", "destructive", "focus_steal", "interrupt"]
 
 [harness.err_guards_key]
 doc = "A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}."
@@ -498,6 +513,22 @@ value = "op {op}: a SQLite-backed op cannot run for a script"
 doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
 value = "terminal_handle"
 
+[harness.field_session_id]
+doc = "The caller's session identity field used to check a session-addressed mailbox."
+value = "session_id"
+
+[harness.own_mailbox_cli]
+doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
+value = "orca"
+
+[harness.mailbox_cli_aliases]
+doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
+value = ["orca-dev"]
+
+[harness.mailbox_session_prefix]
+doc = "The terminal selector prefix for addressing the caller's mailbox by session ID."
+value = "orca_session_id:"
+
 [harness.err_script_version]
 doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
 value = "op {op}: the host version could not be confirmed"
@@ -637,6 +668,188 @@ value = 64
 [harness.fail_exit]
 doc = "Exit status of `harness trust` that could not record."
 value = 1
+
+# ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
+
+[cmd.workspace]
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level."
+value = { args = "<list|info|archive|unarchive|ps> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+
+[workspace.verbs]
+doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
+value = { list = "workspace.list", info = "workspace.info", archive = "workspace.archive", unarchive = "workspace.unarchive", ps = "workspace.ps" }
+
+[workspace.owner_verbs]
+doc = "The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only)."
+value = ["archive", "unarchive"]
+
+[workspace.id_verbs]
+doc = "The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one)."
+value = ["info", "archive", "unarchive"]
+
+[workspace.id_flag]
+doc = "The flag that names the workspace."
+value = "--id"
+
+[workspace.row_key]
+doc = "A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON."
+value = "id"
+
+[workspace.row_line]
+doc = "One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}."
+value = "{id}  {lifecycle}  {branch}  {title}"
+
+[workspace.done]
+doc = "The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}."
+value = "workspace {verb}: done ({harness})"
+
+[workspace.usage]
+doc = "The usage line of `workspace`."
+value = "usage: ah-engine workspace <list|info|archive|unarchive|ps> [--id <id>] [--json]"
+
+[workspace.err_missing_id]
+doc = "A verb that needs a workspace id got none. Placeholders: {verb}, {flag}."
+value = "workspace {verb} needs {flag} <id>"
+
+[workspace.err_unavailable]
+doc = "The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}."
+value = "workspace {verb} is unavailable on {harness}: {detail}"
+
+[workspace.guard_op]
+doc = "The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role."
+value = "workspace.info"
+
+[workspace.refuse_primary]
+doc = "The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}."
+value = "refused: {id} is a Primary workspace; a Primary is never archived"
+
+[workspace.refuse_self]
+doc = "The guard stopped a write on the caller's own workspace. Placeholder: {id}."
+value = "refused: {id} is this session's own workspace"
+
+[workspace.refuse_unresolved]
+doc = "The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}."
+value = "refused: could not confirm {id} is a child workspace (lookup unresolved)"
+
+[workspace.refuse_lookup]
+doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
+value = "refused: could not confirm {id} is a child workspace: {detail}"
+
+[harness.proof_target_arg]
+doc = "The placeholder name the lineage Primary proof fills with a checkout id when it runs `[role] proof_root.root_op` (`{id}` in that op's argv)."
+value = "id"
+
+[harness.err_resolve]
+doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
+value = "refused: {op} could not resolve {arg} from exactly one matching host row"
+
+[harness.field_alternatives]
+doc = "The separator of alternative field paths in a harness file (`identity.key|instanceId`, `error.message|error.code`): tried in order, the first that yields a value wins."
+value = "|"
+
+[harness.retire_id_arg]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "id"
+
+[harness.retire_git_bin]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "git"
+
+[harness.retire_git_timeout_ms]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 5000
+
+[harness.retire_git_cap_bytes]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 65536
+
+[harness.retire_git_root]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--show-toplevel"]
+
+[harness.retire_git_status]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
+
+[harness.retire_git_upstream]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--symbolic-full-name", "@{upstream}"]
+
+[harness.retire_git_head]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--verify", "HEAD"]
+
+[harness.retire_git_pushed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
+
+[harness.retire_remote_prefix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refs/remotes/"
+
+[harness.retire_marker_suffix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ".jsonl"
+
+[harness.retire_pending]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "pending"
+
+[harness.retire_removed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "removed"
+
+[harness.retire_in_doubt]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "in_doubt"
+
+[harness.err_retire_eligibility]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refused: retirement requires the owner's request, a child checkout, exact instance identity, clean Git status (ignored files only in regenerable build directories) and all HEAD commits on a confirmed remote upstream"
+
+[harness.err_retire_marker]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "retirement marker could not be persisted: {detail}"
+
+[harness.retire_git_ignored]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-files", "--others", "--ignored", "--exclude-standard", "--"]
+
+[harness.retire_regenerable_ignored]
+doc = "Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal."
+value = ["target", "node_modules", ".gradle", ".next", "__pycache__", ".pytest_cache", "DerivedData"]
+
+[harness.retire_regenerable_pathspec]
+doc = "The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name)."
+value = ":(exclude,glob)**/{name}/**"
+
+[harness.retire_git_submodules]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none && git ls-files --others --ignored --exclude-standard"]
+
+[harness.retire_git_head_ref]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["symbolic-ref", "--quiet", "HEAD"]
+
+[harness.retire_git_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "{ref}"]
+
+[harness.retire_git_advertised]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-remote", "--exit-code", "{remote}", "{ref}"]
+
+[harness.retire_git_cached]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["rev-parse", "--verify", "@{upstream}"]
+
+[harness.retire_local_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "."
+
+[harness.retire_branch_prefix]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "refs/heads/"
 |AH-END
 |AH-ENTRY-0
 harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
@@ -805,10 +1018,10 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14836	9091a27d38f7bccab886bca5e7cf618d885b7ceb249f475079a10aa4754ac026
+harness/orca.toml	26592	196b87bb0305a435fb5071903ac17d66dd65b8ea37b6ec4e30c08e3ac1e2ad9b
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
-# Known limitation: a non-spoofable Primary proof (#1141) is still open.
+# Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
 # Markers: `# UNVERIFIED: <what>` = not proven live; `# SRC-only` = proven in 1.4.214 source only.
@@ -843,12 +1056,16 @@ kill_env = "DISABLE_ANTIHALL_ORCA"
 
 [env_forward]
 # The client forwards these to the daemon. Never ORCA_PAIRING_CODE or ORCA_AGENT_SESSION_SPAWN_TOKEN.
-names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND"]
+# ORCA_USER_DATA_PATH locates Orca's session store for the owner-force consent check (owner_force.origin_db_dir_env, #1259).
+names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "ORCA_STRUCTURED_SESSION", "ORCA_ENVIRONMENT", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"]
 
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
-mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
+mesh_workspace_id = { op = "self.workspace", field = "identity.key|instanceId|id", encoding = "sha256" }
+legacy_mesh_workspace_id = { op = "self.workspace", field = "id", encoding = "sha256" }
+workspace_instance = { op = "self.workspace", field = "identity.key|instanceId" }
+# Keep the CLI address separate. The instance digest changes when a path is reused.
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -858,20 +1075,81 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 
 [role]
 require_resolved_lookup = true
-# Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
+# Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
+# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
+agent_owner_allow = ["devswarm archive"]
+# Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
+# nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
+# ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
+# Each hop is matched by the kernel-held code signature (valid, team + identifier), never by path: the daemon-host copy lives in a
+# directory the account can write. The session comes from P's SPAWN environment (KERN_PROCARGS2), never claude's own (~/bin/claude
+# is a writable wrapper). The daemon binds {session, P pid+start}, refuses a session a second host-spawned provider carries
+# (proof_unique_sid), and checks the session's checkout is the main one (proof_root; lineage fields are agent-writable, KB C8).
+# A caller whose chain matches is judged by this file's role rules even under `env -i` or DISABLE_ANTIHALL_ORCA.
+# While active, a Primary AGENT runs proven_primary_verbs (instead of agent_owner_allow) only with the daemon's proof; everything
+# else goes through owner force. Other systems (proof_chain.os) keep the role lookup and agent_owner_allow.
+# LIVE 2026-12-05 (Orca 1.4.291): A = ~/.local/bin/claude (Q6L2SF6YDW / com.anthropic.claude-code), P = orca-provider-exec
+# (6CX3WHS9HZ / orca-provider-exec), H = "Orca Agents" daemon-host copy and Orca.app (both 6CX3WHS9HZ / com.stablyai.orca).
+# Every claude also runs a helper orca-provider-exec child carrying the same session: not host-spawned, so not a second holder.
+# UNVERIFIED: Codex under Orca (no codex agent entry: a Codex agent never proves and stays locked).
+primary_proof = "lineage"
+# proof_chain: the [role.proof_chain] table below.
+proof_host_ppid = 1
+proof_unique_sid = true
+proof_sid_env = "ORCA_AGENT_SESSION_ID"
+proven_primary_verbs = ["devswarm archive"]
+# The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
+# provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
+# The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
+# result.daemon.pid (the headless agent host, 2116 live) or `status --json` result.app.pid (the app, 1320 live). A copy of the signed
+# host binary launched beside it, with any script, is never that pid.
+# Each must be reported LIVE (P2-A, LIVE 1.4.291: result.daemon.verdict "live", result.app.running true).
+proof_host_pid = [{ op = "proof.daemon", field = "pid", live_field = "verdict", live_equals = "live" }, { op = "proof.app", field = "pid", live_field = "running", live_equals = true }]
+proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree", state_field = "state", live_states = ["working", "blocked", "waiting"] }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
 # Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
+workspace_address_field = "worktree_id"
 child_when_any = [
-  { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
-  { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
-  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
-  { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
+  { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
+  # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
+  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, any terminal-handle caller with an agent ancestor is a child (fail closed).
+  { env = "ORCA_TERMINAL_HANDLE", nonblank = true, agent_ancestor = true },
 ]
+
+[role.proof_chain]
+# The signed chain of the lineage Primary proof (see [role] above). LIVE 2026-12-05 (Orca 1.4.291).
+os = ["macos"]
+agent = [{ team = "Q6L2SF6YDW", identifier = "com.anthropic.claude-code" }]
+provider = [{ team = "6CX3WHS9HZ", identifier = "orca-provider-exec" }]
+host = [{ team = "6CX3WHS9HZ", identifier = "com.stablyai.orca" }]
+# The signed host is a Node / Electron binary that runs any script it is given (Orca.app has the RunAsNode and NODE_OPTIONS fuses
+# on), so the host must also be LAUNCHED as Orca launches it: its own script, no other script, no code-loading option (P1-1b).
+# Presence (even empty) of one of these in the host's spawn environment refuses it; an entry ending in `*` matches by prefix
+# (`DYLD_*`: library injection through dyld).
+host_deny_env = ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "DYLD_*"]
+
+# The headless agent host (`ps -ww`, 1.4.291): `Orca Agents --max-semi-space-size=4 <its daemon-entry.js> --socket ... --entry-path
+# <the app's daemon-entry.js> ...`. Whole-string patterns; the terminal-host directory is the 40-hex one Orca creates. The copy is in
+# a directory the account can write: editing that daemon-entry.js takes over the real host after its next restart (documented
+# residual); the daemon's binding to the host pid Orca reports (proof_host_pid) is what a fake host launched beside it never passes.
+[[role.proof_chain.host_argv]]
+exec = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+argv0 = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/MacOS/Orca Agents'
+options = ['--max-semi-space-size=[0-9]+']
+script = '/Users/[^/]+/Library/Application Support/orca/daemon-host/macos/terminal-host-[0-9a-f]{40}/app\.noindex/Orca Agents\.app/Contents/Resources/daemon/out/main/daemon-entry\.js'
+script_like = '\.(?:[cm]?js|node)$'
+flag_values = { "--entry-path" = '/Applications/Orca\.app/Contents/Resources/app\.asar\.unpacked/out/main/daemon-entry\.js' }
+
+# The app itself (`ps -ww`, 1.4.291: no argument at all). Any argument (a script, an inspector flag) refuses it. argv[0] is pinned
+# to the exec path in both shapes: an empty argv[0] reads like padding and would shift every argument (Opus P1-A).
+[[role.proof_chain.host_argv]]
+exec = '/Applications/Orca\.app/Contents/MacOS/Orca'
+argv0 = '/Applications/Orca\.app/Contents/MacOS/Orca'
 
 [paths]
 workspace_root_regex = ['^/Users/[^/]+/orca/workspaces/[^/]+/']   # UNVERIFIED: the root is configurable in Orca; prefer `self.workspace` path
@@ -881,7 +1159,7 @@ probe_argv = ["agent-context", "--json"]      # no envelope: {schemaVersion, com
 format = "agent_context"
 cache_key = ["bin_path", "bin_mtime", "bin_size"]
 version_argv = ["--version"]
-# `orca <cmd> --help` is unsupported ("Unknown command"); never probe with --help.
+# Orca 1.4.290 supports per-command --help; agent-context remains the structured probe.
 
 [record]
 # The uniform workspace record (§4) comes from the worktree JSON (LIVE, 1.4.285).
@@ -891,18 +1169,15 @@ branch    = "branch"             # "refs/heads/<name>": the derive script strips
 title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
-# (parentWorktreeId, or lineage.parentWorktreeId), and [role] child_when_any reads the same two fields (its second condition falls back
-# from a null lineage to parentWorktreeId, so a main caller stays resolved): record and role agree on lineage. isMainWorktree with no
-# parent gives is_primary true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved
-# (never a Primary).
+# The derive script reads the configured main-worktree boolean as the protected workspace role.
+# Parent metadata is independent of whether this checkout can be archived.
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
-# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# lifecycle: archived only on the host archive flag. Board columns are owner-managed. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"
 
 [record_words]
-archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
+main_worktree = "isMainWorktree"
 branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
@@ -913,38 +1188,66 @@ branch_prefix   = "refs/heads/"
 argv = ["worktree", "current", "--json"]
 timeout_ms = 5000
 # no map: [identity] / [role] read the HOST's own fields here (projectId, repoId, parentWorktreeId), which the uniform record omits
-parse = { format = "json", ok_when = "ok", rows = "result.worktree" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
 
 [ops."workspace.list"]
 argv = ["worktree", "list", "--repo", "{repo?}", "--limit", "{limit?}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
 
 [ops."workspace.info"]
 target = "{id}"
 argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }
 # LIVE (1.4.287): --worktree accepts the bare full id returned by create/list.
+
+[ops."proof.root"]
+# The lineage Primary proof's checkout check (daemon, known-location CLI, no request env): the host's own fields, no record map.
+target = "{id}"
+argv = ["worktree", "show", "--worktree", "{id}", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
+
+[ops."proof.daemon"]
+# The lineage Primary proof's host binding (daemon, known-location CLI, read only): the agent host pid Orca reports.
+argv = ["terminal-daemon", "status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.daemon" }
+
+[ops."proof.app"]
+# The same for the app's own pid.
+argv = ["status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.app" }
 
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
-# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED: retry semantics (also --retry-launch <operationId>)
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
+# Orca documents --retry-request for replay and --retry-launch for retrying the launch; the adapter never retries a write.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
 
 [ops."workspace.set_title"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--display-name", "{title}", "--json"]
 timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
+# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
+# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
+# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
-timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
+timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
+
+[ops."workspace.unarchive"]
+# Removed checkouts cannot be revived. Old mesh archive records remain readable.
+unavailable = true
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -952,6 +1255,7 @@ argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
 # Deletes the checkout and keeps the branch by default (LIVE). Safety class + deny-list (--force, --delete-branch,
 # --allow-failed-archive-hook, --run-hooks?) live in harness_ops.toml.
 timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.merge_check"]
 unavailable = true
@@ -959,10 +1263,51 @@ unavailable = true
 # UNVERIFIED: workspace.merge has not been verified live.
 unavailable = true
 
+[ops."workspace.ps"]
+argv = ["worktree", "ps", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = { id = "worktreeId", agents = "agents" }, truncated = "result.truncated" }
+
+[ops."workspace.poke"]
+target = "{id}"
+argv = ["agent", "send", "{session_id}", "{prompt}", "--json"]
+resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches = { kind = "chat", worktree_id = "{id}" }, field = "session_id" }
+# Exactly one chat in this workspace is required. The action template stays unwired pending the consent fix.
+# Queued delivery only. --now steers an active turn and must never be used.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."session.poke"]
+# The native wake (agent_tracker.chat_wake): the caller has already picked the one chat to wake (by its mailbox, through `workspace.ps`
+# or `agent.list`) and passes its full selector (`orca_session_id:<chat id>`), so nothing is resolved here, unlike `workspace.poke`
+# (a workspace id, resolved to the workspace's only chat). Queued delivery only: --now steers an active turn and must never be used.
+target = "{id}"
+argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."session.clear"]
+# T-321 auto-rotate: clear the session's OWN chat. The caller passes the full selector (`orca_session_id:<own chat id>`, prefix from
+# agent_tracker.chat_wake.chat_prefix), never another id. `/clear` is queued behind a running turn (no --now: the deny list refuses it),
+# so the engine only sends once the chat reads as idle. LIVE 2026-12-09 (Orca 1.4.299, throwaway chat): the send was accepted and a
+# SessionStart(source clear) followed with the same Orca session id; `agent wait` does NOT report it (timed_out, stage submitted).
+# Terminal agents are refused by the host (not supported).
+target = "{id}"
+argv = ["agent", "send", "{id}", "/clear", "--json"]
+timeout_ms = 15000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."agent.wait"]
+target = "{request_id}"
+argv = ["agent", "wait", "{request_id}", "--timeout", "{timeout}", "--json"]
+defaults = { timeout = 60 }
+wait = { arg = "timeout", unit_ms = 1000 }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result" }
+
+[ops."workspace.wake"]
+unavailable = true
+
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -974,11 +1319,16 @@ parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.ag
 # So daemon ingest works for terminal mailboxes by handle, and for a chat only via that chat's own forwarded
 # session id. UNVERIFIED: run:/dispatch: mailboxes; daemon send via forwarded env.
 
+[ops."msg.inbox"]
+target = "{mailbox}"
+argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
 
 [ops."msg.count"]
 derive = { op = "msg.peek", count_rows = true }
@@ -988,21 +1338,22 @@ target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_ms}", "--terminal", "{mailbox}", "--json"]
 defaults = { timeout_ms = 120000 }
 wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
-# FUTURE (not read by the engine yet, so not a field): stderr lines with JSON key _keepalive are keepalives (one every 15 s)
-parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
+# Orca emits _keepalive on stderr every 15 s; only stdout carries the result.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
 [ops."msg.take"]
 # UNVERIFIED: msg.take has not been verified live; Orca has no per-message selector.
 # The consuming check. Only the agent itself may run it (safety class destructive_read in harness_ops.toml).
 argv = ["orchestration", "check", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."msg.send"]
 argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--type", "{type?}", "--priority", "{priority?}", "--thread-id", "{thread?}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED
-parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
+# Orca supports replay by --retry-request; the adapter does not retry sends.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
 
@@ -1010,11 +1361,11 @@ parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_wa
 argv = ["orchestration", "reply", "--id", "{msg_id}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }
 
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
-parse = { format = "json", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
+parse = { format = "json", error_text = "error.message|error.code", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
 
 # ---------------- errors ----------------
 [[errors]]
@@ -1028,8 +1379,14 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt"]
-focus_steal = ["open", "--activate"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
+# Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
+# command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.
+# `terminal send --interrupt` sits under destructive above (a full block) for the same reason. Role resolution cannot yet tell the real Primary
+# from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
+# back to ["primary"] and move `terminal send --interrupt` here.
+interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
+focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.
@@ -1043,22 +1400,22 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3041	a28ecf9202644b50e305e6656aa88e7d68b38bfdf8af97220b428380a8a4f992
+harness_ops.toml	3669	3eef1260043f1ddd756bcc7a46fdbe97470c6c56afa14c0e15ba7c70e3e69ec3
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
 # so adding a harness file cannot widen what the engine does on its own. Format: see the header of engine.toml.
 
 [harness_ops.ops]
-doc = "Per uniform op: `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
-value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", auto = ["auto-archive"], target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.list" = { class = "read" } }
+doc = "Per uniform op (`by_harness` overrides the class for the named host): `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
+value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "proof.root" = { class = "read", target = true }, "proof.daemon" = { class = "read" }, "proof.app" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", by_harness = { orca = "owner_destructive" }, auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.clear" = { class = "soft_write", auto = ["rotate"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."
-value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt"]
+value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt", "--now"]
 |AH-END
 |AH-ENTRY-0
-hooks.toml	15293	40daeb91d328443f997a06bbdb140911f5220783b2f97b07cc1436cc9ecf29ae
+hooks.toml	15936	c9bb7783b304e88fa14480c0d27ae0491be5890de3feb5fd60d496d8fb64facb
 # ah-engine hook configuration defaults (D87): how the dispatcher uses each event and each table entry. Format: see the header
 # of engine.toml.
 #
@@ -1255,8 +1612,12 @@ min = 1
 max = 64
 
 [hooks.msg_plan_event]
-doc = "Event-log detail of a dispatch that skipped, shadowed or cut entries. Placeholders: {cfg} the config hash, {ran}, {predicate}, {max_rules}, {budget}, {shadowed}, {off}: comma lists of entry ids."
-value = "cfg={cfg} ran=[{ran}] skipped_predicate=[{predicate}] skipped_max_rules=[{max_rules}] skipped_budget=[{budget}] shadowed=[{shadowed}] off=[{off}]"
+doc = "Event-log detail of a dispatch that skipped, shadowed or cut entries. Placeholders: {cfg} the config hash, {ran}, {predicate}, {max_rules}, {budget}, {shadowed}, {off}: comma lists of entry ids, {event} the hook event (last, so the health.event_text_max cut takes it before any entry id)."
+value = "cfg={cfg} ran=[{ran}] skipped_predicate=[{predicate}] skipped_max_rules=[{max_rules}] skipped_budget=[{budget}] shadowed=[{shadowed}] off=[{off}] event={event}"
+
+[hooks.plan_event_code_order]
+doc = "The code column of a dispatch_plan event-log line: the first of these hooks.outcomes words that any entry of the dispatch had, most significant first. A word missing here falls back to the first outcome that is not ran (reported as unclassified), and ran only when every entry ran. `diag errors` classifies the line by it (diagnostics.errors_engine_codes), so a budget or max_rules cut stays visible."
+value = ["skipped_budget", "skipped_max_rules", "off", "shadowed", "skipped_predicate", "ran"]
 
 [hooks.msg_shadow_event]
 doc = "Event-log detail when a shadowed built-in check's answer is compared with the Node hook that decided. Placeholders: {id}, {agree}, {engine}, {node}."
@@ -1283,7 +1644,7 @@ doc = "The `cfg` label of the dispatch_entries metric when the hook configuratio
 value = "default"
 |AH-END
 |AH-ENTRY-0
-host_proc.toml	5594	c36b619b1a6d91e9e0710c714dc41a0cd9449e4f2633584d53ee55306ed87348
+host_proc.toml	5577	b17a17bf8656f4d387a85382b3d0c0d7dee00b50bd711ba44721a10aaa7553b4
 # ah-engine defaults of the generic process primitives a check script calls (`ah.proc.*`, D88 batch 7): the bounded process
 # listing, the age and service-manager probes, the bounded signal and the bounded sleep. Format: see the header of engine.toml.
 #
@@ -1383,7 +1744,7 @@ min = 1
 unit = "ms"
 
 [hostproc.read_ms]
-doc = "The least time to wait for a finished command's output after it exits; it may also use what is left of the command's timeout. Output that never arrives fails the command (never an empty listing)."
+doc = "Retired, no longer read: a finished command's output is now collected by the shared bounded runner within the request deadline. Kept only because the pristine schema requires it."
 value = 1000
 min = 1
 unit = "ms"
@@ -3700,499 +4061,4 @@ value = { stray_dir = "devswarm/stray", min_confidence_pct = { devswarmLoop = 90
 [sweep.act_words]
 doc = "The words an answer is shown with on a warning. wait_true and wait_false: the verdict of a WaitKind answer (stuck, or waiting for something outside); loop_true and loop_false: the verdict of a Loop answer; loop_reason: the reason of the advisory loop warning ({dur} is how long the step has been running). Event types written to the supervision log (meshw owns the file): ev_jev (an answer acted on, once per subject), ev_warn (an advisory warning issued); mode_on: the mode word the event carries; rt_pr_name and rt_pr_unnamed: how the linked PR is named in the CI lines taken from the realtime layer ({n} its number)."
 value = { wait_true = "stuck", wait_false = "waiting on CI/owner/peer, not stuck", loop_true = "looping", loop_false = "not looping", loop_reason = "Jev thinks it is looping on the step ({dur})", ev_jev = "jev", ev_warn = "warn", mode_on = "on", rt_pr_name = "PR #{n}", rt_pr_unnamed = "PR" }
-|AH-END
-|AH-ENTRY-0
-judge.toml	26305	6ec7987952f61390c12d17e66fb72f29fa8cf70abadc102d217176b1c804a49c
-# ah-engine shipped defaults for the LLM judge calls the engine makes itself (the `judge` module): the local Claude CLI
-# client, the speculation-judge Stop check and the
-# mesh triage worker. Format: see the header of engine.toml. Every prompt, argument,
-# limit and timeout below is the Node hook's own, byte for byte; tune them here, never in Rust. Regex sources use
-# JavaScript syntax (translated by `checks::guardkit::jsre`) and are TOML literal strings, so no backslash is doubled.
-
-# ---- the Claude CLI client -------------------------------------------------------------
-
-[judge.cli_bin]
-doc = "The program the judge runs, looked up on the PATH of the hook's own environment (Node: spawn('claude'))."
-value = "claude"
-
-[judge.cli_args]
-doc = "The judge's argv after the program name: no tools, no MCP servers, no settings files, every hook disabled, JSON output (Node: cliArgs). An element that is exactly the model or system placeholder is replaced by that value."
-value = ["-p", "--model", "{model}", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}", "--system-prompt", "{system}", "--output-format", "json"]
-
-[judge.arg_model]
-doc = "The argv element replaced by the model alias."
-value = "{model}"
-
-[judge.arg_system]
-doc = "The argv element replaced by the system prompt of the call."
-value = "{system}"
-
-[judge.tmp_prefix]
-doc = "Name prefix of the private empty working directory each call gets (Node: fs.mkdtempSync(os.tmpdir()/antihall-judge-)); it is removed when the call ends, so a planted CLAUDE.md cannot steer the judge."
-value = "antihall-judge-"
-
-[judge.tmp_env]
-doc = "The variables that name the temporary directory, in the order os.tmpdir() reads them."
-value = ["TMPDIR", "TMP", "TEMP"]
-
-[judge.tmp_fallback]
-doc = "The temporary directory when none of judge.tmp_env is set (os.tmpdir() on POSIX)."
-value = "/tmp"
-
-[judge.tmp_suffix_len]
-doc = "Random characters appended to the prefix (mkdtemp's XXXXXX)."
-value = 6
-
-[judge.tmp_attempts]
-doc = "How many random names are tried for the private working directory before the call gives up (a name that exists is skipped)."
-value = 16
-
-[judge.read_chunk]
-doc = "Bytes read from the child's stdout at a time."
-value = 65536
-
-[judge.stdout_cap]
-doc = "Stdout is collected while it is shorter than this many bytes (Node: if (out.length < 1e6) out += d); the rest is discarded."
-value = 1000000
-
-[judge.poll_ms]
-doc = "How often the call checks whether the child has exited."
-value = 5
-
-[judge.result_field]
-doc = "The field of the CLI's JSON output that holds the model's answer text (claude -p --output-format json)."
-value = "result"
-
-[judge.error_field]
-doc = "The field of the CLI's JSON output that is truthy when the call failed."
-value = "is_error"
-
-[judge.fence_open_re]
-doc = "Leading code fence a model may wrap its JSON in, removed before parsing (Node: /^```(?:json)?\\s*/i)."
-value = '^```(?:json)?\s*'
-
-[judge.fence_close_re]
-doc = "Trailing code fence removed before parsing (Node: /\\s*```$/)."
-value = '\s*```$'
-
-[judge.model_setting]
-doc = "Where the model alias is read from: jev.judgeModel (env ANTIHALL_JUDGE_MODEL, plugin option jev_judge_model), default the alias haiku. Always an alias: the CLI resolves it to the latest model, nothing pins a version."
-value = { section = "jev", key = "judgeModel", env = "ANTIHALL_JUDGE_MODEL", aliases = [], option = "jev_judge_model", default = "haiku" }
-
-[judge.backend_setting]
-doc = "How the judge reaches the model: jev.judgeBackend (env ANTIHALL_JUDGE_BACKEND), api (default), cli or auto (api when an Anthropic key is visible, else cli)."
-value = { section = "jev", key = "judgeBackend", env = "ANTIHALL_JUDGE_BACKEND", aliases = [], option = "", default = "api", values = ["api", "cli", "auto"] }
-
-[judge.backend_cli]
-doc = "The judgeBackend value for the local Claude CLI, which the engine runs itself."
-value = "cli"
-
-[judge.backend_auto]
-doc = "The judgeBackend value that picks api when an Anthropic key is visible, else cli."
-value = "auto"
-
-[judge.anthropic_key_env]
-doc = "The plugin option that holds the Anthropic API key. Only its presence is read here."
-value = "CLAUDE_PLUGIN_OPTION_ANTHROPIC_API_KEY"
-
-[judge.anthropic_legacy_env]
-doc = "The legacy key variable, which counts only when guards.allowAnthropicEnvKey is on in the home settings file. Only its presence is read here."
-value = "ANTHROPIC_API_KEY"
-
-[judge.anthropic_env_optin]
-doc = "Home-only switch that lets ANTHROPIC_API_KEY count as a key."
-value = { section = "guards", key = "allowAnthropicEnvKey", env = "", aliases = [], option = "", default = false }
-
-[judge.telemetry_log]
-doc = "One row per model call the engine makes (integration, backend, model, latency, confidence, error; never the prompt, the reply or a key), relative to the anti-hall home directory. Empty turns the rows off."
-value = "logs/judge-calls.ndjson"
-
-[judge.telemetry_max_bytes]
-doc = "The telemetry log is emptied before a row that would take it past this size."
-value = 1048576
-
-[judge.backend_haiku_cli]
-doc = "The backend name a telemetry row gives a call through the Claude CLI."
-value = "haiku-cli"
-
-[judge.backend_api]
-doc = "The backend name a telemetry row gives a call that needed the Anthropic Messages API, which the engine never makes."
-value = "anthropic-api"
-
-[judge.err_api_refused]
-doc = "Telemetry error word: a label the Jev answer left open would have been asked of the Anthropic Messages API (a key is visible), which the engine does not call; the label stays open, as it does when no key is visible."
-value = "api-not-called"
-
-[judge.backend_jev]
-doc = "The backend name a telemetry row gives a Jev call."
-value = "jev"
-
-[judge.err_spawn]
-doc = "Telemetry error word: the CLI could not be started."
-value = "spawn"
-
-[judge.err_timeout]
-doc = "Telemetry error word: the call ran past its timeout and was killed."
-value = "timeout"
-
-[judge.err_exit]
-doc = "Telemetry error word: the CLI exited non-zero or by a signal."
-value = "exit"
-
-[judge.err_output]
-doc = "Telemetry error word: the CLI's output was not the JSON it promises, or reported is_error."
-value = "output"
-
-[judge.err_answer]
-doc = "Telemetry error word: the model's answer did not parse into the expected decision."
-value = "answer"
-
-# ---- speculation-judge: the native judge call ----------------
-
-[speculation_judge.backend_setting]
-doc = "Which backend answers the speculation question when the semantic judge is on: haiku (default, today's behaviour: the judge asks the model, except while Jev's own speculation integration is on) jev (the judge never asks the model; speculation-guard's Jev path is the only semantic check) or cascade (as jev, with the Jev-first cascade switched on for the speculation integration: a Jev answer under the escalation threshold is re-judged by the model in the background and applies from the next turn). Setting jev.speculationBackend, env ANTIHALL_JEV_SPECULATION_BACKEND."
-value = { section = "jev", key = "speculationBackend", env = "ANTIHALL_JEV_SPECULATION_BACKEND", aliases = [], option = "", default = "haiku", values = ["haiku", "jev", "cascade"] }
-
-[speculation_judge.backend_jev]
-doc = "The speculationBackend value that leaves the speculation question to Jev alone."
-value = "jev"
-
-[speculation_judge.jev_id]
-doc = "The Jev integration whose mode on makes the judge stand down (Node: getMode('speculation') === 'on')."
-value = "speculation"
-
-[speculation_judge.state_prefix]
-doc = "Name prefix of the per-session state file under the anti-hall directory (Node: judge-state-<session>.json)."
-value = "judge-state-"
-
-[speculation_judge.hash_suffix]
-doc = "Appended to the reply before hashing it, so the judge's hashes never collide with speculation-guard's."
-value = ":judge"
-
-[speculation_judge.max_blocks]
-doc = "Most blocks per cap_scope window; a new real owner turn resets the default owner_turn window. Same-text dedupe remains independent."
-value = 3
-
-[speculation_judge.cap_scope]
-doc = "Block-cap scope: owner_turn (default) resets max_blocks on a new real user turn; session keeps a session-wide cap. Tool results, hook text, notifications and cross-session messages never reset it. Missing legacy window metadata starts a fresh owner-turn window, with an original-state backup."
-value = "owner_turn"
-
-[speculation_judge.reply_window]
-doc = "Bytes of the transcript tail read for the reply when the payload does not carry it (Node: readTranscriptTail default 512 KB)."
-value = 524288
-
-[speculation_judge.max_message]
-doc = "UTF-16 units of the reply the judge sees (Node: MAX_MESSAGE)."
-value = 8000
-
-[speculation_judge.max_evidence]
-doc = "UTF-16 units of tool evidence the judge sees, newest chunks first (Node: MAX_EVIDENCE)."
-value = 6000
-
-[speculation_judge.max_chunk]
-doc = "UTF-16 units one evidence chunk may contribute (Node: Math.min(1500, ...))."
-value = 1500
-
-[speculation_judge.max_request]
-doc = "UTF-16 units of the user request the judge sees (Node: MAX_REQUEST)."
-value = 2000
-
-[speculation_judge.input_request]
-doc = "Heading of the user request in the judge input."
-value = "USER REQUEST:\n"
-
-[speculation_judge.input_no_request]
-doc = "Shown when there is no user request."
-value = "(not available)"
-
-[speculation_judge.input_evidence]
-doc = "Heading of the tool evidence in the judge input."
-value = "\n\nTOOL EVIDENCE (most recent last):\n"
-
-[speculation_judge.input_no_evidence]
-doc = "Shown when there is no tool evidence."
-value = "(none)"
-
-[speculation_judge.input_message]
-doc = "Heading of the reply in the judge input."
-value = "\n\nMESSAGE to evaluate:\n\n"
-
-[speculation_judge.input_item]
-doc = "Prefix of each evidence chunk; {n} is its 1-based number."
-value = "[{n}] "
-
-[speculation_judge.decision_block]
-doc = "The decision value that blocks."
-value = "block"
-
-[speculation_judge.decision_allow]
-doc = "The decision value that allows."
-value = "allow"
-
-# ---- tool evidence and the user request -------------
-
-[judge_evidence.observe_tools_re]
-doc = "Tool names whose input counts as evidence (Node: OBSERVE_INPUT_TOOLS, case-insensitive)."
-value = '^(?:bash|read|grep|glob|ls|notebookread|webfetch|websearch|exec_command|shell|local_shell|container\.exec|exec|bashoutput|taskoutput|monitor|mcp__.*)$'
-
-[judge_evidence.max_chunk]
-doc = "UTF-16 units kept of one evidence chunk (Node: MAX_CHUNK)."
-value = 20000
-
-[judge_evidence.fences]
-doc = "The code fences whose bodies count as pasted evidence (Node: fencedBlocks /(```|~~~)[^\\n]*\\n([\\s\\S]*?)\\1/g)."
-value = ["```", "~~~"]
-
-[judge_evidence.task_notification]
-doc = "A user text holding this tag counts as evidence whole."
-value = "<task-notification>"
-
-[judge_evidence.prompt_skip_re]
-doc = "A user text that starts with one of these tags is not the user's request (Node: lastUserPrompt)."
-value = '^\s*<(?:task-notification|command-|local-command|system-reminder)'
-
-[judge_evidence.default_tool]
-doc = "The tool name of a Codex call that names none."
-value = "shell"
-
-[judge_evidence.output_suffix]
-doc = "A Codex payload type ending in this is a tool output."
-value = "_output"
-
-[judge_evidence.words]
-doc = "Transcript type and role values the collectors match (Claude and Codex transcript shapes)."
-value = { response_item = "response_item", function_call = "function_call", custom_tool_call = "custom_tool_call", local_shell_call = "local_shell_call", event_msg = "event_msg", user_message = "user_message", assistant = "assistant", user = "user", tool_use = "tool_use", tool_result = "tool_result", text = "text" }
-
-# ---- mesh triage, run as `ah-engine jev triage` -----------------------------------
-
-[triage.kind_instructions]
-doc = "The Jev Choice question that classifies a mesh message's kind (Node: KIND_QUESTION.instructions)."
-value = "Classify this mesh message by what kind of response, if any, it needs from the recipient."
-
-[triage.kind_criteria]
-doc = "The kind labels and their criteria, in the order Node sends them (KIND_QUESTION.criteria)."
-value = [["question-needs-answer", "The message asks the recipient a direct question that requires a reply before the sender can proceed."], ["blocker", "The message reports something actively blocking progress that the recipient needs to act on or unblock."], ["status-report", "The message is a routine progress/status update, not blocked and not asking anything."], ["done-report", "The message reports that a task or piece of work is complete/finished."], ["fyi", "The message is purely informational — nothing is being asked and nothing is blocked or finished."]]
-
-[triage.urgency_instructions]
-doc = "The Jev Noul question that asks whether a mesh message is urgent (Node: URGENCY_QUESTION.instructions)."
-value = "Does this mesh message require URGENT, immediate attention — a blocker, or a question the recipient must answer before the sender can proceed — as opposed to something that can wait for a normal turn?"
-
-[triage.urgency_true]
-doc = "URGENCY_QUESTION criteria.true."
-value = "The message is a live blocker or an unanswered question gating the sender's progress; it needs a reply or action right away."
-
-[triage.urgency_false]
-doc = "URGENCY_QUESTION criteria.false."
-value = "The message is a routine status update, a done-report, an FYI, or anything else that can wait for the recipient's normal cadence."
-
-[triage.kind_key]
-doc = "The question key of the kind question in the multi-question call."
-value = "kind"
-
-[triage.urgency_key]
-doc = "The question key of the urgency question in the multi-question call."
-value = "urgency"
-
-[triage.urgent]
-doc = "The urgency label of an urgent message."
-value = "urgent"
-
-[triage.normal]
-doc = "The urgency label of a message that can wait."
-value = "normal"
-
-[triage.system_prompt]
-doc = "The Haiku triage system prompt (Node: HAIKU_SYSTEM), byte for byte."
-value = "You triage one internal coordination message between two AI agent workspaces.\nClassify it on two axes.\n\nkind — exactly one of:\n  question-needs-answer: asks the recipient a direct question requiring a reply\n  blocker: reports something actively blocking progress the recipient must act on\n  status-report: a routine progress update, not blocked, not asking anything\n  done-report: reports a task/work item is complete\n  fyi: purely informational, nothing asked, nothing blocked or finished\n\nurgency — exactly one of:\n  urgent: a live blocker or unanswered question gating the sender's progress\n  normal: anything else (status/done/fyi, or a question that is not gating)\n\nRespond with ONLY valid JSON, no prose, no markdown fences:\n  {\"kind\":\"<one of the five kind values>\",\"urgency\":\"urgent\"|\"normal\"}"
-
-[triage.input_prefix]
-doc = "Prefix of the message in the Haiku request (Node: 'Message:\\n\\n' + text)."
-value = "Message:\n\n"
-
-[triage.max_text]
-doc = "UTF-16 units of the message sent to Jev or the model (Node: slice(0, 4000))."
-value = 4000
-
-[triage.default_timeout_ms]
-doc = "The whole run's budget when the request names none (Node: 2000)."
-value = 2000
-
-[triage.default_urgent_threshold]
-doc = "The confidence an urgent answer needs when the request names none (Node: 0.9)."
-value = "0.9"
-
-[triage.min_remaining_ms]
-doc = "A call starts only with more than this much of the budget left, and gets at least this much (Node: 50)."
-value = 50
-
-[triage.backend_setting]
-doc = "Which backend labels mesh messages: jev (default: Jev first; a label Jev leaves open stays open, because the engine never calls the Anthropic API, and with a key visible it counts an api-not-called row in the judge telemetry) haiku (the model alone, through jev.judgeBackend) or cascade (as jev, then a label Jev left open is re-judged by the model, shown Jev's answer, through the Claude CLI). Setting jev.triageBackend, env ANTIHALL_JEV_TRIAGE_BACKEND."
-value = { section = "jev", key = "triageBackend", env = "ANTIHALL_JEV_TRIAGE_BACKEND", aliases = [], option = "", default = "jev", values = ["jev", "haiku", "cascade"] }
-
-[triage.backend_haiku]
-doc = "The triageBackend value that skips Jev and asks the model alone."
-value = "haiku"
-
-[triage.label_jev]
-doc = "The backend label of a result Jev answered."
-value = "jev"
-
-[triage.label_haiku]
-doc = "The backend label of a result the model answered (appended as +haiku after jev)."
-value = "haiku"
-
-[triage.label_unknown]
-doc = "The backend label when nobody can be named (Node: 'unknown')."
-value = "unknown"
-
-[triage.integration]
-doc = "The integration name telemetry rows of triage calls carry."
-value = "triage"
-
-# ---- the Jev cascade (ah-engine src/jev/cascade.rs): Jev first, the model when Jev is unsure ------------------------
-
-[cascade.enabled_setting]
-doc = "Global kill switch of the cascade. false turns it off for every integration whatever their own switch says. Setting jev.cascade, env ANTIHALL_JEV_CASCADE."
-value = { section = "jev", key = "cascade", env = "ANTIHALL_JEV_CASCADE", aliases = [], option = "", default = true }
-
-[cascade.show_setting]
-doc = "Whether the model sees Jev's answer and confidence next to the evidence (true) or judges the evidence alone (false), so anchoring can be A/B tested. Setting jev.cascadeShowJevAnswer, env ANTIHALL_JEV_CASCADE_SHOW_JEV_ANSWER."
-value = { section = "jev", key = "cascadeShowJevAnswer", env = "ANTIHALL_JEV_CASCADE_SHOW_JEV_ANSWER", aliases = [], option = "", default = true }
-
-[cascade.default_mode]
-doc = "The cascade switch of an integration that names none in cascade.modes or in the jevCascade settings section: on or off. off keeps today's behaviour."
-value = "off"
-
-[cascade.modes]
-doc = "Per-integration cascade switch (on or off), keyed by the Jev integration id, ahead of cascade.default_mode. The owner's jevCascade.<id> setting wins over it."
-value = {}
-
-[cascade.escalate_below]
-doc = "Per-integration confidence under which Jev's answer is escalated to the model, keyed by the Jev integration id, as a decimal in [0,1] in text. An integration not listed escalates below its own act threshold (jev.confidenceThreshold)."
-value = { devswarmStepMap = "0.8" }
-
-[cascade.settings_section]
-doc = "The settings.json section that holds the owner's per-integration cascade switch (jevCascade.<id> = on|off)."
-value = "jevCascade"
-
-[cascade.env_prefix]
-doc = "Prefix of the per-integration cascade environment switch; the snake-cased upper-case id is appended (ANTIHALL_JEV_CASCADE_MODEL_ROUTING). A boolean word wins over every other source."
-value = "ANTIHALL_JEV_CASCADE_"
-
-[cascade.on]
-doc = "The word that turns a per-integration cascade switch on."
-value = "on"
-
-[cascade.timeout_ms]
-doc = "How long the model may take to re-judge one escalated answer."
-value = 25000
-unit = "ms"
-
-[cascade.inflight_cap]
-doc = "Escalations that may run in the background at once; an escalation past it is skipped (its Jev answer stands) and recorded as busy."
-value = 4
-
-[cascade.cache_suffix]
-doc = "Appended to a decision's cache key to store the model's re-judged answer beside Jev's; the next ask of the same decision reads it."
-value = "\u0001cascade"
-
-[cascade.backend]
-doc = "The backend name a telemetry row gives an escalation (Jev first, the model second)."
-value = "cascade"
-
-[cascade.err_busy]
-doc = "Telemetry error word: too many escalations were running, so this one was skipped."
-value = "busy"
-
-[cascade.answer_key]
-doc = "The field of the model's JSON reply that holds its answer: true or false for a yes/no question, an option label for a pick-one question."
-value = "answer"
-
-[cascade.confidence_key]
-doc = "The field of the model's JSON reply that holds its confidence, a number in [0,1]."
-value = "confidence"
-
-[cascade.system_prompt]
-doc = "The system prompt of the model that re-judges an answer Jev was unsure about."
-value = "You are the second opinion on a classification decision. You are given a QUESTION with its allowed answers, the EVIDENCE the decision is about, and sometimes the first classifier's answer and confidence. Decide the answer yourself from the evidence. Be conservative: when the evidence does not settle it, say so with a low confidence.\n\nRespond with ONLY valid JSON, no prose, no markdown code fences:\n  {\"answer\":<answer>,\"confidence\":<number between 0 and 1>}\nwhere <answer> is true or false for a yes/no question, or exactly one of the allowed option labels (as a string) for a pick-one question."
-
-[cascade.input_question]
-doc = "Heading of the question in the model's input."
-value = "QUESTION:\n"
-
-[cascade.input_options]
-doc = "Heading of the allowed answers in the model's input; each option follows as `label: meaning`."
-value = "\nALLOWED ANSWERS:\n"
-
-[cascade.input_evidence]
-doc = "Heading of the evidence in the model's input."
-value = "\nEVIDENCE:\n"
-
-[cascade.input_jev]
-doc = "The line that shows the first classifier's answer and confidence ({answer}, {confidence}); written only when cascade.show_setting is true."
-value = "\nFIRST CLASSIFIER ANSWERED: {answer} (confidence {confidence})\n"
-
-[cascade.max_evidence]
-doc = "UTF-16 units of the evidence text the model sees."
-value = 6000
-
-[cascade.backend_settings]
-doc = "Integrations whose own backend setting can name the cascade (value `cascade`), switching it on for that integration: the Jev integration id to the defaults entry of its backend setting."
-value = { speculation = "speculation_judge.backend_setting", triage = "triage.backend_setting" }
-
-# ---- the speculation judge's model call and its block text (restored for the in-process call, #69) ----
-
-[speculation_judge.system_prompt]
-doc = "The judge's system prompt, byte for byte."
-value = "You are an anti-hallucination evaluator for a coding assistant.\nYour job: assess whether the assistant's most recent message contains one or more\nUNVERIFIED FACTUAL ASSERTIONS stated with confident, definitive language and NO\nacknowledgment that the claim was unverified.\n\nYou are given the USER REQUEST the message answers, TOOL EVIDENCE (the tool calls\nand tool output the assistant saw earlier in the session, most recent last), and\nthe MESSAGE to evaluate.\n\nHow to read them:\n  - The situation or symptom the user describes is given. Restating it (\"the\n    build got slower\", \"latency doubled\") is not a claim to verify. A cause or\n    explanation the user only suggests is NOT evidence.\n  - A cause or conclusion is SUPPORTED when the tool evidence shows the\n    mechanism behind it (an error message, a log line, a config value, code,\n    command output) or the conclusion itself. Do not demand separate proof of\n    the causal link, or of the symptom, once the mechanism is shown.\n  - A claim is UNSUPPORTED when the evidence is absent, is about something else,\n    or contradicts it.\n\nBLOCK if the message asserts a factual claim, a cause, an attribution, or a\nmetric/log interpretation about the project that:\n  - is UNSUPPORTED by the tool evidence, AND\n  - is NOT explicitly flagged as unverified / uncertain, AND\n  - is stated CONFIDENTLY (no hedge word like \"probably\", \"likely\", \"I think\",\n    \"I suspect\", \"it seems\", \"it appears\", \"I'm not sure\", \"I'd guess\", etc.).\n\nDO NOT block:\n  - Claims the tool evidence shows or supports, even if worded differently.\n  - Honest hedging (\"I haven't verified this, but...\", \"I'm not sure, but...\",\n    \"this might be...\").\n  - Quoted or paraphrased text from the user's own input, or from logs the user pasted.\n  - Explicit hypotheticals (\"if X were the case...\", \"suppose...\").\n  - Plans, proposals, design rationale (\"I used X because Y\"), or next steps.\n  - Claims that are trivially verifiable by inspection of the message itself\n    (e.g. describing what a code snippet says, where the snippet is present).\n  - Claims prefaced with \"I don't know\", \"I haven't checked\", \"unverified\",\n    \"let me verify\", \"I'll check\", \"need to confirm\", or similar.\n  - General software/CS knowledge that doesn't depend on this project's state\n    (e.g. \"HTTP 404 means not found\").\n\nBe conservative: when in doubt, ALLOW.\n\nRespond with ONLY valid JSON, no prose, no markdown code fences:\n  {\"decision\":\"block\",\"claim\":\"<one short sentence naming the unverified claim>\"}\n  or\n  {\"decision\":\"allow\"}"
-
-[speculation_judge.timeout_ms]
-doc = "The CLI judge's timeout (Node: runCliJudge timeoutMs 25000; the Stop hook's budget is 30 s)."
-value = 25000
-
-[speculation_judge.evidence_window]
-doc = "Bytes of the transcript tail read for the user request and the tool evidence (Node: 1024 * 1024)."
-value = 1048576
-
-[speculation_judge.claim_default]
-doc = "The claim named in the block when the judge gave none (Node: sanitizeClaim fallback)."
-value = "an unverified factual claim"
-
-[speculation_judge.claim_max]
-doc = "UTF-16 units of the judge's claim kept in the block reason."
-value = 120
-
-[speculation_judge.claim_ellipsis]
-doc = "Appended to a claim cut at claim_max."
-value = "…"
-
-[speculation_judge.claim_controls_re]
-doc = "Control characters replaced by a space in the judge's claim (Node: /[\\x00-\\x1F\\x7F-\\x9F]/g)."
-value = '[\x00-\x1F\x7F-\x9F]'
-
-[speculation_judge.claim_bidi_re]
-doc = "Bidi overrides and isolates removed from the judge's claim (U+202A-U+202E, U+2066-U+2069)."
-value = "[‪-‮⁦-⁩]"
-
-[speculation_judge.claim_ws_re]
-doc = "White space runs collapsed to one space in the judge's claim (Node: /\\s+/g)."
-value = '\s+'
-
-[speculation_judge.msg_what]
-doc = "What the block says; {claim} is the sanitized claim."
-value = "your reply states an unchecked claim as fact."
-
-[speculation_judge.msg_why]
-doc = "Why the block matters."
-value = "Unverified claims read as facts."
-
-[speculation_judge.msg_instead]
-doc = "What to do instead."
-value = "verify the claim or label it unverified."
-
-# ---- tool evidence and the user request -------------
-
-[judge.dispatch_blocking_checks]
-doc = "The checks the dispatcher process runs itself, once, when the daemon deferred them: their answer needs a model call of seconds, which the daemon's exchange deadline cannot wait for, but the dispatcher is a one-shot process under the hook's own timeout (the Stop hook allows 30 s; the CLI judge is cut at speculation_judge.timeout_ms). The speculation-judge script never defers in that process (a call it cannot make there is counted and allowed), so no Node hook is started for it."
-value = ["speculation-judge"]
 |AH-END

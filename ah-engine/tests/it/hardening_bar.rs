@@ -196,7 +196,7 @@ fn outcome_of(e: &Exch) -> Outcome {
         Exch::Reply(Kind::Ok, _) => Outcome::Engine,
         Exch::Reply(Kind::Busy, _) => Outcome::Busy,
         Exch::Reply(Kind::Err, _) => Outcome::Err,
-        Exch::Slow(_) => Outcome::Slow,
+        Exch::Slow(_) | Exch::QueueIdle(_) => Outcome::Slow,
         Exch::Hung(..) => Outcome::Hung,
         Exch::Absent => Outcome::Transport("absent".into()),
         Exch::Failed(m) => Outcome::Transport(m.clone()),
@@ -345,7 +345,7 @@ impl Lab {
         ah_engine::paths::socket_in(&self.eng())
     }
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.home())

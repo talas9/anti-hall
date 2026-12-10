@@ -1,0 +1,112 @@
+[
+ {
+  "count": 12,
+  "cursor": 0,
+  "id": "admin",
+  "last": {
+   "mtype": "direct",
+   "recipient": "admin",
+   "sender": "ah-engine",
+   "seq": 2848,
+   "ts": 1796490771797
+  },
+  "needsReply": 0,
+  "readers": [],
+  "unread": 12
+ },
+ {
+  "count": 2355,
+  "cursor": 0,
+  "id": "*mesh-broadcast*",
+  "last": {
+   "mtype": "broadcast",
+   "recipient": null,
+   "sender": "admin",
+   "seq": 2838,
+   "ts": 1795881716575
+  },
+  "needsReply": 0,
+  "readers": [],
+  "unread": 2355
+ },
+ {
+  "count": 7,
+  "cursor": 7,
+  "id": "00000034-0000-4000-8000-000000000034",
+  "last": {
+   "mtype": "direct",
+   "recipient": "00000034-0000-4000-8000-000000000034",
+   "sender": "primary-00000035",
+   "seq": 2829,
+   "ts": 1795207662697
+  },
+  "needsReply": 0,
+  "readers": [
+   {
+    "ns": "nd",
+    "partition": "00000034-0000-4000-8000-000000000034",
+    "reader": "#floor",
+    "retiredLine": null,
+    "updatedAt": 1795207986252,
+    "value": 0
+   },
+   {
+    "ns": "nd",
+    "partition": "00000034-0000-4000-8000-000000000034",
+    "reader": "hash-000036",
+    "retiredLine": null,
+    "updatedAt": 1795207986252,
+    "value": 0
+   },
+   {
+    "ns": "store",
+    "partition": "00000034-0000-4000-8000-000000000034",
+    "reader": "#floor",
+    "retiredLine": null,
+    "updatedAt": 1795207986259,
+    "value": 7
+   },
+   {
+    "ns": "store",
+    "partition": "00000034-0000-4000-8000-000000000034",
+    "reader": "hash-000036",
+    "retiredLine": null,
+    "updatedAt": 1795207986259,
+    "value": 7
+   }
+  ],
+  "unread": 0
+ },
+ {
+  "count": 3,
+  "cursor": 3,
+  "id": "00000037-0000-4000-8000-000000000037",
+  "last": {
+   "mtype": "direct",
+   "recipient": "00000037-0000-4000-8000-000000000037",
+   "sender": "primary-00000035",
+   "seq": 1564,
+   "ts": 1785680649708
+  },
+  "needsReply": 0,
+  "readers": [
+   {
+    "ns": "nd",
+    "partition": "00000037-0000-4000-8000-000000000037",
+    "reader": "#floor",
+    "retiredLine": null,
+    "updatedAt": 1790269093154,
+    "value": 0
+   },
+   {
+    "ns": "store",
+    "partition": "00000037-0000-4000-8000-000000000037",
+    "reader": "#floor",
+    "retiredLine": null,
+    "updatedAt": 1790269093154,
+    "value": 3
+   }
+  ],
+  "unread": 0
+ }
+]

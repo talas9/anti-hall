@@ -1,0 +1,14 @@
+{
+  "name": "anti-hall-orca",
+  "private": true,
+  "type": "module",
+  "description": "Dev tools only: Orca runs the plugin's TypeScript as written, with no build step.",
+  "scripts": {
+    "typecheck": "orca plugin types . && tsc -p .",
+    "test": "orca plugin test ."
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "typescript": "5.6.3"
+  }
+}

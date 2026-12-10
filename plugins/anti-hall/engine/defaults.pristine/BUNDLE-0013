@@ -1,6 +1,619 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+operator_cli.toml	25986	856124b3d4f166ce042cc86f64ccf91bade56814b2d341bbf29b02367f80ca12
+# ah-engine shipped defaults for the operator command-line verbs made engine-only by lane L03 (v1.0, no Node): the native
+# answers of `defect` and `jev-setup` for the cases that used to defer to their Node scripts, and the verbs `dispatch-report`,
+# `finding-dedup`, `auto-handover-config` and `coordinator-work-baseline`. Format: see the header of engine.toml.
+# Texts that a parity test compares with a Node script are that script's own words.
+
+[opcli.fail_exit]
+doc = "Exit code of a run that could not finish or was refused (the Node scripts' own code for a failure)."
+value = 1
+
+# ---- defect --------------------------------------------------------------------------------------------------------------
+
+[opcli.collate_digit_base]
+doc = "Collation of `defect recurring` / `similar` sorts: the weight of '0' (digits sort after the punctuation of defect.collation_symbols)."
+value = 1000
+
+[opcli.collate_letter_base]
+doc = "Collation: the weight of 'a' and 'A' (letters sort after digits, case ignored at this level)."
+value = 2000
+
+[opcli.collate_other_base]
+doc = "Collation: the weight added to the code point of any other character (non-ASCII, control), so it sorts after every ASCII letter, by code point. ICU's own tables (an accented letter beside its base letter) are not reproduced."
+value = 3000
+
+[opcli.defect_reason_unread_date]
+doc = "`defect archive`: the reason an entry stays in place when its last-seen date is one this tool does not read (a hand-edited record)."
+value = "unreadable date"
+
+[opcli.defect_reason_move_failed]
+doc = "`defect archive`: the reason an entry stays in place when moving it into the archive failed (the Node tool stopped with a stack trace here). Placeholder: {error}."
+value = "move failed: {error}"
+
+[opcli.defect_argv_common]
+doc = "The git arguments that print the common git directory of the checkout {root} (relative to it or absolute), asked when the file resolver is unsure of the repository layout."
+value = ["-C", "{root}", "rev-parse", "--git-common-dir"]
+
+[opcli.defect_since_unread]
+doc = "`defect recurring --since`: refused when it is neither a version nor a date this tool reads. Placeholder: {since}."
+value = "❌ anti-hall · defect: recurring: --since \"{since}\" is not a date this tool reads; use YYYY-MM-DD[THH:MM[:SS]][Z], \"Mon D, YYYY\" or a version like v1.2.3"
+
+[opcli.defect_internal]
+doc = "Said when a defect run met an internal fault (nothing was written)."
+value = "❌ anti-hall · defect: internal error; nothing was written"
+
+# ---- jev-setup: the shadow-review verbs and `test` -----------------------------------------------------------------------
+
+[opcli.no_change_verbs]
+doc = "The `jev-setup` verbs that change nothing, so a successful run does not count as a change in the telemetry (an empty word is the bare command)."
+value = ["status", "", "test", "review-due"]
+
+[opcli.review_state_file]
+doc = "The durable shadow-review state, relative to the anti-hall home directory."
+value = "jev-review-state.json"
+
+[opcli.review_metrics_file]
+doc = "The shadow-review metrics log (one JSON row per event), relative to the anti-hall home directory."
+value = "logs/jev-review.ndjson"
+
+[opcli.review_after_days_default]
+doc = "jev.reviewAfterDays when the setting is zero or not a number (Node: `Number(x) || 7`)."
+value = 7
+
+[opcli.review_min_decisions_default]
+doc = "jev.reviewMinDecisions when the setting is not a finite number."
+value = 30
+
+[opcli.review_day_ms]
+doc = "Milliseconds in a day (the review windows and the snooze are counted in whole days)."
+value = 86400000
+
+[opcli.review_hour_ms]
+doc = "Milliseconds in an hour (the due-to-reviewed latency is said in hours)."
+value = 3600000
+
+[opcli.review_max_time_ms]
+doc = "The largest instant a date can hold, in milliseconds (a snooze past it has no date)."
+value = 8640000000000000
+
+[opcli.review_mode_shadow]
+doc = "The mode an integration must be in for its shadow numbers to be reviewed."
+value = "shadow"
+
+[opcli.review_rollup_midnight]
+doc = "The suffix that turns a rollup's day into its UTC midnight."
+value = "T00:00:00Z"
+
+[opcli.review_keys]
+doc = "Names of the JSON members of the review state, a decision row and a rollup."
+value = { integrations = "integrations", shadow_since = "shadowSince", last_reviewed = "lastReviewedAt", snoozed_until = "snoozedUntil", due_since = "dueSince", id = "id", type = "type", day = "day", groups = "groups", n = "n", ts = "ts", days = "days", decisions = "decisions", latency = "latencyMs", reviewed_type = "reviewed", ids = "ids" }
+
+[opcli.review_shown_type]
+doc = "The `type` of the review metrics row that records a SessionStart reminder."
+value = "reminder-shown"
+
+[opcli.review_none]
+doc = "`review-due` when nothing is due. Placeholders: {after}, {min}."
+value = "jev review-due: nothing due (reviewAfterDays={after}, reviewMinDecisions={min})"
+
+[opcli.review_head]
+doc = "`review-due` heading above the due integrations."
+value = "jev review-due:"
+
+[opcli.review_row]
+doc = "`review-due` line of one due integration. Placeholders: {id}, {days}, {decisions}."
+value = "  {id} ({days}d, {decisions} decisions)"
+
+[opcli.review_json_flag]
+doc = "The argument that makes `review-due` print JSON."
+value = "--json"
+
+[opcli.reviewed_usage]
+doc = "`reviewed` without an integration."
+value = "reviewed: usage is `reviewed <integration>`"
+
+[opcli.reviewed_ok]
+doc = "`reviewed` confirmation. Placeholders: {id}, {late}."
+value = "{id} marked reviewed{late}"
+
+[opcli.reviewed_late]
+doc = "The part of the `reviewed` confirmation that says how long the review was due. Placeholder: {hours}."
+value = " (was due for {hours}h)"
+
+[opcli.snooze_usage]
+doc = "`snooze` without an integration or with a missing or non-positive --days."
+value = "snooze: usage is `snooze <integration> --days N`"
+
+[opcli.snooze_range]
+doc = "`snooze` refused: the snooze would end after the last date a date can hold (nothing is written)."
+value = "snooze: --days is too large for a date"
+
+[opcli.snooze_ok]
+doc = "`snooze` confirmation. Placeholders: {id}, {until}."
+value = "{id} snoozed until {until}"
+
+[opcli.review_write_failed]
+doc = "A review-state write that failed after the verb was answered (best effort, as in Node: said, not fatal). Placeholder: {error}."
+value = "⚠️ anti-hall · jev-setup: could not save the review state: {error}"
+
+[opcli.review_scan_over_limit]
+doc = "The Jev decision-log scan stopped at its memory hard limit (mem.jev_review_scan_hard_bytes); the review state counts as unusable. Placeholders: {file}, {limit}."
+value = "review state: the Jev decision log {file} holds a line longer than the scan's {limit}-byte limit (mem.jev_review_scan_hard_bytes); the review was skipped"
+
+[opcli.review_stats_fingerprint_bytes]
+doc = "Bytes at each end of the kept part of a Jev decision-log file that are compared with the file before its kept totals are used again; a file that differs there was rewritten and is read from its start."
+value = 4096
+min = 1
+unit = "bytes"
+
+[opcli.review_stats_max_files]
+doc = "How many decision-log files the review scan keeps totals for (the log and its numbered generations); the least recently used are dropped first and read again from their start."
+value = 64
+min = 0
+unit = "count"
+
+[opcli.review_state_bad]
+doc = "The review state holds an entry that is not an object, which the verb cannot update (nothing is written). Placeholder: {id}."
+value = "review state: the entry of {id} is not an object; fix or remove ~/.anti-hall/jev-review-state.json"
+
+[opcli.test_not_enabled]
+doc = "`test` while Jev is off."
+value = "test: jev is not enabled — run `enable` first"
+
+[opcli.test_question]
+doc = "The yes/no question `test` asks (a Noul question: instructions, then the labels of true and false)."
+value = { instructions = "Is the sky typically blue on a clear day?", when_true = "yes", when_false = "no" }
+
+[opcli.test_state]
+doc = "The text `test` has Jev judge."
+value = "On a clear day, the sky appears blue."
+
+[opcli.test_ok]
+doc = "`test` line of a target that answered. Placeholders: {ms}, {confidence}, {tag}."
+value = "ok — latency {ms}ms, confidence {confidence} ({tag})"
+
+[opcli.test_failed]
+doc = "`test` line of a target that did not answer. Placeholders: {reason}, {tag}."
+value = "failed: {reason} ({tag})"
+
+[opcli.test_tag_one]
+doc = "`test` tag when one transport is tested. Placeholder: {transport}."
+value = "transport: {transport}"
+
+[opcli.test_tag_two]
+doc = "`test` tag when primary and fallback are both tested. Placeholders: {label}, {transport}."
+value = "{label}, transport: {transport}"
+
+[opcli.test_label_primary]
+doc = "`test` label of the primary transport."
+value = "primary"
+
+[opcli.test_label_fallback]
+doc = "`test` label of the fallback transport."
+value = "fallback"
+
+[opcli.test_rejected_re]
+doc = "A failure reason that means the vendor rejected the key."
+value = "^http-40[13]"
+
+[opcli.test_rejected_hint]
+doc = "What `test` adds when the key was rejected."
+value = "the key was rejected — check the key is correct AND that the transport (vercel vs typesafe) matches where the key was issued"
+
+# ---- the shared rules script of the four report/config verbs ---------------------------------------------------------------
+
+[opcli.rules_script]
+doc = "The plugin script (engine/logic/<name>.js) that holds the rules of auto-handover-config, dispatch-report and finding-dedup: the command reads the files and the settings and asks it, through the script host (JSON in, JSON out), for the words."
+value = "rules/operator-cli"
+
+[opcli.cwb_script]
+doc = "The plugin script (engine/logic/<name>.js) that replays a transcript through the coordinator-work classifier: it builds on command.js and coordinator-work-guard.js (script.includes)."
+value = "rules/coordinator-work-baseline"
+
+[opcli.rules_failed]
+doc = "Said on stderr when a rules script could not run (scripts off, missing, or it failed); nothing is written. Placeholder: {verb}."
+value = "❌ anti-hall · {verb}: the rules script could not run; nothing was done"
+
+# ---- auto-handover-config ------------------------------------------------------------------------------------------------
+
+[opcli.ahc_section]
+doc = "The settings section of the auto-handover trigger."
+value = "autoHandover"
+
+[opcli.ahc_current]
+doc = "The settings `writeConfig` and `resolveEffective` read, in order, each as `name:default` (the default is JSON): the value a verb starts from."
+value = [
+  "enabled:true", "pct:93", "nag:true", "nagStepPct:5", "nagQuietMin:15", "maxTokens:270000", "gateNewWork:true", "gateBudgetPct:5",
+  "decisivePrompt:true", "gateHousekeepingMarkers:\"\"",
+]
+
+[opcli.ahc_default_pct]
+doc = "The threshold `on` restores when the stored one is not 1-99."
+value = 93
+
+[opcli.ahc_default_nag_step_pct]
+doc = "The nag step reported when the trigger is switched off by the environment."
+value = 5
+
+[opcli.ahc_default_nag_quiet_min]
+doc = "The nag quiet time (minutes) reported when the trigger is switched off by the environment."
+value = 15
+
+[opcli.ahc_default_gate_budget_pct]
+doc = "The gate budget (percent) reported when the trigger is switched off by the environment."
+value = 5
+
+[opcli.ahc_env_pct]
+doc = "The environment variable that sets the threshold; `0` switches the trigger off outright."
+value = "ANTIHALL_AUTO_HANDOVER_PCT"
+
+[opcli.ahc_pct_min]
+doc = "The smallest valid threshold percent."
+value = 1
+
+[opcli.ahc_pct_max]
+doc = "The largest valid threshold percent."
+value = 99
+
+[opcli.ahc_fail_prefix]
+doc = "Prefix of an error line of auto-handover-config."
+value = "❌ anti-hall · auto-handover-config: "
+
+[opcli.ahc_usage]
+doc = "Usage line of `ah-engine auto-handover-config`."
+value = "💡 anti-hall · auto-handover-config: usage: ah-engine auto-handover-config get [--json] | set <1-99> | off | on | nag on|off | nag-step <n> | nag-quiet <n> | max-tokens <n>"
+
+[opcli.ahc_get_enabled]
+doc = "`get` line. Placeholder: {value}."
+value = "enabled: {value}"
+
+[opcli.ahc_get_pct]
+doc = "`get` line. Placeholders: {value}, {source}."
+value = "pct: {value} (source: {source})"
+
+[opcli.ahc_get_max_tokens]
+doc = "`get` line. Placeholders: {value}, {off}."
+value = "maxTokens: {value}{off}"
+
+[opcli.ahc_get_max_tokens_off]
+doc = "The part of the maxTokens line that says the ceiling is off."
+value = " (ceiling off)"
+
+[opcli.ahc_get_nag]
+doc = "`get` line. Placeholder: {value}."
+value = "nag: {value}"
+
+[opcli.ahc_get_nag_step]
+doc = "`get` line. Placeholder: {value}."
+value = "nagStepPct: {value}"
+
+[opcli.ahc_get_nag_quiet]
+doc = "`get` line. Placeholder: {value}."
+value = "nagQuietMin: {value}"
+
+[opcli.ahc_get_gate_new_work]
+doc = "`get` line. Placeholder: {value}."
+value = "gateNewWork: {value}"
+
+[opcli.ahc_get_gate_budget]
+doc = "`get` line. Placeholder: {value}."
+value = "gateBudgetPct: {value}"
+
+[opcli.ahc_set_invalid]
+doc = "`set` refused. Placeholder: {arg}."
+value = "set: invalid percent \"{arg}\" — expected an integer 1-99"
+
+[opcli.ahc_set_ok]
+doc = "`set` confirmation. Placeholder: {n}."
+value = "auto-handover threshold set to {n}%"
+
+[opcli.ahc_off_ok]
+doc = "`off` confirmation."
+value = "auto-handover disabled"
+
+[opcli.ahc_on_ok]
+doc = "`on` confirmation."
+value = "auto-handover enabled"
+
+[opcli.ahc_nag_usage]
+doc = "`nag` refused."
+value = "nag: usage is `nag on|off`"
+
+[opcli.ahc_nag_ok]
+doc = "`nag` confirmation. Placeholder: {value}."
+value = "auto-handover nag {value}"
+
+[opcli.ahc_nag_step_invalid]
+doc = "`nag-step` refused. Placeholder: {arg}."
+value = "nag-step: invalid value \"{arg}\" — expected a positive integer"
+
+[opcli.ahc_nag_step_ok]
+doc = "`nag-step` confirmation. Placeholder: {n}."
+value = "auto-handover nag-step set to {n}"
+
+[opcli.ahc_nag_quiet_invalid]
+doc = "`nag-quiet` refused. Placeholder: {arg}."
+value = "nag-quiet: invalid value \"{arg}\" — expected a positive integer (minutes)"
+
+[opcli.ahc_nag_quiet_ok]
+doc = "`nag-quiet` confirmation. Placeholder: {n}."
+value = "auto-handover nag-quiet set to {n} minutes"
+
+[opcli.ahc_max_tokens_invalid]
+doc = "`max-tokens` refused. Placeholder: {arg}."
+value = "max-tokens: invalid value \"{arg}\" — expected an integer >= 0 (0 turns the ceiling off)"
+
+[opcli.ahc_max_tokens_off_ok]
+doc = "`max-tokens 0` confirmation."
+value = "auto-handover token ceiling off"
+
+[opcli.ahc_max_tokens_ok]
+doc = "`max-tokens` confirmation. Placeholder: {n}."
+value = "auto-handover token ceiling set to {n} tokens"
+
+# ---- dispatch-report ------------------------------------------------------------------------------------------------------
+
+[opcli.dr_demand_file]
+doc = "The dispatch-demand metrics file, relative to the anti-hall home directory."
+value = "dispatch-demand-metrics.json"
+
+[opcli.dr_cw_metrics_file]
+doc = "The coordinator-work metrics file, relative to the anti-hall home directory."
+value = "coordinator-work-metrics.json"
+
+[opcli.dr_cw_session_re]
+doc = "The file name of a live coordinator-work session file."
+value = "^coordinator-work-session-.+\\.json$"
+
+[opcli.dr_json_flag]
+doc = "The argument that makes `dispatch-report` print JSON."
+value = "--json"
+
+[opcli.dr_na]
+doc = "How an undefined share or rate is said."
+value = "n/a"
+
+[opcli.dr_title]
+doc = "`dispatch-report` heading."
+value = "anti-hall dispatch report"
+
+[opcli.dr_demand]
+doc = "`dispatch-report` demand line. Placeholders: {shown}, {followed}, {ignored}, {compliance}."
+value = "  dispatch demand: shown {shown} · followed {followed} · ignored {ignored} · compliance {compliance}"
+
+[opcli.dr_idle]
+doc = "`dispatch-report` idle-neglect line. Placeholder: {blocks}."
+value = "  idle-neglect blocks: {blocks}"
+
+[opcli.dr_tier_a]
+doc = "`dispatch-report` dispatch-tier line 1. Placeholders: {workspace}, {workflow}, {subagent}."
+value = "  jev dispatchTier: verdicts workspace {workspace} · workflow {workflow} · subagent {subagent}"
+
+[opcli.dr_tier_b]
+doc = "`dispatch-report` dispatch-tier line 2. Placeholders: {followed}, {overridden}, {rate}, {one_lane}, {escalated}, {fanned_out}, {no_fanout}."
+value = "    followed {followed} · overridden {overridden} (follow rate {rate}) · subagent one-lane {one_lane} / escalated {escalated} · workflow fanned-out {fanned_out} / no-fanout {no_fanout}"
+
+[opcli.dr_cw]
+doc = "`dispatch-report` coordinator-work line. Placeholders: {nudges}, {blocks}, {mean}, {max}, {skipped}, {sessions}."
+value = "  coordinator work: nudges {nudges} · blocks {blocks} · blocks/session mean {mean} max {max} · skipped would-be blocks {skipped} ({sessions} sessions)"
+
+[opcli.dr_cw_version]
+doc = "`dispatch-report` line of one plugin version. Placeholders: {version}, {sessions}, {share}, {attempted}."
+value = "    {version}: sessions {sessions} · work share {share} (attempted {attempted})"
+
+[opcli.dr_cw_baseline]
+doc = "`dispatch-report` pointer to the baseline command."
+value = "    baseline: ah-engine coordinator-work-baseline <transcript.jsonl> (share = as recorded (no enforcement), attempted = with enforcement)"
+
+[opcli.dr_cw_delivery]
+doc = "`dispatch-report` note on nudge delivery."
+value = "    nudge delivery: live-observed on Claude Code CLI 2.1.238, not doc-confirmed; re-verify after a CLI upgrade; blocks are the enforcement"
+
+[opcli.dr_cw_gaps]
+doc = "`dispatch-report` note on the classifier's known gaps."
+value = "    known gaps: obfuscated inline bodies, loose inline count-only, session-compiled binaries, mtime back-dating, managed-location scripts, gitignored build launchers and submodule scripts count, just/task, stash pop/apply (see GUIDE)"
+
+# ---- finding-dedup ---------------------------------------------------------------------------------------------------------
+
+[opcli.fd_id]
+doc = "The Jev integration id of finding-dedup."
+value = "findingDedup"
+
+[opcli.fd_file_flag]
+doc = "The argument that names the findings file (stdin otherwise)."
+value = "--file"
+
+[opcli.fd_max_pairs]
+doc = "Most candidate pairs asked per run (the same pairs are dropped for the same input)."
+value = 200
+
+[opcli.fd_concurrency]
+doc = "Pairs asked at the same time."
+value = 4
+
+[opcli.fd_line_window]
+doc = "Two findings of the same file are candidates when their lines are at most this far apart."
+value = 40
+
+[opcli.fd_confidence_floor_pct]
+doc = "The confidence (percent) a Jev answer needs for a pair to count as a duplicate, whatever confidenceThreshold the owner configured (the offline benchmark's floor)."
+value = 85
+min = 0
+max = 100
+
+[opcli.fd_question]
+doc = "The yes/no question asked of each pair (the benchmark's exact wording): instructions, then the labels of true and false."
+value = { instructions = "Do finding A and finding B describe the SAME underlying root-cause issue (even if worded differently, restated, or found at slightly different code lines)? Answer false if they are different bugs/mechanisms even if in the same area of code.", when_true = "same underlying issue", when_false = "different issues" }
+
+[opcli.fd_unknown_file]
+doc = "How the file of a finding without one is said in the text Jev judges."
+value = "unknown"
+
+[opcli.fd_state]
+doc = "The text Jev judges for a pair. Placeholders: {a}, {b} (each a finding described by fd_describe)."
+value = "Finding A: {a}\n\nFinding B: {b}"
+
+[opcli.fd_dup_line]
+doc = "stderr line of one Jev-confirmed pair. Placeholders: {a}, {b}, {confidence}."
+value = "⚠️ anti-hall · finding-dedup: possible duplicates: {a} ~ {b} (conf {confidence})"
+
+[opcli.fd_no_key]
+doc = "stderr line when Jev is on and no key is visible to this process. Placeholder: {notice}."
+value = "💡 anti-hall · finding-dedup: {notice}"
+
+[opcli.fd_round_suffix]
+doc = "How a finding that shares its id with another round is named. Placeholders: {id}, {round}."
+value = "{id}@round{round}"
+
+[opcli.fd_no_round]
+doc = "The round written for a finding without one when its id is shared."
+value = "-"
+
+# ---- coordinator-work-baseline ---------------------------------------------------------------------------------------------
+
+[opcli.cwb_from_flag]
+doc = "The argument that skips the first lines of the transcript (its value is the first line used)."
+value = "--from-line"
+
+[opcli.cwb_cwd_flag]
+doc = "The argument that sets the working directory of every replayed call."
+value = "--cwd"
+
+[opcli.cwb_json_flag]
+doc = "The argument that makes the baseline print JSON."
+value = "--json"
+
+[opcli.cwb_prefilter]
+doc = "A transcript line can matter only when it holds one of these texts (a Bash tool use or a tool result); the others are never read."
+value = ["\"tool_use\"", "\"tool_result\""]
+
+[opcli.cwb_not_found]
+doc = "stderr when the transcript is not a file. Placeholder: {file}."
+value = "coordinator-work-baseline: transcript not found: {file}"
+
+[opcli.cwb_enoent]
+doc = "The reason said when the transcript does not exist (the operating system's own words, as Node prints them). Placeholder: {path}."
+value = "ENOENT: no such file or directory, stat '{path}'"
+
+[opcli.cwb_error]
+doc = "stderr when the transcript cannot be read. Placeholder: {error}."
+value = "coordinator-work-baseline: {error}"
+
+[opcli.cwb_line]
+doc = "The baseline line. Placeholders: {calls}, {work}, {share}, {attempted}, {nudge}, {block}."
+value = "coordinator work baseline: calls {calls} · work {work} · share {share} as recorded (no enforcement) · attempted share {attempted} with enforcement · would nudge {nudge} · would block {block}"
+
+[opcli.cwb_unclassified]
+doc = "stderr note when some commands could not be classified by the engine and were counted as not work. Placeholder: {count}."
+value = "coordinator-work-baseline: {count} command(s) depend on something only the hook process can see (a relative path, an unreadable file) and were counted as not work"
+
+# ---- status --migration (#43) --------------------------------------------------------------------------------------------
+# The Node-to-engine migration report, generated from the engine's registries (src/migration.rs).
+
+[opcli.migration_flag]
+doc = "The `ah-engine status` flag that prints the migration report: every hook check, supervisor duty, post-update stage, command and Node switch as native, partial or node (`status --migration [--json]`)."
+value = "--migration"
+
+[opcli.migration_status_native]
+doc = "Migration status word: the path runs in the engine with no Node path left."
+value = "native"
+
+[opcli.migration_status_partial]
+doc = "Migration status word: the engine answers, but a Node path remains (a real deferral, a Node witness, a Node key that still ships, a Node switch that is on)."
+value = "partial"
+
+[opcli.migration_status_node]
+doc = "Migration status word: Node still answers (a check with a Node twin, a duty that runs as Node's function, a post-update stage that names a Node function, a planned command). Also the duty kind that names a Node function."
+value = "node"
+
+[opcli.migration_missing]
+doc = "Migration report: the count (and the human status) of entries whose source does not say where they stand. A test holds it at 0."
+value = "missing"
+
+[opcli.migration_kind_hook]
+doc = "Migration report kind of a registry check."
+value = "hook"
+
+[opcli.migration_kind_duty]
+doc = "Migration report kind of a DevSwarm supervisor duty (devswarm_sup.duties)."
+value = "duty"
+
+[opcli.migration_kind_stage]
+doc = "Migration report kind of a post-update stage (update_post.stages)."
+value = "stage"
+
+[opcli.migration_kind_verb]
+doc = "Migration report kind of a command of the registry (cmd.*)."
+value = "verb"
+
+[opcli.migration_kind_switch]
+doc = "Migration report kind of a Node switch (opcli.migration_switches)."
+value = "switch"
+
+[opcli.migration_why_twin]
+doc = "Migration reason: the check is not classified in script.engine_only_checks, so a script failure has no declared policy."
+value = "node_twin"
+
+[opcli.migration_why_defer]
+doc = "Migration reason: the check's script (or a script it includes) has a real deferral (opcli.migration_defer_re outside comments)."
+value = "defer"
+
+[opcli.migration_why_node_kind]
+doc = "Migration reason: the duty's kind is still node (it runs as Node's function, or natively with a Node witness or remainder)."
+value = "node_kind"
+
+[opcli.migration_why_fn]
+doc = "Migration reason prefix: the post-update stage names this Node function."
+value = "fn"
+
+[opcli.migration_why_fallback]
+doc = "Migration reason prefix: the native post-update stage names a Node function it falls back to when the port cannot answer."
+value = "fallback"
+
+[opcli.migration_why_key]
+doc = "Migration reason prefix: this Node key of the command still ships."
+value = "node_key"
+
+[opcli.migration_why_switch]
+doc = "Migration reason prefix: this Node switch is not 0."
+value = "switch"
+
+[opcli.migration_defer_re]
+doc = "Migration report: the pattern of a real deferral in a check script, matched after comments are removed."
+value = '''\breturn\s*\(?\s*['"]defer['"]'''
+
+[opcli.migration_duty_prefix]
+doc = "Migration report: the defaults key prefix of a supervisor duty's row (the duty name follows)."
+value = "devswarm_sup.duty."
+
+[opcli.migration_cmd_implemented]
+doc = "Migration report: the command registry status word of a command the engine answers."
+value = "implemented"
+
+[opcli.migration_cmd_planned]
+doc = "Migration report: the prefix of the command registry status of a command not yet in the engine (its Node script answers)."
+value = "planned"
+
+[opcli.migration_verb_node_keys]
+doc = "Migration report: per command, the defaults keys whose presence means a Node path of that command remains (the command is then partial). A lane that removes the Node path removes the key, and the report follows."
+value = {}
+
+[opcli.migration_switches]
+doc = "Migration report: the Node switches, name to defaults key; native when the key is 0, partial otherwise."
+value = {}
+
+[opcli.migration_heading]
+doc = "Migration report heading. Placeholders: {native}, {partial}, {node}, {missing}."
+value = "Node-to-engine migration: {native} native, {partial} partial, {node} node, {missing} missing"
+
+[opcli.migration_line]
+doc = "Migration report: one entry. Placeholders: {kind}, {name}, {status}, {why}."
+value = "  {status}  {kind}  {name}  {why}"
+|AH-END
+|AH-ENTRY-0
 overload.toml	9552	a1a90aacd44baa5174f4141f16417ccb2fbd465a5157e2a219cbedd3cba74919
 # Orderly overload on the daemon's request path (#969, T-76): admission classes, the priority queue, worker reservation, the
 # adaptive (AIMD) limit and shed mode. The daemon is thread-based, so these are the semantics of tower's `load_shed`,
@@ -318,7 +931,398 @@ doc = "Owner-approval pass decisions (guards.ownerApprovalPass on) for a command
 value = { kind = "counter", unit = "calls", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-pair_rule.toml	16872	47cb4fbc1fb7dae70514a53124495b9e700c33851fb1a680769d811e9155d7c0
+owner_force.toml	24292	2739d738289d0572b62c7086703c5a17318ae1f8122bfb40a015ee2878096da4
+# Owner force settings (own file, not roles.toml: the released roles.toml pristine copy is pinned and lags on purpose, so settings the engine
+# requires must not live in it; a broken roles.toml then falls back without losing these).
+
+# Owner force (owner order 2026-12-05): an engine refusal never locks the owner out of a request they made in chat. A typed prompt
+# is the session's consent; the PreToolUse engine-role-guard mints a one-shot grant for the exact forced call; the command line
+# consumes it from the daemon. Mechanism: ah-engine crates/ah-scan/src/ownerforce.rs.
+
+[owner_force.sw_main]
+doc = "Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on."
+value = { section = "context", key = "ownerForce", env = "", option = "", default = true }
+
+[owner_force.flag]
+doc = "The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run."
+value = "--owner-force"
+
+[owner_force.prompt_window_ms]
+doc = "How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms)."
+value = 600000
+min = 1000
+max = 86400000
+
+[owner_force.mints_per_prompt]
+doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner. A forced call the owner lock refuses but `[role] agent_owner_allow` lifts is minted for too (best effort, so a failed command-line role lookup never locks the owner out): minted alone it spends the prompt's one consent even when the command line would have resolved it, and a second forced command from the same message then needs another message."
+value = 1
+min = 1
+max = 100
+
+[owner_force.max_calls_per_command]
+doc = "Forced engine calls one agent Bash command may carry (never above owner_force.max_grants). The command spends ONE consent for all of them (one prompt, one owner command): the guard mints a grant for each refused forced call in one request, all or none. A command with more is refused before anything is minted (owner_force.msg_split)."
+value = 8
+min = 1
+max = 64
+
+[owner_force.primary_reuse_ms]
+doc = "The role-lookup fallback (ms): when the serving harness's role lookup for a prompt gives no answer, the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. \"No answer\" is what the engine can tell: the host CLI failed, timed out or could not run (the Orca CLI slow or down), or the harness file's trust gate held the lookup op (the engine does not tell these apart). A detection tie (owner_force.reason_tie) and an incomplete request environment are never reused; a child or narrower-role answer is never overridden and forgets the remembered Primary (owner_force.forget_primary_on); another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary."
+value = 86400000
+min = 0
+max = 604800000
+
+[owner_force.forget_primary_on]
+doc = "Consent refusal labels (owner_force.reason_*) that are a role answer saying the sender is not the Primary: each forgets the remembered Primary of that (session, harness process), so a failing lookup after it never brings the old Primary answer back (owner_force.primary_reuse_ms). A forged event or a subagent payload says nothing about the role and is not listed."
+value = ["child", "not_primary"]
+
+[owner_force.grant_ttl_ms]
+doc = "How long a minted grant waits for the command line to use it (ms); it is used once."
+value = 60000
+min = 1000
+max = 3600000
+
+[owner_force.require_prompt_mention]
+doc = "Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window."
+value = 0
+min = 0
+max = 1
+
+[owner_force.verbs]
+doc = "The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything)."
+value = ["*"]
+
+[owner_force.verbs_all]
+doc = "The owner_force.verbs entry that means every verb."
+value = "*"
+
+[owner_force.prompt_events]
+doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not)."
+value = ["UserPromptSubmit"]
+
+[owner_force.value_flags]
+doc = "Engine flags that may stand in front of the verb and take the next word as their value (`ah-hook --plugin-root <dir> install`): engine-role-guard skips the flag AND its value when it picks the verb, so the value is never read as the verb. `--flag=value` is one word and needs no entry."
+value = ["--plugin-root"]
+
+[owner_force.engine_programs]
+doc = "The engine's program names as a command word (a path to one counts by its last component): engine-role-guard reads every one of them after shell normalisation (quotes and backslashes removed, variables the command assigns resolved, wrappers and assignments in front skipped, `sh -c`, `eval` and `$(...)` bodies read as commands). `ah-hook <verb>` runs `ah-engine <verb>`."
+value = ["ah-engine", "ah-hook"]
+
+[owner_force.launcher_program]
+doc = "The hook launcher program: with a first word that is not an engine verb (owner_force.launcher_verb_re) it delivers a hook event, which an agent's Bash call may never do."
+value = "ah-hook"
+
+[owner_force.launcher_verb_re]
+doc = "A first argument of the hook launcher that is an engine verb (the launcher's own rule, launcher.cli_lowercase_verbs: a verb starts lowercase); any other first argument, or none, is a hook event. Rust regex syntax."
+value = '\A[a-z]'
+
+[owner_force.assign_words]
+doc = "Builtins whose NAME=value arguments assign a shell variable the rest of the command can read (`export x=engine; ah-$x ...`): engine-role-guard resolves such variables in later words."
+value = ["export", "declare", "typeset", "local", "readonly"]
+
+[owner_force.dynamic_markers]
+doc = "Arguments that make a command whose program or engine verb the shell builds at run time (an unresolved variable, a substitution) an owner-force or hook call: refused while owner force is on, since the guard cannot read the call it would mint for or the event it would feed. Besides these, the force flag (owner_force.flag), the hook verb (owner_force.hook_verb) and every hook event name (owner_force.hook_events)."
+value = ["--event"]
+
+[owner_force.hook_events]
+doc = "Hook event names (Claude Code and Codex): a command the shell builds at run time that names one is refused while owner force is on (a hook event fed by hand)."
+value = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "Notification", "TaskCreated", "TaskCompleted", "PermissionRequest", "PermissionDenied", "TeammateIdle", "ConfigChange", "CwdChanged", "FileChanged", "InstructionsLoaded", "Elicitation", "ElicitationResult", "WorktreeCreate", "WorktreeRemove", "Setup"]
+
+[owner_force.child_role]
+doc = "The role name (roles.names) engine-role-guard gives a workspace or harness child: owner force never mints for it, it asks its Primary."
+value = "workspace"
+
+[owner_force.msg_dynamic]
+doc = "The refusal of an engine call engine-role-guard can only find after shell normalisation (a variable or substitution in the program or the verb, a quoted or escaped program name) that carries the force flag or feeds a hook event: no grant is minted for a call the guard cannot read the way the command line will."
+value = "This engine call is spelled indirectly (a variable, a substitution, quotes or escapes in the program name or the verb). Owner force and hook calls must be spelled out literally: write `ah-engine <verb> ...` as plain words and run it again."
+
+[owner_force.hook_verb]
+doc = "The engine verb that feeds a hook event to the engine: refused from an agent's Bash call for every event while owner force is on (the real hook launcher never runs as a Bash tool call)."
+value = "hook"
+
+[owner_force.prompt_keep_chars]
+doc = "How much of a typed prompt the daemon keeps for strict mode (characters)."
+value = 4000
+min = 64
+max = 100000
+
+[owner_force.max_per_anchor]
+doc = "Entries one agent-harness process may hold in the consent book at once, counted separately for consent (session, harness process) pairs and for remembered Primary resolutions (owner_force.primary_reuse_ms); past it that process's own oldest entry leaves first. Records one harness process forges for many session ids can then never evict another harness process's consent or Primary entry. Keep it below owner_force.max_sessions."
+value = 16
+min = 1
+max = 10000
+
+[owner_force.max_sessions]
+doc = "(session, harness process) pairs whose consent the daemon holds at once, and as many remembered Primary resolutions (owner_force.primary_reuse_ms, a separate bound of the same size). Past it the oldest entry of the inserting harness process leaves first, else the oldest overall; each harness process also holds at most owner_force.max_per_anchor."
+value = 256
+min = 1
+max = 100000
+
+[owner_force.max_grants]
+doc = "Unused grants the daemon holds at once (the oldest leaves first)."
+value = 64
+min = 1
+max = 10000
+
+[owner_force.ms_per_minute]
+doc = "Milliseconds in a minute (the window shown in the hint)."
+value = 60000
+
+[owner_force.ctl_verb]
+doc = "The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`)."
+value = "owner-force"
+
+[owner_force.reply_ok]
+doc = "The daemon's answer when a grant was used."
+value = "granted"
+
+[owner_force.reply_no]
+doc = "The daemon's answer when no grant matched."
+value = "refused"
+
+[owner_force.log_kind]
+doc = "The engine-log kind of every owner-force line."
+value = "owner_force"
+
+[owner_force.code_minted]
+doc = "The engine-log code (and mailbox notice word) of a grant minted."
+value = "minted"
+
+[owner_force.code_used]
+doc = "The engine-log code (and mailbox notice word) of a grant used."
+value = "used"
+
+[owner_force.code_notice_failed]
+doc = "The engine-log code when the mailbox notice could not be written."
+value = "notice_failed"
+
+[owner_force.notice_to]
+doc = "The mailbox identity (mesh_identity.identities) every grant minted and used is posted to."
+value = "admin"
+
+[owner_force.notice_urgency]
+doc = "The urgency of the mailbox notice."
+value = "normal"
+
+[owner_force.reason_unarmed]
+doc = "Refusal label: not the daemon (an in-process hook or `ah-engine check`)."
+value = "unarmed"
+
+[owner_force.reason_verb]
+doc = "Refusal label: the verb is not in owner_force.verbs."
+value = "verb"
+
+[owner_force.reason_no_prompt]
+doc = "Refusal label: no typed prompt of the session within the window."
+value = "no_prompt"
+
+[owner_force.reason_not_mentioned]
+doc = "Refusal label: strict mode and the prompt does not name the verb."
+value = "not_mentioned"
+
+[owner_force.reason_no_anchor]
+doc = "Refusal label: the agent-harness process of the request could not be found."
+value = "no_anchor"
+
+[owner_force.reason_other_harness]
+doc = "Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine)."
+value = "other_harness"
+
+[owner_force.reason_too_many]
+doc = "Refusal label: one command carries more forced calls than owner_force.max_calls_per_command."
+value = "too_many"
+
+[owner_force.reason_spent]
+doc = "Refusal label: the session's typed prompt has minted its grants already (owner_force.mints_per_prompt): one prompt, one owner command."
+value = "spent"
+
+[owner_force.reason_nested]
+doc = "Refusal label: the prompt came from a harness process that itself runs under another agent harness (a headless `claude -p` or `codex exec` an agent started): an agent wrote it, the owner did not type it."
+value = "nested"
+
+[owner_force.reason_event_mismatch]
+doc = "Refusal label: the payload of a prompt event does not name the event it was delivered for (owner_force.event_field), the shape of a payload fed to the engine by hand."
+value = "event_mismatch"
+
+[owner_force.reason_subagent]
+doc = "Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers)."
+value = "subagent"
+
+[owner_force.reason_tie]
+doc = "Refusal label: more than one harness matched the sender equally and no setting names one (a detection tie), and a tied harness requires resolved role evidence. Never reused by the role-lookup fallback (owner_force.primary_reuse_ms)."
+value = "tie"
+
+[owner_force.reason_unresolved]
+doc = "Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary: an incomplete request environment, or the serving harness's role lookup gave no answer (the host CLI failed, timed out or could not run, or the harness file's trust gate held the lookup op). With a complete request environment the role-lookup fallback (owner_force.primary_reuse_ms) may still record it."
+value = "unresolved"
+
+[owner_force.reason_child]
+doc = "Refusal label: the prompt came from a workspace child or a harness child; a child never gives or gets owner force (it asks its Primary)."
+value = "child"
+
+[owner_force.reason_not_primary]
+doc = "Refusal label: the sender resolves to a role outside roles.owner_roles (a narrower declared role)."
+value = "not_primary"
+
+[owner_force.event_field]
+doc = "The hook payload field that names its event; a prompt event's payload must name the event it was delivered for to count as consent."
+value = "hook_event_name"
+
+[owner_force.session_env]
+doc = "The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). Only a variable known to equal the hook payload's session_id belongs here (Claude Code's, checked live 2026-12-05); Codex's thread variable is not listed until that is checked, since a mismatch would refuse the owner's own call."
+value = ["CLAUDE_CODE_SESSION_ID"]
+
+[owner_force.msg_dirs]
+doc = "The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}."
+value = "{here} <- {minted}"
+
+[owner_force.msg_notice_failed]
+doc = "Engine-log detail when the owner's mailbox notice of a grant could not be written. Placeholders: {why}, {cwd}."
+value = "mailbox notice not written: {why} (in {cwd})"
+
+[owner_force.notice_no_home]
+doc = "Why the mailbox notice was not written: the account has no home directory."
+value = "no home directory"
+
+[owner_force.notice_no_project]
+doc = "Why the mailbox notice was not written: the directory belongs to no mesh project."
+value = "no mesh project for the directory"
+
+[owner_force.msg_child]
+doc = "Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}."
+value = "A workspace or harness child cannot use {flag}: ask your Primary over the mesh to run it (the Primary runs it with {flag} when the owner asked in its chat), or the owner runs it from a plain terminal."
+
+[owner_force.reason_no_grant]
+doc = "Refusal label: the command line found no grant for its call."
+value = "no_grant"
+
+[owner_force.reason_notice_turn]
+doc = "Refusal label: a prompt event that was a notice turn (a wake, a notification, a teammate), not consent."
+value = "notice_turn"
+
+[owner_force.reason_agent_turn]
+doc = "Refusal label: Orca's session store says no person admitted the prompt (an agent's `orca agent send` or mail), so it is not consent (owner_force.origin_db_sw)."
+value = "orca_agent_turn"
+
+[owner_force.origin_db_sw]
+doc = "Switch context.ownerForceOrcaDb (default on, #1259): under Orca, a prompt is not owner-force consent when Orca's own session store (owner_force.origin_db_file, read only) says no person admitted it: an agent's `orca agent send` text, which carries no header for notice_turn.kinds, and mail. Best-effort hardening against a PRIVATE Orca schema: when the store cannot answer (missing, unreadable, a changed schema, no row in the window, an unknown value) the prompt stays consent as before and metric.owner_force_orca_db_unverified counts why, so the owner is never locked out. Off: no store is read. No environment override: a variable an agent sets cannot turn it off."
+value = { section = "context", key = "ownerForceOrcaDb", env = "", option = "", default = true }
+
+[owner_force.origin_db_session_env]
+doc = "The request environment variable that names the Orca chat (its Orca session id; the store's session_id). Absent or blank: not an Orca chat, nothing is read or counted."
+value = "ORCA_AGENT_SESSION_ID"
+
+[owner_force.origin_db_dir_env]
+doc = "The request environment variable that names Orca's user-data directory, which holds owner_force.origin_db_file."
+value = "ORCA_USER_DATA_PATH"
+
+[owner_force.origin_db_file]
+doc = "Orca's agent session store inside owner_force.origin_db_dir_env (SQLite, opened read only, never created or written)."
+value = "agent-session-domain.db"
+
+[owner_force.origin_db_query]
+doc = "The SQL that answers for one prompt: ?1 = the Orca session id, ?2/?3 = the window in epoch ms (owner_force.origin_db_window_ms before the daemon received the prompt, owner_force.origin_db_skew_ms after). Its first column of the first row is compared with owner_force.origin_db_person and owner_force.origin_db_agent. Live 1.4.291: a submitted message's current attempt row says admitted_personal = 1 for a typed turn and 0 for mail (verified on 50 turns); `orca agent send` is NOT verified live (none was ever sent here). A queued message is judged by the newest submission, not its own: a person's prompt queued behind a later agent message can be refused once (the owner types again)."
+value = "SELECT admitted_personal FROM journal_submission_attempts WHERE session_id = ?1 AND current = 1 AND submitted_at BETWEEN ?2 AND ?3 ORDER BY submitted_at DESC LIMIT 1"
+
+[owner_force.origin_db_window_ms]
+doc = "How far back from the daemon's receipt of a prompt the store's submission row may lie (ms). Live: the row precedes the hook by 15 to 1742 ms."
+value = 30000
+min = 1000
+max = 600000
+
+[owner_force.origin_db_skew_ms]
+doc = "How far after the daemon's receipt of a prompt a submission row still counts (ms). 0 (the default): Orca and the daemon share one host clock and the row is written before the hook runs, so a later row is a later message and must not decide this prompt."
+value = 0
+min = 0
+max = 60000
+
+[owner_force.origin_db_busy_ms]
+doc = "The SQLite busy timeout of the read-only store read (ms): the hook never waits longer on Orca's writer."
+value = 200
+min = 1
+max = 5000
+
+[owner_force.origin_db_person]
+doc = "Values of the owner_force.origin_db_query column that mean a person admitted the message (consent stands)."
+value = [1]
+
+[owner_force.origin_db_agent]
+doc = "Values of the owner_force.origin_db_query column that mean no person admitted it (an agent's message: not consent)."
+value = [0]
+
+[owner_force.origin_db_metric]
+doc = "The counter of Orca prompts recorded as consent without the store's answer (metric.owner_force_orca_db_unverified)."
+value = "owner_force_orca_db_unverified"
+
+[owner_force.origin_db_why_no_dir]
+doc = "Label of metric.owner_force_orca_db_unverified: an Orca chat whose request names no user-data directory (owner_force.origin_db_dir_env)."
+value = "no_dir"
+
+[owner_force.origin_db_why_missing]
+doc = "Label of metric.owner_force_orca_db_unverified: the store file is not there."
+value = "missing"
+
+[owner_force.origin_db_why_open]
+doc = "Label of metric.owner_force_orca_db_unverified: the store could not be opened read only."
+value = "open"
+
+[owner_force.origin_db_why_query]
+doc = "Label of metric.owner_force_orca_db_unverified: the query failed (a changed schema, a lock past owner_force.origin_db_busy_ms, a damaged file)."
+value = "query"
+
+[owner_force.origin_db_why_no_row]
+doc = "Label of metric.owner_force_orca_db_unverified: no submission row of the chat in the window."
+value = "no_row"
+
+[owner_force.origin_db_why_value]
+doc = "Label of metric.owner_force_orca_db_unverified: the row's value is in neither owner_force.origin_db_person nor owner_force.origin_db_agent."
+value = "value"
+
+[owner_force.msg_log]
+doc = "Engine-log detail of an owner-force line. Placeholders: {call} (the verb and arguments as a JSON list), {cwd}, {session}."
+value = "{call} in {cwd} (session {session})"
+
+[owner_force.msg_notice]
+doc = "The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}."
+value = "owner force {what}: {call} in {cwd} (session {session})"
+
+[owner_force.msg_hint]
+doc = "Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}."
+value = "If the owner asked for this in chat, re-run the same command with {flag} after the verb (one use, within {minutes} min of their message; no variables or substitutions in the command). Otherwise ask the owner, or the owner runs it from a plain terminal."
+
+[owner_force.msg_split]
+doc = "Appended to the refusal of a command carrying more forced engine calls than owner_force.max_calls_per_command; nothing was minted or spent. Placeholders: {count}, {max}, {flag}."
+value = "This command carries {count} calls with {flag}; one owner message covers at most {max} in one command. Split it into commands of at most {max} forced calls (each one needs its own message from the owner), or the owner runs it from a plain terminal."
+
+[owner_force.msg_no_grant]
+doc = "Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}."
+value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min (each message allows one forced command), the exact same command (no variables), and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
+
+[owner_force.msg_hook_refused]
+doc = "The refusal of an agent's Bash call that runs `ah-engine hook` or the hook launcher with an event (any event): hook events come only from the harness, and a typed prompt is the owner's consent."
+value = "An agent may not feed the engine a hook event (ah-engine hook, or ah-hook with an event): hook events come only from the harness, and owner consent only from a message the owner types in chat."
+
+[metric.owner_force_minted]
+doc = "Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window)."
+value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_primary_reused]
+doc = "Typed prompts recorded as consent through the role-lookup fallback (owner_force.primary_reuse_ms): the role lookup gave no answer (the host CLI failed, timed out or could not run, or the trust gate held the lookup op; not told apart) and the same session under the same harness process was resolved as the Primary before."
+value = { kind = "counter", unit = "prompts", labels = [] }
+
+[metric.owner_force_used]
+doc = "Owner-force grants used by the command line."
+value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_orca_db_unverified]
+doc = "Orca prompts recorded as consent without the store's answer (owner_force.origin_db_sw fails open), by reason (owner_force.origin_db_why_*). A rise after an Orca update means the private schema changed: owner_force.origin_db_query needs a look."
+value = { kind = "counter", unit = "prompts", labels = ["reason"] }
+
+[metric.owner_force_refused]
+doc = "Owner-force mints or uses refused, by reason (owner_force.reason_*)."
+value = { kind = "counter", unit = "asks", labels = ["reason"] }
+|AH-END
+|AH-ENTRY-0
+pair_rule.toml	18760	369cd3bc406979bef2da2889f9693bec4b7bb2e3782a384f1e711bfc78ffbf48
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
 # switch, number, label and text is here (D88). The task keys it reuses (owner name key, OMC step-aside, open statuses, coordinator owner)
@@ -407,8 +1411,8 @@ doc = "JavaScript regex source (case-insensitive) of a tool response string that
 value = '^\s*error\b'
 
 [pair_rule.labels]
-doc = "The text of each counter label value: results of pair_rule_observed (named, unnamed, paired_by_task_id, unnamed_no_task, unnamed_ref_unclear, unnamed_closed_task, unnamed_other_owner, unnamed_duplicate_task, unnamed_owner_unverified, unnamed_unverified, paired, unpaired, clean, agent_without_task, inexact_owner), kinds of pair_rule_fired (unnamed, unpaired, agent_without_task, inexact_owner) and reasons of pair_rule_suppressed (subagent, codex, plan_mode, stop_hook_active, omc, no_rows, liveness_unknown)."
-value = { named = "named", unnamed = "unnamed", paired_by_task_id = "paired_by_task_id", unnamed_no_task = "unnamed_no_task", unnamed_ref_unclear = "unnamed_ref_unclear", unnamed_closed_task = "unnamed_closed_task", unnamed_other_owner = "unnamed_other_owner", unnamed_duplicate_task = "unnamed_duplicate_task", unnamed_owner_unverified = "unnamed_owner_unverified", unnamed_unverified = "unnamed_unverified", paired = "paired", unpaired = "unpaired", clean = "clean", agent_without_task = "agent_without_task", inexact_owner = "inexact_owner", subagent = "subagent", codex = "codex", plan_mode = "plan_mode", stop_hook_active = "stop_hook_active", omc = "omc", no_rows = "no_rows", liveness_unknown = "liveness_unknown" }
+doc = "The text of each counter label value: results of pair_rule_observed (named, unnamed, paired_by_task_id, unnamed_no_task, unnamed_ref_unclear, unnamed_closed_task, unnamed_other_owner, unnamed_duplicate_task, unnamed_owner_unverified, unnamed_unverified, paired, unpaired, clean, agent_without_task, inexact_owner), kinds of pair_rule_fired (unnamed, unpaired, agent_without_task, inexact_owner) and reasons of pair_rule_suppressed (subagent, codex, plan_mode, stop_hook_active, omc, no_rows, liveness_unknown, refused_create)."
+value = { named = "named", unnamed = "unnamed", paired_by_task_id = "paired_by_task_id", unnamed_no_task = "unnamed_no_task", unnamed_ref_unclear = "unnamed_ref_unclear", unnamed_closed_task = "unnamed_closed_task", unnamed_other_owner = "unnamed_other_owner", unnamed_duplicate_task = "unnamed_duplicate_task", unnamed_owner_unverified = "unnamed_owner_unverified", unnamed_unverified = "unnamed_unverified", paired = "paired", unpaired = "unpaired", clean = "clean", agent_without_task = "agent_without_task", inexact_owner = "inexact_owner", subagent = "subagent", codex = "codex", plan_mode = "plan_mode", stop_hook_active = "stop_hook_active", omc = "omc", no_rows = "no_rows", liveness_unknown = "liveness_unknown", refused_create = "refused_create" }
 
 [pair_rule.msg_pre_what]
 doc = "The spawn denial: what happened."
@@ -448,7 +1452,7 @@ value = "A task owned by the agent's name shows who works on it and the agent's 
 
 [pair_rule.msg_post_instead]
 doc = "The advisory: the step that clears it; `{name}` is the agent's name."
-value = "TaskUpdate the task it works on with owner \"{name}\" (TaskCreate one first if it has none)."
+value = "Create a task with {name} in its subject, then TaskUpdate owner=\"{name}\"."
 
 [pair_rule.msg_post_instead_full]
 doc = "The advisory's step when the visible line cannot show the agent's name exactly (longer than pair_rule.name_max, or with backticks, emoji or symbols the message cleaning drops): the exact name is only in the saved details, and the step points there."
@@ -463,24 +1467,24 @@ doc = "The Stop block: why (saved details)."
 value = "Each task should be owned by the name of the agent working on it."
 
 [pair_rule.msg_stop_instead]
-doc = "The Stop block: the step that clears it, at most 115 characters (a longer one is shown as a pointer to the saved details) and about 78 so the visible line keeps its `(+n more)` tail. An agent short of a task needs a NEW task (changing the owner of a task the name already owns cannot add one); a task owned by an agent's id or description gets the launch name as owner (the listed item shows it)."
-value = "TaskUpdate a task per listed agent to owner=its name (TaskCreate if none)."
+doc = "The Stop block: the step that clears it, at most 115 characters (a longer one is shown as a pointer to the saved details) and about 78 so the visible line keeps its `(+n more)` tail. An agent short of a task needs a NEW task, created with the agent's name in its subject (the task window holds such a create ahead of unrelated work, GH #1277) and then given the owner by TaskUpdate (TaskCreate has no owner field); changing the owner of a task the name already owns cannot add one; a task owned by an agent's id or description gets the launch name as owner (the listed item shows it)."
+value = "Create a task naming each listed agent, then TaskUpdate owner=its name."
 
 [pair_rule.msg_stop_instead_full]
 doc = "The Stop block's step when any listed name is shown cut or cleaned on the visible line, or is left off it (see pair_rule.msg_post_instead_full): the exact names are only in the saved details, which the message links, and the step says to use those."
-value = "TaskCreate or TaskUpdate owner=the exact names in the saved details."
+value = "Create a task naming each agent, then TaskUpdate owner=the exact names in the saved details."
 
 [pair_rule.msg_stop_instead_create]
 doc = "The Stop block's step when only agents are short of a task (no task owner to correct): a missing task slot is supplied only by a NEW task, because changing the owner of a task adds none. At most 66 characters (see msg_stop_instead)."
-value = "TaskCreate (not TaskUpdate) a task per agent, owner = full name."
+value = "Create a task naming the agent, then TaskUpdate owner=its name."
 
 [pair_rule.msg_stop_instead_create_full]
 doc = "The create step when any listed name is shown cut or cleaned on the visible line, or is left off it (see pair_rule.msg_stop_instead_full): the exact names are only in the saved details."
-value = "TaskCreate per agent, owner = exact names in the saved details."
+value = "Create a task per agent, TaskUpdate owner=names in saved details."
 
 [pair_rule.msg_stop_instead_mixed]
 doc = "The Stop block's step when agents are short of a task AND tasks are owned by an agent's id or description: create for the former, correct the owner of the latter."
-value = "TaskCreate per agent owning none, TaskUpdate owner of each #task."
+value = "Create a task per agent with none, TaskUpdate owner of each #task."
 
 [pair_rule.item_agent]
 doc = "A visible item for a live agent that owns no open task; `{name}` is its launch name."
@@ -492,7 +1496,7 @@ value = "#{id} owner \"{owner}\" -> \"{name}\""
 
 [pair_rule.detail_agent]
 doc = "The saved-details line for a live agent that owns no open task: names the step. `{name}` is its launch name."
-value = "agent \"{name}\" owns no open task: TaskUpdate the task it works on with owner=\"{name}\", or TaskCreate one and TaskUpdate it with that owner."
+value = "agent \"{name}\" owns no open task: create a task with {name} in its subject, then TaskUpdate owner=\"{name}\" (or TaskUpdate owner on the task it already works on)."
 
 [pair_rule.item_agent_many]
 doc = "A visible item for several live agents sharing one launch name that own fewer open tasks than there are agents: pairing is by name as a multiset (one task of the name per agent); `{name}` is the launch name, `{n}` how many of these agents have no task left."
@@ -500,7 +1504,7 @@ value = "{n} agents named \"{name}\" own no task"
 
 [pair_rule.detail_agent_many]
 doc = "The saved-details line for the item_agent_many case: names the step. `{name}` is the launch name, `{n}` the agents left without a task."
-value = "{n} live agents named \"{name}\" own no open task (one open task per agent): TaskCreate a task for each, then TaskUpdate it with owner=\"{name}\" (or TaskUpdate the tasks they work on)."
+value = "{n} live agents named \"{name}\" own no open task (one open task per agent): create a task for each with {name} in its subject, then TaskUpdate owner=\"{name}\" (or TaskUpdate owner on the tasks they work on)."
 
 [pair_rule.item_agent_share]
 doc = "A visible item for a launch name that owns some open tasks but fewer than it has live agents (pairing is by name as a multiset, one open task of the name per agent): only a NEW task clears it, because setting the owner of a task the name already owns adds none. `{name}` is the launch name, `{n}` how many of its agents have no task left."
@@ -508,7 +1512,7 @@ value = "{n} of the agents named \"{name}\" own no task"
 
 [pair_rule.detail_agent_share]
 doc = "The saved-details line for the item_agent_share case: names the step. `{name}` is the launch name, `{n}` the agents left without a task, `{agents}` the live agents of that name, `{owned}` the open tasks it already owns."
-value = "{n} of the {agents} live agents called \"{name}\" own no open task ({owned} open tasks already carry that owner, one per agent is needed): TaskCreate a task for each, then TaskUpdate it with owner=\"{name}\"."
+value = "{n} of the {agents} live agents called \"{name}\" own no open task ({owned} open tasks already carry that owner, one per agent is needed): create a task for each with {name} in its subject, then TaskUpdate owner=\"{name}\"."
 
 [pair_rule.detail_task]
 doc = "The saved-details line for an in-progress task whose owner is an agent's id or description. `{id}`, `{owner}`, `{name}` as in item_task."
@@ -531,8 +1535,20 @@ doc = "Answers R-pair delivered (switch on), by hook event and kind (unnamed = a
 value = { kind = "counter", unit = "calls", labels = ["event", "kind"] }
 
 [metric.pair_rule_suppressed]
-doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent)."
+doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent, refused_create = an agent's `owns no task` stepped aside because its TaskCreate could not be saved)."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[pair_rule.sw_backlog]
+doc = "Switch guards.pairRuleBacklog (default on, kill switch, GH #1277). On: the Stop check also counts the tasks the task window saved to its backlog store (state backlog or blocked, an owner named) as open tasks, so an agent whose task is parked in the backlog is paired and the guard never orders a second one the window would park again. Needs guards.taskWindow on to read the store; an absent or unreadable store adds nothing. Off: only the native list counts, as before."
+value = { section = "guards", key = "pairRuleBacklog", type = "boolean", env = "ANTIHALL_PAIR_RULE_BACKLOG", option = "", default = true }
+
+[pair_rule.sw_refused_create]
+doc = "Switch guards.pairRuleRefusedCreate (default on, kill switch, GH #1331). On: when the task window refused an agent's TaskCreate because the task could not be saved (task_window.refused_actions), the next Stop check steps aside from THAT agent's `owns no task` only (the stamp is task_window.refused_rel, newer than task_window.refused_ttl_ms, cleared by the next create or Stop); every other finding still holds the Stop. Off: the refusal is not considered."
+value = { section = "guards", key = "pairRuleRefusedCreate", type = "boolean", env = "ANTIHALL_PAIR_RULE_REFUSED_CREATE", option = "", default = true }
+
+[pair_rule.backlog_id_prefix]
+doc = "Prefix of the id the pairing gives a task read from the task-window backlog store (sw_backlog), so it never equals a native task id."
+value = "backlog-"
 |AH-END
 |AH-ENTRY-0
 post_update.toml	9687	897b0bcb092bfce7f5881bbf685fed9e4668114431e9617b087e3d922701ef5d
@@ -941,7 +1957,96 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-procwatch.toml	18769	7fdb71a1623e5bf965f11a00d384f90d2f0684e82d097b4850761f3b3688a1f4
+primary_proof.toml	4934	180f5e8759ad0b94c368b0e136b58401120d41c18e8ddfb1aa039a29da83e25e
+# Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
+# session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
+# Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
+
+[primary_proof.cs_op_status]
+doc = "CS_OPS_STATUS from Apple's xnu bsd/sys/codesign.h (0, get the code-signing status flags of a running process). A system ABI value, kept here so no number is compiled in."
+value = 0
+
+[primary_proof.cs_valid_flag]
+doc = "CS_VALID from Apple's xnu bsd/sys/codesign.h (0x1): the kernel still holds the running code's signature as valid. A chain hop of the Primary proof must carry it; a team and identifier alone are not enough."
+value = 1
+
+[primary_proof.pid_list_slack]
+doc = "Extra slots allocated over the live process count when listing every pid for the proof's one-provider-per-session check (processes started between the count and the list)."
+value = 64
+min = 0
+max = 100000
+
+[primary_proof.pid_list_retries]
+doc = "How many times the pid list is read again into a buffer pid_list_growth times as big when it filled the whole buffer (it may have been cut); after that the proof fails closed."
+value = 3
+min = 0
+max = 16
+
+[primary_proof.pid_list_growth]
+doc = "The factor the pid list buffer grows by each time it came back full (see pid_list_retries). At least 2, so the buffer always grows (a factor of 1 would only read the same size again and fail closed)."
+value = 2
+min = 2
+max = 16
+
+[primary_proof.scan_beat_every]
+doc = "During the proof's one-provider-per-session scan (one KERN_PROCARGS2 read per live process), the daemon worker beats its watchdog (daemon.stuck_ms) after every this many processes, so a slow scan on a loaded machine is not taken for a hung worker."
+value = 64
+min = 1
+max = 100000
+
+[primary_proof.ctl_verb]
+doc = "The daemon control verb the command line sends to ask whether its own process is a proven Primary (`CTL <verb> <json>`). The daemon reads the caller from the socket peer, never from the request."
+value = "primary-proof"
+
+[primary_proof.reply_ok]
+doc = "The daemon's answer when the socket peer is a proven Primary of the named harness."
+value = "proven"
+
+[primary_proof.reply_no]
+doc = "The daemon's answer when the proof failed or could not run (fail closed)."
+value = "refused"
+
+[primary_proof.log_kind]
+doc = "Engine log kind of a Primary binding change."
+value = "primary_proof"
+
+[primary_proof.code_bound]
+doc = "Engine log code: a session was bound to its provider process for the first time (no earlier binding in this daemon)."
+value = "bound"
+
+[primary_proof.code_rebound]
+doc = "Engine log code: a session's earlier provider process had ended and the session was bound to its new one."
+value = "rebound"
+
+[primary_proof.msg_log]
+doc = "Engine log detail of a binding change: the harness, the session and the provider process."
+value = "harness={harness} session={session} provider={pid}:{start}"
+
+[primary_proof.chain_detect]
+doc = "When the command line judges an agent by the harness its real process chain runs under (`[role] proof_chain`), whatever its environment detects: `auto` = in a release build (a debug build is what `cargo test` spawns, and a test suite run from an agent chat must keep judging the harness its fixture environment names, as devswarm_act.hc_guard does), `on` = always. There is no `off`: a release engine always applies it."
+value = "auto"
+
+[primary_proof.chain_detect_on]
+doc = "The primary_proof.chain_detect value that applies the chain harness in every build."
+value = "on"
+
+[primary_proof.ctl_timeout_ms]
+doc = "How long the command line waits for the daemon's Primary proof answer (the daemon scans the process table and runs read-only host CLI calls: agent list, worktree show and terminal-daemon status for a chat under the headless agent host, plus status for one under the app; measured 0.7 to 1.5 s each on a loaded machine, about 3.4 s and 4.2 s in all, Orca 1.4.291, 2026-12-05). A late answer is not proven: the owner lock stands and owner force still works."
+value = 8000
+unit = "ms"
+min = 500
+max = 60000
+
+[primary_proof.code_record_broken]
+doc = "Engine log code (#1282): the account's install record is there but is not a JSON object. The command line's role gate logs it (with primary_proof.msg_record_broken on stderr) on every read until the next installer or the thin client's start replaces the record; until then the gate runs as with no record."
+value = "install_record_broken"
+
+[primary_proof.msg_record_broken]
+doc = "The warning (engine log detail and stderr) of a broken install record; {path} is the record."
+value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-engine update` or the next session start replaces it."
+|AH-END
+|AH-ENTRY-0
+procwatch.toml	18731	1438a89cfb7fc62cb58b7dfdc99b6ef1cc3a5e6bdfed59c84ad00d9fa1ac483a
 # ah-engine shipped defaults for the process watch: orphan reaper and stuck-agent warning (docs/AH-ENGINE.md, "Process watch").
 # Format: see the header of engine.toml. The resource watch and the disk watch have their own files (resource_watch.toml,
 # disk_watch.toml) and share only the process-scan code.
@@ -1100,7 +2205,7 @@ value = "{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{
 
 [procwatch.msg_stuck_why]
 doc = "Why a stuck agent matters."
-value = "They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with."
+value = "They may be stuck, waiting for input, or finished without reporting."
 
 [procwatch.msg_stuck_instead]
 doc = "What to do about a stuck agent."
@@ -1308,7 +2413,7 @@ doc = "Appended to a stop command whose pid list was cut at the bound."
 value = " (list cut at {max} pids; run again for the rest)"
 |AH-END
 |AH-ENTRY-0
-prompt_emit.toml	39685	9cd0e474f9f6773e03e30884566c9911ce1333591af51d75b8cb7b64d73a22ea
+prompt_emit.toml	42034	9aa1e767fa0cffac9bdadd0e1036f7b593351969c46a6ae20413fba68fc5624a
 # ah-engine shipped defaults for the prompt-emission checks ported from Node: verify-first, idle-agent-sweep and
 # emit-dedupe-reset, and the per-session emit-dedupe store they share.
 #
@@ -2038,15 +3143,47 @@ doc = "Appended to the idle-workspace order when some idle children are verified
 value = " Merged and idle, archive now: {list} (`{cli} archive {id}`; it refuses when work is uncommitted or unpushed)."
 
 [idle_order.sw_stall]
-doc = "Where the on/off switch of the stalled-delivery orders is read from (guards.stallOrder, default on). A workspace that reports working but has made no commit for guards.stallOrderAfterMin minutes is named to the Primary on the idle-order schedule (idle_order.steps_min, idle_order.max_orders): the first time as a status check, then as an order to converge or be archived. Off: no stalled-delivery order."
+doc = "Where the on/off switch of the stalled-delivery orders is read from (guards.stallOrder, default on). A workspace that reports working but has made no progress for guards.stallOrderAfterMin minutes (GH #1297: a completed task or PR progress, see idle_order.sw_stall_tasks and idle_order.sw_stall_pr; the newest commit only when neither has data) is named to the Primary on the idle-order schedule (idle_order.steps_min, idle_order.max_orders): the first time as a status check, then as an order to converge or be archived. Off: no stalled-delivery order."
 value = { section = "guards", key = "stallOrder", env = "ANTIHALL_STALL_ORDER", default = true }
 
 [idle_order.sw_stall_pushed]
-doc = "Where the switch that exempts a delivered workspace from the stalled-delivery order is read from (guards.stallSkipPushed, default on). A workspace whose own newest commit (one made after its checkout was created) is pushed, nothing ahead of its upstream, has delivered: it waits on review or CI, not on itself. Off: only a new commit restarts the stall clock."
-value = { section = "guards", key = "stallSkipPushed", env = "ANTIHALL_STALL_SKIP_PUSHED", default = true }
+doc = "Where the switch that exempts a pushed workspace from the stalled-delivery order is read from (guards.stallSkipPushed, default OFF since GH #1297: a push alone is not progress, and the exemption taught \"commit and push to go quiet\"). On: on the commit-clock fallback only (no task and no PR data), a workspace whose own newest commit (one made after its checkout was created) is pushed, nothing ahead of its upstream, is counted as delivered."
+value = { section = "guards", key = "stallSkipPushed", env = "ANTIHALL_STALL_SKIP_PUSHED", default = false }
+
+[idle_order.sw_stall_tasks]
+doc = "Where the switch of the task progress signal of the stalled-delivery order is read from (guards.stallProgressTasks, default on, GH #1297). A task the workspace completed (a TaskCompleted row of its history ledger, task_lifecycle_log.*) restarts the stall clock; while the ledger holds any task row for the newest idle_order.stall_task_days days, a commit does not. Off: tasks are not read."
+value = { section = "guards", key = "stallProgressTasks", env = "ANTIHALL_STALL_PROGRESS_TASKS", default = true }
+
+[idle_order.sw_stall_pr]
+doc = "Where the switch of the PR progress signal of the stalled-delivery order is read from (guards.stallProgressPr, default on, GH #1297). PR progress (a pull request opened, new review activity, merged or closed: a change of the number, state and review that GitHub realtime records for the workspace's repos) restarts the stall clock; while the workspace has a pull request, a commit or a push does not. CI results are not progress. Off: pull requests are not read."
+value = { section = "guards", key = "stallProgressPr", env = "ANTIHALL_STALL_PROGRESS_PR", default = true }
+
+[idle_order.stall_task_done_event]
+doc = "The ledger event (task_lifecycle_log.events) that counts as a completed task for the stall clock."
+value = "TaskCompleted"
+
+[idle_order.stall_task_days]
+doc = "How many UTC days of the history ledger (today and the days before) the stall clock reads for task rows."
+value = 2
+min = 1
+
+[idle_order.stall_task_day_ms]
+doc = "Milliseconds in one ledger day (the ledger's date directories are UTC days)."
+value = 86400000
+min = 1
+
+[idle_order.stall_task_files_max]
+doc = "Most ledger files the stall clock reads for one workspace in one turn."
+value = 20
+min = 1
+
+[idle_order.stall_pr_state_bytes]
+doc = "Most bytes of GitHub realtime's state file (github_rt.files) the stall clock reads; a larger file gives no PR signal."
+value = 4194304
+min = 1
 
 [idle_order.num_stall_after_min]
-doc = "Where the minutes without a commit before a working workspace counts as stalled are read from (guards.stallOrderAfterMin, default 60). Progress is the later of the worktree's newest commit and the worktree's creation, so a fresh workspace cut from an old commit is not stalled. A commit restarts the schedule."
+doc = "Where the minutes without progress before a working workspace counts as stalled are read from (guards.stallOrderAfterMin, default 60). Progress (GH #1297) is the latest of when the workspace was first seen working, its newest completed task and its newest PR progress; without task or PR data it is the later of the worktree's newest commit and when it was first seen working. Progress restarts the schedule."
 value = { section = "guards", key = "stallOrderAfterMin", env = "ANTIHALL_STALL_ORDER_AFTER_MIN", default = 60, min = 1 }
 
 [idle_order.kind_stall]
@@ -2058,8 +3195,8 @@ doc = "The kind label of the record of when each working workspace was first see
 value = "since"
 
 [idle_order.item_stall]
-doc = "One stalled workspace in the order. Placeholders: {name} its title (or id), {min} minutes without a commit."
-value = "{name} (no commit {min}m)"
+doc = "One stalled workspace in the order. Placeholders: {name} its title (or id), {min} minutes without progress (a completed task or PR progress; a commit only when neither has data)."
+value = "{name} (no progress {min}m)"
 
 [idle_order.msg_stall_advise]
 doc = "The first order for working workspaces with no commit past the stall threshold. Placeholders: {n}, {list}, {cli} the DevSwarm CLI, {id} the first listed workspace's id."
@@ -2067,7 +3204,7 @@ value = "⚠️ Do now: {n} workspace(s) report working but delivered nothing: {
 
 [idle_order.msg_stall_order]
 doc = "The repeat order for workspaces still stalled after the first. Placeholders: {n}, {list}, {cli}, {id} as for idle_order.msg_stall_advise."
-value = "⚠️ Do now: {n} workspace(s) still stalled, no commit or PR progress: {list}. Each must converge (finish and open its PR; give it a concrete next step and a deadline) or be archived once its PRs are pushed and nothing is in flight (`{cli} archive-request {id}`; archive refuses uncommitted or unpushed work)."
+value = "⚠️ Do now: {n} workspace(s) still stalled, no completed task or PR progress: {list}. Each must converge (finish and open its PR; give it a concrete next step and a deadline) or be archived once its PRs are pushed and nothing is in flight (`{cli} archive-request {id}`; archive refuses uncommitted or unpushed work)."
 
 [metric.archive_submodule_drift_passed]
 doc = "Archives that passed because the only uncommitted entries were submodule checkout drift (clean submodule, HEAD on a remote branch; #943, devswarm.archiveIgnoreSubmoduleDrift), by verb."
@@ -2076,6 +3213,330 @@ value = { kind = "counter", unit = "archives", labels = ["verb"] }
 [metric.archive_refused_unsafe]
 doc = "Archives refused because the workspace's worktree held uncommitted changes, unpushed commits or a state git could not read (#876, devswarm_cli.archive_work_guard), by verb."
 value = { kind = "counter", unit = "archives", labels = ["verb"] }
+|AH-END
+|AH-ENTRY-0
+push_cadence.toml	16041	eee79ddb3444a0aec972fe5168e46850944afd2e3a51205da3b31c0c5efedd39
+# ah-engine shipped defaults for the "push-cadence" check (GH #1297 part B): PreToolUse on Bash. Warns about push churn on an open PR,
+# about a large PR at "gh pr create" / "gh pr ready", and about a branch pushed faster than a configured rate; holds a push to a
+# branch an agent must never push. Format: see the header of engine.toml. The shell-grammar keys (git_prefix, push_tail, masks, HEAD
+# parsing) are the merge_side_pick.* ones. A repo tightens a threshold in <root>/.anti-hall/engine.toml (layers.project_settings).
+
+[push_cadence.summary]
+doc = "One-line description of the push-cadence check in the generated reference."
+value = "Warns on push churn per open PR, an oversized PR, and a per-branch push rate; holds an agent push to a denylisted branch; counts pushes and PR size."
+
+[push_cadence.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "push-cadence"
+
+[push_cadence.sw_cadence]
+doc = "Switch guards.pushCadence (default on): warn when a push to a branch with an open PR exceeds max_pushes_per_pr or comes within min_gap_s of the previous one."
+value = { section = "guards", key = "pushCadence", env = "ANTIHALL_PUSH_CADENCE", aliases = [], option = "", default = true }
+
+[push_cadence.sw_pr_size]
+doc = "Switch guards.prSizeWarn (default on): warn at gh pr create / gh pr ready when the branch diff has more than pr_size_max_lines changed non-test lines."
+value = { section = "guards", key = "prSizeWarn", env = "ANTIHALL_PR_SIZE_WARN", aliases = [], option = "", default = true }
+
+[push_cadence.sw_branch_rate]
+doc = "Switch guards.branchPushRate (default on): warn when a push exceeds a rule of branch_rules (the list is empty unless an owner or project sets it)."
+value = { section = "guards", key = "branchPushRate", env = "ANTIHALL_BRANCH_PUSH_RATE", aliases = [], option = "", default = true }
+
+[push_cadence.sw_deny]
+doc = "Switch guards.pushDenylist (default on): hold a push to a branch matching deny_branches (the list is empty unless an owner or project sets it)."
+value = { section = "guards", key = "pushDenylist", env = "ANTIHALL_PUSH_DENYLIST", aliases = [], option = "", default = true }
+
+[push_cadence.sw_metrics]
+doc = "Switch guards.pushCadenceMetrics (default on): count pushes, warnings, holds, the n-th push of a PR and PR size at create (the metric_* names below)."
+value = { section = "guards", key = "pushCadenceMetrics", env = "ANTIHALL_PUSH_CADENCE_METRICS", aliases = [], option = "", default = true }
+
+[push_cadence.state_ns]
+doc = "Namespace of the per-branch push records in the guard state store (one file per checkout and branch)."
+value = "push-cadence"
+
+[push_cadence.max_pushes_per_pr]
+doc = "A push to a branch with an open PR warns once it is more than this many pushes since the PR opened. A project may lower it."
+value = 5
+min = 1
+max = 1000
+
+[push_cadence.min_gap_s]
+doc = "A push to a branch with an open PR warns when it comes within this many seconds of the previous push to that branch. 0 turns the check off. A project may raise it."
+value = 120
+min = 0
+max = 86400
+
+[push_cadence.pr_size_max_lines]
+doc = "gh pr create / gh pr ready warns when the branch diff against its base has more than this many added plus deleted non-test lines. A project may lower it."
+value = 700
+min = 1
+max = 1000000
+
+[push_cadence.branch_rules]
+doc = "Per-branch push-rate rules, each a string \"<branch glob> <max pushes> <window seconds>\" (a list of strings, because an owner or project file may only hold list items of the shipped type): a push that makes more than max pushes to a matching branch within the window warns. Shipped empty. Example: \"release 1 3600\" (at most 1 push an hour). A star matches within one path part, two stars across parts. A project may add rules."
+value = []
+
+[push_cadence.branch_rule_re]
+doc = "Regex source that reads a branch_rules entry: capture 1 the branch glob, 2 the max pushes, 3 the window in seconds. An entry that does not match is ignored."
+value = '^(\S+)\s+(\d+)\s+(\d+)$'
+
+[push_cadence.deny_branches]
+doc = "Branch globs an agent never pushes to; such a push is held (blocked) with msg_deny_what. Shipped empty. The branch checked is the pushed destination (an origin a:b push checks b; a bare push checks the current branch). A project may add globs."
+value = []
+
+[push_cadence.deny_unscoped_re]
+doc = "Regex source: a push argument that may update every branch (--all, --mirror, --branches). With a non-empty deny_branches such a push is held too, since the branches it touches cannot be told."
+value = '^--(?:all|mirror|branches)$'
+
+[push_cadence.exempt_markers]
+doc = "Pushes made while one of these markers is fresh are neither warned nor counted. Each entry is a string \"<file relative to the home directory, {session} filled in> <max age seconds>\"; the file's age is its modification time. Shipped empty: the engine keeps no readable state that says a respawn, handover or session-end order is active, so no default marker can be named (GH #1297)."
+value = []
+
+[push_cadence.exempt_marker_re]
+doc = "Regex source that reads an exempt_markers entry: capture 1 the path, 2 the max age in seconds. An entry that does not match is ignored."
+value = '^(.+?)\s+(\d+)$'
+
+[push_cadence.pr_flag_ttl_ms]
+doc = "How long a locally recorded gh pr create keeps a branch's PR counted as open when the GitHub realtime poller has no row for it. Default 7 days."
+value = 604800000
+min = 60000
+max = 31536000000
+
+[push_cadence.poller_open_word]
+doc = "The pr.state value the GitHub realtime poller's state file uses for an open PR."
+value = "open"
+
+[push_cadence.poller_state_max_bytes]
+doc = "Most bytes read from the GitHub realtime poller's state file."
+value = 4194304
+min = 4096
+max = 67108864
+
+[push_cadence.push_log_max]
+doc = "Most push times kept per branch record (the branch_rules windows look back over these)."
+value = 64
+min = 4
+max = 1024
+
+[push_cadence.gh_pr_prefix]
+doc = "Regex source every gh pr pattern starts with; it is tested on the command with its first word reduced to its base name (the first entry of gh_words), quotes removed."
+value = '^gh(?:\s+(?:-R|--repo)\s+\S+)?\s+pr\s+'
+
+[push_cadence.gh_pr_create]
+doc = "Regex source appended to gh_pr_prefix that recognises gh pr create."
+value = 'create\b'
+
+[push_cadence.gh_pr_ready]
+doc = "Regex source appended to gh_pr_prefix that recognises gh pr ready."
+value = 'ready\b'
+
+[push_cadence.gh_pr_end]
+doc = "Regex source appended to gh_pr_prefix that recognises a command that ends a PR (merge, close): the branch's open-PR record is cleared."
+value = '(?:merge|close)\b'
+
+[push_cadence.base_probe_args]
+doc = "git arguments that name the default remote branch (origin/HEAD), the base of a PR when --base is not given."
+value = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]
+
+[push_cadence.base_fallbacks]
+doc = "Bases tried, in order, when --base is not given and the probe answers nothing."
+value = ["origin/main", "origin/master"]
+
+[push_cadence.remote_prefix]
+doc = "Prefix put before a --base branch name to name its remote-tracking ref (the bare name is tried second)."
+value = "origin/"
+
+[push_cadence.size_args]
+doc = "git arguments that list the changed lines of the branch against its base, {base} filled in (numstat: added, deleted, path)."
+value = ["diff", "--numstat", "{base}...HEAD"]
+
+[push_cadence.git_words]
+doc = "Base names of the git program (any directory in front of it is ignored: /usr/bin/git counts)."
+value = ["git"]
+
+[push_cadence.gh_words]
+doc = "Base names of the GitHub CLI program; the first entry is the word gh_pr_prefix is written against."
+value = ["gh"]
+
+[push_cadence.push_word]
+doc = "The git subcommand that pushes."
+value = "push"
+
+[push_cadence.git_opts_with_value]
+doc = "git options placed before the subcommand that take the next word as their value."
+value = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]
+
+[push_cadence.git_dir_flag]
+doc = "The git option that moves the directory a command runs in (each one is relative to the one before)."
+value = "-C"
+
+[push_cadence.move_words]
+doc = "Commands that move the directory the following commands run in."
+value = ["cd", "pushd", "popd"]
+
+[push_cadence.dynamic_path_re]
+doc = "Regex source: a cd or -C operand this cannot follow (a variable, a substitution, the home shorthand, the previous directory). The directory is then unknown."
+value = '[$`~]|^-$'
+
+[push_cadence.push_opts_with_value]
+doc = "git push options whose value is the next word (-o ci.skip), so it is not read as the remote or a branch. A glued form (--push-option=x, -ox) is one word and needs no entry."
+value = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"]
+
+[push_cadence.push_unknown_opts_re]
+doc = "Regex source: a push argument that pushes refs beyond the named branches (--all, --mirror, --tags, --prune, --branches); the branches it updates cannot be told. --follow-tags only adds annotated tags to the named branches, so it is not listed."
+value = '^--(?:all|mirror|tags|prune|branches)$'
+
+[push_cadence.wrapper_words]
+doc = "Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar."
+value = ["xargs"]
+
+[push_cadence.exec_runners]
+doc = "Commands that run another command named inside their own arguments, per command the options after which that command starts (find -exec CMD ... ;)."
+value = { find = ["-exec", "-execdir", "-ok", "-okdir"] }
+
+[push_cadence.exec_end_words]
+doc = "The words that end the command of an exec_runners option (the backslash-semicolon of find -exec reaches this check as a lone semicolon)."
+value = [";", "+"]
+
+[push_cadence.expand_depth]
+doc = "Most levels of wrapper, find -exec or shell -c nesting followed to reach the command a runner runs."
+value = 4
+min = 1
+max = 16
+
+[push_cadence.todo_factor]
+doc = "Per level of expand_depth, how many heredoc bodies and substitutions one command line may queue to be scanned as code before the scan stops (a bound on work)."
+value = 64
+min = 1
+max = 4096
+
+[push_cadence.max_dirs]
+doc = "Most directories one command line tracks as places a later push might run in (every cd may fail or run in a subshell, so each adds candidates); past it a candidate is the unknown directory."
+value = 16
+min = 2
+max = 256
+
+[push_cadence.group_re]
+doc = "Regex source: a command holding a subshell or brace group (not a $( substitution). A cd inside one may not carry on past it, so the directory after a cd is unknown."
+value = '(?:^|[^$])\(|(?:^|[\s;&|])\{(?:\s|$)'
+
+[push_cadence.scope_unknown_re]
+doc = "Regex source: a git command whose checkout is named by the environment or an option (GIT_DIR, GIT_WORK_TREE, --git-dir, --work-tree); its directory is unknown."
+value = '(?:^|\s)(?:GIT_DIR=|GIT_WORK_TREE=|--git-dir|--work-tree)(?:\s|=|$)'
+
+[push_cadence.commondir_file]
+doc = "The file of a linked worktree's git directory that names the shared git directory; push records are kept per shared git directory and branch."
+value = "commondir"
+
+[push_cadence.base_flags]
+doc = "gh pr create options whose next word names the base branch."
+value = ["--base", "-B"]
+
+[push_cadence.base_flag_eq]
+doc = "Prefix of the attached form of the base option (--base=main)."
+value = "--base="
+
+[push_cadence.size_budget_ms]
+doc = "Overall time the PR size check may spend in git calls in one hook run (each call is also cut at git_timeout_ms). When it is spent the size warning is skipped (fail open); keep it under the hook timeout."
+value = 5000
+min = 100
+max = 60000
+
+[push_cadence.git_timeout_ms]
+doc = "Time limit of each git call the check makes."
+value = 3000
+min = 100
+max = 30000
+
+[push_cadence.test_globs]
+doc = "Globs of test files, left out of the PR size. A star matches within one path part, two stars across parts, and the form two-stars-slash also matches no part."
+value = [
+  "**/tests/**", "**/test/**", "**/__tests__/**", "**/testdata/**", "**/fixtures/**", "**/*_test.*", "**/*.test.*", "**/*.spec.*",
+  "**/test_*.*",
+]
+
+[push_cadence.push_buckets]
+doc = "Upper bounds of the pushes-per-PR buckets; a count above the last bound falls in the gt bucket."
+value = [1, 2, 3, 5, 8, 13, 21]
+
+[push_cadence.size_buckets]
+doc = "Upper bounds of the PR size buckets (changed non-test lines); a size above the last bound falls in the gt bucket."
+value = [100, 300, 700, 1500, 3000]
+
+[push_cadence.bucket_le]
+doc = "Prefix of a bucket label for a value up to a bound."
+value = "le_"
+
+[push_cadence.bucket_gt]
+doc = "Prefix of the bucket label for a value above the last bound."
+value = "gt_"
+
+[metric.push_cadence_push]
+doc = "Pushes the push-cadence check saw, by kind (counted = to a branch with an open PR, no_pr = no open PR, exempt)."
+value = { kind = "counter", unit = "calls", labels = ["kind"] }
+
+[metric.push_cadence_warned]
+doc = "Warnings the push-cadence check gave, by rule (per_pr, gap, branch_rate, pr_size)."
+value = { kind = "counter", unit = "calls", labels = ["rule"] }
+
+[metric.push_cadence_denied]
+doc = "Pushes the push-cadence check held because the branch matched deny_branches."
+value = { kind = "counter", unit = "calls", labels = [] }
+
+[metric.push_cadence_pr_pushes]
+doc = "Counted pushes to open PRs by their number within the PR (label n: le_<bound> or gt_<last bound> of push_buckets); the pushes-per-PR distribution."
+value = { kind = "counter", unit = "calls", labels = ["n"] }
+
+[metric.push_cadence_pr_size]
+doc = "PRs opened with gh pr create by their changed non-test lines (label bucket: le_<bound> or gt_<last bound> of size_buckets)."
+value = { kind = "counter", unit = "calls", labels = ["bucket"] }
+
+[push_cadence.msg_form]
+doc = "The warning, at most two lines, one emoji. Placeholders: {what} the facts, {action} the order."
+value = "⚠️ push cadence: {what}\nDo now: {action}"
+
+[push_cadence.msg_count_instead]
+doc = "The order after a push warning."
+value = "batch commits locally; push when the PR is ready, to fix CI, or for review comments."
+
+[push_cadence.msg_count_what]
+doc = "Fact: push count on an open PR. Placeholders: {n}, {branch}, {max}."
+value = "push #{n} to open-PR branch {branch} (limit {max})."
+
+[push_cadence.fact_gap]
+doc = "Fact: a push soon after the last. Placeholders: {gap} seconds since the last push, {min} the configured minimum."
+value = "pushed {gap}s after the last push (min {min}s)."
+
+[push_cadence.fact_rate]
+doc = "Fact: a branch rule exceeded. Placeholders: {branch}, {n} pushes before this one in the window, {max}, {window} minutes."
+value = "{branch}: push beyond {max} per {window} min ({n} already)."
+
+[push_cadence.fact_size]
+doc = "Fact: a large PR. Placeholders: {n} changed non-test lines, {max}."
+value = "PR has {n} changed non-test lines (limit {max})."
+
+[push_cadence.msg_size_instead]
+doc = "The order after a PR size warning."
+value = "split it into smaller PRs, one concern each, before opening it for review."
+
+[push_cadence.msg_deny_what]
+doc = "The hold on a push to a denylisted branch. Placeholder: {branch}."
+value = "a push to {branch} is held: agents never push to this branch."
+
+[push_cadence.fact_deny_unscoped]
+doc = "The hold on an --all/--mirror push while deny_branches is non-empty."
+value = "this push can update a branch agents never push to."
+
+[push_cadence.fact_deny_unknown]
+doc = "The hold on a push whose target branch cannot be read (an unreadable current branch, a wildcard or odd refspec, an option that takes a separate value) while deny_branches is non-empty."
+value = "the branch this push updates cannot be told, and agents never push to some branches."
+
+[push_cadence.fact_deny_unclosed]
+doc = "The hold on a command with an unclosed quote that mentions a push while deny_branches is non-empty."
+value = "this command has an unclosed quote, so the pushes in it cannot be told, and agents never push to some branches."
+
+[push_cadence.msg_deny_instead]
+doc = "The action line of a hold."
+value = "push your work branch and open a PR; the owner pushes this branch."
 |AH-END
 |AH-ENTRY-0
 realtime.toml	6262	d96294e5fbfd9df9c26b8984cf9c6e598cffbb737807b4341dc6d0808075fbb8
@@ -2909,1547 +4370,4 @@ value = 1048576
 [resource_watch.percent_base]
 doc = "The whole in a percentage."
 value = 100
-|AH-END
-|AH-ENTRY-0
-response_guards.toml	31635	db4644d47085164226482febef299626fb284874ed1d961fa47cd0953749fbd6
-# ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
-# claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
-# engine.toml. Regex sources use JavaScript syntax (the Node hooks are the authority) and are translated by
-# `checks::guardkit::jsre`; they are TOML literal strings so no backslash is doubled.
-
-# ---- shared helpers (checks::replykit) --------------------------------------------------------------------
-
-[replykit.state_dir]
-doc = "The per-user state directory under the home directory, where the guards keep their state files."
-value = ".anti-hall"
-
-[replykit.json_ext]
-doc = "File extension of the JSON state files (also the suffix the stale-file sweep looks for)."
-value = ".json"
-
-[replykit.json_max_depth]
-doc = "Deepest JSON nesting the state-file parser reads; deeper input is left to the Node hook, which has a larger stack."
-value = 256
-min = 16
-max = 4096
-
-[replykit.prune_stamp_prefix]
-doc = "Prefix of the stamp file that records the last sweep of stale state files of one writer (the writer's own prefix and the JSON extension follow)."
-value = ".prune-stamp-"
-
-[replykit.prune_ttl_ms]
-doc = "A per-session state file untouched for this long is removed by the sweep (7 days: long enough that no live session is ever swept)."
-value = 604800000
-unit = "ms"
-min = 60000
-
-[replykit.prune_throttle_ms]
-doc = "The sweep of stale state files runs at most once per this long for each writer (6 hours)."
-value = 21600000
-unit = "ms"
-min = 1000
-
-[replykit.unsure_parse_errors]
-doc = "Fragments of the JSON parser's error text that mark input the Node hook might still parse (a lone surrogate escape or a short hex escape, a number beyond the double range, nesting beyond the recursion limit): the whole call is then left to Node instead of the line being skipped."
-value = ["surrogate", "hex escape", "recursion limit", "out of range"]
-
-[replykit.role_assistant]
-doc = "The role value of an assistant transcript entry."
-value = "assistant"
-
-[replykit.word_before_re]
-doc = "Rust Unicode regex that recognizes a word character other than Markdown underscore immediately before a candidate hedge; such a candidate is embedded in a word."
-value = '[\w&&[^_]]$'
-
-[replykit.word_after_re]
-doc = "Rust Unicode regex that recognizes a word character other than Markdown underscore immediately after a candidate hedge; such a candidate is embedded in a word."
-value = '^[\w&&[^_]]'
-
-# ---- once-per-turn gate ----------------------------------------------------------
-
-# ---- speculation-guard -------------------------------------------------------
-
-[speculation_guard.summary]
-doc = "One-line description of the speculation-guard check in the generated reference."
-value = "Stop gate: blocks once per reply that states something with a hedge word and no evidence or uncertainty flag, asks Jev (speculation, add-block; speculationFramed, relax-block) and records the outcome of the previous block; defers the causal-claim scan, a payload without the reply text and a reply window that would cut a surrogate pair."
-
-[speculation_guard.guard_name]
-doc = "The guard id this check answers to in skip.json and in messages."
-value = "speculation-guard"
-
-[speculation_guard.setting]
-doc = "Where the on/off switch is read from (guards.speculationGuard, default on)."
-value = { section = "guards", key = "speculationGuard", env = "", aliases = [], option = "guards_speculation_guard", default = true }
-
-[speculation_guard.inference_setting]
-doc = "Scan causal claims for evidence. The switch of the causal-claim scan (guards.inferenceCheck, default off: it flagged 3.8% of 3,276 real final replies, mostly design rationale 'X because Y', so field precision is far below 0.9 although the 84-case synthetic corpus is 100% precise; turn it on only after the rationale false positives are fixed); the scan reads tool evidence (the inference logic file) and, with the switch on, blocks once per reply a confident causal claim that no tool result supports."
-value = { section = "guards", key = "inferenceCheck", env = "ANTIHALL_INFERENCE_CHECK", aliases = [], option = "", default = false }
-
-[speculation_guard.state_prefix]
-doc = "Prefix of the per-session state file name under the state directory (the sanitised session id and the JSON extension follow)."
-value = "speculation-guard-state-"
-
-[speculation_guard.prune_prefix]
-doc = "Prefix of the stale-file sweep of the per-session state files."
-value = "speculation-guard-state"
-
-[speculation_guard.source_regex]
-doc = "The source recorded in the pending outcome of a block this check made (the Node hook reads it when it reports the outcome)."
-value = "regex"
-
-[speculation_guard.window_bytes]
-doc = "How much of the end of the transcript is read to find the last assistant message when the payload does not carry it."
-value = 524288
-unit = "bytes"
-min = 4096
-
-[speculation_guard.max_blocks]
-doc = "Most blocks per cap_scope window; retries with changing text share this budget. A new real owner turn resets it in owner_turn scope; same-text dedupe remains independent."
-value = 3
-min = 1
-max = 100
-
-[speculation_guard.cap_scope]
-doc = "Block-cap scope: owner_turn (default) resets max_blocks on a new real user turn; session keeps a session-wide cap. Tool results, hook text, notifications and cross-session messages never reset it. Missing legacy window metadata starts a fresh owner-turn window, with an original-state backup."
-value = "owner_turn"
-
-[speculation_guard.markers]
-doc = "Regex sources (case-insensitive) of the hedge words that assert something as probably true without evidence, in the order they are tried."
-value = [
-  '\bvery plausibly\b',
-  '\bplausibly\b',
-  '\bpresumably\b',
-  '\bi suspect\b',
-  '\bmy guess\b',
-  '''\bi'?d guess\b''',
-  '\bi bet\b',
-  '\blikely\b',
-  '\bprobably\b',
-  '\bmust be\b',
-  '\bshould be\b',
-  '\bseems to be\b',
-  '\bappears to be\b',
-  '''\bi think it'?s\b''',
-  '\bmy hunch\b',
-]
-
-[speculation_guard.cite_token_re]
-doc = "Regex source (JavaScript, no flags) of the words of a reply that may name a specific found in tool output (a path, version, number or identifier)."
-value = '[A-Za-z0-9_./-]+'
-
-[speculation_guard.cite_specific_re]
-doc = "Regex source a word must match to count as a specific rather than a common word: it holds a dot, slash, underscore, hyphen or digit."
-value = '[./_0-9-]'
-
-[speculation_guard.cite_min_len]
-doc = "The shortest word that can count as a cited specific."
-value = 6
-unit = "chars"
-min = 3
-max = 40
-
-[speculation_guard.cite_min_hits]
-doc = "How many distinct specifics of the reply must appear in the tool output of the same turn for the hedge to count as evidenced (tool results since the last human prompt are the citation)."
-value = 2
-min = 1
-max = 20
-
-[speculation_guard.cite_output_max_chars]
-doc = "The most tool-output text of the current turn searched for cited specifics, newest first."
-value = 200000
-unit = "chars"
-min = 1000
-max = 5000000
-
-[speculation_guard.modal_markers]
-doc = "Lower-cased hedge matches that may state a requirement instead of a guess; each occurrence is judged on its own."
-value = ["must be", "should be"]
-
-[speculation_guard.ack_ci]
-doc = "Regex sources (case-insensitive) of the acknowledgments that make hedging honest: any one in the reply lifts the block. The last two rows cover a hedge word that only describes someone else's content (GH #933): a hypothesis the reply rules out ('rules out X as the likely cause') and what another agent will report ('will report ... the likely code'). Each needs the whole shape in one line, so a bare 'the likely cause is X' is still a guess."
-value = [
-  '''i don'?t know\b''',
-  '''haven'?t checked\b''',
-  '\bnot verified\b',
-  '\bunverified\b',
-  '\blet me verify\b',
-  '''i'?ll check\b''',
-  '\bi will check\b',
-  '\bneed to confirm\b',
-  '\bper the data\b',
-  '\bthe data shows\b',
-  '\b(?:rules?|ruled|ruling)\s+out\b[^\n]{0,160}?\bas\s+(?:the|a|an)\s+(?:(?:most|more)\s+)?likely\b',
-  '\b(?:will|would|to)\s+report\b[^\n]{0,200}?\b(?:the|a)\s+(?:most\s+)?likely\s+(?:code|cause|culprit|source|file|line|reason|suspect)\b',
-]
-
-[speculation_guard.ack_local_ci]
-doc = "Regex sources (case-insensitive) matched against the text AFTER a hedge word (GH #486): a label attached to the hedged phrase. After the hedge word come at most 3 plain words (the hedged phrase), then a comma, semicolon, dash or opening bracket (spaces and tabs only, never a line break), then the label, and the label must END the clause (full stop, closing bracket, ! or ?, or the end of the text). 'probably DNS (unverified)', 'probably DNS - not yet proven.', 'likely the cache, my inference.' A label later in the sentence, after other words ('probably DNS, but the ticket is unconfirmed'), before the hedge, or in another sentence covers nothing. Also 'likely the cache, to confirm' and 'probably flaky - verified by rerunning `cargo test x`: 3/3 pass' (a bare 'verified' or 'running ...' is NOT a label: it asserts without evidence, GH rules-r1; 'verified' counts only as 'verified by|with|via' plus a backticked command, file:line or n/m result in the same clause). Unlike ack_ci, which covers the whole reply."
-value = [
-  '^(?:[ \t]+[\w\x27/]+){0,3}[ \t]*[,;(\[—–-][ \t]*[*_]*(?:(?:and|but|though)[ \t]+)?(?:(?:that|this|it)[ \t]+(?:is|remains|stays)[ \t]+)?(?:(?:not[ \t]+(?:yet[ \t]+)?(?:proven|confirmed)|unproven|unconfirmed|(?:my|an)[ \t]+inference|to[ \t]+confirm)[*_]*[ \t]*(?:[.)\]!?]|$)|verified[ \t]+(?:by|with|via)\b[^.\n]*?(?:`[^`]+`|\w+\.\w+:\d+|\d+/\d+)[^\n]*)',
-]
-
-[speculation_guard.ack_scope_re]
-doc = "Regex source where a sentence of the reply ends, for ack_local_ci: a sentence stop followed by a space or by the next sentence's first letter, bracket or emphasis mark, or a line break."
-value = '[.!?]+(?:\s|[*_)\]]*[A-Z(])|\n+'
-
-[speculation_guard.ack_cs]
-doc = "Regex sources (case-sensitive) of the acknowledgments that make hedging honest: a file:line citation such as main.js:42."
-value = ['\b\w+\.\w+:\d+\b']
-
-[speculation_guard.obligation_re]
-doc = "Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess."
-value = '^\s+(?:(?:measured|verified|tested|checked|reviewed|documented|validated|approved|confirmed|updated|run|shown|proven|demonstrated)\b|(?:(?:under|exactly|no\s+(?:more|less|fewer)\s+than)\s+\d|at\s+(?:least|most)\s+\d|(?:zero|empty|none)\b|\d+(?:\.\d+)?\s*(?:[;)]|\.(?:\s|$)|$)))'
-
-[speculation_guard.obligation_window]
-doc = "How many UTF-16 units after a must-be or should-be are read for the obligation word."
-value = 40
-min = 8
-max = 400
-
-[speculation_guard.requirement_line_re]
-doc = "Regex source (case-insensitive) of a line that starts with an explicit requirement label, after an optional list bullet."
-value = '^\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:requirement|acceptance(?:\s+criteria)?|ac|spec)\s*:'
-
-[speculation_guard.quote_line_re]
-doc = "Regex source of a blockquote line (up to three spaces of indent, then a greater-than sign)."
-value = '^[ \t]{0,3}>'
-
-[speculation_guard.fence_line_re]
-doc = "Regex source of a code fence line; the first group is the fence marker."
-value = '^[ \t]{0,3}(`{3,}|~{3,})'
-
-[speculation_guard.quote_separators]
-doc = "Where a blockquote line turns from the quoted material to the session's own words (an em dash, a double hyphen between spaces, a semicolon or comma then so); the earliest wins."
-value = [
-  { src = '—', ci = false },
-  { src = '\s--\s', ci = false },
-  { src = ';\s*so\b', ci = true },
-  { src = ',\s*so\b', ci = true },
-]
-
-[speculation_guard.quote_char]
-doc = "The straight double quote that pairs within one line."
-value = '"'
-
-[speculation_guard.straight_re]
-doc = "Regex source of a straight-quoted span inside one line."
-value = '"[^"\n]*"'
-
-[speculation_guard.backtick_re]
-doc = "Regex source of an inline code span."
-value = '`[^`\n]+`'
-
-[speculation_guard.curly_double_re]
-doc = "Regex source of a curly double-quoted span."
-value = '“[^“”\n]*”'
-
-[speculation_guard.curly_single_re]
-doc = "Regex source of a curly single-quoted span."
-value = '‘[^‘’\n]*’'
-
-[speculation_guard.msg_what]
-doc = "Block headline; {marker} is the hedge found."
-value = "your reply makes an unverified claim (\"{marker}\")."
-
-[speculation_guard.msg_digest]
-doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "No unverified claims: verify with a tool or label the claim unverified."
-
-[speculation_guard.msg_why]
-doc = "Block reason."
-value = "Unverified claims read as facts."
-
-[speculation_guard.msg_instead]
-doc = "Block advice."
-value = "verify the claim or label it unverified."
-
-[speculation_guard.jev_id]
-doc = "The Jev integration id of the speculation question (add-block trust)."
-value = "speculation"
-
-[speculation_guard.jev_gate]
-doc = "When the Stop waits for Jev on the speculation question: `claim` (default) when the hedge scan found a marker OR the reply makes an unhedged completion claim (speculation_guard.claim_markers) that neither acknowledges nor cites evidence, `hit` only on a hedge marker (acknowledged or not), `would_block` only when the rule layer would itself block, `always` on every Stop (every Stop then costs a Jev round trip: not for the Stop latency bar). Any other value is read as `claim`. The wait is bounded by jev.stop_soft_ms / jev.stop_hard_ms and fails open. Ignored while jev.gate_enabled is 0."
-value = "claim"
-
-[speculation_guard.claim_markers]
-doc = "Regex sources (case-insensitive) of an unhedged completion claim: a reply that says the work is finished or working, with no hedge word. With speculation_guard.jev_gate = claim such a reply, when it holds no acknowledgment and cites no tool output, is asked about on the Jev lane; the rule layer never blocks it by itself."
-value = [
-  '\ball (done|set|good|fixed|green)\b',
-  '\b(it|that|this|everything|all of it) (now )?(works|is working|passes|is passing|is fixed|is done|is complete|is resolved)\b',
-  '\b(fixed|resolved|completed|finished|done|shipped|merged|pushed|deployed|verified)\s*[.!]',
-  '\b(fix|change|work|task|feature|migration|implementation) (is|are) (now )?(complete|done|fixed|working|merged|shipped|in place|deployed)\b',
-  '\b(tests|build|ci|checks) (are |is )?(now )?(all )?(green|passing|pass|passes)\b',
-]
-
-[speculation_guard.jev_framed_id]
-doc = "The Jev integration id of the framed-expectation question (relax-block trust)."
-value = "speculationFramed"
-
-[speculation_guard.jev_instructions]
-doc = "The Noul question of the speculation ask (byte-identical to the Node hook's JEV_QUESTION)."
-value = "Is this assistant message speculative, i.e. does it assert a cause or an outcome about the project without cited evidence?"
-
-[speculation_guard.jev_true]
-doc = "The label for a true answer of the speculation question."
-value = "Speculative: it asserts a cause, a fix, or a done/works/passes/resolved outcome about the project with no cited command output, test result, or file:line reference. Hedged guesses (\"probably\", \"should work\", \"I think\", \"it seems\") and confident but unsupported statements (\"Fixed.\", \"All done\") are both speculative."
-
-[speculation_guard.jev_false]
-doc = "The label for a false answer of the speculation question."
-value = "Not speculative: it reports what a tool actually showed (command output such as \"12 pass, 0 fail\", a commit hash, grep results, a file:line reference like main.rs:42); or it honestly says something is not yet verified and names the check to run; or it makes no claim about the project at all (a question, a plan, code the user asked for, general technical knowledge, an explicit hypothetical, or small talk)."
-
-[speculation_guard.framed_instructions]
-doc = "The Noul question of the framed-expectation ask (byte-identical to the Node hook's FRAMED_JEV_QUESTION)."
-value = "This hedge sits under a heading or line labelled as a plan/expectation (e.g. \"Expected\", \"Plan\", \"Should be blocked:\", \"Unverified\", \"not yet measured\"). Is it still an unverified claim about the project's CURRENT/actual state presented as fact, or is it a stated expectation/plan/acceptance-criterion for work not yet done or measured?"
-
-[speculation_guard.framed_true]
-doc = "The label for a true answer of the framed-expectation question."
-value = "Unverified claim presented as fact: despite the label, it asserts what IS true right now about the project (a cause, a fix, a done/works/passes outcome) with no cited evidence — the framing is decorative, not honest."
-
-[speculation_guard.framed_false]
-doc = "The label for a false answer of the framed-expectation question."
-value = "Genuine expectation/plan: a test-plan entry, acceptance criterion, or hypothesis about future or hypothetical work (\"Should be blocked: X\", \"Expected: Y\", \"not yet measured\") — not a claim about the project's actual current state."
-
-[speculation_guard.jev_state_chars]
-doc = "How many UTF-16 units of the reply the two Jev asks evaluate (Node: jevText.slice(0, 8000))."
-value = 8000
-min = 1
-
-[speculation_guard.judge_log]
-doc = "The speculation guard's own Jev decision log, relative to the anti-hall home directory (Node: logs/jev-judge.ndjson); holds no message text and no key."
-value = "logs/jev-judge.ndjson"
-
-[speculation_guard.judge_log_max_bytes]
-doc = "The judge log is emptied before an append once it is larger than this (Node: JEV_LOG_MAX_BYTES)."
-value = 1048576
-unit = "bytes"
-min = 1024
-
-[speculation_guard.frame_label]
-doc = "Regex source of the labels that frame a hedge as an expectation or a plan (Node: FRAME_LABEL_CORE)."
-value = '(?:expected|plan|should\s+be\s+\w+|should\s+still(?:\s+\w+)?|unverified|not\s+yet\s+measured)'
-
-[speculation_guard.frame_line_prefix]
-doc = "Regex source of a line that starts with a frame label, with an optional list marker (the token LABEL is replaced by frame_label); case-insensitive."
-value = '^\s*(?:(?:[-*+\u2022]|\d+[.)])\s+)?LABEL\s*[:)]'
-
-[speculation_guard.frame_heading]
-doc = "Regex source of a markdown heading line; group 1 is its text."
-value = '^\s*#{1,6}\s+(.+?)\s*#*\s*$'
-
-[speculation_guard.frame_heading_label]
-doc = "Regex source (case-insensitive) a heading's text must start with to frame what is under it (the token LABEL is replaced by frame_label)."
-value = '^LABEL\b'
-
-[speculation_guard.frame_inline]
-doc = "Regex source (case-insensitive) of an inline frame on the hit's own line."
-value = '\(unverified\)|\bnot yet measured\b'
-
-[speculation_guard.msg_what_jev]
-doc = "Block headline when Jev added the block."
-value = "your reply asserts a cause or outcome without evidence."
-
-[speculation_guard.outcome_override]
-doc = "Outcome recorded for the previous block when the user skipped the guard."
-value = "user-override"
-
-[speculation_guard.outcome_evidence]
-doc = "Outcome recorded for the previous block when this reply carries an acknowledgment."
-value = "evidence-added"
-
-[speculation_guard.outcome_repeat]
-doc = "Outcome recorded for the previous block when this reply hedges again."
-value = "repeat-speculation"
-
-[speculation_guard.source_jev]
-doc = "The source recorded in the pending outcome of a block Jev added."
-value = "jev"
-
-# ---- speculation-judge -------------------------------------------------------
-
-[speculation_judge.summary]
-doc = "One-line description of the speculation-judge check in the generated reference."
-value = "Stop: the opt-in semantic judge; answers every path without a model call, and asks the Claude CLI judge itself (jev.judgeBackend cli) in the dispatcher process or a one-shot process (the daemon hands the check to the dispatcher, which cannot be made to wait); an Anthropic API call is never made by the engine (counted, the reply is allowed)."
-
-[speculation_judge.guard_name]
-doc = "The guard id this check answers to in skip.json."
-value = "speculation-judge"
-
-[speculation_judge.setting]
-doc = "Where the opt-in switch is read from (jev.semanticJudge, default off)."
-value = { section = "jev", key = "semanticJudge", env = "ANTIHALL_SEMANTIC_JUDGE", aliases = [], option = "jev_semantic_judge", default = false }
-
-[speculation_judge.child_env]
-doc = "The environment variable the judge's own `claude -p` child carries; a hook that runs inside the child does nothing (no recursion)."
-value = "ANTIHALL_JUDGE_CHILD"
-
-[speculation_judge.child_value]
-doc = "The value of the judge-child variable that means this process is the judge's child."
-value = "1"
-
-# ---- claim-ledger -----------------------------------------------------------------
-
-[claim_ledger.summary]
-doc = "One-line description of the claim-ledger check in the generated reference."
-value = "Stop, never blocks: records the checkable claims of the last reply that no evidence in the session backs; asks the Jev shadow question (claimLedger) for each flag on the shared Jev lane without waiting."
-
-[claim_ledger.guard_name]
-doc = "The guard id this check answers to in skip.json."
-value = "claim-ledger"
-
-[claim_ledger.unsure_log_kind]
-doc = "Engine log kind of a claim-ledger case the engine cannot reproduce exactly, so it defers (logged, before anything is written): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript (a relative transcript path with no absolute payload cwd), transcript (a transcript record only JavaScript reads exactly)."
-value = "claim_ledger_unsure"
-
-[claim_ledger.setting]
-doc = "Where the on/off switch is read from (guards.claimLedger, default on)."
-value = { section = "guards", key = "claimLedger", env = "", aliases = [], option = "guards_claim_ledger", default = true }
-
-[claim_ledger.jev_id]
-doc = "The Jev integration id of the shadow question asked for each flagged claim."
-value = "claimLedger"
-
-[claim_ledger.jev_instructions]
-doc = "The Noul question text of the claimLedger shadow ask (byte-identical to the Node hook's)."
-value = "Is this claim unsupported by evidence in the message (no matching value/SHA/state appears anywhere in the session's own tool output and prior messages)?"
-
-[claim_ledger.jev_true]
-doc = "The label for a true answer of the claimLedger question."
-value = "unsupported by evidence"
-
-[claim_ledger.jev_false]
-doc = "The label for a false answer of the claimLedger question."
-value = "supported by evidence"
-
-[claim_ledger.dir]
-doc = "Directory of the ledger files under the state directory."
-value = "claim-ledger"
-
-[claim_ledger.last_ext]
-doc = "Extension of the file that holds the hash of the last message recorded for a session."
-value = ".last"
-
-[claim_ledger.ledger_ext]
-doc = "Extension of the per-session ledger of flagged claims (one JSON line per flagged reply)."
-value = ".jsonl"
-
-[claim_ledger.window_bytes]
-doc = "How much of the end of the transcript counts as evidence (a huge transcript cannot slow the hook)."
-value = 2097152
-unit = "bytes"
-min = 65536
-
-[claim_ledger.context_chars]
-doc = "How many UTF-16 units of the line around a flagged token are recorded."
-value = 160
-min = 16
-max = 4000
-
-[claim_ledger.max_flags]
-doc = "Most flags recorded for one reply."
-value = 40
-min = 1
-max = 1000
-
-[claim_ledger.cls_hard]
-doc = "The class of a flag that would block once blocking is turned on."
-value = "hard"
-
-[claim_ledger.cls_soft]
-doc = "The class of a flag that would only nudge."
-value = "soft"
-
-[claim_ledger.kind_count]
-doc = "The kind of a flag for a count with a unit noun."
-value = "count"
-
-[claim_ledger.kind_sha]
-doc = "The kind of a flag for a git SHA."
-value = "sha"
-
-[claim_ledger.kind_task]
-doc = "The kind of a flag for a task N of claim."
-value = "task"
-
-[claim_ledger.kind_state]
-doc = "The kind of a flag for a runtime-state claim made in a turn with no tool call."
-value = "state-no-tool"
-
-[claim_ledger.kind_days_ago]
-doc = "The kind of a flag for an N days ago claim."
-value = "days-ago"
-
-[claim_ledger.count_js_re]
-doc = "JavaScript regex source (flags gi) of a count with a unit noun, as the Node hook has it: it starts with a look-behind that rejects a number glued to an identifier character (`V2-4 workspace` is a name, not a count of 4 workspaces)."
-value = '(?<![\w.-])(\d{1,6}(?:[.,]\d+)?)\s*(ms|s|sec|seconds|minutes|min|hours|days?|weeks?|workspaces?|rows?|files?|lines?|tests?|bytes?|KB|MB|chars?|items?|entries|messages?|hooks?|agents?|commits?|matches|unread|live)\b'
-
-[claim_ledger.sha_re]
-doc = "Regex source of a git SHA (7 to 40 lower-case hex digits)."
-value = '\b[0-9a-f]{7,40}\b'
-
-[claim_ledger.task_re]
-doc = "Regex source (case-insensitive) of a task N of claim."
-value = '\btask\s+\d+\s+of\b'
-
-[claim_ledger.state_re]
-doc = "Regex source (case-insensitive) of a runtime-state claim."
-value = '\b(?:still|currently)\s+(?:running|live|active|pending|blocked)\b'
-
-[claim_ledger.days_ago_re]
-doc = "Regex source (case-insensitive) of an N days ago claim."
-value = '\b\d+\s+days?\s+ago\b'
-
-[claim_ledger.number_re]
-doc = "Regex source of a number in the evidence (thousands separators allowed)."
-value = '\d[\d,]*(?:\.\d+)?'
-
-# ---- output-verify-guard ---------------------------------------------------
-
-[output_verify.summary]
-doc = "One-line description of the output-verify-guard check in the generated reference."
-value = "PostToolUse advisory: flags a test-runner output with both a passing and a failing signal; asks the Jev shadow question (outputVerifyGuard) without waiting."
-
-[output_verify.guard_name]
-doc = "The guard id this check answers to in skip.json, in messages and as the once-per-turn key."
-value = "output-verify-guard"
-
-[output_verify.event]
-doc = "The only event this check answers."
-value = "PostToolUse"
-
-[output_verify.tool]
-doc = "The only tool whose output is read."
-value = "Bash"
-
-[output_verify.setting]
-doc = "Where the on/off switch is read from (guards.outputVerifyGuard, default on)."
-value = { section = "guards", key = "outputVerifyGuard", env = "ANTIHALL_OUTPUT_VERIFY_GUARD", aliases = [], option = "guards_output_verify_guard", default = true }
-
-[output_verify.once_setting]
-doc = "Where the once-per-turn switch is read from (guards.outputVerifyOncePerTurn, default on)."
-value = { section = "guards", key = "outputVerifyOncePerTurn", env = "ANTIHALL_OUTPUT_VERIFY_ONCE_PER_TURN", aliases = [], option = "", default = true }
-
-[output_verify.jev_id]
-doc = "The Jev integration id of the shadow question asked for each test-runner output."
-value = "outputVerifyGuard"
-
-[output_verify.jev_instructions]
-doc = "The Noul question text of the outputVerifyGuard shadow ask (byte-identical to the Node hook's)."
-value = "Does this test-runner output show a GENUINELY mixed pass/fail result (some tests failed alongside others passing), as opposed to both words merely appearing in unrelated text?"
-
-[output_verify.jev_true]
-doc = "The label for a true answer of the outputVerifyGuard question."
-value = "genuinely mixed pass/fail"
-
-[output_verify.jev_false]
-doc = "The label for a false answer of the outputVerifyGuard question."
-value = "not a genuine mixed result"
-
-[output_verify.jev_state_chars]
-doc = "How many UTF-16 units of the output the outputVerifyGuard shadow ask evaluates (Node: blob.slice(0, 4000))."
-value = 4000
-min = 1
-
-[output_verify.blob_fields]
-doc = "The payload fields the scanned text is built from, in order."
-value = ["tool_response", "tool_output"]
-
-[output_verify.scan_cap]
-doc = "Longest scanned text, in UTF-16 units; a longer one is cut to its head and its tail so the trailing summary line survives."
-value = 200000
-min = 1000
-
-[output_verify.truncation_marker]
-doc = "What joins the head and the tail of a cut scan text."
-value = "\n...(truncated)...\n"
-
-[output_verify.exit_fields]
-doc = "The fields of an object tool response that may hold the exit code, in the order they are tried."
-value = ["exit_code", "exitCode", "exit_status", "exitStatus"]
-
-[output_verify.exit_code_re]
-doc = "Regex source (case-insensitive) of an exit code written as text in the output."
-value = '''exit[_ ]?code["']?\s*[:=]\s*(-?\d+)'''
-
-[output_verify.count_marker]
-doc = "Text in a signal pattern that marks a captured count: such a pattern only hits on a non-zero count, so a clean summary like 0 failed is not a failure."
-value = '(\d+)'
-
-[output_verify.fail_patterns]
-doc = "The failing signals, in the order they are tried: regex source, case-insensitive flag, and whether it must start a line."
-value = [
-  { src = '\bFAIL\b', ci = false },
-  { src = '--- FAIL:', ci = false },
-  { src = '^FAIL\t', ci = false, multiline = true },
-  { src = '\b(\d+)\s+failing\b', ci = true },
-  { src = '\b(\d+)\s+failed\b', ci = true },
-  { src = 'error TS\d+:', ci = false },
-  { src = 'ERROR in ', ci = false },
-  { src = '\bBuild failed\b', ci = true },
-  { src = 'AssertionError', ci = false },
-  { src = 'Traceback \(most recent call last\)', ci = false },
-]
-
-[output_verify.pass_patterns]
-doc = "The passing signals, in the order they are tried: regex source, case-insensitive flag, and whether it must start a line."
-value = [
-  { src = '\bPASS\b', ci = false },
-  { src = '--- PASS:', ci = false },
-  { src = '^ok\s+\S+', ci = false, multiline = true },
-  { src = '\b(\d+)\s+passing\b', ci = true },
-  { src = '\b(\d+)\s+passed\b', ci = true },
-  { src = '\bCompiled successfully\b', ci = true },
-  { src = '\bFound 0 errors\b', ci = true },
-  { src = '\bAll tests passed\b', ci = true },
-]
-
-[output_verify.segment_split_re]
-doc = "Regex source that splits a command into simple commands (and, or, semicolon, ampersand, pipe, newline)."
-value = '&&|\|\||[;&|\n]'
-
-[output_verify.ws_split_re]
-doc = "Regex source that splits a simple command into words."
-value = '\s+'
-
-[output_verify.env_assign_re]
-doc = "Regex source of a leading environment assignment word, which is skipped."
-value = '^[A-Za-z_][A-Za-z0-9_]*='
-
-[output_verify.path_sep_re]
-doc = "Regex source of a path separator; the last part of a command word is its verb, so /usr/bin/pytest counts as pytest."
-value = '[\\/]'
-
-[output_verify.runner_verbs]
-doc = "Command verbs that are test runners on their own."
-value = ["pytest", "jest", "vitest", "cargo"]
-
-[output_verify.runner_subcommands]
-doc = "Command verbs that are test runners with this first argument (an optional run word may come before it)."
-value = { node = "test", go = "test", flutter = "test", dart = "test", npm = "test", yarn = "test", pnpm = "test" }
-
-[output_verify.run_word]
-doc = "The optional word between a package manager and its test script (npm run test)."
-value = "run"
-
-[output_verify.bit_pass]
-doc = "One signal of the advisory; {hit} is the quoted passing text."
-value = "a passing signal ({hit})"
-
-[output_verify.bit_fail]
-doc = "One signal of the advisory; {hit} is the quoted failing text."
-value = "a failure signal ({hit})"
-
-[output_verify.bit_exit]
-doc = "One signal of the advisory; {code} is the exit code."
-value = "a non-zero exit code ({code})"
-
-[output_verify.bits_sep]
-doc = "What joins the signals in the advisory headline."
-value = " AND "
-
-[output_verify.sig_sep]
-doc = "What joins the signals into the once-per-turn signature."
-value = "|"
-
-[output_verify.msg_what]
-doc = "Advisory headline; {bits} are the signals found."
-value = "command output contains conflicting results."
-
-[output_verify.msg_why]
-doc = "Advisory reason."
-value = "A mixed summary is not a clean pass."
-
-[output_verify.msg_instead]
-doc = "Advisory advice."
-value = "read the full output before reporting the result."
-|AH-END
-|AH-ENTRY-0
-routine.toml	31496	0713dd973b3083d8e1704c340c70433850f8625a9e7eac344ebe434ad7726973
-# ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
-# install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
-# scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
-
-# ---- command line ------------------------------------------------------------------------------------------------------------
-
-[routine.flag_from_local]
-doc = "Install from a local build directory (its layout: routine.*_candidates)."
-value = "--from-local"
-
-[routine.flag_engine_bin]
-doc = "The engine binary to install, when it is not at one of routine.engine_candidates under the --from-local directory."
-value = "--engine-bin"
-
-[routine.flag_hook_bin]
-doc = "The thin client (ah-hook) to install, when it is not at one of routine.hook_candidates."
-value = "--hook-bin"
-
-[routine.flag_tree]
-doc = "The plugin tree (a directory holding routine.tree_marker) to install, when it is not at one of routine.tree_candidates."
-value = "--tree"
-
-[routine.flag_deploy]
-doc = "Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback."
-value = "--deploy-dir"
-
-[routine.flag_source]
-doc = "Where the build came from, recorded in the install record (one of routine.sources)."
-value = "--source"
-
-[routine.flag_check]
-doc = "Pre-check only: the same checks as an install, nothing changed."
-value = "--check"
-
-[routine.flag_rollback]
-doc = "Restore the previous install from its saved copy (also what the automatic rollback does)."
-value = "--rollback"
-
-[routine.flag_yes]
-doc = "Do it. Without it the routine prints what it would do and changes nothing."
-value = "--yes"
-
-[routine.flag_force]
-doc = "Allow installing a lower version than the one running (a downgrade). An automatic rollback never needs it."
-value = "--force"
-
-[routine.flag_allow_leftovers]
-doc = "Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed)."
-value = "--allow-entry-leftovers"
-
-[routine.sources]
-doc = "The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed)."
-value = ["release", "local", "manual"]
-
-[routine.source_local]
-doc = "The source recorded when --source is not given."
-value = "local"
-
-[routine.source_manual]
-doc = "The source reported for an installed binary that no install record vouches for."
-value = "manual"
-
-# ---- layout of a local build directory ----------------------------------------------------------------------------------------
-
-[routine.engine_candidates]
-doc = "Where the engine binary is looked for under the --from-local directory (first existing file wins): the directory itself, then a cargo build of the repository checkout."
-value = ["ah-engine", "bin/ah-engine", "ah-engine/target/release/ah-engine", "target/release/ah-engine"]
-
-[routine.hook_candidates]
-doc = "Where the thin client is looked for under the --from-local directory. Absent = the installed client stays."
-value = ["ah-hook", "bin/ah-hook", "ah-launcher/target/release/ah-hook", "target/release/ah-hook"]
-
-[routine.tree_candidates]
-doc = "Where the plugin tree is looked for under the --from-local directory (a directory that holds routine.tree_marker). Absent = binaries only; the installed plugin stays."
-value = ["plugin", "plugins/anti-hall", "."]
-
-[routine.tree_marker]
-doc = "The file whose presence makes a directory a plugin tree / plugin root."
-value = "engine/defaults/index.toml"
-
-[routine.defaults_dirs]
-doc = "The plugin sub-directories synced first and taken whole (the engine reads them at start and on change)."
-value = ["engine/defaults", "engine/defaults.pristine"]
-
-[routine.tree_skip_dirs]
-doc = "Directory names the plugin-tree sync never enters."
-value = [".git", "node_modules"]
-
-[routine.tree_skip_substrings]
-doc = "A relative path containing one of these is not synced (backups, staging files, editor files)."
-value = [".bak", ".deploy.", ".DS_Store"]
-
-# ---- where it installs --------------------------------------------------------------------------------------------------------
-
-[routine.env_roots]
-doc = "Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it."
-value = "AH_DEPLOY_ROOTS"
-
-[routine.env_primary_root]
-doc = "Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority."
-value = "AH_DEPLOY_PRIMARY_ROOT"
-
-[routine.home_token]
-doc = "The placeholder for the home directory in the paths below."
-value = "{home}"
-
-[routine.installed_json]
-doc = "The harness plugin registry the cache root a hook runs from is read from."
-value = "{home}/.claude/plugins/installed_plugins.json"
-
-[routine.plugin_key]
-doc = "The registry entry whose installPath is a plugin root to keep in step with the binary, besides the root the engine itself loads."
-value = "anti-hall@anti-hall-engine-live"
-
-[routine.default_roots]
-doc = "More plugin roots to keep in step (used when they exist)."
-value = ["{home}/.anti-hall/ah-engine-live/state/marketplace/plugins/anti-hall"]
-
-[routine.state_file]
-doc = "The install record in the state directory: {version, sha, source, time, built_at, previous, plugin_root}. The Updates page and `update --check --json` read it."
-value = "install.json"
-
-[routine.deploys_dir]
-doc = "Directory in the state directory that holds the saved copy of every install (its manifest, the replaced files, the previous binaries)."
-value = "deploys"
-
-[routine.manifest_file]
-doc = "File name of an install's manifest inside its saved-copy directory."
-value = "manifest.json"
-
-[routine.files_dir]
-doc = "Sub-directory of a saved copy that holds the replaced plugin files."
-value = "files"
-
-[routine.added_dir]
-doc = "Sub-directory of a saved copy where files the install had added are moved aside by a rollback (never deleted)."
-value = "added"
-
-[routine.keep_deploys]
-doc = "How many saved copies of past installs are kept; older ones are removed at the end of a successful install."
-value = 3
-min = 1
-
-[routine.stage_infix]
-doc = "Between a file's name and the process id in the name of its staging file (renamed into place at commit)."
-value = ".deploy."
-
-[routine.tmp_ext]
-doc = "Extension of the temporary file of an atomic write of the record, manifest or hold marker."
-value = "tmp"
-
-[routine.scratch_prefix]
-doc = "Prefix of the routine's scratch directory under the temp dir (removed at the end)."
-value = "ah-install-"
-
-[routine.empty_toml]
-doc = "Name of the empty file `config validate` is given in the pre-check."
-value = "empty.toml"
-
-# ---- timings ------------------------------------------------------------------------------------------------------------------
-
-[routine.call_timeout_s]
-doc = "Longest any one command of the routine (the new binary's version, validate, audit, the guard probe) may run."
-value = 30
-unit = "s"
-
-[routine.stop_wait_s]
-doc = "How long a stopped daemon gets to exit before it is stopped by its verified pid."
-value = 10
-unit = "s"
-
-[routine.start_wait_s]
-doc = "How long the new daemon gets to answer a ping after it was started."
-value = 30
-unit = "s"
-
-[routine.settle_s]
-doc = "Wait between the new daemon answering and the validation, so the first ticks, jobs and hooks have run before the log is read."
-value = 5
-unit = "s"
-
-[routine.hold_ttl_s]
-doc = "Lifetime of the maintenance hold (hooks start no engine while the binary is swapped); refreshed at each step. 0 = no hold. A crashed install leaves the guards off for at most this long."
-value = 180
-unit = "s"
-
-[routine.detail_chars]
-doc = "Characters of an event detail or error text shown in a problem line."
-value = 160
-
-# ---- commands -----------------------------------------------------------------------------------------------------------------
-
-[routine.ctl_stop]
-doc = "The control verb that asks the running daemon to exit."
-value = "stop"
-
-[routine.audit_args]
-doc = "Arguments of the new binary's entry-path audit of the plugin tree being installed ({root} is the tree). Exit 0 = clean, 1 = leftovers."
-value = ["audit", "entry-paths", "--root", "{root}", "--no-live"]
-
-[routine.root_token]
-doc = "The placeholder for the tree in routine.audit_args."
-value = "{root}"
-
-[routine.hook_version_args]
-doc = "Arguments with which the new thin client reports its version (a smoke test: it must exit 0)."
-value = ["--version"]
-
-[routine.integrity_accept_args]
-doc = "Arguments with which the installed thin client records the installed binaries as the expected ones."
-value = ["integrity", "accept"]
-
-[routine.release_check_args]
-doc = "Arguments with which the thin client reports the latest GitHub release (one JSON line); it is the only part that touches the network."
-value = ["update", "--check-release"]
-
-[routine.release_check_timeout_s]
-doc = "Longest `update --check --json` waits for the thin client's latest-release lookup."
-value = 25
-unit = "s"
-
-# ---- validation ---------------------------------------------------------------------------------------------------------------
-
-[routine.probe_event]
-doc = "The hook event the guard probe sends to the installed thin client."
-value = "PreToolUse"
-
-[routine.probe_payload]
-doc = "The probe's hook input: a force push to main, which a working guard blocks. {cwd} is the scratch directory."
-value = '{"session_id":"install-probe","cwd":"{cwd}","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin main","description":"Push"},"tool_use_id":"toolu_install_probe"}'
-
-[routine.probe_file]
-doc = "Name of the file (in scratch) the probe input is written to."
-value = "probe.json"
-
-[routine.probe_root_env]
-doc = "The variable through which the harness names the plugin root a hook runs from."
-value = "CLAUDE_PLUGIN_ROOT"
-
-[routine.probe_n]
-doc = "How many probe calls in a row must all be blocked."
-value = 3
-min = 1
-
-[routine.probe_block_code]
-doc = "The exit code of a blocked hook call."
-value = 2
-
-[routine.bad_event_kinds]
-doc = "Engine-log event kinds that, logged since the new daemon started, fail the validation (a panic, a crash, a failed start, a config error, a defaults fallback)."
-value = ["panic", "thread_panic", "crash", "start_fail", "watchdog", "config_invalid", "defaults_fallback", "defaults_heal_skipped", "rss"]
-
-[routine.job_event_kind]
-doc = "The event kind a scheduler job outcome is logged under."
-value = "schedule"
-
-[routine.failed_job_codes]
-doc = "The outcome codes of that kind that count as a failed job."
-value = ["failed", "timeout"]
-
-# ---- words -------------------------------------------------------------------------------------------------------------------
-
-[routine.word_same]
-doc = "Said when the new engine binary is identical to the installed one (only the plugin files change)."
-value = "(same binary: only the plugin files change)"
-
-[routine.word_up]
-doc = "The daemon answered after the install."
-value = "daemon up"
-
-[routine.word_down]
-doc = "The daemon did not answer after the install."
-value = "daemon NOT answering"
-
-[routine.word_no_client]
-doc = "Reported as the latest-release error when no thin client is installed."
-value = "no thin client installed"
-
-[routine.no_code]
-doc = "Shown for a command that did not exit (it timed out or could not start)."
-value = "no exit"
-
-[routine.line_legacy_scheme]
-doc = "Said when the running build uses the old plugin-numbered versions and the target uses a per-component version, so the target counts as an upgrade. {running}, {target}."
-value = "running build uses the old version numbering ({running}); treating {target} as an upgrade"
-
-[routine.why_plugin_lower]
-doc = "Why an install is a downgrade: the engine version is lower."
-value = "its engine version is lower"
-
-[routine.why_local_running]
-doc = "Why an install is refused: the running build is a local or hand-installed build of the same engine version, which a release of that version does not replace."
-value = "the running build is a local build of the same engine version; a release of it is not newer"
-
-[routine.source_release]
-doc = "The install-record source of a verified release."
-value = "release"
-
-[routine.why_build_older]
-doc = "Why an install is a downgrade: same engine version, older build."
-value = "same engine version, older build"
-
-# ---- messages ----------------------------------------------------------------------------------------------------------------
-
-[routine.msg_bad_arg]
-doc = "Unknown argument. {arg}."
-value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
-
-[routine.msg_flag_value]
-doc = "A flag lacks its value. {flag}."
-value = "update: {flag} needs a value"
-
-[routine.msg_bad_source]
-doc = "--source got an unknown word. {source}, {allowed}."
-value = "update: unknown source {source} (allowed: {allowed})"
-
-[routine.msg_no_source]
-doc = "Neither --from-local nor --engine-bin was given."
-value = "update: name what to install: --from-local <dir> (a local build) or --engine-bin <file>"
-
-[routine.msg_no_engine]
-doc = "No engine binary under the directory. {dir}."
-value = "update: no ah-engine binary under {dir} (looked at the places routine.engine_candidates lists); build it, or pass --engine-bin <file>"
-
-[routine.msg_not_file]
-doc = "A named file is missing. {path}."
-value = "update: {path} is not a file"
-
-[routine.msg_bad_tree]
-doc = "The tree has no marker file. {path}, {marker}."
-value = "update: {path} is not a plugin tree (no {marker})"
-
-[routine.msg_scratch]
-doc = "The scratch directory cannot be made. {path}."
-value = "update: cannot make the scratch directory {path}"
-
-[routine.msg_stage_failed]
-doc = "Staging a file failed. {path}, {why}."
-value = "update: cannot stage {path}: {why}; nothing was changed"
-
-[routine.msg_commit_failed]
-doc = "A staged file could not be renamed into place. {path}, {why}."
-value = "update: cannot put {path} in place: {why}"
-
-[routine.msg_restore_failed]
-doc = "A saved file could not be put back. {path}, {why}."
-value = "update: cannot restore {path}: {why}"
-
-[routine.msg_backup_missing]
-doc = "The saved copy of a file is gone. {path}."
-value = "update: the saved copy {path} is missing"
-
-[routine.msg_no_manifest]
-doc = "No manifest in the saved-copy directory. {dir}."
-value = "update: {dir} has no readable manifest"
-
-[routine.msg_no_deploy]
-doc = "Nothing to roll back. {dir}."
-value = "update: no saved copy of an earlier install under {dir}; name one with --deploy-dir"
-
-[routine.msg_stop_failed]
-doc = "The running daemon could not be stopped."
-value = "update: the running daemon would not stop; nothing was changed"
-
-[routine.msg_record_failed]
-doc = "The install record could not be written. {why}."
-value = "update: installed, but the install record could not be written: {why}"
-
-[routine.msg_downgrade]
-doc = "A downgrade is refused. {running}, {target}, {why}, {flag}."
-value = "update: refused: this is a downgrade ({why}).\n  running: {running}\n  target:  {target}\n  a downgrade requires {flag}; nothing was changed"
-
-# ---- lines of the run --------------------------------------------------------------------------------------------------------
-
-[routine.line_new_binary]
-doc = "The new binary passed its smoke test. {path}, {version}, {sha}."
-value = "new engine: {version} (sha {sha}) {path}"
-
-[routine.line_new_hook]
-doc = "The new thin client passed its smoke test. {path}, {version}."
-value = "new client: {version} {path}"
-
-[routine.line_audit_clean]
-doc = "The entry-path audit is clean. {root}."
-value = "entry-path audit: clean ({root})"
-
-[routine.line_audit_override]
-doc = "The audit found leftovers and the override was given. {root}."
-value = "entry-path audit: LEFTOVERS ALLOWED by --allow-entry-leftovers (owner override) in {root}"
-
-[routine.line_root_ok]
-doc = "The new binary loads the new defaults on this root. {root}."
-value = "defaults: the new engine loads the new defaults on {root}"
-
-[routine.line_no_roots]
-doc = "No plugin root was found to install into."
-value = "plugin roots: none found; only the binaries are installed"
-
-[routine.line_running]
-doc = "What runs now. {version}, {sha}, {source}."
-value = "running now: {version} (sha {sha}, source {source})"
-
-[routine.line_problem]
-doc = "One problem. {text}."
-value = "PROBLEM: {text}"
-
-[routine.line_check_failed]
-doc = "The pre-check found problems; nothing was changed."
-value = "CHECK FAILED: nothing was changed"
-
-[routine.line_check_ok]
-doc = "The pre-check passed. {roots}, {same}."
-value = "CHECK OK: {roots} plugin root(s) {same}; nothing was changed"
-
-[routine.line_dry_plan]
-doc = "Without --yes: what would happen. {roots}, {same}."
-value = "dry run: would install into {roots} plugin root(s) {same}; add --yes to do it"
-
-[routine.line_dry]
-doc = "Without --yes on a rollback."
-value = "dry run: nothing was changed; add --yes to roll back"
-
-[routine.line_downgrade_forced]
-doc = "A downgrade went ahead because of --force. {running}, {target}."
-value = "downgrade allowed by --force: {running} -> {target}"
-
-[routine.line_staged]
-doc = "Staging is done. {files}, {roots}."
-value = "staged: {files} plugin file(s) across {roots} root(s), binaries saved"
-
-[routine.line_installed]
-doc = "The files and binaries are in place. {sha}, {started}."
-value = "installed: sha {sha}, {started}"
-
-[routine.line_validated]
-doc = "Validation passed. {pid}."
-value = "validated: one daemon (pid {pid}) on the new binary, client round trip and guards answer, nothing bad in the log since the start"
-
-[routine.line_auto_rollback]
-doc = "Validation failed: going back. {sha}."
-value = "VALIDATION FAILED for sha {sha}: rolling back to the saved copy"
-
-[routine.line_restored]
-doc = "Files restored. {n}, {dir}."
-value = "restored {n} file(s) from {dir}"
-
-[routine.line_rolled_back_ok]
-doc = "The rollback worked and validates. {sha}, {version}."
-value = "ROLLED BACK: the previous engine {version} (sha {sha}) is running and validated"
-
-[routine.line_rolled_back_bad]
-doc = "The rollback did not validate. {sha}, {version}."
-value = "ROLLED BACK but the previous engine {version} (sha {sha}) does NOT validate: run `ah-engine doctor`"
-
-[routine.line_rollback_failed]
-doc = "A rollback failed. {why}."
-value = "ROLLBACK FAILED: {why}"
-
-[routine.line_rollback_plan]
-doc = "A manual rollback is about to restore this copy. {dir}."
-value = "rollback of the install saved in {dir}"
-
-[routine.line_rollback_ok]
-doc = "A manual rollback validated. {sha}."
-value = "ROLLBACK OK: engine sha {sha} is running and validated"
-
-[routine.line_summary]
-doc = "The one summary line of a successful install. {version}, {sha}, {source}, {files}, {kept}, {deploy}."
-value = "INSTALLED {version} (sha {sha}, source {source}): {files} plugin file(s) changed; {kept} saved copy(ies) kept, newest {deploy}"
-
-[routine.problem_new_binary]
-doc = "The new engine binary does not run. {path}, {got}."
-value = "the new engine {path} does not answer `version` (got: {got})"
-
-[routine.problem_new_hook]
-doc = "The new thin client does not run. {path}, {got}."
-value = "the new client {path} does not report its version (got: {got})"
-
-[routine.problem_audit]
-doc = "The entry-path audit found leftovers. {root}."
-value = "entry-path audit: the plugin tree {root} has js/sh/wrong-entry leftovers (table above); fix them, or pass --allow-entry-leftovers as the explicit owner override"
-
-[routine.problem_audit_run]
-doc = "The audit could not run. {code}, {out}."
-value = "entry-path audit could not run (exit {code}): {out}"
-
-[routine.problem_scratch]
-doc = "The scratch copy of a root failed. {root}."
-value = "cannot copy {root} to scratch for the defaults check"
-
-[routine.problem_root]
-doc = "The new binary refuses the new defaults on a root. {root}, {code}, {out}."
-value = "the new engine refuses the plugin defaults on {root} (exit {code}): {out}"
-
-[routine.problem_commit]
-doc = "Putting the files in place failed."
-value = "the files could not be put in place"
-
-[routine.problem_daemons]
-doc = "More or fewer than one daemon runs. {n}."
-value = "{n} engine daemon(s) run; exactly 1 must"
-
-[routine.problem_no_hook]
-doc = "No thin client to probe the guards with."
-value = "no thin client installed: the guards cannot be probed"
-
-[routine.problem_probe]
-doc = "The guard probe was not blocked every time. {blocked}, {n}."
-value = "guard probe: a force push to main was blocked {blocked}/{n} times (a guard fails open)"
-
-[routine.problem_event]
-doc = "A bad row in the engine log since the start. {kind}, {code}, {detail}."
-value = "engine log since the start: {kind} {code} {detail}"
-
-[routine.problem_defaults_error]
-doc = "The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded)."
-value = "defaults.error written since the start: {text} {writer}"
-
-[routine.flag_web_bin]
-doc = "The dashboard binary (ah-web) of the set, when it is not at one of routine.web_candidates: only its version stamp is checked against the engine's and the client's (the routine does not install it)."
-value = "--web-bin"
-
-[routine.web_candidates]
-doc = "Where the dashboard binary is looked for under the --from-local directory. Absent = it is not part of the version check."
-value = ["ah-web", "bin/ah-web", "ah-web/target/release/ah-web", "target/release/ah-web"]
-
-[routine.web_version_args]
-doc = "Arguments with which the dashboard binary reports its version (it must exit 0)."
-value = ["--version"]
-
-[routine.problem_new_web]
-doc = "The new dashboard binary does not report a version. {path}, {got}."
-value = "the new dashboard binary {path} does not report a version (got: {got})"
-
-[routine.line_new_web]
-doc = "The new dashboard binary, shown after the version check. {path}, {version}."
-value = "new dashboard: {version} ({path})"
-
-[routine.word_engine]
-doc = "How the engine is named in the set messages."
-value = "engine"
-
-[routine.word_hook]
-doc = "How the thin client is named in the set messages."
-value = "client"
-
-[routine.word_web]
-doc = "How the dashboard is named in the set messages."
-value = "dashboard"
-
-[routine.dirty_suffix]
-doc = "The ending of a build stamp made from uncommitted changes."
-value = "-dirty"
-
-[routine.msg_dirty]
-doc = "A build with uncommitted changes is refused. {which}, {flag}."
-value = "update: refused: the set was built from uncommitted changes ({which}).\n  rebuild from a clean commit, or pass {flag} to install it anyway; nothing was changed"
-
-[routine.line_dirty_forced]
-doc = "A dirty build is installed because the force flag was given. {which}."
-value = "update: installing a build from uncommitted changes (forced): {which}"
-
-[routine.msg_mismatch]
-doc = "A binary of the set is older than the new engine supports. {set} (one line per requirement), {flag}."
-value = "update: refused: the binaries of this set are not compatible:\n{set}\n  build the missing part, or pass {flag} to install the set anyway; nothing was changed"
-
-[routine.line_mismatch_forced]
-doc = "An incompatible set is installed because the force flag was given."
-value = "update: installing binaries that are not compatible (forced)"
-
-# ---- the legacy sweep (operator/sweep.rs): runs in every install routine run and in `doctor --repair`; moves, never deletes ----
-
-[routine.retired_dir]
-doc = "Directory in the state directory that receives everything the legacy sweep moves aside (one sub-directory per run and root)."
-value = "retired"
-
-[routine.retired_name]
-doc = "Name of one run's sub-directory of routine.retired_dir. {ts} is the epoch seconds of the run, {label} the root (or the word routine.sweep_legacy_label)."
-value = "{ts}-{label}"
-
-[routine.sweep_legacy_label]
-doc = "The {label} of the sub-directory that holds the artefacts found outside the plugin roots."
-value = "legacy"
-
-[routine.sweep_keep]
-doc = "Paths (relative to a plugin root; a directory name keeps everything below it) the sweep never moves although the new plugin tree does not hold them: files the host or the user keep inside a plugin root."
-value = [".orphaned_at", ".git", "node_modules"]
-
-[routine.sweep_legacy_shims]
-doc = "Launcher shims an older anti-hall wrote into the base directory (relative to it, see paths.base_dir). Each one that exists is moved aside; nothing else in that directory is touched."
-value = ["bin/devswarm.js", "bin/wake-watch.js", "bin/wake-watch"]
-
-[routine.sweep_cron_markers]
-doc = "Comment lines an older anti-hall's installers put above their crontab line (a managed block is the marker line and the line after it). A marker also matches `<marker>-<suffix>` (one block per project or worktree). Launchd and systemd units of the same installers are handled by `units heal` (units.node_units)."
-value = ["# anti-hall-devswarm-ingest", "# anti-hall-devswarm-supervisor", "# anti-hall-mcp-reaper"]
-
-[routine.sweep_cron_sep]
-doc = "Between a cron marker and its per-project suffix."
-value = "-"
-
-[routine.sweep_cron_list]
-doc = "The command (program, then arguments) that prints the user's crontab."
-value = ["crontab", "-l"]
-
-[routine.sweep_cron_write]
-doc = "The command that replaces the user's crontab with what it reads on standard input."
-value = ["crontab", "-"]
-
-[routine.sweep_cron_backup]
-doc = "File name, inside the legacy sub-directory of routine.retired_dir, of the crontab as it was before the sweep rewrote it."
-value = "crontab.before"
-
-[routine.line_retired]
-doc = "One root had files that the new plugin tree does not hold; they were moved. {n}, {dir}."
-value = "RETIRED {n} files -> {dir}"
-
-[routine.line_retired_would]
-doc = "Dry run: what the sweep would move out of one root. {n}, {dir}."
-value = "WOULD RETIRE {n} files -> {dir}"
-
-[routine.line_retired_legacy]
-doc = "Artefacts of an older install outside the plugin roots were moved or rewritten. {n}, {dir}."
-value = "RETIRED {n} legacy items -> {dir}"
-
-[routine.line_retired_legacy_would]
-doc = "Dry run: legacy artefacts the sweep would move or rewrite. {n}, {dir}."
-value = "WOULD RETIRE {n} legacy items -> {dir}"
-
-[routine.line_units]
-doc = "The service units of an older install were retired by `units heal`. {text}."
-value = "units: {text}"
-
-[routine.line_migrated]
-doc = "State migrations changed something. {n}."
-value = "migrated: {n} state item(s) repaired"
-
-[routine.line_sweep_failed]
-doc = "A sweep step failed; the install goes on. {step}, {why}."
-value = "sweep {step} failed (the install goes on): {why}"
-
-[routine.sweep_step_files]
-doc = "Name of the stale-file step in a failure line."
-value = "plugin files"
-
-[routine.sweep_step_legacy]
-doc = "Name of the legacy-artefact step in a failure line."
-value = "legacy artefacts"
-
-[routine.sweep_step_units]
-doc = "Name of the service-unit step in a failure line."
-value = "service units"
-
-[routine.sweep_step_migrate]
-doc = "Name of the state-migration step in a failure line."
-value = "state migrations"
-
-[routine.live_hook_files]
-doc = "Hook registrations whose commands name the plugin root the host really runs hooks from (the deploy check validates that root, not an assumed path). Token {home}; a path without it is read relative to the working directory (the project-local file `codex-install` writes by default)."
-value = ["{home}/.codex/hooks.json", ".codex/hooks.json"]
-
-[routine.live_hook_command_key]
-doc = "The key of a hook registration entry that holds its shell command."
-value = "command"
-
-[routine.live_hook_root_rx]
-doc = "Matched against each shell word of a live hook command (after quote decoding and $HOME expansion); group 1 is the plugin root (the directory above hooks/install.sh)."
-value = "^(.+)/hooks/install\\.sh$"
-
-[routine.live_hook_marker]
-doc = "Text that marks a hook command as running the plugin hook wrapper; a command that holds it but cannot be parsed is reported as unresolved."
-value = "/hooks/install.sh"
-
-[routine.live_hook_home_vars]
-doc = "Spellings of the home directory expanded in a live hook command (longest first)."
-value = ["${HOME}", "$HOME"]
-
-[routine.live_hook_tilde]
-doc = "A leading tilde in a live hook path stands for the home directory."
-value = "~"
-
-[routine.live_hook_depth]
-doc = "How many levels of nested command string (sh -c '...') are searched for the plugin root."
-value = 2
-
-[routine.problem_live_root]
-doc = "A live hook runs from a plugin directory the check cannot validate. {root}."
-value = "a live hook runs from {root}, which cannot be validated (unresolved path, missing directory, or no plugin tree there) - Fix: re-register the hooks from the deployed plugin (codex-install)"
-
-[routine.release_owned_trees]
-doc = "Release-owned plugin trees and root files inventoried and reconciled before the new daemon starts. Dropped files are backed up in the install journal and restored on any failed verification. Untouched defaults follow their previous shipped SHA and upgrade with the release. Owner edits and paths outside these trees are retained."
-value = [".claude-plugin", ".codex-plugin", "agents", "assets", "codex", "engine", "hooks", "monitors", "output-styles", "skills", "web", ".codexignore", "LICENSE", "PROTOCOL.md", "README.md", "SECURITY.md", "ah-engine.lock"]
-
-[routine.doctor_args]
-doc = "Scoped post-install verification command on each installed plugin root. A failure rolls back the plugin files and binaries."
-value = ["doctor", "--install-check", "--plugin-root", "{root}"]
-
-[routine.doctor_timeout_s]
-doc = "Longest the installed binary's post-install doctor may run per root."
-value = 120
-unit = "s"
-
-[routine.problem_extra]
-doc = "An extra installed file missing from the source release inventory."
-value = "extra installed release file: {path}"
-
-[routine.problem_changed]
-doc = "A missing or changed installed release file after installation."
-value = "installed release file differs: {path}"
-
-[routine.problem_inventory]
-doc = "A release tree could not be inventoried, so verification failed."
-value = "cannot inventory {root}: {why}"
-
-[routine.problem_doctor]
-doc = "The installed binary's doctor failed after installation."
-value = "post-install doctor failed for {root}: {out}"
-
-[routine.install_check_sections]
-doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
-value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]
-
-[routine.line_retired_usage]
-doc = "Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes."
-value = "{dir}: {files} retained files, {bytes} bytes"
-
-[routine.line_retired_usage_failed]
-doc = "A retained-file summary could not be read. Placeholders: dir, why."
-value = "{dir}: retained-file summary unavailable: {why}"
-
-[routine.line_doctor_skipped]
-doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
-value = "post-install doctor skipped for {root}: release has no install-check contract"
-|AH-END
-|AH-ENTRY-0
-schedules.toml	10528	66a23c8838fb2ffe0c156eae4402af47c06580ab14ae5f42916d21117885f82d
-# ah-engine shipped schedules and scheduler settings (D33, D44, D51, D24, D26, D27). Format: see the header of engine.toml.
-#
-# The engine's own ticker runs these; nothing outside the engine has to trigger them (D33). A job is a table
-# `[job.<name>]` whose `value` holds:
-#   kind          "engine" (runs inside the engine) or "agent" (delivered to a session's mailbox: planned, D45)
-#   action        what it does: maintain | backup | metrics_snapshot | spool_drain | telemetry_rollup | noop
-#   every_key     the numeric setting (ms) that holds its interval, so it is tunable and env-overridable; 0 disables it
-#   jitter_ms     a random delay of up to this much is added to every next run, so jobs do not run in step
-#   timeout_ms    a run taking longer is stopped (a subprocess is killed) and counted as failed
-#   retries       failed runs retried before the job cools down; backoff_ms doubles per retry up to backoff_max_ms
-#   cooldown_ms   after the retries run out, the job waits at least this long before its next run
-#   catch_up      after a missed window (sleep, suspend, the engine down): "once" runs it once, "skip" waits for the next
-#   persist       true keeps its schedule and full run history in hot.db, so a restart never runs it twice; false keeps
-#                 the schedule in memory and records only failed runs (for frequent, cheap jobs)
-# User overrides: `schedules.json` in the state directory, `{"jobs": {"<name>": {<any of the fields above, or
-# every_ms>}}}`; it can change or disable a shipped job, or add one that uses a known action.
-
-[job.maintain]
-doc = "Size control (D26): move inactive rows to archive.db, prune derived data, checkpoint and VACUUM; runs as a subprocess so a timeout can kill it."
-value = { kind = "engine", action = "maintain", every_key = "schedule.maintain_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
-
-[job.backup]
-doc = "A scrubbed backup of both databases (D27); off until schedule.backup_ms is set. Runs as a subprocess."
-value = { kind = "engine", action = "backup", every_key = "schedule.backup_ms", jitter_ms = 600000, timeout_ms = 600000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
-
-[job.metrics_snapshot]
-doc = "Keep a snapshot of the metrics counters and histograms in hot.db and its rollups in archive.db (D51)."
-value = { kind = "engine", action = "metrics_snapshot", every_key = "telemetry.snapshot_ms", jitter_ms = 0, timeout_ms = 10000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
-
-[job.spool_drain]
-doc = "Apply writes clients spooled while the engine was down or busy (D24); the daemon also drains on start and before each project write."
-value = { kind = "engine", action = "spool_drain", every_key = "spool.drain_ms", jitter_ms = 0, timeout_ms = 30000, retries = 1, backoff_ms = 1000, backoff_max_ms = 30000, cooldown_ms = 30000, catch_up = "skip", persist = false }
-
-[job.telemetry_rollup]
-doc = "Roll complete days of telemetry counters up into archive.db and apply the telemetry retention (D78); idempotent, so a repeat or a catch-up changes nothing."
-value = { kind = "engine", action = "telemetry_rollup", every_key = "schedule.telemetry_rollup_ms", jitter_ms = 600000, timeout_ms = 300000, retries = 2, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = true }
-
-[job.shadow_report]
-doc = "Pair the engine rows and the Node rows of the shadow ledger and write the agreement report (shadow-compare, nodeback.report_file); cheap and idempotent."
-value = { kind = "engine", action = "shadow_report", every_key = "schedule.shadow_report_ms", jitter_ms = 600000, timeout_ms = 60000, retries = 1, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 3600000, catch_up = "once", persist = false }
-
-[job.handovers]
-doc = "Keep the handover brief trees (BRIEF.md and BRIEF.json per day, plus the root brief) of every registered project current: rebuilds only the days whose handover files changed, writes only files whose bytes change, never edits a handover and never deletes. Runs `ah-engine handovers index --registered` as a subprocess; off when schedule.handovers_ms is 0."
-value = { kind = "engine", action = "handovers", every_key = "schedule.handovers_ms", jitter_ms = 60000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 900000, catch_up = "skip", persist = false }
-
-[job.procwatch]
-doc = "Process watch: sample the processes of live Claude sessions (CPU, memory), look for processes left by ended sessions every procwatch.scan_every_s, stop the ones whose class is in kill mode, and write the report the advisory reads. Reporting is the default; it never stops an agent."
-value = { kind = "engine", action = "procwatch", every_key = "schedule.procwatch_ms", jitter_ms = 2000, timeout_ms = 120000, retries = 1, backoff_ms = 10000, backoff_max_ms = 120000, cooldown_ms = 300000, catch_up = "skip", persist = false }
-[job.devswarm_reconcile]
-doc = "The safety net under the DevSwarm file-event layer: re-read every DevSwarm source, diff against the live state and run the action sweeps. Does nothing (and starts nothing) where DevSwarm is absent."
-value = { kind = "engine", action = "devswarm_reconcile", every_key = "devswarm_rt.reconcile_ms", jitter_ms = 0, timeout_ms = 120000, retries = 1, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
-
-[job.devswarm_supervisor]
-doc = "The DevSwarm supervisor duties the Node supervisor job used to run (liveness sweep, reconcile, deferred stage, app sync, retention, housekeeping, log rotation). Does nothing unless devswarm_sup.mode is `engine`, and stands down while the Node supervisor is still running."
-value = { kind = "engine", action = "devswarm_supervisor", every_key = "devswarm_sup.tick_ms", jitter_ms = 0, timeout_ms = 1800000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
-
-# ---- scheduler ------------------------------------------------------------------------------------------
-
-[schedule.tick_ms]
-doc = "Longest the ticker sleeps between checks; it wakes earlier when a job is due sooner or `schedule run` asks."
-value = 1000
-env = "AH_ENGINE_TICK_MS"
-unit = "ms"
-min = 10
-
-[schedule.cpu_backoff_ms]
-doc = "How long scheduled jobs pause after the daemon sustained-CPU self-check warns; 0 logs only."
-value = 60000
-unit = "ms"
-min = 0
-
-[schedule.backoff_shift_max]
-doc = "The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing."
-value = 30
-min = 0
-max = 62
-
-[schedule.maintain_ms]
-doc = "Interval of the maintain job (D26); 0 turns it off."
-value = 86400000
-env = "AH_ENGINE_MAINTAIN_MS"
-unit = "ms"
-
-[schedule.handovers_ms]
-doc = "Interval of the handovers job; 0 turns it off."
-value = 600000
-env = "AH_ENGINE_HANDOVERS_MS"
-unit = "ms"
-
-[schedule.backup_ms]
-doc = "Interval of the backup job (D27); 0 (the default) turns it off."
-value = 0
-env = "AH_ENGINE_BACKUP_MS"
-unit = "ms"
-
-[schedule.telemetry_rollup_ms]
-doc = "Interval of the telemetry rollup job (D78); 0 turns it off."
-value = 86400000
-env = "AH_ENGINE_TELEMETRY_ROLLUP_MS"
-unit = "ms"
-
-[schedule.shadow_report_ms]
-doc = "Interval of the daily Node-shadow agreement report job; 0 turns it off."
-value = 86400000
-env = "AH_ENGINE_SHADOW_REPORT_MS"
-unit = "ms"
-
-[schedule.procwatch_ms]
-doc = "Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off."
-value = 30000
-env = "AH_ENGINE_PROCWATCH_MS"
-unit = "ms"
-
-[schedule.actions]
-doc = "Actions a job may name; anything else in a user override is refused and logged."
-value = ["maintain", "backup", "metrics_snapshot", "spool_drain", "telemetry_rollup", "jev_sweep", "jev_arrival", "handovers", "procwatch", "agent_tick", "gh_poll", "devswarm_reconcile", "devswarm_supervisor", "refresh", "mcp_reaper", "engine_update", "engine_currency", "noop"]
-[schedule.subprocess_actions]
-doc = "Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started."
-value = ["maintain", "backup", "jev_sweep", "jev_arrival", "handovers", "agent_tick", "gh_poll", "refresh", "mcp_reaper", "engine_update"]
-
-[schedule.child_counts_env]
-doc = "Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it."
-value = "AH_ENGINE_CHILD_COUNTS"
-
-[schedule.skip_without_work]
-doc = "Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs."
-value = ["gh_poll", "refresh", "jev_arrival"]
-
-[schedule.idle_gate_actions]
-doc = "In-process actions the ticker runs only when they have work: it makes one cheap check (for spool_drain, a stat of the spool file) and, with nothing to do, lets the window pass without starting a thread or writing a record. Without this the once-a-second spool drain spawned two threads a second with the spool empty (~0.4 % CPU)."
-value = ["spool_drain"]
-
-[schedule.action_args]
-doc = "The command line (after the program name, before --json) of a subprocess action whose command is not just its name."
-value = { jev_arrival = ["jev", "arrival"], handovers = ["handovers", "index", "--registered"], mcp_reaper = ["mcp-reaper", "run"], engine_update = ["engine-update", "--auto"] }
-
-[schedule.test_sleep_argv]
-doc = "Command the test-only `test_sleep` action runs (accepted only when the test-hooks variable is set), to exercise timeouts."
-value = ["sleep", "3600"]
-
-[schedule.run_wait_ms]
-doc = "How long `schedule run <job>` waits for the run it asked for before answering that it is still running; below daemon.stuck_ms."
-value = 5000
-unit = "ms"
-
-[schedule.history_default]
-doc = "Runs `schedule history` lists unless asked for more."
-value = 50
-
-[schedule.detail_max]
-doc = "Longest result detail kept with a run in the history (longer text is cut)."
-value = 2000
-unit = "chars"
 |AH-END

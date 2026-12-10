@@ -90,14 +90,15 @@ fn budget_ceiling(asked_ms: f64) -> Duration {
     Duration::from_millis(if asked_ms.is_finite() && asked_ms > 0.0 { (asked_ms as u64).min(cap) } else { cap })
 }
 
-/// The timeout a run may use: the script's ask, clamped to the configured ceiling and to what the request has left.
-fn budget(asked_ms: f64) -> Option<Duration> {
+/// The absolute deadline a run may use: the script's ask, clamped to the ceiling and what the request has left.
+fn budget(asked_ms: f64) -> Option<Instant> {
+    let started = Instant::now();
     let mut d = budget_ceiling(asked_ms);
     if let Some(left) = crate::deadline::remaining() {
         d = d.min(left.saturating_sub(defaults::millis("host_spawn.deadline_reserve_ms")));
         d = crate::deadline::share(d);
     }
-    (d >= defaults::millis("host_spawn.min_run_ms")).then_some(d)
+    (d >= defaults::millis("host_spawn.min_run_ms")).then_some(started + d)
 }
 
 /// `spawnProbe(prog, args, cwd, timeoutMs)`: see the module table.
@@ -160,7 +161,7 @@ fn spawn_probe_in(
     // A kept answer is worth finishing: the run goes on in a worker bounded by the program ceiling, not by this request, and
     // the request waits for it only as long as its own deadline allows. A request cut short fails open as before, and the
     // finished answer serves the next one (the interpreter is not probed again for `host_spawn.cache_ttl_ms`).
-    let ceiling = budget_ceiling(timeout_ms);
+    let ceiling = Instant::now() + budget_ceiling(timeout_ms);
     // The request's wait, if it has time left. With none the probe still warms the cache in a worker (below) when a global slot is
     // free and no worker has the key; the request never waits on it and gains no time from it.
     let wait = budget(timeout_ms);
@@ -195,7 +196,7 @@ fn spawn_probe_in(
         return Ok(json!({"found": true, "skipped": true}).to_string());
     };
     let started = Instant::now();
-    let got = rx.recv_timeout(wait);
+    let got = rx.recv_timeout(wait.saturating_duration_since(Instant::now()));
     credit_blocking(started);
     Ok(match got {
         Ok(out) => out,
@@ -212,7 +213,7 @@ pub fn prewarm() {
     }
     let args: Vec<String> = defaults::list("api_guard_v1.version_args").iter().map(|a| (*a).to_string()).collect();
     let timeout = defaults::num("host_spawn.prewarm_timeout_ms") as f64;
-    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let env: std::collections::HashMap<String, String> = ah_core::envsnap::process_vars().collect();
     for prog in defaults::list("host_spawn.prewarm_programs") {
         crate::discard::logged("probe_prewarm", spawn_probe_in(prog, &args, None, timeout, true, Some(env.clone())).map_err(|e| e.to_string()));
     }
@@ -228,8 +229,8 @@ struct Run {
 }
 
 impl Run {
-    /// Run it for at most `limit`: the result JSON and whether the program finished by itself.
-    fn exec(&self, limit: Duration) -> (String, bool) {
+    /// Run only until `limit`, including setup: the result JSON and whether the program finished by itself.
+    fn exec(&self, limit: Instant) -> (String, bool) {
         // an unreadable scrub pattern would pass every variable through to the program: nothing runs, as if it were not installed
         let Some(scrub) = jsre::config_re("host_spawn.scrub_env", true) else { return (json!({"found": false}).to_string(), false) };
         let mut cmd = std::process::Command::new(&self.bin);
@@ -240,7 +241,7 @@ impl Run {
         if let Some(c) = self.cwd.as_deref().filter(|c| c.starts_with('/') && fsx::is_dir(c)) {
             cmd.current_dir(c);
         }
-        let ran = crate::proc::run(cmd, &self.prog, limit, defaults::millis("host_spawn.poll_ms"));
+        let ran = crate::proc::run_by(cmd, &self.prog, limit, defaults::millis("host_spawn.poll_ms"));
         let cap = defaults::num("host_spawn.output_max_bytes") as usize;
         let cut = |b: &[u8]| crate::checks::guardkit::text::lossy_owned(b[..b.len().min(cap)].to_vec());
         let bin = &self.bin;
@@ -319,6 +320,14 @@ mod tests {
         p.to_string_lossy().to_string()
     }
 
+    #[test]
+    fn an_expired_probe_deadline_never_starts_a_program() {
+        let run = Run { prog: "missing".into(), bin: "/no-such-ah-probe".into(), args: vec![], env: HashMap::new(), cwd: None };
+        let (out, completed) = run.exec(Instant::now());
+        assert!(!completed);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["timedOut"], true);
+    }
+
     fn done(stdout: &str) -> String {
         json!({"found": true, "path": "/x", "status": 0, "signal": null, "timedOut": false, "overflow": false, "stdout": stdout, "stderr": ""}).to_string()
     }
@@ -337,7 +346,7 @@ mod tests {
         assert_eq!(crate::metrics::bumped_on_this_thread("script_regex_invalid", &[]), before + 1);
         bad("host_spawn.scrub_env");
         let run = Run { prog: "sh".into(), bin: "/bin/sh".into(), args: vec!["-c".into(), "echo hi".into()], env: HashMap::new(), cwd: None };
-        let (out, completed) = run.exec(Duration::from_secs(5));
+        let (out, completed) = run.exec(Instant::now() + Duration::from_secs(5));
         crate::defaults::set_overlay(&[]);
         assert_eq!(out, json!({"found": false}).to_string());
         assert!(!completed);

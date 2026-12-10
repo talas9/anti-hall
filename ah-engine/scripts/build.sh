@@ -26,11 +26,11 @@ if [ -z "$target" ]; then
 fi
 
 if [ "$checks" = 1 ]; then
-  cargo fmt --check
-  cargo clippy --all-targets --locked -- -D warnings
-  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets --locked -- -D warnings
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
   # The tests build their own binary: keep it out of the release target directory.
-  CARGO_TARGET_DIR="$(cargo_target_dir "$root")/checks" cargo test --locked
+  CARGO_TARGET_DIR="$(cargo_target_dir "$root")/checks" cargo test --workspace --locked
 fi
 
 # Build-path independence: strip the checkout and cargo home from embedded paths.
@@ -55,6 +55,10 @@ case "$target" in
   *-linux-*) extra=(--config 'profile.release.strip=false' --config 'profile.release.split-debuginfo="off"') ;;
 esac
 cargo build --release --locked --target "$target" ${extra[@]+"${extra[@]}"} --message-format=json-render-diagnostics >"$msgs"
+
+# Test-only stand-ins (the `test-hooks` feature: e.g. the owner-force harness-process override) must never reach a shipped binary. Tests
+# enable it through dev-dependencies only; a shipped build that carries it (a normal dependency or a default feature naming it) fails here.
+"$root/scripts/check-test-hooks.sh" "$msgs" || { echo "build.sh: the release build carries the test-hooks feature" >&2; exit 1; }
 
 bin="$(artifact_from_messages "$msgs" ah-engine)" || { echo "build.sh: cargo reported no ah-engine bin artifact" >&2; exit 1; }
 tdir="$(cargo_target_dir "$root")" || { echo "build.sh: cannot resolve the cargo target directory" >&2; exit 1; }

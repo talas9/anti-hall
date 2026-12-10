@@ -123,6 +123,8 @@ pub enum Exch {
     /// request, so this call runs no Node hook (it would count twice): it fails open, and no down marker, spawn or breaker
     /// failure follows unless `client.slow_down_n` such calls come in a row (a wedged daemon).
     Slow(String),
+    /// Two fresh idle beats while this request waited. Apply the capacity classifier even after the slow-streak cap.
+    QueueIdle(String),
     /// Past the deadline, and the daemon's heartbeat (`files.heartbeat`) is older than `client.heartbeat_stale_ms`: the process is
     /// stopped or wedged, not slow, so the call stops waiting at once (no slow window). #905: a process that is still there is
     /// marked slow (risky calls held), only one that is provably gone is marked down. `true` = confirmed (the same heartbeat
@@ -173,8 +175,10 @@ fn hung_if_older_than(stale: Duration) -> Option<(String, bool)> {
 enum Stall {
     /// The daemon's heartbeat itself stopped (older than `client.progress_stale_ms`): stopped or wedged, handled as [`Exch::Hung`].
     Hung(String, bool),
-    /// The daemon beats but works on nothing the call can see: the call fails open as [`Exch::Slow`].
+    /// No usable progress reading. The ordinary late-reply policy decides.
     Idle(String),
+    /// Two distinct idle beats. The daemon is still responsive, even if this call is queued.
+    QueueIdle(String),
 }
 
 impl Stall {
@@ -182,6 +186,7 @@ impl Stall {
         match self {
             Stall::Hung(why, confirmed) => Exch::Hung(why, confirmed),
             Stall::Idle(why) => Exch::Slow(why),
+            Stall::QueueIdle(why) => Exch::QueueIdle(why),
         }
     }
 }
@@ -222,7 +227,7 @@ fn stalled(idle_seen: &mut Option<u128>) -> Option<Stall> {
     }
     let hb = health::heartbeat_of_lock_holder();
     // the daemon says no worker is busy. That beat may predate the worker picking this request up, so the first idle beat seen is
-    // only remembered (by its modification time); the call fails open when a NEWER beat is still idle (the daemon looked again
+    // only remembered (by its modification time); the client applies the hold rules when a NEWER beat is still idle (the daemon looked again
     // after the request arrived and still has no worker on it). No newer beat (a starved watchdog) falls to the stale-heartbeat
     // bound above, never longer.
     if let Some(h) = hb.as_ref().filter(|h| h.idle) {
@@ -234,9 +239,14 @@ fn stalled(idle_seen: &mut Option<u128>) -> Option<Stall> {
             Some(first) if first == h.mtime_ns => return None,
             Some(_) => {}
         }
-        return Some(Stall::Idle(defaults::render("msg.client_no_progress", &[("age", &"idle"), ("limit", &limit.as_millis())])));
+        return Some(Stall::QueueIdle(defaults::render("msg.client_no_progress", &[("age", &"idle"), ("limit", &limit.as_millis())])));
     }
     *idle_seen = None;
+    // accepted work waits for a worker and none is busy yet: the daemon is responsive and this call is queued load. Keep waiting for
+    // the reply inside the window; no worker age exists to judge, and "unknown" would cut the call at once.
+    if hb.as_ref().is_some_and(|h| h.queued) {
+        return None;
+    }
     // #969: the worker serving THIS call's request, when the daemon names it (files.heartbeat_peers); else the longest-silent busy
     // worker's figure (one slow check elsewhere then still fails this call open, as before)
     let age = health::peer_progress(std::process::id()).or_else(|| hb.and_then(|hb| hb.progress_ms.map(|p| Duration::from_millis(p) + hb.age)));
@@ -275,6 +285,18 @@ fn set_read_timeout_if_open(s: &UnixStream, t: Duration) -> std::io::Result<()> 
     }
 }
 
+/// The whole wait window passed with no reply. When the daemon's latest beat says accepted work was queued behind busy workers, the
+/// silence is queue depth, not a dead daemon: the exchange ends as [`Exch::QueueIdle`], which keeps the capacity classifier but never
+/// lets `client.load_hold_max_ms` mark the daemon down. Any other silence stays [`Exch::Slow`].
+///
+/// #1257: the `queued` beat counts only while it is fresh (not older than `client.heartbeat_stale_ms`; 0 = no age limit). A beat that
+/// stopped being rewritten (a stopped or wedged daemon) says nothing about the queue, whatever it last said; `stalled`'s own age bound
+/// is off when `client.progress_stale_ms` is 0, so this one cannot lean on it.
+fn window_expired(why: String) -> Exch {
+    let stale = defaults::millis("client.heartbeat_stale_ms");
+    if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued && (stale.is_zero() || h.age <= stale)) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
+}
+
 fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
     let mut s = match connect_checked(sock) {
         Ok(s) => s,
@@ -300,7 +322,7 @@ fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Durat
         }
         let left = window.saturating_sub(start.elapsed());
         if left.is_zero() {
-            return Exch::Slow(why);
+            return window_expired(why);
         }
         if !late {
             late = true;
@@ -340,10 +362,14 @@ pub fn finish_ack() {
 }
 
 /// The daemon said the reply is a fail-open: log it, and hand it to the launcher through the file it named (`env.fail_open_file`).
-fn note_reply_fail_open(reason: &str, check: &str) {
-    health::log_event("client_fail_open", reason, check);
+fn note_reply_fail_open(reason: &str, check: &str, request_id: Option<String>, class: Option<String>, payload: &[u8]) {
+    let request_id = request_id.unwrap_or_else(crate::deadline::request_id);
+    health::log_event("client_fail_open", reason, &defaults::render("fail_open.msg_log", &[("check", &check), ("request_id", &request_id), ("detail", &"")]));
     if let Some(p) = defaults::env_var("fail_open_file").filter(|p| !p.is_empty()) {
-        let line = format!("reason={reason} check={check}\n");
+        let class = class.unwrap_or_else(|| crate::capcore::request_command_class(payload));
+        let mut line =
+            defaults::render("fail_open.marker_line", &[("reason", &reason), ("check", &check), ("request_id", &request_id), ("command_class", &class)]);
+        line.push('\n');
         let r = std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(line.as_bytes()));
         crate::discard::logged("fail_open_file_write", r);
     }
@@ -415,10 +441,10 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
             match crate::wire::parse_fail_open(&buf) {
                 crate::wire::FoSeen::Need => {}
                 crate::wire::FoSeen::No => fo_checked = true,
-                crate::wire::FoSeen::Fo { len, reason, check } => {
+                crate::wire::FoSeen::Fo { len, reason, check, request_id, command_class } => {
                     buf.drain(..len);
                     fo_checked = true;
-                    note_reply_fail_open(&reason, &check);
+                    note_reply_fail_open(&reason, &check, request_id, command_class, payload);
                 }
             }
         }
@@ -442,7 +468,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                 }
                 let left = window.saturating_sub(start.elapsed());
                 if left.is_zero() {
-                    return Once::Done(Exch::Slow(why));
+                    return Once::Done(window_expired(why));
                 }
                 if !late {
                     late = true;
@@ -683,6 +709,18 @@ fn breaker_daemon_there() -> bool {
 /// `client.load_hold_gap_ms` since the last hold (an idle session, an old run nothing answered after) starts a new run, so a stale
 /// run never lets the next risky call through.
 fn load_hold_expired() -> bool {
+    hold_run_exceeds("client.load_hold_max_ms")
+}
+
+/// #1257: [`load_hold_expired`] for a call that waited behind a queue the daemon reported (a `queued` or idle beat, [`Exch::QueueIdle`]):
+/// the daemon is answering its beats, so the longer `client.queue_hold_max_ms` bounds the run. Without a bound a stuck queue (accepted
+/// work, no busy worker, a live watchdog) held every risky call for as long as it lasted. 0 = no cap.
+fn queue_hold_expired() -> bool {
+    hold_run_exceeds("client.queue_hold_max_ms")
+}
+
+/// Record this hold in the continuous run and say whether the run is now longer than `cap_key` allows (0 = never).
+fn hold_run_exceeds(cap_key: &str) -> bool {
     let p = state_file("load_hold_since");
     let now = health::now_ms();
     let text = std::fs::read_to_string(&p).unwrap_or_default();
@@ -695,7 +733,7 @@ fn load_hold_expired() -> bool {
     };
     crate::discard::harmless(crate::limits::ensure_private_dir(&paths::dir())); // keep: the write below reports failure by absence
     crate::discard::logged("load_hold_since_write", crate::atomic::write(&p, format!("{since} {now}")));
-    let max = defaults::num("client.load_hold_max_ms");
+    let max = defaults::num(cap_key);
     max != 0 && now.saturating_sub(since) > max
 }
 
@@ -868,6 +906,19 @@ pub fn ctl(verb: &str) -> Option<String> {
     ctl_body(&paths::socket(), &format!("CTL {verb}\n"))
 }
 
+/// Send a control verb to the daemon of the account's own state directory only ([`paths::owner_socket`]), never one an override names.
+pub fn ctl_owner(verb: &str) -> Option<String> {
+    ctl_body(&paths::owner_socket()?, &format!("CTL {verb}\n"))
+}
+
+/// [`ctl_owner`] with its own deadline (`timeout`): a control verb whose answer runs host CLIs (the lineage Primary proof).
+pub fn ctl_owner_within(verb: &str, timeout: std::time::Duration) -> Option<String> {
+    match exchange(&paths::owner_socket()?, format!("CTL {verb}\n").as_bytes(), timeout) {
+        Exch::Reply(Kind::Ok, b) => Some(b),
+        _ => None,
+    }
+}
+
 /// The daemon's own status JSON, or what the state dir says when it is down.
 pub fn status_value() -> serde_json::Value {
     if let Some(v) = ctl("status").and_then(|s| serde_json::from_str(&s).ok()) {
@@ -978,7 +1029,7 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
     // directory, never the starting hook's own (the daemon drops the rest itself too, see `daemonenv`; doing it here as well
     // keeps the process image, as `ps` shows it, free of the session's values).
     cmd.env_clear()
-        .envs(std::env::vars().filter(|(k, _)| crate::daemonenv::kept(k)))
+        .envs(ah_core::envsnap::process_vars().filter(|(k, _)| crate::daemonenv::kept(k)))
         .current_dir(crate::daemonenv::cwd(defaults::env_var("home").map(PathBuf::from)));
     if let Some(root) = plugin_root {
         cmd.env(defaults::env_name("plugin_root"), root);
@@ -1003,16 +1054,22 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
             }
         }
     }
-    match cmd
-        .arg(defaults::text("health.serve_arg"))
+    cmd.arg(defaults::text("health.serve_arg"))
         .arg(defaults::text("health.start_reason_flag"))
         .arg(reason)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-    {
+        .stderr(Stdio::null());
+    // A daemon outlives its starter: its own session (`setsid`, which is also its own process group) so it never keeps the starter's
+    // controlling terminal, and neither do its children (the owner-call check counts a terminal as a human).
+    // SAFETY: the closure only calls setsid (async-signal-safe).
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    match cmd.spawn() {
         Ok(child) => Some(child),
         Err(e) => {
             spawn_failed(e);
@@ -1115,7 +1172,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     wait_marker(true);
     // the ack protocol only with a daemon that announced it (an older one would wait for an end-of-stream that never comes)
     let ack = defaults::num("wire.ack") == 1 && crate::wire::caps_path().exists();
-    match exchange_for(&sock, payload, cfg.deadline, if bypass { risky_window(cfg.deadline) } else { wait_window(cfg.deadline) }, ack) {
+    let exchange = exchange_for(&sock, payload, cfg.deadline, if bypass { risky_window(cfg.deadline) } else { wait_window(cfg.deadline) }, ack);
+    let queue_idle = matches!(exchange, Exch::QueueIdle(_));
+    match exchange {
         Exch::Reply(Kind::Ok, body) => {
             if !hold_wait_on_ok {
                 wait_marker(false);
@@ -1145,7 +1204,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             health::breaker_failure(cfg, &why);
             None
         }
-        Exch::Slow(why) => {
+        Exch::QueueIdle(why) | Exch::Slow(why) => {
             // nothing came within the whole window, but the daemon may have processed the request already: running the Node
             // hooks too would count the call twice, so this call fails open (the unavailable path), never to Node
             wait_marker(false);
@@ -1154,7 +1213,10 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // #910: the same continuous-run cap as a failed exchange, on every late reply (each one holds a risky guard call, and a
             // single session's late replies may never trip the streak): a daemon that stays slow past client.load_hold_max_ms with
             // no OK reply is treated as down and this call passes, so it cannot hold risky calls forever
-            if load_hold_expired() {
+            // Fresh idle beats are also consistent with a queued request: a deep queue is no reason to mark the daemon down at the usual cap,
+            // but a queue that outlasts client.queue_hold_max_ms is stuck, and the call passes (#1257). Keep the slow-streak backoff meanwhile.
+            let capped = if queue_idle { queue_hold_expired() } else { load_hold_expired() };
+            if capped {
                 clear_slow_streak();
                 mark_daemon_down(&why, "hold_expired");
             } else {
@@ -1814,12 +1876,17 @@ mod tests {
     fn an_acked_exchange_returns_the_reply_and_confirms_it_after_the_verdict_is_handed_over() {
         let _g = ACK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = scratch("ok");
+        let marker = dir.join("failopen");
+        let key = defaults::env_name("fail_open_file");
+        // SAFETY: nextest runs each case in a separate process; set before starting the peer.
+        unsafe { std::env::set_var(key, &marker) };
         let sock = dir.join("d.sock");
         let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let h = std::thread::spawn(move || {
             let (mut c, _) = l.accept().unwrap();
             let head = read_tagged(&mut c);
             std::io::Write::write_all(&mut c, &crate::wire::ack_req(7)).unwrap();
+            c.write_all(&crate::wire::fail_open_line("deadline_cut", "command", "123-4", "git-destroy")).unwrap();
             std::io::Write::write_all(&mut c, &frame::encode(Kind::Ok, "verdict")).unwrap();
             (head, read_res(&mut c))
         });
@@ -1828,6 +1895,10 @@ mod tests {
         finish_ack();
         let (head, phases) = h.join().unwrap();
         assert!(head.starts_with("V 0.1.0-w1."), "{head}");
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "reason=deadline_cut check=command request_id=123-4 command_class=git-destroy\n");
+        assert!(health::events().iter().any(|e| e.kind == "client_fail_open" && e.detail.contains("request_id=123-4")));
+        // SAFETY: the peer was joined and the test owns this environment.
+        unsafe { std::env::remove_var(key) };
         assert_eq!(phases.retries, 0);
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent file is the goal state
     }

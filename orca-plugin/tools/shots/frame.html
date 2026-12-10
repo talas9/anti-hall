@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>anti-hall panel (harness)</title>
+    <link rel="stylesheet" href="../../panel/style.css" />
+  </head>
+  <body>
+    <div id="app" class="app"></div>
+    <script type="module">
+      // A stand-in for Orca's frame API, so the real panel code runs here on sample data.
+      import { applyTokens } from './tokens.js'
+      const params = new URLSearchParams(location.search)
+      applyTokens(document, params.get('theme') === 'light' ? 'light' : 'dark')
+      const snapshot = await (await fetch(`./${['harbor', 'live'].includes(params.get('data')) ? params.get('data') : 'demo'}.json`)).json()
+      if (params.get('missing')) Object.assign(snapshot, { mode: 'live' }, { engine: { ...snapshot.engine, health: 'missing' } })
+      const store = { view: params.get('view') ?? 'simple', scope: params.get('scope') ?? 'project', readIds: ['dogfood:demo1'] }
+      const noop = () => ({ dispose() {} })
+      window.orca = {
+        storage: { get: async (k) => store[k] ?? null, set: async (k, v) => void (store[k] = v), delete: async (k) => void delete store[k], onDidChange: noop },
+        settings: { get: async () => ({}), set: async () => {}, onDidChange: noop },
+        plugin: { request: async (name) => (name === 'snapshot.get' ? snapshot : {}), on: noop },
+        host: { call: async (m) => (m === 'workspace.readContext' ? { workspaceId: params.get('focus') ?? 'w-aurora', branch: 'main', displayName: params.get('name') ?? 'aurora-checkout', terminals: [] } : null) },
+        on: noop
+      }
+      await import('../../panel/main.js')
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+      await wait(300)
+      for (const id of (params.get('open') ?? '').split(',').filter(Boolean)) document.querySelector(`[data-action="toggle-card"][data-id="${id}"]`)?.click()
+      if (params.get('quick')) document.querySelector('[data-action="toggle-quick"]')?.click()
+      if (params.get('openmsg')) document.querySelector('[data-action="toggle-msg"]')?.click()
+      const tab = params.get('tab')
+      if (tab) document.querySelector(`[data-action="tab"][data-value="${tab}"]`)?.click()
+      const search = params.get('search')
+      if (search) {
+        const input = document.querySelector('[data-action="settings-search"]')
+        input.value = search
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      await wait(100)
+      document.activeElement?.blur()
+      const scroll = params.get('scroll')
+      if (scroll) window.scrollTo(0, scroll === 'bottom' ? document.body.scrollHeight : Number(scroll))
+      document.body.dataset.ready = '1'
+      // layout check: nothing may be wider than the panel
+      document.body.dataset.overflow = String(document.documentElement.scrollWidth > document.documentElement.clientWidth || document.body.scrollWidth > document.body.clientWidth)
+    </script>
+  </body>
+</html>

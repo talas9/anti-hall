@@ -1,0 +1,61 @@
+{
+ "count": 6,
+ "has_more": false,
+ "limit": 50,
+ "meta": {
+  "window": {
+   "days": 1,
+   "from_day": 20792,
+   "to_day": 20792
+  },
+  "invocations": 488281,
+  "advisory": {
+   "claim_evidence": {
+    "fired_claim": 4412,
+    "fired_pushed": 45,
+    "rejected_source_compound": 3,
+    "rejected_source_noun": 19,
+    "suppressed_attributed": 299,
+    "suppressed_condition": 3,
+    "suppressed_future": 808,
+    "suppressed_instruction": 387,
+    "suppressed_labelled": 153,
+    "suppressed_negated": 709,
+    "suppressed_purpose": 1,
+    "suppressed_quoted": 31,
+    "suppressed_reported": 599
+   }
+  },
+  "from": "daemon",
+  "live": true
+ },
+ "offset": 0,
+ "rows": [
+  {
+   "name": "advise",
+   "value": 4848
+  },
+  {
+   "name": "allow",
+   "value": 477006
+  },
+  {
+   "name": "block",
+   "value": 453
+  },
+  {
+   "name": "error",
+   "value": 29
+  },
+  {
+   "name": "skip",
+   "value": 5745
+  },
+  {
+   "name": "timeout",
+   "value": 200
+  }
+ ],
+ "source": "outcomes",
+ "total": 6
+}

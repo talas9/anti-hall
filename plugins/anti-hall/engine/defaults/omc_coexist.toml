@@ -59,7 +59,7 @@ value = "{tool} of a new handover outside .anti-hall/handovers/ is not allowed."
 
 [edit_guard.msg_foreign_why]
 doc = "Why a handover outside anti-hall's handover folder is blocked."
-value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and the index find them; no other folder is read."
+value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume finds them."
 
 [edit_guard.msg_foreign_instead]
 doc = "What to do instead ({path} is the repository-relative path of this session's next handover; the absolute path is in the saved details). Kept under 115 characters with a full session id, or the visible line falls back to the details link."
@@ -258,6 +258,133 @@ value = "edit-guard"
 [metric.usage_snapshot_stale]
 doc = "Usage readings ignored because the snapshot was older than ctxbudget.usage_max_stale_ms (GH #981), by reader."
 value = { kind = "counter", unit = "readings", labels = ["reader"] }
+
+[metric.usage_state_total]
+doc = "Changes of the usage source state of a session, by state (fresh, stale, unavailable, unknown) and reason. The first reading of a session counts."
+value = { kind = "counter", unit = "transitions", labels = ["state", "reason"] }
+
+
+[metric.usage_unjudged_total]
+doc = "Usage readings a guard could not judge and so did not act on (the guard still allows), by reader, state and reason: stale, unavailable, or a bucket the snapshot does not hold (unknown)."
+value = { kind = "counter", unit = "readings", labels = ["reader", "state", "reason"] }
+
+
+[usage_state.fresh]
+doc = "Usage source state: the freshest snapshot is within ctxbudget.usage_max_stale_ms."
+value = "fresh"
+
+
+[usage_state.stale]
+doc = "Usage source state: a snapshot exists but is older than ctxbudget.usage_max_stale_ms, or of unknown age."
+value = "stale"
+
+
+[usage_state.unavailable]
+doc = "Usage source state: no source file exists, or none can be read as a snapshot."
+value = "unavailable"
+
+
+[usage_state.unknown]
+doc = "Usage state of a reading that cannot be judged: a bucket the snapshot does not hold (never counted as 0%); reserved for a source of another account."
+value = "unknown"
+
+
+[usage_state.reason_ok]
+doc = "Reason of the fresh state."
+value = "within_max_age"
+
+
+[usage_state.reason_older]
+doc = "Reason of the stale state: the snapshot is older than ctxbudget.usage_max_stale_ms."
+value = "older_than_max"
+
+
+[usage_state.reason_no_age]
+doc = "Reason of the stale state: the snapshot has neither a timestamp nor a modification time."
+value = "no_timestamp"
+
+
+[usage_state.reason_no_source]
+doc = "Reason of the unavailable state: none of the source files exists."
+value = "no_source_file"
+
+
+[usage_state.reason_unreadable]
+doc = "Reason of the unavailable state: a source file exists but is too big, not JSON or holds no data object."
+value = "unreadable"
+
+
+[usage_state.reason_missing_bucket]
+doc = "Reason of the unknown state of one bucket: the snapshot holds no percentage for it."
+value = "missing_bucket"
+
+
+[usage_state.lc_auto_mode]
+doc = "The limitConserve.mode value that reads the usage snapshot (on and off need no reading)."
+value = "auto"
+
+
+[usage_state.dedupe_key]
+doc = "Key of the session's usage-state memory ({key, told, n}) in the emit-dedupe state file. The memory lives in that file, so turning emit dedupe off (guards.emitDedupe off, or context.dedupeWindowMin 0) drops the usage notice AND the usage_state_total transition count: with no memory there is no change to detect."
+value = "usage_state"
+
+[usage_state.max_notices]
+doc = "The most usage-source notices one session is told, however often the state changes. Counted per session in the usage-state memory."
+value = 5
+min = 1
+max = 1000
+
+
+[usage_state.guard_name]
+doc = "Name of the usage-source notice in its message."
+value = "usage-source"
+
+
+[usage_state.msg_notice]
+doc = "The notice when a guard would have acted but the usage source cannot be judged, told once per state change of a session. Placeholders: {state}, {reason}, {age}, {paths} (the source files), {guards} (the guards that cannot judge)."
+value = "Usage is {state} ({reason}, reading {age}; sources: {paths}). Guards that would have acted on it ({guards}) cannot judge it, so no usage limit applies right now."
+
+
+[usage_state.msg_form]
+doc = "The layout of the usage-source line (not the guard-message form, which cuts its claim at 115 characters: this one names the source files whole). Placeholders: {icon}, {name}, {what}, {why}."
+value = "{icon} {name}: {what} {why}"
+
+[usage_state.msg_why]
+doc = "Why the usage-source notice matters."
+value = "Nothing is blocked on an unknown reading; a refreshed source (the statusline or OMC usage cache) restores the limits."
+
+
+[usage_state.msg_age]
+doc = "The age of the newest usage reading in the notice; {n} the whole minutes."
+value = "{n} min old"
+
+
+[usage_state.msg_age_none]
+doc = "The age in the notice when no usage reading exists or its age is unknown."
+value = "age unknown"
+
+
+[usage_state.age_unit_ms]
+doc = "Milliseconds in the unit the notice shows the age of the usage reading in (minutes)."
+value = 60000
+unit = "ms"
+min = 1
+
+
+[usage_state.join]
+doc = "Text between names in the usage-source notice (paths, guards)."
+value = ", "
+
+
+[usage_state.line_join]
+doc = "Text between the lines of one up-front notice when the switch line and the usage-source line come together."
+value = "\n"
+
+
+[doctor_msg.usage_state]
+doc = "The usage source state, one line in doctor. Placeholders: {state}, {reason}, {age}, {paths}."
+value = "Usage source is {state} ({reason}); newest reading {age}; sources: {paths}."
+
 
 [statusline.usage_snapshot_min_ms]
 doc = "Least time between two writes of the usage snapshot by the statusline (it is drawn far more often)."

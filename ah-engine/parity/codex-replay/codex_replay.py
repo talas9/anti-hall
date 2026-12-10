@@ -16,11 +16,27 @@ of one pristine sandbox, so no side sees state the other wrote and the real HOME
 library only; this is measurement tooling, not part of the shipped plugin.
 """
 import argparse, collections, json, os, random, re, shutil, subprocess, sys, time
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # older Python: a minimal reader for the one list this tool needs (see env_allow)
+    tomllib = None
 
 HOME = os.path.expanduser('~')
 CODEX_EVENTS = {'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'PreCompact', 'PostCompact', 'SubagentStart', 'SubagentStop', 'Stop'}
 PATCH_FILE = re.compile(r'^\*\*\* (Add|Update|Delete) File: (.+)$', re.M)
 PATCH_MOVE = re.compile(r'^\*\*\* Move to: (.+)$', re.M)
+
+
+def env_allow(path):
+    """`test.engine_env_allow` from the plugin's engine.toml (tomllib on Python 3.11+, a small reader of that one list otherwise)."""
+    with open(path, 'rb') as f:
+        raw = f.read()
+    if tomllib:
+        return tomllib.loads(raw.decode())['test']['engine_env_allow']['value']
+    m = re.search(r'^\[test\.engine_env_allow\]\s*$.*?^value\s*=\s*\[(.*?)\]', raw.decode(), re.M | re.S)
+    if not m:
+        sys.exit('codex_replay: test.engine_env_allow not found in ' + path)
+    return re.findall(r'"([^"]*)"', m.group(1))
 
 
 def args():
@@ -298,13 +314,13 @@ def run(a):
     os.makedirs(home + '/.anti-hall')
     os.makedirs(home + '/.claude')
     os.makedirs(home + '/.codex')  # a scratch .codex: the real ~/.codex is never touched
-    env = dict(os.environ)
+    # Both sides replay the same fixture. A live host session must not identify either child.
+    allowed = env_allow(os.path.join(plugin, 'engine/defaults/engine.toml'))
+    env = {k: os.environ[k] for k in allowed if k in os.environ}
+    env.setdefault('PATH', os.defpath)
     env.update(HOME=home, ANTIHALL_INGEST_DRY_RUN='1', NODE_NO_WARNINGS='1', PLUGIN_ROOT=plugin, CLAUDE_PLUGIN_ROOT=plugin)
-    for k in ('CLAUDE_CONFIG_DIR', 'AH_ENGINE_FALLBACK', 'OMC_STATE_DIR', 'CODEX_HOME'):
-        env.pop(k, None)
-    if not a.keep_devswarm:
-        for k in [k for k in env if k.startswith('DEVSWARM_')]:
-            env.pop(k)
+    if a.keep_devswarm:
+        env.update((k, v) for k, v in os.environ.items() if k.startswith('DEVSWARM_'))
     table = rows(plugin)
     if side == 'engine':
         st = '%s/state%s-engine' % (work, a.tag)

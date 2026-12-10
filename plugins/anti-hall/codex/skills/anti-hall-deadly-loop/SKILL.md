@@ -64,7 +64,7 @@ Round structure:
    unconfigured, or erroring → no groups, exit 0 — dedup by hand as before.
 5. Fix confirmed P0/P1 issues in scoped waves.
 6. Re-run the full three-lens round after any code change.
-7. Stop only when a non-degraded round has zero unadjudicated P0/P1 blockers and no new P0s or P1s.
+7. Stop only when a non-degraded round has zero unadjudicated P0/P1 blockers and no new P0s or P1s (or the hard cap, see Iteration caps).
 8. On convergence, write an advisory audit record to
    `~/.anti-hall/approvals/<repo>@<HEAD-sha>.json` — fields: `repo`, `sha`,
    `timestamp`, `roundTrend` (NEW confirmed P0/P1 count per round), `seatVerdicts`,
@@ -100,6 +100,15 @@ with the stated reason "same-model agents share systematic blind spots":
 Treat this file's all-**frontier**-category roster as the Codex-only floor, not the goal.
 For L-tier hard-risk work, use the opt-in escalation below to recover one
 cross-model seat.
+
+## Iteration caps (soft 10 / hard 15)
+
+The convergence loop (three-lens round, fix wave, re-run, "until zero NEW P0/P1 blockers") MUST be bounded: a loop that never converges is itself a failure signal, not a reason to keep grinding silently.
+
+- **SOFT CAP = 10 rounds.** When you reach round 10 without convergence, STOP and checkpoint with the user (the Claude port uses `AskUserQuestion`; on Codex ask in plain text): **continue** (keep iterating), **stop** (accept current state and report outstanding P0s/P1s), or **change scope** (narrow the target / split the work). Do NOT keep looping silently past this point.
+- **HARD CAP = 15 rounds.** At round 15, force-stop unconditionally, even if not converged. Report the remaining NEW P0s/P1s, the per-round trend, and why convergence was not reached. No further automatic rounds.
+
+Soft = ask the user what to do; hard = force-stop regardless. If the trend is not monotonically decreasing well before the soft cap, treat that as a process bug (rediscovery / scope too broad) and fix the process rather than burning rounds.
 
 ## Optional cross-model escalation (L-tier hard-risk work only)
 

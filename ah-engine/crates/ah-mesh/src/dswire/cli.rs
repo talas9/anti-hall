@@ -62,7 +62,7 @@ fn fail(p: &Parsed, msg: String, code: i32) -> i32 {
 
 /// A one-shot state read: detect, then derive the state once. `None` when DevSwarm is absent or the layer is off.
 fn one_shot(home: &Path) -> Option<Rt> {
-    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let env: std::collections::HashMap<String, String> = ah_core::envsnap::process_vars().collect();
     let rt = crate::devswarm_rt::start(home, &env)?;
     rt.run_live(Cause::Startup, None, None);
     Some(rt)

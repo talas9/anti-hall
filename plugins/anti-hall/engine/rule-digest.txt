@@ -34,6 +34,7 @@ ask_guard.primary_deny_setting	- ask_guard.primary_deny: the Primary never block
 	- burn.msg: this tool call is paused after work with no recorded outcome.
 	- burn.waste: this tool call is paused after repeated work with no outcome.
 claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching check run this turn.
+claim_evidence.sw_claim	- claim_evidence.push_failed: the last push failed, but the reply calls the work done.
 claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called done, but CI and merge state were never checked.
 	- codex_handover.avail_note: Codex unavailable until ... (...).
 	- codex_handover.avail: Codex binary detected on PATH (per a SessionStart PATH probe).
@@ -52,6 +53,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_consuming: `...` consumes the host's message queue.
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
+	- command.hostcmd_interrupt: `...` is blocked for this agent.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.
@@ -145,6 +147,7 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- edit_guard.read_only: ... is a read-only role: the ... call was stopped.
 	- edit_guard.cap: ... of ... lines is over the ...-line limit for the main thread at ...% usage.
 transcript_protect.sw	- transcript_protect.write: that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent.
+transcript_protect.sw	- transcript_protect.record_write: that write to the install record or a host hook file was stopped: only installers write them.
 	- inbox_read.inbox: reading the raw DevSwarm inbox file directly is blocked.
 	- devswarm_comms.main: target "main" points back to this session.
 	- devswarm_comms.block: target "..." belongs to a DevSwarm workspace.
@@ -158,8 +161,8 @@ transcript_protect.sw	- transcript_protect.write: that write to a session transc
 task_window.setting	- task_window.format: task subject "..." is not `T-<n> [P<0-3>] title`.
 task_window.setting	- task_window.dup: T-... is already "...".
 task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
-task_window.setting	- task_window.full_unsaved: window full (.../...): T-... could not be saved to the backlog.
 task_window.setting	- task_window.existing: T-... already has a saved native task record.
+task_window.setting	- task_window.live_as: T-... is live as T-....
 task_window.setting	- task_window.ranked: T-... is active; ... task(s) saved in backlog after priority ranking.
 task_window.setting	- task_window.projection_failed: Task store saved; native window update is pending. Run ... to retry.
 task_window.setting	- task_window.projection_foreign: Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact.
@@ -170,6 +173,8 @@ task_window.setting	- task_window.save_failed: T-... could not be saved to the b
 task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet.
 task_window.setting	- task_window.import: resumed list not imported from ....
 task_window.setting	- task_window.backlog_dup: a backlog line already exists (task ...).
+task_window.setting	- task_window.backlog_unsaved: T-... could not be saved to the backlog store (the write failed; window .../...).
+task_window.setting	- task_window.save_failed_window: T-... was not saved to the task store (the write failed; window .../...); the create goes through unsaved.
 	- cache_wait.bash: this call waits ..., past the ...s cache limit: ....
 	- cache_wait.tool: ... waits ... in one call, past the ...s cache limit.
 	- edit_guard.foreign: ... of a new handover outside .anti-hall/handovers/ is not allowed.
@@ -192,7 +197,7 @@ roles.sw_note_short	- roles.note_short: a subagent is told its role and where th
 - git.force_push: a force push was stopped. Rewriting published history should be a deliberate human decision. push without rewriting published history.
 - git.commit_credit: commit has an AI co-author line. Commits in this setup carry no AI co-author line. remove the Co-Authored-By line and commit again.
 - edit_guard.msg: ... is not allowed: the ... does not edit files directly.
-- api_guard_v1.msg: this edit references APIs missing from the installed runtime. These attributes are absent from the real module/object; they look like fabrications. verify the API names and correct the references.
+- api_guard_v1.msg: this edit references APIs missing from the installed runtime. Absent from the real module/object; they look like fabrications. verify the API names and correct the references.
 - speculation_guard.msg: your reply makes an unverified claim ("..."). Unverified claims read as facts. verify the claim or label it unverified.
 - coordinator_work.block: this step was stopped after repeated main-thread shell steps that change files or repo state. Too much hands-on work in the main thread. Not a question for the user; it clears in about ... min. hand the remaining work to a helper agent.
 - model_routing.row1: routine execution was assigned to a flagship model. Execution work needs an explicit cheap model. use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else model:'haiku' ('sonnet' for code).

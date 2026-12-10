@@ -20,7 +20,7 @@ use crate::{defaults, sql};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Row, params};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -472,6 +472,31 @@ impl MeshReader {
         Ok(out)
     }
 
+    /// The mesh seqs some row answers by an explicit `send --reply-to` link (GH #1303), in one pass over the store. A store from before the
+    /// link column has none.
+    pub fn replied_seqs(&self) -> HashSet<i64> {
+        let Ok(mut st) = self.conn.prepare_cached(sql::MESH_REPLIED_SEQS) else { return HashSet::new() };
+        let Ok(rows) = st.query_map([], |r| r.get::<_, i64>(0)) else { return HashSet::new() };
+        rows.flatten().collect()
+    }
+
+    /// How many of the direct rows of `id` that need a reply are still owed: those of an archived box, from an archived sender or
+    /// already answered by a `--reply-to` link are not. A read-time filter over [`needs_reply`](Self::needs_reply); nothing is stored,
+    /// so unarchiving a workspace owes its replies again.
+    pub fn owed_replies(&self, id: &str, archived: &HashSet<String>, replied: &HashSet<i64>) -> Res<u64> {
+        let by_archived = defaults::num("mesh.mail_clear_archived") == 1;
+        if by_archived && archived.contains(id) {
+            return Ok(0);
+        }
+        let by_link = defaults::num("mesh.mail_clear_replied") == 1;
+        Ok(self
+            .needs_reply(id)?
+            .iter()
+            .filter(|r| !(by_archived && r.get("sender").and_then(Value::as_str).is_some_and(|s| archived.contains(s))))
+            .filter(|r| !(by_link && r.get("storeSeq").and_then(Value::as_i64).is_some_and(|q| replied.contains(&q))))
+            .count() as u64)
+    }
+
     /// The first `mesh.preview_chars` characters of the body of each named needs-reply row (Node's
     /// `needsReplyPreviews`), keyed by the row's mesh seq.
     pub fn needs_reply_previews(&self, id: &str, seqs: &[i64]) -> Res<Map<String, Value>> {
@@ -759,6 +784,41 @@ fn project_store(p: &Parsed, verb: &str, id: Option<&str>) -> Result<String, i32
     local.map(|l| l.to_string_lossy().into_owned()).ok_or_else(|| fail_text(p, &defaults::render("msg.err_mesh_no_project", &[("cwd", &inv.cwd)])))
 }
 
+/// The roster's view of the project's workspaces for the unread verb, read through a read-only handle: no store is created, migrated or
+/// written. `None`: no project store or no roster, so every box reads as live-unknown.
+fn project_mail(db: &str) -> Option<std::collections::HashMap<String, crate::meshw::mailstate::WsMail>> {
+    let inv = crate::meshw::inv_from_process(None)?;
+    let key = crate::meshw::ident::resolve_context(&inv.cwd, true).ok()?.repo_key?;
+    let st = crate::meshw::store::MeshStore::open_read_only(Path::new(db)).ok()?;
+    crate::meshw::mailstate::states(&inv, &key, &st).ok()
+}
+
+/// One `mesh unread` row: the counts plus `live`, `archived` and `title` (null when the roster could not say). The unread of an archived
+/// box is not counted as unread (`archivedUnread` carries it) while `mesh.mail_exclude_archived` is on, and `needsReply` counts only
+/// the replies still owed. Pure: no row is touched.
+fn unread_row(u: Unread, owed: u64, mail: Option<&std::collections::HashMap<String, crate::meshw::mailstate::WsMail>>) -> Value {
+    let ws = mail.and_then(|m| m.get(&u.id));
+    let archived = ws.map(|w| w.archived);
+    let mut row = u.to_json();
+    let Some(o) = row.as_object_mut() else { return row };
+    let held = archived == Some(true) && crate::meshw::mailstate::exclude_archived();
+    o.insert("archivedUnread".into(), Value::from(if held { u.unread } else { 0 }));
+    if held {
+        o.insert("unread".into(), Value::from(0));
+    }
+    o.insert("needsReply".into(), Value::from(owed));
+    o.insert("archived".into(), archived.map_or(Value::Null, Value::from));
+    o.insert("live".into(), archived.map_or(Value::Null, |a| Value::from(!a)));
+    o.insert("title".into(), ws.and_then(|w| w.title.clone()).map_or(Value::Null, Value::from));
+    row
+}
+
+/// Whether the store path is absent for certain (`NotFound`). A dangling symlink or any other metadata error is not "empty": it falls
+/// through to the open, which reports it.
+fn store_not_created(db: &str) -> bool {
+    matches!(std::fs::symlink_metadata(db), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// `ah-engine mesh <verb>`: see `cmd.mesh` in the command registry.
 pub fn run_cmd(p: &Parsed) -> i32 {
     // Without `--db` the words after `mesh` are a `devswarm.js` argv (D45 stage 2, `crate::meshw`).
@@ -783,6 +843,16 @@ pub fn run_cmd(p: &Parsed) -> i32 {
         let Some(db) = flag(p, "db") else { return usage(p) };
         db
     };
+    // the project's own store not created yet (no mail was ever sent or registered): nothing is unread, an empty result in the normal shape
+    if own_store && verb == "unread" && store_not_created(&db) {
+        let v = Value::Array(Vec::new());
+        crate::discard::harmless(if p.json {
+            writeln!(std::io::stdout(), "{v}")
+        } else {
+            writeln!(std::io::stdout(), "{}", crate::clidata::human(&json!({"unread": v})))
+        }); // keep: a closed stdout leaves nobody to tell
+        return 0;
+    }
     let reader = match MeshReader::open(Path::new(&db)) {
         Ok(r) => r,
         Err(e) => return fail(p, &e),
@@ -797,8 +867,21 @@ pub fn run_cmd(p: &Parsed) -> i32 {
             Ok(())
         }
         "unread" => {
-            let rows: Res<Vec<Value>> = reader.workspace_ids().iter().map(|id| reader.unread(id).map(|u| u.to_json())).collect();
-            let v = Value::Array(rows?);
+            // the project's own store: ask the roster who is archived (read-only) and filter at read time; an explicit `--db` reads as stored
+            let v = if own_store {
+                let mail = project_mail(&db);
+                let archived = crate::meshw::mailstate::archived_ids(mail.as_ref());
+                let replied = reader.replied_seqs();
+                let rows: Res<Vec<Value>> = reader
+                    .workspace_ids()
+                    .iter()
+                    .map(|id| reader.unread(id).and_then(|u| reader.owed_replies(id, &archived, &replied).map(|o| unread_row(u, o, mail.as_ref()))))
+                    .collect();
+                Value::Array(rows?)
+            } else {
+                let rows: Res<Vec<Value>> = reader.workspace_ids().iter().map(|id| reader.unread(id).map(|u| u.to_json())).collect();
+                Value::Array(rows?)
+            };
             crate::telemetry::emit::add_items(v.as_array().map_or(0, |a| a.len() as u64));
             crate::discard::harmless(if p.json { writeln!(out, "{v}") } else { writeln!(out, "{}", crate::clidata::human(&json!({"unread": v}))) }); // keep: a closed stdout leaves nobody to tell
             Ok(())
@@ -850,6 +933,22 @@ pub fn run_cmd(p: &Parsed) -> i32 {
 mod tests {
     use super::*;
 
+    /// GH #1314 P2-1: only a path that is absent (`NotFound`) takes the empty-unread shortcut; a dangling symlink at the store path is an
+    /// error the open reports, never a silent empty result.
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_symlink_store_path_is_an_error_not_an_empty_unread() {
+        let dir = crate::testtmp::path(format!("ah-mesh-symlink-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale directory of an earlier run of this test
+        std::fs::create_dir_all(&dir).unwrap();
+        let absent = dir.join("absent.db");
+        assert!(store_not_created(absent.to_str().unwrap()), "a missing path is the empty case");
+        let link = dir.join("dangling.db");
+        std::os::unix::fs::symlink(dir.join("nowhere.db"), &link).unwrap();
+        assert!(!store_not_created(link.to_str().unwrap()), "a dangling symlink is not an absent store");
+        assert!(MeshReader::open(&link).is_err(), "the open reports the dangling store path");
+    }
+
     /// A store in Node's schema with `n` messages of workspace `w`, each body `len` bytes.
     fn store(n: usize, len: usize) -> (PathBuf, MeshReader) {
         let dir = crate::testtmp::path(format!("ah-mesh-unit-{}-{n}-{len}", std::process::id()));
@@ -868,6 +967,131 @@ mod tests {
         drop(c);
         let r = MeshReader::open(&db).unwrap();
         (dir, r)
+    }
+
+    /// A real store (the writer's schema, `reply_to_seq` included) at a fresh directory, with `(partition, sender, ts, needs_reply)` direct rows
+    /// and, last, the rows that answer by link: `(partition, sender, ts, replies_to_seq)`. Returns the directory and the file.
+    fn mail_store(tag: &str, asks: &[(&str, &str, i64)], answers: &[(&str, &str, i64, i64)]) -> (PathBuf, PathBuf) {
+        use crate::meshw::store::{MeshRow, MeshStore};
+        defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("ah-mesh-mail-{tag}-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale directory of an earlier run of this test
+        let db = dir.join("devswarm.db");
+        let st = MeshStore::open(&db).unwrap();
+        let row = |to: &str, from: &str, ts: i64, ask: bool| MeshRow {
+            workspace_id: to.into(),
+            ts,
+            hash: Some(format!("{to}-{from}-{ts}")),
+            body: "b".into(),
+            sender: Some(from.into()),
+            recipient: Some(to.into()),
+            mtype: Some("direct".into()),
+            needs_reply: ask,
+            ..MeshRow::default()
+        };
+        for (to, from, ts) in asks {
+            st.append_mesh_row_with(&row(to, from, *ts, true), None, None, None, None).unwrap();
+        }
+        for (to, from, ts, re) in answers {
+            st.append_mesh_row_with(&row(to, from, *ts, false), None, None, None, Some(*re)).unwrap();
+        }
+        (dir, db)
+    }
+
+    fn set(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|i| i.to_string()).collect()
+    }
+
+    #[test]
+    fn an_archive_then_unarchive_round_trip_restores_the_owed_replies_and_the_unread() {
+        let (dir, db) = mail_store("roundtrip", &[("b", "a", 100), ("a", "gone", 110)], &[]);
+        let r = MeshReader::open(&db).unwrap();
+        let (none, no_links) = (HashSet::new(), HashSet::new());
+        assert_eq!((r.owed_replies("b", &none, &no_links).unwrap(), r.owed_replies("a", &none, &no_links).unwrap()), (1, 1), "live: both owed");
+        let archived = set(&["b", "gone"]);
+        assert_eq!(
+            (r.owed_replies("b", &archived, &no_links).unwrap(), r.owed_replies("a", &archived, &no_links).unwrap()),
+            (0, 0),
+            "archived recipient and sender: none owed"
+        );
+        assert_eq!(
+            (r.owed_replies("b", &none, &no_links).unwrap(), r.owed_replies("a", &none, &no_links).unwrap()),
+            (1, 1),
+            "unarchived: owed again, nothing was stored"
+        );
+        let u = r.unread("b").unwrap();
+        let hold = std::collections::HashMap::from([("b".to_string(), crate::meshw::mailstate::WsMail { archived: true, title: None })]);
+        let held = unread_row(u.clone(), 0, Some(&hold));
+        assert_eq!((held["unread"].as_u64(), held["archivedUnread"].as_u64()), (Some(0), Some(1)));
+        let live = std::collections::HashMap::from([("b".to_string(), crate::meshw::mailstate::WsMail { archived: false, title: None })]);
+        let back = unread_row(u, 1, Some(&live));
+        assert_eq!((back["unread"].as_u64(), back["archivedUnread"].as_u64(), back["needsReply"].as_u64()), (Some(1), Some(0), Some(1)));
+        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: test cleanup
+    }
+
+    #[test]
+    fn only_an_explicit_reply_link_answers_a_question() {
+        // a asks b (seq 1); b later writes a something unrelated (seq 2); a second question a -> b (seq 3) is answered by a link (seq 4)
+        let (dir, db) = mail_store("link", &[("b", "a", 100), ("a", "b", 200), ("b", "a", 300)], &[("a", "b", 400, 3)]);
+        let r = MeshReader::open(&db).unwrap();
+        let replied = r.replied_seqs();
+        assert_eq!(replied, [3_i64].into(), "the one link");
+        let none = HashSet::new();
+        assert_eq!(
+            r.owed_replies("b", &none, &replied).unwrap(),
+            1,
+            "the unrelated message from b did not clear a's first question; the linked one is answered"
+        );
+        assert_eq!(r.needs_reply("b").unwrap().len(), 2, "needs_reply (and so dump) still lists both rows as stored");
+        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: test cleanup
+    }
+
+    #[test]
+    fn the_read_side_never_writes_the_store() {
+        use crate::meshw::store::MeshStore;
+        let (dir, db) = mail_store("readonly", &[("b", "a", 100)], &[("a", "b", 200, 1)]);
+        let before = (std::fs::metadata(&db).unwrap().modified().unwrap(), std::fs::metadata(&db).unwrap().len());
+        let tables = |c: &Connection| -> Vec<String> {
+            let mut st = c.prepare("SELECT name FROM sqlite_master ORDER BY name").unwrap();
+            st.query_map([], |r| r.get::<_, String>(0)).unwrap().flatten().collect()
+        };
+        let tables_before = tables(&Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap());
+        let st = MeshStore::open_read_only(&db).unwrap();
+        for id in st.reader().workspace_ids() {
+            st.reader().unread(&id).unwrap();
+            st.reader().owed_replies(&id, &set(&["a"]), &st.reader().replied_seqs()).unwrap();
+        }
+        assert!(st.reader().conn().execute("INSERT INTO messages (workspace_id, ts) VALUES ('x', 1)", []).is_err(), "the handle is read-only");
+        drop(st);
+        let after = (std::fs::metadata(&db).unwrap().modified().unwrap(), std::fs::metadata(&db).unwrap().len());
+        assert_eq!(before, after, "store mtime and size unchanged");
+        assert_eq!(tables_before, tables(&Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()), "no table appeared");
+        assert!(!tables_before.iter().any(|t| t == "needs_reply_cleared"));
+        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: test cleanup
+    }
+
+    #[test]
+    fn a_store_from_before_the_link_column_reads_with_no_replies_answered() {
+        let (dir, r) = store(2, 5);
+        assert!(r.replied_seqs().is_empty(), "no reply_to_seq column: an empty set, not an error");
+        assert_eq!(r.owed_replies("w", &HashSet::new(), &HashSet::new()).unwrap(), 0);
+        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: test cleanup
+    }
+
+    #[test]
+    fn an_archived_box_is_not_counted_unread_and_a_live_box_is_unchanged() {
+        use crate::meshw::mailstate::WsMail;
+        let u = Unread { id: "w".into(), count: 3, cursor: 0, unread: 3, needs_reply: 2, last: Value::Null, readers: Vec::new() };
+        let archived = std::collections::HashMap::from([("w".to_string(), WsMail { archived: true, title: Some("Old".into()) })]);
+        let row = unread_row(u.clone(), 0, Some(&archived));
+        assert_eq!((row["unread"].as_u64(), row["archivedUnread"].as_u64()), (Some(0), Some(3)), "kept apart, not dropped");
+        assert_eq!((row["archived"].as_bool(), row["live"].as_bool(), row["title"].as_str()), (Some(true), Some(false), Some("Old")));
+        let row = unread_row(u.clone(), 2, None);
+        assert_eq!(
+            (row["unread"].as_u64(), row["live"].clone(), row["needsReply"].as_u64()),
+            (Some(3), Value::Null, Some(2)),
+            "no roster: counted as before, state unknown"
+        );
     }
 
     #[test]

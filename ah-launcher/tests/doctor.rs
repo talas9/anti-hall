@@ -45,6 +45,7 @@ impl Kit {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .env("AH_WRAPPER_TEST", "1")
             .arg("--plugin-root")
             .arg(&self.e.root)
@@ -665,6 +666,12 @@ fn builtin_doctor_reports_retired_files_and_bytes_without_pruning_or_following_l
     std::os::unix::fs::symlink("owner.txt", retired.join("link")).unwrap();
     let (_, out) = k.doctor(&["--builtin"]);
     assert!(out.contains("2 retained files, 18 bytes"), "{out}");
-    assert_eq!(std::fs::read_to_string(retired.join("owner.txt")).unwrap(), "user work");
-    assert_eq!(std::fs::read_link(retired.join("link")).unwrap(), PathBuf::from("owner.txt"));
+    assert_eq!(
+        std::fs::read_to_string(retired.join("owner.txt")).unwrap(),
+        "user work"
+    );
+    assert_eq!(
+        std::fs::read_link(retired.join("link")).unwrap(),
+        PathBuf::from("owner.txt")
+    );
 }

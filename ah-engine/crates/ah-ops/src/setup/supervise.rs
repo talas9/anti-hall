@@ -41,7 +41,7 @@ fn kickstart_argv(m: Manager) -> Vec<String> {
 fn unit_matches_client(home: &Path, m: Manager) -> bool {
     let prefix = defaults::text("units.kickstart_env_prefix");
     let keep = defaults::list("units.kickstart_env_keep");
-    if std::env::vars().any(|(k, _)| k.starts_with(prefix) && !keep.contains(&k.as_str())) {
+    if ah_core::envsnap::process_vars().any(|(k, _)| k.starts_with(prefix) && !keep.contains(&k.as_str())) {
         return false;
     }
     let files = units::engine_files_with(m, home, &engine_exe(home), true);

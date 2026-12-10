@@ -55,7 +55,9 @@ fn panic_is_caught_and_fails_open_with_one_stderr_line() {
 fn no_event_argument_fails_open() {
     let env = Env::new("noevent");
     let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_ah-hook"));
-    c.env_clear().env("HOME", &env.home);
+    c.env_clear()
+        .env("HOME", &env.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1");
     let o = env.run_with(c, |_| {});
     assert_eq!(o.code, 0);
     assert!(o.out.is_empty());
@@ -536,6 +538,7 @@ fn many_concurrent_cold_start_hooks_ask_for_one_daemon_start() {
             c.env_clear()
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOME", &home)
+                .env("AH_ENGINE_TEST_HOOKS", "1")
                 .env("AH_WRAPPER_TEST", "1")
                 .env("AH_ENGINE_BIN", &engine_path)
                 .arg("PreToolUse")
@@ -695,18 +698,32 @@ fn the_failure_path_appends_a_bounded_log_line() {
 #[test]
 fn a_fail_open_the_engine_reported_in_its_reply_is_counted_and_logged() {
     let env = Env::new("foreply");
-    // the engine client appends `reason=.. check=..` to the file the launcher named when the daemon's reply was a fail-open
+    // A rolling upgrade can deliver either marker format. Keep the daemon ID when supplied.
     let e = env.script(
         "fo.sh",
-        "cat >/dev/null\nprintf 'reason=deadline_cut check=agent-scan\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0",
+        "cat >/dev/null\nprintf 'reason=deadline_cut check=agent-scan\\nreason=deadline_cut check=command request_id=123-4 command_class=git-destroy\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0",
     );
-    let o = env.run("UserPromptSubmit", PAYLOAD, Some(&e), &[]);
+    let o = env.run(
+        "PreToolUse",
+        br#"{"tool_name":"Bash","tool_input":{"command":"git stash clear"}}"#,
+        Some(&e),
+        &[],
+    );
     assert_eq!(o.code, 0, "{}", o.err);
+    let log = env.log();
+    let legacy = log
+        .lines()
+        .find(|l| l.contains("engine_fail_open") && l.contains("check=agent-scan"))
+        .unwrap();
     assert!(
-        env.log().contains("engine_fail_open") && env.log().contains("reason=deadline_cut"),
-        "{}",
-        env.log()
+        legacy.contains("request_id=") && legacy.ends_with("command_class=git-destroy"),
+        "{legacy}"
     );
+    assert!(
+        log.contains("check=command request_id=123-4 command_class=git-destroy"),
+        "{log}"
+    );
+    assert!(!log.contains("stash clear"), "{log}");
     // and nothing is left behind in the run directory
     let quiet = env.script(
         "quiet.sh",
@@ -718,6 +735,31 @@ fn a_fail_open_the_engine_reported_in_its_reply_is_counted_and_logged() {
         env.log(),
         before,
         "a call that did not fail open adds nothing to the log"
+    );
+}
+
+#[test]
+fn fail_open_markers_follow_the_shipped_template_and_empty_class() {
+    let env = Env::new("custom-marker");
+    env.edit_toml("wire.toml", |text| text.replace("value = \"none\"", "value = \"read\"")
+        .replace("reason={reason} check={check} request_id={request_id} command_class={command_class}",
+                 "why={reason} guard={check} id={request_id} class={command_class}"));
+    let custom = env.script("custom-fo.sh",
+        "cat >/dev/null\nprintf 'guard=command why=busy id=42\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0");
+    let result = env.run(
+        "PreToolUse",
+        br#"{"tool_name":"Bash","tool_input":{"command":"git status"}}"#,
+        Some(&custom),
+        &[],
+    );
+    assert_eq!(result.code, 0);
+    assert!(
+        env.log()
+            .contains("why=busy guard=command id=42 class=read"),
+        "{} {} {}",
+        env.log(),
+        result.err,
+        env.diag()
     );
 }
 
@@ -793,7 +835,7 @@ fn selftest_fails_for_each_kind_of_insanity() {
         None,
         &[],
     );
-    c.env("HOME", &long);
+    c.env("HOME", &long).env("AH_ENGINE_TEST_HOOKS", "1");
     let o = e3.run_with(c, |_| {});
     assert_eq!(o.code, 1);
     assert!(o.err.contains("FAIL socket"), "{}", o.err);
@@ -997,15 +1039,25 @@ fn a_late_wait_past_the_outer_bound_is_shortened_so_the_fallback_runs_inside_it(
     // 9000 ms asked in a 3000 ms bound: cut by 3000 - 400 (two graces) - 500 (the wall margin), never at the bound
     let (env, o) = run("late-cut", "9000");
     assert_eq!(o.code, 0, "{}", o.err);
-    assert!(!o.err.contains("time limit"), "the fallback ran, not the backstop: {}", o.err);
+    assert!(
+        !o.err.contains("time limit"),
+        "the fallback ran, not the backstop: {}",
+        o.err
+    );
     let wall = wall_of(&env);
     // the cut (the late wait, both kill graces) is logged before the 3000 ms bound; before #969 review it came at the bound or later
-    assert!(wall < 3000, "the late wait ends with room for the fallback: wall_ms={wall}");
+    assert!(
+        wall < 3000,
+        "the late wait ends with room for the fallback: wall_ms={wall}"
+    );
     // true negative: a 1200 ms late wait fits and is kept whole
     let (env, o) = run("late-fits", "1200");
     assert_eq!(o.code, 0, "{}", o.err);
     let wall = wall_of(&env);
-    assert!(wall >= 1200, "a late wait that fits is not shortened: wall_ms={wall}");
+    assert!(
+        wall >= 1200,
+        "a late wait that fits is not shortened: wall_ms={wall}"
+    );
 }
 
 /// `launcher.wall_soft_ms` is a per-event table: an event with an entry is judged against it, an event without one against the
@@ -1052,6 +1104,7 @@ fn plugin_root_reaches_the_engine_in_canonical_form() {
     c.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &env.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
         .env("AH_HOOK_TIMEOUT_MS", "8000")
         .env("AH_ENGINE_BIN", &e)
@@ -1087,7 +1140,9 @@ fn an_unusable_home_without_tmpdir_keeps_the_slow_reply_and_done_mark() {
         Some(&e),
         &[("AH_HOOK_TIMEOUT_MS", "500")],
     );
-    c.env("HOME", &home).env_remove("TMPDIR");
+    c.env("HOME", &home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
+        .env_remove("TMPDIR");
     let o = env.run_with(c, |mut si| si.write_all(PAYLOAD).unwrap());
     assert_eq!(
         (o.code, o.out.as_slice()),
@@ -1154,6 +1209,7 @@ fn the_cold_start_wait_also_runs_for_a_state_dir_with_a_long_socket_path() {
     c.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &env.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
         .env("AH_ENGINE_BIN", &e)
         .arg("PreToolUse")

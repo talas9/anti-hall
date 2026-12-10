@@ -21,6 +21,7 @@ tasklist_guard.setting	- Track work in the task list and a fresh progress file: 
 	- burn.msg: this tool call is paused after work with no recorded outcome.
 	- burn.waste: this tool call is paused after repeated work with no outcome.
 claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching check run this turn.
+claim_evidence.sw_claim	- claim_evidence.push_failed: the last push failed, but the reply calls the work done.
 claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called done, but CI and merge state were never checked.
 	- codex_handover.avail_note: Codex unavailable until ... (...).
 	- codex_handover.avail: Codex binary detected on PATH (per a SessionStart PATH probe).
@@ -39,6 +40,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_consuming: `...` consumes the host's message queue.
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
+	- command.hostcmd_interrupt: `...` is blocked for this agent.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.
@@ -117,6 +119,7 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- edit_guard.read_only: ... is a read-only role: the ... call was stopped.
 	- edit_guard.cap: ... of ... lines is over the ...-line limit for the main thread at ...% usage.
 transcript_protect.sw	- transcript_protect.write: that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent.
+transcript_protect.sw	- transcript_protect.record_write: that write to the install record or a host hook file was stopped: only installers write them.
 	- inbox_read.inbox: reading the raw DevSwarm inbox file directly is blocked.
 	- devswarm_comms.main: target "main" points back to this session.
 	- devswarm_comms.block: target "..." belongs to a DevSwarm workspace.
@@ -130,8 +133,8 @@ transcript_protect.sw	- transcript_protect.write: that write to a session transc
 task_window.setting	- task_window.format: task subject "..." is not `T-<n> [P<0-3>] title`.
 task_window.setting	- task_window.dup: T-... is already "...".
 task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
-task_window.setting	- task_window.full_unsaved: window full (.../...): T-... could not be saved to the backlog.
 task_window.setting	- task_window.existing: T-... already has a saved native task record.
+task_window.setting	- task_window.live_as: T-... is live as T-....
 task_window.setting	- task_window.ranked: T-... is active; ... task(s) saved in backlog after priority ranking.
 task_window.setting	- task_window.projection_failed: Task store saved; native window update is pending. Run ... to retry.
 task_window.setting	- task_window.projection_foreign: Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact.
@@ -142,6 +145,8 @@ task_window.setting	- task_window.save_failed: T-... could not be saved to the b
 task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet.
 task_window.setting	- task_window.import: resumed list not imported from ....
 task_window.setting	- task_window.backlog_dup: a backlog line already exists (task ...).
+task_window.setting	- task_window.backlog_unsaved: T-... could not be saved to the backlog store (the write failed; window .../...).
+task_window.setting	- task_window.save_failed_window: T-... was not saved to the task store (the write failed; window .../...); the create goes through unsaved.
 	- cache_wait.bash: this call waits ..., past the ...s cache limit: ....
 	- cache_wait.tool: ... waits ... in one call, past the ...s cache limit.
 	- edit_guard.foreign: ... of a new handover outside .anti-hall/handovers/ is not allowed.

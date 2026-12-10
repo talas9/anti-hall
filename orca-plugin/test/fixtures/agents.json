@@ -1,0 +1,7 @@
+{"count":5,"rows":[
+ {"agent":"11111111-1111-4111-8111-111111111111","kind":"workspace","role":"primary","state":"running","host_state":"busy","project":"/home/user/work/shop-api","last_output_s":12,"progress":40,"children":["sub-a","sub-b","sub-gone"],"flags":[],"parent":null,"commits":2,"tests_passed":5,"errors":0,"step":"","turn_ended":false,"workspace":{"id":"ws-hash-1"}},
+ {"agent":"sub-a","kind":"subagent","role":null,"state":"running","name":"Fix the cart total","parent":"11111111-1111-4111-8111-111111111111","last_output_s":5,"tool_calls":20,"children":[],"flags":[]},
+ {"agent":"sub-b","kind":"subagent","role":null,"state":"done","name":"Map the code paths","parent":"11111111-1111-4111-8111-111111111111","last_output_s":600,"tool_calls":44,"children":[],"flags":[]},
+ {"agent":"22222222-2222-4222-8222-222222222222","kind":"main","role":"primary","state":"waiting","host_state":"idle","project":"/home/user/work/docs","last_output_s":1500,"children":[],"flags":[{"signal":"watcher_missing"}],"parent":null,"step":"","turn_ended":true},
+ {"agent":"cx-1","kind":"codex","role":null,"state":"waiting","name":"","parent":null,"children":[],"flags":[]}],
+ "meta":{"summary":{"listed":5,"sessions_live":2,"subagents_live":1,"teammates_live":0}}}

@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -53,7 +53,7 @@ fn a_daemon_over_the_global_hard_limit_for_too_long_restarts_cleanly_and_says_wh
     let (home, state) = (root.join("home"), root.join("state"));
     std::fs::create_dir_all(&home).unwrap();
     let mut child = crate::common::Daemon::new(
-        Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .arg("serve")
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

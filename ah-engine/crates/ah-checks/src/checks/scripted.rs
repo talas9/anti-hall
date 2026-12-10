@@ -125,6 +125,8 @@ pub static IDLE_AGENT_SWEEP: Scripted = Scripted::new("idle-agent-sweep", "idle_
 
 /// `auto-handover-pause-nag`.
 pub static AUTO_HANDOVER_PAUSE_NAG: Scripted = Scripted::new("auto-handover-pause-nag", "ctxbudget.summary_pause_nag");
+/// `auto-rotate`.
+pub static AUTO_ROTATE: Scripted = Scripted::new("auto-rotate", "auto_rotate.summary");
 
 /// `compact-advice-guard`.
 pub static COMPACT_ADVICE_GUARD: Scripted = Scripted::new("compact-advice-guard", "ctxbudget.summary_compact_advice");
@@ -181,6 +183,9 @@ pub static HANDOVER_HYGIENE: Scripted = Scripted::new("handover-hygiene", "hando
 /// `merge-side-pick` (PreToolUse and PostToolUse on Bash; advisory only).
 pub static MERGE_SIDE_PICK: Scripted = Scripted::new("merge-side-pick", "merge_side_pick.summary");
 
+/// `push-cadence` (PreToolUse on Bash; warns on push churn and PR size, holds a push to a denylisted branch; GH #1297).
+pub static PUSH_CADENCE: Scripted = Scripted::new("push-cadence", "push_cadence.summary");
+
 /// `scan-throttle` (PreToolUse on Bash; advisory only).
 pub static SCAN_THROTTLE: Scripted = Scripted::new("scan-throttle", "scan_throttle.summary");
 
@@ -234,6 +239,10 @@ pub static PRECOMPACT_SNAPSHOT: Scripted = Scripted::new("precompact-snapshot", 
 
 /// `limit-conserve-inject` (UserPromptSubmit).
 pub static LIMIT_CONSERVE_INJECT: Scripted = Scripted::new("limit-conserve-inject", "ctxbudget.summary_limit_conserve");
+
+/// `context-pct-writer` (UserPromptSubmit, Stop and PostToolUse; engine-only; GH #1310): keeps the session's context reading current
+/// from the hook payloads' transcript when the statusline writer is not running.
+pub static CONTEXT_PCT_WRITER: Scripted = Scripted::new("context-pct-writer", "ctxbudget.summary_pct_writer");
 
 /// `auto-handover` (UserPromptSubmit).
 pub static AUTO_HANDOVER: Scripted = Scripted::new("auto-handover", "ctxbudget.summary_auto_handover");

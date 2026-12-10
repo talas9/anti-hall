@@ -67,7 +67,7 @@ impl Child {
 
     /// `ah-engine mesh send` from `sender` (None: the child itself) in the scratch checkout; the send refreshes the summary.
     fn send(&self, sender: Option<&str>, args: &[&str]) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["mesh", "send"]).args(args).current_dir(if sender.is_some() { &self.repo } else { &self.child });
         self.base(&mut c);
         match sender {
@@ -80,7 +80,7 @@ impl Child {
 
     /// `ah-engine mesh <args>` run as the child in its own worktree; the JSON it prints.
     fn mesh(&self, args: &[&str]) -> serde_json::Value {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.arg("mesh").args(args).current_dir(&self.child).stdin(Stdio::null());
         self.base(&mut c);
         c.envs(CHILD_ENV.iter().copied());
@@ -111,7 +111,7 @@ impl Child {
     /// The Primary's own prompt turn (the checkout itself, no child env): the owner-chat order it renders.
     fn primary_turn(&self) -> String {
         let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"p1","prompt":"hi","cwd":self.repo,"transcript_path":self.dir.join("pt.jsonl")});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", "devswarm-parent-inbox"]).current_dir(&self.repo).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.base(&mut c);
         c.env("AH_ENGINE_DISPATCH_IN_PROCESS", "1").env("ANTIHALL_DEVSWARM_SUPERVISOR", "on").env("CLAUDE_PLUGIN_ROOT", &self.dir);
@@ -123,7 +123,7 @@ impl Child {
 
     /// One hook check of the Primary's checkout (`check <name>`), the output it printed.
     fn primary_check(&self, name: &str, payload: serde_json::Value) -> String {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", name]).current_dir(&self.repo).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.base(&mut c);
         c.env("AH_ENGINE_DISPATCH_IN_PROCESS", "1").env("ANTIHALL_DEVSWARM_SUPERVISOR", "on").env("CLAUDE_PLUGIN_ROOT", &self.dir);
@@ -170,7 +170,7 @@ impl Child {
     /// A prompt turn of session `sid` (a new session has no dedupe state).
     fn turn_as(&self, sid: &str) -> String {
         let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":sid,"cwd":self.child,"transcript_path":self.dir.join("t.jsonl")});
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", "devswarm-child-turn"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.base(&mut c);
         c.envs(CHILD_ENV.iter().copied());
@@ -210,7 +210,7 @@ fn a_matched_agent_ancestor_cannot_send_as_admin() {
     let c = Child::new("agent-refused");
     let runner = std::env::current_exe().unwrap();
     c.agent_matchers(runner.file_name().unwrap().to_str().unwrap());
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut command = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     command.args(["mesh", "send", "--as", "admin", "--broadcast", "--message", "refused owner impersonation"]).current_dir(&c.repo);
     c.base(&mut command);
     let out = command.output().unwrap();
@@ -319,7 +319,7 @@ fn the_childs_rendered_order_commands_run_and_the_reply_reaches_admin() {
 fn the_primarys_rendered_owner_chat_command_runs_and_the_reply_reaches_admin() {
     let c = Child::new("pcmds");
     c.turn(); // registers the child
-    let mut reg = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut reg = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     reg.args(["mesh", "register-primary", "--worktree", c.repo.to_str().unwrap(), "--session", "p1"]).current_dir(&c.repo);
     c.base(&mut reg);
     assert!(reg.output().unwrap().status.success(), "register-primary");
@@ -342,7 +342,7 @@ fn the_primarys_rendered_owner_chat_command_runs_and_the_reply_reaches_admin() {
 fn the_owner_row_hold_clears_after_the_rendered_reply_command() {
     let c = Child::new("hold");
     c.turn();
-    let mut reg = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut reg = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     reg.args(["mesh", "register-primary", "--worktree", c.repo.to_str().unwrap(), "--session", "p1"]).current_dir(&c.repo);
     c.base(&mut reg);
     assert!(reg.output().unwrap().status.success(), "register-primary");
@@ -353,7 +353,7 @@ fn the_owner_row_hold_clears_after_the_rendered_reply_command() {
     assert!(reply.contains("--message \""), "the order does not name the inline --message form: {reply}");
     // the Primary reads its mail (read-primary + the ackCommand), so only the unanswered owner row can still hold Stop
     let pid = ah_engine::meshw::ident::primary_workspace_id(c.repo.to_str().unwrap()).unwrap();
-    let mut rd = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut rd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     rd.args(["mesh", "inbox", "read-primary", &pid]).current_dir(&c.repo).stdin(Stdio::null());
     c.base(&mut rd);
     let read: serde_json::Value = serde_json::from_slice(&rd.output().unwrap().stdout).expect("read-primary json");

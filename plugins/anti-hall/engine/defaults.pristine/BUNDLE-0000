@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-actions.toml	3101	2b37b819bcd69a0b54e94e6b37d1e9c18761ee9eb1f7c7b9240827cbec8fbf8e
+actions.toml	3176	6b86a162db94c52776b71139bcbde2107a256f5bb38cc11c112869fb4598ad0b
 # ah-engine shipped defaults for the action log and its report (src/actlog): every ACTING feature (the stall nudges and
 # escalations, the merge-readiness notice and the optional auto-merge) records each action it takes or refuses, and the mistake
 # signals that show later it was wrong, so a mistake is measurable. Format: see the header of engine.toml.
@@ -39,7 +39,7 @@ min = 10
 
 [actions.features]
 doc = "The acting features that record into the log, with the actions and the mistake kinds each can have. The report lists exactly these; a record of another feature is still counted, under its own name."
-value = { stall = { actions = ["poke", "escalate"], mistakes = ["nudge_no_change", "escalation_then_active", "escalation_dismissed"] }, merge_ready = { actions = ["notify", "merge"], mistakes = ["merged_then_reverted", "base_ci_red_after_merge"] } }
+value = { stall = { actions = ["poke", "escalate"], mistakes = ["nudge_no_change", "escalation_then_active", "escalation_dismissed"] }, merge_ready = { actions = ["notify", "merge"], mistakes = ["merged_then_reverted", "base_ci_red_after_merge"] }, auto_rotate = { actions = ["clear"], mistakes = ["clear_not_confirmed"] } }
 
 [actions.report_digits]
 doc = "Decimal places of the success and mistake rates in the report."
@@ -65,7 +65,7 @@ value = 120
 min = 8
 |AH-END
 |AH-ENTRY-0
-advisor.toml	31946	95cd78cd0f16e4aefa0a1f168633829668a2faabd645eef13d18f5b4c205e671
+advisor.toml	31920	529f4fcb4beeb1efd8f535a3bd008f83a3d48a82b98b3ea1fb339c4646f522dd
 # Advisor mode (GH #404, phase 1): keeps the hard decisions on the advisor model when the session has an `advisor` tool.
 # Three rules, each with its own switch (guards.advisorReview, guards.advisorPlan, guards.advisorRetry), each silent unless the
 # session shows the advisor tool (an `advisor` tool_use in its transcript, or the tool listed in the hook payload), each blocking
@@ -399,7 +399,7 @@ value = "A second {type} dispatch from a {model} main, still with no advisor cal
 
 [advisor.msg_thinking_instead]
 doc = "What to do instead for the thinking rule."
-value = "Call the advisor tool now, then dispatch. Blocked once per task; the next dispatch passes."
+value = "Call the advisor tool now, then dispatch. Blocked once per task."
 
 [advisor.msg_say_do_what]
 doc = "Block text of the say-do rule."
@@ -689,7 +689,7 @@ doc = "The advisory kind name of the task-list hygiene line (a subject over hand
 value = "tasklist_budget"
 |AH-END
 |AH-ENTRY-0
-afk.toml	34036	b6538cbcd30352cab39f80f309f5c4e474fcae504f6c635ae356b5a0bd6e6e69
+afk.toml	34128	29b9654e930a409f77d7170f399e35269e6a7d321abe813c696214bd3b5a13d8
 # AFK mode (GH #425): silent work with a bullet digest while the owner is away. One check, `afk-mode` (engine-only, no Node twin),
 # runs on UserPromptSubmit, PreToolUse, PostToolUse and Stop (Claude) and on SessionStart, UserPromptSubmit, PostToolUse and Stop
 # (Codex; there Stop only holds a question):
@@ -872,11 +872,11 @@ value = "idle"
 
 [afk.words_on]
 doc = "Prompts (trimmed, compared case-insensitively) that start AFK mode."
-value = ["afk"]
+value = ["afk", "afk on", "start afk"]
 
 [afk.words_off]
 doc = "Prompts that end AFK mode and print the digest."
-value = ["back"]
+value = ["back", "stop afk", "afk off", "end afk", "exit afk", "i'm back", "im back"]
 
 [afk.words_progress]
 doc = "Prompts that print the digest without changing the mode."
@@ -1302,7 +1302,7 @@ min = 100
 max = 100000
 |AH-END
 |AH-ENTRY-0
-agent_controls.toml	44676	760bdb3d89a8615a65da5446263ba0648d220183fa05ce691b3963bb0e0b8522
+agent_controls.toml	44841	5a581d70101683587a9042b191dd43f928a76ada79d403eae300c927e93f1ba6
 # ah-engine shipped defaults for the agent and transcript controls ported from Node: ask-guard, silent-agent-nudge and
 # stale-agent-stop-note, and the transcript agent scan they share. Every pattern, message, setting
 # name and limit of these checks lives here (D17, D30). Regex sources are written as TOML literal strings so no backslash is
@@ -2192,18 +2192,18 @@ doc = "Runtime Stop reconciliation inputs skipped or truncated at their byte bou
 value = { kind = "counter", unit = "stops", labels = [] }
 
 [silent_nudge.rt_answers_bytes]
-doc = "Independent byte window of newest owner-answer NDJSON rows used for runtime Stop reconciliation on Claude/OMC and Codex/OMX. Native bounded line reads discard a partial first line; oversized or missing tracker state cannot consume this window. Newest timestamp per child wins. Publisher rows omit escalation timestamps; bounded plugin-owned first-seen anchors reject answers predating the current observation even when tracker state is unavailable. Does not increase rt_reconcile_bytes."
+doc = "Independent byte window of newest owner-answer NDJSON rows used for runtime Stop reconciliation on Claude/OMC and Codex/OMX. Native bounded line reads discard a partial first line; oversized or missing tracker state cannot consume this window. Newest timestamp per child wins. Older publisher rows omit escalation timestamps; bounded plugin-owned first-seen anchors reject answers predating the current observation even when tracker state is unavailable. Does not increase rt_reconcile_bytes."
 value = 65536
 min = 1024
 max = 262144
 unit = "bytes"
 
 [silent_nudge.rt_first_seen]
-doc = "Bounded plugin-owned publisher observation clocks under the tracker directory, keyed by session and child, shared by Claude/OMC and Codex/OMX. The kernel flock uses stop_reblock.lock timings and suffix, on this independent file; locked authoritative publisher re-reads prevent stale snapshots pruning or rolling back newer anchors. Keep at most max_rows and max_bytes UTF-8 bytes; prune absent rows and replace anchors after ttl_ms or a reminder counter or block-tier change. Ordinary dur_ms tick changes preserve the generation. The publisher exposes no nudge identity, so an unobserved disappearance cannot be distinguished. Anchors beyond now plus future_allowance_ms are invalid and re-anchor at now rather than preserving a future maximum; valid anchors never roll back. Overflow, unavailable locks or failed writes cannot release a block. Answers must be at least first_seen; legacy skew_ms and initial_window_ms are ignored because clock tolerance must never admit older answers. A new generation (first sight or a reminder/send newer than the previous anchor) anchors at the tracker's last_sent for that child only when readable and the tracker's reminder count equals the row's (a stale tracker save is another generation; otherwise it anchors at now), never earlier than the previous anchor or now minus backdate_max_ms, so an answer given between the escalation and the Stop's first sight counts while an answer from before it never does (#751). Otherwise an unseen row starts now, never at zero. Stop/acted answers expire at their timestamp plus the smaller of rt_repair.ttl_ms and agent_nudge.limits.window_ms; evaluation never renews them."
+doc = "Bounded plugin-owned publisher observation clocks under the tracker directory, keyed by session and child, shared by Claude/OMC and Codex/OMX. The kernel flock uses stop_reblock.lock timings and suffix, on this independent file; locked authoritative publisher re-reads prevent stale snapshots pruning or rolling back newer anchors. Keep at most max_rows and max_bytes UTF-8 bytes; prune absent rows and replace anchors after ttl_ms or a reminder counter or block-tier change. Ordinary dur_ms tick changes preserve the generation. The publisher exposes no nudge identity, so an unobserved disappearance cannot be distinguished. Anchors beyond now plus future_allowance_ms are invalid and re-anchor at now rather than preserving a future maximum; valid anchors never roll back, except that a row's own last_sent (the send it reports) replaces the anchor. Overflow, unavailable locks or failed writes cannot release a block. Answers must be at least first_seen; legacy skew_ms and initial_window_ms are ignored because clock tolerance must never admit older answers. Current publishers stamp the send directly in each row. For older publisher rows, a new generation (first sight or a reminder/send newer than the previous anchor) anchors at the tracker's last_sent for that child only when readable and the tracker's reminder count equals the row's (a stale tracker save is another generation; otherwise it anchors at now), never earlier than the previous anchor or now minus backdate_max_ms, so an answer given between the escalation and the Stop's first sight counts while an answer from before it never does (#751). Otherwise an unseen row starts now, never at zero. Stop/acted answers expire at their timestamp plus the smaller of rt_repair.ttl_ms and agent_nudge.limits.window_ms; evaluation never renews them."
 value = { file = "runtime-stop-first-seen.json", max_bytes = 32768, max_rows = 256, ttl_ms = 86400000, skew_ms = 2000, initial_window_ms = 5000, future_allowance_ms = 2000, backdate_max_ms = 60000 }
 |AH-END
 |AH-ENTRY-0
-agent_nudge.toml	31356	d084381e4b822ca8576c3999cf4bb98d67ebca3f8eefcdc33ad05d5ac756d125
+agent_nudge.toml	35066	dbe8b0ded5499970101c1a79d2770655defa42558616efdc9ff9ff88457b3dab
 # ah-engine shipped defaults for the nudge loop (`src/agents/nudge.rs`, task #207). Format: see the header of engine.toml.
 # When a child agent (subagent, teammate, DevSwarm workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
 # plain words whether to do something about it; the parent answers with one verb (or prose, classified by Jev); the engine
@@ -2216,8 +2216,8 @@ doc = "Route unhealthy-child signals to its parent. Where the nudge loop's switc
 value = { section = "agents", key = "nudge", env = "ANTIHALL_AGENT_NUDGE", aliases = [], option = "", default = true }
 
 [agent_nudge.limits]
-doc = """Windows and caps of the nudge loop (milliseconds unless the name says otherwise). cadence_ms: least time between two nudges about one child while it has no answer (each is a short reminder). window_ms: how long after an answer the engine waits before it verifies it (stop: still running then = said_not_done; msg: no new output then = back to reminding). ignored_escalate: reminders without answer or change before the owner's channel is told. max_reminders: reminders after which the nudge is closed as ignored. snooze_default_min, snooze_min_min, snooze_max_min: the snooze given when none (or other) is asked, the shortest (also given for a reason the nudgeReason judge rates implausible) and the longest, in minutes. snoozes_escalate: snoozes after which the owner's channel is told. walk_max: ancestors tried past a parent that is not live. health_per_tick: agentHealth judge calls one tick may make (a latency bound: each is a model call). health_recheck_ms: a child the judge called busy (or a Codex run with no live process) is looked at again after this. health_calls: recent tool calls sent to the judges. step_cap, name_cap, reason_cap: characters of a step or call, a child name, a stored reason. idle_min_show: minutes without output from which the nudge says so. dead_notice_window_ms: a child that died longer ago than this is not looked at. dead_fresh_ms: a child that died longer ago than this when first marked dead is recorded in telemetry only, no notice. dead_per_target: dead notices one target gets in a tick before they are sent as one summary line. answers_max: answer rows read per tick. log_max: closed nudges kept in the state. top_parents: parents listed in the roll-up's most-ignoring list. turns_max, turn_text_cap: turns of a parent kept for matching (and characters of each). prose_per_tick: nudgeReply calls the turn matching may make per tick. match_name_min: shortest child name (characters) a reply or command may mention it by. match_id_prefix_min: shortest id prefix a tool call may name the child by. ref_len, ref_tries: characters of a nudge's ref token, and attempts to find one no open nudge has. replay_bytes: how far back in an already-read transcript a parent that starts being watched late is read for turns since the delivery. snooze_forget_ms: a snooze kept per child and trigger (it holds a re-raised condition while it runs, and its count carries to the next nudge) is forgotten this long after it ran out. wake_fallback_ms: a nudge sent only to the parent's wake feed (one delivery, not two) is put in its reminder queue too when no delivery was recorded this long after it was sent."""
-value = { cadence_ms = 900000, window_ms = 900000, ignored_escalate = 3, max_reminders = 8, snooze_default_min = 30, snooze_min_min = 10, snooze_max_min = 240, snoozes_escalate = 4, walk_max = 4, health_per_tick = 2, health_recheck_ms = 900000, health_done_hold_ms = 14400000, health_calls = 12, step_cap = 140, name_cap = 60, reason_cap = 400, idle_min_show = 5, dead_notice_window_ms = 21600000, answers_max = 200, log_max = 2000, top_parents = 5, turns_max = 24, turn_text_cap = 600, prose_per_tick = 2, match_name_min = 4, match_id_prefix_min = 8, ref_len = 4, ref_tries = 32, replay_bytes = 1048576, dead_fresh_ms = 1800000, dead_per_target = 3, snooze_forget_ms = 21600000, wake_fallback_ms = 180000 }
+doc = """Windows and caps of the nudge loop (milliseconds unless the name says otherwise). cadence_ms: least time between two nudges about one child while it has no answer (each is a short reminder). window_ms: how long after an answer the engine waits before it verifies it (stop: still running then = said_not_done; msg: no new output then = back to reminding). ignored_escalate: reminders without answer or change before the owner's channel is told. max_reminders: reminders after which the nudge is closed as ignored. snooze_default_min, snooze_min_min, snooze_max_min: the snooze given when none (or other) is asked, the shortest (also given for a reason the nudgeReason judge rates implausible) and the longest, in minutes. snoozes_escalate: snoozes after which the owner's channel is told when the hold expires (keep it at or below budget.snooze_max, or the cap closes the road before the notice; a nudge closed before its hold ends sends none). walk_max: ancestors tried past a parent that is not live. health_per_tick: agentHealth judge calls one tick may make (a latency bound: each is a model call). health_recheck_ms: a child the judge called busy (or a Codex run with no live process) is looked at again after this. health_calls: recent tool calls sent to the judges. step_cap, name_cap, reason_cap: characters of a step or call, a child name, a stored reason. idle_min_show: minutes without output from which the nudge says so. dead_notice_window_ms: a child that died longer ago than this is not looked at. dead_fresh_ms: a child that died longer ago than this when first marked dead is recorded in telemetry only, no notice. dead_per_target: dead notices one target gets in a tick before they are sent as one summary line. answers_max: answer rows read per tick. log_max: closed nudges kept in the state. top_parents: parents listed in the roll-up's most-ignoring list. turns_max, turn_text_cap: turns of a parent kept for matching (and characters of each). prose_per_tick: nudgeReply calls the turn matching may make per tick. match_name_min: shortest child name (characters) a reply or command may mention it by. match_id_prefix_min: shortest id prefix a tool call may name the child by. ref_len, ref_tries: characters of a nudge's ref token, and attempts to find one no open nudge has. replay_bytes: how far back in an already-read transcript a parent that starts being watched late is read for turns since the delivery. snooze_forget_ms: a snooze kept per child and trigger (it holds a re-raised condition while it runs, and its count carries to the next nudge) is forgotten this long after it ran out. wake_fallback_ms: a nudge sent only to the parent's wake feed (one delivery, not two) is put in its reminder queue too when no delivery was recorded this long after it was sent."""
+value = { cadence_ms = 900000, window_ms = 900000, ignored_escalate = 3, max_reminders = 8, snooze_default_min = 30, snooze_min_min = 10, snooze_max_min = 240, snoozes_escalate = 2, walk_max = 4, health_per_tick = 2, health_recheck_ms = 900000, health_done_hold_ms = 14400000, health_calls = 12, step_cap = 140, name_cap = 60, reason_cap = 400, idle_min_show = 5, dead_notice_window_ms = 21600000, answers_max = 200, log_max = 2000, top_parents = 5, turns_max = 24, turn_text_cap = 600, prose_per_tick = 2, match_name_min = 4, match_id_prefix_min = 8, ref_len = 4, ref_tries = 32, replay_bytes = 1048576, dead_fresh_ms = 1800000, dead_per_target = 3, snooze_forget_ms = 21600000, wake_fallback_ms = 180000 }
 
 [agent_nudge.triggers]
 doc = "Which tracker signals make a child a nudge candidate, and the trigger kind each counts as (hung, idle, loop, waste). Waste signals are raised only with real tokens spent. codex_hung: the kind of a one-shot Codex run quiet past agent_tracker.escalate.codex_hung_ms with no end record and a live process. A signal not listed here never nudges."
@@ -2357,7 +2357,7 @@ value = "⚠️ agent health (reminder {n}): {kind} '{name}' still looks unhealt
 
 [msg.agent_nudge_answer]
 doc = "How a nudge tells the parent to answer, and which answer silences it. Placeholders: {ref} (the nudge's ref token), {cmd}, {child} (the child's id), {max} (limits.snooze_max_min), {other} (limits.snooze_default_min)."
-value = "[nudge #{ref}] Start your reply with the ref: \"{ref}: stop\", \"{ref}: msg <text>\", \"{ref}: snooze 30 - reason\", \"{ref}: other <reason>\", or \"{ref}: \" and your answer in words. Or run: {cmd} {child} stop | msg \"<text>\" | snooze <min> [\"reason\"] | other \"<reason>\". To silence it: stop ends it; snooze <min> holds it up to {max} min; other holds it {other} min."
+value = "[nudge #{ref}] Start your reply with the ref: \"{ref}: stop\", \"{ref}: msg <text>\", \"{ref}: snooze 30 - reason\", \"{ref}: other <reason>\", or \"{ref}: \" and your answer in words. Or run: {cmd} {child} stop | msg \"<text>\" | snooze <min> [\"reason\"] | other \"<reason>\". Use stop to request stop. End the agent through its host. A snooze <min> holds it up to {max} min; other holds it {other} min."
 
 [msg.agent_nudge_walked]
 doc = "Added to a nudge that went past a parent that is not live. Placeholder: {direct} (the direct parent)."
@@ -2452,7 +2452,7 @@ doc = "Notices sent to the owner's channel (escalations, acted-on notices, dead-
 value = { kind = "counter", unit = "notices", labels = ["where"] }
 
 [metric.agent_nudge_delivery_failed]
-doc = "Nudge deliveries that failed, by where: queue (the session's reminder queue could not be written), wake (its wake feed could not be written) or owner_file (the owner notices file could not be written). A failed delivery is not counted in agent_nudge_sent or agent_nudge_to_owner."
+doc = "Nudge deliveries that failed, by where: queue (the session's reminder queue could not be written), wake (its wake feed could not be written), owner_file (the owner notices file could not be written) or ledger (the answers ledger could not take the note of a refused snooze). A failed delivery is not counted in agent_nudge_sent or agent_nudge_to_owner."
 value = { kind = "counter", unit = "deliveries", labels = ["where"] }
 
 [metric.agent_wake_dropped]
@@ -2461,7 +2461,7 @@ value = { kind = "counter", unit = "rows", labels = ["reason"] }
 
 [agent_nudge.runtime]
 doc = """Escalating runtime steps (GH #687): the longer an agent runs and the more it spends, the more serious the nudge to its parent gets; an agent is never killed by the engine. Fires for agents WITH outcomes too (the unhealthy-signal nudges above keep their own rule). budget_tokens: the token budget a step's budget_pct is a percentage of, counted since the agent's last outcome (a step's min is minutes since that outcome too, so a productive agent is never nudged on total runtime or spend). block_tier: the tier word of a step that blocks the coordinator's next Stop (published to agent_nudge.runtime_escalation.file). trigger: the nudge trigger word of these nudges. Each step (in order) fires once either its min (minutes running) or its budget_pct (percent of budget_tokens spent) is reached, whichever comes first: name, min, budget_pct, tier (advise|order|block), refire_min (minutes between repeats of the same step while unanswered), text (placeholders {kind}, {name}, {dur}, {tokens}: the agent's spend with cache reads weighted at {cache_pct} = agent_tracker.limits.cache_read_pct percent, {outcome_age}, {child}, {cmd}, {answer}). Extending (snooze or other with a reason) or snoozing never resets: it moves the agent on to the next step, which still fires on its own thresholds; at the last step the extension holds only for the snoozed minutes."""
-value = { budget_tokens = 1000000, block_tier = "block", trigger = "runtime", steps = [  { name = "advise", min = 45, budget_pct = 100, tier = "advise", refire_min = 30, text = "⚠️ agent runtime: {kind} '{name}' running {dur}, {tokens} tokens (cache reads count {cache_pct}%), last outcome {outcome_age} ago.\nDo now: get its status and ETA. {answer}" }, { name = "order", min = 90, budget_pct = 250, tier = "order", refire_min = 20, text = "⚠️ agent runtime (order): {kind} '{name}' running {dur}, {tokens} tokens (cache reads count {cache_pct}%), last outcome {outcome_age} ago.\nDo now: message it for a status, or stop it. To extend it: {cmd} {child} snooze <min> \"<reason>\" (no reason holds only the shortest time). {answer}" }, { name = "block", min = 120, budget_pct = 400, tier = "block", refire_min = 15, text = "⛔ agent runtime (block): {kind} '{name}' running {dur}, {tokens} tokens (cache reads count {cache_pct}%), last outcome {outcome_age} ago; your next Stop is blocked until you act.\nDo now: stop it, or extend it with a stated reason: {cmd} {child} snooze <min> \"<reason>\" (no reason holds only the shortest time). {answer}" } ] }
+value = { budget_tokens = 1000000, block_tier = "block", trigger = "runtime", steps = [  { name = "advise", min = 45, budget_pct = 100, tier = "advise", refire_min = 30, text = "⚠️ agent runtime: {kind} '{name}' running {dur}, {tokens} tokens (cache reads count {cache_pct}%), last outcome {outcome_age} ago.\nDo now: get its status and ETA. {answer}" }, { name = "order", min = 90, budget_pct = 250, tier = "order", refire_min = 20, text = "⚠️ agent runtime (order): {kind} '{name}' running {dur}, {tokens} tokens (cache reads count {cache_pct}%), last outcome {outcome_age} ago.\nDo now: message it for a status, or request stop: {cmd} {child} stop. To extend it: {cmd} {child} snooze <min> \"<reason>\" (no reason holds only the shortest time). {answer}" }, { name = "block", min = 120, budget_pct = 400, tier = "block", refire_min = 15, text = "⛔ agent runtime (block): {kind} '{name}' running {dur}, {tokens} tokens (cache reads count {cache_pct}%), last outcome {outcome_age} ago; your next Stop is blocked until you act.\nDo now: request stop: {cmd} {child} stop, or extend it with a stated reason: {cmd} {child} snooze <min> \"<reason>\" (no reason holds only the shortest time). {answer}" } ] }
 
 [metric.agent_runtime_step_fired]
 doc = "Runtime escalation steps fired (the first send of a step, by step name)."
@@ -2492,23 +2492,47 @@ doc = "The `source` of the Jev outcome rows a closed nudge writes."
 value = "nudge"
 
 [agent_nudge.budget]
-doc = "No free snoozes (#862). snooze_max: snoozes (or `other` holds) one agent may be given in all; past it the nudge stays a coordinator Stop block until the agent is stopped or re-dispatched, and a further snooze is refused (0 = no cap). token_soft: the agent's total spend (cache reads weighted as everywhere) from which the runtime advisory step fires even for an agent that keeps producing outcomes. token_hard: the spend from which the nudge is a coordinator Stop block that no snooze, extension or message releases (0 = off for either threshold). A snooze is accepted only with progress (an outcome or a commit) since the nudge was raised or the last snooze; the engine never kills the agent."
-value = { snooze_max = 2, token_soft = 1500000, token_hard = 4000000 }
+doc = "No free snoozes (#862). snooze_max: snoozes (or `other` holds) one agent may be given in all, and now the only bound on holds that state a reason (those are not refused for want of progress); past it the nudge stays a coordinator Stop block until the agent is stopped or re-dispatched, and a further snooze is refused (0 = no cap). token_soft: the agent's total spend (cache reads weighted as everywhere) from which the runtime advisory step fires even for an agent that keeps producing outcomes. token_hard: the spend from which the nudge is a coordinator Stop block that no snooze, extension or message releases (0 = off for either threshold). A snooze is accepted only with progress (an outcome or a commit) since the nudge was raised or the last snooze; the engine never kills the agent. reason_holds (GH #1323): 1 = a snooze or `other` hold that states a reason is not refused for want of progress (the reason is the evidence a compiling or replying agent can give; it holds for its TTL, and snooze_max and token_hard still apply), 0 = progress is always required."
+value = { snooze_max = 2, token_soft = 1500000, token_hard = 4000000, reason_holds = 1 }
+
+[agent_nudge.ghost]
+doc = "Retirement of a ghost subagent (GH #1323): a cancelled or host-forgotten subagent the tracker still reads as running, whose reminders could never end. Teammates are never retired (a teammate revives only on inbound mail, not on its own output). silent_ms: a running subagent with no transcript output for this long (its start time when it never wrote any), no build in flight and no open tool call younger than agent_tracker.limits.hung_pending_ms (a long cargo test, sleep or watch writes nothing while it runs), is retired as stopped (0 = off). stop_silent_ms: the same, but once a stop was answered for its current nudge (`nudge <child> stop`; a stop that did not take effect is not counted), so the stop ends the reminders without waiting for silent_ms (0 = off). how_stopped, how_silent: the `how` label values of agent_ghost_retired. A retired subagent's nudge closes; its output after limits.stop_resume_ms revives it."
+value = { silent_ms = 21600000, stop_silent_ms = 300000, how_stopped = "stopped", how_silent = "silent" }
 
 [msg.agent_nudge_snooze_no_progress]
 doc = "Said to the coordinator when a snooze or `other` hold is refused because the agent produced no outcome and no commit since the nudge was raised (or since the last snooze). Placeholders: {kind}, {name}, {child}, {cmd}."
-value = "⚠️ snooze refused for {kind} '{name}': no outcome and no commit since the nudge. Do now: narrow its task, re-dispatch it fresh, or stop it: {cmd} {child} stop."
+value = "⚠️ snooze refused for {kind} '{name}': no outcome and no commit since the nudge, and no reason given. Do now: give the reason (`{cmd} {child} other \"<reason>\"`), narrow its task, re-dispatch it fresh, or request stop: {cmd} {child} stop."
 
 [msg.agent_nudge_snooze_capped]
 doc = "Said to the coordinator when a snooze or `other` hold is refused because the agent already used its snooze_max snoozes. Placeholders: {kind}, {name}, {child}, {cmd}, {max}."
-value = "⛔ snooze refused for {kind} '{name}': already snoozed {max} times. Your next Stop is blocked until it is stopped or re-dispatched. Do now: narrow its task, re-dispatch it fresh, or stop it: {cmd} {child} stop."
+value = "⛔ snooze refused for {kind} '{name}': already snoozed {max} times. Your next Stop is blocked until it is stopped or re-dispatched. Do now: narrow its task, re-dispatch it fresh, or request stop: {cmd} {child} stop."
+
+[metric.agent_ghost_retired]
+doc = "Running children retired as ghosts (GH #1323; agent_nudge.ghost), by how: stopped (a stop was answered and the transcript stayed silent for stop_silent_ms) or silent (no output for silent_ms)."
+value = { kind = "counter", unit = "agents", labels = ["how"] }
 
 [metric.agent_nudge_snooze_refused]
-doc = "Snoozes or `other` holds refused (#862), by why: no_progress (no outcome and no commit since the nudge or the last snooze) or capped (the agent already used agent_nudge.budget.snooze_max snoozes)."
+doc = "Snoozes or `other` holds refused (#862), by why: no_progress (no outcome and no commit since the nudge or the last snooze, and no reason stated), capped (the agent already used agent_nudge.budget.snooze_max snoozes) or hard (the agent is past agent_nudge.budget.token_hard)."
 value = { kind = "counter", unit = "snoozes", labels = ["why"] }
+
+[msg.agent_nudge_snooze_hard]
+doc = "Said to the coordinator when a snooze or `other` hold is refused because the agent is past the hard token budget. Placeholders: {kind}, {name}, {child}, {cmd}, {max}."
+value = "⛔ snooze refused for {kind} '{name}': hard token budget reached. Your next Stop is blocked until it is stopped or re-dispatched. Do now: request stop: {cmd} {child} stop, or re-dispatch it fresh."
+
+[msg.agent_nudge_answer_dropped]
+doc = "Said to the session that answered a nudge when the answer was not applied, because the child has a different nudge now (the verb had already printed that it recorded the answer). Placeholders: {kind}, {name}, {child}, {cmd}, {max}."
+value = "⚠️ your answer about {kind} '{name}' was not applied: that nudge was replaced by a newer one. Do now: answer the newest nudge about it: {cmd} {child} stop | msg \"<text>\" | snooze <min> \"<reason>\"."
+
+[msg.agent_nudge_answer_wrong_session]
+doc = "Sent to the session that answered when the open nudge belongs to another session."
+value = "Your answer about {kind} '{name}' was not applied because the open nudge belongs to another session. Do now: leave it to the session it was sent to; answer only a nudge addressed to you."
+
+[metric.agent_nudge_answer_dropped]
+doc = "Answers the verb recorded but the engine did not apply, because the child's nudge changed (another nudge time or session) before the tick read the row."
+value = { kind = "counter", unit = "answers", labels = [] }
 |AH-END
 |AH-ENTRY-0
-agent_tracker.toml	87108	fc96c8d416315676f998f35cd2a79a6ece6792c0cc19fea0294b3e1ee3348b09
+agent_tracker.toml	88476	139b06dd8481b2804c5101af05c393be196aa42150304c40abf0f96eedd0b0dd
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -2761,7 +2785,7 @@ value = { edit = ["Edit", "Write", "MultiEdit", "NotebookEdit"], shell = ["Bash"
 
 [agent_tracker.report_to]
 doc = "Who a child's message must be addressed to for it to count as a delivered report (an outcome, weight report; #972 class 3): the input field that names the recipient, the recipient names of a lead (compared case-insensitively), and the input field of the message text with the fewest characters a report carries (a shorter ping, \"still working\", is no outcome). A message to a peer is not a report. dedupe_max: how many report texts (whitespace collapsed, hashed) a child keeps; a text it already earned credit for earns nothing again (a repeated status would reset the runtime and waste clocks; counted agent_report_repeat)."
-value = { field = "to", names = ["main", "team-lead", "lead"], body_field = "message", min_chars = 80, dedupe_max = 50 }
+value = { field = "to", names = ["main", "team-lead", "lead", "primary"], body_field = "message", min_chars = 80, dedupe_max = 50 }
 
 [agent_tracker.ran_delims]
 doc = "Which shell delimiters (the engine shell splitter's) let a successful call prove that a merge or deploy segment ran and succeeded, so it earns shipping credit (#972 round 2): every delimiter before the segment must be one of before (each runs the next segment; never `||`, which may skip it) and every one after it one of after (each needs it to succeed, so the call's success implies its own). `true || gh pr merge 42`, `gh pr merge 42 ; true` and `gh pr merge 42 | tee x` earn nothing."
@@ -2776,8 +2800,8 @@ doc = "How long each kind of wake path keeps the session reachable, in milliseco
 value = { monitor = 1800000, persistent = 86400000, cron = 604800000, wakeup_slack = 300000 }
 
 [agent_tracker.patterns]
-doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit), push (a git push, counted by the cost report); commit, push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test (a test run), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo)."
-value = { commit = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*commit\\b", push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = "\\b(cargo\\s+(test|nextest)|npm\\s+(run\\s+)?test|node\\s+--test|pytest|go\\s+test|flutter\\s+test|jest|vitest|make\\s+test)\\b", test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message)" }
+doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit), push (a git push, counted by the cost report); commit, push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test (a test run), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail headed `──── From: `)."
+value = { commit = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*commit\\b", push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = "\\b(cargo\\s+(test|nextest)|npm\\s+(run\\s+)?test|node\\s+--test|pytest|go\\s+test|flutter\\s+test|jest|vitest|make\\s+test)\\b", test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message)|─{2,}\\s*From:\\s)" }
 
 [agent_tracker.words]
 doc = "Words left out when a step is compared with the work done (drift), as one list; the split characters that cut a path or command into words."
@@ -2901,6 +2925,10 @@ value = "primary-seat"
 
 [metric.native_wake_skipped]
 doc = "Native wakes not attempted because the target cannot be woken that way (#900), by reason (primary-seat: a send to a Primary seat). Each one is a hivecontrol call and a misleading nativeWake error that no longer happens."
+value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[metric.native_wake_fallback]
+doc = "Failed native chat wakes left to the existing mesh watcher or session reminder, grouped by lookup or send failure."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [agent_tracker.wake_prefix]
@@ -3189,4 +3217,19 @@ value = "agent tracker: Do now: arm the wake Monitor ({missing} without one): ca
 doc = "Reminder of the watcher_missing signal once earlier reminders were ignored (order). Placeholders: {command}, {timeout}, {missing}, {sent}."
 value = "agent tracker: Do now, {sent} reminders unanswered, no wake Monitor for {missing}: call `Monitor` with command `{command}` and timeout_ms {timeout} before any other work."
 
+[msg.chat_wake_workspace_missing]
+doc = "Native wake lookup found no workspace matching the registered mesh id."
+value = "workspace not found"
+
+[msg.chat_wake_chat_missing]
+doc = "Native wake lookup could not verify the registered chat belongs to the target workspace."
+value = "registered chat not found in workspace"
+
+[msg.chat_wake_failure]
+doc = "Native wake failure log. Placeholders: {id}, {reason}, {error}."
+value = "native wake for {id}: {reason}: {error}"
+
+[agent_tracker.chat_wake]
+doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
+value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "session.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
 |AH-END

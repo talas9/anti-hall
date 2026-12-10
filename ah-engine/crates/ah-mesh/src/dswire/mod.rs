@@ -256,7 +256,7 @@ impl Wire {
         stop: Arc<dyn Fn() -> bool + Send + Sync>,
         mode: ModeSource,
     ) -> Option<Arc<Wire>> {
-        let env: HashMap<String, String> = std::env::vars().collect();
+        let env: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
         let rt = crate::devswarm_rt::start_with(home, &env, mode())?;
         let wire = Arc::new(Wire::new(rt, home, state_dir, db, sink, Box::new(System::configured())).with_mode_source(mode));
         if let Some(db) = &wire.db {

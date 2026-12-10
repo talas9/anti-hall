@@ -54,6 +54,11 @@ value = "harness/probe-cache.json"
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
 
+[harness.event_error_chars]
+doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed harness event."
+value = 512
+min = 1
+
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."
 value = 1048576
@@ -150,12 +155,22 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.event_hash_chars]
+doc = "Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events."
+value = 16
+min = 8
+max = 64
+
 [harness.lookup_cache_ttl_ms]
-doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks."
+doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."
 value = 5000
 min = 0
 max = 60000
 unit = "ms"
+
+[metric.harness_lookup_cache]
+doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup."
+value = { kind = "counter", unit = "lookups", labels = ["result"] }
 
 [harness.lookup_cache_max_entries]
 doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."
@@ -303,8 +318,8 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
-value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards (interrupt = a verb that cuts or steers another session's running turn, refused unless the caller's role is one of command.hostcmd_interrupt_roles), the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "interrupt", "cli_verbs"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
@@ -316,7 +331,7 @@ value = ["consuming_read_safe_flags", "value_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
-value = ["consuming_read", "destructive", "focus_steal"]
+value = ["consuming_read", "destructive", "focus_steal", "interrupt"]
 
 [harness.err_guards_key]
 doc = "A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}."
@@ -494,6 +509,22 @@ value = "op {op}: a SQLite-backed op cannot run for a script"
 doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
 value = "terminal_handle"
 
+[harness.field_session_id]
+doc = "The caller's session identity field used to check a session-addressed mailbox."
+value = "session_id"
+
+[harness.own_mailbox_cli]
+doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
+value = "orca"
+
+[harness.mailbox_cli_aliases]
+doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
+value = ["orca-dev"]
+
+[harness.mailbox_session_prefix]
+doc = "The terminal selector prefix for addressing the caller's mailbox by session ID."
+value = "orca_session_id:"
+
 [harness.err_script_version]
 doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
 value = "op {op}: the host version could not be confirmed"
@@ -633,3 +664,185 @@ value = 64
 [harness.fail_exit]
 doc = "Exit status of `harness trust` that could not record."
 value = 1
+
+# ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
+
+[cmd.workspace]
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level."
+value = { args = "<list|info|archive|unarchive|ps> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+
+[workspace.verbs]
+doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
+value = { list = "workspace.list", info = "workspace.info", archive = "workspace.archive", unarchive = "workspace.unarchive", ps = "workspace.ps" }
+
+[workspace.owner_verbs]
+doc = "The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only)."
+value = ["archive", "unarchive"]
+
+[workspace.id_verbs]
+doc = "The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one)."
+value = ["info", "archive", "unarchive"]
+
+[workspace.id_flag]
+doc = "The flag that names the workspace."
+value = "--id"
+
+[workspace.row_key]
+doc = "A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON."
+value = "id"
+
+[workspace.row_line]
+doc = "One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}."
+value = "{id}  {lifecycle}  {branch}  {title}"
+
+[workspace.done]
+doc = "The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}."
+value = "workspace {verb}: done ({harness})"
+
+[workspace.usage]
+doc = "The usage line of `workspace`."
+value = "usage: ah-engine workspace <list|info|archive|unarchive|ps> [--id <id>] [--json]"
+
+[workspace.err_missing_id]
+doc = "A verb that needs a workspace id got none. Placeholders: {verb}, {flag}."
+value = "workspace {verb} needs {flag} <id>"
+
+[workspace.err_unavailable]
+doc = "The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}."
+value = "workspace {verb} is unavailable on {harness}: {detail}"
+
+[workspace.guard_op]
+doc = "The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role."
+value = "workspace.info"
+
+[workspace.refuse_primary]
+doc = "The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}."
+value = "refused: {id} is a Primary workspace; a Primary is never archived"
+
+[workspace.refuse_self]
+doc = "The guard stopped a write on the caller's own workspace. Placeholder: {id}."
+value = "refused: {id} is this session's own workspace"
+
+[workspace.refuse_unresolved]
+doc = "The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}."
+value = "refused: could not confirm {id} is a child workspace (lookup unresolved)"
+
+[workspace.refuse_lookup]
+doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
+value = "refused: could not confirm {id} is a child workspace: {detail}"
+
+[harness.proof_target_arg]
+doc = "The placeholder name the lineage Primary proof fills with a checkout id when it runs `[role] proof_root.root_op` (`{id}` in that op's argv)."
+value = "id"
+
+[harness.err_resolve]
+doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
+value = "refused: {op} could not resolve {arg} from exactly one matching host row"
+
+[harness.field_alternatives]
+doc = "The separator of alternative field paths in a harness file (`identity.key|instanceId`, `error.message|error.code`): tried in order, the first that yields a value wins."
+value = "|"
+
+[harness.retire_id_arg]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "id"
+
+[harness.retire_git_bin]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "git"
+
+[harness.retire_git_timeout_ms]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 5000
+
+[harness.retire_git_cap_bytes]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 65536
+
+[harness.retire_git_root]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--show-toplevel"]
+
+[harness.retire_git_status]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
+
+[harness.retire_git_upstream]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--symbolic-full-name", "@{upstream}"]
+
+[harness.retire_git_head]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--verify", "HEAD"]
+
+[harness.retire_git_pushed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
+
+[harness.retire_remote_prefix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refs/remotes/"
+
+[harness.retire_marker_suffix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ".jsonl"
+
+[harness.retire_pending]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "pending"
+
+[harness.retire_removed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "removed"
+
+[harness.retire_in_doubt]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "in_doubt"
+
+[harness.err_retire_eligibility]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refused: retirement requires the owner's request, a child checkout, exact instance identity, clean Git status (ignored files only in regenerable build directories) and all HEAD commits on a confirmed remote upstream"
+
+[harness.err_retire_marker]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "retirement marker could not be persisted: {detail}"
+
+[harness.retire_git_ignored]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-files", "--others", "--ignored", "--exclude-standard", "--"]
+
+[harness.retire_regenerable_ignored]
+doc = "Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal."
+value = ["target", "node_modules", ".gradle", ".next", "__pycache__", ".pytest_cache", "DerivedData"]
+
+[harness.retire_regenerable_pathspec]
+doc = "The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name)."
+value = ":(exclude,glob)**/{name}/**"
+
+[harness.retire_git_submodules]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none && git ls-files --others --ignored --exclude-standard"]
+
+[harness.retire_git_head_ref]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["symbolic-ref", "--quiet", "HEAD"]
+
+[harness.retire_git_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "{ref}"]
+
+[harness.retire_git_advertised]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-remote", "--exit-code", "{remote}", "{ref}"]
+
+[harness.retire_git_cached]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["rev-parse", "--verify", "@{upstream}"]
+
+[harness.retire_local_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "."
+
+[harness.retire_branch_prefix]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "refs/heads/"

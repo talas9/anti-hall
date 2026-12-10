@@ -1380,6 +1380,8 @@ All under `plugins/anti-hall/engine/`:
 | `defaults/harness_ops.toml` | **Engine-owned** safety table (not editable per harness): each op's class, the automatic kinds that may reach it, whether passthrough args are allowed, and the argv deny-list |
 | `defaults/harness.toml` | The seam's own keys and texts: `harness.active`, timeouts, state file names |
 
+In `[role]`, `primary_proof` accepts `"none"` (the default when omitted) or `"lineage"`. An unknown mode rejects that copy of the harness file. The optional `[role.proof]` table describes the launcher and daemon identities, session and worktree lookups, permitted process paths, and seat and audit policies for lineage verification. Both keys are schema-only in this release. Role resolution and owner authorization continue to use the existing rules.
+
 A harness file supplies argv, parsing and error mapping only. It cannot change an op's safety class, which automatic kinds run it, or passthrough. That is why adding a file is safe.
 
 Shipped: `devswarm.toml` (active; argv copied from today's templates) and `orca.toml` (`active = true`: both ship active; each session resolves its harness from its own environment).
@@ -1387,6 +1389,8 @@ Shipped: `devswarm.toml` (active; argv copied from today's templates) and `orca.
 ### Uniform ops
 
 Callers name an op, never a host verb: `self.workspace`, `workspace.list|info|create|set_title|archive|delete|merge_check|merge|wake`, `msg.count|peek|take|send|reply|watch`, `probe.capabilities`, `agent.list`.
+
+On Orca, `msg.inbox` checks a named child's mailbox for unread rows. The child gate falls back to `msg.count` when the page cannot prove unread mail. Both `msg.inbox` and Orca's `msg.watch` are reads. DevSwarm's watch remains a destructive read. For an idle workspace with pending mail, `workspace.ps` reads the workspace and its agents together. The list operations supply the fallback. A registered chat receives `session.poke` (soft write; the full chat selector, nothing resolved) and `agent.wait` (read) checks the send receipt. `workspace.wake` activates the named worktree (soft write). The mesh queue and existing wake mechanisms remain available.
 
 Classes (`harness_ops.toml`): `read`, `soft_write`, `destructive_read` (`msg.take`: reading consumes), `owner_destructive` (`workspace.delete`: never reachable from an automatic kind). An op with no row loads but never runs. Automatic reach today: `workspace.archive` from `auto-archive`; `workspace.wake` and `msg.send` from `poke`, `escalate`. Passthrough only on `workspace.create` and `workspace.merge`.
 
@@ -1439,7 +1443,7 @@ CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSW
 
 ### Orca (active by default)
 
-**Known limitation:** a non-spoofable Primary proof (#1141) is still open; Orca ships active alongside DevSwarm regardless (owner decision 2026-12-04).
+**Known limitation:** the Orca Primary proof (#1141, macOS) is hardened, not unforgeable: an agent running as the owner's account can still edit the user-writable host script (`daemon-entry.js`) and take over the real host after its next restart, a subagent of the Primary proves as the Primary, and a double-forked process looks like a plain terminal. Orca ships active alongside DevSwarm (owner decision 2026-12-04).
 
 Ships active (`active = true`); an owner can switch it off through the trusted override. Verified by the Orca 1.4.287 live run on 2026-12-03. The file encodes:
 

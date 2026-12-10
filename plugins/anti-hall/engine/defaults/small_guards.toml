@@ -234,7 +234,7 @@ value = "a push follows a one-sided conflict resolution with no tests."
 
 [merge_side_pick.msg_why]
 doc = "Advisory reason."
-value = "taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes, and nothing has verified the result."
+value = "taking --ours/--theirs (or -X ours/theirs) silently drops the other side's changes."
 
 [merge_side_pick.msg_instead]
 doc = "Advisory advice."
@@ -380,7 +380,7 @@ value = "L-risk file {file} edited with no PLAN.md."
 
 [ship_it.msg_block_why]
 doc = "Block reason."
-value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need plan mode and a PLAN.md before code."
+value = "A hard-risk path (migration / auth / CI-workflow / security): L-tier changes need a PLAN.md before code."
 
 [ship_it.msg_block_instead]
 doc = "Block advice."
@@ -894,7 +894,7 @@ value = "update.js runs migrations and the main session must judge the result."
 
 [model_routing.msg_update_instead]
 doc = "Update-in-session block advice."
-value = "run `ah-engine update ...` directly in the main session."
+value = "once the owner asks for it in chat, run `ah-engine update ... --owner-force` yourself."
 
 [model_routing.msg_handover_what]
 doc = "Handover-delegation advisory headline."
@@ -1131,7 +1131,7 @@ value = "spawn {agent}: its tools are fenced to the job and it sets its own mode
 
 [model_routing.msg_steer_why]
 doc = "Role-steer advisory reason."
-value = "The shipped role agents carry the right tools and model for this work; a generic spawn does not."
+value = "The role agents carry the right tools and model for this work."
 
 [model_routing.steer_generic_label]
 doc = "How the steer headline names a spawn with no agent type."

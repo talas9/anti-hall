@@ -117,6 +117,25 @@ pub fn pristine_twin(name: &str) -> Option<File> {
     read_text(name, &String::from_utf8_lossy(&bytes)).ok()
 }
 
+/// [`pristine_twin`], cached per defaults generation and plugin root (the guarded proof and lock keys of an untrusted harness file
+/// are read from it on every request).
+pub fn pristine_twin_cached(name: &str) -> Option<Arc<File>> {
+    type Key = (u64, Option<PathBuf>, String);
+    static TWINS: Mutex<Vec<(Key, Option<Arc<File>>)>> = Mutex::new(Vec::new());
+    let key: Key = (defaults::generation(), defaults::root(), name.to_string());
+    if let Ok(g) = TWINS.lock()
+        && let Some((_, f)) = g.iter().find(|(k, _)| *k == key)
+    {
+        return f.clone();
+    }
+    let f = pristine_twin(name).map(Arc::new);
+    if let Ok(mut g) = TWINS.lock() {
+        g.retain(|(k, _)| k.0 == key.0 && k.1 == key.1);
+        g.push((key, f.clone()));
+    }
+    f
+}
+
 /// Parse and validate one file's text as harness `name`.
 pub fn read_text(name: &str, text: &str) -> Result<File, String> {
     let file_label = format!("{name}{}", defaults::text("harness.file_ext"));

@@ -531,7 +531,7 @@ value = "{n} agents are running (limit {cap}, your guards.maxConcurrentAgents ca
 
 [spawn_ceiling.msg_cap_instead]
 doc = "What to do instead of spawning past the owner's cap."
-value = "wait for one to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent \"skip spawn-ceiling\"."
+value = "wait for one to finish or stop one you no longer need, then spawn. 0 turns the cap off; to lift it now, tell the agent \"skip spawn-ceiling\"."
 
 [spawn_ceiling.reservation_file]
 doc = "The open spawn reservations of the concurrent-agent cap (GH #494), under swarm_guard.state_dir: one row per allowed spawn whose launch is not yet in the transcript, {id (the tool call id), session, at}."
@@ -626,6 +626,7 @@ max = 1000
 [spawn_ceiling.step_pct]
 doc = "Usage percents (the fuller of the 5-hour and weekly buckets) at which the ceiling is reduced, ascending; parallel to step_reduce."
 value = [70, 85, 92]
+min = 1
 
 [spawn_ceiling.step_reduce]
 doc = "How much the base ceiling shrinks once the matching step_pct is reached (the highest reached step applies)."

@@ -8,7 +8,7 @@ use crate::common;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The context a UserPromptSubmit answer delivers: the `additionalContext` of its JSON, or the raw text. The context-budget
 /// checks answer a quiet turn natively with an empty context, so the stand-in Node hook's plain text arrives wrapped.
@@ -51,7 +51,7 @@ impl Env {
     }
 
     fn run(&self, args: &[&str], in_process: bool, payload: &str, extra: &[(&str, &str)]) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(args)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -89,7 +89,9 @@ impl Env {
     fn stop(&self) {
         let st = self.state();
         common::reap(&st, || {
-            ah_engine::discard::harmless(Command::new(env!("CARGO_BIN_EXE_ah-engine")).arg("stop").env("AH_ENGINE_DIR", &st).env("HOME", self.home()).output());
+            ah_engine::discard::harmless(
+                crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine")).arg("stop").env("AH_ENGINE_DIR", &st).env("HOME", self.home()).output(),
+            );
         });
     }
 }
@@ -112,7 +114,7 @@ fn ups(session: &str, prompt: &str, transcript: Option<&Path>) -> String {
 /// The one-shot form (`ah-engine check`) of the same payload, on a home of its own.
 fn check_form(name: &str, check: &str, payload: &str, extra: &[(&str, &str)]) -> String {
     let e = Env::new(name);
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", check])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -505,7 +507,7 @@ fn each_suppressed_scheduled_evaluation_is_counted_once() {
         adv
     };
     let count = |e: &Env| -> u64 {
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["ctl", "metrics"])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

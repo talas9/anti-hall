@@ -168,7 +168,7 @@ impl Env {
         let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         std::fs::write(&map, serde_json::json!({ "UserPromptSubmit": m }).to_string()).unwrap();
         let payload = serde_json::json!({"session_id": "arch-e2e", "hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": self.repo}).to_string();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "UserPromptSubmit", "--fallback-map", map.to_str().unwrap()])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -260,6 +260,8 @@ fn same_input_switch_off_names_the_child_byte_identical() {
         if explicit_off {
             e.settings(false);
         }
+        // a fresh usage reading: without one the turn also carries the once-per-state usage-source notice, which is not the recorded text
+        crate::common::fresh_usage(&e.dir.join("home"));
         let wt = e.worktree(false);
         e.summary(&wt, 3, "urgent", true);
         e.archive(&wt);

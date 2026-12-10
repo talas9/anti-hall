@@ -831,6 +831,9 @@ pub fn phases_json(t: &crate::telemetry::Telemetry) -> serde_json::Value {
 thread_local! {
     /// The socket peer of the request this thread is serving ([`serve_conn`] sets it, the request parse takes it).
     static REQUEST_PEER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// The start time of [`REQUEST_PEER`], read as [`serve_conn`] took up the connection, before the request was read (a later
+    /// owner of a reused pid has another start time).
+    static REQUEST_PEER_START: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// #969: this worker's slot of [`Shared::busy_peer`] (set by [`worker`]).
     static PEER_SLOT: std::cell::RefCell<Option<Arc<AtomicU64>>> = const { std::cell::RefCell::new(None) };
 }
@@ -892,7 +895,10 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         return (reply, if newer { After::Exit } else { After::Continue });
     }
     if let Some(v) = head.strip_prefix("D ") {
+        // owner force: the grant a check mints is bound to the harness process of this request's sender (the socket peer)
+        crate::ownerforce::set_request_peer(REQUEST_PEER.with(std::cell::Cell::get));
         let reply = dispatch(body, sh, cfg);
+        crate::ownerforce::set_request_peer(None);
         let newer = crate::component_cmp(v.trim(), &sh.own) == std::cmp::Ordering::Greater;
         return (reply, if newer { After::Exit } else { After::Continue });
     }
@@ -908,6 +914,20 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
     let (verb, args) = ctl.map(|c| c.split_once(' ').unwrap_or((c, ""))).unwrap_or(("", ""));
     if let Some(reply) = ctl.and_then(|_| crate::web::dispatch(verb, args)) {
         return (Reply::Ok(reply), After::Continue);
+    }
+    if ctl.is_some() && verb == defaults::text("owner_force.ctl_verb") {
+        // the command line asks for its grant: the harness process is the socket peer's, never something the request says
+        crate::ownerforce::set_request_peer(REQUEST_PEER.with(std::cell::Cell::get));
+        let answer = crate::ownerforce::ctl_answer(args);
+        crate::ownerforce::set_request_peer(None);
+        return (Reply::Ok(answer.into()), After::Continue);
+    }
+    if ctl.is_some() && verb == defaults::text("primary_proof.ctl_verb") {
+        // the lineage Primary proof (#1141): the caller is the socket peer, never something the request says
+        // the peer as it was when the request was accepted: its pid and start time (a pid reused since names another process)
+        let peer = REQUEST_PEER.with(std::cell::Cell::get).zip(REQUEST_PEER_START.with(std::cell::Cell::get));
+        let answer = crate::primproof::ctl_answer(args, peer);
+        return (Reply::Ok(answer.into()), After::Continue);
     }
     match ctl.map(|_| verb) {
         Some("metrics") => (Reply::Ok(sh.metrics_json(args).to_string()), After::Continue),
@@ -1215,15 +1235,129 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 
 /// `D <client-version>\n<meta JSON>\n<payload>`: the built-in checks of one event's dispatch table (D58), under the
 /// same rate limits and telemetry as a hook request. The reply lists each check's answer; the client runs the rest.
+/// Owner force: a typed prompt (an event of `owner_force.prompt_events` whose prompt is no notice turn: not a wake, a task
+/// notification, a teammate, another session's message or Orca mail, and not a message Orca's store says no person admitted,
+/// `promptorigin`) is the owner's consent for its session, recorded in daemon memory only,
+/// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
+/// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
+fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
+    if !defaults::list("owner_force.prompt_events").contains(&meta.event.as_str()) {
+        return;
+    }
+    let (Some(session), Some(prompt)) = (p.get("session_id").and_then(|v| v.as_str()), p.get("prompt").and_then(|v| v.as_str())) else { return };
+    if session.is_empty() {
+        return;
+    }
+    if let Some(why) = not_typed(&meta.event, &meta.env, p, crate::health::now_ms()) {
+        crate::metrics::bump("owner_force_refused", &[("reason", defaults::text(why))]);
+        return;
+    }
+    crate::ownerforce::record_consent(&meta.event, &meta.env, p, session, prompt);
+}
+
+/// Why a prompt event is not the owner typing (the `owner_force.reason_*` key), `None` when it may be: a notice turn
+/// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person admitted (#1259: `agent send`
+/// text has no header; the store check fails open, `promptorigin`).
+fn not_typed(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, now_ms: u64) -> Option<&'static str> {
+    if crate::dispatch::notice::kind_of(event, p).is_some() {
+        return Some("owner_force.reason_notice_turn");
+    }
+    if crate::promptorigin::agent_turn(env, now_ms) {
+        return Some("owner_force.reason_agent_turn");
+    }
+    None
+}
+
+#[cfg(test)]
+mod not_typed_tests {
+    use super::not_typed;
+    use serde_json::json;
+
+    /// #1259 wiring: Orca mail is a notice turn, and an Orca chat whose store says no person admitted the prompt is refused; a typed
+    /// prompt (store row 1) and a prompt outside Orca stay consent.
+    #[test]
+    fn owner_consent_refuses_orca_mail_and_an_agent_admitted_prompt() {
+        crate::defaults::init().unwrap();
+        let ev = "UserPromptSubmit";
+        let now: u64 = 1_796_390_378_004;
+        let dir = crate::testtmp::path(format!("ah-not-typed-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER);")
+            .unwrap();
+        c.execute("INSERT INTO journal_submission_attempts VALUES ('chat-a', 1, ?1, 0), ('chat-b', 1, ?1, 1)", [now as i64 - 30]).unwrap();
+        drop(c);
+        let env = |chat: &str| {
+            crate::reqenv::RequestEnv::from_pairs([
+                (crate::defaults::text("owner_force.origin_db_session_env"), chat),
+                (crate::defaults::text("owner_force.origin_db_dir_env"), dir.to_str().unwrap()),
+                ("HOME", "/nonexistent-home"),
+            ])
+        };
+        let typed = json!({"prompt": "please update the engine"});
+        let forwarded = env("chat-a");
+        assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some(), "the request environment forwards the store directory");
+        assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "agent send: the store says 0");
+        assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed: the store says 1");
+        let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
+        assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
+        let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
+        assert_eq!(not_typed(ev, &plain, &typed, now), None, "outside Orca nothing changes");
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup of a scratch directory
+    }
+}
+
+/// Owner force: log why the mailbox notice of a grant could not be posted (the engine log line of the grant is already written).
+fn owner_force_notice_failed(why: &str, cwd: &str) {
+    let detail = defaults::render("owner_force.msg_notice_failed", &[("why", &why), ("cwd", &cwd)]);
+    crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text("owner_force.code_notice_failed"), &detail);
+}
+
+/// Owner force: post an audit line to the owner's mailbox (`owner_force.notice_to`) in the mesh store of `cwd`'s project, as the
+/// engine. Best effort: the engine log line is already written; every way it can fail is logged (`owner_force.code_notice_failed`).
+fn owner_force_notice(cwd: &str, body: &str) {
+    let Some(home) = crate::limits::passwd_home().map(std::path::PathBuf::from) else {
+        return owner_force_notice_failed(defaults::text("owner_force.notice_no_home"), cwd);
+    };
+    let env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let inv = crate::meshw::common::Inv {
+        home: home.clone(),
+        env,
+        cwd: cwd.to_string(),
+        now: crate::health::now_ms() as i64,
+        stdin: None,
+        write_home: home,
+        store_override: None,
+    };
+    let repo_key = match crate::meshw::ident::resolve_context(cwd, true) {
+        Ok(c) => c.repo_key,
+        Err(e) => return owner_force_notice_failed(&e.0, cwd),
+    };
+    let Some(repo_key) = repo_key else { return owner_force_notice_failed(defaults::text("owner_force.notice_no_project"), cwd) };
+    let st = match crate::meshw::common::open_store(&inv, &repo_key) {
+        Ok(st) => st,
+        Err(e) => return owner_force_notice_failed(&e.0, cwd),
+    };
+    let to = defaults::text("owner_force.notice_to");
+    if let Err(e) = crate::meshw::senders::append_as_engine(&st, Some(to), body, defaults::text("owner_force.notice_urgency"), inv.now) {
+        owner_force_notice_failed(&e, cwd);
+    }
+}
+
 fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     let started = Instant::now();
     let (meta, raw) = body.split_once('\n').unwrap_or((body, ""));
-    let (Ok(meta), Ok(p)) = (serde_json::from_str::<crate::dispatch::native::Meta>(meta), serde_json::from_str::<serde_json::Value>(raw)) else {
+    let (Ok(mut meta), Ok(p)) = (serde_json::from_str::<crate::dispatch::native::Meta>(meta), serde_json::from_str::<serde_json::Value>(raw)) else {
         sh.stats.errors.fetch_add(1, SeqCst);
         sh.telemetry.with_metrics(|m| m.inc("errors", &[]));
         sh.telemetry.fallback("malformed", "");
         return Reply::Err(defaults::text("msg.reply_malformed").into());
     };
+    // the sender is the socket peer, never anything the request says; 0 = the socket did not name it, so an ancestry walk must not
+    // start at the daemon itself (it fails safe: the sender counts as an agent, no reader key). Every later read of `meta.env`
+    // (the checks, the recorders that run after the reply, the owner-force consent) sees it.
+    meta.env = meta.env.with_peer_pid(Some(REQUEST_PEER.with(std::cell::Cell::get).unwrap_or(0)));
     if let Some(root) = meta.root.as_deref() {
         sh.config.offer_root(root);
     }
@@ -1236,6 +1370,7 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
         crate::deadline::client_window(ms);
     }
     crate::deadline::set_event(&meta.event);
+    owner_consent(&meta, &p);
     let session = p.get("session_id").and_then(|v| v.as_str()).unwrap_or("-");
     crate::load::note_request(&meta.event, p.get("session_id").and_then(|v| v.as_str()));
     crate::memdiag::note_payload(&p);
@@ -1672,6 +1807,9 @@ pub static REPLY_WRITE_ERRORS: AtomicU64 = AtomicU64::new(0);
 fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) -> After {
     s.set_nonblocking(false).ok_logged("daemon_socket_blocking");
     let started = Instant::now();
+    // the sender's start time as the connection is taken up, before its request is read: the socket names the sender's pid for the
+    // connection's life, and a process holding that pid later (pid reuse) has another start time
+    let accepted_start = crate::limits::peer_pid(&s).and_then(crate::procid::start);
     crate::load::take_scan();
     crate::load::take_request();
     let cfg = sh.cfg();
@@ -1739,6 +1877,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     let acked_at = Instant::now();
     let peer = crate::limits::peer_pid(&s);
     REQUEST_PEER.with(|c| c.set(peer));
+    REQUEST_PEER_START.with(|c| c.set(peer.and(accepted_start)));
     PEER_SLOT.with(|p| {
         if let Some(slot) = p.borrow().as_ref() {
             slot.store(u64::from(peer.unwrap_or(0)), SeqCst);
@@ -1807,7 +1946,13 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         ),
         _ => {}
     }
-    let fo_line = wire.then(|| crate::failopen::take_request().map(|(r, c)| crate::wire::fail_open_line(&r, &c))).flatten().unwrap_or_default();
+    let fo_line = wire
+        .then(|| {
+            crate::failopen::take_request()
+                .map(|(r, c)| crate::wire::fail_open_line(&r, &c, &crate::deadline::request_id(), &crate::capcore::request_command_class(&req)))
+        })
+        .flatten()
+        .unwrap_or_default();
     let late = crate::deadline::soft_remaining() == Some(Duration::ZERO);
     let delivered = write_reply_after(&mut s, &fo_line, &reply, &cfg);
     if delivered {
@@ -2176,7 +2321,9 @@ fn watchdog(sh: Arc<Shared>) {
     health::heartbeat_init();
     loop {
         std::thread::sleep(sh.cfg().watchdog_tick);
-        health::heartbeat(oldest_busy_silence(&sh));
+        // Accepted work awaiting a worker is active too: the beat says "queued", never idle. A stalled busy worker still reports its
+        // measured age, and the client keeps its bounded late wait.
+        health::heartbeat(oldest_busy_silence(&sh), sh.depth.load(SeqCst) > 0);
         health::heartbeat_peers(&busy_peers(&sh));
         // the stall and stuck checks keep running while draining: a drain waits for its workers, so one stuck there would
         // otherwise hold the process (and the singleton lock) until the drain timer. Once a forced exit is scheduled there
@@ -2647,6 +2794,7 @@ pub fn serve(start_reason: &str) -> i32 {
     crate::dispatch::sweep_stale_spool();
 
     crate::mem::register_defaults_leak();
+    crate::defaults::bundle::register_mem();
     crate::transcript::store::register_mem();
     let rules_path = paths::rules_file();
     let host_rules = crate::layers::load_host_rules(&rules_path, defaults::env_var("rules").is_some()).map(|(r, _)| r).unwrap_or_default();
@@ -2724,6 +2872,8 @@ pub fn serve(start_reason: &str) -> i32 {
         let s = sh.clone();
         spawn_service(&sh, "telemetry_flusher", Arc::new(move || telemetry_flusher(s.clone())));
     }
+    // owner force: only this process records consent, mints and consumes grants
+    crate::ownerforce::arm(Some(owner_force_notice));
     accept_loop(&sh, &listener);
     sh.loop_ended.store(true, SeqCst); // the shutdown tail below is bounded by the drain timer, not judged as a stalled loop
     crate::wire::withdraw();
@@ -3252,6 +3402,22 @@ mod tests {
         Shared::new(Config::from_env(), "0.1.0", rs, "/nonexistent/rules.json".into())
     }
     #[test]
+    fn queued_requests_are_active_without_hiding_a_stuck_worker() {
+        let sh = shared();
+        assert_eq!(oldest_busy_silence(&sh), None);
+        sh.depth.store(1, SeqCst);
+        // queued work with no busy worker has no age; the beat carries the queued marker instead (see health::heartbeat)
+        assert_eq!(oldest_busy_silence(&sh), None);
+        sh.busy_since[0].store(1, SeqCst);
+        let before = sh.ms();
+        let age = oldest_busy_silence(&sh).unwrap();
+        assert!(age >= before && age <= sh.ms());
+        sh.depth.store(0, SeqCst);
+        sh.busy_since[0].store(0, SeqCst);
+        assert_eq!(oldest_busy_silence(&sh), None);
+    }
+
+    #[test]
     fn codex_hook_shares_one_workspace_lookup_between_script_checks() {
         if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
             return;
@@ -3281,13 +3447,44 @@ mod tests {
         let meta = serde_json::from_value(meta).unwrap();
         let answers = crate::dispatch::native::evaluate(&meta, &payload, &|_| false, &|_, _, _| {});
         assert_eq!(answers.len(), 2);
+        let cache_counts = || {
+            let result = |label| crate::metrics::bumped_on_this_thread("harness_lookup_cache", &[("result", label)]);
+            (result("hit"), result("miss"))
+        };
+        assert_eq!(cache_counts(), (0, 0));
         let uncached = count();
         assert_eq!(uncached - baseline, 2);
         assert!(matches!(dispatch(&body, &sh, &Config::from_env()), Reply::Ok(_)));
         let cold = count();
         assert_eq!(cold - uncached, 1);
+        assert_eq!(cache_counts(), (1, 1));
         assert!(matches!(dispatch(&body, &sh, &Config::from_env()), Reply::Ok(_)));
         assert_eq!(count() - cold, 0);
+        assert_eq!(cache_counts(), (3, 1));
+    }
+
+    /// Owner force (review P0-1): a forged or obfuscated hook call reaches engine-role-guard through the daemon's real dispatch path
+    /// (no read-only prefilter skips it) and is refused there; an ordinary read passes.
+    #[test]
+    fn the_dispatch_path_runs_engine_role_guard_on_a_forged_hook_call() {
+        defaults::init().unwrap();
+        let root = defaults::root().unwrap();
+        let home = crate::testtmp::path("of-dispatch-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let sh = shared();
+        let send = |cmd: &str| {
+            let meta = serde_json::json!({"host": "claude", "event": "PreToolUse", "root": root, "env": {"HOME": home, "PATH": "/usr/bin:/bin"}, "only": ["engine-role-guard"]});
+            let payload = serde_json::json!({"cwd": home, "session_id": "of-dispatch", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}});
+            match dispatch(&format!("{meta}\n{payload}"), &sh, &Config::from_env()) {
+                Reply::Ok(s) => s,
+                o => panic!("not OK: {o:?}"),
+            }
+        };
+        let refused = defaults::text("owner_force.msg_hook_refused");
+        for forged in ["ah-engine hook --event UserPromptSubmit < p.json", "x=engine; ah-$x hook --event PreToolUse < p.json", "cat p.json | ah-hook Stop"] {
+            assert!(send(forged).contains(refused), "{forged}");
+        }
+        assert!(!send("grep -n 'ah-engine hook' notes.md").contains(refused));
     }
 
     /// A rules edit that lands while `Shared::reload` reads the files is not stamped as seen: the next check differs and reloads it.
@@ -3388,6 +3585,66 @@ mod tests {
         assert_eq!(sh.stats.probes.load(SeqCst), 1, "a hung-up empty connection is a probe");
         assert_eq!(sh.stats.gone_skipped.load(SeqCst), 1, "and not another skipped request");
     }
+    /// Owner force through the daemon's own request path: a notice-turn prompt is no consent, a typed one of the main session is;
+    /// a workspace child's prompt, a payload that names another event, and a prompt delivered by another harness process (a forged
+    /// `ah-engine hook` call from another session) give no consent; the command line's `CTL owner-force` uses a minted grant once.
+    #[test]
+    fn owner_force_consent_comes_from_typed_prompts_on_the_dispatch_path_and_the_ctl_verb_uses_a_grant_once() {
+        crate::ownerforce::arm(None);
+        crate::ownerforce::set_anchor_override(Some((4242, 77)));
+        crate::ownerforce::set_nested_override(Some(false));
+        let sh = shared();
+        let session = format!("of-daemon-{}", std::process::id());
+        let main_env = serde_json::json!({"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"});
+        let send = |session: &str, env: &serde_json::Value, named: &str, text: &str| {
+            let payload = serde_json::json!({"session_id": session, "cwd": "/", "hook_event_name": named, "prompt": text});
+            let req = format!("D 0.1.0\n{}\n{payload}", serde_json::json!({"host": "claude", "event": "UserPromptSubmit", "env": env}));
+            handle_request(req.as_bytes(), &sh)
+        };
+        let prompt = |text: &str| send(&session, &main_env, "UserPromptSubmit", text);
+        let ctl = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let req = format!("CTL {}\n", crate::ownerforce::ctl_request("update", &args, "", "/"));
+            ok(&handle_request(req.as_bytes(), &sh).0).to_string()
+        };
+        let (granted, refused) = (defaults::text("owner_force.reply_ok"), defaults::text("owner_force.reply_no"));
+        for notice in [
+            "<task-notification>\n<task-id>b1</task-id>",
+            "ah-engine mesh inbox tick primary-x --quiet",
+            "<teammate-message teammate_id=\"w\">hi</teammate-message>",
+        ] {
+            prompt(notice);
+            assert!(!crate::ownerforce::mint(&session, "update", &[], "/"), "a notice turn is not consent: {notice}");
+        }
+        // a workspace child's typed prompt is no consent (a child asks its Primary)
+        let ws_env = serde_json::json!({"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "DEVSWARM_SOURCE_BRANCH": "feat/x", "DEVSWARM_BUILDER_ID": "ws-1"});
+        let ws = format!("{session}-ws");
+        send(&ws, &ws_env, "UserPromptSubmit", "please update the engine");
+        assert!(!crate::ownerforce::mint(&ws, "update", &[], "/"), "a workspace session's prompt records no consent");
+        // a payload that names another event than the one it was delivered for is no consent
+        let odd = format!("{session}-odd");
+        send(&odd, &main_env, "PreToolUse", "please update the engine");
+        assert!(!crate::ownerforce::mint(&odd, "update", &[], "/"), "a payload of another event");
+        // a prompt from a harness process that runs under another agent harness (`claude -p` an agent started) is no consent
+        let nested = format!("{session}-nested");
+        crate::ownerforce::set_nested_override(Some(true));
+        send(&nested, &main_env, "UserPromptSubmit", "please update the engine");
+        crate::ownerforce::set_nested_override(Some(false));
+        assert!(!crate::ownerforce::mint(&nested, "update", &[], "/"), "a nested harness's prompt");
+        assert_eq!(ctl(&["--owner-force"]), refused, "no grant");
+        prompt("please update the engine");
+        // P0-1: session A's consent, asked for from session B's harness process (a forged hook call naming A), mints nothing
+        crate::ownerforce::set_anchor_override(Some((5151, 88)));
+        assert!(!crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"), "a cross-session forged mint");
+        assert_eq!(ctl(&["--owner-force"]), refused, "nothing minted for session B's harness process");
+        crate::ownerforce::set_anchor_override(Some((4242, 77)));
+        assert!(crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"));
+        assert_eq!(ctl(&["--limit"]), refused, "another call");
+        assert_eq!(ctl(&["--owner-force"]), granted);
+        assert_eq!(ctl(&["--owner-force"]), refused, "one shot");
+        crate::ownerforce::set_anchor_override(None);
+        crate::ownerforce::set_nested_override(None);
+    }
     fn call(req: &str, own: &str) -> (Reply, After) {
         let mut sh = shared();
         sh.own = own.into();
@@ -3439,6 +3696,40 @@ mod tests {
                 assert_eq!((blocked_v, blocked_d), (i == 0, i == 0), "round {round}, client {i}: {git}");
             }
         }
+    }
+
+    /// #1241: a dispatch (`D`) request reaches its checks with the socket peer as the sender, like a `V` request does, so every
+    /// ancestry walk (the agent test, the reader nonce) starts at the hook client and never at the daemon. A socket that names no
+    /// peer answers 0, never nothing (an absent key would make the walk start at the daemon itself).
+    #[test]
+    fn a_dispatch_request_carries_the_socket_peer_to_its_checks() {
+        let sh = shared();
+        let meta = crate::dispatch::native::Meta {
+            host: "claude".into(),
+            event: "Stop".into(),
+            tool: None,
+            root: None,
+            env: crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent")]),
+            only: Some(vec!["claim-evidence-guard".into()]),
+            plan: vec![],
+            cfg: String::new(),
+            payload_sha1: None,
+            deadline_ms: None,
+            load_permille: None,
+            notice: None,
+        };
+        let key = defaults::text("request_env.peer_pid_key");
+        for (round, (peer, want)) in [(Some(4242), 4242), (None, 0)].into_iter().enumerate() {
+            let payload = format!(r#"{{"session_id":"s-1241-{round}","cwd":"/","hook_event_name":"Stop","last_assistant_message":"hi"}}"#);
+            let d = format!("D 0.1.0\n{}\n{payload}", serde_json::to_string(&meta).unwrap());
+            crate::script::set_call_env(&crate::reqenv::RequestEnv::incomplete());
+            REQUEST_PEER.with(|c| c.set(peer));
+            let _ = handle_request(d.as_bytes(), &sh);
+            let seen = crate::script::call_env();
+            assert_eq!(seen.peer_pid(), Some(want), "peer {peer:?}: the checks' request names its sender");
+            assert_eq!(crate::checks::git::util::Settings::from_env(&seen).env.get(key).map(String::as_str), Some(want.to_string().as_str()));
+        }
+        REQUEST_PEER.with(|c| c.set(None));
     }
 
     /// B1: a check cut at the hard deadline answers by its failure policy (here its guard-down notice). Its answer is counted lost once,

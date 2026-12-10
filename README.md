@@ -91,7 +91,7 @@ These are the notable things it runs and writes outside the project. Hook state 
 | `claude -p --resume <session> --dangerously-skip-permissions` | Only when you run the on-demand `devswarm-recover` CLI for one workspace | the `claude` CLI |
 | statusLine entry in `~/.claude/settings.json` | No longer written; `uninstall-statusline` only cleans old installs | `~/.claude/settings.json` |
 | Launcher scripts that find the current plugin version | Written by the DevSwarm hooks in DevSwarm sessions | `~/.anti-hall/bin/` |
-| Local reads of `~/.claude.json` (`userID`, Fable availability) and the OMC usage cache | By the limit-conservation and model-availability hooks; never sent anywhere | `~/.claude.json`, `~/.claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json` |
+| Local reads of `$CLAUDE_CONFIG_DIR/.claude.json` (falling back to `~/.claude.json`: the account uuid `oauthAccount.accountUuid`, Fable availability) and the OMC usage cache; only a 16-hex SHA-256 prefix of the account id is stored | By the limit-conservation and model-availability hooks; never sent anywhere | `$CLAUDE_CONFIG_DIR/.claude.json` (or `~/.claude.json`), `~/.claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json` |
 
 ## What it runs, sends and fetches
 
@@ -102,6 +102,10 @@ These are the notable things it runs and writes outside the project. Hook state 
 | **Sends** | Only if you turn on Jev (opt-in, off by default): review questions go to the one vendor whose API key you entered in the plugin options, and to no other. Nothing else is sent. No analytics, no telemetry upload; usage counters stay on your machine. |
 
 Details and every setting: [PRIVACY.md](PRIVACY.md).
+
+## Orca panel (optional)
+
+If you use Orca, [`orca-plugin/`](orca-plugin/README.md) adds a read-only anti-hall panel to its sidebar: engine health and version, what needs you, agents, guard blocks, mesh inbox and settings. It runs only `ah-engine … --json` forms the engine's own registry marks read-only (a test checks each), never the updater. It changes no setting and sends, acknowledges or decides nothing: a change is a command you copy. It reads the same local engine for Claude Code and Codex sessions. Load it with `orca plugin dev load orca-plugin`.
 
 ## Documentation
 

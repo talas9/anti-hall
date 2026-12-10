@@ -41,7 +41,7 @@
 //! | `agents(path)` | the running agents of a transcript (id, description, launching input): see [`agents`] |
 //! | `repoContext(dir)` | JSON `{unsure, toplevel, root}` of the checkout around `dir`: see [`repo_context`] |
 //! | `cfgLive(key)` | the effective value of a defaults key through the owner's editable layers (`settings.json`, `config.toml`, shipped): see [`cfg_live`] |
-//! | `sha1(text)` | lowercase hex SHA-1 of the UTF-8 text |
+//! | `sha1(text)` / `sha256(text)` | lowercase hex SHA-1 / SHA-256 of the UTF-8 text |
 //! | `ownerNamed(text)` | whether a `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): the one matcher the tracker uses too (the agents tracker's matcher, reached through [`install_up`]) |
 //! | `tailLines(path, windowBytes, lineMax)` | the last lines of a file with their byte offsets, bounded: see [`tail_lines`] |
 //! | `tailEntries(path, windowBytes, lineMax, keep, maxLines)` | the newest lines parsed by the engine, cut down to the paths `keep` names: see [`tail_entries`] |
@@ -938,6 +938,17 @@ fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
 /// Cache the layers per pair of files (path, size, modification time) and defaults generation,
 /// then resolve only the requested key. A cold Stop must not materialize every unrelated setting.
 pub fn cfg_live(key: &str) -> rquickjs::Result<String> {
+    cfg_live_in(key, "")
+}
+
+/// `cfgProject(key, cwd)`: [`cfg_live`] with the project layer of `cwd` laid over it, the way `config explain` resolves a setting
+/// (`layers.project_settings`: a project file may only tighten a listed key unless the user layer allows loosening it). An empty
+/// `cwd`, or one with no project layer, answers as `cfg_live` does.
+pub fn cfg_project(key: &str, cwd: &str) -> rquickjs::Result<String> {
+    cfg_live_in(key, cwd)
+}
+
+fn cfg_live_in(key: &str, cwd: &str) -> rquickjs::Result<String> {
     use crate::cfgstore::{self, Layers, Paths};
     use std::sync::{Arc, Mutex};
     type Stamp = Vec<(PathBuf, Option<(std::time::SystemTime, u64)>)>;
@@ -964,7 +975,11 @@ pub fn cfg_live(key: &str) -> rquickjs::Result<String> {
             }
         }
     };
-    Ok(cfgstore::resolve_one(requested, &layers, &|_| None).value.to_string())
+    let project = if cwd.is_empty() { None } else { crate::layers::project(cwd) };
+    match project {
+        Some(p) => Ok(cfgstore::resolve_for_project(requested, &layers, &|_| None, &p.settings).0.value.to_string()),
+        None => Ok(cfgstore::resolve_one(requested, &layers, &|_| None).value.to_string()),
+    }
 }
 
 /// `metric(name, labels, by)`: add `by` (a finite, non-negative whole number) to the registered counter `name`, labelled by the
@@ -1345,7 +1360,8 @@ pub fn take_exec_budget() -> bool {
 /// path of the native probe, see the admission below) with the
 /// request's environment (never the daemon's) plus `envPairs` (`[k, v, k, v, ...]`) on top, in `cwd` when given, through the
 /// engine's bounded runner (own process group, killed at the timeout, output drained while it runs, no stdin). The timeout is
-/// clamped to `script.exec_timeout_max_ms`, at most `script.exec_max_calls` runs per script call, each stream is cut at
+/// clamped to `script.exec_timeout_max_ms` and the request/check host-call share; one absolute deadline covers spawn, wait
+/// and output collection. At most `script.exec_max_calls` runs per script call, each stream is cut at
 /// `script.exec_output_max_bytes` (`truncated`). Result as JSON text: `{"status":n|null,"stdout":s,"stderr":s,"truncated":b}`;
 /// `null` when the program is not allowed, the budget is spent, or it could not be started, ran past its timeout or its output
 /// could not be collected (no answer is better than a partial one).
@@ -1394,7 +1410,8 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
     let scale = defaults::num("script.exec_timeout_scale").max(1);
     let asked = if timeout_ms.is_finite() && timeout_ms > 0.0 { (timeout_ms as u64).min(cap_ms) } else { cap_ms };
     let ms = asked.saturating_mul(scale);
-    let ran = crate::proc::run(cmd, prog, std::time::Duration::from_millis(ms), defaults::millis("script.exec_poll_ms"));
+    let until = started + crate::deadline::share(std::time::Duration::from_millis(ms));
+    let ran = crate::proc::run_by(cmd, prog, until, defaults::millis("script.exec_poll_ms"));
     credit_blocking(started);
     let Ok(o) = ran else { return Ok("null".into()) };
     let cap = defaults::num("script.exec_output_max_bytes") as usize;
@@ -1618,8 +1635,15 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     h.set("repoContext", Function::new(c.clone(), |d: String, anc: Option<bool>| -> rquickjs::Result<String> { repo_context(&d, anc.unwrap_or(true)) })?)?;
     h.set("scrubSecrets", Function::new(c.clone(), |t: String| crate::jev::scrub::scrub_secrets(&t))?)?;
     h.set("cfgLive", Function::new(c.clone(), |k: String| -> rquickjs::Result<String> { cfg_live(&k) })?)?;
+    h.set("cfgProject", Function::new(c.clone(), |k: String, cwd: String| -> rquickjs::Result<String> { cfg_project(&k, &cwd) })?)?;
     h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
     h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;
+    h.set(
+        "sha256",
+        Function::new(c.clone(), |t: String| {
+            ring::digest::digest(&ring::digest::SHA256, t.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect::<String>()
+        })?,
+    )?;
     h.set("ownerNamed", Function::new(c.clone(), |t: String| owner_named(&t))?)?;
     h.set("tailLines", Function::new(c.clone(), |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?)?;
     h.set("tailEntries", Function::new(c.clone(), |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?)?;
@@ -1812,5 +1836,26 @@ mod session_blocks_tests {
         assert_eq!(touch_session(&st, "a", 5), marks(&[("a", 5)]));
         assert_eq!(touch_session(&st, "b", 9), marks(&[("a", 5), ("b", 9)]));
         assert_eq!(touch_session(&st, "a", 99), marks(&[("a", 5), ("b", 9)]));
+    }
+}
+
+#[cfg(test)]
+mod exec_deadline_tests {
+    use super::*;
+
+    #[test]
+    fn an_expired_request_does_not_start_a_host_exec() {
+        crate::defaults::set_overlay(&[("script.exec_programs", serde_json::json!(["sh"]))]);
+        crate::deadline::begin(std::time::Instant::now());
+        crate::deadline::client_deadline(0);
+        let marker = crate::testtmp::path(format!("ah-exec-expired-{}", std::process::id()));
+        let args = vec!["-c".into(), format!("echo ran > '{}'", marker.display())];
+        let answer = with_call(crate::checks::git::util::Settings { home: String::new(), env: std::collections::HashMap::new() }, || {
+            exec("sh", &args, None, &[], 5000.0).unwrap()
+        });
+        crate::deadline::end();
+        crate::defaults::set_overlay(&[]);
+        assert_eq!(answer, "null");
+        assert!(!marker.exists(), "an expired request spawned a process");
     }
 }

@@ -181,8 +181,8 @@ doc = "Path parts, under the home directory, of Claude Code's own task store: on
 value = [".claude", "tasks"]
 
 [taskstate.store_dir_names]
-doc = "Candidate directory names of a session's task list under the store, tried in order, the first that exists wins. `{sid}` is the session id, `{sid8}` its first 8 characters (the list id the `session-<8>` convention uses). A session id with a character outside `[A-Za-z0-9_-]` is not looked up."
-value = ["session-{sid8}", "{sid}"]
+doc = "Candidate directory names of a session's task list under the store. EVERY candidate that exists is read and their tasks are merged by task id and subject (the earlier name of this order wins a clash): Claude Code keeps the real list in one directory and a stray sibling (empty, or holding only the backlog index) may sit beside it, so the first that exists is not the list. The order also picks the one directory the backlog-index writer targets (the first that exists), so the real list `{sid}` comes first. `{sid}` is the session id, `{sid8}` its first 8 characters (the list id the `session-<8>` convention uses). A session id with a character outside `[A-Za-z0-9_-]` is not looked up."
+value = ["{sid}", "session-{sid8}"]
 
 [taskstate.store_pointer_file]
 doc = "Name of the file a session's own store directory holds when its tasks live in ANOTHER list (a resumed or shared session): its text is the id of that list (`taskstate.list_id_re`), whose directory under the store is then read instead. Followed one hop; a missing file, an invalid id or a list directory that does not exist leaves the session's own directory as the list."
@@ -194,7 +194,7 @@ value = 256
 min = 1
 
 [taskstate.list_id_env]
-doc = "Name of the environment variable Claude Code reads to put a session's tasks in a NAMED list (`<store_base>/<list id>/`) instead of `session-<8>`. The R-pair spawn-by-id check reads that named list as THE list when the variable is set to a valid id and its directory exists (even empty: Claude Code then keeps the session's tasks only there, and the `session-<8>` directory is left empty). Forwarded to the checks by `request_env.allow`. Unset, or a value that is not a valid id, or no such directory: the `store_dir_names` candidates apply."
+doc = "Name of the environment variable Claude Code reads to put a session's tasks in a NAMED list (`<store_base>/<list id>/`) instead of `session-<8>`. The R-pair spawn-by-id check reads that named list as THE list when the variable is set to a valid id and its directory exists (even empty: Claude Code then keeps the session's tasks only there, and the `session-<8>` directory is left empty). Forwarded to the checks by `request_env.allow`. Unset, or a value that is not a valid id, or no such directory: the `store_dir_names` candidates apply (all of them, merged)."
 value = "CLAUDE_CODE_TASK_LIST_ID"
 
 [taskstate.list_id_re]
@@ -216,8 +216,8 @@ value = 65536
 min = 1
 
 [taskstate.store_fields]
-doc = "Field names of a task file in the store that a reader needs: `id` (a string or a number) and `status` (a string). A file without both is not a task. The ladder reads the open-task fact from the store with them, as the task guards do."
-value = { id = "id", status = "status" }
+doc = "Field names of a task file in the store that a reader needs: `id` (a string or a number) and `status` (a string); `subject` (a string, optional) is the second half of the key that merges the same task found in two directories of one session (list ids restart at 1 per list, so the id alone would merge two different tasks). A file without id and status is not a task. The ladder reads the open-task fact from the store with them, as the task guards do."
+value = { id = "id", status = "status", subject = "subject" }
 
 [taskstate.memo_entries]
 doc = "How many task reconstructions of a transcript file the engine remembers, each for one state of the file (its size, modification time, window sizes and variant). The Stop checks task-guard (twice), task-pair-guard and tasklist-guard each rebuild the same task list from the same tail, and a tail cut in the middle of a task's history makes each of them scan back up to taskstate.backfill_exact_bytes; with this memo the first check computes it and the others take its answer. A changed file is read afresh. The least recently used is dropped first. 0 turns the memo off and every check reconstructs for itself."
@@ -236,6 +236,10 @@ value = '^\s*No\s+tasks\s+found\b'
 [taskstate.re_not_found]
 doc = "JavaScript regex source (case-insensitive) of the TaskGet or TaskUpdate result that says one task id does not exist."
 value = '^\s*Task\s*(?:#\S+)?\s*not\s+found\b'
+
+[taskstate.re_create_refused]
+doc = "JavaScript regex source (case-insensitive) of a TaskCreate result that says a PreToolUse hook refused the call (GH #1331). A create whose result text matches made no task and is not counted (the error flag alone is not read: a PostToolUse block after creation sets it on a created task). Empty: no create is dropped."
+value = '^\s*PreToolUse:\S+\s+hook\s+(?:blocking\s+)?error\b'
 
 [taskstate.id_keys]
 doc = "The input fields a task tool call may name its task id in, in order: the harness's `taskId`, then `id`, then `task_id`."
@@ -2052,6 +2056,20 @@ value = 1
 min = 0
 unit = "tasks"
 
+[task_window.pair_boost_setting]
+doc = "Switch guards.taskWindowPairBoost (default on): a TaskCreate that is a pair task (GH #1277) enters the window ahead of pending unowned work and displaces the lowest of it to the backlog (kept, recoverable with /anti-hall:tasks-reconcile). A create is a pair task when an agent the task pair guard counts as owning no task (the same pairing, backlog rows included) is NAMED by the create (its owner, subject or description) and no pair task of that agent is already held; an unrelated create never takes the boost. Without it a full window parks the very create the task pair guard orders, the owner update finds no task, and the guard fires again. Owned, in-progress and other sessions' tasks are never displaced. The overflow is bounded: when every window slot is protected the pair task still enters (the window is then one over for at most task_window.pair_hold_ms per unpaired agent) because refusing it would bring the loop back. Off: the pair create ranks like any other."
+value = { section = "guards", key = "taskWindowPairBoost", env = "ANTIHALL_TASK_WINDOW_PAIR_BOOST", aliases = [], default = true }
+
+[task_window.pair_token_chars]
+doc = "Regex source (compiled with the u flag) of one character that continues an agent name: a name in a task subject counts as named (task_window.pair_boost_setting) only when the character before and the character after it are NOT in this class, so `worker-1` is not found in `worker-10` and `ui` not in `build`. Letters and digits of any script, `_` and `-` by default."
+value = '[\p{L}\p{N}_-]'
+
+[task_window.pair_hold_ms]
+doc = "How long a pair task (task_window.pair_boost_setting) keeps its place ahead of pending unowned work while it has no owner, in ms (default 10 min). After it the task ranks by priority like any other, so a pair task that was never owned cannot hold a slot for good."
+value = 600000
+min = 0
+unit = "ms"
+
 [task_window.owner_setting]
 doc = "Switch guards.taskWindowOwner (default on): a task set to in progress must name its owner (the agent working it, or main)."
 value = { section = "guards", key = "taskWindowOwner", env = "ANTIHALL_TASK_WINDOW_OWNER", aliases = [], default = true }
@@ -2293,12 +2311,20 @@ doc = "Action for the ranked task-window notice."
 value = "Work the active tasks in priority order."
 
 [task_window.what_existing]
-doc = "Refusal when a confirmed saved task is retried while its native record is archived or missing."
+doc = "Refusal when a confirmed saved task is retried while its native record is archived or missing (a record live under another number is task_window.what_live_as)."
 value = "T-{n} already has a saved native task record."
 
 [task_window.instead_existing]
 doc = "Recover the saved task through reconciliation instead of replacing its confirmed native identity."
 value = "Run {skill} to recover the existing task."
+
+[task_window.what_live_as]
+doc = "Refusal (T-331) when a create names a saved task whose native id is live under another number: the create would make a second native task of the live one. `{n}` the created number, `{m}` the live task's number (its native id when its subject has none)."
+value = "T-{n} is live as T-{m}."
+
+[task_window.instead_live_as]
+doc = "Do instead for task_window.what_live_as; `{n}` the created number, `{m}` the live number, `{id}` the live native id."
+value = "update T-{m} (taskId={id}) instead of creating T-{n}."
 
 [task_window.what_projection_failed]
 doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
@@ -2308,13 +2334,33 @@ value = "Task store saved; native window update is pending. Run {skill} to retry
 doc = "Action for the projection failed task-window notice."
 value = "Run {skill} to retry the native window update."
 
-[task_window.what_full_unsaved]
-doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
-value = "window full ({open}/{max}): T-{n} could not be saved to the backlog."
+[task_window.what_backlog_unsaved]
+doc = "Block (GH #1331): the task is headed for the backlog (the window has no free slot) and the save failed (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
+value = "T-{n} could not be saved to the backlog store (the write failed; window {open}/{max})."
 
-[task_window.instead_full_unsaved]
-doc = "Do instead when the full-window save failed; `{n}` the task."
+[task_window.instead_backlog_unsaved]
+doc = "Do instead when the backlog save failed (GH #1331); `{n}` the task."
 value = "keep T-{n} in your own notes and create it again when a window slot frees."
+
+[task_window.what_save_failed_window]
+doc = "Notice (GH #1331): the task has a free window slot, the save to the task store failed, and the create goes through unsaved; `{n}` the task, `{open}` the live window count, `{max}` the window size. Names the cause."
+value = "T-{n} was not saved to the task store (the write failed; window {open}/{max}); the create goes through unsaved."
+
+[task_window.instead_save_failed_window]
+doc = "Do instead when a window create went through unsaved (GH #1331)."
+value = "run from a git checkout so the store can be written."
+
+[task_window.refused_rel]
+doc = "The stamp file (relative to the home, under paths.base_dir) the task window leaves when it refuses a TaskCreate because the task could not be saved, naming the agent in the create's owner input, and removes at the next create or pair Stop (GH #1331); the pair guard reads it. `{sid}` is the session id."
+value = ".anti-hall/task-window/{sid}.refused"
+
+[task_window.refused_ttl_ms]
+doc = "How long (ms) a refused-create stamp counts for the pair guard (GH #1331); an older stamp is ignored."
+value = 300000
+
+[task_window.refused_actions]
+doc = "The task-window refusal actions (metric task_window labels) that leave the refused-create stamp (GH #1331): only a refusal for a save that failed. A refusal for form, owner, duplicate or drift never does."
+value = ["block_full_unsaved"]
 
 [task_window.what_order]
 doc = "Advisory: a saved backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one."
@@ -2341,7 +2387,7 @@ doc = "Keep the complete native record when a blocked update exceeds the advisor
 value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
-doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet."
+doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet. Only a row with no saved native id is counted (T-331): a row with one is loaded while its id is live under any number, and otherwise task_window.what_existing takes its create, so the drift check never demands a create that is refused."
 value = "resumed list: {missing} saved window task(s) not loaded yet."
 
 [task_window.instead_drift]
@@ -2389,7 +2435,7 @@ doc = "The task-list rules as the skills state them (tasks-reconcile and handove
 value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store."
 
 [metric.task_window]
-doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy)."
+doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_live_as, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy, pair_boost, dead_root, save_failed_allowed)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
 
 [task_window.native_store_owner_field]

@@ -31,6 +31,7 @@ impl Kit {
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.e.home)
+            .env("AH_ENGINE_TEST_HOOKS", "1")
             .arg("--plugin-root")
             .arg(&self.e.root)
             .arg("integrity")

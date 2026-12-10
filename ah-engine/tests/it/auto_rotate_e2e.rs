@@ -1,0 +1,516 @@
+//! Auto-rotate end to end (T-321): the real Stop dispatcher writes (or withholds) a request, then the real `ah-engine auto-rotate` job
+//! sends through a fake `orca` (ORCA_CLI_COMMAND under the temp dir) in a scratch HOME. Every condition of the contract is flipped
+//! once: with all of them met exactly one `/clear` reaches the session's own chat; with any one failing nothing is sent. The resume
+//! half (SessionStart source clear with a NEW session id) consumes the marker and injects the marked handover.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
+
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const ID: &str = "chat-aaaa1111";
+const SID: &str = "sess-old";
+const WINDOW: &str = "200000";
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let o = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@t")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@t")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// Which condition of the contract a case breaks (`None`: all hold).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Break {
+    None,
+    SwitchOff,
+    RunningAgent,
+    HeadlessChild,
+    AgentOutsideWindow,
+    StaleHandover,
+    TerminalSurface,
+    CapReached,
+    CapByFailures,
+    Skipped,
+}
+
+struct Env {
+    dir: PathBuf,
+    repo: PathBuf,
+}
+
+impl Env {
+    fn new(name: &str, brk: Break) -> Env {
+        let dir = crate::common::testtmp::path(format!("ahd-rot-{name}-{}", std::process::id()));
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
+        let home = dir.join("home");
+        std::fs::create_dir_all(home.join(".anti-hall/auto-handover")).unwrap();
+        std::fs::create_dir_all(dir.join("tmp")).unwrap();
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.js"), "x").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "init"]);
+        let repo = std::fs::canonicalize(repo).unwrap();
+        let enabled = brk != Break::SwitchOff;
+        std::fs::write(
+            home.join(".anti-hall/settings.json"),
+            serde_json::json!({"autoRotate": {"enabled": enabled}, "autoHandover": {"pct": 85}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+        )
+        .unwrap();
+        let e = Env { dir, repo };
+        e.fake_orca();
+        e.session(brk);
+        e
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.join("home")
+    }
+
+    fn rot_dir(&self) -> PathBuf {
+        self.home().join(".anti-hall/auto-rotate")
+    }
+
+    fn fake_orca(&self) {
+        let bin = self.dir.join("orca");
+        std::fs::write(
+            &bin,
+            format!(
+                r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/calls"
+case "$1 $2" in
+  'agent list') echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
+  'agent send') echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
+  *) exit 3;;
+esac
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn sends(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("calls")).unwrap_or_default().lines().filter(|l| l.starts_with("agent send")).map(str::to_string).collect()
+    }
+
+    /// The session at 97% of its window with a fired latch, a handover written after it, and the state `brk` asks for.
+    fn session(&self, brk: Break) {
+        let now = now_ms();
+        let usage = serde_json::json!({"input_tokens": 10, "cache_creation_input_tokens": 194_000, "cache_read_input_tokens": 0});
+        let mut lines = vec![serde_json::json!({"type": "assistant", "message": {"usage": usage, "content": [{"type": "text", "text": "x"}]}}).to_string()];
+        if brk == Break::AgentOutsideWindow {
+            // an agent launched before the widest window the scan reads, then enough ordinary lines to push it out, then the usage line
+            let ts = ah_engine::checks::agent_scan::iso_utc((now - 600_000) as f64);
+            let launch = serde_json::json!({"type": "user", "timestamp": ts, "message": {"role": "user", "content": [{"tool_use_id": "tu_1", "type": "tool_result", "content": [{"type": "text", "text": "Async agent launched successfully.\nagentId: a1b2c3d4e5f601 (x)\noutput_file: /nonexistent/out.txt\n"}]}]}}).to_string();
+            let pad = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "p".repeat(1000)}]}}).to_string();
+            let usage_line = lines.remove(0);
+            lines = vec![launch];
+            lines.extend(std::iter::repeat_n(pad, 13_000));
+            lines.push(usage_line);
+        }
+        if brk == Break::HeadlessChild {
+            // a `claude -p` child that inherited the Orca environment: its transcript names the headless entrypoint
+            let first = lines.remove(0);
+            let mut v: serde_json::Value = serde_json::from_str(&first).unwrap();
+            v["entrypoint"] = "cli".into(); // any entrypoint but the chat surface's own
+            lines.insert(0, v.to_string());
+        }
+        if brk == Break::RunningAgent {
+            let ts = ah_engine::checks::agent_scan::iso_utc((now - 60_000) as f64);
+            lines.push(
+                serde_json::json!({"type": "user", "timestamp": ts, "message": {"role": "user", "content": [{"tool_use_id": "tu_1", "type": "tool_result", "content": [{"type": "text", "text": "Async agent launched successfully.\nagentId: a1b2c3d4e5f601 (x)\noutput_file: /nonexistent/out.txt\n"}]}]}})
+                    .to_string(),
+            );
+        }
+        if brk == Break::StaleHandover {
+            let ts = ah_engine::checks::agent_scan::iso_utc((now + 3_600_000) as f64);
+            let input = serde_json::json!({"file_path": self.repo.join("b.js"), "content": "work after the handover"});
+            lines.push(serde_json::json!({"type": "assistant", "timestamp": ts, "message": {"content": [{"type": "tool_use", "id": "tu_2", "name": "Write", "input": input}]}}).to_string());
+        }
+        std::fs::write(self.dir.join("tr.jsonl"), lines.join("\n") + "\n").unwrap();
+        std::fs::write(
+            self.home().join(format!(".anti-hall/auto-handover/{SID}.json")),
+            serde_json::json!({"fired": true, "firedAt": now - 120_000, "firedPct": 90, "handoverPct": 85}).to_string(),
+        )
+        .unwrap();
+        let day = String::from_utf8_lossy(&Command::new("date").arg("+%F").output().unwrap().stdout).trim().to_string();
+        let h = self.repo.join(format!(".anti-hall/handovers/{day}/{SID}/HANDOVER.md"));
+        std::fs::create_dir_all(h.parent().unwrap()).unwrap();
+        std::fs::write(&h, "# handover\n").unwrap();
+        std::fs::create_dir_all(self.rot_dir()).unwrap();
+        if brk == Break::CapReached {
+            let row = serde_json::json!({"ts": now - 60_000, "outcome": "sent", "chatId": ID, "requestedAt": 0, "detail": ""}).to_string();
+            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
+        }
+        if brk == Break::CapByFailures {
+            let row = serde_json::json!({"ts": now - 60_000, "outcome": "send_failed", "chatId": ID, "requestedAt": 0, "detail": "x"}).to_string();
+            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
+        }
+        if brk == Break::Skipped {
+            std::fs::write(self.home().join(".anti-hall/skip.json"), serde_json::json!({"auto-rotate": now + 3_600_000}).to_string()).unwrap();
+        }
+    }
+
+    fn cmd(&self, args: &[&str], brk: Break) -> Command {
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(args)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", self.home())
+            .env("TMPDIR", self.dir.join("tmp"))
+            .env("AH_ENGINE_DIR", self.dir.join("state"))
+            .env("AH_ENGINE_VERSION", "auto-rotate-e2e")
+            .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
+            .env("CLAUDE_PLUGIN_ROOT", &self.dir)
+            .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
+            .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
+            .current_dir(&self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if brk == Break::TerminalSurface {
+            c.env("ORCA_TERMINAL_HANDLE", "t-1"); // a terminal agent: a handle, no chat session mark
+        } else {
+            c.env("ORCA_AGENT_SESSION_ID", ID).env("ORCA_STRUCTURED_SESSION", "1");
+        }
+        c
+    }
+
+    fn run(&self, mut c: Command, payload: &str) -> (i32, String, String) {
+        let mut ch = c.spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string())
+    }
+
+    /// The Stop turn of the session (every other Stop check silent).
+    fn stop(&self, brk: Break) {
+        self.stop_with(brk, false);
+    }
+
+    fn stop_with(&self, brk: Break, hook_active: bool) {
+        let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("stop-map.json");
+        std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
+        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": hook_active, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")}).to_string();
+        let c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], brk);
+        let (code, _, err) = self.run(c, &payload);
+        assert_eq!(code, 0, "{err}");
+    }
+
+    fn request_path(&self) -> PathBuf {
+        self.rot_dir().join(format!("request-{ID}.json"))
+    }
+
+    /// Makes the written request due now (the delay is a setting; a test does not sleep through it) and runs the job once.
+    fn job(&self, brk: Break) -> String {
+        if let Ok(t) = std::fs::read_to_string(self.request_path()) {
+            let mut v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            v["notBefore"] = 0.into();
+            std::fs::write(self.request_path(), v.to_string()).unwrap();
+        }
+        // the scheduler's job is a daemon-like caller: no harness detects it, so it passes the verb's role row as the main seat
+        let mut job = self.cmd(&["auto-rotate", "--json"], brk);
+        job.env_remove("ORCA_AGENT_SESSION_ID").env_remove("ORCA_STRUCTURED_SESSION").env_remove("ORCA_TERMINAL_HANDLE");
+        let (code, out, err) = self.run(job, "");
+        assert_eq!(code, 0, "{out} {err}");
+        out
+    }
+}
+
+#[test]
+fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
+    let e = Env::new("all", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "the Stop check wrote no request");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends(), [format!("agent send orca_session_id:{ID} /clear --json")], "{out}");
+    // a second Stop and a second job never send again (the request is handled, the marker is unconfirmed)
+    e.stop(Break::None);
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1);
+    let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.rot_dir().join(format!("marker-{ID}.json"))).unwrap()).unwrap();
+    assert_eq!((marker["chatId"].as_str(), marker["status"].as_str()), (Some(ID), Some("sent")));
+}
+
+#[test]
+fn each_failing_condition_sends_nothing() {
+    for brk in [
+        Break::SwitchOff,
+        Break::RunningAgent,
+        Break::HeadlessChild,
+        Break::AgentOutsideWindow,
+        Break::StaleHandover,
+        Break::TerminalSurface,
+        Break::CapReached,
+        Break::CapByFailures,
+        Break::Skipped,
+    ] {
+        let e = Env::new(&format!("{brk:?}"), brk);
+        e.stop(brk);
+        let out = e.job(brk);
+        assert!(e.sends().is_empty(), "{brk:?}: a send was made: {out}");
+        assert!(!e.rot_dir().join(format!("marker-{ID}.json")).exists(), "{brk:?}: a marker was written");
+        // the guards that sit on the Stop side write no request at all
+        if brk != Break::Skipped {
+            assert!(!e.request_path().exists(), "{brk:?}: a request was written");
+        }
+    }
+}
+
+#[test]
+fn a_skip_set_after_the_request_still_stops_the_send() {
+    let e = Env::new("late-skip", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    std::fs::write(e.home().join(".anti-hall/skip.json"), serde_json::json!({"auto-rotate": now_ms() + 3_600_000}).to_string()).unwrap();
+    e.job(Break::None);
+    assert!(e.sends().is_empty());
+}
+
+#[test]
+fn a_clear_with_a_new_session_id_resumes_from_the_marked_handover_and_consumes_the_marker() {
+    let e = Env::new("resume", Break::None);
+    e.stop(Break::None);
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1);
+    let marker_path = e.rot_dir().join(format!("marker-{ID}.json"));
+    let h = std::fs::read_dir(e.repo.join(".anti-hall/handovers")).unwrap().flatten().next().unwrap().path().join(SID).join("HANDOVER.md");
+    let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    assert_eq!(marker["handoverPath"].as_str().map(PathBuf::from), Some(h.clone()));
+    // SessionStart(source clear): the session id is NEW, so the id-keyed lookup finds nothing; only the marker names the handover
+    let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "SessionStart").into_iter().map(|x| x.id).collect();
+    let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+    let map = e.dir.join("ss-map.json");
+    std::fs::write(&map, serde_json::json!({ "SessionStart": m }).to_string()).unwrap();
+    let start = |source: &str| {
+        let p = serde_json::json!({"session_id": "sess-NEW", "hook_event_name": "SessionStart", "source": source, "cwd": e.repo}).to_string();
+        e.run(e.cmd(&["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()], Break::None), &p)
+    };
+    let (code, out, err) = start("clear");
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains(&*h.to_string_lossy()), "the marked handover is not injected: {out}");
+    let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    assert!(after["consumedAt"].is_number() && after["status"] == "consumed", "{after}");
+    let ledger = std::fs::read_to_string(e.rot_dir().join("ledger.ndjson")).unwrap();
+    assert!(ledger.lines().any(|l| l.contains("\"verified\"")), "{ledger}");
+    // used once: a second clear start (a manual /clear) does not consume or confirm it again
+    start("clear");
+    let ledger = std::fs::read_to_string(e.rot_dir().join("ledger.ndjson")).unwrap();
+    assert_eq!(ledger.lines().filter(|l| l.contains("\"verified\"")).count(), 1, "{ledger}");
+}
+
+#[test]
+fn a_second_stop_while_a_send_awaits_its_clear_writes_no_new_request() {
+    let e = Env::new("await", Break::None);
+    e.stop(Break::None);
+    e.job(Break::None);
+    std::fs::remove_file(e.request_path()).ok();
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a request was written while the send is unconfirmed");
+}
+
+#[test]
+fn a_turn_after_the_request_means_the_job_sends_nothing() {
+    let e = Env::new("turn-after", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    // the session worked on: its transcript moved a minute past the request
+    let when = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(e.dir.join("tr.jsonl")).unwrap().set_modified(when).unwrap();
+    let out = e.job(Break::None);
+    assert!(e.sends().is_empty(), "a clear reached a session that moved on: {out}");
+    assert!(out.contains("cancelled"), "{out}");
+}
+
+#[test]
+fn a_stop_that_declines_cancels_the_pending_request() {
+    // a Stop another hook continues (stop_hook_active) is a turn after the request
+    let e = Env::new("decline-cancels", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    e.stop_with(Break::None, true);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
+    assert!(req["cancelledAt"].is_number(), "{req}");
+    e.job(Break::None);
+    assert!(e.sends().is_empty());
+}
+
+/// A SessionStart(source clear) with a NEW session id, after the marker was edited by `edit`; true when the rotation marker was consumed.
+fn clear_start_consumes(name: &str, edit: impl Fn(&mut serde_json::Value)) -> bool {
+    let e = Env::new(name, Break::None);
+    e.stop(Break::None);
+    e.job(Break::None);
+    let marker_path = e.rot_dir().join(format!("marker-{ID}.json"));
+    let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    edit(&mut m);
+    std::fs::write(&marker_path, m.to_string()).unwrap();
+    let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "SessionStart").into_iter().map(|x| x.id).collect();
+    let map_obj: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+    let map = e.dir.join("ss-map.json");
+    std::fs::write(&map, serde_json::json!({ "SessionStart": map_obj }).to_string()).unwrap();
+    let p = serde_json::json!({"session_id": "sess-NEW", "hook_event_name": "SessionStart", "source": "clear", "cwd": e.repo}).to_string();
+    e.run(e.cmd(&["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()], Break::None), &p);
+    let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    let ledger = std::fs::read_to_string(e.rot_dir().join("ledger.ndjson")).unwrap();
+    let verified = ledger.lines().any(|l| l.contains("\"verified\""));
+    assert_eq!(after["consumedAt"].is_number(), verified, "marker and ledger disagree: {after} {ledger}");
+    verified
+}
+
+#[test]
+fn a_marker_already_reported_unverified_is_never_consumed() {
+    assert!(clear_start_consumes("resume-fresh", |_| {}), "the control case must consume");
+    assert!(!clear_start_consumes("resume-unverified", |m| m["unverifiedAt"] = now_ms().into()));
+}
+
+#[test]
+fn a_marker_older_than_the_verify_timeout_is_never_consumed() {
+    // the default verify timeout is 120 s; the marker is 5 minutes old (inside marker_max_age_ms, past the timeout)
+    assert!(!clear_start_consumes("resume-old", |m| m["writtenAt"] = (now_ms() - 300_000).into()));
+}
+
+/// Rewrites the entrypoint field of the first transcript line (None removes it).
+fn set_entrypoint(e: &Env, value: Option<&str>) {
+    let path = e.dir.join("tr.jsonl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut v: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    match value {
+        Some(x) => v["entrypoint"] = x.into(),
+        None => {
+            v.as_object_mut().unwrap().remove("entrypoint");
+        }
+    }
+    lines[0] = v.to_string();
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+}
+
+#[test]
+fn the_chat_surfaces_own_entrypoint_still_rotates() {
+    let e = Env::new("entry-orca", Break::None);
+    set_entrypoint(&e, Some("orca"));
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "a transcript of the chat's own entrypoint wrote no request");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{out}");
+}
+
+#[test]
+fn a_stop_of_a_foreign_entrypoint_neither_requests_nor_cancels() {
+    // no request from a foreign transcript, whatever the entrypoint is called
+    for name in ["sdk-cli", "cli"] {
+        let e = Env::new(&format!("entry-{name}"), Break::None);
+        set_entrypoint(&e, Some(name));
+        e.stop(Break::None);
+        assert!(!e.request_path().exists(), "{name}: a request was written");
+    }
+    // and it never cancels the parent's pending request (the Stop is a decline otherwise: stop_hook_active)
+    let e = Env::new("entry-nocancel", Break::None);
+    set_entrypoint(&e, Some("orca"));
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    set_entrypoint(&e, Some("sdk-cli"));
+    e.stop_with(Break::None, true);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
+    assert!(req.get("cancelledAt").is_none_or(|c| c.is_null()), "a headless Stop cancelled the parent's request: {req}");
+}
+
+#[test]
+fn a_disabled_install_reads_no_transcript() {
+    // A black-box probe cannot isolate this check: the engine's Stop memo and other Stop checks read the same transcript. So the
+    // shipped logic is checked for its order: nothing in `decide` touches the transcript before the enabled test, the tail is read
+    // once in `decide`, and `arRequest` is handed it (it reads no tail of its own).
+    let js = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/logic/auto-rotate.js")).unwrap();
+    let body = |from: &str, to: &str| {
+        let a = js.find(from).unwrap_or_else(|| panic!("no {from}"));
+        let b = js[a..].find(to).map_or(js.len(), |i| a + i);
+        js[a..b].to_string()
+    };
+    let decide = body("function decide(p) {", "\n}\n");
+    let enabled = decide.find("auto_rotate.set_enabled").expect("decide tests the switch");
+    for touch in ["tailLines", "hookProc.open", "transcript_path", "arHeadless(", "arRequest(", "arCancel("] {
+        let at = decide.find(touch).unwrap_or_else(|| panic!("decide no longer mentions {touch}"));
+        assert!(enabled < at, "decide reaches `{touch}` before the enabled test: a disabled install would read the transcript");
+    }
+    assert_eq!(decide.matches("tailLines").count(), 1, "decide reads the tail more than once");
+    let request = body("function arRequest(", "\n}\n");
+    assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
+    let headless = decide.find("arHeadless(").unwrap();
+    assert!(headless < decide.find("arRequest(").unwrap() && headless < decide.find("arCancel(").unwrap(), "the headless test must precede every acting call");
+}
+
+#[test]
+fn the_default_config_enables_auto_rotate() {
+    // no autoRotate key anywhere in the user's settings: the shipped default is on, so the Stop writes the request
+    let e = Env::new("default-on", Break::None);
+    std::fs::write(
+        e.home().join(".anti-hall/settings.json"),
+        serde_json::json!({"autoHandover": {"pct": 85}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+    )
+    .unwrap();
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "the default config did not enable auto-rotate");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{out}");
+}
+
+/// The session sits at 194k tokens on a 200k window (97%); both percent triggers are pushed to 99 so only the token trigger can fire.
+fn token_only_env(name: &str, rotate_max: u64, handover_max: u64) -> Env {
+    let e = Env::new(name, Break::None);
+    std::fs::write(
+        e.home().join(".anti-hall/settings.json"),
+        serde_json::json!({
+            "autoRotate": {"enabled": true, "pct": 99, "maxTokens": rotate_max},
+            "autoHandover": {"pct": 99, "maxTokens": handover_max},
+            "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    e
+}
+
+#[test]
+fn a_zero_rotate_token_threshold_follows_the_handover_threshold() {
+    // autoRotate.maxTokens 0 = follow autoHandover.maxTokens (150k): the 194k session is over it, so the Stop writes the request
+    let e = token_only_env("follow", 0, 150_000);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "a 0 autoRotate.maxTokens did not follow autoHandover.maxTokens");
+    let out = e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{out}");
+}
+
+#[test]
+fn no_token_trigger_when_both_token_thresholds_are_zero() {
+    let e = token_only_env("both-zero", 0, 0);
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a request was written with no token trigger and both percent triggers out of reach");
+}
+
+#[test]
+fn a_positive_rotate_token_threshold_is_never_below_the_handovers() {
+    // 100k would be crossed by the 194k session, but the effective value is max(100k, 250k) = 250k: no request
+    let e = token_only_env("ceiling", 100_000, 250_000);
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "autoRotate.maxTokens went below autoHandover.maxTokens");
+}

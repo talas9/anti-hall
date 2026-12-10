@@ -57,6 +57,7 @@ reference and the changelog pages are generated at build time by `tools/site_gen
 | [`KB-devswarm-hivecontrol.md`](./KB-devswarm-hivecontrol.md) | DevSwarm & the `hivecontrol` CLI — multi-workspace orchestration. |
 | [`KB-devswarm-app-db.md`](./KB-devswarm-app-db.md) | The DevSwarm desktop app's database: what anti-hall reads (read-only), field evidence, sync, screenshot sync, 2.5.3 notes. |
 | [`KB-agent-messaging-comparison.md`](./KB-agent-messaging-comparison.md) | Agent messaging compared: anti-hall mesh vs DevSwarm native vs Orca, and what it means for the harness adapter. |
+| [`KB-orca-releases.md`](./KB-orca-releases.md) | Orca desktop releases 1.4.281-1.4.291 compared with anti-hall: conflicts (where ah and Orca fight), fight-removing improvements, archive/lineage/identity answers. |
 
 ## Project
 

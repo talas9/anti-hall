@@ -11,6 +11,7 @@
 pub mod cli;
 pub mod detect;
 pub mod errors;
+pub mod lineage;
 pub mod load;
 pub mod lookup_cache;
 pub mod op;
@@ -18,6 +19,7 @@ pub mod parse;
 pub mod probe;
 pub mod record;
 pub mod render;
+mod retire;
 pub mod runner;
 pub mod safety;
 pub mod schema;
@@ -25,6 +27,7 @@ pub mod scriptop;
 pub mod sql;
 pub mod tele;
 pub mod validate;
+pub mod wscli;
 
 pub use load::{Harness, Layer, Registry};
 pub use schema::ErrorKind;

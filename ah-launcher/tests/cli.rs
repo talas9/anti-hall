@@ -69,6 +69,7 @@ fn the_root_may_come_first() {
     c.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &e.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1")
         .env("AH_ENGINE_BIN", &eng)
         .arg("--plugin-root")

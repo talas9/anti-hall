@@ -64,6 +64,8 @@ function twLive(p) {
 function twStorePath(p, sid) {
   if (sid === '' || typeof p.cwd !== 'string' || p.cwd.charAt(0) !== '/') return null;
   var root = ah.project.repoRoot(p.cwd);
+  // GH #1331: a root that is not the home and holds no git entry has no store (the host refuses every write there, state.dead_root)
+  if (root !== null && !tk.storeLive(root, ah.home())) { twMetric('dead_root'); return null; }
   return root === null ? null : { root: root, rel: twC('store_dir').join('/') + '/' + sid + '.json' };
 }
 
@@ -162,14 +164,23 @@ function twNextN(st, live) {
 // Mirror the live list into the store: every live task in the window form is in the store with its id; a finished one is done. A
 // waiting (backlog or blocked) task keeps its state while it is still live (it is on its way out). True when something changed.
 function twSync(st, live, now) {
-  var S = twStates(), changed = false;
+  var S = twStates(), changed = false, liveNs = {};
+  (live || []).forEach(function (t) { var q = twParse(t.content); if (q !== null) liveNs[q.n] = true; });
   (live || []).forEach(function (t) {
     var pr = twParse(t.content);
     if (pr === null) return;
-    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n);
-    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) it = r; });
+    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n), bound = null, copies = [];
+    // T-331: one native id can sit on several rows (a phantom copy, a reused id): the row of the native subject's own number is the task
+    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) { bound = r; if (r.n === pr.n) it = r; else copies.push(r); } });
+    // a copy of a task whose own row holds its id, at a number no live task carries, is retired: dropped and archived (kept), so it takes
+    // no window slot and no projection meets its occupied id
+    if (it !== null) copies.forEach(function (r) { if (liveNs[r.n] !== true) { r.state = S.dropped; r.archived = true; twMetric('archived'); changed = true; } });
+    // a row of another number follows its task only onto a free number, and a dropped row is never reopened through an id live elsewhere
+    if (it === null && bound !== null && numbered === null && !(bound.state === S.dropped && !done)) it = bound;
+    // a row of this number keeps its own native id (its archive restores by it): only an id-less row of the same title is this task
     if (it === null && numbered !== null && !numbered.id && twNorm(numbered.title) === twNorm(pr.title)) it = numbered;
     if (it === null) {
+      if (numbered !== null && bound !== null) return; // the id is already bound to a row: never mint a new number for it
       var n = numbered === null ? pr.n : twNextN(st, live);
       st.tasks.push({ n: n, p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now });
       if (n !== pr.n) twMetric('renumbered');
@@ -182,9 +193,23 @@ function twSync(st, live, now) {
     if (!t.ownerUnknown && it.owner !== String(t.owner || '')) { it.owner = String(t.owner || ''); changed = true; }
     if (it.title !== pr.title || it.p !== pr.p) { it.title = pr.title; it.p = pr.p; changed = true; }
     if (done && it.state !== S.done) { it.state = S.done; changed = true; }
-    else if (!done && (it.state === S.done || it.state === S.dropped)) { it.state = S.window; changed = true; } // reopened
+    else if (!done && it.n === pr.n && (it.state === S.done || it.state === S.dropped)) { it.state = S.window; changed = true; } // reopened
   });
   return changed;
+}
+
+// T-331: {m, id} of the live native task a saved row of task `pr` (its number and title, archived rows included) is bound to under
+// another number, else null. That task is updated, never created a second time.
+function twLiveAs(st, pr, live) {
+  var out = null;
+  st.tasks.forEach(function (r) {
+    if (out !== null || r.n !== pr.n || !r.id || r.recoveryStore || twNorm(r.title) !== twNorm(pr.title)) return;
+    (live || []).forEach(function (t) {
+      var q = twParse(t.content);
+      if (out === null && String(t.id) === String(r.id) && (q === null || q.n !== pr.n)) out = { m: q === null ? String(t.id) : String(q.n), id: String(t.id) };
+    });
+  });
+  return out;
 }
 
 // The numbers of the live open tasks in the window form.
@@ -226,6 +251,51 @@ function twExpired(it, now) {
   return twUnconfirmed(it) && now - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms');
 }
 
+// GH #1277: a pair task (the one task the pair rule orders for an agent that owns none) holds a window slot for task_window.pair_hold_ms,
+// ahead of pending unowned work. It never outranks owned or in-progress tasks (those are protected and never ranked).
+function twPairHeld(it, now) {
+  return typeof it.pairAt === 'number' && !it.owner && now - it.pairAt < ah.cfgNum('task_window.pair_hold_ms');
+}
+
+// True when `name` (lower case) stands in `subject` (lower case) as a whole token: not preceded or followed by a character of
+// task_window.pair_token_chars (so `worker-1` is not in `worker-10`, nor `ui` in `build`).
+function twNamedIn(subject, name) {
+  var word = jx.re('task_window.pair_token_chars', 'u'), at = subject.indexOf(name);
+  while (at >= 0) {
+    var before = at === 0 ? '' : subject.charAt(at - 1), after = subject.charAt(at + name.length);
+    if (!word.test(before) && !word.test(after)) return true;
+    at = subject.indexOf(name, at + 1);
+  }
+  return false;
+}
+
+// The unpaired agent a create made now is the pair task of (its lower-case name), or null. The unpaired agents are the pair guard's own
+// (the shared tk.pair* reading: the same named-agent rules, `#<id>` adoption, owner matching and parked backlog rows), and the create's
+// SUBJECT must name one of them as a whole token, so an unrelated create never takes the boost (a description is prose and is never read).
+// Several names in the subject: the longest wins. One boost per unpaired agent: held pair rows of the name count against the agents still short.
+function twPairNeed(st, open, p, inp, now) {
+  if (!ah.settings.bool('task_window.pair_boost_setting') || typeof inp.subject !== 'string') return null;
+  var rows = null;
+  try { rows = tk.pairRows(p); } catch (e) { ah.unable('task-window:pair_rows'); rows = null; }
+  if (rows === null) return null;
+  var tasks = tk.pairAdopt(open.concat(tk.pairStoreRows(st, p.session_id)), rows.filter(function (r) { return r.live === true; }));
+  var facts = tk.pairFacts(tasks, rows);
+  if (facts.f2.length === 0) return null;
+  // The winner is the longest whole-token name among ALL live named agents (paired or not), so `lane` never takes a create that names
+  // `lane.b`; it boosts only when it is itself unpaired.
+  var subject = tk.pairLc(inp.subject), S = twStates(), win = '';
+  rows.forEach(function (r) {
+    var key = r.live === true ? tk.pairLc(r.name) : '';
+    if (key !== '' && key.length > win.length && twNamedIn(subject, key)) win = key;
+  });
+  if (win === '') return null;
+  var mine = null;
+  facts.f2.forEach(function (a) { if (mine === null && tk.pairLc(a.name) === win) mine = a; });
+  if (mine === null) return null;
+  var held = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && it.pairFor === win && twPairHeld(it, now); }).length;
+  return held < mine.n ? win : null;
+}
+
 function twProtected(it, open, session) {
   if (it.createdBy !== session && !(String(it.id || '') === '' && typeof it.reservedBy === 'string')) return true;
   return open.some(function (t) {
@@ -249,11 +319,12 @@ function twRank(st, open, rows, session, shared) {
     return false;
   });
   candidates.sort(function (a, b) {
+    var pairOrder = Number(twPairHeld(b, now)) - Number(twPairHeld(a, now));
     var reservationOrder = Number(!a.id) - Number(!b.id);
-    return reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
+    return pairOrder || reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
   });
   candidates.forEach(function (it) {
-    var state = free[it.n] === true || used < size ? S.window : S.backlog;
+    var state = free[it.n] === true || used < size || twPairHeld(it, now) ? S.window : S.backlog;
     if (state === S.window && free[it.n] !== true) used++;
     if (it.state !== state) { it.state = state; changed = true; }
   });
@@ -453,13 +524,22 @@ function twPre(p, tool, inp) {
       var nextSub = twSubject(twNextN(st, live), pr.p, pr.title);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
     }
+    // T-331: a saved row of this task whose native id is live under ANOTHER number: the create would be a second native task of it
+    var liveAs = holder === '' ? twLiveAs(st, pr, live) : null;
+    if (liveAs !== null) {
+      write();
+      return twBlock('block_live_as', twR('what_live_as', { n: String(pr.n), m: liveAs.m }), twR('instead_live_as', { n: String(pr.n), m: liveAs.m, id: liveAs.id }));
+    }
+    // a saved record whose native id is archived or missing
     if (mine !== null && mine.id && holder === '' && twNorm(mine.title) === twNorm(pr.title)) {
       write();
       return twBlock('block_dup', twR('what_existing', { n: String(mine.n) }), twR('instead_existing', { skill: twC('reconcile_skill') }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
-      var missing = st.tasks.filter(function (it) { return it.state === S.window && liveN[it.n] !== true; });
+      // T-331: only a row a create can load is demanded. A row with a saved native id is loaded while that id is live (under any
+      // number); when it is not, the saved-record refusal above takes its create and tasks-reconcile or its archive restores it.
+      var missing = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && liveN[it.n] !== true && !it.id; });
       if (missing.length === 0) { st.resumed = false; dirty = true; }
       else if (!missing.some(function (it) { return it.n === pr.n; })) {
         if (mine === null) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;
@@ -474,15 +554,25 @@ function twPre(p, tool, inp) {
     if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
     var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
-    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) }, now, live);
+    var reserve = { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) };
+    var pairFor = waitingBlocked ? null : twPairNeed(st, open, p, inp, now);
+    if (pairFor !== null) { reserve.pairAt = now; reserve.pairFor = pairFor; twMetric('pair_boost'); }
+    // a replay of a held pair create keeps its hold; any other create reusing a waiting row clears a stale one
+    else if (!(mine !== null && twPairHeld(mine, now))) { reserve.pairAt = undefined; reserve.pairFor = undefined; }
+    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, reserve, now, live);
     twRank(st, open, agents, p.session_id, sid !== p.session_id);
     // A successful backlog save is an advisory: the harness accepts the task and PostToolUse keeps its backlog state.
-    if (!twWrite(sp, st)) return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));
+    if (!twWrite(sp, st)) {
+      // GH #1331: a row headed for the window (a free slot) that cannot be saved is let through with the cause told; only a row headed for
+      // the backlog, which would be lost, is held, and its text names the failed save rather than a full window
+      if (saved.row.state === S.window) { twMetric('save_failed_allowed'); return { notice: twR('what_save_failed_window', { n: String(pr.n), open: String(count), max: String(size) }) + ' ' + twR('instead_save_failed_window') }; }
+      return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) }));
+    }
     var projectionNotice = ''; // Native displacement waits for a confirmed PostToolUse create.
     if (saved.row.state !== S.window) {
       var back = twReadAbs(sp.root + '/' + sp.rel, sid), kept = false;
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
-      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) })); }
+      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) })); }
       twMetric('saved_backlog');
       return { notice: [twR('what_full', { n: String(saved.row.n), k: String(st.tasks.filter(twWaiting).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     }
@@ -631,6 +721,12 @@ function decide(p, opts, event) {
       return { exact: { code: 2, out: text.blockJson(reason), err: '' } };
     }
     var tw = twPre(p, tool, inp);
+    // GH #1331: the stamp the pair guard reads: a create refused because its task could not be saved sets it (for the agent it names); any
+    // other create (let through, or refused for its form, owner, duplicate...) clears it, so only a save failure ever buys the exemption
+    if (tool === ah.cfg('tasklist_hygiene.create_tool') && twOn()) {
+      if (tw !== null && !tw.notice && ah.cfg('task_window.refused_actions').indexOf(tw.action) >= 0) tk.refusedSet(p.session_id, typeof inp.owner === 'string' ? inp.owner : '');
+      else tk.refusedClear(p.session_id);
+    }
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {
       var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);

@@ -147,6 +147,338 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
+auto_rotate.toml	17664	27e209084a6a26f2e7dec7f81f35c81340e2d0f38997892e52bbad5d6bb75fe0
+# ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
+# handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
+# clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. ON by default (owner-approved 2026-12-09; autoRotate.enabled = false turns it off).
+#
+# The decision is plugin JavaScript (engine/logic/auto-rotate.js, Stop): it only WRITES a request file under `auto_rotate.dir`
+# and answers nothing (a Stop hook cannot send anything). The `auto_rotate` scheduler job runs `ah-engine auto-rotate --json`, which
+# handles each request after its delay: it re-reads the live agent state, writes the rotation marker, then runs the harness op
+# `session.clear` (engine/defaults/harness/orca.toml; the safety row is in harness_ops.toml). handover-resume.js consumes the marker
+# on the SessionStart source=clear. Terminal surfaces and Codex are advisory only in v1 (no send); the existing auto-handover advice
+# stays the fallback on every failure. Format: see the header of engine.toml.
+
+# ---- the command and the job -----------------------------------------------------------------------------------------
+
+[cmd.auto-rotate]
+doc = "Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its delay, re-check that the session's own Orca chat is idle, write the rotation marker, send `/clear` to that chat through the harness op `session.clear`, and record the outcome (ledger, metric, event log); also mark a sent rotation that no SessionStart(clear) confirmed within auto_rotate.verify_timeout_ms as unverified. Never retries a send. The scheduler runs it every auto_rotate.tick_ms."
+value = { args = "[--home <dir>]", read_only = false, status = "implemented" }
+
+[job.auto_rotate]
+doc = "Handle the auto-rotate requests (T-321): runs `ah-engine auto-rotate --json` as a subprocess. Only started when a request or an unconfirmed rotation is pending. Off when auto_rotate.tick_ms is 0."
+value = { kind = "engine", action = "auto_rotate", every_key = "auto_rotate.tick_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
+
+[auto_rotate.tick_ms]
+doc = "How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay."
+value = 5000
+env = "AH_ENGINE_AUTO_ROTATE_MS"
+unit = "ms"
+min = 0
+
+# ---- settings (autoRotate.*) --------------------------------------------------------------------------------------------
+
+[auto_rotate.set_enabled]
+doc = "The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default ON (owner-approved 2026-12-09). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory."
+value = { section = "autoRotate", key = "enabled", kind = "bool", env = "ANTIHALL_AUTO_ROTATE", aliases = [], option = "", manifest_default = "true", default = true }
+
+[auto_rotate.set_pct]
+doc = "The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first."
+value = { section = "autoRotate", key = "pct", kind = "num", env = "ANTIHALL_AUTO_ROTATE_PCT", aliases = [], option = "", manifest_default = "95", default = 95, min = 1, max = 99 }
+
+[auto_rotate.set_max_tokens]
+doc = "The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. With autoHandover.maxTokens at 0 and this at 0 there is no token trigger."
+value = { section = "autoRotate", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_ROTATE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
+
+[auto_rotate.set_delay_ms]
+doc = "The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn."
+value = { section = "autoRotate", key = "delayMs", kind = "num", env = "", aliases = [], option = "", manifest_default = "15000", default = 15000, min = 1000 }
+
+[auto_rotate.set_max_per_hour]
+doc = "The autoRotate.maxPerHour setting: the most clears sent in any hour (the loop breaker)."
+value = { section = "autoRotate", key = "maxPerHour", kind = "num", env = "", aliases = [], option = "", manifest_default = "2", default = 2, min = 1 }
+
+[auto_rotate.set_verify_timeout_ms]
+doc = "The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified."
+value = { section = "autoRotate", key = "verifyTimeoutMs", kind = "num", env = "", aliases = [], option = "", manifest_default = "120000", default = 120000, min = 1000 }
+
+[auto_rotate.skip_name]
+doc = "The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested."
+value = "auto-rotate"
+
+# ---- surface and identity -----------------------------------------------------------------------------------------------
+
+[auto_rotate.harness]
+doc = "The harness whose chat surface can be cleared. Any other harness (or none) keeps the advisory."
+value = "orca"
+
+[auto_rotate.chat_entrypoint]
+doc = "The transcript field that names the entrypoint a session was started through, and the one value the Orca chat surface writes there. A transcript that names any other entrypoint (a `claude -p` child that inherited the chat's environment, the SDK, a terminal CLI) is not the chat's own session: its Stop is ignored, and never cancels the parent's pending request. A transcript with no such field is not judged by this check."
+value = { key = "entrypoint", allowed = ["orca"] }
+
+[auto_rotate.identity_field]
+doc = "The harness identity field that names the session's OWN chat (an environment-backed field; harness/orca.toml [identity])."
+value = "session_id"
+
+[auto_rotate.structured_env]
+doc = "The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1."
+value = { name = "ORCA_STRUCTURED_SESSION", on = "1" }
+
+[auto_rotate.id_re]
+doc = "What the session's own chat id must look like (it becomes a file name and a CLI selector, so nothing else is accepted)."
+value = "^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$"
+
+[auto_rotate.idle_states]
+doc = "The agent states (`agent list`, harness field `state`) that count as idle: only then is the clear sent."
+value = ["done"]
+
+[auto_rotate.chat_kind]
+doc = "The agent kind (`agent list`, harness field `kind`) the clear may target."
+value = "chat"
+
+[auto_rotate.env_forward]
+doc = "The environment the executor gives the harness op: the session's own id and the chat mark (taken from the request file after the id check), never anything else from the file."
+value = { session = "ORCA_AGENT_SESSION_ID", structured = "ORCA_STRUCTURED_SESSION", structured_on = "1", keep = ["PATH", "HOME", "ORCA_CLI_COMMAND", "ORCA_USER_DATA_PATH"] }
+
+[auto_rotate.op_list]
+doc = "The harness op that lists agents (read)."
+value = "agent.list"
+
+[auto_rotate.op_clear]
+doc = "The harness op that clears a chat (soft write; argv in harness/orca.toml)."
+value = "session.clear"
+
+[auto_rotate.auto_kind]
+doc = "The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml)."
+value = "rotate"
+
+[auto_rotate.op_id_arg]
+doc = "The placeholder of the harness ops that takes the session id."
+value = "id"
+
+# ---- state files (relative to the home directory) -----------------------------------------------------------------------
+
+[auto_rotate.dir]
+doc = "Where the check writes requests and the executor writes markers, the ledger and its record, relative to the home directory."
+value = ".anti-hall/auto-rotate"
+
+[auto_rotate.request_prefix]
+doc = "File name start of a request (`<prefix><chat id><ext>`)."
+value = "request-"
+
+[auto_rotate.marker_prefix]
+doc = "File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path."
+value = "marker-"
+
+[auto_rotate.file_ext]
+doc = "File ending of requests and markers."
+value = ".json"
+
+[auto_rotate.ledger_file]
+doc = "The append-only rotation ledger (one JSON line per outcome), relative to the directory. Never deleted."
+value = "ledger.ndjson"
+
+[auto_rotate.handled_file]
+doc = "The executor's record of the newest request it handled per chat id (`{\"<id>\": <requestedAt>}`), relative to the directory."
+value = "handled.json"
+
+[auto_rotate.lock_file]
+doc = "The run lock (Node lock protocol), relative to the directory, so a manual run and the job never handle a request twice."
+value = "run.lock"
+
+[auto_rotate.lock_stale_ms]
+doc = "A run lock older than this is taken over (longer than the job's timeout)."
+value = 90000
+min = 1000
+unit = "ms"
+
+[auto_rotate.lock_wait_ms]
+doc = "How long a run waits for a held run lock before giving up (the next tick tries again)."
+value = 0
+unit = "ms"
+
+[auto_rotate.lock_step_ms]
+doc = "The pause between tries for the run lock."
+value = 50
+min = 1
+unit = "ms"
+
+[auto_rotate.lock_reclaim_stale_ms]
+doc = "A lock-reclaim marker older than this is taken over."
+value = 10000
+unit = "ms"
+
+[auto_rotate.lock_release_tries]
+doc = "How many times releasing the run lock is tried."
+value = 3
+min = 1
+
+[auto_rotate.lock_release_step_ms]
+doc = "The pause between release tries."
+value = 20
+unit = "ms"
+
+[auto_rotate.lock_boot_slop_s]
+doc = "Seconds of slack when comparing a lock holder's start time with the boot time."
+value = 5
+unit = "s"
+
+[auto_rotate.read_max_bytes]
+doc = "The most bytes of a request, marker or record file read (a larger file is read as absent)."
+value = 65536
+unit = "bytes"
+min = 1024
+
+[auto_rotate.ledger_tail_bytes]
+doc = "How many bytes of the end of the ledger the cap count reads."
+value = 65536
+unit = "bytes"
+min = 1024
+
+[auto_rotate.request_ttl_ms]
+doc = "A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on."
+value = 300000
+unit = "ms"
+min = 1000
+
+[auto_rotate.cancel_slack_ms]
+doc = "A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request."
+value = 10000
+unit = "ms"
+min = 0
+
+[auto_rotate.marker_max_age_ms]
+doc = "handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear."
+value = 900000
+unit = "ms"
+min = 1000
+
+[auto_rotate.cap_outcomes]
+doc = "The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour: every attempt that may have reached the chat, a failed or in-doubt send included, so a failing send cannot repeat without bound. Counted by the Stop check and again by the executor."
+value = ["sent", "send_failed", "in_doubt"]
+
+[auto_rotate.cap_window_ms]
+doc = "The window the per-hour cap counts sends in."
+value = 3600000
+unit = "ms"
+min = 1000
+
+# ---- outcomes, metrics, log -------------------------------------------------------------------------------------------
+
+[auto_rotate.metric]
+doc = "The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, cancelled, off, marker_failed, verified, unverified."
+value = "auto_rotate_total"
+
+[auto_rotate.outcomes]
+doc = "The outcome words of the ledger, the metric label and the event log."
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks" }
+
+[auto_rotate.statuses]
+doc = "The words of a rotation marker's `status`: pending (written before the send), sent (the harness accepted it, or it may have), failed (refused: handover-resume ignores it), consumed (handover-resume used it). One list for the executor (Rust), the Stop check and handover-resume (JavaScript)."
+value = { pending = "pending", sent = "sent", failed = "failed", consumed = "consumed" }
+
+[auto_rotate.log_kind]
+doc = "Engine log kind of every auto-rotate action."
+value = "auto-rotate"
+
+[auto_rotate.unable_site]
+doc = "The ah.unable site word of a rotation no SessionStart(clear) confirmed."
+value = "auto-rotate:unverified"
+
+[auto_rotate.msg_action]
+doc = "The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}."
+value = "auto-rotate {id}: {outcome} {detail}"
+
+[auto_rotate.msg_no_home]
+doc = "Printed when no home directory is known."
+value = "auto-rotate: no home directory"
+
+[auto_rotate.msg_no_handover]
+doc = "The detail of a request whose handover file is gone or not an absolute path (nothing is sent)."
+value = "no handover file"
+
+[auto_rotate.msg_marker_unwritten]
+doc = "The detail when the rotation marker could not be written (nothing is sent)."
+value = "marker not written"
+
+[auto_rotate.msg_handled_unwritten]
+doc = "The detail when the record of the handled request could not be written before the send (nothing is sent)."
+value = "request record not written"
+
+[auto_rotate.msg_unverified]
+doc = "The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout."
+value = "no SessionStart(clear) within {ms} ms of the send"
+
+[auto_rotate.msg_busy]
+doc = "Printed when another run holds the run lock."
+value = "auto-rotate: another run is in progress"
+
+[auto_rotate.detail_cap]
+doc = "The most characters of a failure detail kept in a ledger line or log."
+value = 300
+min = 20
+
+# ---- the check's reasons ------------------------------------------------------------------------------------------------
+
+[auto_rotate.summary]
+doc = "One-line description of the auto-rotate check in the generated reference."
+value = "Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct) or at or above the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. Writes nothing otherwise; on by default."
+
+[auto_rotate.doctor_label]
+doc = "Doctor line label of the auto-rotate state."
+value = "auto-rotate"
+
+[auto_rotate.doctor_off]
+doc = "Doctor text when the switch is off."
+value = "off (autoRotate.enabled is false; set it to true to let a large, idle Orca chat session clear itself)"
+
+[auto_rotate.doctor_on]
+doc = "Doctor text when the switch is on. Placeholders: {pct}, {tokens} (the effective token trigger, or auto_rotate.doctor_tokens_none), {last}."
+value = "on (pct {pct}, tokens {tokens}); last rotation: {last}"
+
+[auto_rotate.doctor_tokens_none]
+doc = "Doctor text of the token trigger when there is none (autoRotate.maxTokens and autoHandover.maxTokens are both 0)."
+value = "off"
+
+[auto_rotate.doctor_never]
+doc = "Doctor text of the last rotation when there is none."
+value = "none"
+
+[auto_rotate.doctor_last]
+doc = "Doctor text of the last rotation. Placeholders: {outcome}, {id}, {iso}."
+value = "{outcome} for chat {id} at {iso}"
+
+# ---- the acting-feature log (actions.toml) ------------------------------------------------------------------------------
+
+[auto_rotate.act_feature]
+doc = "The feature name of auto-rotate in the action log (it is also a row of actions.features)."
+value = "auto_rotate"
+
+[auto_rotate.act_action]
+doc = "The action word of the clear in the action log."
+value = "clear"
+
+[auto_rotate.act_ok]
+doc = "The action-log outcome of a send the harness accepted."
+value = "ok"
+
+[auto_rotate.act_failed]
+doc = "The action-log outcome of a send the harness refused or that failed."
+value = "failed"
+
+[auto_rotate.act_in_doubt]
+doc = "The action-log outcome of a send that timed out or was killed (it may have gone out)."
+value = "in_doubt"
+
+[auto_rotate.act_mistake]
+doc = "The mistake kind of a send that no SessionStart(source clear) confirmed in time."
+value = "clear_not_confirmed"
+
+[metric.auto_rotate_total]
+doc = "Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_doubt (the send timed out or was killed: it may have gone out, so it is verified like a send), in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs)."
+value = { kind = "counter", unit = "steps", labels = ["outcome"] }
+|AH-END
+|AH-ENTRY-0
 broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
@@ -522,7 +854,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7013	d0e7e555882d43327ac0310ba25bdf2b34087b5efe1c58e86468f7bbc95d2dc5
+channel_ratchet.toml	7417	7f41edcc08d522ba0c78bccbbd92b25b66885805d608e88a3cdc50e9d1ff44c0
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -538,7 +870,7 @@ channel_ratchet.toml	7013	d0e7e555882d43327ac0310ba25bdf2b34087b5efe1c58e86468f7
 
 [channel_ratchet.context_events]
 doc = "Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5)."
-value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop"]
+value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "PostCompact"]
 
 [channel_ratchet.block_events]
 doc = "Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model."
@@ -580,9 +912,14 @@ value = [
   { check = "agent-reminders", event = "PostToolUse" },
   { check = "agent-reminders", event = "UserPromptSubmit" },
   { check = "api-guard", event = "PreToolUse" },
+  { check = "auto-rotate", event = "Stop" },
   { check = "burn-breaker", event = "PreToolUse" },
   { check = "claim-evidence-guard", event = "Stop" },
   { check = "claim-ledger", event = "Stop" },
+  { check = "context-pct-writer", event = "PostCompact" },
+  { check = "context-pct-writer", event = "PostToolUse" },
+  { check = "context-pct-writer", event = "Stop" },
+  { check = "context-pct-writer", event = "UserPromptSubmit" },
   { check = "devswarm-child-drain", event = "PostToolUse" },
   { check = "devswarm-child-turn", event = "UserPromptSubmit" },
   { check = "devswarm-parent-gate", event = "Stop" },
@@ -604,6 +941,7 @@ value = [
   { check = "procwatch-advisory", event = "PreToolUse" },
   { check = "procwatch-advisory", event = "SessionStart" },
   { check = "procwatch-advisory", event = "UserPromptSubmit" },
+  { check = "push-cadence", event = "PreToolUse" },
   { check = "queued-wait-guard", event = "PreToolUse" },
   { check = "reply-length-guard", event = "Stop" },
   { check = "repair-on-reload", event = "SessionStart" },
@@ -622,12 +960,13 @@ value = [
   { check = "task-pair-guard", event = "Stop" },
   { check = "tasklist-hygiene", event = "PostToolUse" },
   { check = "tasklist-hygiene", event = "PreToolUse" },
+  { check = "uncommitted-guard", event = "PostToolUse" },
   { check = "uncommitted-guard", event = "PreToolUse" },
   { check = "wide-search-guard", event = "PreToolUse" },
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	48725	e91c55722b5b85549027e0f259be12f3fd5dc37131a96c4e2b9fcdf7b4ad74f8
+claim_evidence.toml	53797	82304d82362a206529590b500351b099c013db74b2000b60a1e266b274661314
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -675,7 +1014,7 @@ doc = "Claims the claim-evidence guard let pass because a tool of this turn (cla
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
 [metric.claim_evidence_suppressed]
-doc = "Claim hits the claim-evidence guard let pass, by reason (nonsoftware, featurename, negated, future, hedged, condition, reported, criterion, purpose, instruction, planned, labelled, quoted)."
+doc = "Claim hits the claim-evidence guard let pass, by reason (nonsoftware, featurename, negated, future, hedged, condition, reported, relayed, criterion, purpose, instruction, planned, labelled, quoted)."
 value = { kind = "counter", unit = "claims", labels = ["reason"] }
 
 [claim_evidence.guard_name]
@@ -772,8 +1111,8 @@ doc = "Filler words after a clause opener (future_res) that make it no condition
 value = '^(?:if|when|whenever)\s+(?:you\s+(?:ask|want|like|prefer|need|wish|insist)|you.d\s+(?:like|prefer)|true|convenient|desired|curious|wanted|preferred|requested)\b'
 
 [claim_evidence.noun_before_re]
-doc = "Text that ends right before a reporting word and makes it a noun, not a verb (strict mode): 'According to the reports CI is green' ('reports' after 'the'). Rust regular expression, case-insensitive, matched against the clause up to the reporting word; it must end with $."
-value = '\b(?:the|a|an|its|this|these|those|our|their|my|your)\s+$'
+doc = "Text that ends right before a reporting word and makes it a noun, not a verb (strict mode): 'According to the reports CI is green' ('reports' after 'the'), and the replier's own report: 'my rerun shows tests pass' (GH #948). Rust regular expression, case-insensitive, matched against the clause up to the reporting word; it must end with $."
+value = '\b(?:the|a|an|its|this|these|those|our|their|my|your)\s+$|\b(?:my|our)(?:\s+[\w-]+){1,2}\s+$'
 
 [claim_evidence.compound_after_re]
 doc = "Text that starts right after a source word and makes it the start of a compound, not the source itself (strict mode): 'doc-string', 'report-card', 'issue-tracker'. Rust regular expression matched against the text after the source word."
@@ -932,6 +1271,36 @@ value = [
 doc = "Log reason for a claim covered by an honest label in its own sentence (ack_res, within claim_evidence.reach_label)."
 value = "labelled"
 
+[claim_evidence.prev_turn_window]
+doc = "How many owner turns BEFORE the current one may hold the check that backs a claim (GH #948, #376): a recap that restates what an earlier turn verified ('is live', 'is merged', 'tests pass') is backed by a matching tool call of the previous turn(s), the same evidence rules as this turn's. 0 = this turn only. Used only when the current turn made no tool call (a pure recap): a turn that ran tools is backed by its own. Turns are counted at user prompts (a task notification or teammate message is no boundary; a compaction summary counts as one)."
+value = 1
+min = 0
+max = 5
+
+[claim_evidence.relay_reason]
+doc = "Log reason for a claim inside a relay of another party's words (relay_res), judged by the replier as that party's statement, not its own (GH #948)."
+value = "relayed"
+
+[claim_evidence.relay_res]
+doc = "Attribution markers (GH #948): a claim after one of these in its own sentence, in the lead-in line of its list item, or in the heading line directly above its paragraph (the line must END at the relay verb, relay_line_end_re) is a relay of another party's words ('Lane A reports the tree is clean and PR 12 is merged', \"the reviewer's mail says ...\", 'reported by the worker'). A heading or lead-in covers only the paragraph under it. The marker needs a named third-party role and a speech verb: a first-person 'I confirmed' is no marker. A break (relay_break_res) between the marker and the claim ends its cover. Quote marks alone are no marker. Regular expressions, case-insensitive, matched against the text before the claim."
+value = [
+  '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b(?:\s+[\w#-]+)?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|confirms?|confirmed)\b',
+  '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
+  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
+]
+
+[claim_evidence.relay_line_end_re]
+doc = "What may follow a relay marker (relay_res) at the end of a heading or lead-in line for that line to cover the paragraph under it (GH #1333): only a colon, markup or space ('Lane A reports:', '## Lane A reports'). A verdict after the verb ('Codex review says GO with 2 nits:') makes the line the replier's own summary, not a relay heading. Rust regular expression, matched against the text after the marker."
+value = '^[\s:*_)\x60]*$'
+
+[claim_evidence.relay_break_res]
+doc = "Words after a relay marker (relay_res) that end its cover (GH #948): a contrast ('but', 'however'), a conclusion or next step the replier draws itself ('so', 'then', 'after'), a ';', or the replier taking the floor ('I verified', 'my rerun', 'we ran', 'our run', 'me', 'us'). The claim after such a word is judged as the replier's. Regular expressions, case-insensitive, matched against the text between the marker and the claim."
+value = [
+  ';',
+  '\b(?:but|however|although|whereas|yet|so|then|after|therefore|thus|hence)\b',
+  '\b(?:i|we|my|our|me|us)\b',
+]
+
 [claim_evidence.attributed_reason]
 doc = "Log reason for a claim whose paragraph or governing heading attributes the result to another agent and says it was not verified here (#972 wave 2; attribution_res plus unverified_scope_res)."
 value = "attributed"
@@ -985,7 +1354,7 @@ min = 0
 max = 50
 
 [claim_evidence.msg_suppressed]
-doc = "Log line for a claim the guard let pass. Placeholders: {reason} why (negated, future, condition, reported, criterion, purpose, instruction, planned, labelled, quoted), {claim} the claim kind, {quote} the words found."
+doc = "Log line for a claim the guard let pass. Placeholders: {reason} why (negated, future, condition, reported, relayed, criterion, purpose, instruction, planned, labelled, quoted), {claim} the claim kind, {quote} the words found."
 value = "suppressed ({reason}): \"{quote}\" ({claim})"
 
 # ---- rule 1: claim needs evidence ---------------------------------------------------------------------------
@@ -994,8 +1363,8 @@ value = "suppressed ({reason}): \"{quote}\" ({claim})"
 doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); the first row that matches a reply decides. id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; keep it under 58 characters). With no tool call at all this turn, every row fires."
 value = [
   { id = "tests pass", re = '\b(?:all\s+)?(?:\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test runner, gh pr checks or a log read showing it", needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
-  { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
-  { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of the live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
+  { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
+  { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of the live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
   { id = "verified", re = '\b(?:(?:i|we|it|they|all|now|has|have|is|are|was|were|been|got|fully|also|personally|independently|just|successfully)(?:\x27ve|\x27s|\x27re)?\s+)+(?:verified|confirmed)\b|\b(?:verified|confirmed)\s+(?:that|working|fixed|green|passing|merged|deployed|successful(?:ly)?|every|each|the|it|this|all|both)\b|^\W*(?:verified|confirmed)\b|(?:^|\s)(?:verified|confirmed)\s*(?:[:\u2014-]|$)', check = "any tool call that shows it", needs = [] },
   { id = "fixed", re = '\b(?:is|are|now|been)\s+(?:now\s+)?fixed\b|\bfixed\s+and\s+(?:verified|working|tested)\b', check = "any tool call that shows it", needs = [] },
   { id = "all done", re = '\ball\s+(?:the\s+)?(?:tasks?\s+|items?\s+|work\s+|steps?\s+)?(?:are\s+)?(?:done|complete[d]?|finished)\b', check = "any tool call that shows it", needs = [] },
@@ -1111,6 +1480,13 @@ value = [
 doc = "Commands that publish work: matched against each command run this turn (Rust syntax). A hit starts rule 2's clock."
 value = ['\bgit\s+push\b', '\bgh\s+pr\s+create\b']
 
+[claim_evidence.push_failed_out_res]
+doc = "Output of a push call that means the push failed. Regular expressions, case-insensitive. A push command whose output matches counts as errored even when the call's exit code was 0 (a `|| true` or a pipe hid it); an errored push never backs a pushed claim and holds rule 2. Fail-open: when the transcript results cannot be read, no push is known to have failed."
+value = [
+  '!\s*\[(?:remote\s+)?rejected\]',
+  '\berror:\s+failed\s+to\s+push\b',
+]
+
 [claim_evidence.state_res]
 doc = "Commands that look at CI or the merge state: matched against the commands run AFTER the last push of the turn. Any hit satisfies rule 2."
 value = [
@@ -1132,13 +1508,30 @@ value = [
   '\bdo\s+not\s+(?:merge|wait)\b',
 ]
 
+[claim_evidence.ack_push_failed_res]
+doc = "A reply that says the work was NOT pushed or the push failed is never held by rule 2 when the last push of the turn failed. Only these clauses clear that hold; a word about CI or review does not. Regular expressions, case-insensitive (Rust syntax, no lookahead)."
+value = [
+  '\b(?:was|is|has\s+been|were)\s+not\s+(?:yet\s+)?pushed\b',
+  '\bfailed\s+to\s+push\b',
+  '\bnot\s+pushed\b(?:\s+(?:yet|anywhere|at\s+all)\b|\s*(?:[.,;:!]|$))',
+  '\bpush\s+(?:failed|was\s+rejected|got\s+rejected)\b',
+]
+
 [claim_evidence.msg_pushed_what]
 doc = "Rule 2 headline."
 value = "pushed this turn, then called done, but CI and merge state were never checked."
 
 [claim_evidence.msg_pushed_instead]
 doc = "Rule 2 advice."
-value = "check the run (gh run list, gh pr checks), or report it as pushed, not done."
+value = "gh run list or gh pr checks; no CI workflows: git ls-remote <remote> <branch>. Or report pushed, not done."
+
+[claim_evidence.msg_push_failed_what]
+doc = "Rule 2 headline when the last push of the turn failed."
+value = "the last push failed, but the reply calls the work done."
+
+[claim_evidence.msg_push_failed_instead]
+doc = "Rule 2 advice when the last push of the turn failed (a look at CI cannot clear this hold)."
+value = "push again, or report it as not pushed."
 
 [claim_evidence.sw_mask_table_header]
 doc = "Mask genuine table-header labels. Switch guards.claimEvidenceMaskTableHeader (default on): the header row of a markdown table is not scanned for claims, because it only labels the columns (a column named Verified or Merged is not a statement). The body rows are still scanned. Off scans the header like any other line."
@@ -1157,7 +1550,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	35983	e0b975b1c5497317ffccb20e2e52d6dc048260b6082f1bb260575b78f53976d9
+codex_handover.toml	37847	123edff333c01aea638666008fa3cb4789177674e4421a7db94dadf38f9df201
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1211,7 +1604,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
+value = "Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -2026,6 +2419,51 @@ value = "TZ"
 [codex_handover.utc_zone_names]
 doc = "Values of the TZ variable that name UTC itself (no offset, no daylight saving): a request that sets one of these has its local date computed from the UTC clock; any other value of TZ hands the hook to Node."
 value = ["UTC", "GMT", "Etc/UTC", "Etc/GMT", "UCT", "Etc/UCT", "Zulu", "Etc/Zulu", "Universal", "Etc/Universal", "Greenwich", "Etc/Greenwich"]
+
+[codex_handover.recovery_sessions_dir]
+doc = "Codex live rollout directory relative to HOME."
+value = ".codex/sessions"
+
+[codex_handover.recovery_max_depth]
+doc = "Maximum directory depth below the Codex sessions root (year/month/day)."
+value = 3
+
+[codex_handover.recovery_tail_bytes]
+doc = "Maximum tail bytes inspected for the newest Codex rate-limit observation."
+value = 1048576
+unit = "bytes"
+
+[codex_handover.recovery_windows]
+doc = "Codex rate-limit windows checked for headroom. Every reported window must have headroom."
+value = ["primary", "secondary"]
+
+[codex_handover.recovery_limit_percent]
+doc = "Usage percentage at which a reported Codex quota window is exhausted."
+value = 100
+
+[codex_handover.recovery_completed_status]
+doc = "Completed status used by Agent wrappers and Codex companion job metadata."
+value = "completed"
+
+[codex_handover.recovery_job_suffix]
+doc = "Completed Codex companion job metadata file suffix, alongside job logs."
+value = ".json"
+
+[codex_handover.recovery_rollout_count]
+doc = "Maximum completed rollout candidates inspected for rate-limit evidence, newest first, the active transcript included."
+value = 8
+
+[codex_handover.recovery_limit_id]
+doc = "Codex account rate-limit bucket eligible to recover the shared outage."
+value = "codex"
+
+[codex_handover.recovery_failure_re]
+doc = "Failure text that prevents a foreground Codex result from recovering an outage."
+value = '(?:fail(?:ed|ure)?|error|unauthori[sz]ed|unauthenticated|authentication|not authenticated|not logged in|login required|sign.?in required|network|connection|timed? out|command not found|no such file|missing binary|not installed|turn\.failed)'
+
+[codex_handover.recovery_review_keys]
+doc = "Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage."
+value = ["rawOutput", "reasoningSummary", "touchedFiles"]
 |AH-END
 |AH-ENTRY-0
 codex_scripts.toml	2324	78b7962625cc184e087fbc529e63459c44c41703ae0c3df950609804619ebb1e
@@ -2067,7 +2505,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	57410	ff5cef118c668f6c05d3c11e13ee85705b66d4baaf39db1c171ab88a9efa96de
+command.toml	58898	a4e900b8e648a28fb6726920f646aef5cb7f8fc5ea879536a2cccdd852f40615
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2126,6 +2564,10 @@ value = ["-n", "--adjustment"]
 doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
 value = ["-c", "-t", "-p"]
 
+[command.comment_prev_re]
+doc = "Regex source: the character before a # that makes it start a shell comment (a # inside a word does not; an escaped previous character does not count). Read by the shared command scanner (quoted spans, heredocs, arithmetic) and by the push-cadence unclosed-quote check."
+value = '[\s;&|(]'
+
 [command.shell_verbs]
 doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
 value = ["bash", "sh", "zsh", "dash", "ksh", "ash"]
@@ -2141,8 +2583,8 @@ value = ["grep", "sed", "awk"]
 # ---- heavy commands -----------------------------------------------------------------------------------------------
 
 [command.read_only_subcommands]
-doc = "Exact gh/git argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
-value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["ls-remote"] }
+doc = "Exact gh argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
+value = { gh = ["release view", "release list", "run list", "run view", "pr checks"] }
 
 [command.read_only_global_value_flags]
 doc = "gh global options taking a value before a read-only subcommand; git uses its existing global-option parser."
@@ -2943,6 +3385,22 @@ value = "`{cmd}` is blocked."
 doc = "Why a focus-stealing host command is blocked."
 value = "It pulls the host window to the front and interrupts the owner."
 
+[command.msg_hostcmd_interrupt_what]
+doc = "Heading of the interrupt block of the host-command guard (a [guards] interrupt verb run by a caller whose role is not in command.hostcmd_interrupt_roles). {cmd} is the matched verb phrase."
+value = "`{cmd}` is blocked for this agent."
+
+[command.msg_hostcmd_interrupt_why]
+doc = "Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles."
+value = "It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action."
+
+[command.msg_hostcmd_interrupt_instead]
+doc = "What to do instead of a blocked interrupting host command."
+value = "send the message without the interrupt flag so it queues, or ask the owner to interrupt."
+
+[command.hostcmd_interrupt_roles]
+doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."
+value = []
+
 [command.msg_hostcmd_consuming_instead]
 doc = "What to do instead of a blocked consuming read of the host's queue."
 value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
@@ -3199,405 +3657,4 @@ value = " Heavy: {seg}. The other {n} are fine alone."
 [metric.command_heavy_segment_named]
 doc = "Heavy-command blocks of a chain that named the heavy segment and said the other segments are fine to run on their own."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
-|AH-END
-|AH-ENTRY-0
-commands.toml	34314	50b986f4ad64ac5c75452309db69c5a074d08f34f3ca9b9562cb1da468ebd904
-# ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
-#
-# Every command the binary understands has an entry here and a handler in code; a test keeps the two in step.
-# `read_only` marks a command that never changes state (an agent can run it freely; command-guard will
-# allowlist exactly these); `status` is `implemented` or `planned (D-n)` (a planned command is registered so the
-# generated reference lists it, and running it says so). `read_only_args` marks the read-only forms of a command that otherwise changes
-# state: the first non-flag arguments ("" = none) whose runs write nothing; `read_only_flags` does the same for a flag (`--db`). A read-only run also writes no telemetry, so it cannot create
-# the state directory. Every command accepts `--json`.
-
-[cmd.serve]
-doc = "Run the resident daemon in the foreground (the client starts it detached when needed)."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.hook]
-doc = "The hook client: read one hook payload from stdin, ask the daemon, print the answer; falls back to the Node hook given by --fallback. With --event it is the per-event dispatcher: it runs every hook entry hooks.json registers for that event and tool, built-in checks in the engine and the rest as their Node hooks (--fallback-map overrides their commands), and combines the results the way the host would."
-value = { args = "[--fallback <hook.js>] | --event <Event> [--tool <Tool>] [--host claude|codex] [--fallback-map <file>]", read_only = false, status = "implemented" }
-
-[cmd.status]
-doc = "Show the daemon's state: version, uptime, memory, counters, breaker and crash-loop state, rules, and a headline summary of what it did."
-value = { args = "[--memory] [--threads] [--migration]", read_only = true, status = "implemented" }
-
-[cmd.metrics]
-doc = "Show the engine's metrics: counters, gauges and latency percentiles, optionally for one check; with --rollup, the stored rollups of one resolution (minute, hour), optionally for the last --since seconds."
-value = { args = "[--check <name>] [--rollup <resolution> [--since <s>]]", read_only = true, status = "implemented" }
-
-[cmd.impact]
-doc = "Show everything the engine affected: blocks by reason, warnings, context injected, fallbacks, and labelled savings estimates, including the NET of model-routing savings minus what injection and Jev cost (D77)."
-value = { args = "[--kind <kind>] [--project <hash>] [--window <7d>]", read_only = true, status = "implemented" }
-
-[cmd.telemetry]
-doc = "Telemetry (D78): `summary` (invocations, outcomes, latency and injected bytes per hook and check), `events` (routing, spawn, Jev and spill events), `rollup` (move complete days into archive.db and apply the retention), `actions [feature]` (what the acting features did and got wrong: action counts, success rate, mistake signals and mistake rate; `--mistake <feature> <action> <target> <kind>` records one the engine cannot see, such as a dismissed escalation). Local only."
-value = { args = "[summary|events|rollup|actions [feature]] [--window <7d>] [--kind <k>] [--limit <n>] [--mistake <feature> <action> <target> <kind>]", read_only = false, read_only_args = ["", "summary", "events", "rollup", "actions"], status = "implemented" }
-
-[cmd.docs]
-doc = "Print the generated reference: every command, setting, metric, impact kind, check and error code. `--out <file>` writes it atomically and only when something was generated (a failed run never leaves an empty file); with no text it exits 70 and prints why."
-value = { args = "[--format md|skill|skill-list] [--host <host>] [--name <path>] [--out <file>]", read_only = true, status = "implemented" }
-
-[cmd.gen-hooks]
-doc = "Print a file generated from the dispatch table (D87): the thin hooks.json (one trigger per event), the per-hook registry, the wrapper's fallback list or its fallback map, for one host."
-value = { args = "--host claude|codex [--kind hooks|registry|list|map]", read_only = true, status = "implemented" }
-
-[cmd.check]
-doc = "Run one built-in check in-process on a hook payload from stdin, the way the hook path runs it (used by the parity harness). Not read-only: a stateful check keeps its own state and counters in the state directory."
-value = { args = "<name>", read_only = false, status = "implemented" }
-
-[cmd.capacity-hashes]
-doc = "Read-only: print the current sha256 of each file on the capacity-hold trusted-scripts list (dispatch.capacity_hold script.trusted) with its state (trusted, changed, missing), found from the repo root of the current directory; any path given is hashed too, with the entry to paste into the list. The list is never refreshed by itself."
-value = { args = "[<path>...] [--json]", read_only = true, status = "implemented" }
-
-[cmd.version]
-doc = "Print the version this build reports."
-value = { args = "", read_only = true, status = "implemented" }
-
-[cmd.ctl]
-doc = "Send a control verb (with its arguments) to the daemon: ping, reload, stop, status, or profile (switch per-check CPU and allocation profiling on for a limited time, off, or report it)."
-value = { args = "<ping|reload|stop|status|profile on [sample|full] [--for <dur>]|profile off|profile status>", read_only = false, status = "implemented" }
-
-[cmd.proc]
-doc = "Dashboard process actions by pid, audited: `list` shows the engine family's records (the wake watchers and the web server), `status <pid>` reads one, `stop <pid> --confirmed` sends SIGTERM and `restart <pid> --confirmed` stops it and starts it again from its recorded command. Only a pid with a record of an engine-family process is accepted, it must still have the recorded start stamp and executable, an agent session is refused, and nothing is found by name or killed with SIGKILL."
-value = { args = "<list|status|stop|restart> [<pid>] [--confirmed] [--json]", read_only = false, read_only_args = ["list", "status"], status = "implemented" }
-
-[cmd.stop]
-doc = "Ask the daemon to drain and exit."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.reset]
-doc = "Clear the client breaker, the crash-loop stop and the failure record."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.proj]
-doc = "Per-project state in hot.db: a mailbox (put, take, len) and key-value pairs (set, setex with a TTL in seconds, get); the partition is derived from the cwd."
-value = { args = "<cwd> <put|take|len|set|setex|get> [args]", read_only = false, status = "implemented" }
-
-[cmd.maintain]
-doc = "Size control (D26): move consumed messages, expired key values and old impact events from hot.db to archive.db, prune derived bookkeeping, checkpoint both WALs and VACUUM both databases; prints a report."
-value = { args = "", read_only = false, status = "implemented" }
-[cmd.jev]
-doc = "The optional Jev lane (D34-D38): `ask` reads JSON requests, one per stdin line, and prints each decision (a real call when Jev is enabled and keyed), `status` prints the resolved settings and each integration's mode without any key, `scrub` redacts secrets from JSON strings read one per stdin line."
-value = { args = "<ask|status|scrub|evidence>", read_only = false, status = "implemented" }
-
-[cmd.jev_sweep]
-doc = "The scheduled Jev evidence sweep (the `jev_sweep` job): gathers the WaitKind, Loop and StepMap facts of the supervisor's questions (plan, transcript, git, CI, mesh) and runs them through the evidence gate, writing its telemetry; takes no arguments and reads the home directory from the environment."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.agent_tick]
-doc = "The scheduled agent tracker tick (the `agent_tick` job): one tracker tick, the same as `agents tick`; prints its counts with --json."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.agents]
-doc = "The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and background tasks, DevSwarm workspaces) with tokens, progress, last output, state and flags, plus today's reminder and recovery totals; `tick` runs one tracker tick now (the scheduled job `agent_tick` does the same every minute); `wake-watch [--auto]` is the Monitor armed at session start that wakes an idle session when the tracker queues a wake row for it. `send <id> [--progress-request|--ping|--stop-request|--text <message>]` puts a reminder in one agent's queue (and wakes it when a watcher is armed) or reads its heartbeat; it is audited. It never stops or kills an agent."
-value = { args = "<status|tick|wake-watch|send> [<id>] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
-[cmd.gh]
-doc = "GitHub realtime (feature #20, independent of DevSwarm): `status` prints, from the state file with no network, what is followed (the repos of the working directories of live sessions, their pull request, review, CI and mergeability), the rate-limit budget, the hold in force (backoff, budget, gh missing, logged out or offline) and the measured rate-limit cost of 200 and 304 answers; `segment [--cwd <dir>]` prints the statusline piece for the repo that holds the directory (empty when there is nothing to say); `poll [--force]` runs one tick now."
-value = { args = "<status|segment|poll> [--cwd <dir>] [--force]", read_only = false, read_only_args = ["status", "segment"], status = "implemented" }
-
-[cmd.gh_poll]
-doc = "The scheduled GitHub realtime tick (the `gh_poll` job): notices pushes, polls the followed repos that are due inside the rate budget and records the edges; prints its counts with --json; exits nonzero when recent sessions exist and the tick leaves gh missing/logged-out/offline so the scheduler backs off."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.migrate]
-doc = "The persisted-state migrations and sweeps of the Node doctor's repair pass (D81): the legacy progress and history copy, the reply-state, gate-intent and auto-archive state forward-migrations, the settings.json migration from the legacy jev.json and the stored plugin options, the Jev triage cache repair, the lock scratch sweep and the retention sweeps, with Node's report; `--dry-run` previews and writes nothing. Steps that need the DevSwarm stores are left to the Node doctor while DevSwarm state is present."
-value = { args = "[--dry-run] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>]", read_only = false, status = "implemented" }
-
-[cmd.doctor]
-doc = "The health check and repair of anti-hall (D81), with the Node doctor's report layout and finding texts: the platform and versions, the hook scripts the registry names, the live behaviour of the guards (each built-in check run in-process on a crafted payload; a payload the engine defers to its Node hook is reported as a deferral, never a pass), the statusline configuration and the saved Workflow templates. Read-only by default; `--repair` (or `--fix`) runs the repair pass of `migrate` after the diagnostics, `--dry-run` previews it, and `--migrations-only` with either prints only the migration report as JSON."
-value = { args = "[--check] [--repair|--fix] [--dry-run] [--migrations-only] [--quiet] [--home <dir>] [--cwd <dir>] [--plugin-root <dir>] [--repair-ingest-orphans] [--repair-test-stores] [--repair-resurrected] [--apply]", read_only = false, status = "implemented" }
-
-[cmd.jev-setup]
-doc = "Activate, configure and inspect the opt-in Jev classifier: `status` (resolved settings, key presence yes or no, every integration's mode, calls in the last 24 hours, the Vercel credit balance), `enable` and `disable`, `set-key` (the key is read from stdin only and written 0600), `bind-generic-key`, `mode <integration> on|shadow|off`, `test` (one real gateway call per configured transport, each on its own) and the shadow-review verbs `review-due [--json]`, `reviewed <integration>` and `snooze <integration> --days N`."
-value = { args = "<status|enable|disable|set-key|bind-generic-key|test|mode|review-due|reviewed|snooze> [--days <n>] [--transport vercel|typesafe] [--fallback vercel|typesafe|none] [--role fallback] [--vendor vercel|typesafe]", read_only = false, status = "implemented" }
-
-[cmd.auto-handover-config]
-doc = "Get or change the auto-handover trigger's settings: `get [--json]` (the resolved values and where the threshold came from), `set <1-99>`, `off`, `on`, `nag on|off`, `nag-step <n>`, `nag-quiet <n>`, `max-tokens <n>` (0 turns the token ceiling off). It writes through the settings store, one key at a time, like `settings set`."
-value = { args = "<get [--json]|set <1-99>|off|on|nag on|off|nag-step <n>|nag-quiet <n>|max-tokens <n>>", read_only = false, status = "implemented" }
-
-[cmd.dispatch-report]
-doc = "Read-only effectiveness metrics: the parallel-dispatch demand shown, followed and ignored with its compliance rate, the idle-neglect blocks, the Jev dispatch-tier verdicts and follow rate, and the coordinator-work window's nudges, blocks and work share per plugin version."
-value = { args = "[--json]", read_only = true, status = "implemented" }
-
-[cmd.finding-dedup]
-doc = "Advisory duplicate-finding detector for the deadly-loop reviewers: reads a JSON array of findings (stdin or `--file`), asks Jev whether candidate pairs describe the same root cause, and prints `{groups}` on stdout and one `possible duplicates` line per confirmed pair on stderr. It never collapses anything; with Jev off or unkeyed it prints no groups."
-value = { args = "[--file <findings.json>]", read_only = true, status = "implemented" }
-
-[cmd.coordinator-work-baseline]
-doc = "Replay a session transcript's main-thread Bash calls through the coordinator-work classifier and window and print what the guard would have done: calls, work, share as recorded, attempted share with enforcement, would-nudge and would-block counts."
-value = { args = "<transcript.jsonl> [--from-line <n>] [--cwd <dir>] [--json]", read_only = true, status = "implemented" }
-
-[cmd.capability-scan]
-doc = "A read-only gap report: for each opt-in capability of a plugin tree, whether it is shipped and whether it is active on this machine, and how to enable it; prints the JSON report, then one line per capability."
-value = { args = "[--root <plugin dir>]", read_only = true, status = "implemented" }
-
-[cmd.harvest]
-doc = "Scan a code tree for deliberate-debt markers, `anti-hall: <ceiling>, <when>` in any comment syntax, and flag the ones with no payback trigger or in files untouched for the stale window."
-value = { args = "[--dir <path>] [--stale-days <n>]", read_only = true, status = "implemented" }
-
-[cmd.briefing]
-doc = "A derived inventory of a plugin tree: every registered hook by event with the purpose from its own header comment, the skills, the DevSwarm substrate and the docs map."
-value = { args = "[--root <plugin dir>]", read_only = true, status = "implemented" }
-
-[cmd.settings]
-doc = "Show or change any anti-hall setting: `show [--section <key>] [--all]`, `get <section.key>`, `set <section.key> <value> [--confirmed]`, `reset <section.key> [--confirmed]`, `judge on|off|status`, `tunables [<category|key prefix>] [--all]` (every key of the plugin's engine/defaults/*.toml with its default, env variable and description, grouped by file; read-only, edit the file to change one), and `trust-command-allow` / `trust-edit-allow [<repo>] [--confirmed]`; the settings.json file and the registry are the plugin's own."
-value = { args = "<show|get|set|reset|judge|tunables|trust-command-allow|trust-edit-allow> [args] [--section <key>] [--all] [--confirmed] [--json]", read_only = false, status = "implemented" }
-
-[cmd.jev-report]
-doc = "The Jev report of the /anti-hall:jev skill: per-integration calls, agreement, changed decisions, precision, cost and the KEEP / REVIEW / REMOVE verdict from the decision log, with `--json`, `--days`, `--window 24h|7d`, `--by project|session`, `--project`, `--weekly`, `--since`, `--until`, `--exclude-window`, `--exclude-project`; `label <hash> [tp|fp]` reads or records a human precision label and `prune-audit --days N` trims the audit snippets (the only two forms that write)."
-value = { args = "[--json] [--days N] [--window 24h|7d] [--by project|session] [--project <name>] [--weekly] | label <hash> [tp|fp] | prune-audit --days N", read_only = false, read_only_args = ["", "--json", "--days", "--window", "--by", "--project", "--weekly", "--since", "--until", "--exclude-window", "--exclude-project", "--home"], status = "implemented" }
-
-[cmd.defect]
-doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/."
-value = { args = "<report|list|show|rule|archive|backfill|recurring|similar> [flags] [--json]", read_only = false, status = "implemented" }
-
-[cmd.statusline]
-doc = "The two-line status line the host runs after each turn (L9a): reads the session JSON on stdin; line 1 is the configured base command or the rich line, line 2 the phase bar, swarm activity or context gauge. Fails open."
-value = { args = "(session JSON on stdin)", read_only = false, status = "implemented" }
-
-[cmd.phase]
-doc = "Write or update the phase state the status line's phase bar shows: `set <code> <desc> <done> <total>`, `advance [n]`, `step <text>`, `agents <n>`, `update key=value ...`, `clear`; the state is ~/.anti-hall/phase-state.json. Fails open."
-value = { args = "<set|advance|step|agents|update|clear> [args]", read_only = false, status = "implemented" }
-
-[cmd.install-statusline]
-doc = "Retired no-op kept for old invocations: prints that anti-hall no longer writes a command-backed statusLine and exits 0. Use uninstall-statusline to clean up older installs."
-value = { args = "", read_only = false, status = "implemented" }
-
-[cmd.uninstall-statusline]
-doc = "Take an older anti-hall status line out of the host's settings: restores the saved original statusLine, else the settings backup, else removes the key; `--project` for ./.claude/settings.local.json, `--purge-base` to also remove the shared base configuration."
-value = { args = "[--user|--project] [--purge-base]", read_only = false, status = "implemented" }
-
-[cmd.shadow-compare]
-doc = "Report how the engine and the original Node hooks agree (the Node backup, stage 1): pairs the shadow ledger's engine rows and node rows and prints, per check, the compared pairs, agreement, engine-weaker, engine-stricter and the errors of each side, plus what the shadow skipped (CPU, load, payload size, busy slots). `--days N` sets the window (default nodeback.report_days), `--check ID` and `--event NAME` narrow it, `--daily` adds a line per UTC day, `--json` prints everything. Works without the daemon; a daily job (shadow_report) also writes the JSON report to nodeback.report_file."
-value = { args = "[--days N] [--check ID] [--event NAME] [--daily]", read_only = true, status = "implemented" }
-
-[cmd.shadow-run]
-doc = "Internal: the detached half of the Node shadow. Runs the Node hooks of one followed hook event on their own, in a scratch home, and writes the engine rows and the node rows to the shadow ledger; started by the engine, not by people."
-value = { args = "<job file>", read_only = false, status = "implemented" }
-
-[cmd.fallback]
-doc = "The manual fallback switch of the Node backup (stage 2): `node` makes the launcher run the original Node hooks directly instead of the engine (it writes the marker file files.fallback_switch), `off` makes the engine answer again, `status` shows the switch. It never flips by itself; while it is on the Node hooks' verdicts are written to the shadow ledger with source node."
-value = { args = "<node|off|status>", read_only = false, read_only_args = ["status"], status = "implemented" }
-
-[cmd.schedule]
-doc = "The scheduler (D33): `list` the jobs with their next run and last result, `run <job>` now (waits briefly for the result), or show the run `history` from hot.db; adding and removing jobs from the command line is planned (D33), today they come from schedules.toml and schedules.json."
-value = { args = "<list|run <job>|history> [--job <name>] [--limit <n>]", read_only = false, read_only_args = ["list", "history"], status = "implemented" }
-
-[cmd.config]
-doc = "Show the effective config and where each value comes from, validate a config file, or `heal` the plugin's edited defaults (add the settings they lack from the pristine copy, also in a version-controlled checkout); `set` / `reset` write one validated key into the settings.json layer (a registry setting through the settings store, any other shipped key checked against its default's type and bounds; locked keys refused; `set --check` validates only), `undo <id>` restores the value before a history row, `apply` makes a running daemon reload now, and `history` lists the config-history log (every write: ts, who, key, old, new, verb, result); the shipped defaults and the pristine copy are never written. Versions and export are planned (D18, they need the config database)."
-value = { args = "[validate <file>|heal|set <key> <value> [--check] [--confirmed]|reset <key> [--confirmed]|undo <id> [--confirmed]|apply|history [--limit <n>] [--key <k>] [--verb <v>]]", read_only = false, read_only_args = ["", "validate", "history"], status = "implemented", planned_decision = "D18" }
-
-[cmd.backup]
-doc = "Make a consistent online snapshot of hot.db and archive.db with SQLite's backup API, scrubbed of secrets, in backups/<ms> or the given directory; prints its manifest."
-value = { args = "[--to <dir>]", read_only = false, status = "implemented" }
-
-[cmd.restore]
-doc = "Restore a snapshot directory: first keep the current state as an unscrubbed pre-restore snapshot (never deleted), stop the daemon, then swap the databases."
-value = { args = "<snapshot-dir>", read_only = false, status = "implemented" }
-
-[cmd.devswarm]
-doc = "The DevSwarm realtime state and owner actions (lane dswire). `status` and `line` print the live workspace state and its statusline segment; `advisory --session <id>` prints the changes that session has not seen; `archive --id <ws> --request <id>`, `plan-prune --older-than <days>` and `prune --confirm-ids <a,b> --plan <nonce>` run the hivecontrol actions at the owner's request, with Node's preconditions, ledger and confirmations. `ingest` prints who drains the native queue (devswarm_ingest.mode), the projects and each project's lock and heartbeat (read-only). Roles (devswarm_wire.role_matrix): reads are open; the acting verbs are for the main session only. `create` and `merge` are `ah-engine mesh` verbs. The ah-engine mesh verbs `help`, `skip`, `archive-ignore`, `archive-unignore`, `gate-intent`, `notice --list`, `plan set|show`, `scope add`, `gate`, `workspaces list`, `logs`, `wake-directive` (a child workspace), `ready-check`, `app-state`, `app-sync`, `done`, `primary`, `relay`, `archive-request`, `nudge`, `supervision-report`, `sync-ui`, `retention`, `unarchive`, `migrate-owner-keys`, `ensure`, `register`, `correct`, `reap-orphans`, `register-primary`, `diagnose`, `healthcheck`, `merge`, `spawn`, `respawn`, `reconcile-registry`, `reap-stale`, `reconcile-active` and `auto-archive` are native too (the guarded fronts: `spawn` answers its refusals, `respawn` its usage and not-primary refusals, `reap-stale` and `reconcile-active` their dry runs and an empty confirmed run, `auto-archive` the plan without the app database; Node answers the rest): `devswarm <verb> <the ah-engine mesh arguments>` prints what `ah-engine mesh <verb> ...` prints (Node answers what the engine defers). `supervisor` prints who owns the supervisor duties (devswarm_sup.mode), whether the Node supervisor is still running and each duty's gate; `recover --id <ws> --request <id>` kills and resumes ONE session on demand (never from a sweep): the engine refuses an automated caller, an unsafe id, a repeated request, a workspace without a worktree and session and one already recovered the most times allowed, then Node's devswarm-recover.js `run` does the kill with its exactly-one-target, identity and working-directory confirmations. Roles (devswarm_wire.role_matrix): reads are open; the acting verbs are for the main session only. `create` and `merge` are `ah-engine mesh` verbs. Inert (exit 64) where DevSwarm is absent. `wake-watch [--auto]` is the idle-wake Monitor the plugin runs for the whole session: it prints one line per event (armed, new mail, a persistent read error, a newer build) and runs until the session ends, on the realtime watch layer (OS events, polling where there are none) and the Node watcher's own tick; it reads plain files only and consumes nothing; roles: main session and workspace child. It answers exit 75 (nothing printed or written) for what only Node can decide, and the launcher then runs the Node watcher."
-value = { args = "<status|line|supervisor|ingest|ledger [--since <window>]|recover --id <ws> --request <id>|advisory --session <id>|archive --id <ws> --request <id>|plan-prune --older-than <days>|prune --confirm-ids <ids> --plan <nonce>|help [<verb>]|skip <guard> [--ttl <min>]|archive-ignore <id>|archive-unignore <id>|gate-intent --reason <text>|notice --list|plan set|show <id>|scope add <id> --glob <g> --note <t>|gate <id> --set <csv> --clear <csv>|workspaces list|logs [--limit <n>]|wake-directive <id>|ready-check <sha> [--base <ref>]|app-state [--json]|app-sync [--dry-run]|done [--summary <text>]|primary [status|takeover] [--session <id>]|relay <seq> --to <id> [--note-file <path>]|archive-request <childId> [--reason <text>]|nudge <id>|supervision-report [--days <n>] [--json]|sync-ui --titles-json <file> [--yes]|retention status|run [--dry-run] [--store <key>]|unarchive <id>|migrate-owner-keys|ensure <id> [--worktree <p> --session <s>]|register <id> --worktree <p> --session <s> [--nudge <word>]|correct <id> [--dry-run]|reap-orphans [--apply --max <n>]|wake-watch [--auto]|register-primary [--worktree <p> --session <s> --force]|diagnose [--json]|healthcheck [--json]|merge [<hivecontrol merge-into-source args>]|spawn <branch> [-s <src> -a <agent> -p <brief> -t <title>]|respawn <id> [--dry-run]|reconcile-registry|reap-stale [--yes]|reconcile-active --active <ids> [--yes]|auto-archive>", read_only = false, read_only_args = ["status", "line"], status = "implemented" }
-
-[cmd.mesh]
-doc = "DevSwarm mesh store (D45). With `--db <file>`: the read-only S0 reader (stage S0): `roster` lists the registered workspaces, `unread` the per-workspace counts, `read --id <ws>` its messages (`--since <n>` skips the first n, `--last <n>` the newest n, capped by mesh.read_byte_cap), `dump` the full canonical dump the parity harness compares with Node; the store is opened read-only and never created, and a journal-backed store is refused. Without `--db`, `unread`, `read <id>` and `dump` read the store of the project the working directory is in (`read <id>` finds the one other project store that holds an id this project does not); every other word after `mesh` starts a mesh verb argv that the engine runs itself (`help --short` lists the verbs, `help <verb>` shows one verb's forms), per the `mesh.engine_writes` switch (GH #845 rooms: `room create|join|leave <name>` and `room list` manage named rooms of the project, and `send --room <name>` posts one message that wakes only the room's members, narrowed by its @mentions; settings in mesh_room.toml; the owner's mailbox: `send --to admin` from any agent stores the row for the owner and wakes nobody, a row from admin carries `replyWith` saying to answer `--to admin`, and `send --reply-to <seq>` answers a stored message by sending to its sender, so a reply to the owner never lands in the Primary's inbox): on (default) the engine answers, and says so on stderr and exits with mesh_write.exit_unable when it cannot; off does nothing, counted and said. A verb form that moved is refused with the command to use instead (mesh_write.retired_verbs, exit mesh_write.exit_unsupported); `inbox <sub>` without an id reads the calling workspace session's own. The ah-engine mesh verb `archive <id>` (the local archive and the DevSwarm app leg, `hivecontrol workspace archive` with Node's retry) is answered here too, and only here: the owner action of the same name under the realtime command takes `--id` and `--request`."
-value = { args = "<unread|dump|read <id>> [--db <devswarm.db>] [--since <n>] [--last <n>] | roster --db <devswarm.db> | room <create|join|leave> <name> | room list | send --room <name> --message <text> | send --to admin --message <text> | send --reply-to <seq> --message <text> | <mesh verb argv>", read_only = false, read_only_flags = ["--db"], read_only_args = ["unread", "read", "dump"], status = "implemented" }
-
-[cmd.update]
-doc = "Update anti-hall (D81, lane L9b, the native update): `git pull --ff-only` of the marketplace clone (a dirty tree or a diverged history is a hard STOP, offline fails open), a copy of the plugin into a new version-pinned cache directory, the harness's own `claude plugin update` when its registry is behind (bounded, never answering a confirmation; installed_plugins.json is only read), the changelog delta, then one JSON status line and a human summary. `--check` only compares versions (with --json it adds an `engine` object: the running build version, its sha, where it came from - release, local build or manual - and the latest GitHub release). `--from-local <dir>` and `--rollback` run the ONE install routine (pre-check, rollback copy, install, settle, validate, automatic rollback on failure, cleanup, install record); a downgrade needs --force. The DevSwarm store sweeps and the settings migration still run by the plugin's own update.js --post-pull-only and are merged into the status."
-value = { args = "[--check] [--post-pull-only] | --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--check] [--yes] [--force] | --rollback [--deploy-dir D] [--yes]", read_only = false, status = "implemented" }
-
-[cmd.install-codex]
-doc = "Install the anti-hall hooks for Codex (D81, lane L9b): merge the generated hook registration into .codex/hooks.json (project, or --global for the home directory), replacing only anti-hall's own groups, and enable the hooks feature in config.toml. A changed file is copied to <file>.bak-<time> first; --dry-run writes nothing."
-value = { args = "[--global] [--dry-run] [--root <plugin dir>]", read_only = false, status = "implemented" }
-
-[cmd.handovers]
-doc = "The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a typed BRIEF.json) of the changed days under .anti-hall/handovers (`--registered` walks every project the SessionStart check has seen, `--force` rebuilds all days), `check` reports unindexed or stale handovers, missing briefs, malformed handovers and broken references without writing (exit 3 when there are any), `search <words> [date:..] [session:..] [decision:..] [file:..]` ranks entries from the sidecars. Never edits a handover file and never deletes. The logic is the plugin script handover-hygiene.js; the scheduled job `handovers` runs `index --registered`."
-value = { args = "<index|check|search> [query] [--project <dir>] [--registered] [--force] [--limit <n>]", read_only = false, status = "implemented" }
-
-[cmd.web]
-doc = "The Command Center web dashboard (GH #266): `open` (default) starts the local server when it is not running and prints its address, opening it in the browser unless --no-open; `status` says whether it runs. The server (binary ah-web) binds to the loopback address on a random port behind a per-session token (web.require_token = false removes the token; the Host and Origin checks stay), serves the live agent tree and exits when idle (web.idle_exit_s). Reads the agent list through `agents status`; changes nothing. Switch: web.enabled."
-value = { args = "[open|status] [--no-open] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
-
-[cmd.diag]
-doc = "Read-only diagnostic reports over state the engine already keeps: cpu, mem, threads, hooks, mesh, jev, fs, locks and the trace ring. Needs no feature flag and changes nothing. `burst-dump [--symbolize [<dump>]]` lists the burst dumps, or names the frames of one from its build's symbol file."
-value = { args = "<cpu|mem|threads|hooks|mesh|jev|fs|locks|trace>", read_only = true, status = "implemented" }
-
-[cmd.describe]
-doc = "The engine's generated self-description for the dashboard and agents: the generated reference (commands, flags, env, metrics, impact kinds) plus the registry settings, config files and keys, checks (bindings, reads, switch, rebindable), event bindings, scripts, Jev integrations, switches, jobs, control verbs and query sources; `--part a,b` limits it, `--coverage` reports the features no screen selector (`web.coverage`) covers, the ones a screen shows but cannot edit, and the selectors that match nothing. Nothing in it is hand-kept."
-value = { args = "[--part <a,b,...>] [--coverage]", read_only = true, status = "implemented" }
-
-[cmd.query]
-doc = "Read-only, paginated query over the existing stores: `query <source> [--limit N] [--offset N] [--where field=value,...] [--since 7d] [--schema]`; `query sources` lists the sources (per-check stats, outcomes, kinds, events, counters, agents, health, config history) with their filters, and `--schema` shows one source's row fields."
-value = { args = "[<source>] [--limit <n>] [--offset <n>] [--where <field=value,...>] [--since <7d>] [--window <7d>] [--schema]", read_only = true, status = "implemented" }
-
-[cmd.audit]
-doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-entry leftover in four sections (files of the plugin tree, command strings of hooks.json / defaults / skills / docs, files the engine itself generates into launcher directories, and a read-only look at the running machine: processes, LaunchAgents, crontab, installed hooks.json) against the allowlist in entry_audit.toml. Exit 0 = clean, 1 = findings. `--no-live` skips the machine section (the deploy gate), `--root` names the repository or plugin root, `--home` the home directory."
-value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
-|AH-END
-|AH-ENTRY-0
-config.toml	6403	ddba08a000d8d3fdb64697dc4f71aa8706b1c027a2d67da327e4bf5b797690f9
-# ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
-
-[env.config]
-doc = "Overrides the path of the engine's own user config file (default: config.toml in the state directory)."
-value = "AH_ENGINE_CONFIG"
-
-[env.settings]
-doc = "Overrides the path of anti-hall's settings.json (default: settings.json in the base directory under the home directory)."
-value = "AH_ENGINE_SETTINGS"
-
-[config.user_file]
-doc = "Name of the engine's own user config (TOML) inside the state directory."
-value = "config.toml"
-
-[config.settings_file]
-doc = "Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read)."
-value = "settings.json"
-
-[config.watch_ms]
-doc = "How often the daemon checks the config files for a change."
-value = 500
-env = "AH_ENGINE_CONFIG_WATCH_MS"
-min = 10
-max = 60000
-unit = "ms"
-
-[config.debounce_ms]
-doc = "A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once."
-value = 300
-env = "AH_ENGINE_CONFIG_DEBOUNCE_MS"
-min = 0
-max = 60000
-unit = "ms"
-
-[config.true_tokens]
-doc = "Words a settings.json boolean may be written as to mean true ."
-value = ["1", "on", "true", "yes"]
-
-[config.false_tokens]
-doc = "Words a settings.json boolean may be written as to mean false ."
-value = ["0", "off", "false", "no"]
-
-[config.restart_only]
-doc = "Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start."
-value = ["daemon.workers", "daemon.mem_mb", "daemon.nice", "daemon.qos", "paths.", "storage.", "store.", "files.", "realtime.", "devswarm_wire.wait_ms", "devswarm_wire.reconcile_min_gap_ms"]
-
-[config.locked]
-doc = "Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) and the command registry (its read-only flags feed the role gate). config.toml naming one is invalid; settings.json naming one is ignored."
-value = ["env.", "config.user_file", "config.settings_file", "config.restart_only", "config.locked", "config.retired_keys", "dispatch.hooks_*", "cmd.", "layers.rule_fields", "layers.project_rule_fields", "layers.tighten_fields", "layers.action_rank", "layers.locked_rules", "layers.project_settings", "layers.project_dir"]
-
-[config.retired_keys]
-doc = "Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults."
-value = ["devswarm_role.engine_cli", "devswarm_role.engine_watcher"]
-
-[msg.cfg_err_io]
-doc = "A config file could not be read."
-value = "Cannot read config file {path}: {err}"
-
-[msg.cfg_err_parse]
-doc = "A config file is not valid TOML or JSON."
-value = "Config file {path} is not valid: {err}"
-
-[msg.cfg_err_not_object]
-doc = "settings.json is valid JSON but not an object."
-value = "Config file {path} must hold a JSON object at its top level"
-
-[msg.cfg_err_unknown]
-doc = "A config file names a setting the engine does not have."
-value = "Config file {path}: {key} is not a known setting"
-
-[msg.cfg_err_locked]
-doc = "A config file sets a setting listed in config.locked."
-value = "Config file {path}: {key} cannot be changed in a config file"
-
-[msg.cfg_err_type]
-doc = "A config value has the wrong type."
-value = "Config file {path}: {key} must be {expected}, found {found}"
-
-[msg.cfg_err_range]
-doc = "A numeric config value is outside the setting's bounds."
-value = "Config file {path}: {key} = {value} is outside {min} to {max}"
-
-[msg.cfg_err_unsupported]
-doc = "A TOML value has a type that settings cannot hold."
-value = "Config file {path}: {key} uses a value type settings cannot hold ({found})"
-
-[msg.cfg_err_hooks]
-doc = "A hook configuration section ([events.*], [entries.*]) is invalid (D87)."
-value = "Config file {path}: {key}: {detail}"
-
-[msg.cfg_log_applied]
-doc = "Event-log detail when a new config version became active."
-value = "config version {version} active ({changed} settings changed)"
-
-[msg.cfg_log_pending]
-doc = "Event-log detail when an edit changed settings that only apply at the next start."
-value = "restart needed for: {keys}"
-
-[msg.cfg_valid]
-doc = "Printed by `config validate` when the file is valid."
-value = "ok: {path} is valid ({count} settings)"
-
-[msg.cfg_validate_usage]
-doc = "Printed by `config validate` without a file."
-value = "usage: ah-engine config validate <file>"
-
-[msg.cfg_invalid_cli]
-doc = "Printed by `config validate` when the file is invalid (the reason follows)."
-value = "invalid: {err}"
-
-[msg.cfg_type_integer]
-doc = "Type name used in config errors."
-value = "an integer"
-
-[msg.cfg_type_boolean]
-doc = "Type name used in config errors."
-value = "a boolean"
-
-[msg.cfg_type_string]
-doc = "Type name used in config errors."
-value = "a string"
-
-[msg.cfg_type_list]
-doc = "Type name used in config errors."
-value = "a list"
-
-[msg.cfg_type_table]
-doc = "Type name used in config errors."
-value = "a table"
-
-[msg.cfg_type_other]
-doc = "Type name used in config errors for a value of another kind."
-value = "something else"
-
-[msg.cfg_show_header]
-doc = "First line of `config` output."
-value = "config version {version} (read from {from})"
-
-[msg.cfg_show_file]
-doc = "One config file line of `config` output."
-value = "  {kind}: {path} ({state})"
-
-[msg.cfg_state_present]
-doc = "A config file exists."
-value = "present"
-
-[msg.cfg_state_absent]
-doc = "A config file does not exist."
-value = "absent"
-
-[msg.cfg_show_error]
-doc = "The last rejected config edit, in `config` output."
-value = "  last error: {err}"
-
-[msg.cfg_show_pending]
-doc = "Settings waiting for a restart, in `config` output."
-value = "  pending restart: {keys}"
-
-[msg.cfg_show_setting]
-doc = "One setting line of `config` output."
-value = "{key} = {value}  ({source})"
 |AH-END

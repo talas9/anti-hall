@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const SID: &str = "0a1b2c3d-1111-2222-3333-444455556666";
 const OLD: &str = "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff";
@@ -152,7 +152,7 @@ impl Scratch {
 
     fn run_check(&self, check: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", check])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -1381,4 +1381,492 @@ fn handover_never_requests_recreation_of_an_unconfirmed_create() {
     assert_eq!(store["from"], OLD);
     assert!(item(&store, 1).is_null());
     assert_eq!(item(&store, 2)["state"], "window");
+}
+
+impl Scratch {
+    /// A Stop payload for the task-pair guard.
+    fn pair_stop(&self) -> String {
+        let p = json!({"hook_event_name": "Stop", "session_id": SID, "cwd": self.proj(), "transcript_path": self.transcript()});
+        self.run_check("task-pair-guard", &p, &[])
+    }
+}
+
+/// GH #1277: the pair guard orders "TaskCreate a task per agent, owner = its name"; with a full window the create used to be saved to
+/// the backlog (its native record projected away), so the owner update found no task and the pair guard fired again. A create made while a
+/// live agent owns no task now enters the window and displaces the lowest pending unowned task; the owner update lands and Stop is clean.
+#[test]
+fn a_pair_create_into_a_full_window_displaces_an_unowned_task_and_reaches_a_clean_stop() {
+    let s = Scratch::new("pairloop");
+    s.live(&[
+        ("1", "T-1 [P0] One", "pending", ""),
+        ("2", "T-2 [P1] Two", "pending", ""),
+        ("3", "T-3 [P1] Three", "pending", ""),
+        ("4", "T-4 [P2] Four", "pending", ""),
+        ("5", "T-5 [P2] Five", "pending", ""),
+    ]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let first = s.pair_stop();
+    assert!(blocked(&first) && first.contains("lane-a"), "the pair guard orders a task for the new agent: {first}");
+    // the ordered create: lower priority than everything in the window, yet it must enter the window
+    let subject = "T-6 [P3] Pair lane-a";
+    let out = s.create(subject);
+    assert!(!blocked(&out) && !out.contains("saved to backlog as T-6"), "a pair create is not parked in the backlog: {out}");
+    s.foreign_live(&[("60", subject, "pending", "")]);
+    s.post_create(subject, "60", &[]);
+    let tasks = s.native_tasks();
+    assert!(tasks.iter().any(|t| t["subject"] == subject), "the pair task stays a native task: {tasks:?}");
+    let st = s.store();
+    assert_eq!(item(&st, 6)["state"], "window", "{st}");
+    assert_eq!(item(&st, 5)["state"], "backlog", "the lowest pending unowned task made room: {st}");
+    // the owner update lands on the native task, then Stop is clean
+    assert!(!blocked(&s.update(json!({"taskId": "60", "owner": "lane-a"}))));
+    s.foreign_live(&[("60", subject, "pending", "lane-a")]);
+    s.post_update(json!({"taskId": "60", "owner": "lane-a"}));
+    let last = s.pair_stop();
+    assert!(!blocked(&last), "no contradictory order: {last}");
+    // in-progress and owned tasks are never the ones displaced
+    for n in 1..=4u64 {
+        assert_eq!(item(&s.store(), n)["state"], "window");
+    }
+}
+
+/// GH #1277 (b): a task the window parked in the backlog store under an agent's name pairs that agent, so the pair guard does not order
+/// a second one; the switch off restores the old count.
+#[test]
+fn a_backlog_task_owned_by_the_agent_pairs_it_at_stop() {
+    let s = Scratch::new("pairbacklog");
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    s.seed_store(SID, &[(7, 1, "Parked work", "backlog")]);
+    let mut store = s.store();
+    store["tasks"][0]["owner"] = json!("lane-a");
+    std::fs::write(s.store_path(SID), store.to_string()).unwrap();
+    let p = json!({"hook_event_name": "Stop", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript()});
+    let on = s.run_check("task-pair-guard", &p, &[]);
+    assert!(!blocked(&on), "the parked task pairs lane-a: {on}");
+    let off = s.run_check("task-pair-guard", &p, &[("ANTIHALL_PAIR_RULE_BACKLOG", "0")]);
+    assert!(blocked(&off) && off.contains("lane-a"), "switch off: only the native list counts: {off}");
+}
+
+fn pending_five(s: &Scratch) {
+    s.live(&[
+        ("1", "T-1 [P0] One", "pending", ""),
+        ("2", "T-2 [P1] Two", "pending", ""),
+        ("3", "T-3 [P1] Three", "pending", ""),
+        ("4", "T-4 [P2] Four", "pending", ""),
+        ("5", "T-5 [P2] Five", "pending", ""),
+    ]);
+}
+
+/// The create step: Pre, the harness creating the native record, then Post.
+fn do_create(s: &Scratch, subject: &str, id: &str, env: &[(&str, &str)]) -> String {
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": subject, "description": "d"})), env);
+    s.foreign_live(&[(id, subject, "pending", "")]);
+    s.post_create(subject, id, env);
+    out
+}
+
+/// GH #1277: an unrelated create never takes the pair boost, so the real pair create that follows still gets it: spawn, unrelated create
+/// (parked), Stop (blocked), pair create, owner update, clean Stop.
+#[test]
+fn an_unrelated_create_does_not_take_the_pair_boost_and_the_loop_still_ends() {
+    let s = Scratch::new("pairunrel");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = do_create(&s, "T-6 [P3] Unrelated chore", "60", &[]);
+    assert!(out.contains("saved to backlog as T-6"), "no evidence of a pair task: parked as before: {out}");
+    assert!(blocked(&s.pair_stop()), "the pair guard still orders a task for the agent");
+    let pair = do_create(&s, "T-7 [P3] Pair lane-a", "70", &[]);
+    assert!(!pair.contains("saved to backlog as T-7"), "{pair}");
+    assert_eq!(item(&s.store(), 7)["state"], "window");
+    assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-7 [P3] Pair lane-a"));
+    s.foreign_live(&[("70", "T-7 [P3] Pair lane-a", "pending", "lane-a")]);
+    s.post_update(json!({"taskId": "70", "owner": "lane-a"}));
+    assert!(!blocked(&s.pair_stop()), "clean stop");
+}
+
+/// Owned, in-progress and another session's tasks are never the ones displaced by a pair create.
+#[test]
+fn a_pair_create_never_displaces_owned_in_progress_or_foreign_tasks() {
+    let s = Scratch::new("pairprot");
+    s.live(&[
+        ("1", "T-1 [P2] Working", "in_progress", "main"),
+        ("2", "T-2 [P2] Owned", "pending", "someone"),
+        ("4", "T-4 [P2] Plain four", "pending", ""),
+        ("5", "T-5 [P2] Plain five", "pending", ""),
+    ]);
+    s.foreign_live(&[("3", "T-3 [P2] Other session", "pending", "")]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    do_create(&s, "T-6 [P3] Pair lane-a", "60", &[]);
+    let st = s.store();
+    for n in [1u64, 2, 3, 6] {
+        assert_eq!(item(&st, n)["state"], "window", "T-{n} keeps its slot: {st}");
+    }
+    assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
+    assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-3 [P2] Other session"));
+}
+
+/// The hold ends after task_window.pair_hold_ms: an unowned pair task then ranks by priority like any other.
+#[test]
+fn an_expired_pair_hold_ranks_the_task_by_priority_again() {
+    let s = Scratch::new("pairexpire");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    do_create(&s, "T-6 [P3] Pair lane-a", "60", &[]);
+    assert_eq!(item(&s.store(), 6)["state"], "window");
+    let mut st = s.store();
+    for row in st["tasks"].as_array_mut().unwrap() {
+        if row["n"] == 6 {
+            row["pairAt"] = json!(1);
+        }
+    }
+    std::fs::write(s.store_path(SID), st.to_string()).unwrap();
+    s.post_update(json!({"taskId": "1", "status": "pending"}));
+    assert_eq!(item(&s.store(), 6)["state"], "backlog", "{}", s.store());
+}
+
+/// The switch off: the pair create is parked like any other.
+#[test]
+fn the_pair_boost_switch_off_parks_the_create() {
+    let s = Scratch::new("pairoff");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = do_create(&s, "T-6 [P3] Pair lane-a", "60", &[("ANTIHALL_TASK_WINDOW_PAIR_BOOST", "0")]);
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
+
+/// The overflow: every slot protected (in progress, owned), the pair create still enters (one over), never parked.
+#[test]
+fn a_pair_create_enters_a_window_whose_slots_are_all_protected() {
+    let s = Scratch::new("pairover");
+    s.live(&[
+        ("1", "T-1 [P1] A", "in_progress", "main"),
+        ("2", "T-2 [P1] B", "in_progress", "main"),
+        ("3", "T-3 [P1] C", "in_progress", "main"),
+        ("4", "T-4 [P1] D", "in_progress", "main"),
+        ("5", "T-5 [P1] E", "in_progress", "main"),
+    ]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = do_create(&s, "T-6 [P3] Pair lane-a", "60", &[]);
+    assert!(!out.contains("saved to backlog"), "{out}");
+    assert_eq!(item(&s.store(), 6)["state"], "window");
+}
+
+impl Scratch {
+    /// Like `launch`, with the description of agent `i` given (`names[i]` launched with `descriptions[i]`).
+    fn launch_described(&self, names: &[&str], descriptions: &[&str]) {
+        self.launch(names);
+        let mut t = std::fs::read_to_string(self.transcript()).unwrap();
+        for (n, d) in names.iter().zip(descriptions) {
+            t = t.replace(&format!("{n} work"), d);
+        }
+        std::fs::write(self.transcript(), t).unwrap();
+    }
+}
+
+/// A create whose subject is `subject` and whose description is `description`: Pre only, returning its answer.
+fn pre_create(s: &Scratch, subject: &str, description: &str) -> String {
+    s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": subject, "description": description})), &[])
+}
+
+/// GH #1277: the agent's name must stand in the subject as a whole token: `worker-1` is not in `worker-10`.
+#[test]
+fn a_pair_boost_matches_whole_name_tokens_and_the_longest_name() {
+    let s = Scratch::new("pairtoken");
+    pending_five(&s);
+    s.foreign_live(&[("9", "T-9 [P1] Owned by worker-1", "in_progress", "worker-1")]);
+    s.claim_live();
+    s.launch(&["worker-1", "worker-10"]);
+    s.track(&["worker-1", "worker-10"]);
+    let out = pre_create(&s, "T-6 [P3] Pair worker-1", "d");
+    assert!(out.contains("saved to backlog as T-6"), "worker-1 owns a task: its name does not take worker-10's boost: {out}");
+    let out = pre_create(&s, "T-7 [P3] Pair worker-10", "d");
+    assert!(!out.contains("saved to backlog as T-7"), "worker-10 owns none: {out}");
+    assert_eq!(item(&s.store(), 7)["state"], "window");
+}
+
+#[test]
+fn a_two_character_agent_name_inside_a_common_word_takes_no_boost() {
+    let s = Scratch::new("pairshort");
+    pending_five(&s);
+    s.launch(&["ui"]);
+    s.track(&["ui"]);
+    let out = pre_create(&s, "T-6 [P3] Fix the build step", "d");
+    assert!(out.contains("saved to backlog as T-6"), "`ui` inside `build`: {out}");
+    let out = pre_create(&s, "T-7 [P3] Pair ui", "d");
+    assert!(!out.contains("saved to backlog as T-7"), "{out}");
+}
+
+#[test]
+fn a_description_naming_the_agent_takes_no_boost() {
+    let s = Scratch::new("pairdesc");
+    pending_five(&s);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = pre_create(&s, "T-6 [P3] Chore", "after lane-a lands");
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
+
+/// Two unpaired agents: one boost each (the window is two over at most), and a repeat create for an agent already holding one is parked.
+#[test]
+fn each_unpaired_agent_gets_one_boost_and_a_repeat_for_it_is_parked() {
+    let s = Scratch::new("pairtwo");
+    pending_five(&s);
+    s.launch(&["lane-a", "lane-b"]);
+    s.track(&["lane-a", "lane-b"]);
+    assert!(!pre_create(&s, "T-6 [P3] Pair lane-a", "d").contains("saved to backlog as T-6"));
+    let repeat = pre_create(&s, "T-7 [P3] Pair lane-a again", "d");
+    assert!(repeat.contains("saved to backlog as T-7"), "lane-a already holds its boost: {repeat}");
+    assert!(!pre_create(&s, "T-8 [P3] Pair lane-b", "d").contains("saved to backlog as T-8"));
+    let st = s.store();
+    let held = |n: u64| item(&st, n)["state"].clone();
+    assert_eq!((held(6), held(7), held(8)), (json!("window"), json!("backlog"), json!("window")), "{st}");
+}
+
+/// The `#<id>` adoption the pair guard applies at Stop applies to the boost too: an agent whose description names an unowned task is
+/// already paired, so a create naming it takes no boost.
+#[test]
+fn an_agent_adopted_by_task_id_takes_no_boost() {
+    let s = Scratch::new("pairadopt");
+    pending_five(&s);
+    s.launch_described(&["lane-a"], &["#4 port the wake"]);
+    s.track(&["lane-a"]);
+    assert!(!blocked(&s.pair_stop()), "the pair guard reads lane-a as paired by #4");
+    let out = pre_create(&s, "T-6 [P3] Pair lane-a", "d");
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
+
+/// Both `worker-1` and `worker-10` unpaired: "Pair worker-10" boosts worker-10 only, and a later "Pair worker-1" still gets its own boost.
+#[test]
+fn two_unpaired_agents_with_a_shared_prefix_each_keep_their_own_boost() {
+    let s = Scratch::new("pairprefix");
+    pending_five(&s);
+    s.launch(&["worker-1", "worker-10"]);
+    s.track(&["worker-1", "worker-10"]);
+    assert!(!pre_create(&s, "T-6 [P3] Pair worker-10", "d").contains("saved to backlog as T-6"));
+    assert_eq!(item(&s.store(), 6)["pairFor"], "worker-10", "{}", s.store());
+    let out = pre_create(&s, "T-7 [P3] Pair worker-1", "d");
+    assert!(!out.contains("saved to backlog as T-7"), "worker-1 still gets its boost: {out}");
+    assert_eq!(item(&s.store(), 7)["pairFor"], "worker-1", "{}", s.store());
+}
+
+/// `lane` (unpaired) must not take a create that names `lane.b` (paired): the longest whole-token name among all live agents wins.
+#[test]
+fn a_shorter_unpaired_name_never_steals_a_create_naming_a_longer_paired_one() {
+    let s = Scratch::new("pairlane");
+    pending_five(&s);
+    s.foreign_live(&[("9", "T-9 [P1] Owned by lane.b", "in_progress", "lane.b")]);
+    s.claim_live();
+    s.launch(&["lane", "lane.b"]);
+    s.track(&["lane", "lane.b"]);
+    let out = pre_create(&s, "T-6 [P3] Pair lane.b", "d");
+    assert!(out.contains("saved to backlog as T-6"), "{out}");
+}
+
+/// GH #1331: a working folder with no git entry has no store (the host refuses every write there), so the window fails open there
+/// instead of blocking every create on a save that can never happen.
+#[test]
+fn a_working_folder_without_git_has_no_store_and_fails_open() {
+    let s = Scratch::new("nogit");
+    let bare = s.dir.join("bare");
+    std::fs::create_dir_all(&bare).unwrap();
+    for n in 1..=7 {
+        let mut payload = s.payload("PreToolUse", "TaskCreate", json!({"subject": format!("T-{n} [P1] Task {n}"), "description": "d"}));
+        payload["cwd"] = json!(bare);
+        let out = s.run(&payload, &[]);
+        assert!(!blocked(&out) && !out.contains("window full"), "create {n} passes without a store: {out}");
+    }
+    assert!(!bare.join(".anti-hall").exists(), "nothing is written under a root with no git entry");
+}
+
+/// GH #1331: a create that has a free window slot is let through with a notice naming the failed save, never blocked as `window full`.
+/// A create headed for the backlog is still held, and its text names the failed save.
+#[test]
+fn a_failed_save_with_a_free_slot_allows_the_create_and_names_the_cause() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("freeslot");
+    let dir = s.store_path(SID).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = s.create("T-1 [P1] First task");
+    assert!(!blocked(&out), "0/5 window: the create goes through: {out}");
+    assert!(out.contains("was not saved to the task store") && !out.contains("window full"), "the cause is named: {out}");
+    // a full window: the row is headed for the backlog and cannot be saved
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    s.live(&[
+        ("1", "T-1 [P0] a", "pending", ""),
+        ("2", "T-2 [P0] b", "pending", ""),
+        ("3", "T-3 [P1] c", "pending", ""),
+        ("4", "T-4 [P1] d", "pending", ""),
+        ("5", "T-5 [P2] e", "pending", ""),
+    ]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let full = s.create("T-9 [P3] Later thing");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked(&full) && full.contains("could not be saved to the backlog store") && !full.contains("window full"), "{full}");
+}
+
+/// GH #1331: only a create refused because its task could not be saved leaves the stamp the pair guard reads (naming the agent in the
+/// create's owner); a refusal for the subject form never does, and any later create clears it.
+#[test]
+fn only_a_save_failure_refusal_leaves_a_stamp_and_a_later_create_clears_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("stamp");
+    let stamp = s.home().join(format!(".anti-hall/task-window/{SID}.refused"));
+    let out = s.create("Fix the login bug");
+    assert!(blocked(&out), "an unformatted subject is refused: {out}");
+    assert!(!stamp.exists(), "a block_format refusal never buys the pair guard's exemption");
+    // a full window whose backlog save fails is refused as unsaved and stamps the agent the create names
+    s.live(&[
+        ("1", "T-1 [P0] a", "pending", ""),
+        ("2", "T-2 [P0] b", "pending", ""),
+        ("3", "T-3 [P1] c", "pending", ""),
+        ("4", "T-4 [P1] d", "pending", ""),
+        ("5", "T-5 [P2] e", "pending", ""),
+    ]);
+    let dir = s.store_path(SID).parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let full = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-9 [P3] Later thing", "description": "d", "owner": "Wake-Worker"})), &[]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked(&full) && full.contains("could not be saved to the backlog store"), "{full}");
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&stamp).expect("an unsaved refusal is stamped")).unwrap();
+    assert_eq!(rec["agent"], "wake-worker", "{rec}");
+    let bad = s.create("Fix the login bug");
+    assert!(blocked(&bad) && !stamp.exists(), "any later create clears the stamp: {bad}");
+}
+
+/// T-331: a store written as-is (`resumed` set), with (n, title, state, id) rows in array order, so the identity rules see the exact
+/// rows of the incident (a phantom row after the real one, both bound to the same native id).
+fn raw_store(s: &Scratch, resumed: bool, rows: &[(u64, &str, &str, &str)]) {
+    let tasks: Vec<Value> = rows
+        .iter()
+        .map(|(n, t, st, id)| json!({"n": n, "p": 1, "title": t, "state": st, "id": id, "owner": "", "blockedOn": "", "at": 1, "createdBy": SID}))
+        .collect();
+    let v = json!({"format": 1, "session": SID, "from": OLD, "resumed": resumed, "tasks": tasks});
+    std::fs::create_dir_all(s.store_path(SID).parent().unwrap()).unwrap();
+    std::fs::write(s.store_path(SID), v.to_string()).unwrap();
+}
+
+/// T-331 (loop 1): a window row whose native id is live under ANOTHER number never makes the drift check demand a create (the drift
+/// demand and the refusal of what it demands were a closed loop). Creating that row's own subject would make a second native task of the
+/// live one, so it is refused with the live number to update, and the row keeps its native id.
+#[test]
+fn a_row_whose_native_id_is_live_under_another_number_never_deadlocks_creates() {
+    let s = Scratch::new("id-live-elsewhere");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
+    raw_store(&s, true, &[(378, "Cabin LAN research", "window", "9"), (394, "Cabin LAN research", "window", "9")]);
+    let other = s.create("T-400 [P1] Unrelated new work");
+    assert!(!blocked(&other) && !other.contains("not loaded yet"), "no drift demand for a row whose id is live: {other}");
+    let same = s.create("T-394 [P1] Cabin LAN research");
+    assert!(blocked(&same) && same.contains("T-394 is live as T-378") && !same.contains("not loaded yet"), "update the live task: {same}");
+    let st = s.store();
+    assert_eq!(rows(&st, 378).len(), 1, "{st}");
+    assert_eq!((item(&st, 378)["state"].clone(), item(&st, 378)["id"].clone()), (json!("window"), json!("9")), "{st}");
+    assert_eq!(item(&st, 394)["id"], "9", "the refused create never clears the row's native id: {st}");
+    assert!(st["tasks"].as_array().unwrap().iter().filter(|r| r["n"] == 394).count() == 1, "never a second row for 394: {st}");
+    assert!(!blocked(&s.create("T-401 [P1] More work")), "the refusal leaves no drift loop behind");
+}
+
+/// T-331 review P2-2: a copy row bound to the native id of a task under another number is retired (dropped and archived, kept) once the
+/// task's own row holds it, so it takes no window slot and no projection trips over its occupied id.
+#[test]
+fn a_phantom_copy_of_a_live_task_is_retired_and_kept() {
+    let s = Scratch::new("phantom-retired");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "completed", "")]);
+    raw_store(&s, false, &[(378, "Cabin LAN research", "window", "9"), (394, "Cabin LAN research", "window", "9")]);
+    s.post_update(json!({"taskId": "9", "status": "completed"}));
+    let st = s.store();
+    assert_eq!(item(&st, 378)["state"], "done", "{st}");
+    let copy = item(&st, 394);
+    assert_eq!((copy["state"].clone(), copy["archived"].clone(), copy["id"].clone()), (json!("dropped"), json!(true), json!("9")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 2, "kept, never deleted: {st}");
+}
+
+/// T-331 review P3-2: a row bound to a native id follows its task onto a free number (renumbered natively), one row, no copy.
+#[test]
+fn a_bound_row_follows_its_task_onto_a_free_number() {
+    let s = Scratch::new("bound-moves");
+    s.foreign_live(&[("9", "T-7 [P1] Moved task", "pending", "")]);
+    raw_store(&s, false, &[(5, "Moved task", "window", "9")]);
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 1, "{st}");
+    assert_eq!((item(&st, 7)["id"].clone(), item(&st, 7)["state"].clone()), (json!("9"), json!("window")), "{st}");
+}
+
+/// T-331 review P3-2: a dropped row bound to a native id now live under a free number is never reopened; the task gets its own row at
+/// its own number and the dropped row is kept as it was.
+#[test]
+fn a_dropped_bound_row_is_not_reopened_onto_a_free_number() {
+    let s = Scratch::new("dropped-free");
+    s.foreign_live(&[("9", "T-7 [P1] Reused id", "pending", "")]);
+    raw_store(&s, false, &[(5, "Old task", "dropped", "9")]);
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!((item(&st, 5)["state"].clone(), item(&st, 5)["title"].clone()), (json!("dropped"), json!("Old task")), "{st}");
+    assert_eq!((item(&st, 7)["id"].clone(), item(&st, 7)["state"].clone()), (json!("9"), json!("window")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 2, "{st}");
+}
+
+/// T-331: the saved-record refusal stays for what its doc names, a saved record whose native id is missing from the live list.
+#[test]
+fn a_row_whose_native_id_is_missing_is_still_refused_as_existing() {
+    let s = Scratch::new("id-missing");
+    s.foreign_live(&[("1", "T-1 [P1] Something live", "pending", "")]);
+    raw_store(&s, false, &[(1, "Something live", "window", "1"), (2, "Saved elsewhere", "window", "77")]);
+    let out = s.create("T-2 [P1] Saved elsewhere");
+    assert!(blocked(&out) && out.contains("already has a saved native task record"), "{out}");
+}
+
+/// T-331 (loop 2): a dropped row whose native id is live under another number is never reopened by the sync, and no row is minted for an
+/// id already bound to a row of its own number (the row whose n matches the native subject wins, not the last one).
+#[test]
+fn a_dropped_row_whose_id_is_live_under_another_number_stays_dropped() {
+    let s = Scratch::new("dropped-stays");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
+    raw_store(&s, false, &[(378, "Cabin LAN research", "window", "9"), (394, "Cabin LAN research", "dropped", "9")]);
+    let pre = s.create("T-400 [P1] Unrelated new work");
+    assert!(!blocked(&pre), "{pre}");
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    assert_eq!((item(&st, 394)["state"].clone(), item(&st, 394)["id"].clone()), (json!("dropped"), json!("9")), "stays dropped: {st}");
+    assert_eq!((item(&st, 378)["state"].clone(), item(&st, 378)["id"].clone()), (json!("window"), json!("9")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 3, "only the new task's row was added: {st}");
+}
+
+/// T-331: a live task whose own-number row keeps a stale native id (its archive restores by it) gets at most one preserved copy row,
+/// never a new one per sync (the rows 391-394 of the incident), and that copy never blocks a create of a resumed list.
+#[test]
+fn a_stale_native_id_on_the_numbered_row_mints_one_copy_that_never_blocks() {
+    let s = Scratch::new("stale-id");
+    s.foreign_live(&[("9", "T-378 [P1] Cabin LAN research", "pending", "")]);
+    raw_store(&s, true, &[(378, "Cabin LAN research", "window", "4")]);
+    let out = s.create("T-400 [P1] Unrelated new work");
+    assert!(!blocked(&out), "{out}");
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    s.post_update(json!({"taskId": "9", "status": "pending"}));
+    let st = s.store();
+    let bound = st["tasks"].as_array().unwrap().iter().filter(|r| r["id"] == "9").count();
+    assert_eq!(bound, 1, "one row for the live id, never one per sync: {st}");
+    assert_eq!(item(&st, 378)["id"], "4", "the original row keeps its own native id: {st}");
+    assert!(!blocked(&s.create("T-401 [P1] More work")), "the copy never blocks a later create");
+}
+
+/// T-331: the drift check demands only a create the saved-record refusal lets through. A window row whose saved native id is missing is
+/// refused as existing (recovered by tasks-reconcile or its archive), so the drift check never demands it and never blocks other creates.
+#[test]
+fn a_window_row_with_a_missing_native_id_is_never_demanded_by_the_drift_check() {
+    let s = Scratch::new("missing-no-drift");
+    s.foreign_live(&[("1", "T-1 [P1] Something live", "pending", "")]);
+    raw_store(&s, true, &[(1, "Something live", "window", "1"), (5, "Gone", "window", "77")]);
+    let other = s.create("T-6 [P1] Unrelated new work");
+    assert!(!blocked(&other) && !other.contains("not loaded yet"), "no drift demand for a create that would be refused: {other}");
+    let own = s.create("T-5 [P1] Gone");
+    assert!(blocked(&own) && own.contains("already has a saved native task record"), "{own}");
 }

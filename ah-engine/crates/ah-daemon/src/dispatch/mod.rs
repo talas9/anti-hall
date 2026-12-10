@@ -669,7 +669,7 @@ fn run_inner(raw: &str, args: &Args, payload: Option<&File>, complete: bool) -> 
     crate::telemetry::emit::flush(); // the Node hooks' telemetry events of this call, in one append
     if tele.notable() {
         crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
-        health::log_event("dispatch_plan", &args.event, &tele.detail());
+        health::log_event("dispatch_plan", tele.code(), &tele.detail(&args.event));
     }
     o
 }
@@ -1383,6 +1383,102 @@ mod tests {
         assert_eq!(capacity_decide(&write).rule, None, "a tool outside dispatch.capacity_hold.tools passes");
     }
 
+    // Expand the guard's broad remote prefixes only into their configured mutating subcommands.
+    // Every other remote-block entry is itself an executable probe, including newly added ones.
+    fn irreversible_guard_commands(remote_block: Vec<&str>, stash_actions: Vec<&str>) -> Vec<(String, &'static str)> {
+        let mutations = defaults::raw("command.gh_mutating_subcommands").as_table().unwrap();
+        let mut commands = Vec::new();
+        for (group, actions) in mutations {
+            for action in actions.as_array().unwrap() {
+                commands.push((format!("gh {group} {}", action.as_str().unwrap()), "gh-remote-change"));
+            }
+        }
+        for prefix in remote_block {
+            if !mutations.iter().any(|(group, _)| prefix == format!("gh {group}")) {
+                commands.push((prefix.to_string(), "gh-remote-change"));
+            }
+        }
+        commands.extend(defaults::list("command.git_fetch_dangerous_flags").into_iter().map(|flag| (format!("git fetch {flag}"), "git-destroy")));
+        // The shared corpus documents recoverable stash actions. Every other action
+        // added to the guard must have a capacity hold, even without a corpus example.
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/capacity_hold_corpus.txt")).unwrap();
+        let passes: std::collections::HashSet<_> = corpus.lines().filter_map(|line| line.strip_prefix("P ")).collect();
+        commands.extend(
+            stash_actions.into_iter().map(|action| format!("git stash {action}")).filter(|cmd| !passes.contains(cmd.as_str())).map(|cmd| (cmd, "git-destroy")),
+        );
+        // Select irreversible push forms with the guard's own deny rule. Its option list
+        // also contains read-only flags (e.g. --dry-run), which are not drift probes.
+        let rules: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::repo::plugin().join("engine/rules.json")).unwrap()).unwrap();
+        let force = rules["rules"].as_array().unwrap().iter().find(|r| r["message_ref"] == "git.msg_force_push").unwrap();
+        assert_eq!(force["action"], "deny");
+        let denied = regex::Regex::new(force["pattern"].as_str().unwrap()).unwrap();
+        let mut pushes = Vec::new();
+        for sub in defaults::list("command.classify_push_subs") {
+            for arg in defaults::list("git.push_flag_opts").into_iter().chain(corpus.lines().filter_map(|line| line.strip_prefix("H git push origin "))) {
+                let probe = format!("git {sub} origin {arg}");
+                if denied.is_match(&probe) {
+                    pushes.push((probe, "git-push"));
+                }
+            }
+        }
+        assert!(!pushes.is_empty(), "the shipped git guard needs a capacity probe");
+        commands.extend(pushes);
+        commands
+    }
+
+    fn assert_guard_classes_held(commands: Vec<(String, &str)>) {
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        for (cmd, family) in commands {
+            let call = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
+            assert_eq!(crate::capcore::capacity_hold(&call, &env).as_deref(), Some(family), "unheld guard class: {cmd}");
+            crate::script::set_call(&call);
+            for check in ["command", "git"] {
+                assert!(!crate::script::cut_at_deadline(check, "PreToolUse"), "{cmd}: {check}");
+            }
+        }
+    }
+
+    #[test]
+    fn irreversible_guard_classes_retain_their_checks_at_deadline() {
+        assert_guard_classes_held(irreversible_guard_commands(defaults::list("command.remote_block"), defaults::list("command.stash_mutating_subs")));
+    }
+
+    #[test]
+    fn deadline_cuts_hold_destructive_calls_and_report_only_real_fail_opens() {
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        for command in ["git stash drop", "git branch -D topic", "git reset --hard", "git clean -f", "rm -rf tree", "git push origin +topic"] {
+            crate::script::set_call(&serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}}));
+            for check in ["command", "git"] {
+                crate::failopen::take_request();
+                assert!(matches!(crate::script::cut(check, "PreToolUse"), crate::checks::Verdict::Block(_)), "{check}: {command}");
+                assert!(crate::failopen::take_request().is_none(), "a held {command} must not be logged as a fail-open");
+            }
+        }
+        for command in ["git status", "gh pr checks 1", "ls", "rg needle src"] {
+            crate::script::set_call(&serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}}));
+            assert!(!matches!(crate::script::cut("command", "PreToolUse"), crate::checks::Verdict::Block(_)), "{command}");
+            assert!(crate::failopen::take_request().is_some(), "an unchecked read is reported");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unheld guard class: gh repo synthetic-write")]
+    fn guard_class_drift_rejects_an_unheld_class() {
+        let mut source = defaults::list("command.remote_block");
+        source.push("gh repo synthetic-write");
+        assert_guard_classes_held(irreversible_guard_commands(source, defaults::list("command.stash_mutating_subs")));
+    }
+
+    #[test]
+    #[should_panic(expected = "unheld guard class: git stash synthetic-discard")]
+    fn guard_class_drift_rejects_an_unheld_stash_action() {
+        let mut actions = defaults::list("command.stash_mutating_subs");
+        actions.push("synthetic-discard");
+        assert_guard_classes_held(irreversible_guard_commands(Vec::new(), actions));
+    }
+
     /// #901/#904: the shared corpus (tests/fixtures/capacity_hold_corpus.txt, also run through the ah-hook launcher): every spelling
     /// the security review of #904 found an allowed-prefix anchor let through, and every edge of the read exemption, is held; a
     /// plain read that only names the words passes. A held case that passes is a fail-open.
@@ -1406,6 +1502,174 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{} of the corpus cases are wrong:\n{}", wrong.len(), wrong.join("\n"));
         assert!(held >= 288 && passed >= 149, "corpus read: {held} held, {passed} pass");
+    }
+
+    /// #1305 round 5: the brace-expanded value of a shell word is no longer read: `sh -c` code behind a brace list is read as on dev,
+    /// so the push in it holds.
+    #[test]
+    fn capacity_holds_git_push_in_sh_c_behind_a_brace_list() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let c = "sh -c 'echo {; git -c a.b=x,y push origin main; echo }'{}' status'";
+        assert_eq!(d(c).rule.as_deref(), Some("git-push"), "{c}");
+    }
+
+    /// #1305: a list of plain reads passes the busy path when each element is a listed reader: a quoted `(` or `|` in a pattern is
+    /// data, a redirection to /dev/null or an fd copy is no write, a reader spelled /usr/bin/grep is the system's program (never a
+    /// script read by path), and `ah-engine diag` is a local verb. Mutations stay out of the read exemption: gh issue create, git
+    /// push and rm -rf are held; a local write (find -delete, awk system, > file, tee file) is not exempted as a read and keeps the
+    /// verdict it had before (a reversible local change passes).
+    #[test]
+    fn capacity_read_exemption_reads_quoted_data_redirects_and_system_paths() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        // the read exemption decided it: the whole command read as one plain read, or the parsed reading of its list
+        let cfg = defaults::raw("dispatch.capacity_hold");
+        let words = capacity_norm_cfg(cfg).unwrap();
+        let read_exempt = |c: &str| {
+            let whole = super::shellwords::normalise(c, &words).is_some_and(|n| capacity_read_only(cfg, &n.text));
+            whole || d(c).exempt.contains(&"parsed_read")
+        };
+        for read in [
+            "sleep 30; ah-engine status --json | head -c 600; uptime",
+            "cd /tmp && /usr/bin/grep -rn \"git push -f\" . 2>/dev/null | head -5",
+            "/usr/bin/grep \"rule=\\\"git-push\\\"\\|rm -rf (x)\" /tmp/r.txt | cut -c1-330",
+            "echo \"git push --force\" > /dev/null 2>&1",
+            "grep -E 'firebase deploy|npm publish' docs 2>&1 >/dev/null",
+            "ah-engine diag --json | jq .push",
+            "find . -name 'git push*' | sort | uniq -c",
+            "sed -n '/git push/p' notes.txt | head -3",
+            "awk '/rm -rf/ {print $1}' log.txt | sort | uniq -c",
+            "git ls-files | grep deploy; date; sysctl -n hw.ncpu",
+        ] {
+            assert_eq!((d(read).rule.as_deref(), read_exempt(read)), (None, true), "passes as a read: {read}");
+        }
+        for (held, rule) in [
+            ("gh issue create --title t --body \"only text: git push\"", "gh-remote-change"),
+            ("cd /tmp && /usr/bin/grep x f 2>/dev/null; git push origin main", "git-push"),
+            ("grep \"a(b\" f > /dev/null && rm -rf build", "recursive-delete"),
+        ] {
+            assert_eq!(d(held).rule.as_deref(), Some(rule), "held: {held}");
+        }
+        // not a read: each keeps the verdict of the rules (none of them is risky enough to hold), never the read exemption
+        for local in [
+            "find . -name x -delete",
+            "find . -name x -fprint out",
+            "awk 'BEGIN{system(\"x\")}'",
+            "awk '{print > \"f\"}' log.txt",
+            "awk '{print | \"cat\"}' log.txt",
+            "awk -i inplace '{print}' log.txt",
+            "awk '@include \"x.awk\"' log.txt",
+            "sed -n 'w out' notes.txt",
+            "sed -n -i 1p notes.txt",
+            "sort -o out notes.txt",
+            "uniq notes.txt out",
+            "sysctl -w kern.x=1",
+            "date -s 12:00",
+            "echo hi > file",
+            "ls | tee file",
+            "grep x f > /tmp/out",
+        ] {
+            assert!(!read_exempt(local), "not exempted as a read: {local}");
+            assert_eq!(d(local).rule, None, "the rules decide as before: {local}");
+        }
+    }
+
+    /// #1305 round 2: sed is an allowlist (address + `p`, flags -n -E -r, -e <script>), awk takes only -F/-v and no expansion, sort only
+    /// safe short flags, uniq at most one operand, date no long option and no -s. Each escape below is no read (the read exemption
+    /// returns before every hold check, so a miss there is a fail-open); the plain reads of the same readers still pass.
+    #[test]
+    fn capacity_read_exemption_allowlists_sed_awk_sort_uniq_date() {
+        let d = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let cfg = defaults::raw("dispatch.capacity_hold");
+        let words = capacity_norm_cfg(cfg).unwrap();
+        let read_exempt = |c: &str| {
+            let whole = super::shellwords::normalise(c, &words).is_some_and(|n| capacity_read_only(cfg, &n.text));
+            whole || d(c).exempt.contains(&"parsed_read")
+        };
+        for escape in [
+            "awk 'BEGIN{x=1\nprint \"rm -rf ~\" | \"sh\"}'",
+            "sed -n '1s/.*/true; git push --force origin main/ge' notes.txt",
+            "sed -n '1s/a/b/gw /tmp/out' notes.txt",
+            "sed -n 's/a/b/e' notes.txt",
+            "sed -n --i 1p notes.txt",
+            "sed -n --in-place=x 1p notes.txt",
+            "sed -n 1p notes.txt -i",
+            "sed -s -n 1p notes.txt",
+            "sed -n -f script.sed notes.txt",
+            "sed -n '1p;e' notes.txt",
+            "sed -n '1p ;e' f",
+            "sed -n '1p\nw /tmp/out' f",
+            "sed -n -e '1p ;e' f",
+            "grep x f | sed -n '1p ;w /tmp/out'",
+            "sed -n -e 1p -e '3p ;e' f",
+            "sed -n '/a\\/,/e id;\\/p' f",
+            "sed -n '/x/w out' notes.txt",
+            "R='>'; awk \"BEGIN{print \\\"x\\\" $R \\\"/tmp/f\\\"; }\"",
+            "P='|'; awk \"BEGIN{print \\\"x\\\" $P \\\"sh\\\"}\"",
+            "awk 'BEGIN{f=\"sys\" \"tem\"; @f(\"rm -rf build\")}'",
+            "awk 'BEGIN{@include \"x\"}'",
+            "awk -W exec evil.awk",
+            "awk --fil=evil.awk f",
+            "awk --exec evil.awk f",
+            "awk -f evil.awk f",
+            // round 5: any word the shell expands first (brace list, glob, tilde, backslash, `$'..'`) is no plain read
+            "sed -n 1p {a,b}.txt",
+            "sed -n 1p *.txt",
+            "sed -n 1p ~/x",
+            "sed -n /{x',/e rm -rf build\n/'}/p f",
+            "sed -n /{x\\,/e rm -rf build\n/}/p f",
+            "sed -n /{x$'\\x2c'/e rm -rf build\n/}/p f",
+            "sort {-o,x} f",
+            "awk {-f/dev/stdin,x}",
+            "sed -n {1p,-i} f",
+            "sed {-n,-i} 1p f",
+            "awk {'{print}',-f} evil.awk",
+            "awk -i inplace '{print}' f",
+            "awk '{print}' f -f evil.awk",
+            "sort --compress-prog=sh -S 1 f",
+            "sort --out=x f",
+            "sort --output=x f",
+            "sort -o out f",
+            "sort -no out f",
+            "sort -S 1 f",
+            "sort -T /tmp f",
+            "uniq - out",
+            "uniq -- - out",
+            "uniq -c in out",
+            "uniq -- in out",
+            "date --set=12:00",
+            "date --se=12:00",
+            "date -u -s 12:00",
+            "date -us 12:00",
+            "date 010112002026",
+            "date 0101120020.30",
+            "date -u 01011200",
+        ] {
+            assert!(!read_exempt(escape), "not exempted as a read: {escape}");
+        }
+        for read in [
+            "/usr/bin/grep -E '(a|b)' f",
+            "sed -n '1,5p' f",
+            "sed -n -E '/x/p' notes.txt",
+            "sed -n '/Error/p' notes.txt",
+            "sed -n -e '1p' -e '3p' notes.txt",
+            "sed -n '$p' notes.txt",
+            "sed -n '/w/p' f",
+            "sed -n -e 1p -e 3p f",
+            "sed -n '/x;w out;/p' f",
+            "sed -n '/a/,/b/p' f",
+            "sed -n -r '/a|b/p' notes.txt | head -2",
+            "awk '{print $1}' f",
+            "awk -F: -v n=1 '{print $1}' f",
+            "sort -u f",
+            "sort -rn f | uniq -c | head -3",
+            "sort -t, -k2,2n f",
+            "uniq -c f",
+            "uniq f",
+            "date -u +%s",
+            "date -Iseconds",
+        ] {
+            assert!(read_exempt(read), "passes as a read: {read}");
+        }
     }
 
     /// #928: the exemptions that kept a false hold away are counted (wrapper_opt, local_tool, trusted_script) and the commands pass.
@@ -1554,10 +1818,14 @@ mod tests {
     fn capacity_hold_reads_the_command_the_way_the_shell_does() {
         let decide = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
         let rule = |c: &str| decide(c).rule;
-        // in-word quoting and a quoted separator: held by the rule they always meant, found only through the normalised text
+        // In-word quoting needs normalisation. Global option operands are consumed by the same argv reader.
         for (cmd, want, via_norm) in [
             ("g\"it\" pu\"sh\" -f", "git-push", true),
             ("git -C \"a;b\" push -f", "git-push", true),
+            (r#"git -c core.sshCommand="ssh -i k" push -f"#, "git-push", true),
+            (r#"git -c user.name="A B" push --force"#, "git-push", true),
+            (r"git -C a\ b push -f", "git-push", true),
+            (r"git -C a\ b push origin +src:dst", "git-push", true),
             ("git pf", "git-unknown-subcommand", true),
             ("git -C /r -c a=b pf", "git-unknown-subcommand", true),
             ("r\\m -rf /x", "recursive-delete", true),
@@ -1572,6 +1840,7 @@ mod tests {
         }
         // a gh text value is data; the command words still decide
         assert_eq!(rule("gh issue create --title t --body \"x; git push -f\"").as_deref(), Some("gh-remote-change"));
+        assert_eq!(rule("gh issue create --body 'a; git push -f'").as_deref(), Some("gh-remote-change"));
         assert_eq!(rule("gh pr merge 1 --body \"x\"").as_deref(), Some("gh-remote-change"));
         assert!(decide("gh pr view 1 --json title --jq .title").rule.is_none());
         // a value that runs something is not data

@@ -1,0 +1,461 @@
+//! `ah-engine auto-rotate [--home <dir>] [--json]` (T-321): the executor of the auto-rotate feature.
+//!
+//! The decision stays in plugin JavaScript (D88): the Stop check `engine/logic/auto-rotate.js` finds a large, quiet Orca chat session
+//! whose own handover is fresh and only writes a request file under `auto_rotate.dir`. This module runs from the scheduler job
+//! `auto_rotate` and handles each request once it is past its delay: it re-reads the live agent list (the chat must still be idle),
+//! writes the rotation marker (Orca chat id -> handover path), sends `/clear` to that chat through the harness op `session.clear`
+//! and records the outcome (ledger line, metric, event log). A send is never retried. A rotation that no SessionStart(source clear)
+//! confirmed (handover-resume consumes the marker) within the verify timeout is recorded as unverified. Only the session's OWN chat
+//! id is ever targeted: it comes from the request file name, matches `auto_rotate.id_re`, and is the only identity the harness
+//! environment of the op carries. Every path, program, argument, pattern, limit and text is in `engine/defaults/auto_rotate.toml`
+//! (the argv in `engine/defaults/harness/orca.toml`). Nothing is deleted.
+// Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this file is a deliberate keep, for these reasons:
+// - an unreadable optional state file is the same as an absent one (fail-open: nothing is sent)
+// - an unwritten record repeats nothing worse than a skipped step (a request is marked handled only after its outcome)
+
+use crate::checks::guardkit::nodelock::{self, Params};
+use crate::clidata::Parsed;
+use crate::defaults;
+use crate::harness::safety::Caller;
+use crate::meshw::hivecontrol::{Full, op_full};
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// One handled request (or confirmation check).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Done {
+    /// The Orca chat id.
+    pub id: String,
+    /// One of `auto_rotate.outcomes`.
+    pub outcome: String,
+    /// Why, in a few words.
+    pub detail: String,
+}
+
+fn outcome(key: &str) -> String {
+    defaults::raw("auto_rotate.outcomes").str_field(key).to_string()
+}
+
+fn status(key: &str) -> String {
+    defaults::raw("auto_rotate.statuses").str_field(key).to_string()
+}
+
+fn dir_of(home: &Path) -> PathBuf {
+    home.join(defaults::text("auto_rotate.dir"))
+}
+
+fn file_name(prefix_key: &str, id: &str) -> String {
+    format!("{}{id}{}", defaults::text(prefix_key), defaults::text("auto_rotate.file_ext"))
+}
+
+/// `ah-engine auto-rotate`.
+pub fn run_cmd(p: &Parsed) -> i32 {
+    let flag = p.rest.iter().position(|a| a == "--home").and_then(|i| p.rest.get(i + 1)).cloned().filter(|h| !h.is_empty());
+    let Some(env) = crate::agents::Env::current() else {
+        let msg = defaults::text("auto_rotate.msg_no_home");
+        if p.json {
+            println!("{}", json!({"error": msg}));
+        } else {
+            eprintln!("{msg}");
+        }
+        return 1;
+    };
+    let home = flag.map(PathBuf::from).unwrap_or_else(|| env.home.clone());
+    // a skip (the owner's `skip.json`) stops a send already requested, as the switch does
+    let enabled =
+        env.switch("auto_rotate.set_enabled") && !crate::checks::guardkit::settings::is_skipped(&env.settings, defaults::text("auto_rotate.skip_name"));
+    let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
+    let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
+    let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
+    let Some(out) = run(&home, env.now_ms, enabled, verify_ms, max_per_hour, &base) else {
+        let busy = defaults::text("auto_rotate.msg_busy");
+        if p.json {
+            println!("{}", json!({"busy": true, "detail": busy}));
+        } else {
+            println!("{busy}");
+        }
+        return 0;
+    };
+    if p.json {
+        let rows: Vec<Value> = out.iter().map(|d| json!({"id": d.id, "outcome": d.outcome, "detail": d.detail})).collect();
+        println!("{}", json!({"rotations": rows}));
+    } else {
+        for d in &out {
+            println!("{}", line(d));
+        }
+    }
+    0
+}
+
+/// Handle every due request and every unconfirmed send once, under the run lock. `None` when another run holds the lock.
+/// `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
+pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
+    let dir = dir_of(home);
+    crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: the lock and record writes below fail and say so
+    let held = nodelock::acquire(&dir.join(defaults::text("auto_rotate.lock_file")).to_string_lossy(), lock_params())?;
+    let handled_path = dir.join(defaults::text("auto_rotate.handled_file"));
+    let mut handled = read_object(&handled_path).unwrap_or_default();
+    let mut out = vec![];
+    for (id, path) in request_files(&dir) {
+        let Some(req) = read_object(&path) else { continue };
+        let Some(at) = req.get("requestedAt").and_then(Value::as_f64).filter(|v| v.is_finite()) else { continue };
+        if handled.get(&id).and_then(Value::as_f64).is_some_and(|last| last >= at) {
+            continue;
+        }
+        let due = req.get("notBefore").and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(at);
+        if (now_ms as f64) < due {
+            continue;
+        }
+        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
+        record(&dir, &done, at, now_ms);
+        handled.insert(id, json!(at));
+        out.push(done);
+    }
+    out.extend(verify(&dir, now_ms, verify_ms));
+    crate::discard::harmless(write_file(&handled_path, &Value::Object(handled).to_string())); // keep: an unwritten record only repeats a skipped request
+    held.release(); // a lock not released (no longer ours, or gone) is left alone; one left behind goes stale and is taken over
+    Some(out)
+}
+
+/// True when a request is not yet handled or a sent rotation is still unconfirmed (the scheduler starts the job only then).
+pub fn has_pending(home: &Path) -> bool {
+    let dir = dir_of(home);
+    let handled = read_object(&dir.join(defaults::text("auto_rotate.handled_file"))).unwrap_or_default();
+    let request = request_files(&dir).into_iter().any(|(id, path)| {
+        let at = read_object(&path).and_then(|r| r.get("requestedAt").and_then(Value::as_f64)).filter(|v| v.is_finite());
+        at.is_some_and(|a| handled.get(&id).and_then(Value::as_f64).is_none_or(|last| last < a))
+    });
+    request || marker_files(&dir).into_iter().any(|(_, path)| unconfirmed(read_object(&path).as_ref()))
+}
+
+/// The state of a marker: sent, not consumed and not already reported unverified.
+fn unconfirmed(m: Option<&Map<String, Value>>) -> bool {
+    m.is_some_and(|m| {
+        m.get("status").and_then(Value::as_str) == Some(status("sent").as_str()) && !m.contains_key("consumedAt") && !m.contains_key("unverifiedAt")
+    })
+}
+
+#[allow(clippy::too_many_arguments)] // one request, its facts and the clock: splitting them would only rename the arguments
+fn handle(
+    home: &Path,
+    dir: &Path,
+    id: &str,
+    req: &Map<String, Value>,
+    at: f64,
+    now_ms: u64,
+    enabled: bool,
+    max_per_hour: u64,
+    base_env: &HashMap<String, String>,
+    handled: &mut Map<String, Value>,
+    handled_path: &Path,
+) -> Done {
+    let done = |key: &str, detail: String| Done { id: id.to_string(), outcome: outcome(key), detail };
+    if !enabled {
+        return done("off", String::new());
+    }
+    if (now_ms as f64) - at > defaults::num("auto_rotate.request_ttl_ms") as f64 {
+        return done("expired", String::new());
+    }
+    // a later Stop that declined marked the request, or the session ran a turn since: it moved on, nothing is sent
+    // (the next Stop that finds it large and quiet asks again)
+    let slack = defaults::num("auto_rotate.cancel_slack_ms") as f64;
+    if req.get("cancelledAt").and_then(Value::as_f64).is_some_and(|c| c.is_finite()) {
+        return done("cancelled", String::new());
+    }
+    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
+        return done("cancelled", String::new());
+    }
+    // the per-hour cap again, at send time (a failed attempt counts too): the Stop check's count may be stale by now
+    if attempts_in_window(dir, now_ms) >= max_per_hour {
+        return done("skipped_cap", String::new());
+    }
+    let handover = req.get("handover").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute() && Path::new(p).is_file());
+    let Some(handover) = handover else { return done("marker_failed", defaults::text("auto_rotate.msg_no_handover").to_string()) };
+    // the harness environment of both ops: only the session's own id, the chat mark and the allow-listed process variables
+    let cfg = defaults::raw("auto_rotate.env_forward");
+    let mut env: HashMap<String, String> = HashMap::new();
+    for k in cfg.get("keep").map(|v| v.strings()).unwrap_or_default() {
+        if let Some(v) = base_env.get(k).filter(|v| !v.is_empty()) {
+            env.insert(k.to_string(), v.clone());
+        }
+    }
+    env.insert(cfg.str_field("session").to_string(), id.to_string());
+    env.insert(cfg.str_field("structured").to_string(), cfg.str_field("structured_on").to_string());
+    // live re-check: the chat exists, is a chat and is idle right now (a turn since the request abandons it; the next Stop asks again)
+    let list = op_full(defaults::text("auto_rotate.op_list"), &[], &env, None, Caller::Agent);
+    if !list.call.ok {
+        return done("list_failed", why(&list));
+    }
+    let Some(row) = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id)) else { return done("gone", String::new()) };
+    if row.get("kind").and_then(Value::as_str) != Some(defaults::text("auto_rotate.chat_kind")) {
+        return done("not_chat", String::new());
+    }
+    if row.get("updated_at").and_then(time_ms).is_some_and(|u| u > at + slack) {
+        return done("cancelled", String::new());
+    }
+    let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
+    if !defaults::list("auto_rotate.idle_states").contains(&state) {
+        return done("busy", state.to_string());
+    }
+    // an earlier marker of this chat still `pending` (written, send not finished: a run killed between the two) or `sent` (the send went
+    // out, nothing confirmed yet): never a second clear. A `failed` marker (a failed send or a failed handled write) does not count
+    let marker_path = dir.join(file_name("auto_rotate.marker_prefix", id));
+    let earlier = read_object(&marker_path);
+    let (status_pending, status_sent) = (status("pending"), status("sent"));
+    if earlier.as_ref().is_some_and(|m| {
+        let status = m.get("status").and_then(Value::as_str);
+        (status == Some(status_pending.as_str()) || status == Some(status_sent.as_str()))
+            && !m.contains_key("consumedAt")
+            && m.get("writtenAt").and_then(Value::as_f64).is_some_and(|w| w >= at)
+    }) {
+        return done("in_flight", String::new());
+    }
+    // the marker first: handover-resume reads it when the SessionStart(clear) of this very send arrives
+    let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": status("pending"),
+        "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null)});
+    if write_file(&marker_path, &marker.to_string()).is_err() {
+        return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());
+    }
+    let _ = home; // the home only locates the directory; the marker path above is already under it
+    // the request is recorded as handled BEFORE the send (atomic write): a run killed anywhere after this point never sends it again
+    handled.insert(id.to_string(), json!(at));
+    if write_file(handled_path, &Value::Object(handled.clone()).to_string()).is_err() {
+        // nothing is sent: the marker must not stay `pending` (it would read as an in-flight send and block this chat)
+        set(&mut marker, "status", json!(status("failed")));
+        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
+        return done("marker_failed", defaults::text("auto_rotate.msg_handled_unwritten").to_string());
+    }
+    // the transcript again, just before the send: a turn that began since the first check abandons the request (nothing is sent)
+    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
+        set(&mut marker, "status", json!(status("failed")));
+        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
+        return done("cancelled", String::new());
+    }
+    let target = format!("{}{id}", defaults::raw("agent_tracker.chat_wake").str_field("chat_prefix"));
+    let sent = op_full(
+        defaults::text("auto_rotate.op_clear"),
+        &[(defaults::text("auto_rotate.op_id_arg"), target.as_str())],
+        &env,
+        None,
+        Caller::Automatic(defaults::text("auto_rotate.auto_kind").to_string()),
+    );
+    // a send that timed out, was killed, exited 0 with output nothing could parse (Orca's native path) or overflowed the buffer may have
+    // gone out: it is kept as sent (the unconfirmed-send check covers it), never failed
+    let doubt = !sent.call.ok && (sent.call.timed_out || sent.signal.is_some() || sent.code == Some(0) || sent.overflow);
+    if sent.call.ok || doubt {
+        set(&mut marker, "status", json!(status("sent")));
+        set(&mut marker, "sentAt", json!(crate::health::now_ms()));
+        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a marker still `pending` is accepted by handover-resume and confirmed the same way
+        if doubt { done("in_doubt", why(&sent)) } else { done("sent", String::new()) }
+    } else {
+        set(&mut marker, "status", json!(status("failed")));
+        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
+        done("send_failed", why(&sent))
+    }
+}
+
+/// How many ledger lines in the cap window carry an outcome of `auto_rotate.cap_outcomes` (the tail of the ledger only).
+fn attempts_in_window(dir: &Path, now_ms: u64) -> u64 {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(dir.join(defaults::text("auto_rotate.ledger_file"))) else { return 0 };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let tail = defaults::num("auto_rotate.ledger_tail_bytes");
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(len.saturating_sub(tail))).and_then(|_| f.read_to_end(&mut buf)).is_err() {
+        return 0;
+    }
+    let counted: Vec<String> = defaults::list("auto_rotate.cap_outcomes").iter().map(|k| outcome(k)).collect();
+    let window = defaults::num("auto_rotate.cap_window_ms");
+    String::from_utf8_lossy(&buf)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v.get("outcome").and_then(Value::as_str).is_some_and(|o| counted.iter().any(|c| c == o)))
+        .filter(|v| v.get("ts").and_then(Value::as_u64).is_some_and(|ts| now_ms.saturating_sub(ts) < window))
+        .count() as u64
+}
+
+/// The modification time of a file in ms since the epoch.
+fn mtime_ms(path: &str) -> Option<f64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as f64)
+}
+
+/// A harness timestamp (ms since the epoch as a number or numeric text, or ISO 8601 text) in ms.
+fn time_ms(v: &Value) -> Option<f64> {
+    let ms = match v {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok().or_else(|| ah_core::isotime::iso_ms(s.trim()))?,
+        _ => return None,
+    };
+    ms.is_finite().then_some(ms)
+}
+
+/// Mark every sent rotation that no SessionStart(source clear) confirmed within `verify_ms` as unverified (once).
+fn verify(dir: &Path, now_ms: u64, verify_ms: u64) -> Vec<Done> {
+    let mut out = vec![];
+    for (id, path) in marker_files(dir) {
+        let Some(mut m) = read_object(&path) else { continue };
+        if !unconfirmed(Some(&m)) {
+            continue;
+        }
+        let sent = m.get("sentAt").and_then(Value::as_u64).unwrap_or(0);
+        if now_ms.saturating_sub(sent) < verify_ms {
+            continue;
+        }
+        m.insert("unverifiedAt".into(), json!(now_ms));
+        crate::discard::harmless(write_file(&path, &Value::Object(m).to_string())); // keep: an unwritten mark only repeats the report next tick
+        let d = Done { id, outcome: outcome("unverified"), detail: defaults::render("auto_rotate.msg_unverified", &[("ms", &verify_ms)]) };
+        record(dir, &d, sent as f64, now_ms);
+        // the engine log is the `ah.unable` of this feature: a send that no clear followed
+        crate::health::log_event(defaults::text("auto_rotate.log_kind"), defaults::text("auto_rotate.unable_site"), &line(&d));
+        out.push(d);
+    }
+    out
+}
+
+/// One ledger line, one metric, one event-log line.
+fn record(dir: &Path, d: &Done, requested_at: f64, now_ms: u64) {
+    let detail: String = d.detail.chars().take(defaults::num("auto_rotate.detail_cap") as usize).collect();
+    let row = json!({"ts": now_ms, "outcome": d.outcome, "chatId": d.id, "requestedAt": requested_at, "detail": detail});
+    append_line(&dir.join(defaults::text("auto_rotate.ledger_file")), &row.to_string());
+    crate::metrics::bump(defaults::text("auto_rotate.metric"), &[("outcome", d.outcome.as_str())]);
+    crate::health::log_event(defaults::text("auto_rotate.log_kind"), &d.outcome, &line(d));
+    act_log(d, now_ms);
+}
+
+/// The acting-feature log (`actions.features.auto_rotate`): a send, a failed send and, as its mistake signal, an unconfirmed send.
+fn act_log(d: &Done, now_ms: u64) {
+    let Some(state) = crate::bootstrap::state_dir() else { return };
+    let feature = defaults::text("auto_rotate.act_feature");
+    let target = crate::actlog::token(&d.id);
+    if d.outcome == outcome("unverified") {
+        crate::actlog::mistake(
+            &state,
+            feature,
+            defaults::text("auto_rotate.act_action"),
+            &target,
+            defaults::text("auto_rotate.act_mistake"),
+            &d.detail,
+            now_ms,
+        );
+        return;
+    }
+    let (result, reason) = if d.outcome == outcome("sent") {
+        (defaults::text("auto_rotate.act_ok"), String::new())
+    } else if d.outcome == outcome("in_doubt") {
+        (defaults::text("auto_rotate.act_in_doubt"), d.detail.clone())
+    } else if d.outcome == outcome("send_failed") {
+        (defaults::text("auto_rotate.act_failed"), d.detail.clone())
+    } else {
+        return; // the other outcomes sent nothing: the ledger and the metric hold them
+    };
+    let action = crate::actlog::Action {
+        feature,
+        action: defaults::text("auto_rotate.act_action"),
+        target: &target,
+        inputs: json!({}),
+        outcome: result,
+        reason: &reason,
+        latency_ms: 0,
+    };
+    crate::actlog::record(&state, &action, now_ms);
+}
+
+fn line(d: &Done) -> String {
+    defaults::render("auto_rotate.msg_action", &[("id", &d.id), ("outcome", &d.outcome), ("detail", &d.detail)])
+}
+
+/// The text a failed call reports: the CLI's own stderr, else its stdout, else the seam's reason.
+fn why(f: &Full) -> String {
+    let e = f.stderr.trim();
+    let e = if e.is_empty() { f.call.raw.trim() } else { e };
+    let e = if e.is_empty() { f.call.error.as_str() } else { e };
+    e.chars().take(defaults::num("auto_rotate.detail_cap") as usize).collect()
+}
+
+/// `(chat id, path)` of every request file, sorted by id; a name whose id does not match `auto_rotate.id_re` is left out.
+fn request_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    files_with(dir, "auto_rotate.request_prefix")
+}
+
+fn marker_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    files_with(dir, "auto_rotate.marker_prefix")
+}
+
+fn files_with(dir: &Path, prefix_key: &str) -> Vec<(String, PathBuf)> {
+    let (prefix, ext) = (defaults::text(prefix_key), defaults::text("auto_rotate.file_ext"));
+    let Ok(re) = Regex::new(defaults::text("auto_rotate.id_re")) else { return vec![] };
+    let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let id = name.strip_prefix(prefix)?.strip_suffix(ext)?.to_string();
+            (re.is_match(&id) && e.path().is_file()).then(|| (id, e.path()))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn lock_params() -> Params {
+    Params {
+        stale_ms: defaults::num("auto_rotate.lock_stale_ms"),
+        wait_ms: defaults::num("auto_rotate.lock_wait_ms"),
+        step_ms: defaults::num("auto_rotate.lock_step_ms"),
+        reclaim_stale_ms: defaults::num("auto_rotate.lock_reclaim_stale_ms"),
+        release_tries: defaults::num("auto_rotate.lock_release_tries"),
+        release_step_ms: defaults::num("auto_rotate.lock_release_step_ms"),
+        boot_slop_s: defaults::num("auto_rotate.lock_boot_slop_s"),
+        steal_dead: false,
+    }
+}
+
+/// A JSON object file no larger than `auto_rotate.read_max_bytes`, or `None`.
+fn read_object(path: &Path) -> Option<Map<String, Value>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > defaults::num("auto_rotate.read_max_bytes") {
+        return None;
+    }
+    match serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()? {
+        Value::Object(m) => Some(m),
+        _ => None,
+    }
+}
+
+fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::atomic::write(path, text)
+}
+
+fn append_line(path: &Path, text: &str) {
+    use std::io::Write;
+    let opened = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut f) = opened {
+        crate::discard::harmless(writeln!(f, "{text}")); // keep: an unwritten ledger line only loosens the per-hour count by one
+    }
+}
+
+/// Set one field of the rotation marker (a JSON object).
+fn set(marker: &mut Value, key: &str, value: Value) {
+    if let Some(fields) = marker.as_object_mut() {
+        fields.insert(key.to_string(), value);
+    }
+}
+
+/// The newest ledger line (`doctor`): `(outcome, chat id, ts ms)`.
+pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
+    let path = dir_of(home).join(defaults::text("auto_rotate.ledger_file"));
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: Value = serde_json::from_str(text.lines().rev().find(|l| !l.trim().is_empty())?).ok()?;
+    let field = |k: &str| v.get(k);
+    Some((field("outcome")?.as_str()?.to_string(), field("chatId")?.as_str()?.to_string(), field("ts")?.as_u64()?))
+}
+
+#[cfg(test)]
+mod tests;

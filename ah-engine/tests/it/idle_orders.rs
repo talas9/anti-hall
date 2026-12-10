@@ -28,7 +28,7 @@ fn run_event(e: &Env, event: &str, session: &str, extra: &[(&str, &str)]) -> Str
     let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
     std::fs::write(&map, serde_json::json!({ event: m }).to_string()).unwrap();
     let payload = serde_json::json!({"session_id": session, "hook_event_name": event, "prompt": "hi", "cwd": e.repo}).to_string();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["hook", "--event", event, "--fallback-map", map.to_str().unwrap()])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -506,8 +506,15 @@ fn minutes_ago(min: i64) -> String {
 
 #[test]
 fn a_pushed_workspace_with_its_own_commits_is_not_stalled_delivered_nothing() {
-    // created long ago, last own commit 108 min ago and pushed: waiting on review or CI, not stalled
+    // GH #1297: a push alone is not progress by default: the same pushed workspace is stalled
+    let e = workspace_with("deliv-default", "2020-01-02T00:00:00", Some(&minutes_ago(108)), (false, 0));
+    turn(&e, "deliv-0", &[]);
+    first_seen(&e, 200);
+    let out = turn(&e, "deliv-0", &[]);
+    assert!(out.contains(STALL_FIRST), "a push is not progress unless guards.stallSkipPushed is on, got: {out}");
+    // opt-in: created long ago, last own commit 108 min ago and pushed: waiting on review or CI, not stalled
     let e = workspace_with("deliv-pushed", "2020-01-02T00:00:00", Some(&minutes_ago(108)), (false, 0));
+    std::fs::write(e.dir.join("home/.anti-hall/settings.json"), r#"{"guards":{"stallSkipPushed":true}}"#).unwrap();
     turn(&e, "deliv-1", &[]);
     first_seen(&e, 200);
     let out = turn(&e, "deliv-1", &[]);
@@ -515,6 +522,7 @@ fn a_pushed_workspace_with_its_own_commits_is_not_stalled_delivered_nothing() {
     // controls: the same workspace with a commit not pushed, or with no upstream, is still named
     for (name, push) in [("deliv-unpushed", (false, 1)), ("deliv-noup", (true, 0))] {
         let e = workspace_with(name, "2020-01-02T00:00:00", Some(&minutes_ago(108)), push);
+        std::fs::write(e.dir.join("home/.anti-hall/settings.json"), r#"{"guards":{"stallSkipPushed":true}}"#).unwrap();
         turn(&e, "deliv-2", &[]);
         first_seen(&e, 200);
         let out = turn(&e, "deliv-2", &[]);
@@ -522,6 +530,7 @@ fn a_pushed_workspace_with_its_own_commits_is_not_stalled_delivered_nothing() {
     }
     // control: a pushed workspace with no commit of its own (the commit it was cut from is old) is still stalled
     let e = workspace_with("deliv-nocommit", &minutes_ago(300), None, (false, 0));
+    std::fs::write(e.dir.join("home/.anti-hall/settings.json"), r#"{"guards":{"stallSkipPushed":true}}"#).unwrap();
     turn(&e, "deliv-3", &[]);
     first_seen(&e, 200);
     assert!(turn(&e, "deliv-3", &[]).contains(STALL_FIRST), "no commit of its own: nothing delivered");
@@ -537,4 +546,119 @@ fn an_unpushed_commit_older_than_the_checkout_is_not_the_workspaces_work() {
     let e = workspace_with("unp-inherited", &minutes_ago(120), Some(&minutes_ago(569)), (false, 1));
     let out = turn(&e, "unp-2", &[]);
     assert!(!out.contains(FLAG), "an inherited commit is not the workspace's unpushed work, got: {out}");
+}
+
+// ---- GH #1297: progress is a completed task or PR progress, not a commit; commits only when neither has data ----
+
+const WT: &str = "home/.devswarm/repos/3/8205fc11/child-wt";
+
+/// One row of the child's history ledger (task-lifecycle-log's format) for `event`, `min` minutes ago.
+fn ledger_row(e: &Env, event: &str, min: u64) {
+    let ms = now_ms() - min * 60_000;
+    let secs = (ms / 1000) as i64;
+    let iso = std::process::Command::new("date").args(["-u", "-r", &secs.to_string(), "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+    let iso = String::from_utf8_lossy(&iso.stdout).trim().to_string();
+    let iso = if iso.is_empty() {
+        let o = std::process::Command::new("date").args(["-u", "-d", &format!("@{secs}"), "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    } else {
+        iso
+    };
+    let dir = e.dir.join(WT).join(".anti-hall/history").join(&iso[..10]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("child-sess.md");
+    let mut body = std::fs::read_to_string(&f).unwrap_or_default();
+    body.push_str(&format!("- {iso} · {event} · task_id=1 · work\n"));
+    std::fs::write(f, body).unwrap();
+}
+
+/// A fresh commit in the child's worktree.
+fn commit_now(e: &Env) {
+    let o = Command::new("git")
+        .args(["commit", "-q", "--allow-empty", "-m", "work"])
+        .current_dir(e.dir.join(WT))
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@e.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@e.invalid")
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+}
+
+/// GitHub realtime's state with one followed repo at the child's worktree and its pull request `pr` (`None`: no PR yet).
+fn gh_state(e: &Env, pr: Option<(u64, &str, &str)>) {
+    let root = std::fs::canonicalize(e.dir.join(WT)).unwrap();
+    let d = e.dir.join("home/.anti-hall/ah-engine/ghrt");
+    std::fs::create_dir_all(&d).unwrap();
+    let (prv, review) = match pr {
+        Some((n, state, review)) => (serde_json::json!({"number": n, "state": state, "base": "dev", "draft": false}), review),
+        None => (serde_json::Value::Null, "none"),
+    };
+    let repo = serde_json::json!({"root": root, "pr": prv, "review": review, "known": true});
+    std::fs::write(d.join("state.json"), serde_json::json!({"repos": {root.to_string_lossy(): repo}}).to_string()).unwrap();
+}
+
+#[test]
+fn a_completed_task_is_progress_and_a_commit_is_not_while_tasks_are_tracked_gh1297() {
+    // a recent completion keeps a child whose only commit is from 2020 quiet
+    let e = stalled_child("task-done");
+    turn(&e, "tk-1", &[]);
+    first_seen(&e, 200);
+    ledger_row(&e, "TaskCompleted", 10);
+    let out = turn(&e, "tk-1", &[]);
+    assert!(!out.contains(STALL_FIRST), "a task completed 10 min ago is progress, got: {out}");
+    // tasks tracked (created) but none completed: a fresh commit does not reset the clock
+    let e = stalled_child("task-open");
+    turn(&e, "tk-2", &[]);
+    first_seen(&e, 200);
+    ledger_row(&e, "TaskCreated", 150);
+    commit_now(&e);
+    let out = turn(&e, "tk-2", &[]);
+    assert!(out.contains(STALL_FIRST) && out.contains("no progress"), "a commit is not progress while tasks are tracked, got: {out}");
+    // the switch off: back to the commit clock, the fresh commit is progress
+    let e = stalled_child("task-off");
+    std::fs::write(e.dir.join("home/.anti-hall/settings.json"), r#"{"guards":{"stallProgressTasks":false}}"#).unwrap();
+    turn(&e, "tk-3", &[]);
+    first_seen(&e, 200);
+    ledger_row(&e, "TaskCreated", 150);
+    commit_now(&e);
+    assert!(!turn(&e, "tk-3", &[]).contains(STALL_FIRST), "tasks off: the commit clock decides");
+}
+
+#[test]
+fn pr_progress_restarts_the_clock_and_a_commit_or_push_under_an_open_pr_does_not_gh1297() {
+    // an open PR that does not change: a fresh commit is not progress
+    let e = stalled_child("pr-still");
+    gh_state(&e, Some((12, "open", "none")));
+    turn(&e, "pr-1", &[]);
+    first_seen(&e, 200);
+    // age the PR clock as if the fingerprint was first seen 200 min ago
+    let rec = stall_record(&e, "idle-since-");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&rec).unwrap()).unwrap();
+    assert_eq!(v["subjects"][CHILD]["pr"].as_str().map(|s| s.contains("open")), Some(true), "the fingerprint is recorded, got {v}");
+    v["subjects"][CHILD]["prAt"] = serde_json::json!(now_ms() - 200 * 60_000);
+    std::fs::write(&rec, v.to_string()).unwrap();
+    commit_now(&e);
+    let out = turn(&e, "pr-1", &[]);
+    assert!(out.contains(STALL_FIRST), "a commit under an unchanged open PR is not progress, got: {out}");
+    // review activity changes the fingerprint: progress, the child is quiet again
+    let e = stalled_child("pr-review");
+    gh_state(&e, Some((12, "open", "none")));
+    turn(&e, "pr-2", &[]);
+    first_seen(&e, 200);
+    let rec = stall_record(&e, "idle-since-");
+    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&rec).unwrap()).unwrap();
+    v["subjects"][CHILD]["prAt"] = serde_json::json!(now_ms() - 200 * 60_000);
+    std::fs::write(&rec, v.to_string()).unwrap();
+    gh_state(&e, Some((12, "open", "changes_requested")));
+    let out = turn(&e, "pr-2", &[]);
+    assert!(!out.contains(STALL_FIRST), "new review activity is PR progress, got: {out}");
+    // the switch off and no tasks: the commit clock decides (2020 commit: stalled)
+    let e = stalled_child("pr-off");
+    std::fs::write(e.dir.join("home/.anti-hall/settings.json"), r#"{"guards":{"stallProgressPr":false}}"#).unwrap();
+    gh_state(&e, Some((12, "open", "changes_requested")));
+    turn(&e, "pr-3", &[]);
+    first_seen(&e, 200);
+    assert!(turn(&e, "pr-3", &[]).contains(STALL_FIRST), "PR off: the 2020 commit decides");
 }

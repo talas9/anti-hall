@@ -257,15 +257,61 @@ fn bound_literal(line: &str) -> bool {
         || number_after(line, "len() <", 7)
 }
 
+/// Items allowed as a WHOLE by an entry of their own: (file suffix, the item's first line, reason). Every line from that first line
+/// to the item's closing `};` is judged ONLY against this entry: a blanket entry of the same file (an empty substring) never covers
+/// it, so the item cannot ride one, and `trust_anchor_items_are_their_own_entries` fails when an entry is dropped.
+const ITEM_ALLOW: &[(&str, &str, &str)] = &[];
+
+/// The 1-based line numbers of `text` inside an [`ITEM_ALLOW`] item of the file `name`.
+fn item_lines(name: &str, text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (suffix, head, _) in ITEM_ALLOW {
+        if !name.ends_with(suffix) {
+            continue;
+        }
+        let mut inside = false;
+        for (i, l) in text.lines().enumerate() {
+            if l.trim_start().starts_with(head) {
+                inside = true;
+            }
+            if inside {
+                out.push(i + 1);
+                if l.trim() == "};" {
+                    inside = false;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The text of the [`ITEM_ALLOW`] item `head` in `text` (empty when absent).
+fn item_text(text: &str, head: &str) -> String {
+    let mut out = Vec::new();
+    for l in text
+        .lines()
+        .skip_while(|l| !l.trim_start().starts_with(head))
+    {
+        out.push(l);
+        if l.trim() == "};" {
+            break;
+        }
+    }
+    out.join("\n")
+}
+
 fn violations(file: &Path, text: &str) -> Vec<String> {
     let mut v = Vec::new();
     let name = file.to_string_lossy().replace('\\', "/");
+    let items = item_lines(&name, text);
     for (n, line) in code_lines(text) {
         let t = line.trim();
+        let in_item = items.contains(&n);
         let mut hit = |rule: &str| {
-            if !ALLOW
-                .iter()
-                .any(|(f, sub, _)| name.ends_with(f) && line.contains(sub))
+            if !in_item
+                && !ALLOW
+                    .iter()
+                    .any(|(f, sub, _)| name.ends_with(f) && line.contains(sub))
             {
                 v.push(format!(
                     "{name}:{n}: [{rule}] {}",
@@ -568,6 +614,29 @@ fn both_defaults_copies_are_byte_identical() {
                 .verified_twin(f)
                 .unwrap(),
             "{f}"
+        );
+    }
+}
+
+#[test]
+fn trust_anchor_items_are_their_own_entries() {
+    let files = src_files();
+    for (suffix, head, reason) in ITEM_ALLOW {
+        assert!(
+            reason.split_whitespace().count() >= 3,
+            "item entry {suffix} {head:?} needs a reason"
+        );
+        let text = files
+            .iter()
+            .filter(|f| f.to_string_lossy().ends_with(suffix))
+            .map(|f| fs::read_to_string(f).unwrap())
+            .find(|t| t.contains(head));
+        let text = text.unwrap_or_else(|| panic!("stale item entry: no {suffix} holds {head:?}"));
+        // the item would fail the scan without its own entry (a file no entry names), so the entry is load-bearing
+        let seeded = item_text(&text, head);
+        assert!(
+            !violations(Path::new("src/seeded_anchor.rs"), &seeded).is_empty(),
+            "{head}: nothing in it needs the entry:\n{seeded}"
         );
     }
 }

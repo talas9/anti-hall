@@ -1,0 +1,188 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "anti-hall",
+  "publisher": "talas9",
+  "name": "anti-hall",
+  "version": "0.1.0",
+  "description": "A read-only window onto your local anti-hall engine in Orca's sidebar: health, what needs you, agents, guard blocks, mesh inbox and settings. It runs only the engine's registered read-only commands, the Orca CLI (plugin list/open, to show its panel) and /usr/sbin/sysctl (free memory). It changes no setting, sends and decides nothing; a change is a command you copy. Its one Orca action (workspace:write) opens a worktree you click.",
+  "author": {
+    "name": "Mohammed Talas / talas9",
+    "url": "https://github.com/talas9"
+  },
+  "repository": "https://github.com/talas9/anti-hall",
+  "homepage": "https://github.com/talas9/anti-hall/tree/main/orca-plugin",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.webp",
+    "alt": "The anti-hall panel with sample data: a green health pill, the Needs you inbox, agent cards and today's counts."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-simple-dark.webp",
+      "alt": "Simple view, dark theme: health pill, Needs you inbox with actions, agent cards, today's counts and switch states.",
+      "caption": "Simple: health, what needs you, agents and today",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-advanced-dark.webp",
+      "alt": "Advanced view, dark theme: guard activity with a 24-hour strip, blocks per guard and the latest blocks with Report misfire.",
+      "caption": "Advanced: guard activity, blocks and engine health",
+      "theme": "dark"
+    },
+    {
+      "path": "assets/screenshot-simple-light.webp",
+      "alt": "Simple view, light theme: health pill, Needs you inbox, agent cards and switch states with sample data.",
+      "caption": "Simple: health, what needs you, agents and today",
+      "theme": "light"
+    },
+    {
+      "path": "assets/screenshot-advanced-light.webp",
+      "alt": "Advanced view, light theme: the settings list with search, changed values against defaults and a command to copy for each change.",
+      "caption": "Advanced: search settings, see changes, copy the command",
+      "theme": "light"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker/index.ts",
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "anti-hall",
+        "title": "anti-hall",
+        "icon": {
+          "path": "M11.5 14a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0 M11.5 10.5v7 M14.5 5v12.5 M14.5 12.5a3 3 0 0 1 6 0v5",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "anti-hall.show",
+        "title": "anti-hall: Show the panel"
+      },
+      {
+        "id": "anti-hall.demo",
+        "title": "anti-hall: Toggle sample data"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "health",
+        "text": "ah",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "anti-hall: reading the engine",
+        "command": "anti-hall.show"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "enginePath",
+        "title": "anti-hall engine",
+        "description": "Path to the ah-engine program. Empty: $HOME/.anti-hall/ah-engine/bin/ah-engine.",
+        "type": "string",
+        "default": "",
+        "maxLength": 1024,
+        "placeholder": "~/.anti-hall/ah-engine/bin/ah-engine"
+      },
+      {
+        "key": "projectFolder",
+        "title": "Project folder for the mesh",
+        "description": "The checkout whose mesh mailbox the Mesh view reads. Empty: the folder of the workspace in focus, else the first local workspaces Orca lists.",
+        "type": "string",
+        "default": "",
+        "maxLength": 1024,
+        "placeholder": "The focused workspace"
+      },
+      {
+        "key": "meshStaleDays",
+        "title": "Fold mailboxes older than (days)",
+        "description": "The Mesh view folds a mailbox into Ended or stale agents when its last message is older than this, or its workspace is archived.",
+        "type": "integer",
+        "default": 14,
+        "minimum": 1,
+        "maximum": 365
+      },
+      {
+        "key": "pollSeconds",
+        "title": "Status bar check (seconds)",
+        "description": "How often the status bar item rereads the engine's heartbeat, its log tail and the defect store (cached five minutes).",
+        "type": "integer",
+        "default": 60,
+        "minimum": 15,
+        "maximum": 900
+      },
+      {
+        "key": "holdWindowMinutes",
+        "title": "Count holds from the last (minutes)",
+        "description": "The window behind the held count in the status bar and the Guards view.",
+        "type": "integer",
+        "default": 60,
+        "minimum": 5,
+        "maximum": 1440
+      },
+      {
+        "key": "stuckMinutes",
+        "title": "Call an agent stuck after (minutes)",
+        "description": "A Primary with open work is marked \"needs a look\" only when its transcript has not grown for this long and it is not idle or waiting on you.",
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 1440
+      },
+      {
+        "key": "statusBar",
+        "title": "Show the status bar item",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "demo",
+        "title": "Show sample data",
+        "description": "Fill the panel with invented sample data instead of reading the engine, for trying the panel or taking screenshots.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "orcaCliPath",
+        "title": "Orca CLI path",
+        "description": "Used only to show this panel when you click the status bar item. Empty: the CLI that ships with Orca.",
+        "type": "string",
+        "default": "",
+        "maxLength": 1024,
+        "placeholder": "Auto-detect"
+      }
+    ]
+  }
+}

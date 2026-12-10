@@ -57,9 +57,19 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
                 None => break,
             }
         }
-        let (base, derived) = (table.row(&d.op).map(|r| r.class), table.row(name).map(|r| r.class));
+        let (base, derived) = (table.row(&d.op).map(|r| r.class_for(&f.harness.name)), table.row(name).map(|r| r.class_for(&f.harness.name)));
         if derived.is_some() && base.is_none_or(|b| Some(b) > derived) {
             return Err(defaults::render("harness.err_derive_class", &[("file", &file), ("op", &name), ("from", &d.op)]));
+        }
+    }
+    if let Some(r) = &op.retire
+        && (!f.ops.contains_key(&r.info_op) || table.row(&r.info_op).is_none_or(|row| row.class_for(&f.harness.name) != Class::Read))
+    {
+        return Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &name), ("op", &r.info_op)]));
+    }
+    for r in op.resolve.values() {
+        if !f.ops.contains_key(&r.op) || table.row(&r.op).is_none_or(|row| row.class_for(&f.harness.name) != Class::Read) {
+            return Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &name), ("op", &r.op)]));
         }
     }
     for (k, v) in &op.defaults {
@@ -103,7 +113,7 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
             if placeholder(t).is_some_and(|(_, opt)| opt) || t.ends_with("?}") {
                 return Err(defaults::render("harness.err_target_optional", &[("file", &file), ("op", &name), ("target", t)]));
             }
-            if !op.argv.iter().any(|e| e == t) {
+            if !op.argv.iter().any(|e| e == t) && !op.resolve.values().any(|r| r.args.values().any(|v| v == t)) {
                 return Err(defaults::render("harness.err_target_absent", &[("file", &file), ("op", &name), ("target", t)]));
             }
         }
@@ -212,7 +222,7 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
     let names_op = |at: &str, op: &Option<String>, field: &Option<String>| -> Result<(), String> {
         match op {
             Some(o) if !f.ops.contains_key(o) => Err(defaults::render("harness.err_derive", &[("file", &file), ("at", &at), ("from", o)])),
-            Some(o) if table.row(o).is_none_or(|r| r.class != Class::Read) => {
+            Some(o) if table.row(o).is_none_or(|r| r.class_for(&f.harness.name) != Class::Read) => {
                 Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &at), ("op", o)]))
             }
             Some(_) if field.is_none() => Err(defaults::render("harness.err_identity", &[("file", &file), ("at", &at)])),

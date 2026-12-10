@@ -94,6 +94,11 @@ impl L {
         }
     }
 
+    fn log_cold_expiry(&self, line: &str) {
+        self.log_line(line);
+        self.diag(line);
+    }
+
     fn diag(&self, line: &str) {
         if !self.test {
             return;
@@ -495,7 +500,7 @@ impl L {
             });
             match r {
                 Run::TimedOut => {
-                    self.diag(&format!(
+                    self.log_cold_expiry(&format!(
                         "cold_guard_gave_up event={} cap_ms={cap} kick_cut=1",
                         self.event
                     ));
@@ -519,7 +524,7 @@ impl L {
             }
             std::thread::sleep(Duration::from_millis(poll));
         }
-        self.diag(&format!(
+        self.log_cold_expiry(&format!(
             "cold_guard_gave_up event={} cap_ms={cap}",
             self.event
         ));
@@ -548,10 +553,10 @@ impl L {
 
     /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
     fn capacity_decide(&self, peek: bool) -> bool {
-        self.capacity_decide_with_wrappers(peek, true)
+        self.capacity_decide_with_wrappers(peek, true).is_some()
     }
 
-    fn capacity_decide_with_wrappers(&self, peek: bool, owner: bool) -> bool {
+    fn capacity_decide_with_wrappers(&self, peek: bool, owner: bool) -> Option<String> {
         let open = self
             .s
             .shipped("dispatch.failure_mode")
@@ -559,17 +564,13 @@ impl L {
             .and_then(|v| v.as_str())
             == Some("open");
         if !self.guard || !open {
-            return false;
+            return None;
         }
-        let Some(cfg) = self.s.shipped("dispatch.capacity_hold") else {
-            return false;
-        };
+        let cfg = self.s.shipped("dispatch.capacity_hold")?;
         let Ok(p) = serde_json::from_slice::<serde_json::Value>(&self.payload) else {
-            return false;
+            return None;
         };
-        let Some(tool) = p.get("tool_name").and_then(|v| v.as_str()) else {
-            return false;
-        };
+        let tool = p.get("tool_name").and_then(|v| v.as_str())?;
         let listed = cfg
             .get("tools")
             .and_then(|v| v.as_array())
@@ -584,22 +585,27 @@ impl L {
                 .and_then(|v| v.as_str()),
             cfg.get("rules").and_then(|v| v.as_table()),
         ) else {
-            return false;
+            return None;
         };
         if owner
             && listed
             && self.s.wrapper_user_uncertain()
-            && limits::muted(|| self.capacity_decide_with_wrappers(true, false))
+            && limits::muted(|| self.capacity_decide_with_wrappers(true, false).is_some())
         {
             return self.capacity_decide_with_wrappers(peek, false);
         }
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
         // under `unreadable` (#918 review: the quote-blind raw text alone would let any such tail switch the reading off)
-        let ncfg = self.capacity_norm_cfg(cfg, owner);
-        let mut norm = ncfg
-            .as_ref()
-            .and_then(|c| shellwords::normalise(command, c));
+        let words = self.capacity_word_cfg(cfg, owner);
+        let mut norm = shellwords::normalise(command, &words);
+        // Raw-text mode disables the general normaliser. Git classes still require argv boundaries.
+        let ncfg = (cfg.get("normalise").and_then(|v| v.as_integer()) != Some(0)).then_some(words);
+        let raw_mode_git = if ncfg.is_none() {
+            norm.take().and_then(|n| n.git_hold)
+        } else {
+            None
+        };
         let wrappers_read = self.s.wrapper_error().is_none()
             && norm.as_ref().is_none_or(|n| {
                 !n.wrapper_unsure
@@ -620,7 +626,7 @@ impl L {
             && wrappers_exempt
             && self.capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str()))
         {
-            return false;
+            return None;
         }
         // the parsed read exemption: a list of plain reads and engine-local verbs read word by word, as
         // dispatch::capacity_decide
@@ -631,7 +637,7 @@ impl L {
                 .is_some_and(|c| self.capacity_parsed_read(cfg, command, c))
         {
             limits::bump(Ctr::CapacityParsedRead);
-            return false;
+            return None;
         }
         // #971: a list the exemption could not pass as a whole has its engine-local calls masked out (`parsed.mask`), so the rest
         // of it is decided as it would be without them, as dispatch::capacity_decide
@@ -650,7 +656,7 @@ impl L {
                     .as_ref()
                     .is_some_and(|c| self.capacity_parsed_read(cfg, command, c))
             {
-                return false;
+                return None;
             }
         }
         // a blanked gh text value leaves only the normalised text to match: the raw text still holds the words that were data
@@ -665,7 +671,18 @@ impl L {
         let mut via: Option<Ctr> = None; // #920: the class the hold falls in beyond its rule (counted)
         let mut engine_call = false; // #969: held as an engine call off the local list (its own message)
         if listed {
+            if let Some(held) = norm
+                .as_ref()
+                .and_then(|n| n.git_hold.clone())
+                .or(raw_mode_git)
+            {
+                rule = Some(held);
+                via_norm = true;
+            }
             for (name, pat) in rules {
+                if rule.is_some() {
+                    break;
+                }
                 let Some(pat) = pat.as_str() else { continue };
                 // ASCII classes (\b, \s, case folding) on bytes: the launcher's regex is built without the Unicode tables
                 match regex::bytes::RegexBuilder::new(pat)
@@ -820,11 +837,9 @@ impl L {
         if rule.is_none() && raw_only_hit {
             limits::bump(Ctr::CapacityTextExempt);
         }
-        let Some(rule) = rule else {
-            return false;
-        };
+        let rule = rule?;
         if peek {
-            return true;
+            return Some(rule);
         }
         if via_norm {
             limits::bump(Ctr::CapacityHoldNormalised);
@@ -841,7 +856,7 @@ impl L {
         };
         let msg = self.s.msg(key, &[("tool", tool), ("rule", &rule)]);
         write_out(b"", format!("{msg}\n").as_bytes());
-        true
+        Some(rule)
     }
 
     /// #920: the scripts a command runs by path (at most `script.max_refs` read in all), read when at most `script.max_bytes` and
@@ -994,6 +1009,13 @@ impl L {
                                 .unwrap_or_default(),
                         );
                     }
+                    if let Some(rule) = norm
+                        .as_ref()
+                        .and_then(|n| n.git_hold.as_deref())
+                        .filter(|r| !skip.contains(r))
+                    {
+                        return held(rule);
+                    }
                     let texts: Vec<&str> = match &norm {
                         Some(nb) => std::iter::once(nb.text.as_str())
                             .chain(nb.extra.iter().map(String::as_str))
@@ -1086,6 +1108,12 @@ impl L {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or_default(),
                         );
+                    }
+                    if let Some(rule) = shellwords::normalise(&body, ncfg)
+                        .and_then(|n| n.git_hold)
+                        .filter(|r| scan_rules.contains(&r.as_str()))
+                    {
+                        return held(&rule);
                     }
                     for (name, pat) in rules
                         .iter()
@@ -1192,10 +1220,7 @@ impl L {
 
     /// #907: the word lists of the shell-word normaliser from `dispatch.capacity_hold` (`normalise` 0 switches it off: the raw text
     /// alone is matched), as the engine's dispatch::capacity_norm_cfg.
-    fn capacity_norm_cfg(&self, cfg: &toml::Value, owner: bool) -> Option<shellwords::Cfg> {
-        if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
-            return None;
-        }
+    fn capacity_word_cfg(&self, cfg: &toml::Value, owner: bool) -> shellwords::Cfg {
         let strs = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array())
                 .map(|a| {
@@ -1215,58 +1240,101 @@ impl L {
                 .unwrap_or_default()
         };
         let (text, git) = (cfg.get("text"), cfg.get("git"));
-        Some(
-            shellwords::Cfg {
-                text_verb: one(text.and_then(|t| t.get("verb"))),
-                text_subs: strs(text.and_then(|t| t.get("subs"))),
-                text_opts: strs(text.and_then(|t| t.get("opts"))),
-                git_rule: one(git.and_then(|g| g.get("rule"))),
-                git_known: strs(git.and_then(|g| g.get("known"))),
-                git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
-                git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
-                passes: count("passes"),
-                brace_cap: count("brace_cap"),
-                body_depth: count("body_depth"),
-                gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
-                gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
-                gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
-                unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
-                    Vec::new()
-                } else {
-                    strs(cfg.get("unknown").and_then(|u| u.get("known")))
-                },
-                script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
-                script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
-                cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
-                cmd_keyword_prefixes: strs(
-                    cfg.get("script").and_then(|s| s.get("keyword_prefixes")),
-                ),
-                cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
-                cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
-                local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
-                repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-                wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
-                wrapper_split_append: strs(
-                    self.s.wrapper_value("shell.wrapper_split_append", owner),
-                ),
-                wrapper_opts: Vec::new(),
-                wrapper_split_opts: Vec::new(),
-                ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
-                ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
-                ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
-                ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
-                ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
-                ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
-                ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
-                ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
-                ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
-                ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
-                ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
-                ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
-                ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
-            }
-            .without_keyword_wrappers(),
-        )
+        shellwords::Cfg {
+            text_verb: one(text.and_then(|t| t.get("verb"))),
+            text_subs: strs(text.and_then(|t| t.get("subs"))),
+            text_opts: strs(text.and_then(|t| t.get("opts"))),
+            git_rule: one(git.and_then(|g| g.get("rule"))),
+            git_unreadable: one(cfg.get("unreadable")),
+            git_known: strs(git.and_then(|g| g.get("known"))),
+            git_holds: git
+                .and_then(|g| g.get("holds"))
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .map(|row| shellwords::GitHold {
+                    rule: one(row.get("rule")),
+                    sub: one(row.get("sub")),
+                    action: one(row.get("action")),
+                    any: strs(row.get("any")),
+                    all: strs(row.get("all")),
+                    unless: strs(row.get("unless")),
+                    value_opts: strs(row.get("value_opts")),
+                    exact: strs(row.get("exact")),
+                    unless_dest: strs(row.get("unless_dest")),
+                    dest_deny: strs(row.get("dest_deny")),
+                    dest_has: strs(row.get("dest_has")),
+                })
+                .collect(),
+            git_config_holds: git
+                .and_then(|g| g.get("config_holds"))
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .map(|row| shellwords::GitConfigHold {
+                    rule: one(row.get("rule")),
+                    subs: strs(row.get("subs")),
+                    keys: strs(row.get("keys")),
+                    values: strs(row.get("values")),
+                    unless_values: strs(row.get("unless_values")),
+                    unless_dest: strs(row.get("unless_dest")),
+                    dest_deny: strs(row.get("dest_deny")),
+                    with_any: strs(row.get("with_any")),
+                    with_keys: strs(row.get("with_keys")),
+                    with_off: strs(row.get("with_off")),
+                    arg_refspec: row
+                        .get("arg_refspec")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                })
+                .collect(),
+            git_config_env_safe: strs(git.and_then(|g| g.get("config_env_safe"))),
+            git_remote_shells: strs(git.and_then(|g| g.get("remote_shells"))),
+            git_shell_values: strs(git.and_then(|g| g.get("shell_values"))),
+            git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
+            git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
+            passes: count("passes"),
+            brace_cap: count("brace_cap"),
+            body_depth: count("body_depth"),
+            gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
+            gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
+            gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
+            unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
+                Vec::new()
+            } else {
+                strs(cfg.get("unknown").and_then(|u| u.get("known")))
+            },
+            script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
+            script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
+            cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
+            cmd_keyword_prefixes: strs(cfg.get("script").and_then(|s| s.get("keyword_prefixes"))),
+            cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
+            cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
+            local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
+            repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
+            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
+            wrapper_split_append: strs(self.s.wrapper_value("shell.wrapper_split_append", owner)),
+            wrapper_opts: Vec::new(),
+            wrapper_split_opts: Vec::new(),
+            ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
+            ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
+            ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
+            ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
+            ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
+            ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
+            ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
+            ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
+            ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
+            ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
+            ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
+            ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
+            ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+            ro_data_chars: one(cfg.get("parsed").and_then(|p| p.get("data_chars"))),
+            ro_no_expand: strs(cfg.get("parsed").and_then(|p| p.get("no_expand"))),
+            ro_expand_checked: strs(cfg.get("parsed").and_then(|p| p.get("expand_checked"))),
+            ro_readers: Self::capacity_readers(cfg),
+        }
+        .without_keyword_wrappers()
     }
 
     /// The parsed read exemption (`dispatch.capacity_hold` `parsed`), as the engine's dispatch::capacity_parsed_read: each pipeline
@@ -1299,8 +1367,11 @@ impl L {
                     .iter()
                     .filter(|p| !Self::capacity_writes(cfg, p))
                     .all(|p| match p {
-                        shellwords::Part::Read(t) => {
-                            Self::capacity_parsed_regex(cfg, "after_write", t)
+                        shellwords::Part::Read { texts, redirs, .. } => {
+                            redirs.is_empty()
+                                && texts
+                                    .iter()
+                                    .all(|t| Self::capacity_parsed_regex(cfg, "after_write", t))
                         }
                         shellwords::Part::Local(..) => true,
                     })
@@ -1332,7 +1403,28 @@ impl L {
     /// Whether one part of the parsed read exemption passes, as the engine's dispatch::capacity_part_ok.
     fn capacity_part_ok(&self, cfg: &toml::Value, part: &shellwords::Part) -> bool {
         match part {
-            shellwords::Part::Read(t) => self.capacity_read_only(cfg, t),
+            shellwords::Part::Read {
+                texts,
+                elems,
+                redirs,
+                words,
+            } => {
+                texts.len() == elems.len()
+                    && words.len() == elems.len()
+                    && texts.iter().zip(elems).zip(words).all(|((t, e), w)| {
+                        match Self::capacity_read_words(cfg, w, e) {
+                            Some(ok) => ok,
+                            None => {
+                                self.capacity_read_only(cfg, t)
+                                    && !Self::capacity_read_denied(cfg, e)
+                            }
+                        }
+                    })
+                    && redirs.iter().all(|r| {
+                        Self::capacity_parsed_regex(cfg, "redirs_inert", r)
+                            && Self::capacity_redir_ok(cfg, r)
+                    })
+            }
             shellwords::Part::Local(tail, redirs) => {
                 (tail.is_empty()
                     || self.capacity_read_only(cfg, tail)
@@ -1481,6 +1573,85 @@ impl L {
             Some(Ok(unless)) => !unless.is_match(command.as_bytes()),
             Some(Err(())) => false,
         }
+    }
+
+    /// #1305: whether one element of a plain read, as read, matches `read_only_unless` or `read_only_unless_elem`, as the engine's
+    /// capcore::capacity_read_denied; an uncompilable one denies.
+    fn capacity_read_denied(cfg: &toml::Value, elem: &str) -> bool {
+        ["read_only_unless", "read_only_unless_elem"]
+            .iter()
+            .any(|key| {
+                let Some(pat) = cfg
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .filter(|p| !p.is_empty())
+                else {
+                    return false;
+                };
+                regex::bytes::RegexBuilder::new(pat)
+                    .unicode(false)
+                    .case_insensitive(true)
+                    .build()
+                    .map_or(true, |re| re.is_match(elem.as_bytes()))
+            })
+    }
+
+    /// #1305 round 3: the readers judged word by word (`parsed.readers.<name>`), as the engine's capcore::capacity_readers.
+    fn capacity_readers(cfg: &toml::Value) -> Vec<shellwords::Reader> {
+        let Some(table) = cfg
+            .get("parsed")
+            .and_then(|p| p.get("readers"))
+            .and_then(|v| v.as_table())
+        else {
+            return Vec::new();
+        };
+        table
+            .iter()
+            .map(|(name, r)| {
+                let list = |k: &str| -> Vec<String> {
+                    r.get(k)
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                let text = |k: &str| -> String {
+                    r.get(k)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                shellwords::Reader::from_config(name, &list, &text)
+            })
+            .collect()
+    }
+
+    /// #1305 round 3: whether an element of a plain read is a reader `parsed.readers` lists: its argv judged word by word and no
+    /// deny pattern matching it as read; `None` when the config lists no such reader (the text decides). As the engine's
+    /// capcore::capacity_read_words; a pattern that does not compile refuses.
+    fn capacity_read_words(cfg: &toml::Value, words: &[String], elem: &str) -> Option<bool> {
+        let table = cfg
+            .get("parsed")
+            .and_then(|p| p.get("readers"))
+            .and_then(|v| v.as_table())?;
+        let name = words.first()?;
+        table.get(name)?;
+        let list = Self::capacity_readers(cfg);
+        let is_match = |pat: &str, word: &str| {
+            regex::bytes::RegexBuilder::new(pat)
+                .unicode(false)
+                .case_insensitive(true)
+                .build()
+                .is_ok_and(|re| re.is_match(word.as_bytes()))
+        };
+        Some(
+            shellwords::reader_words_ok(words, &list, &is_match)
+                && !Self::capacity_read_denied(cfg, elem),
+        )
     }
 
     /// dispatch.defer_exit: the engine handed the call back. No hook command exists to run, so the call passes through
@@ -1714,9 +1885,41 @@ impl L {
         if let Ok(f) = std::fs::File::open(path) {
             let _ = f.take(cap).read_to_string(&mut text); // best effort: an unreadable marker is no fail-open
         }
+        if text.is_empty() {
+            return;
+        }
+        let template = self.s.text("fail_open.marker_line");
         for line in text.lines().filter(|l| !l.is_empty()) {
             limits::bump(Ctr::FailOpen);
-            self.log_line(&format!("engine_fail_open event={} {line}", self.event));
+            // Older clients only wrote reason and check. Recover the class from this launch's payload.
+            if template.is_empty() {
+                self.log_line(&format!("engine_fail_open event={} {line}", self.event));
+                continue;
+            }
+            let field = |placeholder| {
+                let prefix = template
+                    .split_ascii_whitespace()
+                    .find_map(|word| word.strip_suffix(placeholder))?;
+                line.split_ascii_whitespace()
+                    .find_map(|word| word.strip_prefix(prefix))
+            };
+            let request_id = field("{request_id}")
+                .map(str::to_owned)
+                .unwrap_or_else(|| std::process::id().to_string());
+            let class = field("{command_class}")
+                .map(str::to_owned)
+                .or_else(|| limits::muted(|| self.capacity_decide_with_wrappers(true, true)))
+                .unwrap_or_else(|| self.s.text("fail_open.class_none"));
+            let detail = crate::util::fill(
+                &template,
+                &[
+                    ("reason", field("{reason}").unwrap_or_default()),
+                    ("check", field("{check}").unwrap_or_default()),
+                    ("request_id", &request_id),
+                    ("command_class", &class),
+                ],
+            );
+            self.log_line(&format!("engine_fail_open event={} {detail}", self.event));
         }
     }
 
@@ -1836,11 +2039,7 @@ fn plugin_root(args: &[String], env_names: &[String]) -> Option<PathBuf> {
         .map(canonical)
 }
 
-fn has_defaults_index(root: &Path) -> bool {
-    root.join(builtin::CFG_REL_DIR)
-        .join(builtin::CFG_MARKER_FILE)
-        .is_file()
-}
+use crate::install::has_defaults_index;
 
 /// The plugin root the install record names, for a hook run with no plugin root of its own (no flag, no host variable, and the
 /// binary not inside a plugin): the same fallback the engine uses, so the shipped settings are read instead of the built-in copy.
@@ -1852,7 +2051,10 @@ fn installed_plugin_root() -> Option<PathBuf> {
             .join(builtin::text("paths.base_dir")?)
             .join(builtin::text("paths.state_dir")?),
     };
-    let text = std::fs::read_to_string(dir.join(builtin::INSTALL_RECORD_FILE)).ok()?;
+    let text = std::fs::read_to_string(
+        crate::install::record_dir(&dir).join(builtin::INSTALL_RECORD_FILE),
+    )
+    .ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let root = PathBuf::from(record.get(builtin::INSTALL_RECORD_ROOT_FIELD)?.as_str()?);
     has_defaults_index(&root).then(|| canonical(root))

@@ -30,7 +30,7 @@ impl Scratch {
 
     /// `jev arrival` with nothing configured: it bumps its outcome counter with a plain `metrics::bump` and does nothing else (no model call).
     fn command(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.args(["jev", "arrival", "--json"])
             .env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.dir.join("eng"))
@@ -179,7 +179,7 @@ fn a_standalone_command_with_no_plugin_root_exits_normally() {
     let s = Scratch::new("noroot");
     let empty = s.dir.join("empty-root");
     std::fs::create_dir_all(&empty).unwrap();
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .arg("version")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -199,7 +199,7 @@ fn a_marked_process_whose_settings_never_loaded_flushes_nothing_and_exits_normal
     s.prepare_counts();
     let empty = s.dir.join("empty-root");
     std::fs::create_dir_all(&empty).unwrap();
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .arg("version")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")

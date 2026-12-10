@@ -6221,7 +6221,7 @@
   }
  ],
  "clock": {
-  "doc": "The replay reads one instant (now) and pins time from it: the script clock is set to now, a fresh progress file's mtime to now, a stale one's to now - stale_age_s.",
+  "doc": "The replay reads one instant (now) and pins time from it: the script clock is set to now, a fresh progress file's mtime to now, a stale one's to the transcript's first instant (never later than now) - stale_age_s.",
   "stale_age_s": 3300000
  }
 }

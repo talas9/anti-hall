@@ -1446,6 +1446,22 @@ pub fn is_archived_row(o: &Obj) -> bool {
     str_field(o, "source") == Some(key("devswarm_cli.rr_source_archived")) || hints_of(o).iter().any(|h| h == key("devswarm_cli.rr_hint_archived"))
 }
 
+/// What mail handling needs of one roster row: its id, whether the workspace is archived and its title. The app's own verdict outranks a
+/// stale archive marker (`appArchived` false: live, as for a path reused by a newer workspace); with no verdict the roster's archived row
+/// or hint decides. Rows without a text id are left out.
+pub fn mail_states(rows: &[Obj]) -> Vec<(String, bool, Option<String>)> {
+    rows.iter()
+        .filter_map(|r| {
+            let id = str_field(r, "id")?.to_string();
+            let archived = match field(r, "appArchived") {
+                Some(OVal::Bool(app)) => *app,
+                _ => is_archived_row(r),
+            };
+            Some((id, archived, str_field(r, "wsName").map(str::to_string)))
+        })
+        .collect()
+}
+
 /// `rosterRelative(ts, now)`.
 fn relative(ts: Option<f64>, now: f64) -> String {
     let Some(ts) = ts.filter(|t| t.is_finite() && *t > 0.0) else { return key("devswarm_cli.rr_text_dash").to_string() };
@@ -1548,6 +1564,34 @@ mod tests {
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: a stale directory of an earlier run of this test
         std::fs::create_dir_all(&d).unwrap();
         d.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn mail_state_follows_the_app_verdict_over_a_stale_archive_marker() {
+        let arch = |app: Option<bool>| {
+            let mut o = Obj::default();
+            o.put("id", s("w"))
+                .put("source", s(key("devswarm_cli.rr_source_archived")))
+                .put("hints", strings(&[key("devswarm_cli.rr_hint_archived").to_string()]));
+            if let Some(b) = app {
+                o.put("appArchived", OVal::Bool(b));
+            }
+            o
+        };
+        let live = |app: Option<bool>| {
+            let mut o = Obj::default();
+            o.put("id", s("w")).put("source", s(key("devswarm_cli.rr_source_store")));
+            if let Some(b) = app {
+                o.put("appArchived", OVal::Bool(b));
+            }
+            o
+        };
+        let is = |o: Obj| mail_states(&[o])[0].1;
+        assert!(is(arch(None)), "a marker alone: archived");
+        assert!(!is(arch(Some(false))), "appArchived false outranks a stale marker: live");
+        assert!(is(arch(Some(true))));
+        assert!(is(live(Some(true))), "the app says archived");
+        assert!(!is(live(None)));
     }
 
     fn git_init(dir: &Path) {

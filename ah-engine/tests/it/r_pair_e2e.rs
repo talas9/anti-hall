@@ -21,6 +21,8 @@ struct World {
     /// The PostToolUse advisory switch (`guards.pairRulePostAdvisory`, default off, GH #794): the tests that look at the advisory turn it on;
     /// `None` leaves the setting at its default.
     post_adv: std::cell::Cell<Option<bool>>,
+    /// Extra environment variables of the hook call (a test turning one switch off).
+    extra_env: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 impl World {
@@ -29,7 +31,13 @@ impl World {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home/.anti-hall")).unwrap();
         std::fs::create_dir_all(dir.join("proj/.git")).unwrap();
-        World { dir, by_id_off: std::cell::Cell::new(false), list_id: std::cell::RefCell::new(None), post_adv: std::cell::Cell::new(Some(true)) }
+        World {
+            dir,
+            by_id_off: std::cell::Cell::new(false),
+            list_id: std::cell::RefCell::new(None),
+            post_adv: std::cell::Cell::new(Some(true)),
+            extra_env: std::cell::RefCell::new(Vec::new()),
+        }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -45,7 +53,7 @@ impl World {
         let map: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         let map_path = self.path("map.json");
         std::fs::write(&map_path, serde_json::json!({ event: map }).to_string()).unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", event, "--host", host]);
         if !tool.is_empty() {
             c.args(["--tool", tool]);
@@ -76,6 +84,9 @@ impl World {
         }
         if let Some(on) = self.post_adv.get() {
             c.env("ANTIHALL_PAIR_RULE_POST_ADVISORY", if on { "1" } else { "0" });
+        }
+        for (k, v) in self.extra_env.borrow().iter() {
+            c.env(k, v);
         }
         let mut ch = c.spawn().unwrap();
         ch.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
@@ -237,7 +248,7 @@ fn post_unpaired_named_agent_gets_the_pair_advisory() {
     let t = transcript(&[task(1, "in_progress", None), task(2, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
     let o = w.post("wake-worker", &t, true);
     assert!(o.1.contains(GUARD) && o.1.contains("agent \\\"wake-worker\\\" is running but no open task names it as owner"), "{o:?}");
-    assert!(o.1.contains("owner \\\"wake-worker\\\""), "names the step: {o:?}");
+    assert!(o.1.contains("owner=\\\"wake-worker\\\""), "names the step: {o:?}");
     let off = w.post("wake-worker", &t, false);
     assert!(!pair_text(&off), "switch off: silent: {off:?}");
 }
@@ -258,10 +269,40 @@ fn stop_live_named_agent_without_task_blocks_and_names_it() {
     let o = w.stop(&t, true, serde_json::json!({}));
     assert!(o.1.contains(GUARD) && o.1.contains("agent \\\"wake-worker\\\" owns no task"), "names the agent: {o:?}");
     assert!(
-        o.1.contains("TaskCreate (not TaskUpdate) a task per agent, owner = full name"),
+        o.1.contains("Create a task naming the agent, then TaskUpdate owner=its name"),
         "names the step that gives the agent a task, on the visible line: {o:?}"
     );
     assert!(!o.1.contains("follow the saved instructions"), "the step is short enough to be shown, not replaced by a pointer: {o:?}");
+}
+
+/// GH #1331: an agent short of a task because the task window refused its TaskCreate (a failed save; the stamp names the agent) is not held on
+/// `owns no task`, but ONLY that agent and ONLY on the next Stop: another agent still holds it, the stamp is consumed by that Stop, an old
+/// stamp is ignored, and the switch off holds the Stop again.
+#[test]
+fn stop_after_a_refused_create_is_not_held_on_that_agents_owns_no_task() {
+    let w = World::new("stop-refused");
+    w.track(&["port the wake", "scan the logs"]);
+    let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker")), ("scan the logs", Some("log-worker"))]);
+    let stamp = w.path("home/.anti-hall/task-window/s1.refused");
+    std::fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    let write = |agent: &str, at: u128| std::fs::write(&stamp, serde_json::json!({"at": at as u64, "agent": agent}).to_string()).unwrap();
+    write("wake-worker", now_ms);
+    let fresh = w.stop(&t, true, serde_json::json!({}));
+    assert!(
+        fresh.1.contains("agent \\\"log-worker\\\" owns no task") && !fresh.1.contains("wake-worker\\\" owns no task"),
+        "only the refused agent is exempt: {fresh:?}"
+    );
+    assert!(!stamp.exists(), "the Stop consumed the stamp");
+    let again = w.stop(&t, true, serde_json::json!({}));
+    assert!(again.1.contains("wake-worker\\\" owns no task"), "the exemption covered one Stop only: {again:?}");
+    write("wake-worker", 1);
+    let old = w.stop(&t, true, serde_json::json!({}));
+    assert!(old.1.contains("wake-worker\\\" owns no task"), "an old stamp is ignored: {old:?}");
+    write("wake-worker", now_ms);
+    w.extra_env.borrow_mut().push(("ANTIHALL_PAIR_RULE_REFUSED_CREATE".into(), "0".into()));
+    let off = w.stop(&t, true, serde_json::json!({}));
+    assert!(off.1.contains("wake-worker\\\" owns no task"), "switch off: the refusal is not considered: {off:?}");
 }
 
 #[test]
@@ -391,7 +432,7 @@ fn stop_two_live_agents_with_one_name_pair_with_two_tasks_of_that_owner() {
     let one = transcript(&[task(1, "in_progress", Some("worker"))], &agents);
     let o = w.stop(&one, true, serde_json::json!({}));
     assert!(o.1.contains(GUARD) && o.1.contains("1 of the agents named \\\"worker\\\" own no task"), "one agent is left without a task: {o:?}");
-    assert!(o.1.contains("TaskCreate"), "a new task is what clears it (the one task already has that owner): {o:?}");
+    assert!(o.1.contains("Create a task"), "a new task is what clears it (the one task already has that owner): {o:?}");
     let fixed = transcript(&[task(1, "in_progress", Some("worker")), task(2, "in_progress", Some("worker"))], &agents);
     assert!(!pair_text(&w.stop(&fixed, true, serde_json::json!({}))), "TaskCreate owner=worker clears it");
     // more tasks than agents of the name is not a pairing fact
@@ -452,7 +493,7 @@ fn stop_missing_task_slot_names_the_step_that_creates_the_task() {
     let agents = [("job 1", Some("reviewer-2")), ("job 2", Some("reviewer-2"))];
     let o = w.stop(&transcript(&[task(1, "in_progress", Some("reviewer-2"))], &agents), true, serde_json::json!({}));
     assert!(
-        o.1.contains(GUARD) && o.1.contains("TaskCreate (not TaskUpdate) a task per agent, owner = full name"),
+        o.1.contains(GUARD) && o.1.contains("Create a task naming the agent, then TaskUpdate owner=its name"),
         "the visible block text says to create a task owned by the agent's full name: {o:?}"
     );
     assert!(o.1.contains("reviewer-2"), "the listed item names reviewer-2: {o:?}");
@@ -464,7 +505,7 @@ fn stop_missing_task_slot_names_the_step_that_creates_the_task() {
     let w = World::new("stop-slot-zero");
     w.track(&["job 1"]);
     let o = w.stop(&transcript(&[], &[("job 1", Some("fresh-worker"))]), true, serde_json::json!({}));
-    assert!(o.1.contains(GUARD) && o.1.contains("TaskCreate"), "{o:?}");
+    assert!(o.1.contains(GUARD) && o.1.contains("Create a task"), "{o:?}");
     // the step, done: a second task of the name clears it
     let w = World::new("stop-slot-done");
     w.track(&["job 1", "job 2"]);
@@ -525,7 +566,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let w = World::new("post-name-exact");
     let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake-worker"))]);
     let o = w.post("wake-worker", &t, true);
-    assert!(pair_text(&o) && o.1.contains("owner \\\"wake-worker\\\""), "the step names the agent whole: {o:?}");
+    assert!(pair_text(&o) && o.1.contains("owner=\\\"wake-worker\\\""), "the step names the agent whole: {o:?}");
     assert!(!o.1.contains("details:"), "an exact name needs no pointer: {o:?}");
     // a long name: the step is the pointer, the saved details hold the whole name, and that name pairs
     let w = World::new("post-name-long");
@@ -533,7 +574,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let o = w.post(long, &t, true);
     assert!(pair_text(&o) && o.1.contains("details:"), "the step points at the saved details: {o:?}");
     assert!(!o.1.contains("delta-diagnostics-maintainer-omega\\\"."), "{o:?}");
-    assert!(saved_details(&w).contains(&format!("owner \"{long}\"")), "the whole name is in the saved details: {}", saved_details(&w));
+    assert!(saved_details(&w).contains(&format!("owner=\"{long}\"")), "the whole name is in the saved details: {}", saved_details(&w));
     let t = transcript(&[task(1, "in_progress", Some(long))], &[("port the wake", Some(long))]);
     assert!(!pair_text(&w.post(long, &t, true)), "the whole name pairs");
     // a name the message cleaning would change (a backtick): same
@@ -541,7 +582,7 @@ fn post_advisory_step_carries_the_whole_name_or_points_at_it() {
     let t = transcript(&[task(1, "in_progress", Some("someone-else"))], &[("port the wake", Some("wake`worker"))]);
     let o = w.post("wake`worker", &t, true);
     assert!(pair_text(&o) && o.1.contains("details:"), "{o:?}");
-    assert!(saved_details(&w).contains("owner \"wake`worker\""), "{}", saved_details(&w));
+    assert!(saved_details(&w).contains("owner=\"wake`worker\""), "{}", saved_details(&w));
 }
 
 // ---- an unnamed spawn paired by `#<task id>` in its description (guards.pairRuleByTaskId, task #401 / issue #595) ----
@@ -1116,4 +1157,60 @@ fn in_progress_tasks_are_not_stalled_while_their_owners_run_and_the_block_names_
     w.track(&["worker-a"]);
     let o2 = w.stop(&t, true, serde_json::json!({}));
     assert!(!stalled(&o2), "the owner of task 1 is running: {o2:?}");
+}
+
+// ---- a session's task list in more than one native store directory (T-328) ----
+
+/// Write one native task file into `~/.claude/tasks/<dir>/` of the world (session id `s1`, so `{sid}` is `s1` and `session-{sid8}` is `session-s1`).
+fn native_task(w: &World, dir: &str, file: &str, json: serde_json::Value) {
+    let d = w.path("home/.claude/tasks").join(dir);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join(file), json.to_string()).unwrap();
+}
+
+/// The backlog index row the task window keeps in a native store directory: never an open task, never an owner.
+fn backlog_row(w: &World, dir: &str) {
+    native_task(w, dir, "1.json", serde_json::json!({"id": "1", "subject": "T-\u{221e} Backlog: 3 tasks", "status": "pending"}));
+}
+
+/// T-328: Claude Code's real list (`<sid>/`) holds the agent's task while a stray `session-<8>/` holds only the backlog index. The guard read
+/// the first directory that exists, saw no owned task and blocked "owns no task". It reads both and merges.
+#[test]
+fn stop_reads_every_native_store_dir_of_the_session_not_the_first_that_exists() {
+    let w = World::new("stop-union");
+    w.track(&["port the wake"]);
+    let t = transcript(&[], &[("port the wake", Some("wake-worker"))]);
+    let owns = |o: &(i32, String, String)| !o.1.contains("owns no task");
+
+    // 1. the stray index-only `session-s1` beside the real `s1` that holds the owned task: not blocked
+    backlog_row(&w, "session-s1");
+    native_task(&w, "s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "wake-worker"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(owns(&o), "the owned task in the real directory counts beside the index-only one: {o:?}");
+
+    // 2. neither directory holds a task the agent owns: still blocked
+    native_task(&w, "s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "someone-else"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(o.1.contains("agent \\\"wake-worker\\\" owns no task"), "no directory has an owned task: {o:?}");
+
+    // 3. only `session-s1` exists and it holds the owned task: not blocked; with someone else's task: blocked
+    ah_engine::discard::harmless(std::fs::remove_dir_all(w.path("home/.claude/tasks/s1")));
+    native_task(&w, "session-s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "wake-worker"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(owns(&o), "a lone `session-<8>` directory with the owned task is read as before: {o:?}");
+    native_task(&w, "session-s1", "7.json", serde_json::json!({"id": "7", "subject": "port the wake", "status": "in_progress", "owner": "someone-else"}));
+    let o = w.stop(&t, true, serde_json::json!({}));
+    assert!(o.1.contains("agent \\\"wake-worker\\\" owns no task"), "a lone `session-<8>` directory without an owned task blocks: {o:?}");
+}
+
+/// T-328, the by-id spawn proof reads the same union: `#7` is open and unowned in the real directory beside an index-only stray.
+#[test]
+fn by_id_spawn_proof_reads_every_native_store_dir() {
+    let w = World::new("byid-union");
+    backlog_row(&w, "session-s1");
+    native_task(&w, "s1", "7.json", serde_json::json!({"id": "7", "subject": "x", "status": "in_progress"}));
+    let o = w.pre_ref(None, Some("#7 port the wake"), Some(&by_id_tasks()));
+    assert!(!denied(&o), "#7 is open and unowned in the real directory: {o:?}");
+    let o = w.pre_ref(None, Some("#8 port the wake"), Some(&by_id_tasks()));
+    assert!(denied(&o), "#8 is in neither directory: {o:?}");
 }

@@ -1,0 +1,321 @@
+# ah-engine shipped defaults for the "push-cadence" check (GH #1297 part B): PreToolUse on Bash. Warns about push churn on an open PR,
+# about a large PR at "gh pr create" / "gh pr ready", and about a branch pushed faster than a configured rate; holds a push to a
+# branch an agent must never push. Format: see the header of engine.toml. The shell-grammar keys (git_prefix, push_tail, masks, HEAD
+# parsing) are the merge_side_pick.* ones. A repo tightens a threshold in <root>/.anti-hall/engine.toml (layers.project_settings).
+
+[push_cadence.summary]
+doc = "One-line description of the push-cadence check in the generated reference."
+value = "Warns on push churn per open PR, an oversized PR, and a per-branch push rate; holds an agent push to a denylisted branch; counts pushes and PR size."
+
+[push_cadence.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "push-cadence"
+
+[push_cadence.sw_cadence]
+doc = "Switch guards.pushCadence (default on): warn when a push to a branch with an open PR exceeds max_pushes_per_pr or comes within min_gap_s of the previous one."
+value = { section = "guards", key = "pushCadence", env = "ANTIHALL_PUSH_CADENCE", aliases = [], option = "", default = true }
+
+[push_cadence.sw_pr_size]
+doc = "Switch guards.prSizeWarn (default on): warn at gh pr create / gh pr ready when the branch diff has more than pr_size_max_lines changed non-test lines."
+value = { section = "guards", key = "prSizeWarn", env = "ANTIHALL_PR_SIZE_WARN", aliases = [], option = "", default = true }
+
+[push_cadence.sw_branch_rate]
+doc = "Switch guards.branchPushRate (default on): warn when a push exceeds a rule of branch_rules (the list is empty unless an owner or project sets it)."
+value = { section = "guards", key = "branchPushRate", env = "ANTIHALL_BRANCH_PUSH_RATE", aliases = [], option = "", default = true }
+
+[push_cadence.sw_deny]
+doc = "Switch guards.pushDenylist (default on): hold a push to a branch matching deny_branches (the list is empty unless an owner or project sets it)."
+value = { section = "guards", key = "pushDenylist", env = "ANTIHALL_PUSH_DENYLIST", aliases = [], option = "", default = true }
+
+[push_cadence.sw_metrics]
+doc = "Switch guards.pushCadenceMetrics (default on): count pushes, warnings, holds, the n-th push of a PR and PR size at create (the metric_* names below)."
+value = { section = "guards", key = "pushCadenceMetrics", env = "ANTIHALL_PUSH_CADENCE_METRICS", aliases = [], option = "", default = true }
+
+[push_cadence.state_ns]
+doc = "Namespace of the per-branch push records in the guard state store (one file per checkout and branch)."
+value = "push-cadence"
+
+[push_cadence.max_pushes_per_pr]
+doc = "A push to a branch with an open PR warns once it is more than this many pushes since the PR opened. A project may lower it."
+value = 5
+min = 1
+max = 1000
+
+[push_cadence.min_gap_s]
+doc = "A push to a branch with an open PR warns when it comes within this many seconds of the previous push to that branch. 0 turns the check off. A project may raise it."
+value = 120
+min = 0
+max = 86400
+
+[push_cadence.pr_size_max_lines]
+doc = "gh pr create / gh pr ready warns when the branch diff against its base has more than this many added plus deleted non-test lines. A project may lower it."
+value = 700
+min = 1
+max = 1000000
+
+[push_cadence.branch_rules]
+doc = "Per-branch push-rate rules, each a string \"<branch glob> <max pushes> <window seconds>\" (a list of strings, because an owner or project file may only hold list items of the shipped type): a push that makes more than max pushes to a matching branch within the window warns. Shipped empty. Example: \"release 1 3600\" (at most 1 push an hour). A star matches within one path part, two stars across parts. A project may add rules."
+value = []
+
+[push_cadence.branch_rule_re]
+doc = "Regex source that reads a branch_rules entry: capture 1 the branch glob, 2 the max pushes, 3 the window in seconds. An entry that does not match is ignored."
+value = '^(\S+)\s+(\d+)\s+(\d+)$'
+
+[push_cadence.deny_branches]
+doc = "Branch globs an agent never pushes to; such a push is held (blocked) with msg_deny_what. Shipped empty. The branch checked is the pushed destination (an origin a:b push checks b; a bare push checks the current branch). A project may add globs."
+value = []
+
+[push_cadence.deny_unscoped_re]
+doc = "Regex source: a push argument that may update every branch (--all, --mirror, --branches). With a non-empty deny_branches such a push is held too, since the branches it touches cannot be told."
+value = '^--(?:all|mirror|branches)$'
+
+[push_cadence.exempt_markers]
+doc = "Pushes made while one of these markers is fresh are neither warned nor counted. Each entry is a string \"<file relative to the home directory, {session} filled in> <max age seconds>\"; the file's age is its modification time. Shipped empty: the engine keeps no readable state that says a respawn, handover or session-end order is active, so no default marker can be named (GH #1297)."
+value = []
+
+[push_cadence.exempt_marker_re]
+doc = "Regex source that reads an exempt_markers entry: capture 1 the path, 2 the max age in seconds. An entry that does not match is ignored."
+value = '^(.+?)\s+(\d+)$'
+
+[push_cadence.pr_flag_ttl_ms]
+doc = "How long a locally recorded gh pr create keeps a branch's PR counted as open when the GitHub realtime poller has no row for it. Default 7 days."
+value = 604800000
+min = 60000
+max = 31536000000
+
+[push_cadence.poller_open_word]
+doc = "The pr.state value the GitHub realtime poller's state file uses for an open PR."
+value = "open"
+
+[push_cadence.poller_state_max_bytes]
+doc = "Most bytes read from the GitHub realtime poller's state file."
+value = 4194304
+min = 4096
+max = 67108864
+
+[push_cadence.push_log_max]
+doc = "Most push times kept per branch record (the branch_rules windows look back over these)."
+value = 64
+min = 4
+max = 1024
+
+[push_cadence.gh_pr_prefix]
+doc = "Regex source every gh pr pattern starts with; it is tested on the command with its first word reduced to its base name (the first entry of gh_words), quotes removed."
+value = '^gh(?:\s+(?:-R|--repo)\s+\S+)?\s+pr\s+'
+
+[push_cadence.gh_pr_create]
+doc = "Regex source appended to gh_pr_prefix that recognises gh pr create."
+value = 'create\b'
+
+[push_cadence.gh_pr_ready]
+doc = "Regex source appended to gh_pr_prefix that recognises gh pr ready."
+value = 'ready\b'
+
+[push_cadence.gh_pr_end]
+doc = "Regex source appended to gh_pr_prefix that recognises a command that ends a PR (merge, close): the branch's open-PR record is cleared."
+value = '(?:merge|close)\b'
+
+[push_cadence.base_probe_args]
+doc = "git arguments that name the default remote branch (origin/HEAD), the base of a PR when --base is not given."
+value = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]
+
+[push_cadence.base_fallbacks]
+doc = "Bases tried, in order, when --base is not given and the probe answers nothing."
+value = ["origin/main", "origin/master"]
+
+[push_cadence.remote_prefix]
+doc = "Prefix put before a --base branch name to name its remote-tracking ref (the bare name is tried second)."
+value = "origin/"
+
+[push_cadence.size_args]
+doc = "git arguments that list the changed lines of the branch against its base, {base} filled in (numstat: added, deleted, path)."
+value = ["diff", "--numstat", "{base}...HEAD"]
+
+[push_cadence.git_words]
+doc = "Base names of the git program (any directory in front of it is ignored: /usr/bin/git counts)."
+value = ["git"]
+
+[push_cadence.gh_words]
+doc = "Base names of the GitHub CLI program; the first entry is the word gh_pr_prefix is written against."
+value = ["gh"]
+
+[push_cadence.push_word]
+doc = "The git subcommand that pushes."
+value = "push"
+
+[push_cadence.git_opts_with_value]
+doc = "git options placed before the subcommand that take the next word as their value."
+value = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]
+
+[push_cadence.git_dir_flag]
+doc = "The git option that moves the directory a command runs in (each one is relative to the one before)."
+value = "-C"
+
+[push_cadence.move_words]
+doc = "Commands that move the directory the following commands run in."
+value = ["cd", "pushd", "popd"]
+
+[push_cadence.dynamic_path_re]
+doc = "Regex source: a cd or -C operand this cannot follow (a variable, a substitution, the home shorthand, the previous directory). The directory is then unknown."
+value = '[$`~]|^-$'
+
+[push_cadence.push_opts_with_value]
+doc = "git push options whose value is the next word (-o ci.skip), so it is not read as the remote or a branch. A glued form (--push-option=x, -ox) is one word and needs no entry."
+value = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"]
+
+[push_cadence.push_unknown_opts_re]
+doc = "Regex source: a push argument that pushes refs beyond the named branches (--all, --mirror, --tags, --prune, --branches); the branches it updates cannot be told. --follow-tags only adds annotated tags to the named branches, so it is not listed."
+value = '^--(?:all|mirror|tags|prune|branches)$'
+
+[push_cadence.wrapper_words]
+doc = "Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar."
+value = ["xargs"]
+
+[push_cadence.exec_runners]
+doc = "Commands that run another command named inside their own arguments, per command the options after which that command starts (find -exec CMD ... ;)."
+value = { find = ["-exec", "-execdir", "-ok", "-okdir"] }
+
+[push_cadence.exec_end_words]
+doc = "The words that end the command of an exec_runners option (the backslash-semicolon of find -exec reaches this check as a lone semicolon)."
+value = [";", "+"]
+
+[push_cadence.expand_depth]
+doc = "Most levels of wrapper, find -exec or shell -c nesting followed to reach the command a runner runs."
+value = 4
+min = 1
+max = 16
+
+[push_cadence.todo_factor]
+doc = "Per level of expand_depth, how many heredoc bodies and substitutions one command line may queue to be scanned as code before the scan stops (a bound on work)."
+value = 64
+min = 1
+max = 4096
+
+[push_cadence.max_dirs]
+doc = "Most directories one command line tracks as places a later push might run in (every cd may fail or run in a subshell, so each adds candidates); past it a candidate is the unknown directory."
+value = 16
+min = 2
+max = 256
+
+[push_cadence.group_re]
+doc = "Regex source: a command holding a subshell or brace group (not a $( substitution). A cd inside one may not carry on past it, so the directory after a cd is unknown."
+value = '(?:^|[^$])\(|(?:^|[\s;&|])\{(?:\s|$)'
+
+[push_cadence.scope_unknown_re]
+doc = "Regex source: a git command whose checkout is named by the environment or an option (GIT_DIR, GIT_WORK_TREE, --git-dir, --work-tree); its directory is unknown."
+value = '(?:^|\s)(?:GIT_DIR=|GIT_WORK_TREE=|--git-dir|--work-tree)(?:\s|=|$)'
+
+[push_cadence.commondir_file]
+doc = "The file of a linked worktree's git directory that names the shared git directory; push records are kept per shared git directory and branch."
+value = "commondir"
+
+[push_cadence.base_flags]
+doc = "gh pr create options whose next word names the base branch."
+value = ["--base", "-B"]
+
+[push_cadence.base_flag_eq]
+doc = "Prefix of the attached form of the base option (--base=main)."
+value = "--base="
+
+[push_cadence.size_budget_ms]
+doc = "Overall time the PR size check may spend in git calls in one hook run (each call is also cut at git_timeout_ms). When it is spent the size warning is skipped (fail open); keep it under the hook timeout."
+value = 5000
+min = 100
+max = 60000
+
+[push_cadence.git_timeout_ms]
+doc = "Time limit of each git call the check makes."
+value = 3000
+min = 100
+max = 30000
+
+[push_cadence.test_globs]
+doc = "Globs of test files, left out of the PR size. A star matches within one path part, two stars across parts, and the form two-stars-slash also matches no part."
+value = [
+  "**/tests/**", "**/test/**", "**/__tests__/**", "**/testdata/**", "**/fixtures/**", "**/*_test.*", "**/*.test.*", "**/*.spec.*",
+  "**/test_*.*",
+]
+
+[push_cadence.push_buckets]
+doc = "Upper bounds of the pushes-per-PR buckets; a count above the last bound falls in the gt bucket."
+value = [1, 2, 3, 5, 8, 13, 21]
+
+[push_cadence.size_buckets]
+doc = "Upper bounds of the PR size buckets (changed non-test lines); a size above the last bound falls in the gt bucket."
+value = [100, 300, 700, 1500, 3000]
+
+[push_cadence.bucket_le]
+doc = "Prefix of a bucket label for a value up to a bound."
+value = "le_"
+
+[push_cadence.bucket_gt]
+doc = "Prefix of the bucket label for a value above the last bound."
+value = "gt_"
+
+[metric.push_cadence_push]
+doc = "Pushes the push-cadence check saw, by kind (counted = to a branch with an open PR, no_pr = no open PR, exempt)."
+value = { kind = "counter", unit = "calls", labels = ["kind"] }
+
+[metric.push_cadence_warned]
+doc = "Warnings the push-cadence check gave, by rule (per_pr, gap, branch_rate, pr_size)."
+value = { kind = "counter", unit = "calls", labels = ["rule"] }
+
+[metric.push_cadence_denied]
+doc = "Pushes the push-cadence check held because the branch matched deny_branches."
+value = { kind = "counter", unit = "calls", labels = [] }
+
+[metric.push_cadence_pr_pushes]
+doc = "Counted pushes to open PRs by their number within the PR (label n: le_<bound> or gt_<last bound> of push_buckets); the pushes-per-PR distribution."
+value = { kind = "counter", unit = "calls", labels = ["n"] }
+
+[metric.push_cadence_pr_size]
+doc = "PRs opened with gh pr create by their changed non-test lines (label bucket: le_<bound> or gt_<last bound> of size_buckets)."
+value = { kind = "counter", unit = "calls", labels = ["bucket"] }
+
+[push_cadence.msg_form]
+doc = "The warning, at most two lines, one emoji. Placeholders: {what} the facts, {action} the order."
+value = "⚠️ push cadence: {what}\nDo now: {action}"
+
+[push_cadence.msg_count_instead]
+doc = "The order after a push warning."
+value = "batch commits locally; push when the PR is ready, to fix CI, or for review comments."
+
+[push_cadence.msg_count_what]
+doc = "Fact: push count on an open PR. Placeholders: {n}, {branch}, {max}."
+value = "push #{n} to open-PR branch {branch} (limit {max})."
+
+[push_cadence.fact_gap]
+doc = "Fact: a push soon after the last. Placeholders: {gap} seconds since the last push, {min} the configured minimum."
+value = "pushed {gap}s after the last push (min {min}s)."
+
+[push_cadence.fact_rate]
+doc = "Fact: a branch rule exceeded. Placeholders: {branch}, {n} pushes before this one in the window, {max}, {window} minutes."
+value = "{branch}: push beyond {max} per {window} min ({n} already)."
+
+[push_cadence.fact_size]
+doc = "Fact: a large PR. Placeholders: {n} changed non-test lines, {max}."
+value = "PR has {n} changed non-test lines (limit {max})."
+
+[push_cadence.msg_size_instead]
+doc = "The order after a PR size warning."
+value = "split it into smaller PRs, one concern each, before opening it for review."
+
+[push_cadence.msg_deny_what]
+doc = "The hold on a push to a denylisted branch. Placeholder: {branch}."
+value = "a push to {branch} is held: agents never push to this branch."
+
+[push_cadence.fact_deny_unscoped]
+doc = "The hold on an --all/--mirror push while deny_branches is non-empty."
+value = "this push can update a branch agents never push to."
+
+[push_cadence.fact_deny_unknown]
+doc = "The hold on a push whose target branch cannot be read (an unreadable current branch, a wildcard or odd refspec, an option that takes a separate value) while deny_branches is non-empty."
+value = "the branch this push updates cannot be told, and agents never push to some branches."
+
+[push_cadence.fact_deny_unclosed]
+doc = "The hold on a command with an unclosed quote that mentions a push while deny_branches is non-empty."
+value = "this command has an unclosed quote, so the pushes in it cannot be told, and agents never push to some branches."
+
+[push_cadence.msg_deny_instead]
+doc = "The action line of a hold."
+value = "push your work branch and open a PR; the owner pushes this branch."

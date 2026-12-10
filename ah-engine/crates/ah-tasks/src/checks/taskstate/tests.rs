@@ -255,6 +255,22 @@ mod non_string_status_in_the_scan {
         assert_eq!(scan("todo-kept", &[todo], 1 << 20), Some((vec![], 0, true)), "partial facts stay unsure");
     }
 
+    /// GH #1331: a TaskCreate whose result text is a PreToolUse hook refusal made no task: it is never counted (the error flag alone is not read).
+    #[test]
+    fn a_refused_task_create_is_not_a_task() {
+        let refused = |id: &str, flag: bool| {
+            json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": flag,
+                "content": "PreToolUse:TaskCreate hook error: window full (5/5)"}]}})
+        };
+        let lines: Vec<Value> = (1..=5)
+            .flat_map(|n| [call(&format!("t{n}"), "TaskCreate", json!({"subject": format!("T-{n} x")})), refused(&format!("t{n}"), n % 2 == 0)])
+            .collect();
+        assert_eq!(scan("refused", &lines, 1 << 20), Some((vec![], 0, false)), "five refused creates leave an empty list");
+        let mut kept = lines.clone();
+        kept.extend([call("t6", "TaskCreate", json!({"subject": "T-6 y"})), result("t6", "Task #1 created successfully: T-6 y")]);
+        assert_eq!(scan("refused-then-ok", &kept, 1 << 20), Some((vec!["1".to_string()], 0, false)), "only the accepted create is a task");
+    }
+
     #[test]
     fn a_task_create_status_a_later_update_replaces_is_read() {
         let lines = [
@@ -717,4 +733,26 @@ mod backfill_parity {
         let wanted = want(&["9"]);
         assert_eq!(show(&scan_back(&p, size, 3000, &wanted, 99.0)), show(&scan_back_reference(&p, size, 3000, &wanted, 99.0)), "rewritten");
     }
+}
+
+/// GH #1331: the guard and state reconstruction skip a TaskCreate whose result text is a PreToolUse hook refusal; an error flag alone (a
+/// create a PostToolUse hook blocked after the task was made) or a PostToolUse text does not drop it.
+#[test]
+fn the_reconstruction_does_not_count_refused_creates() {
+    let call = |id: &str| json!({"type": "assistant", "message": {"id": id, "role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "TaskCreate", "input": {"subject": "T-1 x"}}]}});
+    let texted = |id: &str| json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": "PreToolUse:TaskCreate hook error: window full"}]}});
+    let lines = [call("b"), texted("b")];
+    for variant in [Variant::Guard, Variant::State] {
+        let text = lines_of(&lines);
+        let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+        let facts = reconstruct(&refs, variant).unwrap();
+        assert!(facts.tasks.values().next().is_none() && !facts.unsure, "{variant:?}: {:?}", facts.tasks.values().collect::<Vec<_>>());
+    }
+    // a created task whose result carries the error flag (a PostToolUse block after creation) is still a task
+    let post = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "is_error": true,
+        "content": "Task #1 created successfully: T-1 x\nPostToolUse:TaskCreate hook error: note"}]}});
+    let lines = [call("c"), post];
+    let text = lines_of(&lines);
+    let refs: Vec<&str> = text.iter().map(String::as_str).collect();
+    assert_eq!(reconstruct(&refs, Variant::State).unwrap().tasks.len(), 1, "an is_error create that made a task stays counted");
 }

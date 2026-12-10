@@ -81,7 +81,7 @@ fn scratch(tag: &str, c: &Setup) -> Scratch {
 const LIVE_ON: &str = "{\"anti-hall@live\":true,\"anti-hall@anti-hall\":false}";
 
 fn spawn(s: &Scratch, auto: bool) -> Child {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["devswarm", "wake-watch"]);
     if auto {
         c.arg("--auto");
@@ -100,7 +100,7 @@ fn spawn(s: &Scratch, auto: bool) -> Child {
 
 /// A watcher started through `args` (the merged verb or the old alias) with extra environment, stderr piped when asked for.
 fn spawn_with(s: &Scratch, args: &[&str], envs: &[(&str, &str)], stderr: bool) -> Child {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(args)
         .env_clear()
         .env("PATH", &s.nopath)
@@ -364,7 +364,7 @@ fn a_binary_replace_restart_re_arms_silently_and_mail_still_wakes() {
     std::fs::create_dir_all(&bin_dir).unwrap();
     let bin = bin_dir.join("ah-engine");
     std::fs::copy(env!("CARGO_BIN_EXE_ah-engine"), &bin).unwrap();
-    let mut c = Command::new(&bin);
+    let mut c = crate::common::engine_command(&bin);
     c.args(["agents", "wake-watch", "--auto"])
         .env_clear()
         .env("PATH", &s.nopath)

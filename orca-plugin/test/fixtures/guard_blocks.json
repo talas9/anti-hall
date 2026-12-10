@@ -1,0 +1,5 @@
+{"count":3,"rows":[
+ {"ts_ms":1700000000000,"guard":"git","rule":"git","event":"PreToolUse","tool":"Bash","reason":"⛔ force push is blocked.\nDo instead: push a new branch.\n--- stderr ---\nsomething\n\nThis was blocked 2 times in 10 min: change approach.","repeat":2,"session":"s1","agent":"a1"},
+ {"ts_ms":1700000300000,"guard":"claim-evidence-guard","rule":"claim-evidence-guard","event":"Stop","tool":"","reason":"⛔ claim check: unverified claim.","repeat":0,"session":"s1","agent":""},
+ {"ts_ms":1699990000000,"guard":"git","rule":"git","event":"PreToolUse","tool":"Bash","reason":"another","repeat":0,"session":"s2","agent":""}],
+ "meta":{"window":{"days":1}},"source":"guard_blocks","total":3}

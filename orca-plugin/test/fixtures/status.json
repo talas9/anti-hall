@@ -1,0 +1,6 @@
+{"version":"0.9.1+abc1234","plugin_version":"1.2.0","running":true,"degraded":false,"breaker":"closed","crashloop":"clear","uptime_s":3600,"mem_kb":102400,
+ "budget":{"breached":[],"cpu_pct":3.5,"cpu_budget_pct":10,"mem_mb":100,"mem_budget_mb":150},
+ "summary":{"blocks":120,"advisories":900,"requests":5000},
+ "health":{"breaker":{"open":false},"crashloop":{"tripped":false}},
+ "compat":{"ok":true,"pairs":[]},
+ "phases":{"PreToolUse":{"judge":{"count":10,"p50_us":12400,"p95_us":61000}}}}

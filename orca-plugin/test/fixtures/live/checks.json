@@ -1,0 +1,196 @@
+{
+ "count": 11,
+ "has_more": false,
+ "limit": 500,
+ "meta": {
+  "window": {
+   "days": 1,
+   "from_day": 20792,
+   "to_day": 20792
+  }
+ },
+ "offset": 0,
+ "rows": [
+  {
+   "alloc_max_bytes": 5213578294,
+   "h": "task-guard",
+   "injected_bytes": 292,
+   "k": "check",
+   "mean_us": 178828,
+   "n": 1362,
+   "outcomes": {
+    "advise": 1016,
+    "allow": 297,
+    "block": 49
+   },
+   "p50_us": 100000,
+   "p95_us": 1000000,
+   "p99_us": null,
+   "peak_heap_max_bytes": 36336666,
+   "peak_heap_p95_bytes": 67108864
+  },
+  {
+   "alloc_max_bytes": 5079892573,
+   "h": "tasklist-hygiene",
+   "injected_bytes": 228534,
+   "k": "check",
+   "mean_us": 95595,
+   "n": 2148,
+   "outcomes": {
+    "advise": 939,
+    "allow": 1146,
+    "block": 63
+   },
+   "p50_us": 25000,
+   "p95_us": 1000000,
+   "p99_us": null,
+   "peak_heap_max_bytes": 34896417,
+   "peak_heap_p95_bytes": 67108864
+  },
+  {
+   "alloc_max_bytes": 755045,
+   "h": "engine-role-note",
+   "injected_bytes": 109635,
+   "k": "check",
+   "mean_us": 517,
+   "n": 493,
+   "outcomes": {
+    "advise": 493
+   },
+   "p50_us": 500,
+   "p95_us": 2500,
+   "p99_us": 5000,
+   "peak_heap_max_bytes": 361276,
+   "peak_heap_p95_bytes": 262144
+  },
+  {
+   "alloc_max_bytes": 26708994,
+   "h": "verify-first-subagent",
+   "injected_bytes": 1087614,
+   "k": "check",
+   "mean_us": 304422,
+   "n": 458,
+   "outcomes": {
+    "advise": 384,
+    "allow": 74
+   },
+   "p50_us": 1000000,
+   "p95_us": null,
+   "p99_us": null,
+   "peak_heap_max_bytes": 2672917,
+   "peak_heap_p95_bytes": 1048576
+  },
+  {
+   "alloc_max_bytes": 3659650181,
+   "h": "git",
+   "injected_bytes": 43353,
+   "k": "check",
+   "mean_us": 23204,
+   "n": 14259,
+   "outcomes": {
+    "advise": 179,
+    "allow": 14062,
+    "block": 18
+   },
+   "p50_us": 25000,
+   "p95_us": 100000,
+   "p99_us": 100000,
+   "peak_heap_max_bytes": 10244121,
+   "peak_heap_p95_bytes": 4194304
+  },
+  {
+   "alloc_max_bytes": 18354873,
+   "h": "agent-reminders",
+   "injected_bytes": 114615,
+   "k": "check",
+   "mean_us": 254,
+   "n": 19095,
+   "outcomes": {
+    "advise": 181,
+    "allow": 18914
+   },
+   "p50_us": 250,
+   "p95_us": 1000,
+   "p99_us": 2500,
+   "peak_heap_max_bytes": 3671943,
+   "peak_heap_p95_bytes": 262144
+  },
+  {
+   "alloc_max_bytes": 266946101,
+   "h": "failure-root-cause-nudge",
+   "injected_bytes": 28310,
+   "k": "check",
+   "mean_us": 2964,
+   "n": 220,
+   "outcomes": {
+    "advise": 107,
+    "allow": 113
+   },
+   "p50_us": 2500,
+   "p95_us": 10000,
+   "p99_us": 100000,
+   "peak_heap_max_bytes": 20261346,
+   "peak_heap_p95_bytes": 4194304
+  },
+  {
+   "h": "nudge-completed_tasks",
+   "injected_bytes": 0,
+   "k": "check",
+   "mean_us": 0,
+   "n": 103,
+   "outcomes": {
+    "advise": 103
+   },
+   "p50_us": 100,
+   "p95_us": 100,
+   "p99_us": 100
+  },
+  {
+   "alloc_max_bytes": 5203233673,
+   "h": "task-pair-guard",
+   "injected_bytes": 594,
+   "k": "check",
+   "mean_us": 64392,
+   "n": 2026,
+   "outcomes": {
+    "advise": 2,
+    "allow": 1948,
+    "block": 76
+   },
+   "p50_us": 2500,
+   "p95_us": 1000000,
+   "p99_us": null,
+   "peak_heap_max_bytes": 34191475,
+   "peak_heap_p95_bytes": 67108864
+  },
+  {
+   "h": "devswarm-supervisor",
+   "injected_bytes": 0,
+   "k": "act",
+   "mean_us": 59524,
+   "n": 8181,
+   "outcomes": {
+    "allow": 3771,
+    "skip": 4410
+   },
+   "p50_us": 100,
+   "p95_us": 1000000,
+   "p99_us": null
+  },
+  {
+   "h": "nag",
+   "injected_bytes": 0,
+   "k": "act",
+   "mean_us": 360045,
+   "n": 22,
+   "outcomes": {
+    "allow": 22
+   },
+   "p50_us": 1000000,
+   "p95_us": 1000000,
+   "p99_us": 1000000
+  }
+ ],
+ "source": "checks",
+ "total": 11
+}

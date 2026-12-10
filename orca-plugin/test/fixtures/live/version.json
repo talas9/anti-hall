@@ -1,0 +1,11 @@
+{
+ "compat": {
+  "hook_min": "0.2.0",
+  "plugin_min": "0.301.1",
+  "web_min": "0.2.0"
+ },
+ "features": [
+  "install-routine"
+ ],
+ "version": "0.3.47+3505c0b6"
+}

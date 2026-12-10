@@ -159,14 +159,13 @@ fn orca_records_map_a_captured_worktree_list() {
     assert_eq!((main.lifecycle, main.is_primary, main.branch.as_deref(), main.parent.as_deref()), (Lifecycle::Active, true, Some("main"), None));
     let a = get("feat-a");
     assert_eq!((a.lifecycle, a.is_primary, a.parent.as_deref(), a.pr), (Lifecycle::Active, false, Some("repo-1::/work/proj/main"), Some(json!(12))));
-    // completed means archived although isArchived stays false
-    assert_eq!(get("feat-done").lifecycle, Lifecycle::Archived);
+    // Moving a card to Done leaves its ah lifecycle active.
+    assert_eq!(get("feat-done").lifecycle, Lifecycle::Active);
     assert_eq!(get("feat-flag").lifecycle, Lifecycle::Archived);
     // the parent only in the lineage still makes a child
     let l = get("lineage-only");
     assert!(!l.is_primary && l.parent.as_deref() == Some("repo-1::/work/proj/main"));
-    // no parent and not the main worktree: no role evidence, so not a Primary
-    assert!(!get("second-root").is_primary);
+    assert_eq!(get("second-root").role, Role::Child);
     assert_eq!(a.id, "repo-1::/work/proj/feat-a");
 }
 
@@ -176,7 +175,7 @@ fn an_orca_row_that_names_no_role_is_unresolved_not_a_primary_and_never_archived
     defaults::init().unwrap();
     let f = orca_file();
     let r = record::build(&f, &json!({"id": "x::/w", "path": "/w", "workspaceStatus": "completed", "isArchived": true}), &derive).unwrap();
-    assert!(!r.is_primary);
+    assert_eq!(r.role, Role::Unresolved);
     assert_eq!(r.lifecycle, Lifecycle::Active);
 }
 

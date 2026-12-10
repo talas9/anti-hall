@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "version": "0.3.43",
-  "tag": "ah-engine-v0.3.43",
-  "fingerprint": "a48efb2903dcf27536c27a220c6c1a5f3c22a4960d3047e82e53dd5a1d55e144",
-  "prepare_run": 47323315159,
+  "version": "0.3.54",
+  "tag": "ah-engine-v0.3.54",
+  "fingerprint": "89b718c6a3773d413ec34fc1406733476ab01df3b8d5a7372d2df097a75b348f",
+  "prepare_run": 48496671846,
   "assets": {
-    "ah-engine-v0.3.43-aarch64-apple-darwin.tar.gz": "6149ab3069b4179b0289c693369e4809716f300fca535e465a7ec982001c75de",
-    "ah-engine-v0.3.43-aarch64-unknown-linux-gnu.tar.gz": "87412d8a4f9269b565cd60a5d5b50f7f52a7c96024269d011b2b5f3bd666a3a3",
-    "ah-engine-v0.3.43-aarch64-unknown-linux-musl.tar.gz": "f5cfb4dea4081d2411a8e8b88fb682de43d83dbd16a483efa2d9f2799d2f66dd",
-    "ah-engine-v0.3.43-src.tar.gz": "c1f551367b231753b720ad6c89ae4736c190e5d44c0bbf9ca1bb7f444ca4f565",
-    "ah-engine-v0.3.43-x86_64-apple-darwin.tar.gz": "218564e66e1bb1beb80c635aa8f162b66478887bf1a91a612b112035b8346ed2",
-    "ah-engine-v0.3.43-x86_64-unknown-linux-gnu.tar.gz": "ed42a10498adfae250646d57cddca42f04c1eae491368a4d6c90fe6a39fd218c",
-    "ah-engine-v0.3.43-x86_64-unknown-linux-musl.tar.gz": "289392c608bbc45e712b72e7b00f17e257307b78d1824e93f643010361169b2b"
+    "ah-engine-v0.3.54-aarch64-apple-darwin.tar.gz": "709399818fed703a23c2846e17b7ca517db23ae4c780354bd5886b7f295d7f38",
+    "ah-engine-v0.3.54-aarch64-unknown-linux-gnu.tar.gz": "6a5d5691fd86e01a4fd202facfef68bc111fb262b08d8727c11eff9650744fa3",
+    "ah-engine-v0.3.54-aarch64-unknown-linux-musl.tar.gz": "e949cf70cf8dccf242b049deb2b7a204fa4eb2a6b1b5ace4dc60f42d2a6c95c2",
+    "ah-engine-v0.3.54-src.tar.gz": "e244896eb73ac1ca3c03676c7d87d17a19e80525c1550c31581ee0716668a5bd",
+    "ah-engine-v0.3.54-x86_64-apple-darwin.tar.gz": "5b51c468b7971aebf93b78cead9325831cfe684e49913c5f133eb81959afad4d",
+    "ah-engine-v0.3.54-x86_64-unknown-linux-gnu.tar.gz": "ed957a9267fe994208d2802fc4f6bebc2030f7291f300547dd71467087b99502",
+    "ah-engine-v0.3.54-x86_64-unknown-linux-musl.tar.gz": "6835824d6063cd42de300ac0555084d77fa06cb787fb9ce6cf7f1b5e0ddd2219"
   }
 }

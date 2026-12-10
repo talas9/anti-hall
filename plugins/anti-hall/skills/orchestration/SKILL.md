@@ -85,7 +85,7 @@ tokens `haiku`/`sonnet`/`opus`/`fable`, never a versioned model id):
   commands, builds, test runs, data dumps, log tails, git push, deploys, repetitive bulk
   operations. **~10× cheaper than Fable on both input and output** (`https://github.com/talas9/anti-hall/blob/main/docs/KB-fable-5.md`)
   — keep all execution-shaped work here.
-- **Sonnet (floor for code)** — code authoring, analysis, standard code review, most
+- **Sonnet (floor for code)** — code authoring, analysis, most
   subagent work.
 - **Opus** — deep analysis; flagship-tier work when Fable is unavailable (the Opus floor
   for debate seats — see the availability fallback matrix in `../MODEL-POLICY.md`).
@@ -233,6 +233,9 @@ NEVER run them inline in the main conversation.
   `git push --force` / `-f` / `--force-with-lease`.
 - **Never push (or commit) unless asked.** Pushing is outward-facing; do it only on
   explicit request.
+- **When a brief allows commits and pushes:** commit locally at each item, push only to
+  open or update the PR, to fix CI or review comments, or under a handover/respawn
+  order. Every push re-runs CI; a push per commit burns CI minutes.
 
 ## Task-list discipline (enforced)
 

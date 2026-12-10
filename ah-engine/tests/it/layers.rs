@@ -213,7 +213,7 @@ fn rules_and_settings_layer_shipped_user_project() {
     let e = layers::explain_rule("p-publish", &cwd1).unwrap();
     assert_eq!(e["layers"][0]["rule"], Value::Null);
     assert_eq!(e["layers"][2]["rule"]["action"], "deny");
-    let out = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let out = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .args(["config", "explain", "speculation_guard.max_blocks", "--cwd", &cwd1, "--json"])
         .env("HOME", &home)
         .env("AH_ENGINE_DIR", &state)
