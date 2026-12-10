@@ -208,6 +208,7 @@ function decide(p, opts, event) {
   var hp = cb.expectedHandoverPath(p);
   var out = cb.fire(result, fr.via, p, fr.cfg.maxTokens, hp, fr.cfg);
   var w = { fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_pretool_prefix') + fr.via, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true };
+  if (latch.clampNotified === true) w.clampNotified = true; // the once-per-session clamp notice stays told
   cb.writeLatch(tag, w);
   ah.metric('auto_handover_fired', ['via', w.firedVia]);
   return { advisory: text.advisoryJson(event, out) };

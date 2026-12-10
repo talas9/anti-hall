@@ -64,7 +64,7 @@ function decide(p) {
   if (!tag) return ahOut(hint);
   var latch = cb.readLatch(tag), fired = latch.fired === true, w = { latch: null, inferred: null }, out = '', jev = null;
   if (!cfg.enabled) {
-    if (fired) cb.writeLatch(tag, { fired: false });
+    if (fired) cb.writeLatch(tag, Object.assign({ fired: false }, latch.clampNotified === true ? { clampNotified: true } : {}));
     return ahOut(hint);
   }
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;

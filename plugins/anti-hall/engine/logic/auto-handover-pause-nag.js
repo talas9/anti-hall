@@ -52,7 +52,7 @@ function decide(p) {
     if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace')) && (child || !cb.quiet(p, linesOf()))) {
       var hp = cb.expectedHandoverPath(p);
       var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
-      w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true };
+      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true }, (latch.clampNotified === true ? { clampNotified: true } : {}));
       reason = cb.fire(result, over, p, fr.cfg.maxTokens, hp, fr.cfg) + suffix;
       ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);
     }
@@ -62,7 +62,7 @@ function decide(p) {
       var nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover), nchild = nf.surface === cb.c('ctxbudget.fresh_surfaces').child;
       cfg = nf.cfg;
       if (!nf.via) {
-        w.latch = { fired: false }; // dropped back below: re-arm
+        w.latch = Object.assign({ fired: false }, (latch.clampNotified === true ? { clampNotified: true } : {})); // dropped back below: re-arm
       } else {
         var fin = function (v) { return typeof v === 'number' && isFinite(v); };
         var lastNagAt = fin(latch.lastNagAt) ? latch.lastNagAt : 0;
