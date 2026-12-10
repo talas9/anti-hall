@@ -400,13 +400,15 @@ once if the new one fails its own self-test. Every URL, timeout, channel name an
 
 Each update smoke-tests the new binary (`version`), swaps it in atomically (the old one is kept as `.prev`), then restarts the daemon with
 the engine's own `stop` and `serve`; any failure keeps the old binary. The install routine (`ah-engine update --from-local <dir>`) also:
-runs on the settings of the plugin tree it installs when the call names no root (no `--plugin-root`, no `AH_ENGINE_PLUGIN_ROOT`; the
-role gate still judges the call by the installed plugin), so a new engine reads its own release's keys; after a binary swap (and after a
-rollback restores one) unloads and loads the engine's LaunchAgent again when it is installed and loaded, because macOS kills a different
-binary at the agent's path with a launch-constraint violation until the agent is registered again (systemd needs nothing); and keeps the
+runs on the settings of the local plugin tree it installs when the call names no root (no `--plugin-root`, no `AH_ENGINE_PLUGIN_ROOT`;
+the install targets are still found on the boot settings, and the role gate still judges the call by the installed plugin), so a new
+engine reads its own release's keys; after a swap of the binary the LaunchAgent runs (and after a rollback restores it) unloads and loads
+that agent again when it is installed and loaded, because macOS kills a different binary at the agent's path with a launch-constraint
+violation until the agent is registered again (an install into another engine directory leaves the agent alone, systemd needs nothing,
+and a reload that fails is a validation problem); and keeps the
 daemon it starts through validation, with its stderr in `routine.daemon_stderr_file`, so the result's `daemon` field and a
 `routine_daemon` engine-log line carry its pid, exit code or signal and the end of its stderr. A start that exits with a failure is a
-validation problem (the install rolls back); exit 0 is a start that found a daemon already running. `--dry-run` checks everything and installs nothing. With the live
+validation problem (the install rolls back); exit 0 is a start that found a daemon already running, and the wait for an answer goes on. `--dry-run` checks everything and installs nothing. With the live
 kit the binary and plugin go in through the kit (`bundle/` and a `go-live.sh` re-apply, `--live-select` picks the entries), so the kit's
 own rollback keeps working. Setting `engine.autoUpdate` = `stable` or `dev` (default `off`) runs `--auto` from the engine scheduler, at most
 once a day. The updater's only network requests are the GitHub release API and downloads, and `git fetch` of one commit for the dev plugin sync;

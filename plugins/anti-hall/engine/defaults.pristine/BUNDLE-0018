@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-units.toml	31035	fa1073d794c0fe4820dbdd627c13d04af58d36cc638840afefad3d7554d97ded
+units.toml	31314	fcf9cae24110d6d9ef224c0f64ccead40598e872f850a9a32964a07652dee9d5
 # ah-engine shipped defaults for the engine's own service units (`ah-engine units`, `src/setup/units.rs`): the one launchd /
 # systemd user unit that keeps the engine daemon (`ah-engine serve`) running, and the retirement of the units the Node installers
 # wrote. Format: see the header of
@@ -667,6 +667,10 @@ value = "{label} is not loaded; left as it is"
 [units.refresh_skip_guarded]
 doc = "Note of the unit refresh under the test guard or a temporary home: no service-manager command runs."
 value = "skipped (test guard or temporary home)"
+
+[units.refresh_skip_other_bin]
+doc = "Note of the unit refresh when the swapped binary is not the one the unit runs (an install into another engine directory): the owner's agent is left alone. {bin}, {unit}."
+value = "skipped: the swapped binary {bin} is not the unit's {unit}"
 |AH-END
 |AH-ENTRY-0
 update_cli.toml	26230	e7a0325bb4528e905a449b7b878456e2bc188683d19865a214a9f62558cb6d73

@@ -531,3 +531,23 @@ fn a_refresh_leaves_an_absent_unloaded_or_guarded_unit_and_systemd_alone() {
     let r = run(Sub::Refresh, &d, &sd, &none, false);
     assert!(sd.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
 }
+
+#[test]
+fn a_refresh_runs_only_for_a_swap_of_the_binary_the_unit_runs() {
+    let d = scratch("refresh-other-bin");
+    let unit = d.join("home/.anti-hall/ah-engine/bin/ah-engine");
+    let other = d.join("custom/bin/ah-engine");
+    for f in [&unit, &other] {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "bin").unwrap();
+    }
+    let link = d.join("link-to-unit");
+    std::os::unix::fs::symlink(&unit, &link).unwrap();
+    assert!(is_unit_binary(&unit, &unit));
+    assert!(is_unit_binary(&link, &unit), "the same file by another path is the unit's binary");
+    assert!(!is_unit_binary(&other, &unit), "an install into another engine directory is not the unit's binary");
+    assert!(!is_unit_binary(&d.join("absent"), &unit) && !is_unit_binary(&unit, &d.join("absent")));
+    // a swap elsewhere never reaches the service manager: one note, nothing run, not a failure
+    let r = refresh_after_swap(&other);
+    assert!(r.rows.is_empty() && r.notes.len() == 1 && !r.failed, "{:?}", r.to_json());
+}

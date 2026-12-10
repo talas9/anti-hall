@@ -663,3 +663,7 @@ value = "{label} is not loaded; left as it is"
 [units.refresh_skip_guarded]
 doc = "Note of the unit refresh under the test guard or a temporary home: no service-manager command runs."
 value = "skipped (test guard or temporary home)"
+
+[units.refresh_skip_other_bin]
+doc = "Note of the unit refresh when the swapped binary is not the one the unit runs (an install into another engine directory): the owner's agent is left alone. {bin}, {unit}."
+value = "skipped: the swapped binary {bin} is not the unit's {unit}"

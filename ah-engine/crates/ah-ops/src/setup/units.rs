@@ -526,10 +526,27 @@ fn refresh_into(run: &mut Run<'_, '_>) {
     }
 }
 
-/// [`Sub::Refresh`] for the install routine, right after it swapped the engine binary (a busy units lock or no home directory is a
-/// note, never a failure of the install).
-pub fn refresh_after_swap() -> Report {
-    run_real(Sub::Refresh, false, None).unwrap_or_else(|key| Report { rows: Vec::new(), notes: vec![defaults::text(key).to_string()], failed: false })
+/// [`Sub::Refresh`] for the install routine, right after it swapped the engine binary at `swapped` (a busy units lock or no home
+/// directory is a note, never a failure of the install). Only a swap of the binary the unit runs (`units.engine_bin_rel` under
+/// home) reloads the unit: an install into another engine directory leaves the owner's live agent alone.
+pub fn refresh_after_swap(swapped: &Path) -> Report {
+    let note = |text: String| Report { rows: Vec::new(), notes: vec![text], failed: false };
+    let Some(home) = defaults::env_var("home").filter(|h| !h.is_empty()).map(PathBuf::from) else {
+        return note(defaults::text("units.msg_no_home").to_string());
+    };
+    let unit_bin = home.join(defaults::text("units.engine_bin_rel"));
+    if !is_unit_binary(swapped, &unit_bin) {
+        return note(fill(
+            defaults::text("units.refresh_skip_other_bin"),
+            &[("bin", &swapped.display().to_string()), ("unit", &unit_bin.display().to_string())],
+        ));
+    }
+    run_real(Sub::Refresh, false, None).unwrap_or_else(|key| note(defaults::text(key).to_string()))
+}
+
+/// Whether `swapped` is the file the unit runs (`unit_bin`): both exist and resolve to the same path.
+fn is_unit_binary(swapped: &Path, unit_bin: &Path) -> bool {
+    matches!((std::fs::canonicalize(swapped), std::fs::canonicalize(unit_bin)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn uninstall_from(run: &mut Run<'_, '_>) {

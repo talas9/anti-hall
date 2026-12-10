@@ -685,7 +685,7 @@ value = "/dev/tty"
 
 |AH-END
 |AH-ENTRY-0
-routine.toml	39080	3b51e9ceefd7692e93ad174a138cacb5d0f1055d48aec8945e1108c846bdc148
+routine.toml	39780	70fe4303a797716554e05c369902e03ca2b09c311351b2f7ac11b7aa9aa26fdc
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -866,7 +866,7 @@ value = 10
 unit = "s"
 
 [routine.start_wait_s]
-doc = "How long the new daemon gets to answer a ping after it was started. The wait ends early when the started daemon has already exited."
+doc = "How long the new daemon gets to answer a ping after it was started. The wait ends early when the started daemon has already exited with a failure; an exit 0 (it lost the start lock to a daemon already starting) keeps the wait going."
 value = 30
 unit = "s"
 
@@ -926,6 +926,18 @@ value = "settings: the tree {path} could not be loaded ({why}); the running sett
 [routine.line_unit_refresh]
 doc = "What the service-unit refresh after the binary swap did (units.refresh_* notes, or the reload's lines). {text}."
 value = "unit refresh: {text}"
+
+[routine.refresh_line_sep]
+doc = "Separator joining the unit refresh's lines into the one line of routine.line_unit_refresh and routine.problem_unit_refresh."
+value = "; "
+
+[routine.tail_line_sep]
+doc = "Separator joining the lines of the started daemon's stderr tail into one line (routine.child_detail, routine.problem_child_exited)."
+value = " | "
+
+[routine.problem_unit_refresh]
+doc = "A problem: the service-unit reload after a binary swap failed (the agent may be unloaded), so the install or restore is not OK. {text}."
+value = "the service unit reload after the binary swap failed: {text}"
 
 [routine.settle_s]
 doc = "Wait between the new daemon answering and the validation, so the first ticks, jobs and hooks have run before the log is read."
