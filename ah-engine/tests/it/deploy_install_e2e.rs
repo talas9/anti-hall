@@ -743,6 +743,9 @@ fn the_deploy_script_never_records_the_checkout() {
     deploy
         .env_remove("AH_ENGINE_PLUGIN_ROOT")
         .env_remove("AH_DEPLOY_ROOTS")
+        // the runtime root the discovery adds (routine.env_primary_root) is the checkout's plugin, as the test means it: left to
+        // the test build's own lookup it named this repository's shipped plugin, and the deploy rewrote the source tree mid-suite
+        .env(ah_engine::defaults::text("routine.env_primary_root"), checkout.join("plugins/anti-hall"))
         .env("AH_DEPLOY_HOME", &lab.home)
         .env("AH_DEPLOY_ENGINE_DIR", &lab.state)
         .arg(&script)
