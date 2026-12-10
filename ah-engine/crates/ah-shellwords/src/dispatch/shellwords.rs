@@ -55,7 +55,7 @@ impl GitHold {
     /// option name and an option the row lists under `exact` return nothing (the word matches as itself).
     fn expand_long(&self, word: &str) -> Vec<String> {
         let Some(body) = word.strip_prefix("--").filter(|b| !b.is_empty()) else { return Vec::new() };
-        let (name, tail) = body.split_once('=').map_or((body, ""), |(n, _)| (n, &word[2 + n.len()..]));
+        let (name, tail) = body.split_once('=').map_or((body, ""), |(n, _)| (n, word.get(2 + n.len()..).unwrap_or_default()));
         if self.exact.iter().any(|e| e.strip_prefix("--") == Some(name)) {
             return Vec::new();
         }
@@ -119,7 +119,7 @@ impl GitHold {
             past_dashes = word == "--";
         }
         let has = |pattern: &String| {
-            let tail = if pattern.starts_with('-') { &[][..] } else { &after[..] };
+            let tail: &[&str] = if pattern.starts_with('-') { &[] } else { after.as_slice() };
             words.iter().copied().chain(joined.iter().map(String::as_str)).chain(tail.iter().copied()).any(|word| {
                 word == pattern
                     || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
@@ -670,14 +670,18 @@ fn bare_meta(raw: &[char], skip: usize) -> bool {
                 // `$'..'` honours backslash escapes, a plain single quote does not
                 let ansi = dollar;
                 i += 1;
-                while i < raw.len() && raw[i] != '\'' {
-                    i += if ansi && raw[i] == '\\' { 2 } else { 1 };
+                while let Some(&q) = raw.get(i)
+                    && q != '\''
+                {
+                    i += if ansi && q == '\\' { 2 } else { 1 };
                 }
             }
             '"' => {
                 i += 1;
-                while i < raw.len() && raw[i] != '"' {
-                    i += if raw[i] == '\\' { 2 } else { 1 };
+                while let Some(&q) = raw.get(i)
+                    && q != '"'
+                {
+                    i += if q == '\\' { 2 } else { 1 };
                 }
             }
             '(' | ')' | '<' | '>' if i >= skip => return true,
@@ -696,20 +700,22 @@ fn bare_meta(raw: &[char], skip: usize) -> bool {
 /// a file list), so a reader holding one exempts nothing. A quote it reads differently from the shell only ever leaves a char unquoted.
 fn written_expands(raw: &[char]) -> bool {
     let mut i = 0;
-    while i < raw.len() {
-        match raw[i] {
+    while let Some(&c) = raw.get(i) {
+        match c {
             '\\' | '*' | '?' | '[' | '~' | '{' => return true,
             '$' if matches!(raw.get(i + 1), Some('\'' | '"')) => return true,
             '\'' => {
                 i += 1;
-                while i < raw.len() && raw[i] != '\'' {
+                while raw.get(i).is_some_and(|&q| q != '\'') {
                     i += 1;
                 }
             }
             '"' => {
                 i += 1;
-                while i < raw.len() && raw[i] != '"' {
-                    i += if raw[i] == '\\' { 2 } else { 1 };
+                while let Some(&q) = raw.get(i)
+                    && q != '"'
+                {
+                    i += if q == '\\' { 2 } else { 1 };
                 }
             }
             _ => {}

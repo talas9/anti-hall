@@ -63,6 +63,10 @@ const ALLOW: &[(&str, &str)] = &[
         "`env_snapshot`, moved down from `ops` (#848): the operator command-line tools' one-shot processes, whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
     ),
     (
+        "src/autorotate/tests.rs",
+        "test builds only (`#[cfg(test)]`): forwards the test process's PATH into a fixture's request environment; no request is answered from it",
+    ),
+    (
         "src/checks/agent_scan/tests.rs",
         "test builds only (`#[cfg(test)]`, `#[ignore]`d diagnostics): `AH_WALK_SRC` (real transcripts to compare or measure) and `AH_HORIZON`; no request is ever answered from them",
     ),

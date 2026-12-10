@@ -2251,12 +2251,38 @@ fn fake_heartbeat_line(e: &Env, pid: u32, fresh: bool, progress: &str) {
     std::fs::File::options().write(true).open(&p).unwrap().set_modified(old).unwrap();
     if fresh {
         std::thread::spawn(move || {
+            let mut last = Instant::now();
             while let Ok(f) = std::fs::File::options().write(true).open(&p) {
                 ah_engine::discard::harmless(f.set_modified(std::time::SystemTime::now()));
+                let gap = last.elapsed().as_millis() as u64;
+                last = Instant::now();
+                let mut touches = lk_touch();
+                let t = touches.entry(p.clone()).or_default();
+                t.0 = t.0.max(gap);
+                drop(touches);
                 std::thread::sleep(Duration::from_millis(100));
             }
+            lk_touch().entry(p.clone()).or_default().1 = true;
         });
     }
+}
+
+/// Per fresh fake heartbeat file: the longest gap in ms between two of its stand-in's touches, and whether the stand-in stopped. A
+/// heartbeat older than `client.heartbeat_stale_ms` at a read reads as not fresh; this tells a starved stand-in from a client fault.
+static TOUCHES: Mutex<std::collections::BTreeMap<PathBuf, (u64, bool)>> = Mutex::new(std::collections::BTreeMap::new());
+
+fn lk_touch() -> MutexGuard<'static, std::collections::BTreeMap<PathBuf, (u64, bool)>> {
+    TOUCHES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The stand-in heartbeat's touch record for `e` (see [`TOUCHES`]), for a failure message.
+fn touch_report(e: &Env) -> String {
+    let p = e.eng().join("daemon.heartbeat");
+    let (gap, stopped) = lk_touch().get(&p).copied().unwrap_or_default();
+    format!(
+        "stand-in heartbeat: longest touch gap {gap} ms, stopped {stopped}, client.heartbeat_stale_ms {}",
+        ah_engine::defaults::num("client.heartbeat_stale_ms")
+    )
 }
 
 /// A slow-but-ALIVE daemon (its heartbeat fresh) still gets the slow window: a deny 1.5 s late blocks (rc 2).
@@ -3084,7 +3110,7 @@ fn a_queue_only_busy_heartbeat_never_marks_the_daemon_down() {
             std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
             let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"queued", "tool_input":{"command":cmd}}).to_string();
             let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
-            assert_eq!(code, want, "{cmd}: {}", e.health_log());
+            assert_eq!(code, want, "{cmd} (dispatch {dispatch}): {}\n{}", e.health_log(), touch_report(&e));
             assert!(
                 !e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists() && !e.health_log().contains("hold_expired"),
                 "queue depth marked the daemon down: {}",

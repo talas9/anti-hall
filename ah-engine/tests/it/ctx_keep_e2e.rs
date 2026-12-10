@@ -195,6 +195,9 @@ fn ctx_keep_within_budget_the_answer_is_the_switch_off_answer() {
     for (host, event) in [("claude", "UserPromptSubmit"), ("codex", "UserPromptSubmit")] {
         let off = Rig::new(&format!("within-off-{host}-{event}"));
         let on = Rig::new(&format!("within-on-{host}-{event}"));
+        // a fresh usage reading in each home: without one each turn carries the usage-source notice, which names its own home
+        crate::common::fresh_usage(&off.dir.join("home"));
+        crate::common::fresh_usage(&on.dir.join("home"));
         let (c0, out_off, e0) = off.run(host, event, &off.plugin(WIDE, 90), false);
         let (c1, out_on, e1) = on.run(host, event, &on.plugin(WIDE, 90), true);
         assert_eq!((c0, c1, e0.as_str(), e1.as_str()), (0, 0, "", ""), "{host} {event}");

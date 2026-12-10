@@ -48,7 +48,10 @@ pub fn passwd_home_sized(initial: usize, cap: usize) -> Option<String> {
     })
 }
 
-fn passwd_home_with(size: libc::c_long, initial: usize, cap: usize, mut lookup: impl FnMut(&mut [u8]) -> Result<Option<String>, i32>) -> Option<String> {
+/// The buffer a passwd lookup fills.
+type LookupBuf = [u8];
+
+fn passwd_home_with(size: libc::c_long, initial: usize, cap: usize, mut lookup: impl FnMut(&mut LookupBuf) -> Result<Option<String>, i32>) -> Option<String> {
     let size = usize::try_from(size).ok().filter(|n| *n > 0).unwrap_or(initial).min(cap);
     if size == 0 {
         return None;

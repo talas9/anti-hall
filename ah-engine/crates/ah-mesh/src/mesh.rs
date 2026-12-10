@@ -492,8 +492,8 @@ impl MeshReader {
         Ok(self
             .needs_reply(id)?
             .iter()
-            .filter(|r| !(by_archived && r["sender"].as_str().is_some_and(|s| archived.contains(s))))
-            .filter(|r| !(by_link && r["storeSeq"].as_i64().is_some_and(|q| replied.contains(&q))))
+            .filter(|r| !(by_archived && r.get("sender").and_then(Value::as_str).is_some_and(|s| archived.contains(s))))
+            .filter(|r| !(by_link && r.get("storeSeq").and_then(Value::as_i64).is_some_and(|q| replied.contains(&q))))
             .count() as u64)
     }
 

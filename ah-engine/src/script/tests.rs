@@ -3374,11 +3374,13 @@ fn b_exemption_escapes_substitution_env_prefix_and_cd_chain_pr472() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// GH #270 uncommitted-work guard: a subagent's edit is blocked once its worktree holds 300 uncommitted lines, and allowed again after a commit.
+/// GH #270 uncommitted-work guard: a subagent's edit is blocked once its worktree holds git.max_uncommitted_lines (700, #1297) uncommitted lines, and allowed again after a commit.
 #[test]
 fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it() {
     let h = home("uncommitted");
     let e = env(&h);
+    // past the hard line (git.max_uncommitted_lines, 700 since #1297; it was 300), so the test follows the shipped value
+    let over = defaults::num("git.max_uncommitted_lines") as usize + 100;
     let repo = format!("{h}/repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -3403,12 +3405,12 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     let edit = |agent: Option<&str>| edit_file(agent, None, "a.txt");
     let blocked = |v: Option<Option<Verdict>>| matches!(v, Some(Some(Verdict::Exact(x))) if x.code == 2);
     assert!(!blocked(edit(Some("s1"))), "a clean worktree");
-    std::fs::write(format!("{repo}/big.txt"), "line\n".repeat(400)).unwrap();
-    assert!(!blocked(edit(Some("s1"))), "another agent's 400 untracked lines are not s1's: only files s1 edited count");
+    std::fs::write(format!("{repo}/big.txt"), "line\n".repeat(over)).unwrap();
+    assert!(!blocked(edit(Some("s1"))), "another agent's over-the-line untracked lines are not s1's: only files s1 edited count");
     std::fs::remove_dir_all(format!("{h}/.anti-hall/uncommitted")).unwrap();
     assert!(!blocked(edit(Some("s1"))), "still not s1's after the cache is gone");
     assert!(!blocked(edit_file(Some("s1"), None, "big.txt")), "the first edit of big.txt is judged on the files edited before it");
-    assert!(blocked(edit(Some("s1"))), "s1 has now edited big.txt: its 400 untracked lines count");
+    assert!(blocked(edit(Some("s1"))), "s1 has now edited big.txt: its over-the-line untracked lines count");
     assert!(!blocked(edit_file(Some("s2"), None, "a.txt")), "a second agent in the same tree is not blamed for s1's file");
     assert!(!blocked(edit_file(Some("s1"), Some("anti-hall:ah-mechanic"), "a.txt")), "a mechanic is warned, never blocked");
     assert!(!blocked(edit(None)), "the main session is never judged");
@@ -3419,11 +3421,11 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     let outside = format!("{h}/outside.txt");
     std::fs::write(&outside, "o\n").unwrap();
     assert!(!blocked(edit_file(Some("s3"), None, &outside)), "an outside edit is allowed");
-    std::fs::write(format!("{repo}/in.txt"), "line\n".repeat(400)).unwrap();
+    std::fs::write(format!("{repo}/in.txt"), "line\n".repeat(over)).unwrap();
     assert!(!blocked(edit_file(Some("s3"), None, "in.txt")), "the first edit of in.txt is judged on the files edited before it");
-    assert!(blocked(edit_file(Some("s3"), None, "a.txt")), "400 lines in the repo still count after an outside edit");
+    assert!(blocked(edit_file(Some("s3"), None, "a.txt")), "over-the-line lines in the repo still count after an outside edit");
     // a file a Bash command writes by name counts like an edited one, and Bash itself is never blocked
-    std::fs::write(format!("{repo}/viabash.txt"), "line\n".repeat(400)).unwrap();
+    std::fs::write(format!("{repo}/viabash.txt"), "line\n".repeat(over)).unwrap();
     let bash = |agent: &str, cmd: &str| {
         let p = json!({"tool_name": "Bash", "cwd": repo, "agent_id": agent, "tool_input": {"command": cmd}});
         run_forced("uncommitted-guard", &p, &e)
@@ -3433,18 +3435,18 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     assert!(!blocked(bash("s4", "git commit -am x")), "a commit by Bash is never blocked");
     // the cwd is a SUBDIRECTORY of the repository: the pathspecs are relative to the top, so git must run from the top
     std::fs::create_dir_all(format!("{repo}/sub")).unwrap();
-    std::fs::write(format!("{repo}/sub/s.txt"), "line\n".repeat(400)).unwrap();
+    std::fs::write(format!("{repo}/sub/s.txt"), "line\n".repeat(over)).unwrap();
     let sub = format!("{repo}/sub");
     let in_sub = |file: &str| {
         let p = json!({"tool_name": "Edit", "cwd": sub, "agent_id": "s5", "tool_input": {"file_path": file}});
         run_forced("uncommitted-guard", &p, &e)
     };
     assert!(!blocked(in_sub("s.txt")), "the first edit of sub/s.txt is judged on the files edited before it");
-    assert!(blocked(in_sub("s.txt")), "400 untracked lines under a subdirectory cwd count");
+    assert!(blocked(in_sub("s.txt")), "over-the-line untracked lines under a subdirectory cwd count");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "sub"]);
-    std::fs::write(format!("{repo}/sub/s.txt"), "edit\n".repeat(400)).unwrap();
-    assert!(blocked(in_sub("s.txt")), "400 edited tracked lines under a subdirectory cwd count");
+    std::fs::write(format!("{repo}/sub/s.txt"), "edit\n".repeat(over)).unwrap();
+    assert!(blocked(in_sub("s.txt")), "over-the-line edited tracked lines under a subdirectory cwd count");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 

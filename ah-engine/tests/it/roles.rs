@@ -134,8 +134,11 @@ fn every_skill_has_a_use_when_description_and_the_main_one_points_at_every_area(
             assert!(d.starts_with("description: \"Use when "), "{}: {d}", s.path);
             assert!(s.text.lines().nth(1).unwrap().starts_with("name: "));
         }
+        // the main skill names each area by its bare skill name and states once how a name opens (roles.skill_labels.areas_note)
+        assert!(fam[0].text.contains(&format!("`{}`", skillgen_ref(host, "<skill>"))), "the main skill does not say how to open an area");
         for s in fam.iter().filter(|s| !s.main) {
-            assert!(fam[0].text.contains(&format!("`{}`", skillgen_ref(host, &s.name))), "the main skill does not point at {}", s.name);
+            let bare = s.name.trim_start_matches("anti-hall-");
+            assert!(fam[0].text.contains(&format!("`{bare}`")), "the main skill does not point at {}", s.name);
         }
     }
 }
@@ -204,6 +207,33 @@ fn the_default_matrix_keeps_owner_level_verbs_for_the_main_session() {
 
 fn env(pairs: &[(&str, &str)]) -> RequestEnv {
     RequestEnv::from_pairs(pairs.iter().copied())
+}
+
+/// The scheduler's `auto-rotate` job sends `/clear` to the owner's chat, so it is a main-seat verb (like `mcp-reaper` and
+/// `engine-update`): a caller no harness serves (the daemon-run job) passes, a subagent, a workspace child and an unresolved
+/// session of a serving harness are refused.
+#[test]
+fn auto_rotate_is_a_main_seat_verb_the_unserved_scheduler_caller_may_run() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let verb = "auto-rotate";
+    let row = roles::row(verb).unwrap();
+    assert_eq!(row.roles, ["codex", "main"], "no subagent or child may send /clear to the owner's chat");
+    let plain = env(&[("HOME", "/nonexistent")]);
+    let unserved = ah_engine::harness::detect::RequestHarness::default();
+    assert!(roles::gate_for(verb, &args(&["--json"]), &plain, &unserved, false).is_ok(), "the daemon-run job: no harness serves it");
+    let ws = env(&[("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    assert!(roles::gate_for(verb, &args(&["--json"]), &ws, &unserved, false).is_err(), "a workspace child");
+    let served = |f: &dyn Fn(&mut ah_engine::harness::detect::RequestHarness)| {
+        let mut h = ah_engine::harness::detect::RequestHarness::default();
+        h.name = Some("orca".to_string());
+        h.identity.insert("workspace_id".to_string(), Some("wt-1".to_string()));
+        h.require_resolved_lookup = true;
+        f(&mut h);
+        h
+    };
+    assert!(roles::gate_for(verb, &args(&["--json"]), &plain, &served(&|h| h.role_unresolved = true), false).is_err(), "unresolved");
+    assert!(roles::gate_for(verb, &args(&["--json"]), &plain, &served(&|h| h.is_child = true), false).is_err(), "a harness child");
 }
 
 #[test]
@@ -1988,9 +2018,8 @@ fn an_agent_never_runs_the_global_codex_installer_under_any_harness() {
     let hooks = home.join(ah_engine::bootstrap::LIVE_HOOKS.hook_files[0]);
     let before = std::fs::read_to_string(&hooks).unwrap();
     let run_in = |cwd: &std::path::Path, argv: &[&str], extra: &[(&str, &str)]| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(argv)
-            .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", &home)
             .env("AH_ENGINE_DIR", dir.join("state"))
@@ -2052,16 +2081,15 @@ fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_list
     let old = dir.join("old-plugin");
     std::fs::create_dir_all(&old).unwrap();
     assert!(Command::new("cp").arg("-R").arg(format!("{}/.", installed.display())).arg(&old).status().unwrap().success());
-    let roles_toml = old.join("engine/defaults/roles.toml");
+    let roles_toml = old.join("engine/defaults/roles_owner.toml");
     let text = std::fs::read_to_string(&roles_toml).unwrap();
     let forms = "value = { install-codex = [\"--global\", \"--root\"] }";
     assert!(text.contains(forms));
     let stripped = text.replacen(forms, "value = {}", 1);
     std::fs::write(&roles_toml, stripped).unwrap();
     let agent = |home: &std::path::Path, plugin_root: &std::path::Path| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["install-codex", "--global", "--root", "/tmp/x"])
-            .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", home)
             .env("AH_ENGINE_DIR", &state)
@@ -2120,9 +2148,8 @@ fn a_manifest_mismatch_an_unpinned_record_and_a_missing_record_are_untrusted_for
     let trusted = ah_engine::defaults::render("roles.msg_agent_owner_form", &[("verb", &"install-codex")]);
     let untrusted = ah_engine::defaults::render("roles.msg_agent_owner_form_untrusted", &[("verb", &"install-codex")]);
     let agent = || {
-        let o = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let o = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["install-codex", "--global"])
-            .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", &home)
             .env("AH_ENGINE_DIR", &state)

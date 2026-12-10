@@ -73,6 +73,11 @@ pub fn substitutions(text: &str) -> Vec<String> {
             && c2 == Some('<')
             && let Some(h) = parse_heredoc_at(&s, i, &mut st)
         {
+            // the rest of the opener line (`cat <<EOF \<NL>$(cmd)`, `cat <<'EOF' $(cmd)`) is ordinary command text: its substitutions run
+            let rest: String = s.get(h.opener_end..i + h.opener_len).unwrap_or_default().iter().collect();
+            if !rest.is_empty() {
+                found.extend(substitutions(&rest));
+            }
             if h.quoted {
                 i = h.end;
             } else {
@@ -441,6 +446,29 @@ mod tests {
         "gh issue comment 1 --body \"use \\`git pull --ff-only\\` and \\$(npm test)\" ; echo \\`ls\\`",
         "echo \"`npm test`\" \"$(cargo build)\" '`x`' \\\\`ls`",
     ];
+
+    /// The rest of a heredoc opener line is ordinary command text (also when the line is continued with a backslash-newline, or the
+    /// delimiter is quoted): its substitutions run. The reference walk and the native one read the same.
+    #[test]
+    fn the_substitutions_of_a_heredoc_opener_line_are_found() {
+        for (cmd, want) in [
+            ("cat <<EOF \\\n$(cmd)\nbody\nEOF\n", vec!["cmd"]),
+            ("cat <<'EOF' $(cmd)\n$(not)\nEOF\n", vec!["cmd"]),
+            ("cat <<EOF `one` \\\n`two`\nbody\nEOF\n", vec!["one", "two"]),
+            ("cat <<'EOF'\n$(not)\nEOF\n", vec![]),
+        ] {
+            assert_eq!(substitutions(cmd), want.iter().map(|s| s.to_string()).collect::<Vec<_>>(), "{cmd:?}");
+            assert!(differences(&[cmd.to_string()]).is_empty(), "reference and native agree on {cmd:?}");
+        }
+    }
+
+    /// A `#` right after an emoji: the character before it is half of a surrogate pair, which the script must hand to the host whole
+    /// (the lone half is not valid text there and failed the whole scan).
+    #[test]
+    fn a_comment_mark_after_an_emoji_is_judged_on_the_whole_character() {
+        let cmds = ["cat <<EOF 😀#x\nb\nEOF\n".to_string(), "cat <<EOF a😀 #x\nb\nEOF\n".to_string()];
+        assert!(differences(&cmds).is_empty());
+    }
 
     /// #972 wave 2 (item 2): an escaped backtick or `\$(` is literal text, quoted or not; an unescaped one inside double quotes still
     /// runs (true positive), and nothing inside single quotes does.

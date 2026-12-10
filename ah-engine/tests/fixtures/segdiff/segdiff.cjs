@@ -14,7 +14,14 @@ const vm = require('vm'), fs = require('fs'), os = require('os'), path = require
 
 const pluginDir = process.argv[2];
 const logicDir = path.join(pluginDir, 'engine', 'logic');
-const ctx = vm.createContext({ console, ah: { cfgGen: () => 1, cfg: () => [], env: { get: () => null } } });
+// The one setting the scanner reads is the shipped comment-start regex (command.comment_prev_re): read from the plugin's own file so the
+// shim never drifts from it. `ah.re.test(src, flags, text)` is the host's regex test (a case-insensitive flag is the only one used here).
+const commandToml = fs.readFileSync(path.join(pluginDir, 'engine', 'defaults', 'command.toml'), 'utf8');
+const commentPrev = /\[command\.comment_prev_re\][^[]*?\nvalue = '([^'\n]*)'/.exec(commandToml);
+if (!commentPrev) throw new Error('command.comment_prev_re not found in command.toml');
+const shimCfg = (k) => (k === 'command.comment_prev_re' ? commentPrev[1] : []);
+const shimRe = { test: (src, flags, text) => new RegExp(src, String(flags).indexOf('i') >= 0 ? 'i' : '').test(text) };
+const ctx = vm.createContext({ console, ah: { cfgGen: () => 1, cfg: shimCfg, env: { get: () => null }, re: shimRe } });
 const section = (t, n) => { const m = '// ==== ' + n + ' ====\n', i = t.indexOf(m); if (i < 0) throw new Error('section marker not found: ' + n); const j = t.indexOf('\n// ==== ', i + m.length); return t.slice(i + m.length, j < 0 ? undefined : j); };
 vm.runInContext(section(fs.readFileSync(path.join(logicDir, 'lib/00-core.js'), 'utf8'), '51-shell-scan'), ctx, { filename: 'lib/00-core.js (51-shell-scan)' });
 vm.runInContext(fs.readFileSync(path.join(logicDir, 'git.js'), 'utf8'), ctx, { filename: 'git.js' });

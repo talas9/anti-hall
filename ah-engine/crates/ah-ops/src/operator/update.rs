@@ -662,7 +662,7 @@ fn client_run(rx: &Rx, env: &Env, home: &str, args: &[String], stamp: &Path, now
     if now > 0 && now.saturating_sub(last) < defaults::num("updater.auto_interval_s") {
         return ClientStep::NotDue;
     }
-    if std::fs::write(stamp, format!("{now}\n")).is_err() {
+    if crate::atomic::write(stamp, format!("{now}\n")).is_err() {
         // keep: no stamp means no daily limit, never a reason to skip the check
     }
     let Some((key, registered, latest)) = client_due(rx, env, home) else { return ClientStep::NotDue };

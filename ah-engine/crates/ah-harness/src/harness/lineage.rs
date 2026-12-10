@@ -236,7 +236,7 @@ fn launched_as(l: &Launch, s: &HostArgv) -> bool {
     let options: Vec<Option<regex::Regex>> = s.options.iter().map(|o| whole(o)).collect();
     let args = l.argv.get(1..).unwrap_or_default();
     let opts = args.iter().take_while(|a| options.iter().any(|o| matches(o, a))).count();
-    let rest = &args[opts..];
+    let rest = args.get(opts..).unwrap_or_default();
     let Some(script) = &s.script else { return rest.is_empty() };
     let Some((first, tail)) = rest.split_first() else { return false };
     if !matches(&whole(script), first) {

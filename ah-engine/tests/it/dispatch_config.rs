@@ -13,7 +13,7 @@ struct Env {
     dir: PathBuf,
 }
 
-const POST_BASH: [&str; 9] = [
+const POST_BASH: [&str; 10] = [
     "merge-side-pick:post",
     "git-guard:audit",
     "output-verify-guard",
@@ -23,6 +23,7 @@ const POST_BASH: [&str; 9] = [
     "agent-reminders",
     "advisor-guard:pass",
     "afk-mode:post",
+    "context-pct-writer",
 ];
 
 impl Env {
@@ -138,7 +139,15 @@ fn order_and_max_rules_decide_which_entries_run() {
     );
     assert_eq!(
         e.plan("skipped_max_rules"),
-        ["git-guard:audit", "devswarm-parent-reply-tracker", "devswarm-child-drain", "agent-reminders", "advisor-guard:pass", "afk-mode:post"],
+        [
+            "git-guard:audit",
+            "devswarm-parent-reply-tracker",
+            "devswarm-child-drain",
+            "agent-reminders",
+            "advisor-guard:pass",
+            "afk-mode:post",
+            "context-pct-writer"
+        ],
         "{}",
         e.log()
     );

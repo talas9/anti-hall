@@ -341,7 +341,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	145331	8b62843e107b7657f8d1cb4555fabda1228607c66479b650a34a9910264c6215
+task_guards.toml	145016	3ba0a4ce9d82adb3ab5a1649baba1b522e7641874fecb67b1e8c23d9302eb74b
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2678,17 +2678,13 @@ value = "Task store saved; native window update is pending. Run {skill} to retry
 doc = "Action for the projection failed task-window notice."
 value = "Run {skill} to retry the native window update."
 
-[task_window.what_full_unsaved]
-doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
-value = "window full ({open}/{max}): T-{n} could not be saved to the backlog."
-
-[task_window.instead_full_unsaved]
-doc = "Do instead when the full-window save failed; `{n}` the task."
-value = "keep T-{n} in your own notes and create it again when a window slot frees."
-
 [task_window.what_backlog_unsaved]
 doc = "Block (GH #1331): the task is headed for the backlog (the window has no free slot) and the save failed (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
 value = "T-{n} could not be saved to the backlog store (the write failed; window {open}/{max})."
+
+[task_window.instead_backlog_unsaved]
+doc = "Do instead when the backlog save failed (GH #1331); `{n}` the task."
+value = "keep T-{n} in your own notes and create it again when a window slot frees."
 
 [task_window.what_save_failed_window]
 doc = "Notice (GH #1331): the task has a free window slot, the save to the task store failed, and the create goes through unsaved; `{n}` the task, `{open}` the live window count, `{max}` the window size. Names the cause."

@@ -5,7 +5,7 @@ description: "Use when asking the owner a question, being asked to consult the a
 
 # Questions, advisor and AFK
 
-Questions to the owner, the advisor requirement and AFK mode.
+Questions to the owner, the advisor, AFK mode.
 
 ## Guards
 

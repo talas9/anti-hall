@@ -5,7 +5,7 @@ description: "Use when changing or reading an anti-hall setting or switch, looki
 
 # Settings and Jev
 
-Settings switches, the generated reference and the Jev classifier.
+Settings switches, the generated reference, the Jev classifier.
 
 ## Verbs
 

@@ -5,7 +5,7 @@ description: "Use when checking whether anti-hall works, repairing it, migrating
 
 # Doctor and repair
 
-Health check, repair, migrations and capability scans.
+Health check, repair, migrations, capability scans.
 
 ## Verbs
 

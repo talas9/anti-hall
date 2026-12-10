@@ -133,7 +133,6 @@ transcript_protect.sw	- transcript_protect.record_write: that write to the insta
 task_window.setting	- task_window.format: task subject "..." is not `T-<n> [P<0-3>] title`.
 task_window.setting	- task_window.dup: T-... is already "...".
 task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
-task_window.setting	- task_window.full_unsaved: window full (.../...): T-... could not be saved to the backlog.
 task_window.setting	- task_window.existing: T-... already has a saved native task record.
 task_window.setting	- task_window.live_as: T-... is live as T-....
 task_window.setting	- task_window.ranked: T-... is active; ... task(s) saved in backlog after priority ranking.
@@ -146,6 +145,8 @@ task_window.setting	- task_window.save_failed: T-... could not be saved to the b
 task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet.
 task_window.setting	- task_window.import: resumed list not imported from ....
 task_window.setting	- task_window.backlog_dup: a backlog line already exists (task ...).
+task_window.setting	- task_window.backlog_unsaved: T-... could not be saved to the backlog store (the write failed; window .../...).
+task_window.setting	- task_window.save_failed_window: T-... was not saved to the task store (the write failed; window .../...); the create goes through unsaved.
 	- cache_wait.bash: this call waits ..., past the ...s cache limit: ....
 	- cache_wait.tool: ... waits ... in one call, past the ...s cache limit.
 	- edit_guard.foreign: ... of a new handover outside .anti-hall/handovers/ is not allowed.

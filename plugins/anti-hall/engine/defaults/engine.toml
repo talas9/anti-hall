@@ -1095,8 +1095,12 @@ value = 200
 
 [health.event_text_max]
 doc = "Longest kind, code or detail written to one log line (newlines and tabs become spaces)."
-value = 300
+value = 600
 unit = "chars"
+
+[health.event_text_cut]
+doc = "Appended to an event-log kind, code or detail that health.event_text_max cut, so a truncated line is visible as such."
+value = " [cut]"
 
 [health.spawn_kinds]
 doc = "Event kinds that count as one daemon start for the crash-loop spawn-rate rule (client.spawn_n within client.spawn_window_s): a client's spawn attempt and a service-manager start that won the singleton lock."
@@ -1192,7 +1196,7 @@ value = 8
 
 [health.context_events]
 doc = "Hook events whose output carries `additionalContext`; other events use `systemMessage` when an advisory is merged."
-value = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SubagentStart"]
+value = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SubagentStart", "PostCompact"]
 
 [health.error_codes]
 doc = "Error-code classification: environment-class codes get a plain self-fix hint (a message key); every other code is a permanent failure that asks for an issue."

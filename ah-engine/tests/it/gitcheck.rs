@@ -100,6 +100,17 @@ impl Env {
         last
     }
 
+    /// Start the daemon with a benign call and wait (bounded) until it answers, so the next call is judged by a warm daemon: a held
+    /// cold start exits 2, which [`Env::hook_ev`] takes as the answer.
+    fn warm(&self) {
+        let _ = self.hook("echo warm");
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(20) && !self.up() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(self.up(), "the daemon never answered after the warm-up call");
+    }
+
     fn up(&self) -> bool {
         self.cmd().args(["ctl", "ping"]).output().is_ok_and(|o| o.status.success())
     }
@@ -213,6 +224,7 @@ fn benign_commands_and_other_tools_are_silent_exit_0() {
 #[test]
 fn the_override_hint_names_the_configured_plugin_root() {
     let e = Env::new("root");
+    e.warm(); // a held cold start is not the answer
     let (_, err, code) = e.hook(&format!("git {P} --delete origin b"));
     assert_eq!(code, 2, "{err}");
     // The inline guard is brief; the remedy is the current deliberate contract.
@@ -1958,6 +1970,7 @@ fn every_git_call_real_bash_executes_is_a_live_segment() {
 #[test]
 fn gh_text_values_are_data_not_commands() {
     let e = Env::new("ghtext");
+    e.warm(); // a held cold start (exit 2) would end the helper's retry as if it were the answer
     let g = format!("git {P}");
     for ok in [
         format!("gh issue create --body 'a; {g} -f'"),
