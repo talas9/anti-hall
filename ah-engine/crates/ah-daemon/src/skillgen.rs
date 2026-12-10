@@ -116,10 +116,12 @@ fn main_skill(host: &str) -> Skill {
     let m = defaults::raw("roles.main_skill");
     let mut o = frontmatter(&skill_name(host, m.str_field("name")), m.str_field("description"));
     crate::discard::harmless(writeln!(o, "# anti-hall engine\n\n{}\n", m.str_field("intro"))); // keep: formatting into a String cannot fail
-    crate::discard::harmless(writeln!(o, "## {}\n", label("areas_head"))); // keep: formatting into a String cannot fail
+    crate::discard::harmless(writeln!(o, "## {}\n\n{}\n", label("areas_head"), label("areas_note").replace("{ref}", &skill_ref(host, "<skill>")))); // keep: formatting into a String cannot fail
     for a in sub_areas() {
         let g = area(a);
-        crate::discard::harmless(writeln!(o, "- {} (`{}`): {}", g.str_field("title"), skill_ref(host, g.str_field("skill")), esc(g.str_field("brief")))); // keep: formatting into a String cannot fail
+        let line =
+            label("area_line").replace("{title}", g.str_field("title")).replace("{skill}", g.str_field("skill")).replace("{brief}", &esc(g.str_field("brief")));
+        crate::discard::harmless(writeln!(o, "{line}")); // keep: formatting into a String cannot fail
     }
     crate::discard::harmless(writeln!(o, "\n## {}\n", label("roles_head"))); // keep: formatting into a String cannot fail
     let desc = defaults::raw("roles.describe");
@@ -171,7 +173,7 @@ fn is_rules_area(a: &str) -> bool {
 /// The rules area that lists rule `id`: the one whose `guard_rules.area_prefixes` name the part of the id before its first `.`, else
 /// `guard_rules.area`.
 fn rule_area(id: &str) -> &'static str {
-    let head = id.split('.').next().unwrap_or(id);
+    let head = id.split(defaults::text("guard_rules.id_sep")).next().unwrap_or(id);
     let table = defaults::raw("guard_rules.area_prefixes");
     rules_areas().into_iter().skip(1).find(|a| table.get(a).is_some_and(|p| p.strings().contains(&head))).unwrap_or_else(|| defaults::text("guard_rules.area"))
 }

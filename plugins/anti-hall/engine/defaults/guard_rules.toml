@@ -407,6 +407,10 @@ value = "engine/rule-digest.codex.txt"
 doc = "The hosts a digest is generated for, each from the host's own digest text (a `digest` table by host, or one string for all)."
 value = ["claude", "codex"]
 
+[guard_rules.id_sep]
+doc = "Separator in a rule id between its prefix and the rest (guard_rules.area_prefixes lists the prefixes)."
+value = "."
+
 [guard_rules.setting_sep]
 doc = "Separator of several settings keys in one rule row's setting (each must be on for the rule to be enforced)."
 value = ", "

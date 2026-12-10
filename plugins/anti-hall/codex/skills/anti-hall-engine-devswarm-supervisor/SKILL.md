@@ -5,7 +5,7 @@ description: "Use when tuning or checking the DevSwarm supervisor sweep (auto-ar
 
 # DevSwarm supervisor
 
-Supervisor sweep: auto-archive, pokes, app sync, retention, reconcile.
+Supervisor sweep: auto-archive, pokes, app sync, retention, reconcile, housekeeping.
 
 ## Switches
 

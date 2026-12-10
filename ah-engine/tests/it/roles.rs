@@ -134,8 +134,11 @@ fn every_skill_has_a_use_when_description_and_the_main_one_points_at_every_area(
             assert!(d.starts_with("description: \"Use when "), "{}: {d}", s.path);
             assert!(s.text.lines().nth(1).unwrap().starts_with("name: "));
         }
+        // the main skill names each area by its bare skill name and states once how a name opens (roles.skill_labels.areas_note)
+        assert!(fam[0].text.contains(&format!("`{}`", skillgen_ref(host, "<skill>"))), "the main skill does not say how to open an area");
         for s in fam.iter().filter(|s| !s.main) {
-            assert!(fam[0].text.contains(&format!("`{}`", skillgen_ref(host, &s.name))), "the main skill does not point at {}", s.name);
+            let bare = s.name.trim_start_matches("anti-hall-");
+            assert!(fam[0].text.contains(&format!("`{bare}`")), "the main skill does not point at {}", s.name);
         }
     }
 }
