@@ -1504,7 +1504,16 @@ var shellScan = (function () {
     var p = at;
     while (p >= 2 && cmd.charAt(p - 1) === '\n' && cmd.charAt(p - 2) === '\\' && !escapedAt(p - 2)) p -= 2;
     if (p === 0) return true;
-    return !escapedAt(p - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(p - 1));
+    if (escapedAt(p - 1)) return false;
+    // the character before is a whole code point: half of a surrogate pair cannot cross into the host (it is not valid text there)
+    var prev = cmd.charAt(p - 1), cu = prev.charCodeAt(0);
+    if (cu >= 0xD800 && cu <= 0xDFFF) {
+      var pair = cu >= 0xDC00 && p >= 2 ? cmd.slice(p - 2, p) : '';
+      var hi = pair.length === 2 ? pair.charCodeAt(0) : 0;
+      if (hi < 0xD800 || hi > 0xDBFF) return false;
+      prev = pair;
+    }
+    return ah.re.test(ah.cfg('command.comment_prev_re'), '', prev);
   }
 
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.

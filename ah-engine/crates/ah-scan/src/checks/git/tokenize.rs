@@ -230,6 +230,98 @@ fn find_char(cmd: &[char], c: char, from: usize) -> Option<usize> {
     cmd[from..].iter().position(|&x| x == c).map(|p| p + from)
 }
 
+/// Whether the `#` at `at` starts a shell comment (`commentAt` in lib/00-core.js): the character before it (after the shell deleted every
+/// unescaped backslash-newline pair) matches `command.comment_prev_re` and is not itself escaped.
+fn comment_at(cmd: &[char], at: usize) -> bool {
+    if cmd.get(at) != Some(&'#') {
+        return false;
+    }
+    let escaped_at = |p: usize| cmd.get(..p).unwrap_or_default().iter().rev().take_while(|&&c| c == '\\').count() % 2 == 1;
+    let mut p = at;
+    while p >= 2 && cmd.get(p - 1) == Some(&'\n') && cmd.get(p - 2) == Some(&'\\') && !escaped_at(p - 2) {
+        p -= 2;
+    }
+    if p == 0 {
+        return true;
+    }
+    if escaped_at(p - 1) {
+        return false;
+    }
+    let prev = cmd.get(p - 1).map(char::to_string).unwrap_or_default();
+    crate::checks::guardkit::jsre::config_re("command.comment_prev_re", false).is_some_and(|re| re.is_match(&prev))
+}
+
+/// Whether a quote, `$(` or backtick the opener line `cmd[from..to]` leaves open runs the command on into the next line (`openerLineOpen`
+/// in lib/00-core.js): where the heredoc body starts cannot be told, so none is skipped.
+fn opener_line_open(cmd: &[char], from: usize, to: usize) -> bool {
+    let mut stack: Vec<char> = Vec::new();
+    let mut j = from;
+    while j < to {
+        let Some(&c) = cmd.get(j) else { break };
+        let top = stack.last().copied();
+        if top == Some('S') {
+            if c == '\'' {
+                stack.pop();
+            }
+            j += 1;
+            continue;
+        }
+        if c == '\\' {
+            if j + 1 >= to {
+                return true;
+            }
+            j += 2;
+            continue;
+        }
+        let next = cmd.get(j + 1).copied();
+        if top == Some('D') {
+            if c == '"' {
+                stack.pop();
+            } else if c == '$' && next == Some('(') {
+                stack.push('C');
+                j += 2;
+                continue;
+            } else if c == '`' {
+                stack.push('B');
+            }
+            j += 1;
+            continue;
+        }
+        if c == '#' && comment_at(cmd, j) {
+            break;
+        }
+        if c == '\'' {
+            stack.push('S');
+        } else if c == '"' {
+            stack.push('D');
+        } else if c == '$' && next == Some('(') {
+            stack.push('C');
+            j += 2;
+            continue;
+        } else if c == '$' && next == Some('\'') {
+            let mut k = j + 2;
+            while k < to && cmd.get(k).is_some_and(|&x| x != '\'') {
+                k += if cmd.get(k) == Some(&'\\') { 2 } else { 1 };
+            }
+            if k >= to {
+                return true;
+            }
+            j = k + 1;
+            continue;
+        } else if c == '`' {
+            if top == Some('B') {
+                stack.pop();
+            } else {
+                stack.push('B');
+            }
+        } else if c == ')' && top == Some('C') {
+            stack.pop();
+        }
+        j += 1;
+    }
+    !stack.is_empty()
+}
+
 /// Parse a heredoc opener at `i` without the arithmetic check.
 ///
 /// Mirrors `lib/shell-scan.js` `parseHeredocRaw`.
@@ -315,7 +407,22 @@ pub fn parse_heredoc_raw(cmd: &[char], i: usize) -> Option<Heredoc> {
         return None;
     }
     let opener_end = j;
-    let line_end = match find_char(cmd, '\n', opener_end) {
+    // the shell deletes a backslash-newline before it reads the line, so a continued opener line is one line and the body starts after the
+    // LAST of its physical lines (mirrors `parseHeredocRaw` in lib/00-core.js)
+    let mut next_line = find_char(cmd, '\n', opener_end);
+    while let Some(nl) = next_line {
+        let backslashes = cmd.get(opener_end..nl).unwrap_or_default().iter().rev().take_while(|&&c| c == '\\').count();
+        if backslashes % 2 == 0 {
+            break;
+        }
+        next_line = find_char(cmd, '\n', nl + 1);
+    }
+    if let Some(le) = next_line
+        && opener_line_open(cmd, opener_end, le)
+    {
+        return None;
+    }
+    let line_end = match next_line {
         None => {
             return Some(Heredoc { end: n, opener_len: n - i, opener_end, line_end: None, word, quoted, body: String::new(), terminated: false });
         }
