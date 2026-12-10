@@ -610,7 +610,6 @@ impl Scheduler {
         self.poke(); // the ticker re-plans with the new schedule
     }
 
-    /// Do the job's work within its timeout. `helper_cpu` receives the microseconds of CPU the in-process helper thread used.
     /// Whether a skip of `job` with this `status` and `detail` differs from the job's last recorded result. A job with no work
     /// skips every window with the same reason; the event log takes the first of a run of equal skips and the change back, not
     /// every window (`schedule.log_repeat_skips`).
@@ -618,6 +617,7 @@ impl Scheduler {
         lk(&self.last).get(job).is_none_or(|l| l.result["status"] != status || l.result["detail"] != detail)
     }
 
+    /// Do the job's work within its timeout. `helper_cpu` receives the microseconds of CPU the in-process helper thread used.
     fn perform(&self, spec: &JobSpec, helper_cpu: &AtomicU64) -> Outcome {
         let timeout = Duration::from_millis(spec.timeout_ms);
         if spec.kind == "agent" {

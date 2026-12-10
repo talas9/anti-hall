@@ -1,6 +1,8 @@
 //! The leak sentinel (issue #200): finds a leak by its TREND, long before any limit is reached.
 //!
-//! After warm-up the watchdog samples the footprint, the counted heap and every holder's bytes into a bounded ring. A robust slope
+//! After a short warm-up (`mem.leak_over_soft_warmup_s`) the watchdog samples the footprint, the counted heap and every holder's bytes
+//! into a bounded ring; the trend and the holder plateau test read only the samples taken after the long warm-up (`mem.leak_warmup_s`,
+//! the allocator and caches settling), the at-or-over-soft check reads them all. A robust slope
 //! (the median of all pairwise slopes, Theil-Sen) over the trend window says whether memory keeps climbing: one step after a heavy
 //! event moves few pairwise slopes and leaves the median alone, a steady climb moves all of them. A leak is suspected when
 //!
@@ -84,6 +86,9 @@ pub struct Params {
     pub holder_net_pct: f64,
     /// Time slices of the window whose lowest readings the slope is fitted to (under 2: the raw samples).
     pub floor_buckets: usize,
+    /// Samples older than this (seconds since the epoch) are warm-up: the at-or-over-soft check reads them, the trend and the plateau
+    /// test do not (`mem.leak_warmup_s` after the daemon start; 0 = every sample).
+    pub trend_from_s: u64,
 }
 
 impl Params {
@@ -104,6 +109,7 @@ impl Params {
             holder_floor_buckets: n("mem.leak_holder_floor_buckets") as usize,
             holder_net_pct: n("mem.leak_holder_net_pct") as f64,
             floor_buckets: n("mem.leak_floor_buckets") as usize,
+            trend_from_s: 0,
         }
     }
 }
@@ -251,7 +257,7 @@ fn flagged_holders(ring: &[&Sample], p: &Params) -> Vec<(String, &'static str)> 
         for i in 0..segs {
             let hi = last.t_s.saturating_sub(hw * (segs - 1 - i) as u64);
             let lo = hi.saturating_sub(hw);
-            let seg: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s > lo && s.t_s <= hi).collect();
+            let seg: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s > lo && s.t_s <= hi && s.t_s >= p.trend_from_s).collect();
             let grows = seg.len() >= 3 && theil_sen(&floor_points(&seg, p.holder_floor_buckets, bytes)).is_some_and(|b_per_h| b_per_h >= rate);
             if !grows {
                 every = false;
@@ -277,7 +283,7 @@ fn flagged_holders(ring: &[&Sample], p: &Params) -> Vec<(String, &'static str)> 
 
 /// Judge the ring as of `now_s`.
 pub fn evaluate(ring: &[&Sample], now_s: u64, p: &Params) -> Verdict {
-    let win: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s + p.window_s >= now_s).collect();
+    let win: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s + p.window_s >= now_s && s.t_s >= p.trend_from_s).collect();
     let span_s = match (win.first(), win.last()) {
         (Some(a), Some(b)) => b.t_s - a.t_s,
         _ => 0,
@@ -363,10 +369,12 @@ pub struct Notice {
     pub top: String,
 }
 
-/// Whether a sample is due: the sentinel is on, warm-up is over and `mem.leak_sample_s` has passed.
+/// Whether a sample is due: the sentinel is on, the short warm-up (`mem.leak_over_soft_warmup_s`) is over and `mem.leak_sample_s` has
+/// passed. Sampling starts then so a holder stuck over its soft limit is seen early; the trend waits for `mem.leak_warmup_s` in
+/// [`observe`].
 pub fn due(uptime_s: u64, now_s: u64) -> bool {
     defaults::raw("mem.leak_enabled").as_bool().unwrap_or(false)
-        && uptime_s >= defaults::num("mem.leak_warmup_s")
+        && uptime_s >= defaults::num("mem.leak_over_soft_warmup_s")
         && now_s.saturating_sub(lock().last_sample_s) >= defaults::num("mem.leak_sample_s")
 }
 
@@ -376,10 +384,11 @@ pub fn collect(now_s: u64) -> Sample {
     Sample { t_s: now_s, footprint: crate::limits::mem_kb() * 1024, heap: crate::memstat::heap().live, holders }
 }
 
-/// Add `s` to the ring, judge it, and return the notice due (rate-limited by `mem.leak_renotify_s`).
-pub fn observe(s: Sample) -> Option<Notice> {
+/// Add `s` (taken `uptime_s` after the daemon start) to the ring, judge it, and return the notice due (rate-limited by
+/// `mem.leak_renotify_s`). Samples from the first `mem.leak_warmup_s` count only for the at-or-over-soft check.
+pub fn observe(s: Sample, uptime_s: u64) -> Option<Notice> {
     let now_s = s.t_s;
-    let p = Params::from_defaults();
+    let p = Params { trend_from_s: now_s.saturating_sub(uptime_s).saturating_add(defaults::num("mem.leak_warmup_s")), ..Params::from_defaults() };
     let mut st = lock();
     st.last_sample_s = now_s;
     st.ring.push_back(s);

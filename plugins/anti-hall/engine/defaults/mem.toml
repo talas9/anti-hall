@@ -542,8 +542,14 @@ value = "memory: {holder} over its hard limit ({usage} over {limit} bytes) for {
 doc = "Run the leak sentinel (trend detection on footprint, heap and every holder). Detection and evidence only: it never restarts or kills anything."
 value = true
 
+[mem.leak_over_soft_warmup_s]
+doc = "Seconds after daemon start before the leak sentinel's first sample. From then a holder at or over its own soft limit for mem.leak_holder_over_samples samples is flagged; that check never read warm-up as a leak, so it does not wait for mem.leak_warmup_s."
+value = 600
+min = 0
+unit = "s"
+
 [mem.leak_warmup_s]
-doc = "Seconds after daemon start before the first sample. Warm-up is not a leak: compiling the shipped patterns, loading the checks, filling the caches to their working size and the allocator settling its retained pages. On the live daemon (0.3.54, jemalloc) the footprint floor rose from 150-181 MB to about 188 MB over the first 1 to 1.5 hours and then held flat for 20 hours; with 600 s the first trend windows took that rise for a leak (two false notices, at 1.7 and 2.0 hours of uptime)."
+doc = "Seconds after daemon start before a sample counts for the trend (footprint and heap) and the holder plateau test; earlier samples count only for the at-or-over-soft check (mem.leak_over_soft_warmup_s). Warm-up is not a leak: compiling the shipped patterns, loading the checks, filling the caches to their working size and the allocator settling its retained pages. On the live daemon (0.3.54, jemalloc) the footprint floor rose from 150-181 MB to about 188 MB over the first 1 to 1.5 hours and then held flat for 20 hours; with 600 s the first trend windows took that rise for a leak (two false notices, at 1.7 and 2.0 hours of uptime)."
 value = 5400
 min = 0
 unit = "s"

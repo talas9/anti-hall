@@ -2495,10 +2495,11 @@ fn watchdog(sh: Arc<Shared>) {
 /// the impact. Detection only: nothing is restarted or killed.
 fn leak_sentinel(sh: &Arc<Shared>) {
     let now_s = health::now_ms() / 1000;
-    if !crate::mem::leak::due(sh.started.elapsed().as_secs(), now_s) {
+    let uptime_s = sh.started.elapsed().as_secs();
+    if !crate::mem::leak::due(uptime_s, now_s) {
         return;
     }
-    let Some(n) = crate::mem::leak::observe(crate::mem::leak::collect(now_s)) else { return };
+    let Some(n) = crate::mem::leak::observe(crate::mem::leak::collect(now_s), uptime_s) else { return };
     let line = match crate::mem::leak::write_evidence(sh.memory_with_ledger(), health::now_ms()) {
         Ok(p) => format!("{} [{}]", n.text, p.display()),
         Err(e) => defaults::render("mem.leak_msg_evidence_failed", &[("text", &n.text), ("err", &e)]),

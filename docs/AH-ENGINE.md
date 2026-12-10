@@ -450,8 +450,9 @@ counts and the global totals under `memory.budgets`. A guard test (`tests/it/mem
 build when a long-lived collection appears outside `src/mem` without a stated bound. Helper-process output is cut at
 `mem.proc_output_max_bytes`.
 The leak sentinel (`mem.leak_*`, issue #200) reports a suspected leak from the trend of the footprint, the heap and each holder; it
-starts sampling `mem.leak_warmup_s` (5400 s) after the daemon starts, because the first hour or so is warm-up (caches filling, the
-allocator settling its retained pages), not a leak. A holder counts as never plateauing only when the floor of each of its last
+starts sampling `mem.leak_over_soft_warmup_s` (600 s) after the daemon starts, when a holder stuck at or over its own soft limit is
+already flagged; the footprint and heap trend and the holder plateau test count only samples from `mem.leak_warmup_s` (5400 s) on,
+because the first hour or so is warm-up (caches filling, the allocator settling its retained pages), not a leak. A holder counts as never plateauing only when the floor of each of its last
 `mem.leak_holder_windows` windows climbs (`mem.leak_holder_floor_buckets`) and its floor also rises from the first window to the last
 (`mem.leak_holder_net_pct`): an interpreter or cache that refills and falls back is not flagged. The sentinel is shared by the Claude
 plugin and the Codex port (one daemon).
