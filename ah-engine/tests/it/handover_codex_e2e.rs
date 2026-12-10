@@ -579,6 +579,7 @@ fn a_stale_or_foreign_handover_is_one_reference_line() {
         assert_eq!((code, err.as_str()), (0, ""), "{name}");
         assert!(out.contains(&*h.to_string_lossy()) && out.contains("stale/other session, reference only"), "{name}: {out}");
         assert!(!out.contains("RUN-THE-NEXT-THING") && !out.contains("RULE-NEVER-FORCE-PUSH") && !out.contains("supersedes") && !out.contains("READ-BACK"), "{name}: {out}");
+        assert!(!e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists() && !e.dir.join("home/.anti-hall/handover-resume-state-sess-2.json").exists(), "{name}: no verification marker");
     }
 }
 
@@ -591,7 +592,7 @@ fn handover_resume_points_at_the_newest_handover() {
     let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
     assert_eq!((code, err.as_str()), (0, ""));
     assert!(out.contains("stale/other session, reference only") && out.contains(&*h.to_string_lossy()) && !out.contains("NODE-RAN"), "{out}");
-    assert!(e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists());
+    assert!(!e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists(), "a reference-only line leaves no verification marker");
     let (_, out, _) = e.run_daemon("SessionStart", "handover-resume", &p, &[]);
     e.stop();
     assert!(out.contains("stale/other session, reference only") && !out.contains("NODE-RAN"), "{out}");

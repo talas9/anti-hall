@@ -165,7 +165,8 @@ function decide(p) {
   var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home)) : hrStale(found);
   // a fresh handover of this session makes the mechanical snapshot noise: it is still written, just not advertised
   if (snap && !ownFresh) ctx += '\n\n' + hrR(snap.mtimeMs > found.mtimeMs ? 'codex_handover.snap_newer' : 'codex_handover.snap_older', { path: snap.filePath });
-  if (rawSid) {
+  // the verification rail (tasklist-guard) follows only a resume that injected the handover's own state; a reference-only line asks for nothing to verify
+  if (rawSid && ownFresh) {
     try { ah.state.writeAtomic(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + ho.sanitize(rawSid) + '.json', JSON.stringify({ handoverFile: found.filePath, ts: now })); } catch (e) { /* the verification rail just stays inactive */ }
   }
   if (rot) hrConsumeRotation(rot, now);
