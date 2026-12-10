@@ -260,6 +260,8 @@ fn same_input_switch_off_names_the_child_byte_identical() {
         if explicit_off {
             e.settings(false);
         }
+        // a fresh usage reading: without one the turn also carries the once-per-state usage-source notice, which is not the recorded text
+        crate::common::fresh_usage(&e.dir.join("home"));
         let wt = e.worktree(false);
         e.summary(&wt, 3, "urgent", true);
         e.archive(&wt);

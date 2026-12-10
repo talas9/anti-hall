@@ -65,8 +65,12 @@ fn replay(sc: &Value, clock: &Value, hook: &str, base: &Path, n: usize, now: u64
             std::fs::create_dir_all(&dir).unwrap();
             let f = dir.join("sess1.md");
             std::fs::write(&f, "progress\n").unwrap();
+            // a stale file predates the work the transcript shows: the guard compares its mtime with the last work line's own timestamp
+            // (`tlFresh`), and the corpus transcripts carry fixed 2026-10-29 timestamps, so "stale" is measured from the transcript's first
+            // instant, never from the wall clock (from `now` alone the file turned fresh once now passed that instant plus `stale_age_s`)
+            let anchor = transcript_first_secs(sc).map_or(now, |t| t.min(now));
             let age = if kind == "stale" { clock["stale_age_s"].as_u64().unwrap() } else { 0 };
-            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now - age);
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(if kind == "stale" { anchor } else { now } - age);
             std::fs::File::options().write(true).open(&f).unwrap().set_modified(at).unwrap();
         }
     }
@@ -103,6 +107,24 @@ fn replay(sc: &Value, clock: &Value, hook: &str, base: &Path, n: usize, now: u64
     ah_engine::script::host::set_clock(None);
     let t = text_of(&v);
     (classify(v), t.chars().take(300).collect())
+}
+
+/// The earliest `timestamp` (UTC seconds) of the scenario's transcript lines, `None` when none parses.
+fn transcript_first_secs(sc: &Value) -> Option<u64> {
+    sc["lines"].as_array()?.iter().filter_map(|l| l["timestamp"].as_str().and_then(iso_secs)).min()
+}
+
+/// `YYYY-MM-DDTHH:MM:SS...` as UTC seconds (days-from-civil), so the test needs no date crate.
+fn iso_secs(t: &str) -> Option<u64> {
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, m, d, hh, mm, ss) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hh * 3_600 + mm * 60 + ss).ok()
 }
 
 /// The UTC date of `secs` as YYYY-MM-DD (civil-from-days), so the test needs no date crate.
