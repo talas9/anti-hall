@@ -11,3 +11,7 @@ workspace = true
 [dependencies]
 # the record is JSON; the engine and the thin client both already carry serde_json
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# tests/common/testtmp.rs (shared scratch-dir sweep) registers an atexit hook
+libc = { workspace = true }

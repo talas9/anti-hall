@@ -189,6 +189,7 @@ dependencies = [
 name = "ah-installrec"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "serde_json",
 ]
 

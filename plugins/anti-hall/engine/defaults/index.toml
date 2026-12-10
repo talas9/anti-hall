@@ -57,6 +57,7 @@ files = [
     "inference.toml",
     "devswarm_role.toml",
     "roles.toml",
+    "roles_owner.toml",
     "owner_force.toml",
     "primary_proof.toml",
     "lane_waste.toml",

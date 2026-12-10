@@ -205,6 +205,7 @@
   "engine/defaults/resource_watch.toml",
   "engine/defaults/response_guards.toml",
   "engine/defaults/roles.toml",
+  "engine/defaults/roles_owner.toml",
   "engine/defaults/routine.toml",
   "engine/defaults/schedules.toml",
   "engine/defaults/script.toml",

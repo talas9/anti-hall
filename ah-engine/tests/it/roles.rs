@@ -2081,7 +2081,7 @@ fn an_untrusted_gate_refuses_the_global_codex_installer_whatever_the_config_list
     let old = dir.join("old-plugin");
     std::fs::create_dir_all(&old).unwrap();
     assert!(Command::new("cp").arg("-R").arg(format!("{}/.", installed.display())).arg(&old).status().unwrap().success());
-    let roles_toml = old.join("engine/defaults/roles.toml");
+    let roles_toml = old.join("engine/defaults/roles_owner.toml");
     let text = std::fs::read_to_string(&roles_toml).unwrap();
     let forms = "value = { install-codex = [\"--global\", \"--root\"] }";
     assert!(text.contains(forms));

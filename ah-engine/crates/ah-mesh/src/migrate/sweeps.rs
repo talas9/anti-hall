@@ -557,7 +557,7 @@ mod tests {
     /// only). An old one goes, a fresh one (a write that may still be running) and the readings themselves stay.
     #[test]
     fn the_context_pct_scratch_sweep_removes_old_temp_files_only() {
-        let home = std::env::temp_dir().join(format!("ah-sweep-1299-{}", std::process::id()));
+        let home = crate::testtmp::path(format!("ah-sweep-1299-{}", std::process::id()));
         let dir = home.join(defaults::text("paths.base_dir")).join("context-pct");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let old = dir.join("s1.json.1.abcd1234.tmp");

@@ -1018,7 +1018,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	25932	38d783a1df21c215f871da20b99f7f1e094ce9b13d7114b3dcb0221f48f5e4e1
+harness/orca.toml	26592	196b87bb0305a435fb5071903ac17d66dd65b8ea37b6ec4e30c08e3ac1e2ad9b
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1275,6 +1275,14 @@ resolve.session_id = { op = "agent.list", args = { worktree = "{id}" }, matches 
 # Queued delivery only. --now steers an active turn and must never be used.
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
+[ops."session.poke"]
+# The native wake (agent_tracker.chat_wake): the caller has already picked the one chat to wake (by its mailbox, through `workspace.ps`
+# or `agent.list`) and passes its full selector (`orca_session_id:<chat id>`), so nothing is resolved here, unlike `workspace.poke`
+# (a workspace id, resolved to the workspace's only chat). Queued delivery only: --now steers an active turn and must never be used.
+target = "{id}"
+argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
 [ops."session.clear"]
 # T-321 auto-rotate: clear the session's OWN chat. The caller passes the full selector (`orca_session_id:<own chat id>`, prefix from
 # agent_tracker.chat_wake.chat_prefix), never another id. `/clear` is queued behind a running turn (no --now: the deny list refuses it),
@@ -1392,7 +1400,7 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3594	06e0d3c89028e5f4d8e19173ea8641a0947ccf3d532b897f1b41a79b26a1f49e
+harness_ops.toml	3669	3eef1260043f1ddd756bcc7a46fdbe97470c6c56afa14c0e15ba7c70e3e69ec3
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
@@ -1400,7 +1408,7 @@ harness_ops.toml	3594	06e0d3c89028e5f4d8e19173ea8641a0947ccf3d532b897f1b41a79b26
 
 [harness_ops.ops]
 doc = "Per uniform op (`by_harness` overrides the class for the named host): `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
-value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "proof.root" = { class = "read", target = true }, "proof.daemon" = { class = "read" }, "proof.app" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", by_harness = { orca = "owner_destructive" }, auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.clear" = { class = "soft_write", auto = ["rotate"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
+value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "proof.root" = { class = "read", target = true }, "proof.daemon" = { class = "read" }, "proof.app" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", by_harness = { orca = "owner_destructive" }, auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.clear" = { class = "soft_write", auto = ["rotate"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."

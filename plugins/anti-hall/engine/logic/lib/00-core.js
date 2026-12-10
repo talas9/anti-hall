@@ -924,6 +924,7 @@ var roles = {
   },
   // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
   agentOwnerForm: function (verb, args) {
+    // the key lives in roles_owner.toml, which the pristine copy carries, so it is always readable (no fallback needed here)
     var forms = ah.cfg('roles.agent_owner_forms');
     if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
     var flags = forms[verb];
@@ -1466,6 +1467,14 @@ var shellScan = (function () {
     }
     if (!word.join('')) return null;
     var openerEnd = j, lineEnd = cmd.indexOf('\n', openerEnd);
+    // the shell deletes a backslash-newline before it reads the line, so a continued opener line (`cat <<'EOF' \<NL>> notes.md`) is one
+    // line and the body starts after the LAST of its physical lines (bash: the next line is the redirect, the body follows it)
+    while (lineEnd > 0) {
+      var bs = 0;
+      while (lineEnd - 1 - bs >= openerEnd && cmd[lineEnd - 1 - bs] === '\\') bs++;
+      if (bs % 2 === 0) break;
+      lineEnd = cmd.indexOf('\n', lineEnd + 1);
+    }
     // a quote, `$(` or backtick the rest of the opener line leaves open runs the command on into the next line: where the body starts
     // cannot be told, so no body is skipped (fail closed)
     if (lineEnd !== -1 && openerLineOpen(cmd, openerEnd, lineEnd)) return null;
@@ -1493,7 +1502,16 @@ var shellScan = (function () {
     var p = at;
     while (p >= 2 && cmd.charAt(p - 1) === '\n' && cmd.charAt(p - 2) === '\\' && !escapedAt(p - 2)) p -= 2;
     if (p === 0) return true;
-    return !escapedAt(p - 1) && ah.re.test(ah.cfg('command.comment_prev_re'), '', cmd.charAt(p - 1));
+    if (escapedAt(p - 1)) return false;
+    // the character before is a whole code point: half of a surrogate pair cannot cross into the host (it is not valid text there)
+    var prev = cmd.charAt(p - 1), cu = prev.charCodeAt(0);
+    if (cu >= 0xD800 && cu <= 0xDFFF) {
+      var pair = cu >= 0xDC00 && p >= 2 ? cmd.slice(p - 2, p) : '';
+      var hi = pair.length === 2 ? pair.charCodeAt(0) : 0;
+      if (hi < 0xD800 || hi > 0xDBFF) return false;
+      prev = pair;
+    }
+    return ah.re.test(ah.cfg('command.comment_prev_re'), '', prev);
   }
 
   // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
@@ -1554,38 +1572,40 @@ var shellScan = (function () {
   // body: its text is normalised like code (fail closed).
   function normalize(cmd) {
     if (typeof cmd !== 'string' || cmd.indexOf('\\\n') < 0) return cmd;
-    var n = cmd.length, out = '', i = 0, stack = [], pend = [];
+    var n = cmd.length, acc = '', parts = [], i = 0, stack = [], pend = [];
+    // the text so far, built from pieces (QuickJS copies a whole string on every `+=`); read only where the scanner needs it as one string
+    function cur() { if (parts.length) { acc += parts.join(''); parts = []; } return acc; }
     while (i < n) {
       var c = cmd[i], c2 = cmd[i + 1], top = stack[stack.length - 1], e;
       if (c === '\\') {
         if (c2 === '\n') { i += 2; continue; }
-        out += c2 === undefined ? c : c + c2; i += 2; continue;
+        parts.push(c2 === undefined ? c : c + c2); i += 2; continue;
       }
       if (top === 'D') {
         if (c === '"') stack.pop();
-        else if (c === '$' && c2 === '(') { stack.push('C'); out += '$('; i += 2; continue; }
-        out += c; i++; continue;
+        else if (c === '$' && c2 === '(') { stack.push('C'); parts.push('$('); i += 2; continue; }
+        parts.push(c); i++; continue;
       }
-      if (c === "'") { e = cmd.indexOf("'", i + 1); e = e < 0 ? n : e + 1; out += cmd.slice(i, e); i = e; continue; }
+      if (c === "'") { e = cmd.indexOf("'", i + 1); e = e < 0 ? n : e + 1; parts.push(cmd.slice(i, e)); i = e; continue; }
       if (c === '$' && c2 === "'") {
         var k = i + 2;
         while (k < n && cmd[k] !== "'") k += cmd[k] === '\\' ? 2 : 1;
-        e = Math.min(k + 1, n); out += cmd.slice(i, e); i = e; continue;
+        e = Math.min(k + 1, n); parts.push(cmd.slice(i, e)); i = e; continue;
       }
-      if (c === '"') { stack.push('D'); out += c; i++; continue; }
-      if (c === '$' && c2 === '(') { stack.push('C'); out += '$('; i += 2; continue; }
-      if (c === '(') { stack.push('C'); out += c; i++; continue; }
-      if (c === ')') { if (top === 'C') stack.pop(); out += c; i++; continue; }
-      if (c === '#' && commentAt(out + '#', out.length)) {
-        e = cmd.indexOf('\n', i); e = e < 0 ? n : e; out += cmd.slice(i, e); i = e; continue;
+      if (c === '"') { stack.push('D'); parts.push(c); i++; continue; }
+      if (c === '$' && c2 === '(') { stack.push('C'); parts.push('$('); i += 2; continue; }
+      if (c === '(') { stack.push('C'); parts.push(c); i++; continue; }
+      if (c === ')') { if (top === 'C') stack.pop(); parts.push(c); i++; continue; }
+      if (c === '#' && commentAt(cur() + '#', cur().length)) {
+        e = cmd.indexOf('\n', i); e = e < 0 ? n : e; parts.push(cmd.slice(i, e)); i = e; continue;
       }
-      if (c === '<' && c2 === '<' && !inArithmeticAt(out, out.length)) {
+      if (c === '<' && c2 === '<' && !inArithmeticAt(cur(), cur().length)) {
         var h = parseHeredocRaw(cmd, i);
-        if (h) { pend.push({ word: h.word, dash: h.dashStrip }); out += cmd.slice(i, h.openerEnd); i = h.openerEnd; continue; }
-        out += '<<'; i += 2; continue;
+        if (h) { pend.push({ word: h.word, dash: h.dashStrip }); parts.push(cmd.slice(i, h.openerEnd)); i = h.openerEnd; continue; }
+        parts.push('<<'); i += 2; continue;
       }
       if (c === '\n' && pend.length > 0) {
-        out += c; i++;
+        parts.push(c); i++;
         for (var p = 0; p < pend.length && i < n; p++) {
           var idx = i, end = -1;
           while (idx <= n) {
@@ -1595,13 +1615,13 @@ var shellScan = (function () {
             idx = nl + 1;
           }
           if (end === -1) break; // no terminator: not a body we can place, so it stays code
-          out += cmd.slice(i, end); i = end;
+          parts.push(cmd.slice(i, end)); i = end;
         }
         pend = []; continue;
       }
-      out += c; i++;
+      parts.push(c); i++;
     }
-    return out;
+    return cur();
   }
 
   // The texts a guard that decides a hold or deny reads: a fail-closed UNION OF READINGS, so a context the scanner misjudges in one reading
@@ -2776,6 +2796,9 @@ function extractSubstitutionsJs(s) {
     if (!inSingle && !inDouble && c === '<' && c2 === '<') {
       const parsed = parseHeredocAt(s, i);
       if (parsed) {
+        // the rest of the opener line (`cat <<EOF \<NL>$(cmd)`, `cat <<'EOF' $(cmd)`) is ordinary command text: its substitutions run
+        const rest = s.slice(parsed.openerEnd, i + parsed.openerText.length);
+        if (rest) for (const x of extractSubstitutionsJs(rest)) found.push(x);
         if (parsed.quoted) {
           i = parsed.end;
         } else {

@@ -393,7 +393,17 @@ fn detached_output(cmd: &std::process::Command, terminal: bool) -> std::process:
     // `engine_command` clears and then sets only the allowed host variables), so start the shell empty and carry those over, or an agent
     // harness running this suite would leak its variables into a "human" or "daemon" call
     let mut sh = std::process::Command::new("sh");
-    sh.env_clear().arg("-c").arg(script).arg("sh").arg(&out).arg(&err).arg(&code).arg(cmd.get_program()).args(cmd.get_args());
+    // the cleared shell has no inherited plugin root either; the command's own variables below still override this one
+    sh.env_clear()
+        .env("AH_ENGINE_PLUGIN_ROOT", plugin_root())
+        .arg("-c")
+        .arg(script)
+        .arg("sh")
+        .arg(&out)
+        .arg(&err)
+        .arg(&code)
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
     // a human at a terminal holds a controlling terminal; the detached shell cannot, so the test-build seam stands for it (a daemon-shaped
     // call, which has none, is run through `Command` directly and never sets this)
     if terminal {

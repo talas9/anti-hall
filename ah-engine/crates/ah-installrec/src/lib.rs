@@ -12,6 +12,11 @@
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
+/// Unit tests only: scratch dirs swept at process exit (one shared file with the facade and the test crates).
+#[cfg(test)]
+#[path = "../../../tests/common/testtmp.rs"]
+mod testtmp;
+
 /// The names the record lives under, supplied by the caller.
 #[derive(Debug, Clone, Copy)]
 pub struct Names<'a> {
@@ -368,7 +373,7 @@ mod tests {
     const N: Names = Names { file: "rec.json", root_field: "root", tmp_suffix: ".part" };
 
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("ah-installrec-{tag}-{}", std::process::id()));
+        let d = crate::testtmp::path(format!("ah-installrec-{tag}-{}", std::process::id()));
         std::fs::remove_dir_all(&d).ok();
         d
     }
