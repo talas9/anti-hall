@@ -105,7 +105,7 @@ Details and every setting: [PRIVACY.md](PRIVACY.md).
 
 ## Orca panel (optional)
 
-If you use Orca, [`orca-plugin/`](orca-plugin/README.md) adds a read-only anti-hall panel to its sidebar: engine health and version, what needs you, agents, guard blocks, mesh inbox and settings. It runs only `ah-engine … --json` forms the engine's own registry marks read-only (a test checks each), never the updater. It changes no setting and sends, acknowledges or decides nothing: a change is a command you copy. It reads the same local engine for Claude Code and Codex sessions. Load it with `orca plugin dev load orca-plugin`.
+If you use Orca, [`orca-plugin/`](orca-plugin/README.md) adds a read-only anti-hall panel to its sidebar: engine health and version, what needs you, agents, guard blocks, mesh inbox and settings. It runs only `ah-engine … --json` forms the engine's own registry marks read-only (a test checks each), never the updater. It changes no setting and sends, acknowledges or decides nothing: a change is a command you copy. It reads the same local engine for Claude Code and Codex sessions. Install it from its own repository, [talas9/orca-anti-hall](https://github.com/talas9/orca-anti-hall) (until it is listed in an Orca catalog): `git clone https://github.com/talas9/orca-anti-hall && cd orca-anti-hall && orca plugin dev load .`. From an anti-hall checkout, `orca plugin dev load orca-plugin` loads the same code.
 
 ## Documentation
 

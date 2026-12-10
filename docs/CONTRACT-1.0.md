@@ -13,9 +13,9 @@ right and this document gets a fix.
 | Settings keys | 333 in 21 sections | `plugins/anti-hall/engine/defaults/settings_cli.toml` |
 | `ah-hook mesh` verbs | 47 | `ah-hook mesh` (the `run()` switch; `help` lists it) |
 | Other user-facing CLIs | 6 | `settings.js`, `doctor.js`, `update.js`, `migrate-state.js`, `capability-scan.js` |
-| Hook scripts | 62 (70 registrations, 11 events) | `plugins/anti-hall/hooks/hooks.registry.json` (`hooks.json` itself is one thin trigger per event, generated from the engine's dispatch table) |
-| Codex hook scripts | 44 (47 registrations, 6 events) | `plugins/anti-hall/codex/hooks/hooks.registry.json` (`hooks.json`: one thin trigger per event) |
-| Skills | 29 Claude, 32 Codex | `plugins/anti-hall/skills/`, `plugins/anti-hall/codex/skills/` |
+| Hook scripts | 91 (119 registrations, 13 events; re-counted at 0.312.0) | `plugins/anti-hall/hooks/hooks.registry.json` (`hooks.json` itself is one thin trigger per event, generated from the engine's dispatch table) |
+| Codex hook scripts | 68 (82 registrations, 8 events; re-counted at 0.312.0) | `plugins/anti-hall/codex/hooks/hooks.registry.json` (`hooks.json`: one thin trigger per event) |
+| Skills | 38 Claude, 41 Codex (re-counted at 0.312.0) | `plugins/anti-hall/skills/`, `plugins/anti-hall/codex/skills/` |
 
 ## 1. Settings keys
 
@@ -147,8 +147,8 @@ and so does the `unknown command:` error, so neither can drift from the dispatch
 each with `--apply`); their names are stable, their report text is not.
 `update.js --post-pull-only` is an internal re-exec handshake, not a public flag.
 
-**Skill names** are stable too: `/anti-hall:<name>` for the 29 Claude skills and
-`anti-hall-<name>` for the 32 Codex skills. Renaming or removing one is MAJOR.
+**Skill names** are stable too: `/anti-hall:<name>` for the 38 Claude skills and
+`anti-hall-<name>` for the 41 Codex skills. Renaming or removing one is MAJOR.
 
 ## 3. Hook contracts
 

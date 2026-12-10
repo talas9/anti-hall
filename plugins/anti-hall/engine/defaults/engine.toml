@@ -1094,7 +1094,7 @@ doc = "Lines kept when the event log is trimmed."
 value = 200
 
 [health.event_text_max]
-doc = "Longest kind, code or detail written to one log line (newlines and tabs become spaces)."
+doc = "Longest kind, code or detail written to one log line (newlines and tabs become spaces). A longer value is cut to this length and gets health.event_text_cut appended, so the default \" [cut]\" marker adds up to 6 chars past it."
 value = 600
 unit = "chars"
 

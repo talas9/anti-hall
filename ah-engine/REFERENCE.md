@@ -755,7 +755,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `health.diag_lines` | `8` |  |  | Event-log lines included in the diagnostic block of a permanent-failure advisory. |
 | `health.error_codes` | `3 entries, 3 entries, 3 entries, 3 entries, 3 entries` |  |  | Error-code classification: environment-class codes get a plain self-fix hint (a message key); every other code is a permanent failure that asks for an issue. |
 | `health.event_text_cut` | ` [cut]` |  |  | Appended to an event-log kind, code or detail that health.event_text_max cut, so a truncated line is visible as such. |
-| `health.event_text_max` | `600` |  | chars | Longest kind, code or detail written to one log line (newlines and tabs become spaces). |
+| `health.event_text_max` | `600` |  | chars | Longest kind, code or detail written to one log line (newlines and tabs become spaces). A longer value is cut to this length and gets health.event_text_cut appended, so the default " [cut]" marker adds up to 6 chars past it. |
 | `health.exit_detail_clean` | `drained` |  |  | Detail text of a clean exit that had no recorded drain cause. |
 | `health.exit_detail_crashloop` | `crash-loop breaker tripped; supervised start declined` |  |  | Detail text of the exit row written when a supervised start is refused because the crash-loop breaker is tripped. |
 | `health.exit_detail_max` | `160` |  |  | Maximum characters of an exit row's detail text. |
