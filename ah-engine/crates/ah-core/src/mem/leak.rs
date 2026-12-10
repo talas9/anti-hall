@@ -1,12 +1,15 @@
 //! The leak sentinel (issue #200): finds a leak by its TREND, long before any limit is reached.
 //!
-//! After warm-up the watchdog samples the footprint, the counted heap and every holder's bytes into a bounded ring. A robust slope
+//! After a short warm-up (`mem.leak_over_soft_warmup_s`) the watchdog samples the footprint, the counted heap and every holder's bytes
+//! into a bounded ring; the trend and the holder plateau test read only the samples taken after the long warm-up (`mem.leak_warmup_s`,
+//! the allocator and caches settling), the at-or-over-soft check reads them all. A robust slope
 //! (the median of all pairwise slopes, Theil-Sen) over the trend window says whether memory keeps climbing: one step after a heavy
 //! event moves few pairwise slopes and leaves the median alone, a steady climb moves all of them. A leak is suspected when
 //!
 //! * the footprint or the heap climbs faster than `mem.leak_slope_mb_per_h` over the whole window and the newer half of the window
 //!   still climbs (it did not flatten), or
-//! * a holder stays at or over its own soft limit, or grows in each of several consecutive windows (never plateaus).
+//! * a holder stays at or over its own soft limit, or grows in each of several consecutive windows and its floor rises across them
+//!   (never plateaus).
 //!
 //! The slope is fitted to the series' FLOOR, not its raw samples: the window is cut into `mem.leak_floor_buckets` time slices and each
 //! keeps its lowest reading. A daemon that works in bursts (interpreters grow to their working size while hooks run and fall back
@@ -77,8 +80,15 @@ pub struct Params {
     pub holder_window_s: u64,
     /// KB/h a holder must grow by in each of them.
     pub holder_slope_kb_per_h: f64,
+    /// Time slices of each plateau window whose lowest readings its slope is fitted to (under 2: the raw samples).
+    pub holder_floor_buckets: usize,
+    /// Percent of `holder_slope_kb_per_h` the holder's floor must rise by, per hour, from its first plateau window to its last (0: off).
+    pub holder_net_pct: f64,
     /// Time slices of the window whose lowest readings the slope is fitted to (under 2: the raw samples).
     pub floor_buckets: usize,
+    /// Samples older than this (seconds since the epoch) are warm-up: the at-or-over-soft check reads them, the trend and the plateau
+    /// test do not (`mem.leak_warmup_s` after the daemon start; 0 = every sample).
+    pub trend_from_s: u64,
 }
 
 impl Params {
@@ -96,7 +106,10 @@ impl Params {
             holder_windows: n("mem.leak_holder_windows") as usize,
             holder_window_s: n("mem.leak_holder_window_s"),
             holder_slope_kb_per_h: n("mem.leak_holder_slope_kb_per_h") as f64,
+            holder_floor_buckets: n("mem.leak_holder_floor_buckets") as usize,
+            holder_net_pct: n("mem.leak_holder_net_pct") as f64,
             floor_buckets: n("mem.leak_floor_buckets") as usize,
+            trend_from_s: 0,
         }
     }
 }
@@ -178,11 +191,6 @@ pub fn theil_sen(pts: &[(f64, f64)]) -> Option<f64> {
     Some(if slopes.len() % 2 == 1 { slopes[m] } else { (slopes[m - 1] + slopes[m]) / 2.0 })
 }
 
-fn slope_of<'a>(samples: impl Iterator<Item = &'a Sample>, f: impl Fn(&Sample) -> f64) -> Option<f64> {
-    let pts: Vec<(f64, f64)> = samples.map(|s| (s.t_s as f64 / hour_s(), f(s))).collect();
-    theil_sen(&pts)
-}
-
 /// The floor of `f` over `win`: the window's time span is cut into `buckets` equal slices and each non-empty one contributes its lowest
 /// reading (at the time it was read). Fewer than 2 buckets: every sample (no floor).
 fn floor_points(win: &[&Sample], buckets: usize, f: impl Fn(&Sample) -> f64) -> Vec<(f64, f64)> {
@@ -224,6 +232,10 @@ fn other_bytes(s: &Sample) -> f64 {
 }
 
 /// Holders at their soft limit for the last `holder_over_samples` samples, or growing in each of the last `holder_windows` windows.
+///
+/// "Growing" is judged on each window's FLOOR (as the trend is) and, over all the windows, on the rise of the floor from the first window
+/// to the last. A holder that refills to its working size within a window and falls back at the next idle stretch (an interpreter, a regex
+/// cache) climbs inside every window and ends where it began: per window it reads as growth, over the windows it is a plateau.
 fn flagged_holders(ring: &[&Sample], p: &Params) -> Vec<(String, &'static str)> {
     let Some(last) = ring.last() else { return Vec::new() };
     let mut out = Vec::new();
@@ -238,19 +250,31 @@ fn flagged_holders(ring: &[&Sample], p: &Params) -> Vec<(String, &'static str)> 
             continue;
         }
         let hw = p.holder_window_s.max(1);
+        let rate = p.holder_slope_kb_per_h * 1024.0; // bytes per hour
+        let bytes = |s: &Sample| holder_bytes(s, &h.name);
         let mut every = true;
+        let mut floors: Vec<f64> = Vec::with_capacity(segs);
         for i in 0..segs {
             let hi = last.t_s.saturating_sub(hw * (segs - 1 - i) as u64);
             let lo = hi.saturating_sub(hw);
-            let seg: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s > lo && s.t_s <= hi).collect();
-            let grows = seg.len() >= 3
-                && slope_of(seg.iter().copied(), |s| holder_bytes(s, &h.name)).is_some_and(|b_per_h| b_per_h >= p.holder_slope_kb_per_h * 1024.0);
+            let seg: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s > lo && s.t_s <= hi && s.t_s >= p.trend_from_s).collect();
+            let grows = seg.len() >= 3 && theil_sen(&floor_points(&seg, p.holder_floor_buckets, bytes)).is_some_and(|b_per_h| b_per_h >= rate);
             if !grows {
                 every = false;
                 break;
             }
+            floors.push(seg.iter().map(|s| bytes(s)).fold(f64::INFINITY, f64::min));
         }
-        if every {
+        // the floor rose across the windows, not only inside each of them
+        let span_h = (hw * (segs - 1) as u64) as f64 / hour_s();
+        let net_ok = || {
+            p.holder_net_pct <= 0.0
+                || match (floors.first(), floors.last()) {
+                    (Some(a), Some(b)) => b - a >= rate * p.holder_net_pct / 100.0 * span_h,
+                    _ => false,
+                }
+        };
+        if every && net_ok() {
             out.push((h.name.clone(), defaults::text("mem.leak_reason_no_plateau")));
         }
     }
@@ -259,7 +283,7 @@ fn flagged_holders(ring: &[&Sample], p: &Params) -> Vec<(String, &'static str)> 
 
 /// Judge the ring as of `now_s`.
 pub fn evaluate(ring: &[&Sample], now_s: u64, p: &Params) -> Verdict {
-    let win: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s + p.window_s >= now_s).collect();
+    let win: Vec<&Sample> = ring.iter().copied().filter(|s| s.t_s + p.window_s >= now_s && s.t_s >= p.trend_from_s).collect();
     let span_s = match (win.first(), win.last()) {
         (Some(a), Some(b)) => b.t_s - a.t_s,
         _ => 0,
@@ -345,10 +369,12 @@ pub struct Notice {
     pub top: String,
 }
 
-/// Whether a sample is due: the sentinel is on, warm-up is over and `mem.leak_sample_s` has passed.
+/// Whether a sample is due: the sentinel is on, the short warm-up (`mem.leak_over_soft_warmup_s`) is over and `mem.leak_sample_s` has
+/// passed. Sampling starts then so a holder stuck over its soft limit is seen early; the trend waits for `mem.leak_warmup_s` in
+/// [`observe`].
 pub fn due(uptime_s: u64, now_s: u64) -> bool {
     defaults::raw("mem.leak_enabled").as_bool().unwrap_or(false)
-        && uptime_s >= defaults::num("mem.leak_warmup_s")
+        && uptime_s >= defaults::num("mem.leak_over_soft_warmup_s")
         && now_s.saturating_sub(lock().last_sample_s) >= defaults::num("mem.leak_sample_s")
 }
 
@@ -358,10 +384,11 @@ pub fn collect(now_s: u64) -> Sample {
     Sample { t_s: now_s, footprint: crate::limits::mem_kb() * 1024, heap: crate::memstat::heap().live, holders }
 }
 
-/// Add `s` to the ring, judge it, and return the notice due (rate-limited by `mem.leak_renotify_s`).
-pub fn observe(s: Sample) -> Option<Notice> {
+/// Add `s` (taken `uptime_s` after the daemon start) to the ring, judge it, and return the notice due (rate-limited by
+/// `mem.leak_renotify_s`). Samples from the first `mem.leak_warmup_s` count only for the at-or-over-soft check.
+pub fn observe(s: Sample, uptime_s: u64) -> Option<Notice> {
     let now_s = s.t_s;
-    let p = Params::from_defaults();
+    let p = Params { trend_from_s: now_s.saturating_sub(uptime_s).saturating_add(defaults::num("mem.leak_warmup_s")), ..Params::from_defaults() };
     let mut st = lock();
     st.last_sample_s = now_s;
     st.ring.push_back(s);
