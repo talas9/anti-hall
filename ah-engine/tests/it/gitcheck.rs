@@ -175,6 +175,8 @@ fn host_session_is_not_inherited_by_the_test_daemon_or_client() {
 #[test]
 fn a_block_is_exit_2_with_the_reason_on_stderr() {
     let e = Env::new("block");
+    // #1386: a cold-start force push is held (dispatch.capacity_hold, exit 2 with the hold text), which is not the guard's reason
+    e.warm();
     let (out, err, code) = e.hook(&format!("git {P} --force origin main"));
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(out.is_empty(), "{out}");
@@ -216,7 +218,7 @@ fn a_cold_force_push_is_never_let_through() {
 #[test]
 fn benign_commands_and_other_tools_are_silent_exit_0() {
     let e = Env::new("allow");
-    let _ = e.hook("echo warm");
+    e.warm();
     assert_eq!(e.hook("git status"), (String::new(), String::new(), 0));
     assert_eq!(e.hook(&format!("git commit -m \"never git {P} --force\"")), (String::new(), String::new(), 0));
 }
@@ -240,7 +242,7 @@ const SESSION_URL: &str = "https://claude.ai/code/session_x";
 #[test]
 fn a_commit_message_built_from_a_shell_variable_is_refused_and_told_to_be_literal() {
     let e = Env::new("var");
-    let _ = e.hook("echo warm");
+    e.warm();
     for cmd in [
         "git commit -q -m \"subj\\n\\n$T\"".to_string(),
         "git commit -q -m \"subj $(printf x)\"".to_string(),
@@ -264,7 +266,7 @@ fn a_commit_message_built_from_a_shell_variable_is_refused_and_told_to_be_litera
 #[test]
 fn a_claude_session_trailer_or_session_url_in_a_commit_message_is_blocked() {
     let e = Env::new("sess");
-    let _ = e.hook("echo warm");
+    e.warm();
     for msg in [format!("subj\\n\\n{TRAILER_KEY}: {SESSION_URL}"), format!("subj\\n\\n{SESSION_URL}")] {
         let cmd = format!("git commit -q -m \"{msg}\"");
         let (out, err, code) = e.hook(&cmd);
@@ -300,7 +302,7 @@ fn a_push_with_an_unpushed_credited_commit_is_blocked_with_the_sha_and_the_fix()
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", "base"]);
     git_ok(&work, &["push", "-q", "-u", "origin", "main"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     // nothing unpushed: allowed
     assert_eq!(e.hook_in("git push", w), (String::new(), String::new(), 0));
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", "clean\n\nbody"]);
@@ -322,7 +324,7 @@ fn a_push_with_an_unpushed_credited_commit_is_blocked_with_the_sha_and_the_fix()
 #[test]
 fn an_allowed_expansion_does_not_hide_a_later_one_in_the_message() {
     let e = Env::new("later");
-    let _ = e.hook("echo warm");
+    e.warm();
     for cmd in [
         "git commit -q -m \"$(:)$T\"".to_string(),
         "git commit -q -m \"$(:) $(printf x)\"".to_string(),
@@ -369,7 +371,7 @@ fn a_push_over_the_commit_cap_is_refused_naming_the_cap() {
         git_ok(&work, &["commit", "-q", "--allow-empty", "-m", &format!("clean {i}")]);
     }
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in("git push origin main", w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("more than 50 local commits"), "{err}");
@@ -401,7 +403,7 @@ fn a_credit_git_stored_is_blocked_after_the_call_whatever_shell_form_wrote_it() 
     let (work, _) = pushed_repo(&e);
     std::fs::write(work.join("m.txt"), format!("credited\n\n{CO}\n")).unwrap();
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let cases = [
         ("heredoc + here-string", format!("cat >/dev/null <<'EOF'\nx\nEOF\nT=\"credited\n\n{CO}\"; git commit -q --allow-empty -F - <<<\"$T\"")),
         ("positional params", format!("set -- credited \"{CO}\"; git commit -q --allow-empty -m \"$1\" -m \"$2\"")),
@@ -458,7 +460,7 @@ fn an_untracked_destination_over_the_cap_is_refused() {
         git_ok(&work, &["commit", "-q", "--allow-empty", "-m", &format!("clean {i}")]);
     }
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in("git push newremote big", w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("more than 50 local commits"), "{err}");
@@ -472,7 +474,7 @@ fn a_credit_committed_and_pushed_in_one_call_is_still_blocked() {
     let (work, _) = pushed_repo(&e);
     std::fs::write(work.join("m.txt"), format!("credited\n\n{CO}\n")).unwrap();
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let cmd = format!("F=m.txt; git commit -q --allow-empty -F \"$F\" && git {P} -q origin main");
     bash_in(&e, &work, &cmd);
     let (out, err, code) = e.hook_ev("PostToolUse", &cmd, w);
@@ -495,7 +497,7 @@ fn any_unpushed_credited_commit_refuses_every_push_shape() {
     git_ok(&work, &["checkout", "-q", "main"]);
     let w = work.to_str().unwrap();
     let o = origin.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let shapes = [
         ("credited branch not at HEAD", format!("git {P} origin main")),
         ("bare push", format!("git {P}")),
@@ -536,7 +538,7 @@ fn a_commit_layer_one_cannot_read_and_a_push_in_the_same_call_are_refused() {
     let (work, _) = pushed_repo(&e);
     std::fs::write(work.join("m.txt"), format!("credited\n\n{CO}\n")).unwrap();
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("F=m.txt; git commit -q --allow-empty -F \"$F\" && git {P} -q origin main"),
@@ -568,7 +570,7 @@ fn a_credited_commit_from_an_earlier_call_blocks_the_push_until_it_is_reworded()
     let (work, _) = pushed_repo(&e);
     std::fs::write(work.join("m.txt"), format!("credited\n\n{CO}\n")).unwrap();
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let cmd = "F=m.txt; git commit -q --allow-empty -F \"$F\"";
     assert_eq!(e.hook_in(cmd, w), (String::new(), String::new(), 0), "a commit alone is left to the audit");
     bash_in(&e, &work, cmd);
@@ -593,7 +595,7 @@ fn a_fast_forward_of_public_credited_history_does_not_trigger_the_audit() {
     git_ok(&elsewhere, &["push", "-q", "origin", "old"]);
     git_ok(&work, &["fetch", "-q", "origin"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     bash_in(&e, &work, "git merge -q origin/old");
     assert_eq!(e.hook_ev("PostToolUse", "git merge -q origin/old", w), (String::new(), String::new(), 0), "ff merge");
     bash_in(&e, &work, "git checkout -q -b re HEAD~1 && git rebase -q origin/old");
@@ -607,7 +609,7 @@ fn a_push_fails_open_with_an_advisory_when_git_is_unavailable() {
     let (work, _) = pushed_repo(&e);
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", CREDITED]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let payload = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": w, "session_id": "s", "tool_input": {"command": format!("git {P} origin main")}}).to_string();
     let mut ch =
         e.cmd().env("PATH", e.dir.join("no-git-here")).arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -627,7 +629,7 @@ fn an_edited_message_and_a_push_in_the_same_call_are_refused() {
     let e = Env::new("edit");
     let (work, _) = pushed_repo(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("git commit -q --allow-empty -m clean -e && git {P}"),
@@ -654,7 +656,7 @@ fn a_push_to_an_unexpandable_repo_path_is_refused_and_told_to_be_literal() {
     let (work, _) = pushed_repo(&e);
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", CREDITED]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("repo={w}; git -C \"$repo\" {P}"),
@@ -679,7 +681,7 @@ fn a_push_to_an_unexpandable_repo_path_is_refused_and_told_to_be_literal() {
 #[test]
 fn a_push_whose_git_query_fails_gets_the_not_checked_advisory() {
     let e = Env::new("failq");
-    let _ = e.hook("echo warm");
+    e.warm();
     let plain = e.dir.join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let (out, err, code) = e.hook_in(&format!("git {P} origin main"), plain.to_str().unwrap());
@@ -704,7 +706,7 @@ fn a_credited_unpushed_commit_in_a_submodule_refuses_the_push() {
     git_ok(&work, &["commit", "-q", "-m", "add sub"]);
     git_ok(&work, &["push", "-q", "origin", "main"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     assert_eq!(e.hook_in(&format!("git {P} origin main"), w), (String::new(), String::new(), 0), "clean submodule");
     git_ok(&work.join("sub"), &["commit", "-q", "--allow-empty", "-m", CREDITED]);
     let sha = git_ok(&work.join("sub"), &["rev-parse", "--short", "HEAD"]);
@@ -722,7 +724,7 @@ fn a_credited_annotated_tag_message_refuses_the_push() {
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", "release prep"]);
     git_ok(&work, &["tag", "-a", "rel-credit-1", "-m", CREDITED]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git {P} origin rel-credit-1"), w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("rel-credit-1"), "the block names the tag: {err}");
@@ -741,7 +743,7 @@ fn the_push_block_names_the_branch_and_never_suggests_a_rebase() {
     let sha = git_ok(&work, &["rev-parse", "--short", "HEAD"]);
     git_ok(&work, &["checkout", "-q", "main"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git {P} origin main"), w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("feat-credit-x") && err.contains(&sha), "branch and sha named: {err}");
@@ -764,7 +766,7 @@ fn only_annotated_tags_on_unpushed_commits_are_scanned() {
     git_ok(&work, &["fetch", "-q", "--tags", "origin"]);
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", "feat: clean"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     assert_eq!(e.hook_in(&format!("git {P} origin main"), w), (String::new(), String::new(), 0), "fetched public tag");
     git_ok(&work, &["tag", "-a", "loc-credit-2", "-m", CREDITED]);
     let (out, err, code) = e.hook_in(&format!("git {P} origin main"), w);
@@ -789,7 +791,7 @@ fn a_pruned_tracking_ref_blocks_once_then_advises_on_the_identical_retry() {
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", "feat: clean"]);
     let w = work.to_str().unwrap();
     let cmd = format!("git {P} origin main");
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&cmd, w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains(&sha) && err.contains("old") && err.contains("already public"), "first push blocks: {err}");
@@ -815,7 +817,7 @@ fn by_default_an_identical_retry_of_a_credit_blocked_push_is_blocked_again() {
     let sha = git_ok(&work, &["rev-parse", "--short", "HEAD"]);
     let w = work.to_str().unwrap();
     let cmd = format!("git {P} origin main");
-    let _ = e.hook("echo warm");
+    e.warm();
     for n in 1..=3 {
         let (out, err, code) = e.hook_in(&cmd, w);
         assert_eq!(code, 2, "try {n} still blocks: stdout={out} stderr={err}");
@@ -841,7 +843,7 @@ fn a_script_run_by_path_is_scanned_for_credit_lines() {
     std::fs::write(work.join("unread.sh"), format!("#!/bin/sh\ngit commit -q --allow-empty -F m.txt\ngit {P} -q origin main\n")).unwrap();
     std::fs::write(work.join("clean.sh"), format!("#!/bin/sh\ngit commit -q --allow-empty -m 'feat: plain'\ngit {P} -q origin main\n")).unwrap();
     std::fs::write(work.join("big.sh"), format!("#!/bin/sh\n{}git {P}\n", "# padding line\n".repeat(40_000))).unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for (cmd, cwd) in [
         ("bash publish.sh".to_string(), w),
@@ -882,7 +884,7 @@ fn a_home_path_program_is_not_advised_unchecked_but_a_home_path_script_is_still_
     bin.resize(300_000, 0);
     std::fs::write(home.join("bin/tool"), bin).unwrap();
     std::fs::write(home.join("bin/credited.sh"), format!("#!/bin/sh\ngit commit -q --allow-empty -m \"x\\n\\n{CO}\"\n")).unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let w = home.to_str().unwrap();
     for cmd in ["$HOME/bin/tool mesh send --message hi", "${HOME}/bin/tool mesh ack --message hi"] {
         let (out, err, code) = e.hook_in(cmd, w);
@@ -908,7 +910,7 @@ fn an_inert_credit_mention_in_a_script_is_allowed_and_a_credited_message_literal
     std::fs::write(work.join("nogit.sh"), format!("#!/bin/sh\necho \"{CO}\" > notes.txt\n")).unwrap();
     std::fs::write(work.join("literal.sh"), format!("#!/bin/sh\n# plain header\ngit commit -q --allow-empty -m \"x\\n\\n{CO}\"\ngit {P} -q origin main\n"))
         .unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     for f in ["comment.sh", "grep.sh", "nogit.sh"] {
         assert_eq!(e.hook_in(&format!("bash {f}"), w), (String::new(), String::new(), 0), "{f} is inert");
     }
@@ -938,7 +940,7 @@ fn an_inline_credit_message_in_a_script_run_by_path_is_blocked_and_prose_is_allo
     clean.extend_from_slice(b"usage: prog --help for the co-author flag");
     clean.extend_from_slice(&[0, 0xff, 0]);
     std::fs::write(work.join("clean.bin"), clean).unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     for cmd in ["bash spaced.sh", "bash glued.sh", "bash long.sh", "./prog.bin"] {
         let (out, err, code) = e.hook_in(cmd, w);
         let file = cmd.rsplit(' ').next().unwrap().trim_start_matches("./");
@@ -973,7 +975,7 @@ fn a_gh_publishing_command_in_a_script_run_by_path_is_scanned_for_credit() {
     for (f, body, _) in &cases {
         std::fs::write(work.join(f), body).unwrap();
     }
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut bad = Vec::new();
     for (f, _, deny) in &cases {
         let (out, err, code) = e.hook_in(&format!("bash {f}"), w);
@@ -999,7 +1001,7 @@ fn a_grep_line_that_pipes_into_a_commit_is_live_and_a_plain_grep_check_is_inert(
         format!("#!/bin/sh\ngrep -n \"{CO}\" notes.txt\ngit commit -q --allow-empty -m 'feat: plain'\ngit {P} -q origin main\n"),
     )
     .unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     for f in ["pipe.sh", "semi.sh"] {
         let (out, err, code) = e.hook_in(&format!("bash {f}"), w);
         assert!(code == 2 && err.contains(f), "{f} must be denied: code={code} stdout={out} stderr={err}");
@@ -1019,7 +1021,7 @@ fn a_script_path_through_a_symlink_and_dotdot_scans_the_file_that_runs() {
     std::os::unix::fs::symlink(other.join("sub"), work.join("link")).unwrap();
     std::fs::write(other.join("publish.sh"), format!("#!/bin/sh\ngit commit -q --allow-empty -m \"x\\n\\n{CO}\"\ngit {P} -q origin main\n")).unwrap();
     std::fs::write(work.join("publish.sh"), "#!/bin/sh\ngit commit -q --allow-empty -m 'feat: plain'\n").unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in("bash link/../publish.sh", w);
     assert!(code == 2 && err.contains("publish.sh") && err.contains("line 2"), "symlink + dotdot: code={code} stdout={out} stderr={err}");
 }
@@ -1031,7 +1033,7 @@ fn a_continued_or_prepared_merge_message_and_a_push_in_the_same_call_are_refused
     let e = Env::new("contmerge");
     let (work, _) = pushed_repo(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("git merge --continue && git {P}"),
@@ -1082,7 +1084,7 @@ fn big_repo_with_worktree(e: &Env, n: usize, credited: bool) -> (std::path::Path
 fn a_push_of_four_commits_is_allowed_while_the_repository_holds_sixty_unpushed_elsewhere() {
     let e = Env::scoped("scoped_ok");
     let (work, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let w = wt.to_str().unwrap();
     for cmd in [
         "git push origin feat".to_string(),
@@ -1108,7 +1110,7 @@ fn an_abbreviated_or_ambiguous_push_option_never_narrows_the_scan_past_a_credite
     git_ok(&work, &["remote", "set-head", "origin", "main"]);
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", CREDITED]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let shapes = [
         format!("git {P} --recei git-receive-pack origin"),
         format!("git {P} --recei=git-receive-pack origin"),
@@ -1135,14 +1137,14 @@ fn an_abbreviated_or_ambiguous_push_option_never_narrows_the_scan_past_a_credite
 fn a_credited_commit_among_the_pushed_ones_still_blocks_when_the_repository_holds_sixty_elsewhere() {
     let e = Env::scoped("scoped_credit");
     let (_, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in("git push origin feat", wt.to_str().unwrap());
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("AI credit"), "{err}");
     // a push shape whose commits the guard cannot narrow (every branch) stays refused over the cap
     let e = Env::scoped("scoped_all");
     let (_, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in("git push --all origin", wt.to_str().unwrap());
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("more than 50 local commits"), "{err}");
@@ -1152,7 +1154,7 @@ fn a_credited_commit_among_the_pushed_ones_still_blocks_when_the_repository_hold
 fn a_push_of_more_than_the_cap_is_refused_naming_the_repository_and_the_count() {
     let e = Env::scoped("scoped_over");
     let (_, wt) = big_repo_with_worktree(&e, 51, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let w = wt.to_str().unwrap();
     let (out, err, code) = e.hook_in("git push origin feat", w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
@@ -1169,7 +1171,7 @@ fn a_push_of_more_than_the_cap_is_refused_naming_the_repository_and_the_count() 
 fn a_push_into_a_worktree_named_by_the_command_reads_that_worktrees_commits() {
     let e = Env::scoped("scoped_wt");
     let (work, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     for cmd in [format!("cd {w} && git push"), format!("git -C {w} push origin feat"), format!("cd {w} && git push origin HEAD")] {
         let (out, err, code) = e.hook_in(&cmd, m);
@@ -1178,7 +1180,7 @@ fn a_push_into_a_worktree_named_by_the_command_reads_that_worktrees_commits() {
     }
     let e = Env::scoped("scoped_wt_ok");
     let (work, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     for cmd in [format!("cd {w} && git push"), format!("git -C {w} push --signed=if-asked origin feat")] {
         assert_eq!(e.hook_in(&cmd, m), (String::new(), String::new(), 0), "{cmd}");
@@ -1192,7 +1194,7 @@ fn a_push_into_a_worktree_named_by_the_command_reads_that_worktrees_commits() {
 fn a_push_naming_its_refspec_is_not_widened_by_push_default_or_a_configured_push_refspec() {
     let e = Env::scoped("scoped_cfg_explicit");
     let (work, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let w = wt.to_str().unwrap();
     for (key, val) in [("push.default", "matching"), ("remote.origin.push", "refs/heads/*:refs/heads/*")] {
         git_ok(&work, &["config", key, val]);
@@ -1213,7 +1215,7 @@ fn a_push_naming_its_refspec_is_not_widened_by_push_default_or_a_configured_push
     // a credit in the pushed range still blocks under the same configuration
     let e = Env::scoped("scoped_cfg_credit");
     let (work, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     git_ok(&work, &["config", "push.default", "matching"]);
     let (out, err, code) = e.hook_in("git push origin feat", wt.to_str().unwrap());
     assert_eq!(code, 2, "stdout={out} stderr={err}");
@@ -1226,7 +1228,7 @@ fn a_push_naming_its_refspec_is_not_widened_by_push_default_or_a_configured_push
 fn a_quoted_literal_directory_or_cd_dash_p_keeps_the_push_narrowed() {
     let e = Env::scoped("scoped_quoted_ok");
     let (work, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     for cmd in [
         format!("cd \"{w}\" && git push origin feat 2>&1 | tail -3"),
@@ -1243,7 +1245,7 @@ fn a_quoted_literal_directory_or_cd_dash_p_keeps_the_push_narrowed() {
     }
     let e = Env::scoped("scoped_quoted_credit");
     let (work, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     for cmd in [format!("cd \"{w}\" && git push origin feat"), format!("cd -P {w} && git push origin feat"), format!("git -C \"{w}\" push origin feat")] {
         let (out, err, code) = e.hook_in(&cmd, m);
@@ -1268,7 +1270,7 @@ fn every_spelling_git_accepts_of_a_widening_push_config_refuses_a_bare_push() {
     let inc = e.dir.join("extra.gitconfig");
     std::fs::write(&inc, "[remote \"origin\"]\n\tmirror\n").unwrap();
     let inc = inc.to_str().unwrap().to_string();
-    let _ = e.hook("echo warm");
+    e.warm();
     let r = |s: &str| s.to_string();
     let blocked: Vec<(&str, String, String)> = vec![
         ("bare mirror", r("[remote \"origin\"]\n\tmirror\n"), r("git push origin")),
@@ -1327,7 +1329,7 @@ fn an_earlier_part_of_the_same_call_that_changes_what_the_push_publishes_keeps_t
     git_ok(&work, &["commit", "-q", "--allow-empty", "-m", CREDITED]);
     git_ok(&work, &["checkout", "-q", "main"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut cmds: Vec<String> = Vec::new();
     for sep in ["&&", ";", "||"] {
         cmds.push(format!("git config remote.origin.mirror true {sep} git {P} origin"));
@@ -1378,7 +1380,7 @@ fn a_plain_push_alone_or_after_a_cd_still_narrows_with_sixty_unpushed_commits_el
     git_ok(&work, &["checkout", "-q", "main"]);
     let w = work.to_str().unwrap();
     let o = origin.to_str().unwrap().to_string(); // the session directory: a repository other than the one pushed from
-    let _ = e.hook("echo warm");
+    e.warm();
     for (cmd, cwd) in [
         (format!("git {P} origin main"), w.to_string()),
         (format!("cd {w} && git {P} origin main"), o.clone()),
@@ -1403,7 +1405,7 @@ fn any_unpushed_credited_commit_refuses_every_push_shape_scoped() {
     git_ok(&work, &["checkout", "-q", "main"]);
     let w = work.to_str().unwrap();
     let o = origin.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     // GH #506: a push narrowed to its own commits (`origin main`, a bare push from main) no longer counts the credited `other`;
     // every shape that names `other` or that the guard cannot narrow still does
     let shapes = [
@@ -1464,7 +1466,7 @@ fn the_push_block_names_the_branch_and_never_suggests_a_rebase_scoped() {
     let sha = git_ok(&work, &["rev-parse", "--short", "HEAD"]);
     git_ok(&work, &["checkout", "-q", "main"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git {P} origin feat-credit-x"), w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("feat-credit-x") && err.contains(&sha), "branch and sha named: {err}");
@@ -1490,7 +1492,7 @@ fn a_pruned_tracking_ref_blocks_once_then_advises_on_the_identical_retry_scoped(
     let w = work.to_str().unwrap();
     // GH #506: the push names `old` (which would send the pruned commit again) and `main` (where the new credit lands)
     let cmd = format!("git {P} origin old main");
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&cmd, w);
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains(&sha) && err.contains("old") && err.contains("already public"), "first push blocks: {err}");
@@ -1524,7 +1526,7 @@ fn cd_dash_quoted_dash_and_dollar_cd_before_push_block_with_dynamic_repo_text() 
     let e = Env::scoped("dyn_cd");
     let work = clean_main_credited_branch(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("cd '-' && git {P} origin main"),
@@ -1555,7 +1557,7 @@ fn push_with_variable_remote_reads_whole_repo() {
     let e = Env::scoped("var_remote");
     let work = clean_main_credited_branch(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [format!("git {P} $REMOTE"), format!("git {P} \"$REMOTE\""), format!("git {P} 'origin credited'"), format!("git {P} origin $BRANCH")] {
         let (out, err, code) = e.hook_in(&cmd, w);
@@ -1572,7 +1574,7 @@ fn push_with_variable_remote_reads_whole_repo() {
 fn cd_to_clean_absolute_target_from_credited_session_repo_is_allowed() {
     let e = Env::scoped("cd_clean");
     let (work, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     // the session directory is the credited worktree; the push runs in the clean main checkout
     for cmd in [format!("cd {m} && git {P}"), format!("cd {m} && git {P} origin main"), format!("cd {m} && git {P} origin")] {
@@ -1593,7 +1595,7 @@ fn bare_relative_cd_quoted_tilde_cd_dash_p_dotdot_and_quoted_c_path_take_the_wid
     let work = clean_main_credited_branch(&e);
     std::fs::create_dir_all(work.join("sub")).unwrap();
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     // a bare relative cd name (CDPATH can redirect it) is not a literal target: refused with the literal-path text
     let (_, err, code) = e.hook_in(&format!("cd sub && git {P}"), w);
@@ -1630,7 +1632,7 @@ fn switch_off_matches_dev_for_all_inputs() {
     let e = Env::new("scope_off");
     let work = clean_main_credited_branch(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("git {P} origin main"),
@@ -1656,7 +1658,7 @@ fn any_non_literal_directory_change_in_a_pushing_call_is_refused() {
     let e = Env::scoped("cd_class");
     let work = clean_main_credited_branch(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut missed = Vec::new();
     for cmd in [
         format!("{{ cd -; git {P} origin main; }}"),
@@ -1688,7 +1690,7 @@ fn any_non_literal_directory_change_in_a_pushing_call_is_refused() {
 fn a_plain_env_prefix_on_the_push_keeps_it_scoped_but_a_git_or_home_name_does_not() {
     let e = Env::scoped("env_prefix");
     let (work, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     for cmd in [
         format!("cd {w} && PLAIN_PUSH_FLAG=1 git {P} origin feat"),
@@ -1714,7 +1716,7 @@ fn a_plain_env_prefix_on_the_push_keeps_it_scoped_but_a_git_or_home_name_does_no
     // a credited commit among the pushed ones still blocks with the prefix
     let e = Env::scoped("env_prefix_credit");
     let (_, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (_, err, code) = e.hook_in(&format!("cd {} && A=1 git {P} origin feat", wt.to_str().unwrap()), "/tmp");
     assert!(code == 2 && err.contains("AI credit"), "{code}: {err}");
 }
@@ -1724,7 +1726,7 @@ fn a_plain_env_prefix_on_the_push_keeps_it_scoped_but_a_git_or_home_name_does_no
 fn switch_off_env_prefixed_push_reads_the_whole_repository() {
     let e = Env::new("env_prefix_off");
     let (_, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (_, err, code) = e.hook_in(&format!("cd {} && A=1 git {P} origin feat", wt.to_str().unwrap()), "/tmp");
     assert!(code == 2 && err.contains("more than 50 local commits"), "{code}: {err}");
 }
@@ -1756,7 +1758,7 @@ fn a_scoped_push_ignores_a_submodule_the_pushed_range_does_not_reference() {
     let e = Env::scoped("sub_scoped_ok");
     let work = meta_with_credited_submodule_commit(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     for cmd in
         [format!("git -C {w} {P} origin main"), format!("cd {w} && git {P} -u origin main"), format!("git -C {w} {P} --recurse-submodules=no origin main")]
     {
@@ -1773,7 +1775,7 @@ fn a_scoped_push_that_bumps_the_gitlink_to_a_credited_submodule_commit_blocks() 
     git_ok(&work, &["add", "sub"]);
     git_ok(&work, &["commit", "-q", "-m", "bump sub"]);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git -C {w} {P} origin main"), "/tmp");
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(err.contains("AI credit"), "{err}");
@@ -1785,7 +1787,7 @@ fn a_recursing_scoped_push_still_reads_the_submodules() {
     let e = Env::scoped("sub_scoped_rec");
     let work = meta_with_credited_submodule_commit(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git -C {w} {P} --recurse-submodules=on-demand origin main"), "/tmp");
     assert!(code == 2 && err.contains("AI credit"), "flag: {code} {out} {err}");
     // `check` only verifies, but it is read like on-demand and only: the submodules are read
@@ -1806,7 +1808,7 @@ fn switch_off_reads_the_submodules_for_every_push() {
     let e = Env::new("sub_off");
     let work = meta_with_credited_submodule_commit(&e);
     let w = work.to_str().unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git -C {w} {P} origin main"), "/tmp");
     assert!(code == 2 && err.contains("AI credit"), "{code} {out} {err}");
 }
@@ -1819,7 +1821,7 @@ fn switch_off_names_the_submodule_as_dev_does_through_a_symlinked_repository() {
     let work = meta_with_credited_submodule_commit(&e);
     let link = e.dir.join("link");
     std::os::unix::fs::symlink(&work, &link).unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let (out, err, code) = e.hook_in(&format!("git -C {} {P} origin main", link.to_str().unwrap()), "/tmp");
     assert!(code == 2 && err.contains("AI credit"), "{code} {out} {err}");
     // an absolute path is not shortened to the submodule name: the where-text is cut to its marker, as on dev
@@ -1832,7 +1834,7 @@ fn switch_off_names_the_submodule_as_dev_does_through_a_symlinked_repository() {
 fn a_harmless_output_tail_on_a_proven_push_keeps_it_scoped() {
     let e = Env::scoped("out_tail");
     let (work, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (m, w) = (work.to_str().unwrap(), wt.to_str().unwrap());
     for cmd in [
         format!("cd {w} && git {P} origin feat 2>&1 | tail -5"),
@@ -1864,7 +1866,7 @@ fn a_harmless_output_tail_on_a_proven_push_keeps_it_scoped() {
     // a credited commit in the pushed range still blocks with the tail
     let e = Env::scoped("out_tail_credit");
     let (_, wt) = big_repo_with_worktree(&e, 4, true);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (_, err, code) = e.hook_in(&format!("cd {} && git {P} origin feat 2>&1 | tail -5", wt.to_str().unwrap()), "/tmp");
     assert!(code == 2 && err.contains("AI credit"), "{code}: {err}");
 }
@@ -1874,7 +1876,7 @@ fn a_harmless_output_tail_on_a_proven_push_keeps_it_scoped() {
 fn switch_off_an_output_tail_push_reads_the_whole_repository() {
     let e = Env::new("out_tail_off");
     let (_, wt) = big_repo_with_worktree(&e, 4, false);
-    let _ = e.hook("echo warm");
+    e.warm();
     let (_, err, code) = e.hook_in(&format!("cd {} && git {P} origin feat 2>&1 | tail -5", wt.to_str().unwrap()), "/tmp");
     assert!(code == 2 && err.contains("more than 50 local commits"), "{code}: {err}");
 }
@@ -1894,7 +1896,7 @@ fn comment_text_naming_a_commit_and_a_push_is_not_a_commit_and_a_push() {
     // the same wrapper with a live commit plus a push after its comment lines
     let live = format!("#!/bin/bash\n# note: it's real\ngit commit -q --allow-empty -F msg.txt\ngit {P} -q origin main\n");
     std::fs::write(work.join("live.sh"), live).unwrap();
-    let _ = e.hook("echo warm");
+    e.warm();
     let mut wrong = Vec::new();
     for cmd in [
         "bash done.sh --summary \"$(cat msg.txt)\"".to_string(),

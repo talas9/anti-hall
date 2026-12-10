@@ -4109,13 +4109,19 @@ fn stalled_cpu_rising_is_not_stalled() {
 /// Progress clears the CPU baseline: the CPU an agent used while it worked must not restart the next quiet stretch at its probe point.
 #[test]
 fn progress_clears_the_cpu_baseline_so_a_later_stall_is_not_delayed() {
+    // The session root is an idle `sleep`, not this test process: the probe's own `ps` runs as a child of the test process, and on a
+    // slow runner it had used 10 ms of CPU by the time it listed itself, so a root of `std::process::id()` seeded Some(10), not Some(0).
+    let mut idle = std::process::Command::new("sleep").arg("120").spawn().unwrap();
     let n = now0();
-    let h = stall_home("stall-progress", std::process::id(), n);
+    let h = stall_home("stall-progress", idle.id(), n);
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + 8 * MIN]);
-    assert_eq!(agent(&st, "w1").stall_cpu, Some(0), "the probe seeded the baseline");
+    let seeded = agent(&st, "w1").stall_cpu;
     append(&sub_path(&h, "parent"), &[tool(n + 9 * MIN, "sp1", 5, "pp1", "Bash", json!({"command": "ls"})), result(n + 9 * MIN + 500, "pp1", "ok", false)]);
     ticks(&h, &mut st, &[n + 10 * MIN]);
+    crate::discard::harmless(idle.kill()); // keep: the sleep this test started
+    crate::discard::harmless(idle.wait()); // keep: reaped either way
+    assert_eq!(seeded, Some(0), "the probe seeded the baseline");
     let a = agent(&st, "w1");
     assert_eq!((a.stall_cpu, a.stall_cpu_at), (None, 0), "progress dropped the baseline");
 }

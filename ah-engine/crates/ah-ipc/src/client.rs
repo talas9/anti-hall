@@ -560,7 +560,10 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
             exchange_inner(&sock, &payload, deadline, window)
         })); // keep: the receiver is gone; nobody is waiting for the result
     });
-    rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms")).unwrap_or_else(|_| Exch::Slow(defaults::text("msg.client_timeout").into()))
+    // #1386: the thread's own window starts only after it was scheduled, connected and wrote, so under load this timer, not the
+    // thread's, usually ends the window. It ends it the same way the thread would (`window_expired`): a bare `Slow` here read a fresh
+    // queued beat as a dead daemon, so a call that only waited behind a busy queue marked the daemon down (the #1257 case).
+    rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms")).unwrap_or_else(|_| window_expired(defaults::text("msg.client_timeout").into()))
 }
 
 /// The once-per-session notice for a call the engine could not take because its daemon is unreachable (C9): the same text and state
