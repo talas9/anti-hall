@@ -154,7 +154,7 @@ fn stale_socket_and_dead_lock_are_recovered() {
     std::fs::write(eng.join("e.sock.lock"), "").unwrap();
     let mut out = String::new();
     assert!(wait_for(|| {
-        out = e.hook("0.1.0", DENY_IN).0;
+        out = e.hook_cold("0.1.0", DENY_IN).0;
         !out.is_empty()
     }));
     assert!(out.contains("deny"));
@@ -192,7 +192,7 @@ fn newer_client_hands_off_to_new_build() {
 #[test]
 fn older_client_does_not_restart_newer_daemon() {
     let e = Env::new("older");
-    assert!(wait_for(|| !e.hook("0.2.0", DENY_IN).0.is_empty()));
+    assert!(wait_for(|| !e.hook_cold("0.2.0", DENY_IN).0.is_empty()));
     let pid = e.pid().unwrap();
     assert!(e.hook("0.1.0", DENY_IN).0.contains("deny"));
     assert_eq!(e.pid().unwrap(), pid);
