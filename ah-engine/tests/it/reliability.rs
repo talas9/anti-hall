@@ -2279,7 +2279,10 @@ fn lk_touch() -> MutexGuard<'static, std::collections::BTreeMap<PathBuf, (u64, b
 fn touch_report(e: &Env) -> String {
     let p = e.eng().join("daemon.heartbeat");
     let (gap, stopped) = lk_touch().get(&p).copied().unwrap_or_default();
-    format!("stand-in heartbeat: longest touch gap {gap} ms, stopped {stopped}, client.heartbeat_stale_ms {}", ah_engine::defaults::num("client.heartbeat_stale_ms"))
+    format!(
+        "stand-in heartbeat: longest touch gap {gap} ms, stopped {stopped}, client.heartbeat_stale_ms {}",
+        ah_engine::defaults::num("client.heartbeat_stale_ms")
+    )
 }
 
 /// A slow-but-ALIVE daemon (its heartbeat fresh) still gets the slow window: a deny 1.5 s late blocks (rc 2).
