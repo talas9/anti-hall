@@ -7,7 +7,7 @@
 //! thread exists, the daemon therefore drops every variable that is not on `daemon.spawn_env_allow` (or is on
 //! `daemon.spawn_env_deny`) and leaves a working directory that may be an archived worktree. It is done in the daemon
 //! itself, not in its spawner, so every way of starting one (the hook client, the update script, a service unit) gets it.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::defaults;
 
@@ -26,14 +26,42 @@ pub fn cwd(home: Option<PathBuf>) -> PathBuf {
     home.filter(|h| h.is_dir()).unwrap_or_else(|| PathBuf::from(defaults::text("daemon.spawn_cwd_fallback")))
 }
 
-/// Drop the variables the daemon must not keep and move it to [`cwd`]. Call once, first thing in `serve`, while the process
-/// is still single-threaded. Returns the names it removed.
+/// `current` with each of `extra` appended that `is_dir` accepts and that is not on it yet (`~/` resolved against `home`; an
+/// entry that needs a home when there is none is skipped). `None` when nothing is added (GH #930).
+fn extended_path(current: &str, home: Option<&Path>, extra: &[&str], is_dir: impl Fn(&Path) -> bool) -> Option<String> {
+    let mut parts: Vec<String> = current.split(':').filter(|p| !p.is_empty()).map(str::to_string).collect();
+    let before = parts.len();
+    for entry in extra {
+        let dir = match entry.strip_prefix("~/") {
+            Some(rest) => match home {
+                Some(h) => h.join(rest),
+                None => continue,
+            },
+            None => PathBuf::from(entry),
+        };
+        let Some(text) = dir.to_str().map(str::to_string) else { continue };
+        if !parts.contains(&text) && is_dir(&dir) {
+            parts.push(text);
+        }
+    }
+    (parts.len() > before).then(|| parts.join(":"))
+}
+
+/// Drop the variables the daemon must not keep, append `daemon.path_extra_dirs` to PATH and move it to [`cwd`]. Call once,
+/// first thing in `serve`, while the process is still single-threaded. Returns the names it removed.
 pub fn sanitize() -> Vec<String> {
     let dropped: Vec<String> = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).filter(|k| !kept(k)).collect();
     for name in &dropped {
         // SAFETY: the daemon has started no thread yet (this runs at the top of `serve`), so no other thread can be reading the
         // environment while it is modified.
         unsafe { std::env::remove_var(name) };
+    }
+    let path_var = defaults::env_name("path");
+    let home = defaults::env_var("home").map(PathBuf::from);
+    let current = std::env::var(path_var).unwrap_or_default();
+    if let Some(path) = extended_path(&current, home.as_deref(), &defaults::list("daemon.path_extra_dirs"), Path::is_dir) {
+        // SAFETY: as above, no thread exists yet.
+        unsafe { std::env::set_var(path_var, path) };
     }
     crate::discard::harmless(std::env::set_current_dir(cwd(defaults::env_var("home").map(PathBuf::from)))); // keep: the old directory stays, and nothing in the daemon depends on it
     dropped
@@ -76,6 +104,23 @@ mod tests {
         ] {
             assert!(kept(stay), "{stay} is needed by the daemon");
         }
+    }
+
+    /// GH #930: a service manager's minimal PATH (launchd: /usr/bin:/bin:/usr/sbin:/sbin) gets the user's tool directories, so
+    /// `claude` and `gh` in ~/.local/bin and /opt/homebrew/bin resolve; existing order is kept and nothing is duplicated.
+    #[test]
+    fn a_minimal_path_gets_the_tool_dirs_appended_in_order() {
+        let home = Path::new("/Users/u");
+        let present = |p: &Path| ["/Users/u/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"].iter().any(|d| p == Path::new(d));
+        let extra = defaults::list("daemon.path_extra_dirs");
+        let got = extended_path("/usr/bin:/bin:/usr/sbin:/sbin", Some(home), &extra, present);
+        assert_eq!(got.as_deref(), Some("/usr/bin:/bin:/usr/sbin:/sbin:/Users/u/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
+        // a full PATH that already has them is left alone
+        let full = "/opt/homebrew/bin:/Users/u/.local/bin:/usr/local/bin:/usr/bin:/bin";
+        assert_eq!(extended_path(full, Some(home), &extra, present), None);
+        // a missing directory, or a `~/` entry with no home, is never added
+        assert_eq!(extended_path("/usr/bin", None, &["~/.local/bin", "/nonexistent/bin"], |_| false), None);
+        assert_eq!(extended_path("", Some(home), &["~/.local/bin"], present).as_deref(), Some("/Users/u/.local/bin"));
     }
 
     #[test]
