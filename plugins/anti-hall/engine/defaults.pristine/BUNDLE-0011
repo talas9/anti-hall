@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	140900	e5c69de8dfe7eecb733787ecde6f41af1b8a40a1bd1cb1e75b5d5c24b5246e98
+mesh_write.toml	143039	ab59067525bd1d25cf75393024fe6464c29fdffaca3f7040f713c199d2162e17
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -463,7 +463,7 @@ value = ["message", "message-file"]
 
 [mesh_write.boolean_only_flags]
 doc = "Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS)."
-value = ["global", "force", "peek", "answers", "help", "ack-after-print", "quiet", "cc-primary", "short", "with-broadcasts", "ack-only"]
+value = ["global", "force", "peek", "answers", "help", "ack-after-print", "quiet", "cc-primary", "short", "with-broadcasts", "ack-only", "allow-reuse"]
 
 [mesh_write.verb_send]
 doc = "The send verb."
@@ -3328,6 +3328,48 @@ value = [
   "UPDATE gates SET set_by = ?2 WHERE set_by = ?1",
   "UPDATE mesh_rooms SET created_by = ?2 WHERE created_by = ?1",
 ]
+
+# ---- GH #1356 workspace freshness: the no-reuse guard of a direct send (meshw/reuse.rs) ----
+
+[mesh_write.reuse_guard]
+doc = "GH #1356: 1 turns on the no-reuse guard of a direct `send` (new scope to a workspace that reported DONE is warned once, then refused); 0 turns it off."
+value = 1
+
+[mesh_write.reuse_flag_allow]
+doc = "GH #1356: send's flag that sends new scope to a DONE workspace anyway (the owner's or Primary's explicit choice)."
+value = "allow-reuse"
+
+[mesh_write.reuse_dir]
+doc = "GH #1356: the directory (under ~/.anti-hall/devswarm) of the per-workspace warning markers: one JSON file per DONE workspace already warned about."
+value = "reuse-warned"
+
+[mesh_write.reuse_key]
+doc = "GH #1356: the answer field that carries the no-reuse warning of a send that went through (also printed by --quiet)."
+value = "reuseWarning"
+
+[mesh_write.reuse_reason]
+doc = "GH #1356: the refusal reason of a send blocked by the no-reuse guard."
+value = "workspace_done"
+
+[mesh_write.reuse_msg_warn]
+doc = "GH #1356: the warning of the first new scope sent to a DONE workspace; {id} is the workspace."
+value = "⚠️ {id} reported DONE: do not reuse a finished workspace (it rolls into compaction). Spawn a fresh workspace seeded from its handover for the next task. The next new scope to {id} is refused (a question, answer, reply or --ack-only still goes through; --allow-reuse overrides)."
+
+[mesh_write.reuse_msg_block]
+doc = "GH #1356: the refusal of new scope sent to a DONE workspace already warned about; {id} is the workspace."
+value = "{id} reported DONE and was already warned about: new scope is refused. Do now: spawn a fresh workspace seeded from {id}'s handover (`devswarm spawn <branch> -p \"<task>; resume from <handover path>\"`), or pass --allow-reuse if reusing it is intended."
+
+[mesh_write.reuse_metric]
+doc = "GH #1356: the counter of the no-reuse guard, labelled by outcome."
+value = "mesh_reuse_guard"
+
+[mesh_write.reuse_warned]
+doc = "GH #1356: the outcome label of a warned send."
+value = "warned"
+
+[mesh_write.reuse_blocked]
+doc = "GH #1356: the outcome label of a refused send."
+value = "blocked"
 |AH-END
 |AH-ENTRY-0
 messages.toml	93839	e6194de5951cc9c0242ae81b1e1dc748b506129f6e62731478fc9905cb5f19e3

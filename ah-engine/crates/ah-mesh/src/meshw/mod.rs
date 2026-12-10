@@ -55,6 +55,7 @@ pub mod read;
 pub mod readprimary;
 pub mod reconcileverb;
 pub mod reportverbs;
+pub mod reuse;
 pub mod rooms;
 pub mod roster;
 pub mod rosterrows;

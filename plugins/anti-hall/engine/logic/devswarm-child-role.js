@@ -42,7 +42,7 @@ function dwNodeRoot(root) {
 function dwEngineCmd(key, home) { return text.render(ah.cfg(key), { home: home }); }
 
 // A path as one sh word: bare when it holds only characters sh never treats specially, else in single quotes (nothing inside expands).
-function dwShWord(s) { return /^[A-Za-z0-9_\-.\/:@%+=,]+$/.test(s) ? s : "'" + s.split("'").join("'\\''") + "'"; }
+function dwShWord(s) { return cb.shWord(s); }
 
 // The CLI command the texts name ({cli}): the engine binary (quoted when its path needs it) then the verb.
 function dwCliCmd(home) { return dwShWord(dwEngineCmd('devswarm_role.engine_bin', home)) + ' ' + ah.cfg('devswarm_role.engine_verb'); }

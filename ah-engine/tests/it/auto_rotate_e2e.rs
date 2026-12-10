@@ -47,9 +47,29 @@ enum Break {
     Skipped,
 }
 
+/// Where the session runs (GH #1356 workspace freshness): which surface the hooks see.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Surface {
+    /// A Claude main session on the Orca chat surface (the stub answers `worktree current` as the main worktree).
+    ChatPrimary,
+    /// A Claude chat in an Orca child worktree (the stub answers a linked worktree).
+    OrcaChild,
+    /// A DevSwarm child workspace (DEVSWARM_SOURCE_BRANCH set, no Orca).
+    DevswarmChild,
+    /// A DevSwarm child workspace on Codex (a `turn_id` payload).
+    CodexDevswarmChild,
+    /// A main session in a plain terminal (no harness).
+    TerminalPrimary,
+    /// A Codex main session (a `turn_id` payload, no harness).
+    CodexPrimary,
+}
+
 struct Env {
     dir: PathBuf,
     repo: PathBuf,
+    surface: Surface,
+    /// The plugin root the engine reads (a scratch copy whose Orca CLI is the fake, for the Orca surfaces of the freshness table).
+    root: PathBuf,
 }
 
 impl Env {
@@ -72,10 +92,43 @@ impl Env {
             serde_json::json!({"autoRotate": {"enabled": enabled}, "autoHandover": {"pct": 85}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
         )
         .unwrap();
-        let e = Env { dir, repo };
-        e.fake_orca();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+        let e = Env { dir, repo, surface: Surface::ChatPrimary, root };
+        e.fake_orca(None);
         e.session(brk);
         e
+    }
+
+    /// A session on `surface` at 97% with a fired latch and a fresh handover (every other rotation condition holds). The Orca surfaces
+    /// read their role through a scratch plugin copy whose `[harness.bin] known_locations` is the fake `orca`, trusted as `harness trust`
+    /// writes it, answering `worktree current` as the main worktree or a linked one.
+    fn on(name: &str, surface: Surface) -> Env {
+        let mut e = Env::new(name, Break::None);
+        e.surface = surface;
+        if matches!(surface, Surface::ChatPrimary | Surface::OrcaChild) {
+            ah_engine::init();
+            ah_engine::defaults::init().unwrap();
+            let root = e.dir.join("plugin");
+            assert!(Command::new("cp").arg("-R").arg(&e.root).arg(&root).status().unwrap().success());
+            e.fake_orca(Some(surface == Surface::ChatPrimary));
+            let (edited, _) = ah_engine::harness::load::dirs(&root);
+            let file = edited.join("orca.toml");
+            let adapter = std::fs::read_to_string(&file).unwrap();
+            let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
+            std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", serde_json::json!(e.dir.join("orca"))))).unwrap();
+            let reg = ah_engine::harness::load::load_from(&root, None);
+            let orca = reg.get("orca").unwrap();
+            assert!(orca.rejected.is_none(), "{:?}", orca.rejected);
+            let trust = e.dir.join("state").join(ah_engine::defaults::text("harness.trust_file"));
+            std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+            std::fs::write(trust, serde_json::json!({"orca": orca.sha256}).to_string()).unwrap();
+            e.root = root;
+        }
+        e
+    }
+
+    fn codex(&self) -> bool {
+        matches!(self.surface, Surface::CodexPrimary | Surface::CodexDevswarmChild)
     }
 
     fn home(&self) -> PathBuf {
@@ -86,7 +139,15 @@ impl Env {
         self.home().join(".anti-hall/auto-rotate")
     }
 
-    fn fake_orca(&self) {
+    /// The fake Orca CLI; `main` (Some) also answers `worktree current` as the main worktree (true) or a linked child (false).
+    fn fake_orca(&self, main: Option<bool>) {
+        let current = match main {
+            Some(m) => format!(
+                "  'worktree current') echo '{}';;\n",
+                serde_json::json!({"ok": true, "result": {"worktree": {"id": if m { "repo::/main" } else { "repo::/child" }, "isMainWorktree": m, "projectId": "github:x/y", "repoId": "r1"}}})
+            ),
+            None => String::new(),
+        };
         let bin = self.dir.join("orca");
         std::fs::write(
             &bin,
@@ -97,7 +158,7 @@ echo "$*" >> "$d/calls"
 case "$1 $2" in
   'agent list') echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
   'agent send') echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
-  *) exit 3;;
+{current}  *) exit 3;;
 esac
 "#
             ),
@@ -179,7 +240,7 @@ esac
             .env("AH_ENGINE_VERSION", "auto-rotate-e2e")
             .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
-            .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
             .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
             .current_dir(&self.dir)
@@ -188,8 +249,11 @@ esac
             .stderr(Stdio::piped());
         if brk == Break::TerminalSurface {
             c.env("ORCA_TERMINAL_HANDLE", "t-1"); // a terminal agent: a handle, no chat session mark
-        } else {
+        } else if matches!(self.surface, Surface::ChatPrimary | Surface::OrcaChild) {
             c.env("ORCA_AGENT_SESSION_ID", ID).env("ORCA_STRUCTURED_SESSION", "1");
+        }
+        if matches!(self.surface, Surface::DevswarmChild | Surface::CodexDevswarmChild) {
+            c.env("DEVSWARM_SOURCE_BRANCH", "dev");
         }
         c
     }
@@ -211,7 +275,11 @@ esac
         let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         let map = self.dir.join("stop-map.json");
         std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
-        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": hook_active, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")}).to_string();
+        let mut payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": hook_active, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")});
+        if self.codex() {
+            payload["turn_id"] = "turn-1".into();
+        }
+        let payload = payload.to_string();
         let c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], brk);
         let (code, _, err) = self.run(c, &payload);
         assert_eq!(code, 0, "{err}");
@@ -513,4 +581,209 @@ fn a_positive_rotate_token_threshold_is_never_below_the_handovers() {
     let e = token_only_env("ceiling", 100_000, 250_000);
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "autoRotate.maxTokens went below autoHandover.maxTokens");
+}
+
+// ---- GH #1356 workspace freshness: one decision, the same outcome on every surface ----
+
+impl Env {
+    /// The UserPromptSubmit turn of the session (every other prompt check silent): the auto-handover answer.
+    fn prompt(&self) -> String {
+        let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "UserPromptSubmit").into_iter().map(|x| x.id).collect();
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("ups-map.json");
+        std::fs::write(&map, serde_json::json!({ "UserPromptSubmit": m }).to_string()).unwrap();
+        let mut payload = serde_json::json!({"session_id": SID, "hook_event_name": "UserPromptSubmit", "prompt": "next", "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")});
+        if self.codex() {
+            payload["turn_id"] = "turn-1".into();
+        }
+        let c = self.cmd(&["hook", "--event", "UserPromptSubmit", "--fallback-map", map.to_str().unwrap()], Break::None);
+        ah_engine::discard::harmless(std::fs::remove_dir_all(self.home().join(".anti-hall/block-details")));
+        let (code, out, err) = self.run(c, &payload.to_string());
+        assert_eq!(code, 0, "{err}");
+        // a long message is spilled to a details file and the context names it: read both
+        out + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
+    }
+
+    /// The Stop turn's answer (auto-handover-pause-nag's fire or nag, with any spilled details file).
+    fn stop_out(&self) -> String {
+        let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("stop-map.json");
+        std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
+        let mut payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": false, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")});
+        if self.codex() {
+            payload["turn_id"] = "turn-1".into();
+        }
+        ah_engine::discard::harmless(std::fs::remove_dir_all(self.home().join(".anti-hall/block-details")));
+        let c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::None);
+        let (code, out, err) = self.run(c, &payload.to_string());
+        assert_eq!(code, 0, "{err}");
+        out + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
+    }
+
+    /// An open task in the transcript (a TodoWrite with an item in progress): the session is busy.
+    fn busy(&self) {
+        let todo = serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "tu_t", "name": "TodoWrite", "input": {"todos": [{"id": "1", "content": "step", "status": "in_progress"}]}}]}}).to_string();
+        let mut t = std::fs::read_to_string(self.dir.join("tr.jsonl")).unwrap();
+        // before the usage line, so the newest usage still closes the tail
+        t = format!("{todo}\n{t}");
+        std::fs::write(self.dir.join("tr.jsonl"), t).unwrap();
+    }
+
+    /// Rewrites the transcript's usage to `tokens` of the 200k window (every other line kept).
+    fn at(&self, tokens: u64) {
+        let t = std::fs::read_to_string(self.dir.join("tr.jsonl")).unwrap();
+        std::fs::write(self.dir.join("tr.jsonl"), t.replace("\"cache_creation_input_tokens\":194000", &format!("\"cache_creation_input_tokens\":{tokens}")))
+            .unwrap();
+    }
+
+    /// The latch as it stands before the first crossing (nothing fired yet).
+    fn unfire(&self) {
+        ah_engine::discard::harmless(std::fs::remove_file(self.home().join(format!(".anti-hall/auto-handover/{SID}.json")))); // keep: absent is the same state
+    }
+
+    fn metrics(&self) -> String {
+        let mut all = String::new();
+        for d in [self.dir.join("state"), self.home().join(".anti-hall")] {
+            for f in walk(&d) {
+                if let Ok(t) = std::fs::read_to_string(&f)
+                    && t.contains("auto_rotate_total")
+                {
+                    all.push_str(&t);
+                }
+            }
+        }
+        all
+    }
+}
+
+fn walk(d: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The surface table: the same context state (97% of a known window, a fired latch, a fresh handover, no agent, no open task) on
+/// every surface. Every surface crosses the same thresholds and is told to write its handover first; then the action differs ONLY by
+/// what the surface can do: (surface, fire is a finish order, Stop writes a rotation request, why it differs).
+const TABLE: [(Surface, bool, bool, &str); 6] = [
+    (Surface::ChatPrimary, false, true, "the Orca chat surface has an actor (the auto_rotate job) that clears it after the handover"),
+    (Surface::OrcaChild, true, false, "a child is never rotated in place: it reports DONE and a fresh workspace replaces it"),
+    (Surface::DevswarmChild, true, false, "a child is never rotated in place: it reports DONE and a fresh workspace replaces it"),
+    (Surface::CodexDevswarmChild, true, false, "a child on Codex finishes exactly as on Claude"),
+    (Surface::TerminalPrimary, false, false, "a terminal main session has no actor that can clear it: the handover advice stands"),
+    (Surface::CodexPrimary, false, false, "a Codex main session has no actor that can clear it: the handover advice stands"),
+];
+
+#[test]
+fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot_act() {
+    for (surface, finish, rotate, why) in TABLE {
+        let e = Env::on(&format!("fresh-{surface:?}"), surface);
+        // the first crossing (UserPromptSubmit): every surface fires; a child gets the finish order, never compact advice
+        e.unfire();
+        let fire = e.prompt();
+        // the shared threshold (97% is over autoHandover.pct); a child crosses its own lower workspace ceiling first (GH #884,
+        // autoHandover.workspaceMaxTokens: the one child-only number, kept because a child must end well before the compaction)
+        let crossed = if finish { fire.contains("over its 150K ceiling") } else { fire.contains("97%") };
+        assert!(crossed, "{surface:?}: no fire at the shared threshold: {fire}");
+        assert!(fire.contains("handover"), "{surface:?}: the fire does not order the handover first: {fire}");
+        let is_finish = fire.contains("report DONE to the Primary") && fire.contains(" mesh done --summary");
+        assert_eq!(is_finish, finish, "{surface:?} ({why}): {fire}");
+        if finish {
+            assert!(!fire.contains("/compact") && !fire.contains("urge them to compact"), "{surface:?}: a child was told to compact: {fire}");
+        }
+        // the Stop after the handover: only the chat Primary is rotated; a child is recorded as finishing, never cleared in place
+        e.session(Break::None);
+        e.stop(Break::None);
+        assert_eq!(e.request_path().is_file(), rotate, "{surface:?} ({why})");
+        let m = e.metrics();
+        if finish {
+            assert!(m.contains("child_finish"), "{surface:?}: no child_finish outcome: {m}");
+        }
+    }
+}
+
+#[test]
+fn a_child_gets_its_finish_order_even_when_afk_or_busy() {
+    // AFK (or an open task) keeps a main session quiet; a child's finish order is how its work goes on, so it is never withheld
+    for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {
+        let e = Env::on(&format!("afk-{surface:?}"), surface);
+        e.unfire();
+        std::fs::write(e.home().join(".anti-hall/afk.json"), serde_json::json!({"on": true, "how": "manual", "since": now_ms()}).to_string()).unwrap();
+        let fire = e.prompt();
+        let child = surface == Surface::DevswarmChild;
+        assert_eq!(fire.contains("report DONE to the Primary"), child, "{surface:?}: {fire}");
+        if !child {
+            assert!(!fire.contains("urge them to compact"), "AFK main session got stop advice: {fire}");
+        }
+    }
+    // the Stop side (auto-handover-pause-nag's fire) with a task open, in a long autonomous turn: the same exemption
+    for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {
+        let e = Env::on(&format!("busy-stop-{surface:?}"), surface);
+        e.unfire();
+        e.busy();
+        let out = e.stop_out();
+        let child = surface == Surface::DevswarmChild;
+        assert_eq!(out.contains("report DONE to the Primary"), child, "{surface:?}: {out}");
+        if child {
+            assert!(!out.contains("/compact") && !out.contains("/clear"), "a child was told to compact or clear: {out}");
+        }
+    }
+}
+
+#[test]
+fn a_childs_pause_nag_names_the_finish_not_the_user() {
+    // fired latch, handover saved, quiet elapsed: the Stop pause nag; a child has no user to tell
+    let e = Env::on("pause-child", Surface::DevswarmChild);
+    let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+    std::fs::write(&latch, serde_json::json!({"fired": true, "firedAt": now_ms() - 7_200_000, "firedPct": 90, "lastNagPct": 90, "lastNagAt": 0}).to_string())
+        .unwrap();
+    let out = e.stop_out();
+    assert!(out.contains("report DONE to the Primary") && !out.contains("tell the user"), "{out}");
+}
+
+/// The crossing point is ONE: just under autoHandover.pct (85 in this Env) no surface fires; just over it every surface does, on the
+/// prompt side (auto-handover) and on the Stop side (auto-handover-pause-nag) alike.
+#[test]
+fn every_surface_and_both_hook_sides_cross_at_the_same_point() {
+    for surface in [Surface::ChatPrimary, Surface::OrcaChild, Surface::DevswarmChild, Surface::TerminalPrimary, Surface::CodexPrimary] {
+        for (tokens, over) in [(168_000u64, false), (172_000u64, true)] {
+            // 84% and 86% of the 200k window; the child-only workspace ceiling is off here (it is the one documented child-only
+            // number, a lower ceiling that ends a child earlier)
+            let e = Env::on(&format!("cross-{surface:?}-{tokens}"), surface);
+            std::fs::write(
+                e.home().join(".anti-hall/settings.json"),
+                serde_json::json!({"autoRotate": {"enabled": true}, "autoHandover": {"pct": 85, "workspaceMaxTokens": 0}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+            )
+            .unwrap();
+            e.at(tokens);
+            e.unfire();
+            let ups = e.prompt();
+            assert_eq!(ups.contains("auto handover"), over, "{surface:?} prompt side at {tokens}: {ups}");
+            e.unfire();
+            let stop = e.stop_out();
+            assert_eq!(stop.contains("auto handover"), over, "{surface:?} Stop side at {tokens}: {stop}");
+        }
+    }
+}
+
+#[test]
+fn child_finish_is_counted_once_and_merged_into_the_latch() {
+    // the Stop checks of one request run in order (dispatch evaluate: one loop), so the pause nag's latch write lands before
+    // auto-rotate reads it; auto-rotate merges its mark into the latch it reads, never replacing the nag's fields
+    let e = Env::on("child-once", Surface::DevswarmChild);
+    let latch = e.home().join(format!(".anti-hall/auto-handover/{SID}.json"));
+    e.stop(Break::None);
+    let first: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&latch).unwrap()).unwrap();
+    assert!(first["childFinishAt"].is_number() && first["fired"] == true && first["handoverPct"].is_number(), "{first}");
+    e.stop(Break::None);
+    let second: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&latch).unwrap()).unwrap();
+    assert_eq!(first["childFinishAt"], second["childFinishAt"], "counted once per session: {second}");
 }
