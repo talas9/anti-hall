@@ -228,7 +228,10 @@ esac
             v["notBefore"] = 0.into();
             std::fs::write(self.request_path(), v.to_string()).unwrap();
         }
-        let (code, out, err) = self.run(self.cmd(&["auto-rotate", "--json"], brk), "");
+        // the scheduler runs this verb from the daemon, never inside an agent's session: the role gate (roles.matrix) judges it as an operator
+        let mut c = self.cmd(&["auto-rotate", "--json"], brk);
+        c.env_remove("ORCA_AGENT_SESSION_ID").env_remove("ORCA_STRUCTURED_SESSION").env_remove("ORCA_TERMINAL_HANDLE");
+        let (code, out, err) = self.run(c, "");
         assert_eq!(code, 0, "{out} {err}");
         out
     }
