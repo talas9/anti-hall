@@ -725,17 +725,20 @@ fn a_registry_root_is_recorded_only_while_one_entry_is_enabled() {
     assert_eq!(recorded(), std::fs::canonicalize(&other).ok(), "a record naming an enabled root is kept");
 }
 
-/// #1282 round 7: `sh scripts/engine-deploy.sh --deploy` from a checkout (the binary inside it, the script pointing the plugin-root
-/// variable at it because the caller sets none, so the checkout's plugin is the runtime root among the install roots) records the
-/// host's live hook root, never the checkout. Every install stays inside the lab: this repository's own plugin is never a target.
+/// #1282 round 7: `sh scripts/engine-deploy.sh --deploy` from a checkout records the host's live hook root, never the checkout. Every
+/// install stays inside the lab: this repository's own plugin is never a target. The binary is named explicitly from OUTSIDE the
+/// checkout, so the engine's own ancestry fallback (`bootstrap::dev_checkout`) cannot find the checkout's plugin: the script's
+/// `--dir` root selection (pointing the plugin-root variable at the checkout because the caller sets none) is the only way the new
+/// engine finds its defaults, and without it the deploy fails with no plugin root (#1380 review).
 #[test]
 fn the_deploy_script_never_records_the_checkout() {
     let lab = Lab::new("script");
-    // a checkout: its plugin (the lab's tuned copy) and the engine binary inside its build tree, where the engine finds its checkout
+    // a checkout: its plugin (the lab's tuned copy); the engine binary outside it, where no ancestor holds a plugin
     let checkout = lab.top.join("checkout");
     copy_tree(&lab.runtime, &checkout.join("plugins/anti-hall"));
     std::fs::remove_file(checkout.join("plugins/anti-hall/engine/logic/lib/dropped-by-release.js")).unwrap(); // the lab's stray: not shipped
-    let bin = checkout.join("target/debug/ah-engine");
+    let bin = lab.top.join("engine-build/ah-engine");
+    assert!(bin.ancestors().skip(1).all(|a| !a.join("plugins/anti-hall").exists()), "the binary's ancestry names no plugin");
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::copy(BIN, &bin).unwrap();
     common::host_hooks(&lab.home, &lab.root);
