@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	106879	f6dd59d52a977a230f4ebae6f40c61d4f74d6d2e412404f6a0ca7c3bb82a2023
+dispatch.toml	107041	5728d4d8b99e273f1f867270fe6678ef409ab112b257ea52834722b389a6a99a
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -676,6 +676,7 @@ value = [
   { id = "advisor-guard", matcher = "Write|Edit|MultiEdit|ExitPlanMode", timeout = 10, check = "advisor-guard" },
   { id = "advisor-guard:dispatch", matcher = "Agent|Task", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:pre", matcher = "AskUserQuestion", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
+  { id = "fresh-pretool", matcher = "", timeout = 10, check = "fresh-pretool" },
 ]
 
 [dispatch.hooks_claude_PostToolUse]
@@ -799,6 +800,7 @@ value = [
   { id = "wide-search-guard", matcher = "Bash", timeout = 10, check = "wide-search-guard" },
   { id = "cache-ttl-wait-guard", matcher = "Bash", timeout = 10, check = "cache-ttl-wait-guard" },
   { id = "switch-notice", matcher = "", timeout = 10, check = "switch-notice" },
+  { id = "fresh-pretool", matcher = "", timeout = 10, check = "fresh-pretool" },
 ]
 
 [dispatch.hooks_codex_Stop]

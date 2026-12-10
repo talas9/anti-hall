@@ -396,11 +396,12 @@ mod tests {
                 "lane-test-guard",
                 "wide-search-guard",
                 "cache-ttl-wait-guard",
-                "switch-notice"
+                "switch-notice",
+                "fresh-pretool"
             ]
         );
         let glob: Vec<String> = select("claude", "PreToolUse", &json!({"tool_name": "Glob"}), None).into_iter().map(|e| e.id).collect();
-        assert_eq!(glob, ["burn-breaker", "switch-notice"], "only the every-tool entries match Glob");
+        assert_eq!(glob, ["burn-breaker", "switch-notice", "fresh-pretool"], "only the every-tool entries match Glob");
     }
 
     #[test]

@@ -2843,6 +2843,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
         ("auto-handover", "UserPromptSubmit"),
         ("auto-handover-pause-nag", "Stop"),
         ("context-pct-writer", "PostToolUse"),
+        ("fresh-pretool", "PreToolUse"),
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),
@@ -8031,4 +8032,68 @@ fn an_explicit_legacy_owner_library_migrates_without_losing_its_behavior() {
     let migrated: Value = serde_json::from_slice(&std::fs::read(Path::new(&h).join(".anti-hall/owner-lib-files.json")).unwrap()).unwrap();
     assert_eq!(migrated["owner_lib_files"], json!(["55-command-parts.js"]));
     assert!(super::stale_lib_overrides(&h).is_empty());
+}
+
+// ---- GH #1356 slice 2: the cost of fresh-pretool's call path ------------------------------------------------------------------
+
+/// fresh-pretool runs on every tool call, so its call path is measured, not assumed: the median wall time of the check alone (the
+/// script run as the daemon runs it) on each of its paths, printed (`--nocapture`) and held under a bound. The paths: rate-limited (the
+/// latch only), an evaluation under the threshold (latch + context file + the shared decision + a latch write), a fired child making an
+/// allowed call (latch + tool match), and a fired child refused past its hard ceiling (latch + context file + block text).
+#[test]
+fn fresh_pretool_call_path_cost() {
+    let latch = |v: &str| (".anti-hall/auto-handover/s1.json".to_string(), v.to_string());
+    let ctx = |used: u64| {
+        (
+            ".anti-hall/context-pct/s1.json".to_string(),
+            format!("{{\"pct\":{},\"usedTokens\":{used},\"maxTokens\":200000,\"ts\":{{MS:0}}}}", used as f64 / 2000.0),
+        )
+    };
+    // the baseline: switch-notice, another check on every PreToolUse call (matcher ""), run the same way: what any check costs here
+    // (name, check, files, tool, verdict, a child workspace)
+    type Path6<'a> = (&'a str, &'a str, Vec<(String, String)>, &'a str, &'a str, bool);
+    let paths: [Path6; 6] = [
+        ("baseline switch-notice", "switch-notice", vec![latch("{}"), ctx(100_000)], "WebSearch", "advisory", true),
+        (
+            "rate-limited",
+            "fresh-pretool",
+            vec![latch("{}"), (".anti-hall/auto-handover/s1.pretool-at".to_string(), "{MS:0}".to_string()), ctx(190_000)],
+            "WebSearch",
+            "allow",
+            true,
+        ),
+        ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
+        ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
+        ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),
+        // a main session with a fired latch: the child test (the environment) ends the call before any file is read
+        ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "allow", false),
+    ];
+    const RUNS: usize = 41;
+    let mut report = vec![];
+    for (name, check, files, tool, want, child) in paths {
+        let files: serde_json::Map<String, Value> = files.into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+        let env = if child { json!({"HOME": "{HOME}", "DEVSWARM_SOURCE_BRANCH": "dev"}) } else { json!({"HOME": "{HOME}"}) };
+        let case = json!({
+            "env": env, "event": "PreToolUse", "opts": {"plugin_root": "{PLUGIN}"}, "files": files,
+            "payload": {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": "{HOME}", "tool_name": tool, "tool_input": {"query": "x", "file_path": "{HOME}/a"}},
+        });
+        // each run on its own fresh home (an evaluation stamps the rate limit), laid before the clock starts
+        let laid: Vec<golden::Laid> = (0..RUNS).map(|_| golden::lay(&case)).collect();
+        let mut us: Vec<u128> = laid
+            .iter()
+            .map(|l| {
+                let t = std::time::Instant::now();
+                let got = golden::run_case(check, l, 1).expect("a shipped script");
+                let took = t.elapsed().as_micros();
+                assert_eq!(golden::verdict_json(&got, l)["v"], want, "{name}");
+                took
+            })
+            .collect();
+        us.sort_unstable();
+        let (p50, p90) = (us[RUNS / 2], us[RUNS * 9 / 10]);
+        report.push(format!("{name}: p50 {p50} us, p90 {p90} us"));
+        // a generous bound for an unoptimized build on a loaded machine; the printed figure is the measurement
+        assert!(p50 < 200_000, "{name}: p50 {p50} us");
+    }
+    eprintln!("PreToolUse check cost ({RUNS} runs each): {}", report.join("; "));
 }

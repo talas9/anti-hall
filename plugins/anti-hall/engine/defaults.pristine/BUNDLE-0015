@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-settings_cli.toml	176352	65b84be4e1f9ef4f1c4025228a9b78e452b70b00549d917432840b1dc00f9081
+settings_cli.toml	177505	f6fbe96edf5f5b7c1cfe3c86a5de6b7956d42d52d9c8cb0e34ec470d24c48b46
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -55,6 +55,9 @@ value = [
   "{\"section\":\"autoHandover\",\"key\":\"maxTokens\",\"type\":\"number\",\"default\":270000,\"description\":\"Absolute context-token ceiling that also triggers the handover, whichever of pct/maxTokens fires first; 270000 (the default) only bites on windows larger than that (1M-window sessions), so 200k models are governed by pct alone; 0 = no ceiling.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"workspaceMaxTokens\",\"type\":\"number\",\"default\":150000,\"min\":0,\"description\":\"Context-token ceiling of a DevSwarm workspace (child) session (GH #884): past it the workspace is ordered to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. 0 = off. Main sessions are not affected.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"contextPctFromHooks\",\"type\":\"boolean\",\"default\":true,\"description\":\"Keep the session's context reading (the file auto-handover and the Orca panel read) current from the hook payloads' transcript when no fresh statusline reading exists, so it works without anti-hall owning the host statusLine (GH #1310). A fresh exact statusline reading is never overwritten; throttled per session. false = off.\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"preToolCheck\",\"type\":\"boolean\",\"default\":true,\"description\":\"Mid-turn freshness check on every tool call (GH #1356): reads only the context file and the latch, rate-limited; over the handover threshold a child workspace gets its finish order and an Orca chat Primary its handover order before the auto-compact, once per arm.\",\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"preToolBlock\",\"type\":\"boolean\",\"default\":true,\"description\":\"After its finish order, a child workspace past autoHandover.preToolBlockPct may only read, write under .anti-hall/handovers/ and run its done command (GH #1356). Main sessions are never blocked.\",\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK\"}",
+  "{\"section\":\"autoHandover\",\"key\":\"preToolBlockPct\",\"type\":\"number\",\"default\":90,\"min\":50,\"max\":100,\"description\":\"Hard ceiling of a child workspace, in percent of its compaction point (the compact window when known, else the model window): past it autoHandover.preToolBlock applies.\",\"env\":\"ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nag\",\"type\":\"boolean\",\"default\":true,\"description\":\"Nag (remind) the user when a handover is due but not yet written.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nagStepPct\",\"type\":\"number\",\"default\":5,\"description\":\"Percent increments between successive handover nags.\"}",
   "{\"section\":\"autoHandover\",\"key\":\"nagQuietMin\",\"type\":\"number\",\"default\":15,\"description\":\"Minutes to wait before repeating a handover nag.\"}",
