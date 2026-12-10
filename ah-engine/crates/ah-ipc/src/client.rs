@@ -506,7 +506,9 @@ fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
     loop {
         let (dl, win) = (deadline.saturating_sub(began.elapsed()), window.saturating_sub(began.elapsed()));
         if dl.is_zero() || win.is_zero() {
-            return Exch::Slow(defaults::text("msg.client_ack_timeout").into());
+            // #1386: the daemon sends ACK(req) only once a worker takes the request, so a request still queued behind busy workers
+            // ends here too: the beat decides whether that is queue depth or a slow daemon, as at the end of `exchange_inner`
+            return window_expired(defaults::text("msg.client_ack_timeout").into());
         }
         match once_ack(sock, payload, dl, win, retries) {
             Once::Done(e) => return e,
@@ -530,7 +532,7 @@ fn exchange_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
                         }
                         std::thread::sleep(defaults::millis("client.heartbeat_poll_ms").min(window.saturating_sub(began.elapsed())));
                     }
-                    return Exch::Slow(defaults::text("msg.client_ack_timeout").into());
+                    return window_expired(defaults::text("msg.client_ack_timeout").into());
                 }
                 retries += 1;
             }
@@ -560,10 +562,15 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
             exchange_inner(&sock, &payload, deadline, window)
         })); // keep: the receiver is gone; nobody is waiting for the result
     });
-    // #1386: the thread's own window starts only after it was scheduled, connected and wrote, so under load this timer, not the
-    // thread's, usually ends the window. It ends it the same way the thread would (`window_expired`): a bare `Slow` here read a fresh
-    // queued beat as a dead daemon, so a call that only waited behind a busy queue marked the daemon down (the #1257 case).
-    rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms")).unwrap_or_else(|_| window_expired(defaults::text("msg.client_timeout").into()))
+    rx.recv_timeout(window + defaults::millis("client.deadline_slack_ms")).unwrap_or_else(|_| outer_window_end())
+}
+
+/// The class of an exchange whose outer timer (`exchange_for`) ended the window. #1386: the thread's own window starts only after it
+/// was scheduled, connected and wrote, so under load this timer, not the thread's, usually ends the window. It ends it the same way the
+/// thread would (`window_expired`): a bare `Slow` here read a fresh queued beat as a dead daemon, so a call that only waited behind a
+/// busy queue marked the daemon down (the #1257 case).
+fn outer_window_end() -> Exch {
+    window_expired(defaults::text("msg.client_timeout").into())
 }
 
 /// The once-per-session notice for a call the engine could not take because its daemon is unreachable (C9): the same text and state
@@ -2189,6 +2196,52 @@ mod tests {
         clear_supervisor_unhealthy();
         assert!(!supervisor_unhealthy_marked());
         drop(st);
+    }
+
+    // ---- #1386: a window that ends unanswered is classed by the daemon's beat, whichever timer ends it ----
+
+    /// A heartbeat naming this process as the singleton lock holder, with the `queued` marker, `age_s` seconds old.
+    fn queued_beat(age_s: u64) {
+        let pid = std::process::id();
+        let hb = state_file("heartbeat");
+        std::fs::write(&hb, format!("{pid}\nstart\nexe\ndir\nqqqqqqqqqq\n")).unwrap();
+        std::fs::write(paths::lock_for(&paths::socket()), pid.to_string()).unwrap();
+        let at = std::time::SystemTime::now() - Duration::from_secs(age_s);
+        std::fs::File::options().write(true).open(&hb).unwrap().set_modified(at).unwrap();
+    }
+
+    /// A daemon stand-in that accepts every request and never answers (held open until the test ends).
+    fn silent_daemon(sock: &Path) {
+        let l = std::os::unix::net::UnixListener::bind(sock).unwrap();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while let Ok((c, _)) = l.accept() {
+                held.push(c);
+            }
+        });
+    }
+
+    #[test]
+    fn an_unanswered_window_is_queue_depth_only_while_the_queued_beat_is_fresh() {
+        let _st = KickState::new("queued-beat");
+        let stale_ms = defaults::num("client.heartbeat_stale_ms");
+        assert!(stale_ms != 0 && stale_ms < 60_000, "the stale fixture (60 s) must be older than client.heartbeat_stale_ms ({stale_ms} ms)");
+        let sock = paths::socket();
+        silent_daemon(&sock);
+        let window = Duration::from_millis(200);
+        // the outer timer's end, which under load usually comes first (the case the CI run hit)
+        queued_beat(0);
+        assert!(matches!(outer_window_end(), Exch::QueueIdle(_)), "outer timer, fresh queued beat: {:?}", outer_window_end());
+        queued_beat(60);
+        assert!(matches!(outer_window_end(), Exch::Slow(_)), "outer timer, stale queued beat: {:?}", outer_window_end());
+        // a whole exchange with a daemon that never replies, whichever timer ends it
+        queued_beat(0);
+        let fresh = exchange_for(&sock, b"x", window, window, false);
+        assert!(matches!(fresh, Exch::QueueIdle(_)), "fresh queued beat: {fresh:?}");
+        queued_beat(60);
+        let stale = exchange_for(&sock, b"x", window, window, false);
+        // the thread may also see the stale beat before the window ends (Hung); either way it is never queue depth
+        assert!(matches!(stale, Exch::Slow(_) | Exch::Hung(..)), "stale queued beat: {stale:?}");
     }
 
     // ---- T-102: late replies scale with load; a risky call waits for a real verdict ----
