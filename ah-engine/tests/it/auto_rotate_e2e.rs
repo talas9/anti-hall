@@ -600,24 +600,6 @@ impl Env {
         let (code, _, err) = self.run(c, &payload);
         assert_eq!(code, 0, "{err}");
     }
-
-    /// The state files that mention `needle`, each as `path: the text around the first hit` (for a failure message).
-    fn state_hits(&self, needle: &str) -> Vec<String> {
-        let mut hits = Vec::new();
-        for d in [self.dir.join("state"), self.home().join(".anti-hall")] {
-            for f in walk(&d) {
-                if f.file_name().is_some_and(|n| n == "defaults.cache") {
-                    continue; // the loaded defaults name every metric: only a recorded count is a hit
-                }
-                if let Ok(t) = std::fs::read_to_string(&f)
-                    && let Some(at) = t.find(needle)
-                {
-                    hits.push(format!("{}: {}", f.display(), &t[at.saturating_sub(60)..(at + 120).min(t.len())]));
-                }
-            }
-        }
-        hits
-    }
 }
 
 /// The rotation's token setting is cut to the compaction point minus the gap: a 285K setting on a window that compacts at 167.5K (a 200K
@@ -633,19 +615,22 @@ fn an_absolute_rotate_setting_above_the_compaction_point_is_clamped() {
     assert!(!f.request_path().exists(), "without a known compaction point the setting is as saved");
 }
 
-/// A Stop whose stored context reading is under the rotation threshold is decided without the transcript; one within
-/// auto_rotate.near_miss_pct of it is counted.
+/// A Stop whose stored context reading is under the rotation threshold is decided without the transcript: the session's transcript here
+/// stands at 97% with a fresh handover (the full path writes a request), so a reading under the threshold that writes none proves the
+/// transcript was not consulted; a reading over it takes the full path and requests. (The auto_rotate_near_miss counter is bumped in the
+/// dispatcher process, whose in-memory counts end with the hook; it is declared and checked by defaults_keys.)
 #[test]
-fn a_stop_under_the_threshold_is_decided_from_the_stored_reading_and_counts_near_misses() {
+fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
     let e = Env::new("near-miss", Break::None);
     e.ctx(100_000); // 50% of 200K: nowhere near the 95% rotation threshold
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "a reading far under the threshold still wrote a request (the stored reading was not used)");
-    assert!(e.state_hits("auto_rotate_near_miss").is_empty(), "a reading far under the threshold counted a near miss: {:?}", e.state_hits("auto_rotate_near_miss"));
     e.ctx(185_000); // 92.5%: within 5% of the 95% threshold
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "92.5% is under the threshold");
-    assert!(!e.state_hits("auto_rotate_near_miss").is_empty(), "a reading within 5% of the threshold was not counted");
+    e.ctx(192_000); // 96%: over it, so the full path decides
+    e.stop(Break::None);
+    assert!(e.request_path().is_file(), "a reading over the threshold must take the full path and request");
     e.assert_no_script_error();
 }
 
