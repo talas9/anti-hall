@@ -1452,7 +1452,7 @@ doc = "A release predating the install-check contract uses the routine's guard a
 value = "post-install doctor skipped for {root}: release has no install-check contract"
 |AH-END
 |AH-ENTRY-0
-schedules.toml	10621	eaa275172796829fe201c508de6107667268d17511a8c5a5e2c484fe76fedbcc
+schedules.toml	10987	397dc1630d6e76beba84bd21dad373b69379959dbd23c395bf57852499653236
 # ah-engine shipped schedules and scheduler settings (D33, D44, D51, D24, D26, D27). Format: see the header of engine.toml.
 #
 # The engine's own ticker runs these; nothing outside the engine has to trigger them (D33). A job is a table
@@ -1576,6 +1576,10 @@ value = ["maintain", "backup", "jev_sweep", "jev_arrival", "handovers", "agent_t
 [schedule.child_counts_env]
 doc = "Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it."
 value = "AH_ENGINE_CHILD_COUNTS"
+
+[schedule.log_repeat_skips]
+doc = "Write every skipped window of a scheduled job to the event log. Off: a job that skips with the same reason as its last result logs only the first skip of the run (a job with no work skips every window; four such jobs were 37% of all event-log lines). `ah-engine status` and the job history still record every skip."
+value = false
 
 [schedule.skip_without_work]
 doc = "Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs."

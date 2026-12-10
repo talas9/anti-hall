@@ -319,6 +319,11 @@ fn lk<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `schedule.log_repeat_skips`: every skip goes to the event log, not only the first of a run of equal ones.
+fn log_repeat_skips() -> bool {
+    defaults::raw("schedule.log_repeat_skips").as_bool().unwrap_or(false)
+}
+
 fn now_ms() -> u64 {
     crate::health::now_ms()
 }
@@ -592,7 +597,7 @@ impl Scheduler {
         }
         if outcome.failed() {
             crate::health::log_event("schedule", status, &defaults::render("msg.schedule_failed", &[("job", &spec.name), ("detail", &detail)]));
-        } else if matches!(outcome, Outcome::Skipped(_)) {
+        } else if matches!(outcome, Outcome::Skipped(_)) && (self.skip_changed(&spec.name, status, &detail) || log_repeat_skips()) {
             crate::health::log_event("schedule", status, &defaults::render("msg.schedule_skipped", &[("job", &spec.name), ("detail", &detail)]));
         }
         (self.observe)(&spec.name, status, catch_up);
@@ -606,6 +611,13 @@ impl Scheduler {
     }
 
     /// Do the job's work within its timeout. `helper_cpu` receives the microseconds of CPU the in-process helper thread used.
+    /// Whether a skip of `job` with this `status` and `detail` differs from the job's last recorded result. A job with no work
+    /// skips every window with the same reason; the event log takes the first of a run of equal skips and the change back, not
+    /// every window (`schedule.log_repeat_skips`).
+    fn skip_changed(&self, job: &str, status: &str, detail: &str) -> bool {
+        lk(&self.last).get(job).is_none_or(|l| l.result["status"] != status || l.result["detail"] != detail)
+    }
+
     fn perform(&self, spec: &JobSpec, helper_cpu: &AtomicU64) -> Outcome {
         let timeout = Duration::from_millis(spec.timeout_ms);
         if spec.kind == "agent" {
@@ -998,6 +1010,20 @@ mod tests {
         let last = lk(&s.last).get("probe").unwrap().result.clone();
         assert_eq!(last["status"], "failed");
         assert_eq!(last["detail"], defaults::text("msg.schedule_panic"));
+    }
+
+    #[test]
+    fn only_the_first_of_a_run_of_equal_skips_is_new() {
+        let src = FileSource { override_path: crate::db::TempDir::new("sched-skiplog").0.join("missing.json"), test_hooks: false };
+        let s = Scheduler::new(&src, None, Box::new(|_| Ok(String::new())), Box::new(PlannedDelivery), Box::new(|_, _, _| {}), Box::new(defaults::num));
+        let no_work = defaults::text("msg.schedule_no_work");
+        assert!(s.skip_changed("j", "skipped", no_work), "a job with no recorded result logs its first skip");
+        lk(&s.last).insert("j".into(), Last { finished: 1, result: json!({"status": "skipped", "detail": no_work}) });
+        assert!(!s.skip_changed("j", "skipped", no_work), "the same skip again is a repeat");
+        assert!(s.skip_changed("j", "skipped", "another reason"), "a new reason is logged");
+        lk(&s.last).insert("j".into(), Last { finished: 2, result: json!({"status": "ok", "detail": ""}) });
+        assert!(s.skip_changed("j", "skipped", no_work), "the first skip after a run is logged again");
+        assert!(!log_repeat_skips(), "repeats stay out of the event log by default");
     }
 
     #[test]

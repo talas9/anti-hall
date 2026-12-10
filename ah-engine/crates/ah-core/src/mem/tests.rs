@@ -437,3 +437,70 @@ fn a_rebuild_after_the_holders_own_drop_is_not_a_soft_trip() {
     let h = &reg.snapshot()["holders"][0];
     assert_eq!((h["soft_trips"].as_u64(), h["rebuilds"].as_u64()), (Some(1), Some(3)), "rebuilds are counted apart from pressure");
 }
+
+/// The holder series of the live daemon before two false "never plateaued" notices (see the fixture's note): (name, samples).
+fn live_holder_series() -> Vec<(String, Vec<leak::Sample>)> {
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mem/leak_holder_windows.json")).unwrap()).unwrap();
+    doc["series"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, rows)| {
+            let samples = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    let bytes = r[1].as_u64().unwrap();
+                    leak::Sample {
+                        t_s: r[0].as_u64().unwrap(),
+                        footprint: 0,
+                        heap: 0,
+                        holders: vec![leak::HolderReading { name: name.clone(), bytes, soft: 0 }],
+                    }
+                })
+                .collect();
+            (name.clone(), samples)
+        })
+        .collect()
+}
+
+fn flagged_names(samples: &[leak::Sample], params: &leak::Params) -> Vec<String> {
+    judge_with(samples, params)["holders"].as_array().unwrap().iter().map(|h| h["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// The raw per-window slope (no floor, no net rise) is the false report the live daemon wrote for both holders.
+#[test]
+fn the_raw_plateau_test_read_a_refilling_holder_as_a_leak() {
+    let raw = leak::Params { holder_floor_buckets: 0, holder_net_pct: 0.0, ..leak::Params::from_defaults() };
+    for (name, s) in live_holder_series() {
+        assert_eq!(flagged_names(&s, &raw), vec![name.clone()], "the fixture must reproduce the false positive for {name}");
+    }
+}
+
+/// On the floor of each window, with the floor's rise across the windows required, a holder that refills and falls back is not a leak.
+#[test]
+fn a_refilling_holder_that_ends_where_it_began_is_not_a_leak() {
+    for (name, s) in live_holder_series() {
+        let v = judge_with(&s, &leak::Params::from_defaults());
+        assert!(v["holders"].as_array().unwrap().is_empty(), "{name}: {v}");
+        assert_ne!(v["state"], "suspected", "{name}: {v}");
+    }
+}
+
+/// A real leak under the same refills: every sample plus 8 MB per hour lifts each window's floor and the floor across the windows.
+#[test]
+fn a_holder_whose_floor_climbs_under_the_refills_is_still_flagged() {
+    for (name, s) in live_holder_series() {
+        let lifted: Vec<leak::Sample> = s
+            .iter()
+            .map(|x| {
+                let mut y = x.clone();
+                y.holders[0].bytes += 8 * MB * x.t_s / 3600;
+                y
+            })
+            .collect();
+        assert_eq!(flagged_names(&lifted, &leak::Params::from_defaults()), vec![name.clone()], "{name}");
+    }
+}

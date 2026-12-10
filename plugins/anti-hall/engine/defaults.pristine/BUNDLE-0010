@@ -1936,7 +1936,7 @@ doc = "Printed (stderr) when the reaper script gave no answer (missing, switched
 value = "anti-hall mcp-reaper: the reaper script gave no answer (see the engine log)"
 |AH-END
 |AH-ENTRY-0
-mem.toml	32391	c38a804277f4618f05877765c1ed2fec29b8fb6d0ea8c9535c409df90307c0d8
+mem.toml	33462	169e0c48ae8084cb5060ff0a9ac11e9b02004ac6f068ec3da8afaa8233fc498a
 # ah-engine shipped defaults for the memory module (issues #21 and #158). Format: see the header of engine.toml.
 #
 # Every long-lived in-memory holder of the daemon registers with the memory registry (src/mem) under a name and gets a SOFT and a
@@ -2482,8 +2482,8 @@ doc = "Run the leak sentinel (trend detection on footprint, heap and every holde
 value = true
 
 [mem.leak_warmup_s]
-doc = "Seconds after daemon start before the first sample. Warm-up (compiling the shipped patterns, loading the checks) reaches about 85 MB in 5 minutes and is not a leak."
-value = 600
+doc = "Seconds after daemon start before the first sample. Warm-up is not a leak: compiling the shipped patterns, loading the checks, filling the caches to their working size and the allocator settling its retained pages. On the live daemon (0.3.54, jemalloc) the footprint floor rose from 150-181 MB to about 188 MB over the first 1 to 1.5 hours and then held flat for 20 hours; with 600 s the first trend windows took that rise for a leak (two false notices, at 1.7 and 2.0 hours of uptime)."
+value = 5400
 min = 0
 unit = "s"
 
@@ -2559,6 +2559,17 @@ doc = "Growth in KB per hour a holder must show in every one of the mem.leak_hol
 value = 2048
 min = 1
 unit = "KB/h"
+
+[mem.leak_holder_floor_buckets]
+doc = "Time slices of each mem.leak_holder_window_s window whose lowest readings the holder's growth slope is fitted to, as mem.leak_floor_buckets does for the trend. A holder that refills in bursts (the QuickJS interpreters, the regex cache) is a sawtooth whose raw slope reads as growth in window after window. Under 2 fits the raw samples."
+value = 8
+min = 0
+
+[mem.leak_holder_net_pct]
+doc = "Percent of mem.leak_holder_slope_kb_per_h the holder's floor must also rise by, per hour, from the first of the mem.leak_holder_windows windows to the last. A holder that climbs inside each window and falls back between them ends where it began and is not a leak. 0 turns the check off."
+value = 100
+min = 0
+unit = "%"
 
 [mem.leak_renotify_s]
 doc = "Least time between two notices (and evidence files) while the leak stays suspected. A different top grower is not a new notice inside this time."
