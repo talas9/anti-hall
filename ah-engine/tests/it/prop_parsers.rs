@@ -14,8 +14,17 @@ fn cfg() -> ProptestConfig {
     ProptestConfig { cases, failure_persistence: None, ..ProptestConfig::default() }
 }
 
+/// Load the shipped defaults (lazy, process-wide) and compile the comment regex once, so no timed call pays that one-time cost.
+fn warm_defaults() {
+    static WARM: std::sync::Once = std::sync::Once::new();
+    WARM.call_once(|| {
+        let _ = ah_engine::checks::guardkit::jsre::config_re("command.comment_prev_re", false);
+    });
+}
+
 /// Run `f` and fail when one input takes longer than `limit` (a hang or a super-linear blow-up).
 fn bounded<T>(what: &str, input: &str, limit: Duration, f: impl FnOnce() -> T) -> T {
+    warm_defaults();
     let t0 = Instant::now();
     let out = f();
     assert!(t0.elapsed() < limit, "{what} took {:?} on {} bytes: {input:?}", t0.elapsed(), input.len());
@@ -204,4 +213,18 @@ fn heredoc_opener_position_past_the_end_is_total() {
     let cs: Vec<char> = "a $((".chars().collect();
     let mut st = tk::ArithScan::new();
     assert!(tk::parse_heredoc_at(&cs, 99, &mut st).is_none());
+}
+
+/// Regression (CI run 48497449803): the input `heredoc_opener_parse_total` shrank to. Its 2.3 s was not the parser: the first
+/// `parse_heredoc_at` that reaches a `#` pays the one-time lazy load of the shipped defaults (0.6-2.7 s in a debug build under load,
+/// measured), and `bounded` timed that cold call. `warm_defaults` pays it before any timing; the parser itself is linear here.
+#[test]
+fn heredoc_pathological_input_is_fast_once_defaults_are_loaded() {
+    const S: &str = "ltsi<<-mqme\u{feff}/a&2>&1EOF#\u{202e}(fc]mzv<(\\$$((2>&12>&1<<eval \t'EOF'ortygiqwaqegsh -c ]$(?>`commit`sh -c <(${{gmcc&&git\\\n<<<$\\}&&\r\n){<<=||";
+    for reps in [1usize, 2, 4, 8] {
+        let s = S.repeat(reps);
+        let cs: Vec<char> = s.chars().collect();
+        let mut st = tk::ArithScan::new();
+        bounded("parse_heredoc_at", &s, SLOW, || tk::parse_heredoc_at(&cs, 67.min(cs.len()), &mut st));
+    }
 }
