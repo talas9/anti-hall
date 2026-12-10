@@ -128,6 +128,16 @@ fn scenarios() -> Vec<Scenario> {
             speaks: 3,
         },
         Scenario { check: "session-banner", event: "SessionStart", files: vec![], env: vec![], runs: 1, speaks: 1 },
+        // a DevSwarm child past its context ceiling on a tool call (GH #1356 slice 2): the fresh context record ({MS} is now) makes the
+        // mid-turn check give its finish order once, as PreToolUse additionalContext (the latch is armed by the first run)
+        Scenario {
+            check: "fresh-pretool",
+            event: "PreToolUse",
+            files: vec![(".anti-hall/context-pct/s1.json", r#"{"pct":97,"usedTokens":194010,"maxTokens":200000,"ts":{MS}}"#)],
+            env: vec![("DEVSWARM_SOURCE_BRANCH", "dev"), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")],
+            runs: 2,
+            speaks: 1,
+        },
     ]
 }
 
@@ -182,7 +192,8 @@ fn observe() -> (BTreeSet<Key>, BTreeSet<(String, String)>) {
             for (rel, body) in &sc.files {
                 let p = home.join(rel);
                 std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-                std::fs::write(p, body).unwrap();
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis().to_string();
+                std::fs::write(p, body.replace("{MS}", &now)).unwrap();
             }
             std::fs::create_dir_all(home.join("proj")).unwrap();
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall").canonicalize().unwrap();

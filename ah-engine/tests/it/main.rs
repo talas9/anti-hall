@@ -180,6 +180,7 @@ mod mem_reload;
 mod merge_side_pick_conflict;
 mod mesh_group_union;
 mod mesh_read_primary_hops;
+mod mesh_reuse_guard;
 mod mesh_shipped_commands_never_unable;
 mod monitor_engine_only;
 mod push_cadence;

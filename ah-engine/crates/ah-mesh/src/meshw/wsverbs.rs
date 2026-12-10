@@ -141,6 +141,10 @@ pub(crate) fn gate_core(inv: &Inv, id: &str, set_names: &[String], clear_names: 
             first = false;
         }
     }
+    // GH #1356: a cleared done gate drops the no-reuse warning marker (a later DONE starts with a warning again)
+    if clear_names.iter().any(|x| x == defaults::text("devswarm_cli.done_gate")) {
+        crate::meshw::reuse::clear(inv, id);
+    }
     // `merged` also records git's merge proof (report-only: the gate above is set whatever the proof says)
     if set_names.iter().any(|x| x == defaults::text("devswarm_cli.gate_merged"))
         && let Err(e) = record_merge_proof(&st, id, desc.as_ref(), now)

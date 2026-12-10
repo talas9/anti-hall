@@ -44,12 +44,13 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.
-	- ctxbudget.ah_workspace: start the next PR in a fresh session: this workspace's context is ~...K tokens, over its ...K ceiling.
+	- ctxbudget.ah_workspace: finish this workspace: its context is ~...K tokens, over its ...K ceiling.
 	- ctxbudget.ah_nag: context is now ~...% (handover already saved earlier this session).
 	- ctxbudget.ah_soft: context looks high (~...%, ESTIMATED).
 	- ctxbudget.ah_pause: good stopping point: context is still ~...% and a handover is already saved.
 	- ctxbudget.ah_gate: new work exceeds the post-handover budget (...).
 	- ctxbudget.ah_backstop: context is ~...%, past the post-handover budget.
+	- ctxbudget.ah_block: this workspace is at ...% of its compaction point, past its ...% hard ceiling: ... is refused.
 	- ctxbudget.ca: your reply recommends compacting ("...") but ....
 	- ctxbudget.hb: your reply declares ready to compact/restart ("...") but the handover is not consolidated: ....
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.

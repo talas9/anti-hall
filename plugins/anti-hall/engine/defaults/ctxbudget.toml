@@ -305,6 +305,18 @@ value = { section = "autoHandover", key = "nagQuietMin", kind = "num", env = "",
 doc = "The autoHandover.contextPctFromHooks setting (GH #1310): keep the session's context reading (context-pct/<session>.json) current from the hook payloads' transcript when no fresh statusline reading exists (the host statusLine belongs to another tool). A fresh exact statusline reading is never overwritten."
 value = { section = "autoHandover", key = "contextPctFromHooks", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
 
+[ctxbudget.set_ah_pretool]
+doc = "The autoHandover.preToolCheck setting (GH #1356 slice 2): the freshness check on every tool call (fresh-pretool, PreToolUse, Claude and Codex). It reads only the session's small context file (context-pct/<session>.json, kept current by the statusline or context-pct-writer) and the shared latch, never the transcript, at most once per ctxbudget.fresh_pretool_interval_ms; over the shared threshold a child workspace gets its finish order and an Orca chat Primary its handover order mid-turn, before the auto-compact, once per arm (the same latch as auto-handover and auto-handover-pause-nag, so it is never sent twice). Other main sessions get their order at the next prompt or Stop."
+value = { section = "autoHandover", key = "preToolCheck", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pretool_block]
+doc = "The autoHandover.preToolBlock setting (GH #1356 slice 2): after its finish order, a child workspace whose context is past the hard ceiling (autoHandover.preToolBlockPct) has every tool call refused except reading (ctxbudget.fresh_block_read_tools), skills and the task list (ctxbudget.fresh_block_free_tools), writing in its own handovers folder (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), single read or commit-and-push shell commands (ctxbudget.fresh_block_shell_allow) and its done command (ctxbudget.ah_child_done_prefix), so it ends before the auto-compact. Main sessions are never blocked."
+value = { section = "autoHandover", key = "preToolBlock", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pretool_block_pct]
+doc = "The autoHandover.preToolBlockPct setting (GH #1356 slice 2): the hard ceiling of a child workspace, in percent of its compaction point (the compact window when the session states one, else the model window). Past it autoHandover.preToolBlock refuses all but the finish tools."
+value = { section = "autoHandover", key = "preToolBlockPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT", aliases = [], option = "", manifest_default = "90", default = 90, min = 50, max = 100 }
+
 [ctxbudget.summary_pct_writer]
 doc = "One-line description of the context-pct-writer check in the generated reference."
 value = "UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing."
@@ -655,22 +667,46 @@ value = "workspace"
 
 [ctxbudget.ah_what_workspace]
 doc = "The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands."
-value = "start the next PR in a fresh session: this workspace's context is ~{usedK}K tokens, over its {k}K ceiling."
+value = "finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling."
+
+[ctxbudget.fresh_surfaces]
+doc = "GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it)."
+value = { child = "child", chat = "chat", other = "other" }
+
+[ctxbudget.fresh_actions]
+doc = "GH #1356: the action words of the shared freshness decision. none: under the threshold. Over it every surface writes its handover first; then finish: a child reports DONE and ends (a fresh workspace replaces it, never compacted or reused); rotate: the chat Primary is cleared by the auto_rotate job; advise: the handover advice stands (the surface has no actor that can clear it)."
+value = { none = "none", finish = "finish", rotate = "rotate", advise = "advise" }
+
+[ctxbudget.fresh_stages]
+doc = "GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens)."
+value = { handover = "handover", rotate = "rotate" }
 
 [ctxbudget.ah_why_workspace]
-doc = "The Why line of the workspace ceiling order."
-value = "Carrying one PR's context on costs tokens every turn."
+doc = "The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold)."
+value = "A child workspace never compacts and never takes new scope: the Primary starts a fresh workspace from your handover."
 
 [ctxbudget.ah_instead_workspace]
-doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
-value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace or cleared). Fires once per session."
+doc = "GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd)."
+value = "(1) cut scope to the current step and finish it (commit and push what is done); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) report DONE to the Primary with the handover path: `{done}`; then stop. Do not compact or clear this session and do not start new scope here."
+
+[ctxbudget.ah_child_done_cmd]
+doc = "GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb)."
+value = "{bin} {verb} done --summary \"handover: <path>\""
+
+[ctxbudget.ah_pause_instead_child]
+doc = "GH #1356: the pause nag's instructions in a child workspace (it has no user to tell): finish instead of stopping or compacting; {done} is the done command (ctxbudget.ah_child_done_cmd)."
+value = "this workspace is past its handover point: cut scope to the current step, refresh the handover if it is stale, report DONE to the Primary (`{done}`) and stop. Never compact or clear it."
+
+[ctxbudget.ah_reset_child]
+doc = "GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear."
+value = "write the handover, report DONE to the Primary and end this workspace (a fresh workspace continues; never compact or clear it)"
 
 [metric.context_pct_hook_writes]
 doc = "Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript."
 value = { kind = "counter", unit = "writes", labels = ["source"] }
 
 [metric.auto_handover_fired]
-doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
+doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
 value = { kind = "counter", unit = "fires", labels = ["via"] }
 
 [ctxbudget.ah_gate_profile]
@@ -889,3 +925,116 @@ value = "update the handover with what changed since it was saved {min} min ago;
 [ctxbudget.refresh_instead_none]
 doc = "The refresh nudge's action when the session has no saved handover yet."
 value = "write the handover with the work so far; keep working, compaction runs on its own."
+
+[ctxbudget.summary_fresh_pretool]
+doc = "One-line description of the fresh-pretool check in the generated reference."
+value = "PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356). Reads only the context file and the latch, rate-limited; over the shared threshold a child gets its finish order and an Orca chat Primary its handover order, once per arm; past the hard ceiling a child may only read, commit and push, write its handover and report DONE."
+
+[ctxbudget.fresh_pretool_interval_ms]
+doc = "GH #1356 slice 2: least time between two freshness evaluations of fresh-pretool for one session, in milliseconds (the rate limit; the stamp file named by ctxbudget.fresh_pretool_at_ext holds the last one). Within it a tool call reads only the latch and the stamp. The hard-ceiling block is not rate-limited: once a child's order has fired, every call reads the context file."
+value = 20000
+
+[ctxbudget.fresh_pretool_max_age_ms]
+doc = "GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript)."
+value = 600000
+
+[ctxbudget.fresh_pretool_at_ext]
+doc = "GH #1356 slice 2: the name ending (after the session tag) of fresh-pretool's rate-limit stamp in the latch folder: when it last evaluated (ms). A file of its own, so a call that does not fire never writes the latch (it could overwrite one another call armed). Swept by the migrate.retention_sweeps row sweep-auto-handover-pretool-at."
+value = ".pretool-at"
+
+[ctxbudget.ah_via_pretool_prefix]
+doc = "The prefix the PreToolUse-side fire (fresh-pretool) records in the latch's firedVia."
+value = "pretool-"
+
+[ctxbudget.fresh_pretool_acts]
+doc = "GH #1356 slice 2: the freshness actions (ctxbudget.fresh_actions) fresh-pretool fires mid-turn. finish (a child) and rotate (the Orca chat Primary): their next step needs the turn to end before the auto-compact. advise (any other main session) is left to the next prompt or Stop."
+value = ["finish", "rotate"]
+
+[ctxbudget.fresh_pretool_codex_context]
+doc = "GH #1356 slice 2: whether Codex is known to deliver the context a PreToolUse hook adds. Until a lab test proves it, false: fresh-pretool gives a Codex session no mid-turn order and arms no latch, so its prompt and Stop sides deliver the order (the hard-ceiling block still applies once they have)."
+value = false
+
+[ctxbudget.fresh_pretool_claim_suffix]
+doc = "GH #1356 slice 2: the name part (after the session tag, before the evaluation time) of fresh-pretool's fire claim in the latch folder. Parallel tool calls of one batch read the same stamp; only the call that creates the claim fires the order."
+value = ".pretool-claim-"
+
+[ctxbudget.fresh_pretool_claim_ext]
+doc = "GH #1356 slice 2: the name ending of fresh-pretool's fire claim (after the evaluation time). Claims the per-call sweep misses (a session that ended) are removed by the migrate.retention_sweeps row sweep-auto-handover-claims."
+value = ".pretool-claim"
+
+[ctxbudget.fresh_pretool_claim_sweep]
+doc = "GH #1356 slice 2: at most this many of a session's fire claims older than ctxbudget.fresh_pretool_interval_ms are removed per evaluation."
+value = 8
+
+[ctxbudget.fresh_block_read_tools]
+doc = "GH #1356 slice 2: the read-only tools a child past its hard ceiling may still call (Claude names; Codex reads through its shell: ctxbudget.fresh_block_shell_allow)."
+value = ["Read", "Grep", "Glob"]
+
+[ctxbudget.fresh_block_free_tools]
+doc = "GH #1356 slice 2: the other tools a child past its hard ceiling may still call: its skills (the handover skill) and the task list."
+value = ["Skill", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"]
+
+[ctxbudget.fresh_block_shell_allow]
+doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
+value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n"]
+
+[ctxbudget.fresh_block_shell_deny]
+doc = "GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, (a one-letter option) a cluster of short options holding its letter, or (a long option) its abbreviation (ctxbudget.fresh_block_abbrev)."
+value = { "*" = ["--output", "--pre", "--receive-pack", "--upload-pack", "--exec", "--ext-diff", "--textconv"], "git push" = ["--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "-d", "--prune"], "git commit" = ["--amend"] }
+
+[ctxbudget.fresh_block_refspec]
+doc = "GH #1356 slice 2: the push refspecs refused past the hard ceiling: after cmd (a word of ctxbudget.fresh_block_shell_allow), a word that starts with one of prefixes (+ forces the branch it names, a leading : deletes it). No remote name starts with either, so every word after cmd is checked."
+value = { cmd = "git push", prefixes = ["+", ":"] }
+
+[ctxbudget.fresh_block_sed]
+doc = "GH #1356 slice 2: sed past the hard ceiling fails closed (sed can write a file or run a program in too many forms to deny one by one): cmd the program; it runs only with options of allow_opts (every one of require_opts present) followed by exactly one script word matching allow_script_re (a read-only print of a line or line range), then file words; any other option, an option after the script, or an expansion anywhere in the command outside single quotes (expand_re, on the command with its quoted text taken out) is refused."
+value = { cmd = "sed", require_opts = ["-n"], allow_opts = ["-n"], allow_script_re = '^(\$|[0-9]+(,([0-9]+|\$))?)p$', expand_re = '\$' }
+
+[ctxbudget.fresh_block_abbrev]
+doc = "GH #1356 slice 2: git and GNU tools take a long option by any unambiguous start of it, so past the hard ceiling a long option word (up to its =) with at least min letters after -- that starts a denied option of ctxbudget.fresh_block_shell_deny is that option (git push --forc, git commit --amen); exact lists whole options that merely start a denied one (git diff --text, not --textconv)."
+value = { min = 3, exact = ["--text"] }
+
+[ctxbudget.fresh_block_write_tools]
+doc = "GH #1356 slice 2: the file-writing tools a child past its hard ceiling may call when every target path matches ctxbudget.fresh_block_path_re (Claude tool_input.file_path / notebook_path; Codex apply_patch, every touched path)."
+value = { claude = ["Write", "Edit", "MultiEdit"], patch = "apply_patch" }
+
+[ctxbudget.fresh_block_path_re]
+doc = "GH #1356 slice 2: a path a child past its hard ceiling may still write: inside its own session's anti-hall handovers folder (any date); {sid} is the sanitized session id."
+value = "(^|/)\\.anti-hall/handovers/[^/]+/{sid}/"
+
+[ctxbudget.fresh_block_path_bad_re]
+doc = "GH #1356 slice 2: a path that is refused even inside the handovers folder: one with a parent-directory step (it could leave the folder)."
+value = "(^|/)\\.\\.(/|$)"
+
+[ctxbudget.fresh_block_shell_tools]
+doc = "GH #1356 slice 2: the shell tools whose command may be the done command (Claude Bash, Codex Bash)."
+value = ["Bash"]
+
+[ctxbudget.ah_child_done_prefix]
+doc = "GH #1356 slice 2: the start of the done command a child past its hard ceiling may still run (ctxbudget.ah_child_done_cmd without its summary); {bin} is the shell-quoted engine binary, {verb} the mesh verb. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes."
+value = "{bin} {verb} done"
+
+[ctxbudget.fresh_block_chain_re]
+doc = "GH #1356 slice 2: what makes a shell command more than one command (a chain, a pipe, a background job, a substitution, a redirection, a subshell, a second line; the Bash tool runs the user's shell, zsh on macOS, so also zsh's =(...) and glob qualifiers such as *(e:...:), both refused with every unquoted parenthesis, and ${...} parameter flags), tested with its quoted text taken out (a double-quoted $( ${ or ` is kept): such a command is refused past the hard ceiling."
+value = "[;&|`<>()\\n]|\\$\\{"
+
+[ctxbudget.ah_block_what]
+doc = "GH #1356 slice 2: the block of a child past its hard ceiling; {pct} the context percent of the compaction point, {ceiling} the ceiling (autoHandover.preToolBlockPct), {tool} the refused tool."
+value = "this workspace is at {pct}% of its compaction point, past its {ceiling}% hard ceiling: {tool} is refused."
+
+[ctxbudget.ah_block_why]
+doc = "GH #1356 slice 2: why the hard ceiling blocks."
+value = "a child workspace is never compacted: past this point only its finish is allowed."
+
+[ctxbudget.ah_block_instead]
+doc = "GH #1356 slice 2: exactly what a child past its hard ceiling may still do; {reads} the read tools, {free} the skill and task tools, {writes} the write tools, {handovers} the handovers folder, {sid} the session id, {shell} the single shell commands, {done} the done command."
+value = "allowed now: reading ({reads}); {free}; writing in {handovers}/<date>/{sid}/ ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; and the done command `{done}`. Commit and push what is done, write the handover, run the done command, then stop."
+
+[ctxbudget.ah_block_override]
+doc = "GH #1356 slice 2: how the owner lifts the hard-ceiling block."
+value = "the owner may set autoHandover.preToolBlock to false."
+
+[metric.fresh_pretool_blocked]
+doc = "GH #1356 slice 2: tool calls refused by fresh-pretool's hard-ceiling block (a child workspace past autoHandover.preToolBlockPct after its finish order), by tool."
+value = { kind = "counter", unit = "calls", labels = ["tool"] }
+

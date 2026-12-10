@@ -679,7 +679,12 @@ fn quiet_line(r: &OVal) -> String {
                 Some(v) => v.stringify(),
             }
         };
-        return defaults::render("mesh_write.quiet_ok", &[("seq", &get("seq")), ("to", &to), ("bytes", &get("bytes"))]);
+        let line = defaults::render("mesh_write.quiet_ok", &[("seq", &get("seq")), ("to", &to), ("bytes", &get("bytes"))]);
+        // GH #1356: the no-reuse warning is never dropped by --quiet
+        return match r.get(defaults::text("mesh_write.reuse_key")) {
+            Some(OVal::Str(w)) => format!("{line}\n{w}"),
+            _ => line,
+        };
     }
     let why = match (r.get("error"), r.get("reason")) {
         (Some(OVal::Str(e)), _) if !e.is_empty() => e.clone(),
@@ -782,13 +787,9 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
         let key = if modes > 1 { "devswarm_cli.msg_send_target_many" } else { "devswarm_cli.msg_send_target_none" };
         return Ok(refused(&[("error", s(defaults::text(key)))]));
     }
-    // JEV outcome tracking (best-effort, direct sends only): a plan pass writes nothing, the real pass records it
-    if !plan
-        && !broadcast
-        && let Some(t) = to_flag
-    {
-        common::jev_record_answered(inv, &from, t);
-    }
+    // JEV outcome tracking (best-effort, direct sends only): a plan pass writes nothing; the real pass records it once the message is
+    // stored (after_store below), so a refused or unstored send is never counted as answered
+    let jev_to = if !plan && !broadcast { to_flag } else { None };
     let question = a.has(defaults::text("mesh_write.flag_question"));
     let answers = a.has(defaults::text("mesh_write.flag_answers"));
     // GH #845: a broadcast question (mesh_wake.allow_broadcast_question, on by default) is stored with needs_reply; its audience
@@ -946,6 +947,7 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     crate::meshw::summary::check(&st, inv, partition.as_deref())?;
     // GH #845 (contract §2): a broadcast's audience is resolved once, now, against the roster; a question whose mention matches
     // several workspaces is refused (in the plan pass too, before anything is written)
+    let mut room_wake: Option<&str> = None;
     let audience = if broadcast {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         let b = crate::meshw::wakepolicy::Bc {
@@ -968,8 +970,9 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
                 let mut r = crate::meshw::wakepolicy::room_audience(name, &members, &base, &from);
                 r.wake.retain(|x| Some(x) != own.as_ref());
                 if !plan {
-                    let how = if matches!(base, crate::meshw::wakepolicy::Audience::Ids(_)) { "mesh_room.wake_mentions" } else { "mesh_room.wake_members" };
-                    crate::metrics::bump_shared("mesh_room_sends", &[("wake", defaults::text(how))]);
+                    // counted once the message is stored (after_store below)
+                    room_wake =
+                        Some(if matches!(base, crate::meshw::wakepolicy::Audience::Ids(_)) { "mesh_room.wake_mentions" } else { "mesh_room.wake_members" });
                 }
                 Some(crate::meshw::wakepolicy::encode(&crate::meshw::wakepolicy::Audience::Room(r)))
             }
@@ -982,6 +985,19 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     } else {
         None
     };
+    // GH #1356: new scope to a workspace that reported DONE is warned once, then refused (a fresh workspace takes the next task);
+    // a question, an answer, a reply or an ack-only message is not new scope
+    let reuse = match &target {
+        Some(t) if !broadcast && mailbox_to.is_none() && !question && !answers && !ack_only && replied.is_none() => {
+            let done =
+                st.reader().gates(&t.id).map(|(g, _)| g.get(defaults::text("devswarm_cli.done_gate")) == Some(&serde_json::Value::Bool(true))).unwrap_or(false);
+            crate::meshw::reuse::check(inv, &t.id, done, a.has(defaults::text("mesh_write.reuse_flag_allow")))?
+        }
+        _ => crate::meshw::reuse::Reuse::Pass,
+    };
+    if let crate::meshw::reuse::Reuse::Block(msg) = &reuse {
+        return Ok(refused(&[("reason", s(defaults::text("mesh_write.reuse_reason"))), ("error", s(msg))]));
+    }
     if plan {
         let mut o = Obj::default();
         o.put("ok", OVal::Bool(true));
@@ -1026,11 +1042,23 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
         reply_to_seq: reply_seq,
         link_refused,
     };
+    // what a send records about itself, only once its message is stored: a refused or lock-busy send records nothing
+    let after_store = |o: &Obj| {
+        if !is_ok(o) {
+            return;
+        }
+        if let Some(t) = jev_to {
+            common::jev_record_answered(inv, &from, t);
+        }
+        if let Some(how) = room_wake {
+            crate::metrics::bump_shared("mesh_room_sends", &[("wake", defaults::text(how))]);
+        }
+    };
     if broadcast || mailbox_to.is_some() {
         if mailbox_to.is_some() {
             crate::metrics::bump_shared("mesh_wake_suppressed", &[("reason", defaults::text("mesh_identity.suppressed_mailbox"))]);
         }
-        return do_append(&ctx);
+        return do_append(&ctx).inspect(|o| after_store(o));
     }
     let pid = partition.clone().unwrap_or_default();
     let attempts = defaults::num("mesh_write.send_lock_attempts").max(1);
@@ -1040,7 +1068,17 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
             crate::meshw::stages::since("lock", t_lock);
             let still = st.reader().roster().map(|r| ident::rows_of(&r).iter().any(|x| x.id == pid)).unwrap_or(false);
             let r = if still {
-                do_append(&ctx)
+                do_append(&ctx).map(|mut o| {
+                    after_store(&o);
+                    // the warning is recorded only once the message is stored: a failed send never arms the block
+                    if let crate::meshw::reuse::Reuse::Warn(w) = &reuse
+                        && is_ok(&o)
+                    {
+                        crate::meshw::reuse::record_warned(inv, &pid);
+                        o.put(defaults::text("mesh_write.reuse_key"), s(w));
+                    }
+                    o
+                })
             } else {
                 let msg = defaults::render("devswarm_cli.msg_send_moved", &[("id", &quote(&pid))]);
                 Ok(refused(&[("reason", s(defaults::text("devswarm_cli.reason_unregistered_recipient"))), ("error", s(&msg))]))

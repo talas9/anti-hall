@@ -8,8 +8,8 @@ Four components, each with its own semver. Versions read from `origin/dev`.
 
 | Component | What it is | Single file that sets the version | Current | Tag / release |
 |---|---|---|---|---|
-| plugin | The Claude plugin and its Codex port (hooks config, skills, docs, engine defaults) | `plugins/anti-hall/.claude-plugin/plugin.json`; the Codex manifest `plugins/anti-hall/.codex-plugin/plugin.json`, root `package.json` and both fields in `package-lock.json` track it | 0.311.0 (all four files) | `v<ver>` (latest pushed tag: `v0.310.0`) |
-| engine (`ah-engine`) | The Rust daemon that decides every hook | `ah-engine/Cargo.toml` (the binary reads `CARGO_PKG_VERSION`) | 0.3.54 | `ah-engine-v<ver>` (latest pushed tag: `ah-engine-v0.3.43`); pinned by `ah-engine.lock` |
+| plugin | The Claude plugin and its Codex port (hooks config, skills, docs, engine defaults) | `plugins/anti-hall/.claude-plugin/plugin.json`; the Codex manifest `plugins/anti-hall/.codex-plugin/plugin.json`, root `package.json` and both fields in `package-lock.json` track it | 0.312.0 (all four files) | `v<ver>` (latest pushed tag: `v0.311.0`) |
+| engine (`ah-engine`) | The Rust daemon that decides every hook | `ah-engine/Cargo.toml` (the binary reads `CARGO_PKG_VERSION`) | 0.3.55 | `ah-engine-v<ver>` (latest pushed tag: `ah-engine-v0.3.54`); pinned by `ah-engine.lock` |
 | hook client (`ah-hook`) | The thin client every hook entry runs | `ah-launcher/Cargo.toml` | 0.3.2 | no tag of its own; ships inside the engine release archive |
 | dashboard (`ah-web`) | The local web dashboard | `ah-web/Cargo.toml` | 0.2.0 | no tag of its own; ships inside the engine release archive |
 
@@ -78,7 +78,7 @@ The plugin pins one exact engine build in `ah-engine.lock` (root) and its byte-i
 3. Continue the normal checklist through the `dev` → `main` pull request and its merge.
 4. **Tag `ah-engine-v<engine version>` on the merge commit right after the merge and push it.** The publish job checks the tagged commit is on `main`, so it cannot run earlier; until the Release exists, users who updated get a 404, the bootstrap logs a failure, retries after 6 hours and the `ah-hook` client has no engine to talk to, so hooks pass through (harmless, so keep the window short).
 5. Wait for the publish run to go green and the GitHub Release to list the archives, `SHA256SUMS` and the attestation. Only then push `v<version>` and create the plugin's GitHub Release.
-6. Smoke test on a clean HOME: SessionStart installs `~/.anti-hall/ah-engine/bin/ah-engine` and `bootstrap.log` shows `event=installed` (the download is opt-in: run it with `AH_ENGINE_BOOTSTRAP=1` set); with the network off (no engine) every hook passes through with one notice per session.
+6. Smoke test on a clean HOME, run detached from any agent session (`( env -i HOME=<scratch> PATH=/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm sh plugins/anti-hall/hooks/install.sh --download & )`, then poll `<scratch>/.anti-hall/ah-engine/bootstrap.log`) or from a human terminal: inside an agent session the installer's verification inherits the agent's role lookup and can be refused. SessionStart installs `~/.anti-hall/ah-engine/bin/ah-engine` and `bootstrap.log` shows `event=installed` (the download is opt-in: run it with `AH_ENGINE_BOOTSTRAP=1` set); with the network off (no engine) every hook passes through with one notice per session.
 
 Rules learned the hard way:
 

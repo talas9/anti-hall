@@ -21,6 +21,7 @@ What the guards check and how to read a block.
 - `command`: Delegate heavy commands and shell writes
 - `inbox-read-guard`: Require bounded DevSwarm inbox reads
 - `context-pct-writer`: UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's...
+- `fresh-pretool`: PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356)
 
 ## Switches
 

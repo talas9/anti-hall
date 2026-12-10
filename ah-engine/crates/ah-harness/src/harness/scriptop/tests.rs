@@ -384,7 +384,11 @@ fn a_cli_that_leaves_a_helper_on_stdout_is_not_a_run_through_the_whole_call() {
     let dir = crate::testtmp::path(format!("scriptop-e2e-unread-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("hivecontrol");
-    std::fs::write(&f, "#!/bin/sh\nprintf 0\n/bin/sleep 25 &\nexit 0\n").unwrap();
+    // The helper must outlive the call's scaled deadline (5 s x `script.exec_timeout_scale`) by a wide margin: were it to end near the
+    // deadline the pipe could close just before, at or just after it, and the run would be an answer, a timeout (ran true) or unread
+    // (ran false) by a few ms. It never lingers: the runner kills the child's whole process group at the deadline.
+    let helper_secs = 5 * crate::defaults::num("script.exec_timeout_scale").max(1) + 120;
+    std::fs::write(&f, format!("#!/bin/sh\nprintf 0\n/bin/sleep {helper_secs} &\nexit 0\n")).unwrap();
     std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mut e = env("e2e-unread", &[], &CHILD);
     e.insert("PATH".into(), dir.display().to_string());

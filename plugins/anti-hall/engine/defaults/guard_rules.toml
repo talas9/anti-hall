@@ -51,6 +51,7 @@ value = [
   { id = "ctxbudget.ah_pause", setting = "", tier = "skill", source = "ctxbudget.ah_pause_what" },
   { id = "ctxbudget.ah_gate", setting = "", tier = "skill", source = "ctxbudget.ah_gate_what" },
   { id = "ctxbudget.ah_backstop", setting = "", tier = "skill", source = "ctxbudget.ah_backstop_what" },
+  { id = "ctxbudget.ah_block", setting = "", tier = "skill", source = "ctxbudget.ah_block_what" },
   { id = "ctxbudget.ca", setting = "", tier = "skill", source = "ctxbudget.ca_what" },
   { id = "ctxbudget.hb", setting = "", tier = "skill", source = "ctxbudget.hb_what" },
   { id = "devswarm_role.pg_warning", setting = "devswarm.childRole", tier = "skill", source = "devswarm_role.pg_warning_what" },

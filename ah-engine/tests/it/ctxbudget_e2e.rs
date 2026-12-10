@@ -352,7 +352,7 @@ fn the_post_handover_gate_is_sent_on_a_state_change_not_on_every_prompt() {
 /// main token ceiling is 500K). A workspace session past autoHandover.workspaceMaxTokens (150K) is ordered to finish its PR and
 /// continue in a fresh session; a main session at the same size is not.
 #[test]
-fn a_workspace_past_its_context_ceiling_is_ordered_to_a_fresh_session_and_a_main_session_is_not() {
+fn a_workspace_past_its_context_ceiling_is_ordered_to_finish_and_a_main_session_is_not() {
     let e = Env::new("ws-ceiling");
     let map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
     let tr = e.transcript(160_000); // 16 percent of the 1M window
@@ -363,7 +363,7 @@ fn a_workspace_past_its_context_ceiling_is_ordered_to_a_fresh_session_and_a_main
     let tr = e.transcript(160_000);
     let child = ("DEVSWARM_SOURCE_BRANCH", "main");
     let (_, out, _) = e.run("UserPromptSubmit", &map, &prompt(&tr), &[BIG_WINDOW, child]);
-    assert!(!out.contains("NODE-") && out.contains("over its 150K ceiling") && out.contains("next PR in a fresh session"), "{out:?}");
+    assert!(!out.contains("NODE-") && out.contains("over its 150K ceiling") && out.contains("finish this workspace"), "{out:?}");
     // once per session: the next prompt does not repeat the order
     let (_, out, _) = e.run("UserPromptSubmit", &map, &prompt(&tr), &[BIG_WINDOW, child]);
     assert!(!out.contains("150K ceiling"), "fires once: {out:?}");

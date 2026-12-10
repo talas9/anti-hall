@@ -3,8 +3,8 @@
 // work, with no agent running and no task open, gets a REQUEST file under auto_rotate.dir. A Stop hook cannot send anything and must never
 // clear mid-turn, so the `auto_rotate` scheduler job (ah-engine auto-rotate) sends `/clear` to the session's own chat after
 // autoRotate.delayMs, once it re-reads the chat as idle; handover-resume then resumes from the handover on the SessionStart(clear).
-// On by default (autoRotate.enabled; owner-approved 2026-12-09). Terminal surfaces, Codex and every other harness are not supported in v1: they keep the
-// auto-handover advice. Writes nothing and answers nothing otherwise. Reuses the auto-handover latch, handover and freshness readers
+// On by default (autoRotate.enabled; owner-approved 2026-12-09). Terminal surfaces, Codex and every other harness keep the auto-handover
+// advice (nothing can clear them); a child workspace (DevSwarm or Orca) is never rotated in place: it got the finish order (GH #1356, cb.freshness). Writes nothing and answers nothing otherwise. Reuses the auto-handover latch, handover and freshness readers
 // (lib/73-state.js cb.*). Keys and texts: auto_rotate.toml (auto_rotate.*).
 'use strict';
 
@@ -22,15 +22,6 @@ function arAdopt(p) {
   if (h === null) return false;
   ah.useHome(h);
   return true;
-}
-
-// The chat id of the session's OWN Orca chat, or null when this is not a supported surface (the harness is not Orca, no chat mark, no id).
-function arOwnChat() {
-  if (ah.harness.name() !== arC('auto_rotate.harness')) return null;
-  var mark = arC('auto_rotate.structured_env');
-  if (ah.env.get(mark.name) !== mark.on) return null;
-  var id = ah.harness.envIdentity(arC('auto_rotate.identity_field'));
-  return id !== null && ah.re.test(arC('auto_rotate.id_re'), '', id) ? id : null;
 }
 
 function arObject(rel) {
@@ -103,7 +94,7 @@ function decide(p) {
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   if (arHeadless(lines)) return null;
   var wrote = arRequest(p, tp, lines);
-  if (wrote === false) { var own = cb.codexPayload(p) ? null : arOwnChat(); if (own !== null) arCancel(own, ah.clock.now()); }
+  if (wrote === false) { var own = cb.codexPayload(p) ? null : cb.ownChat(); if (own !== null) arCancel(own, ah.clock.now()); }
   return 'allow';
 }
 
@@ -121,6 +112,16 @@ function arHeadless(lines) {
   return false;
 }
 
+// A child workspace past the rotation threshold: counted once per session (the auto-handover latch carries the mark). The Stop checks of
+// one request run in order (the dispatcher's evaluate loop), so the pause nag's latch write is already on disk: the mark is merged into
+// the latch read here, never written over it.
+function arChildFinish(tag) {
+  var latch = cb.readLatch(tag);
+  if (typeof latch.childFinishAt === 'number') return;
+  arMetric('child_finish');
+  cb.writeLatch(tag, Object.assign({}, latch, { childFinishAt: ah.clock.now() }));
+}
+
 // True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop.
 function arRequest(p, tp, lines) {
   // a Stop another hook already continues is not a rotation point, but it is a turn
@@ -131,16 +132,13 @@ function arRequest(p, tp, lines) {
   if (!tag) return false;
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
   if (!result || !isFinite(result.pct)) return false;
-  // the threshold: never below the handover's own (a positive autoRotate.* is a ceiling on top of it; autoRotate.maxTokens 0 follows the handover)
-  var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
-  var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
-  // 0 follows the handover's own token threshold (the handover is always written first, so an equal threshold is safe); a positive value is a ceiling of at least that
-  var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0;
-  var maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
-  var over = (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
-  if (!over) return false;
-  var id = cb.codexPayload(p) ? null : arOwnChat();
-  if (id === null) { arMetric('skipped_surface'); return false; } // terminal, Codex or another harness: the advisory stands
+  // the one freshness decision (GH #1356): the same thresholds on every surface, the action by what the surface can do
+  var f = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').rotate), acts = cb.c('ctxbudget.fresh_actions');
+  if (f.action === acts.none) return false;
+  if (f.action === acts.finish) { arChildFinish(tag); return false; } // a child is never rotated in place: its fire ordered handover + DONE
+  if (f.action !== acts.rotate) { arMetric('skipped_surface'); return false; } // terminal, Codex or another harness: the advisory stands
+  var id = cb.ownChat();
+  if (id === null) { arMetric('skipped_surface'); return false; }
   var latch = cb.readLatch(tag), now = ah.clock.now();
   var h = latch.fired === true ? cb.sessionHandover(p) : null;
   var dir = cb.cwdOf(p), fresh = null;

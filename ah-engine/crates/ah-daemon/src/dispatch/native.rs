@@ -587,7 +587,8 @@ mod tests {
                 "lane-test-guard",
                 "wide-search-guard",
                 "cache-ttl-wait-guard",
-                "switch-notice"
+                "switch-notice",
+                "fresh-pretool"
             ],
             "the Bash entries a built-in check answers, in dispatch.toml row order (uncommitted-guard only records the write on a Bash call)"
         );

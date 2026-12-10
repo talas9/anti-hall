@@ -244,6 +244,10 @@ pub static LIMIT_CONSERVE_INJECT: Scripted = Scripted::new("limit-conserve-injec
 /// from the hook payloads' transcript when the statusline writer is not running.
 pub static CONTEXT_PCT_WRITER: Scripted = Scripted::new("context-pct-writer", "ctxbudget.summary_pct_writer");
 
+/// `fresh-pretool` (PreToolUse; Claude and Codex; engine-only; GH #1356): the mid-turn freshness check (the latch and the context
+/// file only, rate-limited) and a child's hard-ceiling block.
+pub static FRESH_PRETOOL: Scripted = Scripted::new("fresh-pretool", "ctxbudget.summary_fresh_pretool");
+
 /// `auto-handover` (UserPromptSubmit).
 pub static AUTO_HANDOVER: Scripted = Scripted::new("auto-handover", "ctxbudget.summary_auto_handover");
 

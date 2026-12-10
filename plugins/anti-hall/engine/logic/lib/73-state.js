@@ -504,7 +504,7 @@ var cb = {
     return {
       enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
       // GH #884: a DevSwarm workspace (child) session has its own, lower context ceiling
-      workspaceMaxTokens: devswarmGate.isChild() ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
+      workspaceMaxTokens: cb.childWorkspace() ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
       nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
       gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
       decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
@@ -545,6 +545,87 @@ var cb = {
     if (byPct) return 'pct-unknown-window';
     return null;
   },
+  // ---- workspace freshness (GH #1356): ONE decision for every surface ----
+  // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
+  childWorkspace: function () { return spawn.childWorkspace(ah.cfg('devswarm_prompt.branch_env')); },
+  // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
+  ownChat: function () {
+    if (ah.harness.name() !== ah.cfg('auto_rotate.harness')) return null;
+    var mark = ah.cfg('auto_rotate.structured_env');
+    if (ah.env.get(mark.name) !== mark.on) return null;
+    var id = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
+    return id !== null && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? id : null;
+  },
+  // The session's surface (ctxbudget.fresh_surfaces): a child workspace (any harness, Claude or Codex), a Claude main session on the Orca
+  // chat surface (auto-rotate can clear it), or any other main session (a terminal or Codex: nothing can clear it).
+  surface: function (p) {
+    var s = cb.c('ctxbudget.fresh_surfaces');
+    if (cb.childWorkspace()) return s.child;
+    return !cb.codexPayload(p) && cb.ownChat() !== null ? s.chat : s.other;
+  },
+  // The rotation threshold: autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens 0 following autoHandover.maxTokens (a
+  // positive value is a ceiling of at least that), so the handover is always written first. True when `result` crosses it.
+  rotateOver: function (result, cfg) {
+    if (!result || !isFinite(result.pct) || !cfg || !cfg.enabled) return false;
+    var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
+    var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
+    var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0, maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
+    return (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
+  },
+  // `freshness(p, result, cfg, stage)`: the one decision every surface adapter calls. `stage` is ctxbudget.fresh_stages.handover (the
+  // auto-handover threshold, cb.overThreshold) or .rotate (cb.rotateOver). {surface, action}: action none under the threshold; over it the
+  // same thresholds give every surface the same sequence (handover first, then the session ends; never a compaction, never reuse), and
+  // the action differs only by what the surface can do: a child finishes (reports DONE, a fresh workspace replaces it), the chat Primary
+  // is rotated (/clear by the auto_rotate job), any other main session is advised (nothing can clear it).
+  freshness: function (p, result, cfg, stage) {
+    var a = cb.c('ctxbudget.fresh_actions'), st = cb.c('ctxbudget.fresh_stages'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
+    // the one crossing point: the settings sized against the compaction point (cb.fit), then the handover or the rotation threshold
+    var fit = result && isFinite(result.pct) ? cb.fit(cfg, result, p) : cfg;
+    var via = stage === st.rotate ? (cb.rotateOver(result, fit) || null) : cb.overThreshold(result, fit);
+    var action = !via ? a.none : surface === s.child ? a.finish : surface === s.chat ? a.rotate : a.advise;
+    return { surface: surface, action: action, via: via, cfg: fit };
+  },
+  // A shell word: bare when it holds only characters sh never treats specially, else in single quotes (nothing inside expands).
+  shWord: function (w) { return /^[A-Za-z0-9_\-.\/:@%+=,]+$/.test(w) ? w : "'" + w.split("'").join("'\\''") + "'"; },
+  // The child's done command (ctxbudget.ah_child_done_cmd): the engine binary, shell-quoted, then the mesh done verb.
+  doneCmd: function () {
+    var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+    return cb.r('ctxbudget.ah_child_done_cmd', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') });
+  },
+  // The child workspace's finish order (the fire of a child session): cut scope, handover, report DONE, stop. Never compact or clear.
+  childFire: function (what, p, hp) {
+    var w = cb.words(p);
+    return text.message('order', cb.c('ctxbudget.ah_guard'), {
+      what: what, why: cb.c('ctxbudget.ah_why_workspace'),
+      instead: cb.r('ctxbudget.ah_instead_workspace', { skill: w.skill, file: hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '', done: cb.doneCmd() }),
+    });
+  },
+  // ---- the mid-turn freshness check (GH #1356 slice 2: fresh-pretool) ----
+  // The cheap context reading: the session's small context file only (an exact statusline reading or a hook-writer record), never the
+  // transcript, younger than ctxbudget.fresh_pretool_max_age_ms. Shaped as getContextPct's result; null when absent, stale or empty.
+  // A hook record of an unknown window has no percent (pct NaN, windowKnown false) but keeps its tokens.
+  cheapReading: function (sessionId) {
+    var tag = cb.tagFromSessionId(sessionId);
+    if (!tag) return null;
+    var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
+    if (!raw || typeof raw.ts !== 'number' || !isFinite(raw.ts)) return null;
+    var age = ah.clock.now() - raw.ts;
+    if (age < 0 || age > cb.n('ctxbudget.fresh_pretool_max_age_ms')) return null;
+    var num = function (v) { return typeof v === 'number' && isFinite(v) ? v : null; };
+    var pct = num(raw.pct), used = num(raw.usedTokens), max = num(raw.maxTokens), hook = cb.isHookRecord(raw);
+    if (pct === null && used === null) return null;
+    var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
+    return { pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+  },
+  // The percent of the compaction point a reading stands at (the compact window when the session states one, else the model window);
+  // null when the window is unknown. The hard ceiling (autoHandover.preToolBlockPct) is compared against it.
+  pointPct: function (result, fit) {
+    if (!result || result.windowKnown === false || !isFinite(result.max) || result.max <= 0) return null;
+    var used = typeof result.used === 'number' && isFinite(result.used) ? result.used : (isFinite(result.pct) ? (result.pct * result.max) / 100 : null);
+    if (used === null) return null;
+    var base = fit && typeof fit.compactTokens === 'number' && fit.compactTokens > 0 ? fit.compactTokens : result.max;
+    return (used / base) * 100;
+  },
   // ---- platform, handover paths ----
   codexPayload: function (p) {
     if (!p || typeof p !== 'object') return false;
@@ -552,7 +633,12 @@ var cb = {
     var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
     return /(^|[\\/])rollout-[^\\/]*\.jsonl$/.test(tp) || /[\\/]\.codex[\\/]/.test(tp);
   },
-  words: function (p) { return cb.codexPayload(p) ? { skill: cb.c('ctxbudget.ah_skill_codex'), reset: cb.c('ctxbudget.ah_reset_codex') } : { skill: cb.c('ctxbudget.ah_skill_claude'), reset: cb.c('ctxbudget.ah_reset_claude') }; },
+  // A child workspace is never compacted or cleared (GH #1356): its reset words name the finish (report DONE, a fresh workspace replaces it).
+  words: function (p) {
+    var codex = cb.codexPayload(p), w = codex ? { skill: cb.c('ctxbudget.ah_skill_codex'), reset: cb.c('ctxbudget.ah_reset_codex') } : { skill: cb.c('ctxbudget.ah_skill_claude'), reset: cb.c('ctxbudget.ah_reset_claude') };
+    if (cb.childWorkspace()) w.reset = cb.c('ctxbudget.ah_reset_child');
+    return w;
+  },
   nextHandoverName: function (sessionDir) {
     var names = ah.fs.readdir(sessionDir) || [], count = names.filter(function (f) { return ho.handoverRe.test(f); }).length, seq = count + 1;
     return seq > 1 ? text.render(cb.c('ctxbudget.ah_handover_name_n'), { n: seq }) : cb.c('ctxbudget.ah_handover_name');
@@ -662,11 +748,9 @@ var cb = {
   fire: function (result, via, p, maxTokens, hp, cfg) {
     var codex = cb.codexPayload(p), w = cb.words(p), what;
     if (via === cb.c('ctxbudget.ah_via_workspace')) {
+      // the workspace ceiling is a child's own (cfg.workspaceMaxTokens is 0 elsewhere): the child finish order (GH #1356)
       var wsK = cfg && isFinite(cfg.workspaceMaxTokens) ? Math.round(cfg.workspaceMaxTokens / 1000) : 0;
-      return text.message('order', cb.c('ctxbudget.ah_guard'), {
-        what: cb.r('ctxbudget.ah_what_workspace', { usedK: Math.round((result.used || 0) / 1000), k: wsK }), why: cb.c('ctxbudget.ah_why_workspace'),
-        instead: cb.r('ctxbudget.ah_instead_workspace', { skill: w.skill, file: hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '' }),
-      });
+      return cb.childFire(cb.r('ctxbudget.ah_what_workspace', { usedK: Math.round((result.used || 0) / 1000), k: wsK }), p, hp);
     }
     if (via === cb.c('ctxbudget.ah_via_tokens')) {
       var ceilingK = isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens / 1000) : null;
@@ -676,6 +760,8 @@ var cb = {
       if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
       what = cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     }
+    // GH #1356: a child workspace at the same threshold gets the finish order (handover, DONE, a fresh workspace), never compact advice
+    if (cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child) return cb.childFire(what, p, hp);
     var step3 = codex ? cb.c('ctxbudget.ah_fire_step3_codex') : cb.r('ctxbudget.ah_fire_step3_claude', { cmd: cb.compactCommand(hp, codex) });
     return text.message('warn', cb.c('ctxbudget.ah_guard'), {
       what: what, why: cb.c('ctxbudget.ah_fire_why'),
@@ -718,7 +804,9 @@ var cb = {
   },
   // ---- the pause nag and the decisive prompt (hooks/auto-handover-pause-nag.js, hooks/lib/handover-freshness.js) ----
   pause: function (pct, p) {
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset }) });
+    // a child workspace has no user to tell: its pause is the finish (GH #1356)
+    var instead = cb.childWorkspace() ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: instead });
   },
   // `relativeHandoverPath(payload, filePath)`: the path relative to the working directory when it lies under it.
   relativeHandoverPath: function (p, file) {
@@ -868,7 +956,8 @@ var cb = {
   },
   // `decisiveSuffixFor(payload, settings, lines)`: '' when off or without a handover file.
   decisiveSuffixFor: function (p, cfg, lines) {
-    if (!cfg.decisivePrompt) return '';
+    // its /clear line never reaches a child workspace, which finishes instead (GH #1356)
+    if (!cfg.decisivePrompt || cb.childWorkspace()) return '';
     var h = cb.sessionHandover(p);
     if (!h) return '';
     // Node's process.cwd() is the physical directory (getcwd resolves links, e.g. /tmp to /private/tmp)

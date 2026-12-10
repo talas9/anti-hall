@@ -704,6 +704,10 @@ pub fn relay(inv: &Inv, a: &Args) -> R<Answer> {
     let mut send_args = Args { positionals: vec![defaults::text("mesh_write.verb_send").to_string()], ..Args::default() };
     send_args.flags.insert(defaults::text("mesh_write.flag_to").to_string(), vec![crate::meshw::args::FlagVal::S(to_flag.to_string())]);
     send_args.flags.insert(defaults::text("mesh_write.flag_message").to_string(), vec![crate::meshw::args::FlagVal::S(relayed)]);
+    // GH #1356: a relay of new scope to a DONE workspace meets the same no-reuse guard; `--allow-reuse` passes through
+    if a.has(defaults::text("mesh_write.reuse_flag_allow")) {
+        send_args.flags.insert(defaults::text("mesh_write.reuse_flag_allow").to_string(), vec![crate::meshw::args::FlagVal::True]);
+    }
     let send_res = crate::meshw::send::cmd_send(inv, &send_args)?;
     let field = |k: &str| send_res.0.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
     let send_ok = matches!(field("ok"), Some(OVal::Bool(true)));
