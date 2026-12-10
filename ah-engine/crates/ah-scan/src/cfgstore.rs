@@ -1221,6 +1221,7 @@ mod tests {
             "refresh.every_ms", // the interval of the scheduled refresh job: the daemon's scheduler reads it, not a request
             "wire.ack",  // the hook client's opt-in to the ack protocol (client.rs): read by each client process from its own environment, never by the daemon
             "diagnostics.threads_window_ms", // the sampling window of `status --threads`: read once by that command-line run
+            "auto_rotate.tick_ms", // the interval of the scheduled auto-rotate job: the daemon's scheduler reads it, not a request
         ];
         let odd: Vec<&str> = defaults::all().iter().filter(|e| e.env.is_some() && !PROCESS.iter().any(|p| e.key.starts_with(p))).map(|e| e.key).collect();
         assert!(odd.is_empty(), "env-overridable settings that are not process tunables: {odd:?}");

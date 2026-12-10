@@ -84,7 +84,8 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
     }
     let doc: Value = serde_json::from_str(&read.raw).map_err(|_| refused())?;
     let rows = parse::at(&doc, &policy.rows);
-    let [row] = rows.as_slice() else {
+    let mut only = rows.iter();
+    let (Some(row), None) = (only.next(), only.next()) else {
         return Err(refused());
     };
     let text = |field: &str| parse::first(row, field).and_then(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned));
@@ -118,15 +119,17 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
     };
     let remote = dynamic("harness.retire_git_remote", &[("{ref}", head_ref.trim())]).ok_or_else(refused)?;
     let fields: Vec<_> = remote.split_whitespace().collect();
-    let [remote, remote_ref] = fields.as_slice() else { return Err(refused()) };
-    if *remote == defaults::text("harness.retire_local_remote") || !remote_ref.starts_with(defaults::text("harness.retire_branch_prefix")) {
+    let mut parts = fields.into_iter();
+    let (Some(remote), Some(remote_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(refused()) };
+    if remote == defaults::text("harness.retire_local_remote") || !remote_ref.starts_with(defaults::text("harness.retire_branch_prefix")) {
         return Err(refused());
     }
     let advertised = dynamic("harness.retire_git_advertised", &[("{remote}", remote), ("{ref}", remote_ref)]).ok_or_else(refused)?;
     let advertised: Vec<_> = advertised.split_whitespace().collect();
-    let [advertised_oid, advertised_ref] = advertised.as_slice() else { return Err(refused()) };
+    let mut parts = advertised.into_iter();
+    let (Some(advertised_oid), Some(advertised_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(refused()) };
     let cached = git(runner, req.env, &path, "harness.retire_git_cached").ok_or_else(refused)?;
-    if advertised_ref != remote_ref || *advertised_oid != cached.trim() {
+    if advertised_ref != remote_ref || advertised_oid != cached.trim() {
         return Err(refused());
     }
     let marker_dir = detect::expand(req.env, &policy.marker_dir).ok_or_else(refused)?;

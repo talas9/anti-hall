@@ -854,7 +854,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7071	8deb1724eda1a771c7e032302d927ab9d45f5722c3d88dffafbcf2e8411e59e9
+channel_ratchet.toml	7417	7f41edcc08d522ba0c78bccbbd92b25b66885805d608e88a3cdc50e9d1ff44c0
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -870,7 +870,7 @@ channel_ratchet.toml	7071	8deb1724eda1a771c7e032302d927ab9d45f5722c3d88dffafbcf2
 
 [channel_ratchet.context_events]
 doc = "Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5)."
-value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop"]
+value = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "PostCompact"]
 
 [channel_ratchet.block_events]
 doc = "Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model."
@@ -912,9 +912,14 @@ value = [
   { check = "agent-reminders", event = "PostToolUse" },
   { check = "agent-reminders", event = "UserPromptSubmit" },
   { check = "api-guard", event = "PreToolUse" },
+  { check = "auto-rotate", event = "Stop" },
   { check = "burn-breaker", event = "PreToolUse" },
   { check = "claim-evidence-guard", event = "Stop" },
   { check = "claim-ledger", event = "Stop" },
+  { check = "context-pct-writer", event = "PostCompact" },
+  { check = "context-pct-writer", event = "PostToolUse" },
+  { check = "context-pct-writer", event = "Stop" },
+  { check = "context-pct-writer", event = "UserPromptSubmit" },
   { check = "devswarm-child-drain", event = "PostToolUse" },
   { check = "devswarm-child-turn", event = "UserPromptSubmit" },
   { check = "devswarm-parent-gate", event = "Stop" },
@@ -936,6 +941,7 @@ value = [
   { check = "procwatch-advisory", event = "PreToolUse" },
   { check = "procwatch-advisory", event = "SessionStart" },
   { check = "procwatch-advisory", event = "UserPromptSubmit" },
+  { check = "push-cadence", event = "PreToolUse" },
   { check = "queued-wait-guard", event = "PreToolUse" },
   { check = "reply-length-guard", event = "Stop" },
   { check = "repair-on-reload", event = "SessionStart" },

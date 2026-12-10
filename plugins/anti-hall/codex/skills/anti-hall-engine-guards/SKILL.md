@@ -5,7 +5,7 @@ description: "Use when an anti-hall guard blocked, warned or injected something,
 
 # Guards
 
-What the automatic guards check and how to read a block.
+What the guards check and how to read a block.
 
 ## Verbs
 
@@ -20,7 +20,6 @@ What the automatic guards check and how to read a block.
 - `ship-it-guard`: Require plans for hard-risk edits
 - `command`: Delegate heavy commands and shell writes
 - `inbox-read-guard`: Require bounded DevSwarm inbox reads
-- `auto-rotate`: Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never...
 - `context-pct-writer`: UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's...
 
 ## Switches
@@ -67,17 +66,6 @@ What the automatic guards check and how to read a block.
 - `statusline.devswarm.format` = "ws {parts}": The segment text
 - `statusline.devswarm.max_chars` = 40: The segment is cut to this many characters (an ellipsis marks the cut)
 - `statusline.devswarm.stale_ms` = 180000: Data older than this shows as `?`, not a guess
-- `devswarm_sup.dryRun.retention` = false: Retention dry run (writes nothing)
-- `devswarm_sup.dryRun.verdicts` = false: Liveness sweep dry run (writes nothing)
-- `devswarm_sup_env.retention_budget_ms` = 5000: Time budget of one store's tombstoning batches (environment only, as in Node:...
-- `devswarm_sup.retention.capAlone` = false: Owner-gated (OFF by default)
-- `devswarm_sup.retention.foldAlone` = false: Owner-gated (OFF by default)
-- `autoRotate.delayMs` = 15000: How long after the Stop hook the clear may be sent, so it never lands inside a turn
-- `autoRotate.enabled` = true: Clear a large, quiet Orca chat session whose own handover is fresh (no agent running, no task...
-- `autoRotate.maxPerHour` = 2: The most clears sent in any hour (the loop breaker)
-- `autoRotate.maxTokens` = 0: Absolute context-token threshold that also allows a rotation
-- `autoRotate.pct` = 95: Context-usage percent at which a session may be rotated
-- `autoRotate.verifyTimeoutMs` = 120000: How long after a send a SessionStart(source clear) may take to arrive before the rotation is...
 - `guards.editGuardCapEdit` = true: edit-guard near the usage cap: from usage percent edit_guard.cap_edit_pct (guards_l12.toml,...
 - `devswarm.inlineWorkNudge` = true: Advisory, DevSwarm PRIMARY only: once per session, when pending actionable tasks exist, the...
 - `devswarm.inlineWorkNudgeThreshold` = 5: Main-thread Edit/Write/NotebookEdit calls a Primary may make before devswarm.inlineWorkNudge...

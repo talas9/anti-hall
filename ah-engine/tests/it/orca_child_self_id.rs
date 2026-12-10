@@ -66,7 +66,7 @@ impl World {
 
     /// Run `ah-engine <argv>` as an Orca chat child (no DevSwarm variable), `stdin` as the hook payload.
     fn run(&self, argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(argv)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

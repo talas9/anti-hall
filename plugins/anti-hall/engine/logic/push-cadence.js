@@ -119,16 +119,16 @@ var PC_GLOBS = Object.create(null);
 function pcGlobRe(g) {
   var r = PC_GLOBS[g];
   if (r) return r;
-  var src = '', i = 0;
+  var parts = [], i = 0;
   while (i < g.length) {
     var ch = g.charAt(i);
     if (ch === '*' && g.charAt(i + 1) === '*') {
-      if (g.charAt(i + 2) === '/') { src += '(?:.*/)?'; i += 3; } else { src += '.*'; i += 2; }
-    } else if (ch === '*') { src += '[^/]*'; i += 1; }
-    else if (ch === '?') { src += '[^/]'; i += 1; }
-    else { src += ch.replace(/[.+^${}()|[\]\\\/]/g, '\\$&'); i += 1; }
+      if (g.charAt(i + 2) === '/') { parts.push('(?:.*/)?'); i += 3; } else { parts.push('.*'); i += 2; }
+    } else if (ch === '*') { parts.push('[^/]*'); i += 1; }
+    else if (ch === '?') { parts.push('[^/]'); i += 1; }
+    else { parts.push(ch.replace(/[.+^${}()|[\]\\\/]/g, '\\$&')); i += 1; }
   }
-  return (PC_GLOBS[g] = new RegExp('^' + src + '$'));
+  return (PC_GLOBS[g] = new RegExp('^' + parts.join('') + '$'));
 }
 function pcGlobAny(globs, s) { return Array.isArray(globs) && globs.some(function (g) { return typeof g === 'string' && pcGlobRe(g).test(s); }); }
 

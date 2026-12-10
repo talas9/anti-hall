@@ -108,7 +108,14 @@ fn file(name: &str) -> PathBuf {
 }
 
 fn clean(s: &str) -> String {
-    s.chars().map(|c| if c == '\n' || c == '\t' || c == '\r' { ' ' } else { c }).take(defaults::num("health.event_text_max") as usize).collect()
+    let max = defaults::num("health.event_text_max") as usize;
+    let mut chars = s.chars().map(|c| if c == '\n' || c == '\t' || c == '\r' { ' ' } else { c });
+    let mut out: String = chars.by_ref().take(max).collect();
+    // a cut line says so (the marker is config), so a truncated detail is never mistaken for a complete one
+    if chars.next().is_some() {
+        out.push_str(defaults::text("health.event_text_cut"));
+    }
+    out
 }
 
 // ---- event log ---------------------------------------------------------------------------------
@@ -1248,6 +1255,19 @@ mod tests {
     }
 
     use super::*;
+
+    /// A detail past `health.event_text_max` is cut and says so (the marker is config); a shorter one is untouched, and whitespace
+    /// controls become spaces.
+    #[test]
+    fn a_cut_event_text_carries_the_marker() {
+        crate::defaults::init().unwrap();
+        let max = defaults::num("health.event_text_max") as usize;
+        let cut = defaults::text("health.event_text_cut");
+        assert!(!cut.is_empty(), "the marker is configured");
+        assert_eq!(clean("a\tb\nc"), "a b c");
+        assert_eq!(clean(&"x".repeat(max)), "x".repeat(max), "exactly the cap is not cut");
+        assert_eq!(clean(&"x".repeat(max + 1)), format!("{}{cut}", "x".repeat(max)));
+    }
 
     /// A crash report is one line (pid, time, kind, uptime, memory, request, path), never the breadcrumb JSON.
     #[test]

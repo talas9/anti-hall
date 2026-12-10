@@ -165,7 +165,6 @@ value = [
   { id = "task_window.format", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_format" },
   { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
   { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
-  { id = "task_window.full_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full_unsaved" },
   { id = "task_window.existing", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing" },
   { id = "task_window.live_as", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_live_as" },
   { id = "task_window.ranked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_ranked" },
@@ -178,6 +177,8 @@ value = [
   { id = "task_window.drift", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_drift" },
   { id = "task_window.import", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_import" },
   { id = "task_window.backlog_dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_dup" },
+  { id = "task_window.backlog_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_unsaved" },
+  { id = "task_window.save_failed_window", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_save_failed_window" },
   { id = "cache_wait.bash", setting = "", tier = "skill", source = "cache_wait.msg_what_bash" },
   { id = "cache_wait.tool", setting = "", tier = "skill", source = "cache_wait.msg_what_tool" },
   { id = "edit_guard.foreign", setting = "", tier = "skill", source = "edit_guard.msg_foreign_what" },
@@ -308,7 +309,7 @@ value = "Rules the engine states"
 
 [guard_rules.skill_intro]
 doc = "Lead-in of the rules section in the engine-guards skill."
-value = "Essential rules appear in the session-start digest. The setting beside each tier controls the rule. A guard enforces each rule unless it is marked instruction only: no check blocks such a rule, so following it is up to you."
+value = "Essential rules are in the session-start digest. The setting beside a tier switches the rule. A guard enforces each rule unless it is marked instruction only (no check blocks it; following it is up to you)."
 
 [guard_rules.skill_unenforced]
 doc = "Appended to the tier of a rule row with enforced = false (guard_rules.rules): an instruction to agents that no check blocks."
@@ -405,6 +406,10 @@ value = "engine/rule-digest.codex.txt"
 [guard_rules.digest_hosts]
 doc = "The hosts a digest is generated for, each from the host's own digest text (a `digest` table by host, or one string for all)."
 value = ["claude", "codex"]
+
+[guard_rules.id_sep]
+doc = "Separator in a rule id between its prefix and the rest (guard_rules.area_prefixes lists the prefixes)."
+value = "."
 
 [guard_rules.setting_sep]
 doc = "Separator of several settings keys in one rule row's setting (each must be on for the rule to be enforced)."
@@ -545,6 +550,10 @@ value = "- {id}: {what}"
 [guard_rules.area]
 doc = "The key of the feature area (roles.groups) whose skill lists the rules."
 value = "rules"
+
+[guard_rules.area_prefixes]
+doc = "Further rules skills: per area key (a key of roles.groups), the rule-id prefixes (the part of an id before its first `.`) whose rules that area's skill lists instead of the `guard_rules.area` skill. Every other rule stays in `guard_rules.area`. Splitting keeps each rules skill within roles.skill_budget.rules."
+value = { rules_git_tasks = ["git", "git_audit", "merge_gate", "merge_side_pick", "uncommitted", "task_window", "tasklist_guard", "task_tracker", "task_guard", "codex_handover", "handovers", "ctxbudget"] }
 
 [guard_rules.blocks_limit]
 doc = "How many recorded blocks the banner and summary read at most."

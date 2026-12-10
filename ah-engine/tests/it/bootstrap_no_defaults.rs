@@ -16,7 +16,7 @@ const PROBE_DONE: &str = "bootstrap-probe: no defaults read";
 fn version_answers_with_an_empty_home_and_no_plugin_root() {
     let home = ah_engine::testkit::TempDir::new("bootstrap-version-home");
     // a cleared environment: no plugin-root variable (`bootstrap::ROOT_ENVS`), no `AH_ENGINE_DIR`, no cache under the empty HOME
-    let out = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+    let out = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
         .arg("version")
         .env_clear()
         .env("HOME", &home.0)

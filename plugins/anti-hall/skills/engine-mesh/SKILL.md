@@ -5,7 +5,7 @@ description: "Use when you need to read workspace messages, unread counts or the
 
 # Mesh
 
-Read the DevSwarm message store and per-project mailboxes.
+Read the DevSwarm message store and mailboxes.
 
 ## Verbs
 
