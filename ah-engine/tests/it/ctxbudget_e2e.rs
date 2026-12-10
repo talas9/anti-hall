@@ -674,7 +674,7 @@ fn a_200k_model_keeps_its_budgets_without_a_compact_window_and_follows_the_reser
     assert!(out.contains(BACKSTOP) && out.contains("~5% of the 168K compact window (~8K tokens)"), "{out:?}");
 }
 
-/// The token trigger follows the compaction point: with autoHandover.maxTokens 0 it is the point minus the gap (267.5K - 40K = 227.5K),
+/// The token trigger follows the compaction point: with autoHandover.maxTokens 0 it is the point minus the gap (267.5K - 45K = 222.5K),
 /// and an absolute setting above that (the 285K a user saved) is cut to it, with ONE notice per session. Nothing edits the saved value.
 #[test]
 fn the_token_trigger_sits_a_gap_below_the_compaction_point_and_clamps_a_higher_setting() {
@@ -688,10 +688,10 @@ fn the_token_trigger_sits_a_gap_below_the_compaction_point_and_clamps_a_higher_s
     };
     let fired = "past your autoHandover.maxTokens ceiling";
     for setting in ["0", "285000"] {
-        let (under, _) = fire(&format!("gap-under-{setting}"), 220_000, setting);
-        assert!(!under.contains(fired), "220K is under the 227.5K trigger (setting {setting}): {under:?}");
+        let (under, _) = fire(&format!("gap-under-{setting}"), 215_000, setting);
+        assert!(!under.contains(fired), "215K is under the 222.5K trigger (setting {setting}): {under:?}");
         let (over, again) = fire(&format!("gap-over-{setting}"), 230_000, setting);
-        assert!(over.contains(fired) && over.contains("228K"), "230K crosses the 227.5K trigger (setting {setting}): {over:?}");
+        assert!(over.contains(fired) && over.contains("223K"), "230K crosses the 222.5K trigger (setting {setting}): {over:?}");
         assert_eq!(over.contains("is above the handover point"), setting != "0", "the notice names a cut setting only: {over:?}");
         assert!(!again.contains("is above the handover point"), "the notice comes once per session: {again:?}");
     }

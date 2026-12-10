@@ -607,7 +607,7 @@ impl Env {
 }
 
 /// The rotation's token setting is cut to the compaction point minus the gap: a 285K setting on a window that compacts at 167.5K (a 200K
-/// model with CLAUDE_CODE_AUTO_COMPACT_WINDOW set: window minus the 32.5K reserve) rotates the 194K session at 127.5K. Before the fix the
+/// model with CLAUDE_CODE_AUTO_COMPACT_WINDOW set: window minus the 32.5K reserve) rotates the 194K session at 122.5K. Before the fix the
 /// point was unknown or too high and the 285K setting sat above the compaction: no request.
 #[test]
 fn an_absolute_rotate_setting_above_the_compaction_point_is_clamped() {

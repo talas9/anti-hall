@@ -73,14 +73,14 @@ function arOpenTasks(p, lines) {
 function arCancel(id, now) {
   var rel = arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext');
   var req = arObject(rel);
-  if (!arPending(id, req)) return;
+  if (!arWaiting(id, req)) return;
   req.cancelledAt = now;
   try { ah.state.writeAtomic(rel, JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_cancel'); }
 }
 
 // Whether the chat's request file still waits for the job: it has requestedAt, is not cancelled and was not handled at/after requestedAt.
 // Request files persist after a rotation, so mere existence must not send a Stop down the full path.
-function arPending(id, req) {
+function arWaiting(id, req) {
   if (req === null || typeof req.requestedAt !== 'number' || typeof req.cancelledAt === 'number') return false;
   var handled = arObject(arDir() + '/' + arC('auto_rotate.handled_file'));
   return !(handled !== null && typeof handled[id] === 'number' && handled[id] >= req.requestedAt);
@@ -97,7 +97,7 @@ function arUnderThreshold(p) {
   var rotate = cb.c('ctxbudget.fresh_stages').rotate, none = cb.c('ctxbudget.fresh_actions').none;
   if (cb.freshness(p, reading, cfg, rotate).action !== none) return false;
   var own = cb.codexPayload(p) ? null : cb.ownChat();
-  if (own !== null && arPending(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
+  if (own !== null && arWaiting(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
   var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
   if (cb.freshness(p, near, cfg, rotate).action !== none) ah.metric(arC('auto_rotate.near_miss_metric'), []);
   return true;
