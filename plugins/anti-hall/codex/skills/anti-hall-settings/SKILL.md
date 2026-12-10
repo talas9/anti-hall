@@ -199,7 +199,7 @@ have no switch on purpose, and why.
 
 The auto-handover trigger (`auto-handover` + the Stop-time
 `auto-handover-pause-nag`) is **on by default at 93%** of this session's actual context window (plus an absolute `maxTokens` ceiling of 270000 that
-only bites on windows larger than that, i.e. 1M — see below). When the main agent first crosses it, it self-writes a handover, tells the user,
+is cut to the handover point when the compaction point is known — see below). When the main agent first crosses it, it self-writes a handover, tells the user,
 and suggests `/compact` or `/clear`. Follow-up reminders fire every `nagStepPct`
 further points and at a quiet pause (at most once per `nagQuietMin` minutes, and
 never the same percentage twice within one step) unless `nag` is off.
@@ -238,7 +238,7 @@ plain (non-decisive) fire/pause-nag wording.
 |---|---|---|
 | `autoHandover.enabled` | `true` | the whole trigger |
 | `autoHandover.pct` | `93` | threshold, 1-99 (env `ANTIHALL_AUTO_HANDOVER_PCT`; env `0` = off for that process) |
-| `autoHandover.maxTokens` | `270000` | absolute token ceiling (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`; `0` = off); only bites on windows larger than 270000 at the default; when set, a real token count, so it fires the full directive even when the window is unknown With `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set, a value above (compaction point - 40000) is cut to it and `0` means exactly that (the compaction point is the window minus about 32.5k). |
+| `autoHandover.maxTokens` | `270000` | absolute token ceiling (env `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS`); a real token count, so it fires the full directive even when the window is unknown. With `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set, a value above (compaction point - 45000) is cut to it and `0` means exactly that point (the compaction point is the window minus about 32.5k); with no known compaction point `0` = no token ceiling. |
 | `autoHandover.nag` | `true` | follow-up reminders |
 | `autoHandover.nagStepPct` | `5` | milestone step, in points |
 | `autoHandover.nagQuietMin` | `15` | minutes between pause reminders |
@@ -255,11 +255,11 @@ over the same keys:
 
 The shipped defaults are `autoHandover.pct` = 93 and `autoHandover.maxTokens` = 270000. The token ceiling is sized against the real compaction point (below), not trusted as typed.
 
-The rule: Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` minus about 32.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The handover fires `ctxbudget.handover_gap_tokens` before that point (40000: the measured p95 growth of one turn, because the trigger is only checked at the start and end of a turn), about 227k on a 300000 window. `autoHandover.maxTokens` = 0 means exactly that point; an absolute `autoHandover.maxTokens` or `autoRotate.maxTokens` above it is cut to it, with one notice per session, and the saved value is never edited.
+The rule: Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` minus about 32.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The handover fires `ctxbudget.handover_gap_tokens` before that point (45000: the measured p95 growth of one turn, because the trigger is only checked at the start and end of a turn), about 222k on a 300000 window. `autoHandover.maxTokens` = 0 means exactly that point; an absolute `autoHandover.maxTokens` or `autoRotate.maxTokens` above it is cut to it, with one notice per session, and the saved value is never edited.
 
 | Model window | Auto-compact | anti-hall trigger |
 |---|---|---|
-| any, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set | window minus about 32.5k (a 300000 window: 267.5k) | `autoHandover.maxTokens` capped at point minus 40000 (227.5k); 0 = that point |
+| any, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set | window minus about 32.5k (a 300000 window: 267.5k) | `autoHandover.maxTokens` capped at point minus 45000 (222.5k); 0 = that point |
 | no window variable | unknown | `autoHandover.pct` = 93 (shipped default) |
 
 `pct` and `maxTokens` fire on whichever comes first. To change them:
@@ -269,9 +269,9 @@ ah-engine auto-handover-config set 93
 ah-engine auto-handover-config max-tokens 0
 ```
 
-Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a 300000 compact window (compaction near 267.5k) with the handover about 40k before it keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
+Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a 300000 compact window (compaction near 267.5k) with the handover about 45k before it keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
 
-Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over before it, by at least one turn's growth (about 40000 tokens).
+Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over before it, by at least one turn's growth (about 45000 tokens).
 
 Context % comes from the best source available: the statusline's real
 `context_window` figure (Claude), the rollout's `model_context_window` (Codex), else

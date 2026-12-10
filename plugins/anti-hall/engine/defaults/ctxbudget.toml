@@ -282,7 +282,7 @@ doc = "The autoHandover.pct setting: the context percent that triggers the hando
 value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PCT", aliases = [], option = "auto_handover_pct", manifest_default = "93", default = 93, min = 1, max = 99 }
 
 [ctxbudget.set_ah_max_tokens]
-doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover (0 means none)."
+doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover. With the compaction point known (CLAUDE_CODE_AUTO_COMPACT_WINDOW set) a value above compaction point minus ctxbudget.handover_gap_tokens is cut to it, and 0 means exactly that point; without a known point 0 means no token ceiling."
 value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "270000", default = 270000, min = 0 }
 
 [ctxbudget.set_ah_ws_max_tokens]
@@ -591,8 +591,8 @@ unit = "tokens"
 min = 0
 
 [ctxbudget.handover_gap_tokens]
-doc = "The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1726 turns) p50 4572, p90 22935, p95 38677, p99 82139, max 154879 tokens; the default is p95 rounded up to the next 5k (40000). Floor 10000."
-value = 40000
+doc = "The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000."
+value = 45000
 unit = "tokens"
 min = 10000
 
