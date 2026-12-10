@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	166941	0bb121d994a8060305ea236371ba4afda3985f09c273c4ea6b008eea1dd6fb0a
+engine.toml	167621	2675851c6bdd514efcf29ce22b58cac6f98107899bc599bd7d3b1e4c57acab75
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -471,6 +471,18 @@ value = ["ANTIHALL_ROLE", "ANTIHALL_SESSION_ID", "ANTIHALL_CALLER", "ANTIHALL_DE
 [daemon.path_extra_dirs]
 doc = "GH #930: directories appended to the daemon's PATH at start-up when they exist and are not on it yet (`~/` is the home directory). A service manager starts the daemon with a minimal PATH (launchd: /usr/bin:/bin:/usr/sbin:/sbin), so every tool it runs from the user's own directories (claude, gh, devswarm) failed to start. Appended, never prepended: a PATH the starter gave keeps its order and wins. Empty list: PATH is left as inherited."
 value = ["~/.local/bin", "~/.claude/local", "~/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"]
+
+[daemon.path_unset_default]
+doc = "GH #930: the PATH the daemon seeds before appending daemon.path_extra_dirs when it inherited no PATH at all. Without it the appended dirs would be the whole search path and the system tools (git, sh, lsof) would stop resolving; this is the default libc uses for an unset PATH. A PATH that is set (even empty) or is not valid UTF-8 is never replaced."
+value = "/usr/bin:/bin"
+
+[daemon.path_log_kind]
+doc = "Event log kind of the start-up line naming the directories appended to the daemon's PATH (daemon.path_extra_dirs)."
+value = "daemon_path"
+
+[daemon.path_log_code]
+doc = "Event log code of the daemon.path_log_kind line."
+value = "appended"
 
 [daemon.spawn_cwd_fallback]
 doc = "The working directory of a daemon whose starter has no usable home directory. Otherwise it starts in the home directory: the directory of the hook that spawned it can be a workspace's worktree that is archived and removed while the daemon, and every job it starts, keeps running."
