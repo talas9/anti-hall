@@ -78,7 +78,7 @@ The plugin pins one exact engine build in `ah-engine.lock` (root) and its byte-i
 3. Continue the normal checklist through the `dev` → `main` pull request and its merge.
 4. **Tag `ah-engine-v<engine version>` on the merge commit right after the merge and push it.** The publish job checks the tagged commit is on `main`, so it cannot run earlier; until the Release exists, users who updated get a 404, the bootstrap logs a failure, retries after 6 hours and the `ah-hook` client has no engine to talk to, so hooks pass through (harmless, so keep the window short).
 5. Wait for the publish run to go green and the GitHub Release to list the archives, `SHA256SUMS` and the attestation. Only then push `v<version>` and create the plugin's GitHub Release.
-6. Smoke test on a clean HOME: SessionStart installs `~/.anti-hall/ah-engine/bin/ah-engine` and `bootstrap.log` shows `event=installed` (the download is opt-in: run it with `AH_ENGINE_BOOTSTRAP=1` set); with the network off (no engine) every hook passes through with one notice per session.
+6. Smoke test on a clean HOME, run detached from any agent session (`( env -i HOME=<scratch> PATH=/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm sh plugins/anti-hall/hooks/install.sh --download & )`, then poll `<scratch>/.anti-hall/ah-engine/bootstrap.log`) or from a human terminal: inside an agent session the installer's verification inherits the agent's role lookup and can be refused. SessionStart installs `~/.anti-hall/ah-engine/bin/ah-engine` and `bootstrap.log` shows `event=installed` (the download is opt-in: run it with `AH_ENGINE_BOOTSTRAP=1` set); with the network off (no engine) every hook passes through with one notice per session.
 
 Rules learned the hard way:
 

@@ -2359,3 +2359,26 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }
 }
+
+/// The installer's `doctor --install-check` is a read-only verification a human runs from a harness terminal outside any workspace,
+/// whose role the harness cannot resolve (`unresolved`). It must pass there; every other doctor form (repair, fix, a plain run, the
+/// check form with another argument) stays closed to that role, and the form's key is the very flag the installer passes.
+#[test]
+fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let flag = ah_engine::defaults::text("doctor.install_check_flag");
+    let row = roles::row("doctor").unwrap();
+    assert!(row.form_roles.iter().any(|(f, rs)| *f == flag && rs == &["unresolved"]), "the form key is the installer's flag: {:?}", row.form_roles);
+    let plain = env(&[("HOME", "/nonexistent")]);
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = Some("orca".to_string());
+    h.identity.insert("workspace_id".to_string(), None);
+    h.require_resolved_lookup = true;
+    h.role_unresolved = true;
+    let gate = |a: &[&str]| roles::gate_for("doctor", &args(a), &plain, &h, false);
+    assert!(gate(&[flag]).is_ok(), "the installer's verification passes for an unresolved caller");
+    for bad in [&["--repair"][..], &["--fix"], &[], &["--check"], &[flag, "--repair"], &[flag, "--repair-test-stores", "--apply"], &["--repair", flag]] {
+        assert!(gate(bad).is_err(), "{bad:?} stays closed to an unresolved caller");
+    }
+}
