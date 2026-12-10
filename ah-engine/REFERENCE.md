@@ -14782,7 +14782,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.audit_args` | `audit, entry-paths, --root, {root}, --no-live` |  |  | Arguments of the new binary's entry-path audit of the plugin tree being installed ({root} is the tree). Exit 0 = clean, 1 = leftovers. |
 | `routine.bad_event_kinds` | `9 items` |  |  | Engine-log event kinds that, logged since the new daemon started, fail the validation (a panic, a crash, a failed start, a config error, a defaults fallback). |
 | `routine.call_timeout_s` | `30` |  | s | Longest any one command of the routine (the new binary's version, validate, audit, the guard probe) may run. |
+| `routine.child_detail` | `pid {pid} {state}{status}; stderr: {tail}` |  |  | The engine-log detail and the result line of the started daemon. {pid}, {state} (a routine.word_child_* word), {status} (routine.status_code / status_signal, or empty), {tail} (the end of its stderr, newlines as ' \| '). |
+| `routine.child_log_kind` | `routine_daemon` |  |  | The engine-log kind of the line that records what became of the daemon the routine started (its code is one of routine.word_child_*). |
 | `routine.ctl_stop` | `stop` |  |  | The control verb that asks the running daemon to exit. |
+| `routine.daemon_stderr_file` | `routine-daemon.stderr.log` |  |  | The file in the state directory that takes the stderr of the daemon the routine starts (emptied at each start), so a daemon that dies at once leaves its last words for the result and the engine log (T-355). Never the null device. |
 | `routine.default_roots` | `{home}/.anti-hall/ah-engine-live/state/marketplace/plugins/anti-hall` |  |  | More plugin roots to keep in step (used when they exist). |
 | `routine.defaults_dirs` | `engine/defaults, engine/defaults.pristine` |  |  | The plugin sub-directories synced first and taken whole (the engine reads them at start and on change). |
 | `routine.deploys_dir` | `deploys` |  |  | Directory in the state directory that holds the saved copy of every install (its manifest, the replaced files, the previous binaries). |
@@ -14823,6 +14826,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_auto_rollback` | `VALIDATION FAILED for sha {sha}: rolling back to the saved copy` |  |  | Validation failed: going back. {sha}. |
 | `routine.line_check_failed` | `CHECK FAILED: nothing was changed` |  |  | The pre-check found problems; nothing was changed. |
 | `routine.line_check_ok` | `CHECK OK: {roots} plugin root(s) {same}; nothing was changed` |  |  | The pre-check passed. {roots}, {same}. |
+| `routine.line_daemon` | `started daemon: {detail}` |  |  | The result line of the daemon the routine started, after validation. {detail} (routine.child_detail). |
 | `routine.line_dirty_forced` | `update: installing a build from uncommitted changes (forced): {which}` |  |  | A dirty build is installed because the force flag was given. {which}. |
 | `routine.line_doctor_skipped` | `post-install doctor skipped for {root}: release has no install-check contract` |  |  | A release predating the install-check contract uses the routine's guard and daemon validation only. |
 | `routine.line_downgrade_forced` | `downgrade allowed by --force: {running} -> {target}` |  |  | A downgrade went ahead because of --force. {running}, {target}. |
@@ -14854,6 +14858,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_staged` | `staged: {files} plugin file(s) across {roots} root(s), binaries saved` |  |  | Staging is done. {files}, {roots}. |
 | `routine.line_summary` | `INSTALLED {version} (sha {sha}, source {source}): {files} plugin file(s) chan...` |  |  | The one summary line of a successful install. {version}, {sha}, {source}, {files}, {kept}, {deploy}. |
 | `routine.line_sweep_failed` | `sweep {step} failed (the install goes on): {why}` |  |  | A sweep step failed; the install goes on. {step}, {why}. |
+| `routine.line_tree_defaults` | `settings: read from the tree being installed, {path}` |  |  | The install reads the settings of the plugin tree it installs (T-355: a new engine needs the keys of its own release; the role gate already judged the call by the installed plugin). {path}. |
+| `routine.line_tree_defaults_failed` | `settings: the tree {path} could not be loaded ({why}); the running settings a...` |  |  | The tree being installed has settings that do not load; the install goes on with the running settings and the precheck reports the tree. {path}, {why}. |
+| `routine.line_unit_refresh` | `unit refresh: {text}` |  |  | What the service-unit refresh after the binary swap did (units.refresh_* notes, or the reload's lines). {text}. |
 | `routine.line_units` | `units: {text}` |  |  | The service units of an older install were retired by `units heal`. {text}. |
 | `routine.line_validated` | `validated: one daemon (pid {pid}) on the new binary, client round trip and gu...` |  |  | Validation passed. {pid}. |
 | `routine.live_hook_command_key` | `command` |  |  | The key of a hook registration entry that holds its shell command. |
@@ -14900,6 +14907,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_audit` | `entry-path audit: the plugin tree {root} has js/sh/wrong-entry leftovers (tab...` |  |  | The entry-path audit found leftovers. {root}. |
 | `routine.problem_audit_run` | `entry-path audit could not run (exit {code}): {out}` |  |  | The audit could not run. {code}, {out}. |
 | `routine.problem_changed` | `installed release file differs: {path}` |  |  | A missing or changed installed release file after installation. |
+| `routine.problem_child_exited` | `the daemon the routine started (pid {pid}) exited{status} before validation e...` |  |  | A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}. |
 | `routine.problem_commit` | `the files could not be put in place` |  |  | Putting the files in place failed. |
 | `routine.problem_daemons` | `{n} engine daemon(s) run; exactly 1 must` |  |  | More or fewer than one daemon runs. {n}. |
 | `routine.problem_defaults_error` | `defaults.error written since the start: {text} {writer}` |  |  | The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded). |
@@ -14928,8 +14936,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.source_release` | `release` |  |  | The install-record source of a verified release. |
 | `routine.sources` | `release, local, manual` |  |  | The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed). |
 | `routine.stage_infix` | `.deploy.` |  |  | Between a file's name and the process id in the name of its staging file (renamed into place at commit). |
-| `routine.start_wait_s` | `30` |  | s | How long the new daemon gets to answer a ping after it was started. |
+| `routine.start_wait_s` | `30` |  | s | How long the new daemon gets to answer a ping after it was started. The wait ends early when the started daemon has already exited. |
 | `routine.state_file` | `install.json` |  |  | The install record, in the account's own engine state directory (`bootstrap::owner_state_dir`: the user database's home, never `HOME` or `AH_ENGINE_DIR`; the launcher's readers resolve the same directory): {version, sha, source, time, built_at, previous, deploy, plugin_root, manifest_sha256}. The Updates page and `update --check --json` read it. Its plugin_root is the host's live hook root (`bootstrap::LIVE_HOOKS`: the Codex global hook file first, then the enabled Claude plugin registry entry), whichever host serves the call. Known limit (#1282 R7): the account has ONE record root, so when the Codex hook file and the Claude registry name different plugin roots, both hosts resolve the Codex one (the hook file wins), and a per-host root would need one record root per host (follow-up). The plant is closed instead: agents may not write either host file (transcript_protect.record_globs), and `install-codex --global` is owner-only for every agent (roles.agent_owner_forms). Threat model (#1311): the guards stop negligent or confused agents, not a deliberately adversarial agent of the same user id. Accepted residuals: the double-fork ancestry escape (V15, #1141), deliberate edits of the plugin tree, and owner-force consent resolving on the running snapshot while it is stale; closing them needs a separate user id or an OS sandbox. |
+| `routine.status_code` | ` with code {code}` |  |  | How an exit with a code is told. {code}. |
+| `routine.status_signal` | ` on signal {signal}` |  |  | How a death by a signal is told. {signal}. |
+| `routine.stderr_tail_chars` | `1200` |  | chars | How many characters of the end of the started daemon's stderr the result and the engine log carry. |
 | `routine.stop_wait_s` | `10` |  | s | How long a stopped daemon gets to exit before it is stopped by its verified pid. |
 | `routine.sweep_cron_backup` | `crontab.before` |  |  | File name, inside the legacy sub-directory of routine.retired_dir, of the crontab as it was before the sweep rewrote it. |
 | `routine.sweep_cron_list` | `crontab, -l` |  |  | The command (program, then arguments) that prints the user's crontab. |
@@ -14953,6 +14964,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.why_build_older` | `same engine version, older build` |  |  | Why an install is a downgrade: same engine version, older build. |
 | `routine.why_local_running` | `the running build is a local build of the same engine version; a release of i...` |  |  | Why an install is refused: the running build is a local or hand-installed build of the same engine version, which a release of that version does not replace. |
 | `routine.why_plugin_lower` | `its engine version is lower` |  |  | Why an install is a downgrade: the engine version is lower. |
+| `routine.word_child_exited` | `exited` |  |  | The started daemon has exited by the time it is looked at. |
+| `routine.word_child_none` | `not_started` |  |  | The routine started no daemon of its own: one already answered (the service manager's, started when the unit was reloaded), or the spawn failed. |
+| `routine.word_child_running` | `running` |  |  | The started daemon is still running when validation ends. |
 | `routine.word_down` | `daemon NOT answering` |  |  | The daemon did not answer after the install. |
 | `routine.word_engine` | `engine` |  |  | How the engine is named in the set messages. |
 | `routine.word_hook` | `client` |  |  | How the thin client is named in the set messages. |
@@ -15143,6 +15157,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `units.plist_template` | `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD...` |  |  | The LaunchAgent of the engine unit. {label} {args} (one units.plist_arg per argument) {env} (the units.plist_env block, or nothing) {supervise} (the units.plist_supervise block, or nothing while maintenance.unitsSupervise is off) {limits} (the units.plist_limits block, or nothing while daemon.nofile is 0) {interval} {log}; every value is XML-escaped. |
 | `units.process_type` | `Interactive` |  |  | launchd ProcessType of the engine unit. Interactive (#969): the daemon answers every guard a tool call waits on, so it runs with an app's resource limits; Background let macOS throttle its CPU and clamp every thread to the background QoS class, so daemon.qos could not raise it and guard answers missed their deadlines on a loaded machine. |
 | `units.reason_sep` | ` - ` |  |  | Between the outcome and the reason in a report line. |
+| `units.refresh_skip_absent` | `no engine LaunchAgent at {plist}; nothing reloaded` |  |  | Note of the unit refresh when the engine LaunchAgent is not installed (nothing is loaded that the owner never installed). Placeholders: {plist}. |
+| `units.refresh_skip_guarded` | `skipped (test guard or temporary home)` |  |  | Note of the unit refresh under the test guard or a temporary home: no service-manager command runs. |
+| `units.refresh_skip_manager` | `nothing to do (this service manager does not pin the binary it starts)` |  |  | Note of the install routine's unit refresh on a service manager that keeps no record of the binary (systemd) or none at all. |
+| `units.refresh_skip_unloaded` | `{label} is not loaded; left as it is` |  |  | Note of the unit refresh when the engine LaunchAgent is installed but not loaded (it is left as the owner has it). Placeholders: {label}. |
 | `units.restart_sec` | `10` |  | s | systemd RestartSec of the engine unit: the wait before the service is started again. |
 | `units.retired_subdir` | `retired` |  |  | Where moved-aside unit files go, inside the units directory: `<file name>.<epoch ms>`. |
 | `units.serve_args` | `serve` |  |  | The arguments the unit gives the engine binary. |

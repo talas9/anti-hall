@@ -498,6 +498,40 @@ fn install_into(run: &mut Run<'_, '_>) {
     }
 }
 
+/// After the engine binary at the unit's path was replaced: unload and load the launchd agent again, so the service manager
+/// registers the new binary (T-355: macOS ties a LaunchAgent's launch constraint to the binary it saw when the agent was loaded,
+/// and kills a different binary at that path with a launch-constraint violation until the agent is registered again). Only a
+/// unit that is installed (its file is there) and loaded is reloaded: one the owner never installed is never loaded here. A
+/// guarded or dry run, a systemd unit (systemd keeps no such record) and an unsupported OS only add a note.
+fn refresh_into(run: &mut Run<'_, '_>) {
+    let ctx = run.ctx;
+    if manager(&ctx.sys.os()) != Some(Manager::Launchd) {
+        run.note(defaults::text("units.refresh_skip_manager").to_string());
+        return;
+    }
+    let label = defaults::text("units.label");
+    let plist = plist_path(&ctx.home, label);
+    if !plist.is_file() {
+        run.note(fill(defaults::text("units.refresh_skip_absent"), &[("plist", &plist.display().to_string())]));
+        return;
+    }
+    match run.probe(&argv("units.launchd_loaded", &[("label", label)])) {
+        Some(true) => {
+            if !run.sequence(&argvs("units.launchd_load", &[("plist", &plist.display().to_string())])) {
+                run.report.failed = true;
+            }
+        }
+        Some(false) => run.note(fill(defaults::text("units.refresh_skip_unloaded"), &[("label", label)])),
+        None => run.note(defaults::text("units.refresh_skip_guarded").to_string()),
+    }
+}
+
+/// [`Sub::Refresh`] for the install routine, right after it swapped the engine binary (a busy units lock or no home directory is a
+/// note, never a failure of the install).
+pub fn refresh_after_swap() -> Report {
+    run_real(Sub::Refresh, false, None).unwrap_or_else(|key| Report { rows: Vec::new(), notes: vec![defaults::text(key).to_string()], failed: false })
+}
+
 fn uninstall_from(run: &mut Run<'_, '_>) {
     let ctx = run.ctx;
     let Some(m) = manager(&ctx.sys.os()) else {
@@ -692,6 +726,8 @@ pub enum Sub {
     Heal,
     /// Unload the engine unit and move its files aside.
     Uninstall,
+    /// Reload the engine unit that is installed and loaded, after its binary was replaced (no file is written).
+    Refresh,
 }
 
 /// Run `sub` with `ctx` (no lock: the caller holds it).
@@ -705,6 +741,7 @@ pub fn execute(sub: Sub, ctx: &Ctx<'_>) -> Report {
             retire_node_units(&mut run);
         }
         Sub::Uninstall => uninstall_from(&mut run),
+        Sub::Refresh => refresh_into(&mut run),
     }
     run.report
 }

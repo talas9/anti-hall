@@ -491,3 +491,43 @@ fn the_launchd_unit_sends_its_output_to_a_file_in_the_state_dir_not_to_dev_null(
     assert!(text.contains(&want) && !text.contains("/dev/null"), "{text}");
     assert!(unit_log_path(home).starts_with("/h/.anti-hall"), "{}", unit_log_path(home).display());
 }
+
+/// T-355: after the engine binary is swapped, an installed and loaded LaunchAgent is unloaded and loaded again (the service
+/// manager registers the new binary); its file is not rewritten.
+#[test]
+fn a_refresh_reloads_an_installed_and_loaded_launch_agent_without_rewriting_it() {
+    let d = scratch("refresh-loaded");
+    run(Sub::Install, &d, &Fake::new("macos"), &none, false);
+    let before = std::fs::read(plist(&d, "com.anti-hall.engine")).unwrap();
+    let sys = Fake::new("macos");
+    let r = run(Sub::Refresh, &d, &sys, &none, false);
+    assert!(!r.failed, "{:?}", r.to_json());
+    let p = plist(&d, "com.anti-hall.engine").display().to_string();
+    assert_eq!(sys.calls(), vec!["launchctl list com.anti-hall.engine".to_string(), format!("launchctl unload {p}"), format!("launchctl load {p}")]);
+    assert_eq!(std::fs::read(plist(&d, "com.anti-hall.engine")).unwrap(), before, "the unit file is left as it is");
+    // the load failed: the refresh says so
+    let bad = Fake::new("macos").code(&format!("launchctl load {p}"), 5);
+    assert!(run(Sub::Refresh, &d, &bad, &none, false).failed);
+}
+
+/// T-355: a refresh never loads a unit the owner did not install or left unloaded, runs nothing under the test guard, and does
+/// nothing on systemd (which keeps no record of the binary it starts).
+#[test]
+fn a_refresh_leaves_an_absent_unloaded_or_guarded_unit_and_systemd_alone() {
+    let d = scratch("refresh-skip");
+    let absent = Fake::new("macos");
+    let r = run(Sub::Refresh, &d, &absent, &none, false);
+    assert!(absent.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed, "{:?}", r.to_json());
+    run(Sub::Install, &d, &Fake::new("macos"), &none, false);
+    let unloaded = Fake::new("macos").code("launchctl list com.anti-hall.engine", 113);
+    let r = run(Sub::Refresh, &d, &unloaded, &none, false);
+    assert_eq!(unloaded.calls(), vec!["launchctl list com.anti-hall.engine".to_string()], "probed, never loaded");
+    assert!(r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
+    let mut guarded = Fake::new("macos");
+    guarded.guarded = true;
+    let r = run(Sub::Refresh, &d, &guarded, &none, false);
+    assert!(guarded.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
+    let sd = Fake::new("linux");
+    let r = run(Sub::Refresh, &d, &sd, &none, false);
+    assert!(sd.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
+}

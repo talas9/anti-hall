@@ -929,20 +929,91 @@ fn stop_daemon() -> bool {
     !alive(pid) || post_update::stop_pid(pid)
 }
 
-/// Start the daemon from the installed binary and wait until it answers.
-fn start_daemon(tg: &Target) -> bool {
+/// A daemon start of the routine: whether a daemon answered, and the child it started (held until validation ends, so its exit is
+/// seen and reaped, T-355) with the file its stderr goes to.
+struct Started {
+    up: bool,
+    child: Option<std::process::Child>,
+    stderr: PathBuf,
+}
+
+/// Start the daemon from the installed binary and wait until it answers. The child is kept and its stderr goes to
+/// `routine.daemon_stderr_file` (emptied first); the wait ends early when the child has already exited.
+fn start_daemon(tg: &Target) -> Started {
+    let stderr = tg.state.join(t("routine.daemon_stderr_file"));
     if client::ping(&paths::socket()).is_some() {
-        return true;
+        return Started { up: true, child: None, stderr };
     }
-    drop(client::spawn_daemon_from_reason(Ok(tg.engine.clone()), tg.roots.first().map(PathBuf::as_path), health::starts::reason("routine")));
+    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&stderr);
+    let file = crate::discard::logged_ok("routine_daemon_stderr", file); // keep: no file, the start still runs (its stderr is then discarded)
+    let mut child = client::spawn_daemon_capture(Ok(tg.engine.clone()), tg.roots.first().map(PathBuf::as_path), health::starts::reason("routine"), file);
     let until = Instant::now() + defaults::secs("routine.start_wait_s");
     while Instant::now() < until {
         if client::ping(&paths::socket()).is_some() {
-            return true;
+            return Started { up: true, child, stderr };
+        }
+        if child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_some()) {
+            break;
         }
         std::thread::sleep(defaults::millis("post_update.poll_ms"));
     }
-    false
+    Started { up: client::ping(&paths::socket()).is_some(), child, stderr }
+}
+
+/// The last `routine.stderr_tail_chars` characters of `text`, one line (newlines as ` | `).
+fn stderr_tail(text: &str) -> String {
+    let n = defaults::num("routine.stderr_tail_chars") as usize;
+    let chars: Vec<char> = text.trim().chars().collect();
+    chars[chars.len().saturating_sub(n)..].iter().collect::<String>().replace('\n', " | ")
+}
+
+/// How an exit status is told: a code (`routine.status_code`) or a signal (`routine.status_signal`).
+fn exit_words(st: std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match (st.code(), st.signal()) {
+        (Some(c), _) => defaults::render("routine.status_code", &[("code", &c)]),
+        (None, Some(s)) => defaults::render("routine.status_signal", &[("signal", &s)]),
+        (None, None) => String::new(),
+    }
+}
+
+/// What became of the daemon a start launched, once validation is over: its state, exit status and stderr tail, as JSON for the
+/// result; the problem when it exited with a failure (a non-zero code or a signal: an exit 0 is a start that found a daemon already
+/// running and left). Logged to the engine log and said as a line either way. The child is reaped when it has exited; a running
+/// one is released (the daemon outlives the routine).
+fn observe_daemon(s: &mut Started, log: &mut Log) -> (Value, Option<String>) {
+    let pid = s.child.as_ref().map(std::process::Child::id);
+    let status = s.child.as_mut().and_then(|c| c.try_wait().ok().flatten());
+    let state = match (pid, status) {
+        (None, _) => t("routine.word_child_none"),
+        (Some(_), None) => t("routine.word_child_running"),
+        (Some(_), Some(_)) => t("routine.word_child_exited"),
+    };
+    let tail = if pid.is_some() { stderr_tail(&std::fs::read_to_string(&s.stderr).unwrap_or_default()) } else { String::new() };
+    let words = status.map(exit_words).unwrap_or_default();
+    let detail = defaults::render("routine.child_detail", &[("pid", &pid.unwrap_or(0)), ("state", &state), ("status", &words), ("tail", &tail)]);
+    health::log_event(t("routine.child_log_kind"), state, &detail);
+    log.say(defaults::render("routine.line_daemon", &[("detail", &detail)]));
+    let failed = status.is_some_and(|st| !st.success());
+    let problem = failed.then(|| defaults::render("routine.problem_child_exited", &[("pid", &pid.unwrap_or(0)), ("status", &words), ("tail", &tail)]));
+    let value = json!({
+        "pid": pid, "state": state, "up": s.up,
+        "exit_code": status.and_then(|st| st.code()),
+        "signal": status.and_then(|st| std::os::unix::process::ExitStatusExt::signal(&st)),
+        "stderr_file": s.stderr.display().to_string(), "stderr_tail": tail,
+    });
+    s.child = None;
+    (value, problem)
+}
+
+/// Reload the engine's service unit after its binary was swapped (T-355), and say what that did.
+fn refresh_unit(log: &mut Log) -> Value {
+    let report = crate::setup::units::refresh_after_swap();
+    let text = report.to_text();
+    if !text.is_empty() {
+        log.say(defaults::render("routine.line_unit_refresh", &[("text", &text.replace('\n', "; "))]));
+    }
+    report.to_json()
 }
 
 fn integrity_accept(tg: &Target, scratch: &Path) {
@@ -1212,6 +1283,11 @@ fn restore(dir: &Path, tg: &Target, scratch: &Path, log: &mut Log) -> Result<usi
     let n = restore_files(dir, &m)?;
     integrity_accept(tg, scratch);
     log.say(defaults::render("routine.line_restored", &[("n", &n), ("dir", &dir.display())]));
+    // the old binary is back at the unit's path: registered again like a new one (T-355)
+    let engine = tg.engine.display().to_string();
+    if m["bins"].as_array().into_iter().flatten().any(|b| b["dst"].as_str() == Some(engine.as_str())) {
+        refresh_unit(log);
+    }
     Ok(n)
 }
 
@@ -1333,11 +1409,13 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
     match restore(&dir, &tg, scratch, log) {
         Ok(_) => {
             drop(hold); // the guards must answer during the validation below: the hold makes every hook pass through
-            let _ = start_daemon(&tg); // keep: validation below reports a daemon that did not come up
+            let mut daemon = start_daemon(&tg); // validation below reports a daemon that did not come up
             let sha = sha_of(&tg.engine).unwrap_or_default();
             let mut doctor_skipped = 0;
             let mut problems = verify_installed(&tg, None, scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
             problems.extend(validate(&tg, &sha, started, scratch));
+            let (seen, died) = observe_daemon(&mut daemon, log);
+            problems.extend(died);
             for pr in &problems {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
@@ -1363,7 +1441,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             }
             (
                 if problems.is_empty() { Done::Ok } else { Done::Failed },
-                json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": problems, "sha": sha, "doctor_skipped": doctor_skipped}),
+                json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": problems, "sha": sha, "doctor_skipped": doctor_skipped, "daemon": seen}),
             )
         }
         Err(e) => {
@@ -1381,12 +1459,37 @@ fn install(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             return (Done::Usage, json!({"action": "install"}));
         }
     };
+    // T-355: a new engine reads the keys of its own release. The install runs on the settings of the tree it installs, not the
+    // live plugin's, unless the caller named a root (`--plugin-root`, the engine's root variable). The role gate has already judged
+    // this call by the INSTALLED plugin (#1282), so the tree's files never decide who may run it.
+    if let Some(tree) = tree_settings_root(src.tree.as_deref(), crate::bootstrap::explicit_root().is_some(), defaults::root().as_deref()) {
+        let shown = tree.display().to_string();
+        match defaults::with_root(&tree, None, || {
+            log.say(defaults::render("routine.line_tree_defaults", &[("path", &shown)]));
+            install_from(o, &src, scratch, log)
+        }) {
+            Ok(done) => return done,
+            Err(e) => log.say(defaults::render("routine.line_tree_defaults_failed", &[("path", &shown), ("why", &e)])),
+        }
+    }
+    install_from(o, &src, scratch, log)
+}
+
+/// The plugin tree whose settings the install runs on: the tree being installed, when the caller named no root and it is not
+/// already the active one. `None`: the active settings stay.
+fn tree_settings_root(tree: Option<&Path>, explicit: bool, active: Option<&Path>) -> Option<PathBuf> {
+    let tree = std::fs::canonicalize(tree?).ok()?;
+    let same = active.and_then(|a| std::fs::canonicalize(a).ok()).as_ref() == Some(&tree);
+    (!explicit && !same).then_some(tree)
+}
+
+fn install_from(o: &Opts, src: &Source, scratch: &Path, log: &mut Log) -> (Done, Value) {
     let mut tg = resolve_target();
     // the tree being installed is not a place to install into (the installer may run against it)
     if let Some(tree) = src.tree.as_ref().and_then(|t| std::fs::canonicalize(t).ok()) {
         tg.roots.retain(|r| std::fs::canonicalize(r).ok().as_ref() != Some(&tree));
     }
-    let pre = precheck(o, &src, &tg, scratch, log);
+    let pre = precheck(o, src, &tg, scratch, log);
     let cur = running(&tg, scratch);
     // only a build directory keeps the time its binary was built; an unpacked release or a staged copy carries the time it was written
     let new_built = if o.source == t("routine.source_local") { mtime_s(&src.engine) } else { 0 };
@@ -1465,7 +1568,7 @@ fn install(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             json!({"action": "install", "dry_run": true, "plan": {"roots": tg.roots.len(), "same_binary": same}, "from": head["from"], "to": head["to"]}),
         );
     }
-    do_install(o, &src, &tg, &pre, &cur, same, new_built, scratch, log, head)
+    do_install(o, src, &tg, &pre, &cur, same, new_built, scratch, log, head)
 }
 
 /// Allocate a transaction identity exclusively. Explicit paths resolve the existing parent before creating a new directory.
@@ -1597,21 +1700,29 @@ fn do_install(
     if !stop_daemon() {
         log.say(t("routine.msg_stop_failed").to_string());
     }
+    // a new binary at the unit's path: the service manager registers it again before anything starts it (T-355)
+    let unit = if same { Value::Null } else { refresh_unit(log) };
     hold.refresh();
     let started_ms = health::now_ms();
-    let up = start_daemon(tg);
+    let mut started = start_daemon(tg);
     drop(hold);
     log.say(defaults::render(
         "routine.line_installed",
-        &[("sha", &short(&pre.sha)), ("started", &if up { t("routine.word_up") } else { t("routine.word_down") })],
+        &[("sha", &short(&pre.sha)), ("started", &if started.up { t("routine.word_up") } else { t("routine.word_down") })],
     ));
     let mut doctor_skipped = 0;
     let mut problems = verify_installed(tg, src.tree.as_deref(), scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
     problems.extend(validate(tg, &pre.sha, started_ms, scratch));
+    // the started child was held through validation: what became of it goes into the result either way
+    let (daemon, died) = observe_daemon(&mut started, log);
+    problems.extend(died);
     if !problems.is_empty() {
         for pr in &problems {
             log.say(defaults::render("routine.line_problem", &[("text", pr)]));
         }
+        let mut head = head;
+        head["daemon"] = daemon;
+        head["unit_refresh"] = unit;
         return fail_and_restore(&jdir, tg, pre, cur, scratch, log, head, problems);
     }
     log.say(defaults::render("routine.line_validated", &[("pid", &daemon_pid().unwrap_or(0))]));
@@ -1646,7 +1757,10 @@ fn do_install(
     ));
     (
         Done::Ok,
-        json!({"action": "install", "installed": record, "cleanup": clean.value, "files": changed, "retired": swept.to_json(), "doctor_skipped": doctor_skipped}),
+        json!({
+            "action": "install", "installed": record, "cleanup": clean.value, "files": changed, "retired": swept.to_json(),
+            "doctor_skipped": doctor_skipped, "daemon": daemon, "unit_refresh": unit,
+        }),
     )
 }
 
@@ -1655,22 +1769,28 @@ fn do_install(
 fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch: &Path, log: &mut Log, head: Value, problems: Vec<String>) -> (Done, Value) {
     log.say(defaults::render("routine.line_auto_rollback", &[("sha", &short(&pre.sha))]));
     let hold = Hold::take(tg);
-    let mut out = json!({"action": "install", "rolled_back": true, "problems": problems, "from": head["from"], "to": head["to"]});
+    let mut out = json!({
+        "action": "install", "rolled_back": true, "problems": problems, "from": head["from"], "to": head["to"],
+        "daemon": head["daemon"], "unit_refresh": head["unit_refresh"],
+    });
     match restore(jdir, tg, scratch, log) {
         Ok(_) => {
             let started = health::now_ms();
-            let up = start_daemon(tg);
+            let mut daemon = start_daemon(tg);
             drop(hold);
+            let up = daemon.up;
             let want = cur.sha.clone().unwrap_or_default();
             let mut doctor_skipped = 0;
             let mut again = verify_installed(tg, None, scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
             if !want.is_empty() {
                 again.extend(validate(tg, &want, started, scratch));
             }
+            let (seen, died) = observe_daemon(&mut daemon, log);
+            again.extend(died);
             for pr in &again {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
-            out["restored"] = json!({"daemon_up": up, "problems": again, "sha": want, "doctor_skipped": doctor_skipped});
+            out["restored"] = json!({"daemon_up": up, "problems": again, "sha": want, "doctor_skipped": doctor_skipped, "daemon": seen});
             log.say(defaults::render(
                 if again.is_empty() && up { "routine.line_rolled_back_ok" } else { "routine.line_rolled_back_bad" },
                 &[("sha", &short(&want)), ("version", &cur.version)],
@@ -2269,5 +2389,76 @@ mod tests {
     fn words_are_split_with_quotes_and_escapes() {
         assert_eq!(ah_installrec::split_words(r#"a "b c" 'd e' f\ g"#), Some(vec!["a".into(), "b c".into(), "d e".into(), "f g".into()]));
         assert_eq!(ah_installrec::split_words("a \"b"), None);
+    }
+
+    /// A child that runs `script` with its stderr in a file under `dir`, as a [`Started`] the routine would hold.
+    fn started(dir: &Path, script: &str) -> Started {
+        std::fs::create_dir_all(dir).unwrap();
+        let stderr = dir.join("stderr.log");
+        let file = std::fs::File::create(&stderr).unwrap();
+        let child = Command::new("/bin/sh").args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(file).spawn().unwrap();
+        Started { up: false, child: Some(child), stderr }
+    }
+
+    /// T-355: the daemon the routine started is held through validation and then looked at. A child that died with a failure is
+    /// a problem carrying its status and the end of its stderr; one that left with exit 0 (a daemon already answered) and one
+    /// still running are not; no child is said as such. Each is in the result.
+    #[test]
+    fn the_started_daemon_is_reported_with_its_exit_and_stderr_and_a_failed_exit_is_a_problem() {
+        let dir = crate::testtmp::path(format!("ah-routine-child-{}", std::process::id()));
+        let mut log = Log { json: true, lines: Vec::new() };
+        let wait_exit = |s: &mut Started| {
+            let c = s.child.as_mut().unwrap();
+            while c.try_wait().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let mut died = started(&dir.join("died"), "echo first >&2; echo 'fatal: missing key' >&2; exit 70");
+        wait_exit(&mut died);
+        let (v, problem) = observe_daemon(&mut died, &mut log);
+        assert_eq!(v["state"], t("routine.word_child_exited"));
+        assert_eq!(v["exit_code"], 70);
+        assert_eq!(v["stderr_tail"], "first | fatal: missing key");
+        let problem = problem.expect("a failed exit is a problem");
+        assert!(problem.contains("70") && problem.contains("fatal: missing key"), "{problem}");
+        assert!(died.child.is_none(), "released after the look");
+        let mut killed = started(&dir.join("killed"), "kill -9 $$");
+        wait_exit(&mut killed);
+        let (v, problem) = observe_daemon(&mut killed, &mut log);
+        assert_eq!(v["signal"], 9);
+        assert!(problem.is_some_and(|p| p.contains('9')));
+        let mut left = started(&dir.join("left"), "echo 'already running' >&2; exit 0");
+        wait_exit(&mut left);
+        let (v, problem) = observe_daemon(&mut left, &mut log);
+        assert_eq!((v["exit_code"].as_i64(), problem), (Some(0), None), "exit 0: a daemon already answered");
+        let mut running = started(&dir.join("running"), "sleep 30");
+        let pid = running.child.as_ref().unwrap().id();
+        let (v, problem) = observe_daemon(&mut running, &mut log);
+        assert_eq!((v["state"].as_str(), problem), (Some(t("routine.word_child_running")), None));
+        // SAFETY: the pid of the test's own sleeping child.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        let mut none = Started { up: true, child: None, stderr: dir.join("none.log") };
+        let (v, problem) = observe_daemon(&mut none, &mut log);
+        assert_eq!((v["state"].as_str(), v["pid"].is_null(), problem), (Some(t("routine.word_child_none")), true, None));
+        assert_eq!(log.lines.len(), 5, "one result line per look: {:?}", log.lines);
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
+    }
+
+    /// T-355: the install reads the settings of the tree it installs, unless the caller named a root or that tree is already the
+    /// active one; a missing tree changes nothing.
+    #[test]
+    fn the_install_runs_on_the_trees_settings_unless_a_root_was_named() {
+        let dir = crate::testtmp::path(format!("ah-routine-tree-{}", std::process::id()));
+        let (tree, live) = (dir.join("tree"), dir.join("live"));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::create_dir_all(&live).unwrap();
+        let canon = std::fs::canonicalize(&tree).unwrap();
+        assert_eq!(tree_settings_root(Some(&tree), false, Some(&live)), Some(canon.clone()));
+        assert_eq!(tree_settings_root(Some(&tree), false, None), Some(canon));
+        assert_eq!(tree_settings_root(Some(&tree), true, Some(&live)), None, "a named root wins");
+        assert_eq!(tree_settings_root(Some(&tree), false, Some(&tree)), None, "already active");
+        assert_eq!(tree_settings_root(None, false, Some(&live)), None);
+        assert_eq!(tree_settings_root(Some(&dir.join("absent")), false, Some(&live)), None);
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 }

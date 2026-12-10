@@ -148,6 +148,13 @@ pub fn set_root_flag(root: PathBuf) {
     crate::discard::harmless(ROOT_FLAG.set(root).map_err(|_| ())); // keep: a second call in one process changes nothing
 }
 
+/// The plugin root the caller chose on purpose: the `--plugin-root` flag, then a non-empty `AH_ENGINE_PLUGIN_ROOT`. The host
+/// variables do not count (a host exports its own root to every hook). The install routine reads the tree it installs only
+/// when nothing here is set (T-355): an explicit choice still wins.
+pub fn explicit_root() -> Option<PathBuf> {
+    ROOT_FLAG.get().cloned().or_else(|| std::env::var_os(ROOT_ENVS[0]).filter(|v| !v.is_empty()).map(PathBuf::from))
+}
+
 /// The plugin root the environment names, if any: `AH_ENGINE_PLUGIN_ROOT` is an explicit choice, so when it is set it decides
 /// (`Some(root)` whether or not the root is any good, so a wrong value is reported rather than silently replaced by a
 /// different plugin); the host variables count only when their root holds a defaults index (a host may export its root for

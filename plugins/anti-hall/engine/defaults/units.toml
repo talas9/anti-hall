@@ -645,3 +645,21 @@ value = "<key>KeepAlive</key>"
 [units.supervise_marker_systemd]
 doc = "The text that marks a systemd service as supervised (doctor looks for it in the unit on disk)."
 value = "Restart=always"
+
+# ---- the refresh after a binary swap (T-355) ----------------------------------------------------------------------------------
+
+[units.refresh_skip_manager]
+doc = "Note of the install routine's unit refresh on a service manager that keeps no record of the binary (systemd) or none at all."
+value = "nothing to do (this service manager does not pin the binary it starts)"
+
+[units.refresh_skip_absent]
+doc = "Note of the unit refresh when the engine LaunchAgent is not installed (nothing is loaded that the owner never installed). Placeholders: {plist}."
+value = "no engine LaunchAgent at {plist}; nothing reloaded"
+
+[units.refresh_skip_unloaded]
+doc = "Note of the unit refresh when the engine LaunchAgent is installed but not loaded (it is left as the owner has it). Placeholders: {label}."
+value = "{label} is not loaded; left as it is"
+
+[units.refresh_skip_guarded]
+doc = "Note of the unit refresh under the test guard or a temporary home: no service-manager command runs."
+value = "skipped (test guard or temporary home)"

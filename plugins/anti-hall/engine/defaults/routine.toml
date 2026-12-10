@@ -178,9 +178,66 @@ value = 10
 unit = "s"
 
 [routine.start_wait_s]
-doc = "How long the new daemon gets to answer a ping after it was started."
+doc = "How long the new daemon gets to answer a ping after it was started. The wait ends early when the started daemon has already exited."
 value = 30
 unit = "s"
+
+[routine.daemon_stderr_file]
+doc = "The file in the state directory that takes the stderr of the daemon the routine starts (emptied at each start), so a daemon that dies at once leaves its last words for the result and the engine log (T-355). Never the null device."
+value = "routine-daemon.stderr.log"
+
+[routine.stderr_tail_chars]
+doc = "How many characters of the end of the started daemon's stderr the result and the engine log carry."
+value = 1200
+unit = "chars"
+
+[routine.child_log_kind]
+doc = "The engine-log kind of the line that records what became of the daemon the routine started (its code is one of routine.word_child_*)."
+value = "routine_daemon"
+
+[routine.word_child_running]
+doc = "The started daemon is still running when validation ends."
+value = "running"
+
+[routine.word_child_exited]
+doc = "The started daemon has exited by the time it is looked at."
+value = "exited"
+
+[routine.word_child_none]
+doc = "The routine started no daemon of its own: one already answered (the service manager's, started when the unit was reloaded), or the spawn failed."
+value = "not_started"
+
+[routine.status_code]
+doc = "How an exit with a code is told. {code}."
+value = " with code {code}"
+
+[routine.status_signal]
+doc = "How a death by a signal is told. {signal}."
+value = " on signal {signal}"
+
+[routine.child_detail]
+doc = "The engine-log detail and the result line of the started daemon. {pid}, {state} (a routine.word_child_* word), {status} (routine.status_code / status_signal, or empty), {tail} (the end of its stderr, newlines as ' | ')."
+value = "pid {pid} {state}{status}; stderr: {tail}"
+
+[routine.line_daemon]
+doc = "The result line of the daemon the routine started, after validation. {detail} (routine.child_detail)."
+value = "started daemon: {detail}"
+
+[routine.problem_child_exited]
+doc = "A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}."
+value = "the daemon the routine started (pid {pid}) exited{status} before validation ended; its stderr ended with: {tail}"
+
+[routine.line_tree_defaults]
+doc = "The install reads the settings of the plugin tree it installs (T-355: a new engine needs the keys of its own release; the role gate already judged the call by the installed plugin). {path}."
+value = "settings: read from the tree being installed, {path}"
+
+[routine.line_tree_defaults_failed]
+doc = "The tree being installed has settings that do not load; the install goes on with the running settings and the precheck reports the tree. {path}, {why}."
+value = "settings: the tree {path} could not be loaded ({why}); the running settings are used"
+
+[routine.line_unit_refresh]
+doc = "What the service-unit refresh after the binary swap did (units.refresh_* notes, or the reload's lines). {text}."
+value = "unit refresh: {text}"
 
 [routine.settle_s]
 doc = "Wait between the new daemon answering and the validation, so the first ticks, jobs and hooks have run before the log is read."
