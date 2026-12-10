@@ -924,10 +924,8 @@ var roles = {
   },
   // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
   agentOwnerForm: function (verb, args) {
-    // The key is newer than the released pristine copy the engine answers from when an edited roles.toml does not parse: that copy lists no
-    // owner form, so a missing key means "none" (the command line's own check, roles.rs agent_owner_form, still judges the call).
-    var forms;
-    try { forms = ah.cfg('roles.agent_owner_forms'); } catch (e) { return false; }
+    // the key lives in roles_owner.toml, which the pristine copy carries, so it is always readable (no fallback needed here)
+    var forms = ah.cfg('roles.agent_owner_forms');
     if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
     var flags = forms[verb];
     return args.some(function (a) { return flags.some(function (f) { return a === f || a.indexOf(f + '=') === 0; }); });
@@ -2798,6 +2796,9 @@ function extractSubstitutionsJs(s) {
     if (!inSingle && !inDouble && c === '<' && c2 === '<') {
       const parsed = parseHeredocAt(s, i);
       if (parsed) {
+        // the rest of the opener line (`cat <<EOF \<NL>$(cmd)`, `cat <<'EOF' $(cmd)`) is ordinary command text: its substitutions run
+        const rest = s.slice(parsed.openerEnd, i + parsed.openerText.length);
+        if (rest) for (const x of extractSubstitutionsJs(rest)) found.push(x);
         if (parsed.quoted) {
           i = parsed.end;
         } else {

@@ -458,3 +458,52 @@ pub fn parse_heredoc_raw(cmd: &[char], i: usize) -> Option<Heredoc> {
     }
     Some(Heredoc { end: idx, opener_len, opener_end, line_end: Some(line_end), word, quoted, body: body_lines.join("\n"), terminated })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chars(s: &str) -> Vec<char> {
+        s.chars().collect()
+    }
+
+    /// `openerLineOpen`: a quote, `$(` or backtick the opener line leaves open, a trailing backslash, an unterminated `$'`.
+    #[test]
+    fn an_opener_line_that_leaves_a_construct_open_is_open() {
+        for (line, open) in [
+            ("", false),
+            (" plain words", false),
+            (" 'closed' \"closed\" $(closed) `closed`", false),
+            (" 'open", true),
+            (" \"open", true),
+            (" $(open", true),
+            (" `open", true),
+            (" $'open", true),
+            (" trailing\\", true),
+            (" \\' not a quote", false),
+            (" \"a 'b' c\"", false),
+        ] {
+            let c = chars(line);
+            assert_eq!(opener_line_open(&c, 0, c.len()), open, "{line:?}");
+        }
+    }
+
+    /// An open quote on the opener line means the body start cannot be told: no heredoc, no body skipped (fail closed).
+    #[test]
+    fn an_open_quote_on_the_opener_line_parses_no_heredoc() {
+        assert!(parse_heredoc_raw(&chars("cat <<EOF 'a\nb\nEOF\n"), 4).is_none());
+        let h = parse_heredoc_raw(&chars("cat <<EOF 'a'\nb\nEOF\n"), 4).expect("a closed quote is fine");
+        assert_eq!(h.body, "b");
+    }
+
+    /// A backslash-newline continues the opener line (bash joins them first), so the body starts after the LAST physical line.
+    #[test]
+    fn a_continued_opener_line_starts_its_body_after_the_last_physical_line() {
+        let h = parse_heredoc_raw(&chars("cat <<EOF \\\n> notes.md\nbody\nEOF\n"), 4).expect("heredoc");
+        assert_eq!(h.body, "body");
+        assert!(h.terminated);
+        // an escaped backslash does not continue the line
+        let h = parse_heredoc_raw(&chars("cat <<EOF \\\\\nbody\nEOF\n"), 4).expect("heredoc");
+        assert_eq!(h.body, "body");
+    }
+}
