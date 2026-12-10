@@ -18,7 +18,7 @@ that never passes a user prompt gets the same directive once at a `Stop`
 (`auto-handover-pause-nag`, shared latch, never while `stop_hook_active`). If you're reading this
 skill because that directive fired, follow it exactly as written; nothing else changes.
 
-**Recommended threshold.** Set the handover to fire before that model's auto-compact (5% of the window before on 200k models, 30000 tokens before on the 300000 compact window of a 1M model): `autoHandover.pct` = 93 for 200k models (Claude auto-compact at 98%), and for 1M models `autoHandover.maxTokens` = 270000 with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000`. These are the shipped defaults (93% and 270000 tokens); see the `settings` skill, "Recommended setup".
+**Recommended threshold.** Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` minus about 32.5k tokens, not at the window (measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273). With that variable set, anti-hall fires the handover `ctxbudget.handover_gap_tokens` (40000, the measured p95 growth of one turn) before that point, about 227k on a 300000 window; `autoHandover.maxTokens` = 0 means exactly that point, and any absolute `autoHandover.maxTokens` or `autoRotate.maxTokens` above it is cut to it (one notice per session; your saved settings are never edited). Without the variable the compaction point is unknown and the percent trigger (`autoHandover.pct`, 93 by default) applies as before. See the `settings` skill, "Recommended setup".
 
 Prepares a session handover: perishable job state (goal, current position, next
 executable step, decisions, dead ends, verification status) written to disk so a

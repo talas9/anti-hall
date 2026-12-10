@@ -521,6 +521,10 @@ fn a_disabled_install_reads_no_transcript() {
         assert!(enabled < at, "decide reaches `{touch}` before the enabled test: a disabled install would read the transcript");
     }
     assert_eq!(decide.matches("tailLines").count(), 1, "decide reads the tail more than once");
+    // the cheap gate (the stored context reading) runs before the tail is read: a Stop under the threshold reads no transcript
+    assert!(decide.find("arUnderThreshold(").unwrap() < decide.find("tailLines").unwrap(), "the cheap context gate must precede the tail read");
+    let gate = body("function arUnderThreshold(", "\n}\n");
+    assert!(!gate.contains("tailLines") && !gate.contains("transcript_path") && gate.contains("cheapReading"), "the cheap gate reads the transcript");
     let request = body("function arRequest(", "\n}\n");
     assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
     let headless = decide.find("arHeadless(").unwrap();
@@ -581,6 +585,53 @@ fn a_positive_rotate_token_threshold_is_never_below_the_handovers() {
     let e = token_only_env("ceiling", 100_000, 250_000);
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "autoRotate.maxTokens went below autoHandover.maxTokens");
+}
+
+/// A Stop with extra environment (the host's compaction variables).
+impl Env {
+    fn stop_env(&self, extra: &[(&str, &str)]) {
+        let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("stop-map.json");
+        std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
+        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": false, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")}).to_string();
+        let mut c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::None);
+        c.envs(extra.iter().copied());
+        let (code, _, err) = self.run(c, &payload);
+        assert_eq!(code, 0, "{err}");
+    }
+
+    fn any_state_has(&self, needle: &str) -> bool {
+        [self.dir.join("state"), self.home().join(".anti-hall")].iter().any(|d| walk(d).iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains(needle))))
+    }
+}
+
+/// The rotation's token setting is cut to the compaction point minus the gap: a 285K setting on a window that compacts at 167.5K (a 200K
+/// model with CLAUDE_CODE_AUTO_COMPACT_WINDOW set: window minus the 32.5K reserve) rotates the 194K session at 127.5K. Before the fix the
+/// point was unknown or too high and the 285K setting sat above the compaction: no request.
+#[test]
+fn an_absolute_rotate_setting_above_the_compaction_point_is_clamped() {
+    let e = token_only_env("clamp", 285_000, 285_000);
+    e.stop_env(&[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000")]);
+    assert!(e.request_path().is_file(), "a 285K rotate setting stayed above the compaction point");
+    let f = token_only_env("clamp-off", 285_000, 285_000);
+    f.stop_env(&[]);
+    assert!(!f.request_path().exists(), "without a known compaction point the setting is as saved");
+}
+
+/// A Stop whose stored context reading is under the rotation threshold is decided without the transcript; one within
+/// auto_rotate.near_miss_pct of it is counted.
+#[test]
+fn a_stop_under_the_threshold_is_decided_from_the_stored_reading_and_counts_near_misses() {
+    let e = Env::new("near-miss", Break::None);
+    e.ctx(100_000); // 50% of 200K: nowhere near the 95% rotation threshold
+    e.stop(Break::None);
+    assert!(!e.request_path().exists() && !e.any_state_has("auto_rotate_near_miss"), "a reading far under the threshold counted a near miss");
+    e.ctx(185_000); // 92.5%: within 5% of the 95% threshold
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "92.5% is under the threshold");
+    assert!(e.any_state_has("auto_rotate_near_miss"), "a reading within 5% of the threshold was not counted");
+    e.assert_no_script_error();
 }
 
 // ---- GH #1356 workspace freshness: one decision, the same outcome on every surface ----

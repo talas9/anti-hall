@@ -69,10 +69,6 @@ value = "(unknown)"
 doc = "Longest table cell in a snapshot, in UTF-16 units."
 value = 200
 
-[codex_handover.checklist_title]
-doc = "The heading text of a handover's resume-verification checklist (compared without case)."
-value = "Resume-verification checklist"
-
 [codex_handover.codex_binary]
 doc = "The executable name probed on PATH."
 value = "codex"
@@ -98,22 +94,6 @@ unit = "ms"
 doc = "How long an outage with no usable end time is assumed to last."
 value = 21600000
 unit = "ms"
-
-[codex_handover.detail_files]
-doc = "The detail files a handover may sit beside, in the order the resume lists them."
-value = ["state.md", "decisions.md", "trials.md", "knowledge.md"]
-
-[codex_handover.detail_state]
-doc = "The detail file that holds the task list snapshot."
-value = "state.md"
-
-[codex_handover.detail_trials]
-doc = "The detail file that holds the do-not-repeat list."
-value = "trials.md"
-
-[codex_handover.details_sep]
-doc = "Separator of the detail file names in the resume steps."
-value = " / "
 
 [codex_handover.detect_echo_min_chars]
 doc = "A line of the agent's own prompt at least this long (trimmed, in UTF-16 units) is removed from its result before the quota search, as is its JSON-escaped form: a result that quotes the brief back (a brief that mentions a quota limit) is not a quota message."
@@ -479,9 +459,33 @@ value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex i
 doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."
 value = '^codex[:/-]?(?:codex-)?rescue$'
 
-[codex_handover.resume_do_instead]
-doc = "The line before the numbered resume steps."
-value = "Do instead: follow this guided resume path."
+[codex_handover.resume_stale]
+doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
+value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
+
+[codex_handover.inline_headings]
+doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark)."
+value = ["Next action", "Session rules (verbatim)"]
+
+[codex_handover.inline_section]
+doc = "One inline section; {heading} and {body}."
+value = "## {heading}\n{body}"
+
+[codex_handover.inline_max_lines]
+doc = "The most lines of inline handover sections the resume injects."
+value = 10
+unit = "lines"
+min = 1
+
+[codex_handover.inline_max_chars]
+doc = "The most characters of inline handover sections the resume injects."
+value = 1500
+unit = "chars"
+min = 1
+
+[codex_handover.inline_more]
+doc = "The line after inline sections cut by the caps; {path} the handover."
+value = "... (cut; the rest is in {path})"
 
 [codex_handover.resume_event]
 doc = "The hook event name in the resume advisory when the payload names none."
@@ -508,10 +512,6 @@ value = "💡 anti-hall · handover-resume: {prefix}: {path} ({seq_label}{pred} 
 doc = "Oldest handover or snapshot the resume still points at."
 value = 604800000
 unit = "ms"
-
-[codex_handover.resume_note]
-doc = "Closing note of the resume pointer."
-value = "Note: this handover supersedes the auto-compact summary and any legacy CONTINUE-HERE-style file for continuation state: where they conflict, trust the handover -- it is the evidence-backed record; the compact summary is lossy."
 
 [codex_handover.resume_outcome]
 doc = "The outcome part of the resume pointer; {outcome}."
@@ -544,14 +544,6 @@ value = "rollout-"
 [codex_handover.rollout_suffix]
 doc = "The end of a Codex rollout transcript file name."
 value = ".jsonl"
-
-[codex_handover.rule_file_claude]
-doc = "The rules file a Claude session re-reads."
-value = "CLAUDE.md"
-
-[codex_handover.rule_file_codex]
-doc = "The rules file a Codex session re-reads."
-value = "AGENTS.md"
 
 [codex_handover.scratch_leaf]
 doc = "The scratchpad directory name inside the session directory."
@@ -732,38 +724,6 @@ value = "deleted"
 [codex_handover.status_pending]
 doc = "The status of a task that has none."
 value = "pending"
-
-[codex_handover.step_checklist]
-doc = "Resume step when the handover has a checklist; {rule} and {path}."
-value = "Run its Resume-verification checklist (git status, pwd, {rule} re-read, smoke command) BEFORE trusting any written state, THEN append a line to {path}: `resume-verified: <ISO timestamp> -- <one-line git-status/pwd/smoke summary>`."
-
-[codex_handover.step_continue]
-doc = "Resume step: continue."
-value = "Continue from the single Next Action."
-
-[codex_handover.step_details]
-doc = "Resume step: the detail files; {files}."
-value = "Load detail files ONLY as needed via the pointer table ({files})."
-
-[codex_handover.step_generic]
-doc = "Resume step when the handover has no checklist; {rule} and {path}."
-value = "No Resume-verification checklist section was found in it -- fall back to a generic check BEFORE trusting any written state: `git status --short --branch`, `pwd`, {rule} re-read. THEN append a line to {path}: `resume-verified: <ISO timestamp> -- <one-line git-status/pwd summary>`."
-
-[codex_handover.step_read]
-doc = "Resume step: read the handover; {path}."
-value = "Read {path} FULLY -- front matter (first ~15 lines) carries Situation + Next Action."
-
-[codex_handover.step_readback]
-doc = "Resume step: tell the user what was understood."
-value = "READ-BACK: before any new work, tell the user in your own words (not a paste) the goal, the single Next Action and every active rule from its \"Session rules (verbatim)\" section, and invite corrections."
-
-[codex_handover.step_tasks]
-doc = "Resume step: rebuild the task list."
-value = "Recreate/reconcile your task list from state.md's Task list snapshot BEFORE working."
-
-[codex_handover.step_trials]
-doc = "Resume step: the do-not-repeat list."
-value = "Check trials.md do-not-repeat list before re-attempting anything."
 
 [codex_handover.task_created_re]
 doc = "JavaScript source of the result text that carries a new task's number."

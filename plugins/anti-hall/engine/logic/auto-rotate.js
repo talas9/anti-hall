@@ -80,6 +80,23 @@ function arCancel(id, now) {
   try { ah.state.writeAtomic(rel, JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_cancel'); }
 }
 
+// The cheap gate of the Stop check: the session's stored context reading (the statusline's or the hook writer's, never the transcript)
+// decides when it is under the rotation threshold, so the common Stop reads no transcript tail. True only when the reading is fresh, the
+// threshold is not crossed and no request of the chat waits to be cancelled (that Stop must take the full path). A reading within
+// auto_rotate.near_miss_pct of the threshold is counted (auto_rotate.near_miss_metric).
+function arUnderThreshold(p) {
+  if (p.stop_hook_active === true) return false;
+  var cfg = cb.resolveEffective(), reading = cfg.enabled ? cb.cheapReading(p.session_id) : null;
+  if (reading === null || !isFinite(reading.pct)) return false;
+  var rotate = cb.c('ctxbudget.fresh_stages').rotate, none = cb.c('ctxbudget.fresh_actions').none;
+  if (cb.freshness(p, reading, cfg, rotate).action !== none) return false;
+  var own = cb.codexPayload(p) ? null : cb.ownChat();
+  if (own !== null && arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')) !== null) return false;
+  var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
+  if (cb.freshness(p, near, cfg, rotate).action !== none) ah.metric(arC('auto_rotate.near_miss_metric'), []);
+  return true;
+}
+
 function decide(p) {
   if (ah.env.get(arC('ctxbudget.judge_child_env')) === arC('ctxbudget.judge_child_on')) return 'allow';
   // a subagent's Stop is never a rotation point
@@ -90,6 +107,7 @@ function decide(p) {
   // A Stop of a transcript that is not the chat's own entrypoint (a one-shot `claude -p` child that inherited the chat's environment) is
   // not the session and not a turn of it: it neither requests nor cancels anything. Checked after the enabled test (a disabled install
   // reads no transcript) and before the only two calls that act (arRequest, arCancel); the tail is read once and handed to arRequest.
+  if (arUnderThreshold(p)) return 'allow'; // the stored context reading is well under the threshold: the transcript is never read
   var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   if (arHeadless(lines)) return null;

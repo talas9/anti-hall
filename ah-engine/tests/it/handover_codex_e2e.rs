@@ -521,25 +521,80 @@ fn codex_quota_foreground_limit_after_recovery_warns_again() {
     assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
 }
 
-#[test]
-fn handover_resume_points_at_the_newest_handover() {
-    let e = Env::new("resume");
-    let r = repo(&e);
+/// A handover of `sid` with the sections the resume injects inline; returns its path.
+fn write_handover(r: &Path, sid: &str, body: &str) -> PathBuf {
     let day = {
         let o = Command::new("date").arg("+%F").output().unwrap();
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
-    let h = r.join(format!(".anti-hall/handovers/{day}/sess-1/HANDOVER.md"));
+    let h = r.join(format!(".anti-hall/handovers/{day}/{sid}/HANDOVER.md"));
     std::fs::create_dir_all(h.parent().unwrap()).unwrap();
-    std::fs::write(&h, "# H\n").unwrap();
+    std::fs::write(&h, body).unwrap();
+    h
+}
+
+const SECTIONS: &str = "# H\n\n## Situation\nlong story\n\n## Next action\nRUN-THE-NEXT-THING\n\n## Session rules (verbatim)\nRULE-NEVER-FORCE-PUSH\n\n## Done + Verified\nSECRET-DONE-ROW\n";
+
+/// The session's own transcript: one row older than any handover, no work after it (so the handover is fresh), or a counted write after it.
+fn resume_transcript(e: &Env, work_after: bool) -> PathBuf {
+    let mut rows = vec![serde_json::json!({"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"content": [{"type": "text", "text": "x"}]}}).to_string()];
+    if work_after {
+        let input = serde_json::json!({"file_path": e.dir.join("repo/b.js"), "content": "work after the handover"});
+        rows.push(serde_json::json!({"type": "assistant", "timestamp": "2099-01-01T00:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "tu_1", "name": "Write", "input": input}]}}).to_string());
+    }
+    let t = e.dir.join("tr.jsonl");
+    std::fs::write(&t, rows.join("\n") + "\n").unwrap();
+    t
+}
+
+/// The same session's FRESH handover is injected inline (Next action and Session rules, capped), without the read-back ceremony, without
+/// the pre-compaction snapshot line and without any claim to replace the compaction summary.
+#[test]
+fn a_fresh_handover_of_this_session_is_injected_inline() {
+    let e = Env::new("resume-fresh");
+    let r = repo(&e);
+    let h = write_handover(&r, "sess-1", SECTIONS);
+    let pre = h.parent().unwrap().join("PRECOMPACT-1.md");
+    std::fs::write(&pre, "# snapshot\n").unwrap();
+    let t = resume_transcript(&e, false);
+    let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
+    let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains(&*h.to_string_lossy()) && out.contains("RUN-THE-NEXT-THING") && out.contains("RULE-NEVER-FORCE-PUSH"), "{out}");
+    assert!(!out.contains("SECRET-DONE-ROW"), "only Next action and Session rules go inline: {out}");
+    assert!(!out.contains("READ-BACK") && !out.contains("supersedes") && !out.contains("PRECOMPACT"), "{out}");
+    assert!(e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists());
+}
+
+/// A handover of another session, or of this one with counted work after it, is one reference line: no sections, no supersede claim.
+#[test]
+fn a_stale_or_foreign_handover_is_one_reference_line() {
+    for (name, sid, work_after) in [("resume-foreign", "sess-2", false), ("resume-stale", "sess-1", true)] {
+        let e = Env::new(name);
+        let r = repo(&e);
+        let h = write_handover(&r, "sess-1", SECTIONS);
+        let t = resume_transcript(&e, work_after);
+        let p = serde_json::json!({"session_id": sid, "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
+        let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
+        assert_eq!((code, err.as_str()), (0, ""), "{name}");
+        assert!(out.contains(&*h.to_string_lossy()) && out.contains("stale/other session, reference only"), "{name}: {out}");
+        assert!(!out.contains("RUN-THE-NEXT-THING") && !out.contains("RULE-NEVER-FORCE-PUSH") && !out.contains("supersedes") && !out.contains("READ-BACK"), "{name}: {out}");
+    }
+}
+
+#[test]
+fn handover_resume_points_at_the_newest_handover() {
+    let e = Env::new("resume");
+    let r = repo(&e);
+    let h = write_handover(&r, "sess-1", "# H\n");
     let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact"}).to_string();
     let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert!(out.contains("A session handover was found for this continuation") && out.contains(&*h.to_string_lossy()) && !out.contains("NODE-RAN"), "{out}");
+    assert!(out.contains("stale/other session, reference only") && out.contains(&*h.to_string_lossy()) && !out.contains("NODE-RAN"), "{out}");
     assert!(e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists());
     let (_, out, _) = e.run_daemon("SessionStart", "handover-resume", &p, &[]);
     e.stop();
-    assert!(out.contains("A session handover was found for this continuation") && !out.contains("NODE-RAN"), "{out}");
+    assert!(out.contains("stale/other session, reference only") && !out.contains("NODE-RAN"), "{out}");
 }
 
 #[test]

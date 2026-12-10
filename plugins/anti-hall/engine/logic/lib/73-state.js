@@ -511,27 +511,34 @@ var cb = {
     };
   },
   // The token count at which the host compacts, from the hook's own environment: CLAUDE_CODE_AUTO_COMPACT_WINDOW (clamped to the model
-  // window) and/or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percent of that window). null on Codex (neither variable applies), when neither is
-  // set, or when the compaction point is not below the model window (nothing to fit).
+  // window) minus the reserve the host keeps back (ctxbudget.compact_reserve_tokens, measured: a 300000 window compacts near 267.6k),
+  // and/or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percent of that window), which only counts when it gives a LOWER point. null on Codex
+  // (neither variable applies), when neither is set, or when the compaction point is not below the model window (nothing to fit).
   compactPoint: function (result, p) {
     if (!result || !isFinite(result.max) || result.max <= 0 || cb.codexPayload(p)) return null;
     var wRaw = ah.env.get(cb.c('ctxbudget.compact_window_env')), pRaw = ah.env.get(cb.c('ctxbudget.compact_pct_env'));
     var win = wRaw === null ? NaN : parseInt(wRaw, 10), ovr = pRaw === null ? NaN : parseInt(pRaw, 10);
-    var base = isFinite(win) && win > 0 ? Math.min(win, result.max) : result.max, point = base;
-    if (isFinite(ovr) && ovr > 0 && ovr <= 100) point = Math.floor((base * ovr) / 100);
+    var hasWin = isFinite(win) && win > 0, base = hasWin ? Math.min(win, result.max) : result.max, point = hasWin ? base - cb.n('ctxbudget.compact_reserve_tokens') : base;
+    if (isFinite(ovr) && ovr > 0 && ovr <= 100) { var byPct = Math.floor((base * ovr) / 100); if (!hasWin || byPct < point) point = byPct; }
     return point > 0 && point < result.max ? point : null;
   },
   // `fit(cfg, result, p)`: the settings with the budgets sized against the compaction point when it is known. gateBudgetPct and
   // nagStepPct are percents of the MODEL window; on a 1M model that compacts at 300000 they are re-based onto the compact window
-  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. Unknown: cfg unchanged.
+  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. The token trigger follows
+  // the point too: it is (point - ctxbudget.handover_gap_tokens), 0 means exactly that, and a setting above it is cut to it
+  // (clampedFrom names the saved value; the file is never edited). Unknown: cfg unchanged.
   fit: function (cfg, result, p) {
     if (!cfg || !cfg.enabled) return cfg;
     var point = cb.compactPoint(result, p);
     if (point === null) return cfg;
     var scale = point / result.max, margin = cb.n('ctxbudget.compact_margin_pct');
+    var ceil = Math.max(1, point - cb.n('ctxbudget.handover_gap_tokens')), tokens = cfg.maxTokens, from = null;
+    if (!(tokens > 0)) tokens = ceil;
+    else if (tokens > ceil) { from = tokens; tokens = ceil; }
     return Object.assign({}, cfg, {
       compactTokens: point, nagStepPct: cfg.nagStepPct * scale, budgetEffPct: cfg.gateBudgetPct * scale,
       backstopCapPct: ((point * (100 - margin)) / 100 / result.max) * 100,
+      maxTokens: tokens, clampTokens: ceil, clampedFrom: from,
     });
   },
   overThreshold: function (result, cfg) {
@@ -569,6 +576,7 @@ var cb = {
     if (!result || !isFinite(result.pct) || !cfg || !cfg.enabled) return false;
     var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
     var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
+    if (typeof cfg.clampTokens === 'number' && tokens > cfg.clampTokens) tokens = cfg.clampTokens; // never above the compaction point (cb.fit)
     var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0, maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
     return (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
   },

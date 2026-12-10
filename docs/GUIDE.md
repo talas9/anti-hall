@@ -233,7 +233,7 @@ Terms used below: **DevSwarm** is a multi-workspace orchestration app with a `hi
 | **Guards** | Mechanical, always-on Node hooks — block AI self-credit/force-push (`git-guard`), fabricated stdlib/builtin APIs (`api-guard`), un-delegated heavy commands (`command-guard`), un-delegated direct edits (`edit-guard`), spawn-rate/memory fork-bombs (`swarm-guard`), stopping with open tasks (`task-guard`/`tasklist-guard`), cheapest-fitting-model routing (`model-routing-guard`), opt-in `merge-gate`/`ship-it-guard`, and more. |
 | **Verify-first discipline** | Injects the full Iron-Law + rationalization-table protocol at session start (survives compaction) and at each subagent start (no per-turn rotating nudge since #958), plus the always-on scope-fidelity + anti-sycophancy rules; enforced, not just suggested. |
 | **Orchestration** | Non-blocking coordinator discipline: delegate heavy/broad work to subagents, verify delegated "done" claims against ground truth, and keep phase state available for integrations. |
-| **Auto-handover** | On by default: at 93% context (or 270000 tokens on 1M windows) the agent writes a handover itself, tells you, and suggests `/compact` or `/clear`; short follow-up reminders after that. Configure via `/anti-hall:settings`. Defaults fire before auto-compact when paired with the Claude Code settings in "Recommended handover setup" under Settings. |
+| **Auto-handover** | On by default: at 93% context (or, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set, 40000 tokens before the real compaction point, the window minus about 32.5k) the agent writes a handover itself, tells you, and suggests `/compact` or `/clear`; short follow-up reminders after that. Configure via `/anti-hall:settings`. Defaults fire before auto-compact when paired with the Claude Code settings in "Recommended handover setup" under Settings. |
 | **DevSwarm mesh** | Optional, dormant unless a DevSwarm session is active — layered wake/recovery (self-report → poke → escalate, never auto-kill), one mailbox per session, per-turn mesh status. The DevSwarm app's own database is the ground truth for workspace state; done workspaces are auto-archived (DevSwarm ≥ 2.5.3), old message bodies are archived then pruned. See [`KB-devswarm-hivecontrol.md`](KB-devswarm-hivecontrol.md) and [`KB-devswarm-app-db.md`](KB-devswarm-app-db.md). |
 | **Jev classifier** | Optional LLM-backed speculation classifier ([`KB-jev-classifier.md`](KB-jev-classifier.md)) — per-integration on/shadow/off modes, metrics + `jev report` KEEP/REVIEW/REMOVE calls. |
 | **Statusline** | Retired installer. New setup/update/doctor flows do not write Claude `statusLine`; `uninstall-statusline` remains to clean up older anti-hall installs. |
@@ -1311,25 +1311,25 @@ from it (never `os.homedir()`), so a test's isolated HOME is always honored.
 
 ### Recommended handover setup: hand over before auto-compact
 
-The shipped defaults are `autoHandover.pct` = 93 and `autoHandover.maxTokens` = 270000. They are set to pair with the Claude Code auto-compact settings below.
+The shipped defaults are `autoHandover.pct` = 93 and `autoHandover.maxTokens` = 270000. The token ceiling is sized against the real compaction point (below), not trusted as typed.
 
-The rule: the handover fires before that model's auto-compact, so the agent writes it while it still has room: on a 200k model 5% of the window before (93% vs 98%); on a 1M model, with the compact window set to 300000, at 270000 tokens, 30000 ahead of the compaction.
+The rule: Claude Code compacts at `CLAUDE_CODE_AUTO_COMPACT_WINDOW` minus about 32.5k tokens (`ctxbudget.compact_reserve_tokens`; measured from session transcripts: a 300000 window compacts at a median 267,630 tokens, a 550000 window at 517,273), and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` only counts when it gives a lower point. The handover fires `ctxbudget.handover_gap_tokens` before that point (40000: the measured p95 growth of one turn, because the trigger is only checked at the start and end of a turn), about 227k on a 300000 window. `autoHandover.maxTokens` = 0 means exactly that point; an absolute `autoHandover.maxTokens` or `autoRotate.maxTokens` above it is cut to it, with one notice per session, and the saved value is never edited.
 
-| Model window | Auto-compact | Recommended anti-hall setting |
+| Model window | Auto-compact | anti-hall trigger |
 |---|---|---|
-| 200k | Claude auto-compact at 98% (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=98`) | `autoHandover.pct` = 93 (shipped default) |
-| 1M | `CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000`. Claude Code clamps it to the model window, so 200k models are unaffected and 1M models compact at about 30%. | `autoHandover.maxTokens` = 270000 (shipped default) |
+| any, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set | window minus about 32.5k (a 300000 window: 267.5k) | `autoHandover.maxTokens` capped at point minus 40000 (227.5k); 0 = that point |
+| no window variable | unknown | `autoHandover.pct` = 93 (shipped default) |
 
-`pct` and `maxTokens` fire on whichever comes first, so a `maxTokens` of 270000 only bites on sessions whose window is larger than that (1M sessions, not 200k ones). To change them:
+`pct` and `maxTokens` fire on whichever comes first. To change them:
 
 ```
 ah-engine auto-handover-config set 93
-ah-engine auto-handover-config max-tokens 270000
+ah-engine auto-handover-config max-tokens 0
 ```
 
-Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a 300000 compact window with the handover at 270000 keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
+Why cap a 1M window: every turn re-reads the whole context, so cost grows with the context size. On one machine, sessions grew to about 517k tokens before compacting; a 300000 compact window (compaction near 267.5k) with the handover about 40k before it keeps each turn's re-read well below that. This is a measured example from one machine, not a guarantee.
 
-Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over before it (about 5% of the window on a 200k window, at least 30000 tokens on a larger one).
+Codex: leave `model_auto_compact_token_limit` alone. If you do set it, the same rule applies: hand over before it, by at least one turn's growth (about 40000 tokens).
 
 Planned, not shipped: the PreCompact snapshot will also write a "since the last handover" delta (user messages, commits and files, task changes, agent final reports), mechanically, with no model call.
 
@@ -1341,7 +1341,7 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 |---|---|---|---|
 | `autoHandover.enabled` | `true` | — | Write an automatic handover before context runs out. |
 | `autoHandover.pct` | `93` [1..99] | `ANTIHALL_AUTO_HANDOVER_PCT` | Context-usage percent that triggers an automatic handover. |
-| `autoHandover.maxTokens` | `270000` [0..] | `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS` | Absolute context-token ceiling that also triggers the handover, whichever of pct/maxTokens fires first; `270000` (the default) only bites on windows larger than that, i.e. 1M-window sessions, so 200k models are governed by pct alone; `0` = no ceiling. |
+| `autoHandover.maxTokens` | `270000` [0..] | `ANTIHALL_AUTO_HANDOVER_MAX_TOKENS` | Absolute context-token ceiling that also triggers the handover, whichever of pct/maxTokens fires first; `270000` (the default) only bites on windows larger than that, i.e. 1M-window sessions, so 200k models are governed by pct alone; `0` = no ceiling. With `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set, a value above (compaction point - 40000) is cut to it and `0` means exactly that (the compaction point is the window minus about 32.5k). |
 | `autoHandover.nag` | `true` | — | Nag (remind) the user when a handover is due but not yet written. |
 | `autoRotate.enabled` | `true` | `ANTIHALL_AUTO_ROTATE` | Clear a large, quiet Orca chat session whose own handover is fresh (no agent running, no task open) so the fresh context resumes from the handover instead of auto-compacting. Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory. |
 | `autoRotate.pct` | `95` [1..99] | `ANTIHALL_AUTO_ROTATE_PCT` | Context-usage percent at which a session may be rotated. The effective value is never below `autoHandover.pct`, so the handover is always written first. |
