@@ -1517,6 +1517,8 @@ fn behind_read_through_the_real_hook_allows_both_calls_with_the_tool_list() {
     let state = dir().join("bh3-state");
     std::fs::create_dir_all(&state).unwrap();
     let tp = behind_transcript("bh3");
+    // a fresh usage reading: without one the session is told once that usage is unavailable (usage-source notice), not silent
+    crate::common::fresh_usage(&dir().join("home"));
     for call in 0..2 {
         let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "PreToolUse", "--host", "claude"])

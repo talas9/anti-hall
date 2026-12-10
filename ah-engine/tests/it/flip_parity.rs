@@ -474,6 +474,11 @@ impl Rig {
         };
         git(&["init", "-q", "-b", "main"]);
         git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        // a fresh usage reading in both homes: without one each side's turn carries the usage-source notice, which names its own home
+        // (h-old, h-new), so the two sides could never answer alike
+        for h in ["h-old", "h-new"] {
+            crate::common::fresh_usage(&root.join(h));
+        }
         let fake = root.join("fake-hook.sh");
         std::fs::write(
             &fake,

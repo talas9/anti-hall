@@ -5,7 +5,7 @@ description: "Use when a Stop hold says the reply is too long, or you need to tu
 
 # Reply length
 
-The final-reply length guard (R-style) and its limits.
+The final-reply length guard and its limits.
 
 ## Guards
 

@@ -566,13 +566,13 @@ function twPre(p, tool, inp) {
       // GH #1331: a row headed for the window (a free slot) that cannot be saved is let through with the cause told; only a row headed for
       // the backlog, which would be lost, is held, and its text names the failed save rather than a full window
       if (saved.row.state === S.window) { twMetric('save_failed_allowed'); return { notice: twR('what_save_failed_window', { n: String(pr.n), open: String(count), max: String(size) }) + ' ' + twR('instead_save_failed_window') }; }
-      return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));
+      return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) }));
     }
     var projectionNotice = ''; // Native displacement waits for a confirmed PostToolUse create.
     if (saved.row.state !== S.window) {
       var back = twReadAbs(sp.root + '/' + sp.rel, sid), kept = false;
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
-      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) })); }
+      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_backlog_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_backlog_unsaved', { n: String(pr.n) })); }
       twMetric('saved_backlog');
       return { notice: [twR('what_full', { n: String(saved.row.n), k: String(st.tasks.filter(twWaiting).length), open: String(Math.min(count, size)), max: String(size) }), twR('instead_full', { n: String(saved.row.n), skill: twC('reconcile_skill') }), twBacklogLine(st), priorityNote, projectionNotice].filter(Boolean).join(ah.cfg('tasklist_hygiene.join')) };
     }

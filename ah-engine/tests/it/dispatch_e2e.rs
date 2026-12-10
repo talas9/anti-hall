@@ -25,6 +25,9 @@ impl Env {
         let dir = crate::common::testtmp::path(format!("ahd-e2e-{name}-{}", std::process::id()));
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home")).unwrap();
+        // a fresh usage reading: without one every turn also carries the once-per-state usage-source notice (which names the home),
+        // and these tests assert the dispatcher's own output byte for byte
+        crate::common::fresh_usage(&dir.join("home"));
         Env { dir }
     }
 

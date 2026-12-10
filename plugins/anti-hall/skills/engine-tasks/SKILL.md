@@ -5,7 +5,7 @@ description: "Use when keeping the task list, closing out tasks, or dispatching 
 
 # Tasks and dispatch
 
-Task-list, task-lifecycle and dispatch guards.
+Task-list, lifecycle and dispatch guards.
 
 ## Guards
 
