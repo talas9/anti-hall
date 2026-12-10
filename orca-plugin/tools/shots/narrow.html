@@ -13,9 +13,15 @@
       // Headless Chrome will not open a window narrower than about 500px, so the panel is framed
       // at the sidebar width instead: ?w=280&<the frame.html query>.
       const q = new URLSearchParams(location.search)
-      const w = q.get('w') || '349'
+      const parsed = parseInt(q.get('w'), 10)
+      const w = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 200), 1200) : 349
       q.delete('w')
-      document.body.innerHTML = `<iframe src="frame.html?${q}" style="width:${w}px"></iframe>`
+      const frameEl = document.createElement('iframe')
+      const src = new URL('frame.html', location.href)
+      src.search = q.toString()
+      frameEl.src = src.href
+      frameEl.style.width = w + 'px'
+      document.body.appendChild(frameEl)
       // reports the panel's own overflow flag in the page title, for `--dump-dom` checks
       const frame = document.querySelector('iframe')
       frame.addEventListener('load', () => setTimeout(() => { document.title = 'overflow=' + frame.contentDocument.body.dataset.overflow }, 1500))
