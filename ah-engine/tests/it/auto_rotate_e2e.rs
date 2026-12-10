@@ -628,10 +628,13 @@ fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
     e.ctx(185_000); // 92.5%: within 5% of the 95% threshold
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "92.5% is under the threshold");
-    e.ctx(192_000); // 96%: over it, so the full path decides
-    e.stop(Break::None);
-    assert!(e.request_path().is_file(), "a reading over the threshold must take the full path and request");
     e.assert_no_script_error();
+    // (a session that dropped under the threshold was re-armed by the pause nag, so the over case needs a session of its own)
+    let o = Env::new("near-miss-over", Break::None);
+    o.ctx(192_000); // 96%: over it, so the full path decides
+    o.stop(Break::None);
+    assert!(o.request_path().is_file(), "a reading over the threshold must take the full path and request");
+    o.assert_no_script_error();
 }
 
 // ---- GH #1356 workspace freshness: one decision, the same outcome on every surface ----
