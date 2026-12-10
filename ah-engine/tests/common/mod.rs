@@ -393,9 +393,11 @@ fn detached_output(cmd: &std::process::Command, terminal: bool) -> std::process:
     // `engine_command` clears and then sets only the allowed host variables), so start the shell empty and carry those over, or an agent
     // harness running this suite would leak its variables into a "human" or "daemon" call
     let mut sh = std::process::Command::new("sh");
-    // the cleared shell has no inherited plugin root either; the command's own variables below still override this one
+    // the plugin root is the wrapped command's own value when it set one (an empty value included: a test passes "" on purpose and it
+    // must reach the child), else this checkout's plugin
+    let own_root = cmd.get_envs().find(|(k, _)| *k == "AH_ENGINE_PLUGIN_ROOT").and_then(|(_, v)| v.map(std::ffi::OsStr::to_os_string));
     sh.env_clear()
-        .env("AH_ENGINE_PLUGIN_ROOT", plugin_root())
+        .env("AH_ENGINE_PLUGIN_ROOT", own_root.unwrap_or_else(|| plugin_root().into_os_string()))
         .arg("-c")
         .arg(script)
         .arg("sh")

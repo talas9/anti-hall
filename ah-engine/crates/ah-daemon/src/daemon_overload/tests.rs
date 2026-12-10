@@ -127,8 +127,11 @@ fn start(tag: &str, queue: usize) -> (std::path::PathBuf, Arc<Shared>, std::path
     (sock, sh, dir)
 }
 
-/// Drive a daemon: 10 advisory flooders back to back, and one guard caller that sends a PreToolUse every 40 ms, for `secs` seconds.
-fn drive(tag: &str, secs: u64) -> (Run, Arc<Shared>) {
+/// Drive a daemon: 10 advisory flooders back to back, and one guard caller that sends a PreToolUse every 40 ms, for `secs` seconds,
+/// and past them until `min_calls` guard calls were answered (at most `4 * secs` more): on a loaded runner the fixed window alone
+/// measured too few calls for a p99 (13 and 14 of 20 on CI, every call inside the deadline), while every answered call still counts
+/// against the same deadline.
+fn drive(tag: &str, secs: u64, min_calls: usize) -> (Run, Arc<Shared>) {
     let (sock, sh, dir) = start(tag, 64);
     let stop = Arc::new(AtomicBool::new(false));
     let flooders: Vec<_> = (0..10)
@@ -150,7 +153,8 @@ fn drive(tag: &str, secs: u64) -> (Run, Arc<Shared>) {
     std::thread::sleep(Duration::from_millis(300)); // the flood is established before the first guard call
     let (mut guard_ms, mut guard_busy) = (Vec::new(), 0);
     let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end {
+    let cap = end + Duration::from_secs(4 * secs);
+    while Instant::now() < end || (guard_ms.len() < min_calls && Instant::now() < cap) {
         let t = Instant::now();
         match exchange(&sock, &request("PreToolUse")) {
             Some(true) => guard_ms.push(t.elapsed().as_millis() as u64),
@@ -186,9 +190,10 @@ fn drive(tag: &str, secs: u64) -> (Run, Arc<Shared>) {
 fn under_an_advisory_flood_pre_tool_use_p99_stays_inside_the_deadline_and_advice_is_shed_first() {
     let deadline = defaults::num("client.deadline_ms");
     defaults::set_overlay(&[("overload.enabled", serde_json::json!(0))]);
-    let (before, _) = drive("fifo", 3);
+    let min_calls = 20;
+    let (before, _) = drive("fifo", 3, 0);
     defaults::set_overlay(&[("overload.shed_eligible", serde_json::json!([ADVICE]))]);
-    let (after, sh) = drive("prio", 3);
+    let (after, sh) = drive("prio", 3, min_calls);
     defaults::set_overlay(&[]);
     let line = |name: &str, r: &Run| {
         format!(
@@ -209,7 +214,7 @@ fn under_an_advisory_flood_pre_tool_use_p99_stays_inside_the_deadline_and_advice
     };
     let report = format!("{}\n{}\nstatus overload: {}", line("before (FIFO)", &before), line("after (overload)", &after), sh.overload_json());
     eprintln!("{report}");
-    assert!(after.guard_ms.len() >= 20, "enough guard calls were measured: {report}");
+    assert!(after.guard_ms.len() >= min_calls, "enough guard calls were measured: {report}");
     assert_eq!(after.guard_busy, 0, "no guard call is refused while advisory requests are queued: {report}");
     assert!(p(&after.guard_ms, 99) <= deadline, "PreToolUse p99 inside client.deadline_ms ({deadline} ms): {report}");
     assert!(p(&before.guard_ms, 99) > deadline, "the FIFO baseline misses the deadline under the same flood (the test bites): {report}");
