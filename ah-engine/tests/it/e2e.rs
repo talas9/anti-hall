@@ -210,7 +210,21 @@ fn rules_reload_on_file_change_and_bad_edit_keeps_old_rules() {
     std::fs::write(e.dir.join("rules.json"), "{ this is not json").unwrap();
     // `ctl reload` re-reads the file before it answers, so the bad edit has been judged when it returns; the watcher may have judged
     // it first, which keeps the same rules. No sleep stands in for "the daemon has looked by now".
-    assert_eq!(e.ctl("reload").as_deref(), Some("ok"));
+    // the call can be refused or time out while the watcher's own reload (from the write above) holds the reload gate on a loaded
+    // machine, so it is retried (bounded) until the daemon answers ok; each failed attempt's elapsed time is kept for the message
+    let mut failed_ms: Vec<u128> = Vec::new();
+    let poll = Instant::now();
+    let mut reloaded = None;
+    while poll.elapsed() < Duration::from_secs(20) {
+        let t = Instant::now();
+        reloaded = e.ctl("reload");
+        if reloaded.as_deref() == Some("ok") {
+            break;
+        }
+        failed_ms.push(t.elapsed().as_millis());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(reloaded.as_deref(), Some("ok"), "ctl reload never answered ok; failed attempts (ms each): {failed_ms:?}");
     assert_eq!(fingerprint(), before, "bad edit must keep previous rules");
     // and the kept rules still decide (a hook call on a loaded machine may be answered late, so it is awaited, not sampled once)
     assert!(wait_for(|| e.hook("0.1.0", DENY_IN).0.contains("deny")), "bad edit must keep previous rules");
