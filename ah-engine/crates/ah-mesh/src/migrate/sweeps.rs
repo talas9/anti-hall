@@ -580,7 +580,7 @@ mod tests {
     /// its own per-call sweep; the retention sweep removes an old one, keeps a fresh one and the latch.
     #[test]
     fn the_auto_handover_claim_sweep_removes_old_claims_only() {
-        let home = std::env::temp_dir().join(format!("ah-sweep-1356-{}", std::process::id()));
+        let home = crate::testtmp::path(format!("ah-sweep-1356-{}", std::process::id()));
         let dir = home.join(defaults::text("paths.base_dir")).join(defaults::text("ctxbudget.latch_dir"));
         std::fs::create_dir_all(&dir).expect("mkdir");
         let (pre, ext) = (defaults::text("ctxbudget.fresh_pretool_claim_suffix"), defaults::text("ctxbudget.fresh_pretool_claim_ext"));

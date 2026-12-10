@@ -28,7 +28,7 @@ function fpStr(v) { return typeof v === 'string' ? v : ''; }
 // a test can refuse a word whose text the shell would replace. Null when the quoting cannot be read safely: an unterminated
 // quote, or ANSI-C or locale quoting ($'...', $"...": escapes inside them could hide any character).
 function fpUnquote(cmd) {
-  var out = '', words = [], word = null, i = 0, ch;
+  var outp = [], words = [], word = null, i = 0, ch;
   var add = function (s) { word = (word === null ? '' : word) + s; };
   var end = function () { if (word !== null) words.push(word); word = null; };
   while (i < cmd.length) {
@@ -36,31 +36,31 @@ function fpUnquote(cmd) {
     if (ch === '$' && (cmd.charAt(i + 1) === "'" || cmd.charAt(i + 1) === '"')) return null;
     if (ch === '\\') {
       if (cmd.charAt(i + 1) === '\n') { i += 2; continue; } // a line continuation
-      out += 'Q'; add(cmd.charAt(i + 1)); i += 2; continue;
+      outp.push('Q'); add(cmd.charAt(i + 1)); i += 2; continue;
     }
     if (ch === "'") {
       var close = cmd.indexOf("'", i + 1);
       if (close < 0) return null;
-      out += 'Q'; add(cmd.slice(i + 1, close)); i = close + 1; continue;
+      outp.push('Q'); add(cmd.slice(i + 1, close)); i = close + 1; continue;
     }
     if (ch === '"') {
-      out += 'Q'; add(''); i++;
+      outp.push('Q'); add(''); i++;
       for (;;) {
         if (i >= cmd.length) return null;
         ch = cmd.charAt(i);
         if (ch === '\\') { add(cmd.charAt(i + 1)); i += 2; continue; }
         if (ch === '"') { i++; break; }
-        if (ch === '`') out += ch;
-        if (ch === '$') out += ch + (cmd.charAt(i + 1) === '(' || cmd.charAt(i + 1) === '{' ? cmd.charAt(i + 1) : '');
+        if (ch === '`') outp.push(ch);
+        if (ch === '$') outp.push(ch + (cmd.charAt(i + 1) === '(' || cmd.charAt(i + 1) === '{' ? cmd.charAt(i + 1) : ''));
         add(ch); i++;
       }
       continue;
     }
     if (/\s/.test(ch)) end(); else add(ch);
-    out += ch; i++;
+    outp.push(ch); i++;
   }
   end();
-  return { bare: out, words: words };
+  return { bare: outp.join(''), words: words };
 }
 
 // Whether a word is the argument `a`: the same word, `a=value`, (a one-letter option such as -f) a cluster of short options that
