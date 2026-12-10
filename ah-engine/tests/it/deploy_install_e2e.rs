@@ -726,7 +726,8 @@ fn a_registry_root_is_recorded_only_while_one_entry_is_enabled() {
 }
 
 /// #1282 round 7: `sh scripts/engine-deploy.sh --deploy` from a checkout (the binary inside it, the script pointing the plugin-root
-/// variable at it, the checkout's plugin among the install roots) records the host's live hook root, never the checkout.
+/// variable at it because the caller sets none, so the checkout's plugin is the runtime root among the install roots) records the
+/// host's live hook root, never the checkout. Every install stays inside the lab: this repository's own plugin is never a target.
 #[test]
 fn the_deploy_script_never_records_the_checkout() {
     let lab = Lab::new("script");
@@ -739,13 +740,16 @@ fn the_deploy_script_never_records_the_checkout() {
     std::fs::copy(BIN, &bin).unwrap();
     common::host_hooks(&lab.home, &lab.root);
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/engine-deploy.sh");
+    // the lab's tuned routine.toml differs from the shipped one: an install into this repository's plugin would change it
+    let shipped_routine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/routine.toml");
+    let shipped_before = std::fs::read(&shipped_routine).unwrap();
     let mut deploy = lab.command_for("sh");
     deploy
-        .env_remove("AH_ENGINE_PLUGIN_ROOT")
+        // empty, not removed: after `engine_command`'s env_clear a removal only drops the key, and the script must see no root of its
+        // own so it points the variable at the checkout itself (its `--dir` root selection). A root inherited here (once the detached
+        // runner's injected repository plugin) made the routine install into this repository's shipped tree mid-suite
+        .env("AH_ENGINE_PLUGIN_ROOT", "")
         .env_remove("AH_DEPLOY_ROOTS")
-        // the runtime root the discovery adds (routine.env_primary_root) is the checkout's plugin, as the test means it: left to
-        // the test build's own lookup it named this repository's shipped plugin, and the deploy rewrote the source tree mid-suite
-        .env(ah_engine::defaults::text("routine.env_primary_root"), checkout.join("plugins/anti-hall"))
         .env("AH_DEPLOY_HOME", &lab.home)
         .env("AH_DEPLOY_ENGINE_DIR", &lab.state)
         .arg(&script)
@@ -761,6 +765,7 @@ fn the_deploy_script_never_records_the_checkout() {
     let got = rec[ah_engine::bootstrap::INSTALL_ROOT_FIELD].as_str().and_then(|p| std::fs::canonicalize(p).ok());
     assert_ne!(got, std::fs::canonicalize(checkout.join("plugins/anti-hall")).ok(), "the checkout is never recorded: {rec}");
     assert_eq!(got, std::fs::canonicalize(&lab.root).ok(), "the live hook root is: {rec}\n{text}");
+    assert!(std::fs::read(&shipped_routine).unwrap() == shipped_before, "the deploy wrote into this repository's plugin: {text}");
 }
 
 #[test]
