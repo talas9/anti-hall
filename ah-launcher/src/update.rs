@@ -1178,13 +1178,31 @@ impl U<'_> {
         all
     }
 
+    /// The engine version `root` pins: its `ah-engine.lock`; else the lock a live install set aside beside it
+    /// (`<bundle>/updater.lock_not_shipped`, the bundle's plugin tree ships without one); else, on a live kit, the live bundle's set-aside
+    /// lock (the live roots are deployed from that tree and carry no lock). `None`: nothing readable.
+    fn root_pin(&self, root: &Path) -> Option<String> {
+        let aside = self.s.text("updater.lock_not_shipped");
+        lock_version(&root.join(&self.c.lock_file))
+            .or_else(|| {
+                (!aside.is_empty())
+                    .then(|| root.parent().and_then(|b| lock_version(&b.join(&aside))))
+                    .flatten()
+            })
+            .or_else(|| {
+                (self.live && !aside.is_empty())
+                    .then(|| lock_version(&self.kit.join(&self.c.kit_bundle).join(&aside)))
+                    .flatten()
+            })
+    }
+
     /// The lowest engine version the given roots pin (`Ok(None)`: no roots). A root whose `ah-engine.lock` is missing or unreadable
     /// is `Err(root)`: what it loads cannot be told, so the cap fails closed rather than dropping it.
     fn cap(&self, roots: &[PathBuf]) -> Result<Option<String>, PathBuf> {
         let floor = self.s.text("launcher.legacy_scheme_floor");
         let mut low: Option<String> = None;
         for r in roots {
-            let Some(v) = lock_version(&r.join(&self.c.lock_file)) else {
+            let Some(v) = self.root_pin(r) else {
                 return Err(r.clone());
             };
             low = Some(match low {
@@ -2791,6 +2809,10 @@ impl U<'_> {
                 } else {
                     None
                 };
+                // the heal may go down to the pin, whether the cap lowered the target or the newest release is the pin itself
+                if self.o.heal {
+                    self.heal_pin = cap.clone();
+                }
                 if let Some(cap) = cap
                     && crate::compat::component_cmp(&floor, &want_version, &cap)
                         == Some(std::cmp::Ordering::Greater)
@@ -2819,10 +2841,11 @@ impl U<'_> {
                         return 0;
                     }
                     tag = format!("{}{cap}", self.c.pre_stable);
-                    if self.o.heal {
-                        self.heal_pin = Some(cap.clone());
-                    }
                     want_version = cap;
+                }
+                // only the pin itself, never a release below it
+                if self.heal_pin.as_deref() != Some(want_version.as_str()) {
+                    self.heal_pin = None;
                 }
             }
             self.target = tag.clone();

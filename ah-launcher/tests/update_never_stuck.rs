@@ -769,3 +769,83 @@ fn a_failed_live_go_live_is_undone_by_the_saved_old_engine() {
         "never restore_failed: {rec}\n{out}"
     );
 }
+
+/// P2-b: the heal's narrow downgrade also applies when the newest release IS the pin (the cap did not lower the target), here a
+/// broken 4.0.0 build above a plugin that pins the newest release, 3.0.0.
+#[test]
+fn the_heal_downgrades_to_a_pin_that_is_the_newest_release() {
+    let (e, bin) = setup("uns-heal-down-eq", "4.0.0", Some("3.0.0"));
+    serve_bodies(
+        &e,
+        &[
+            ("3.0.0", engine("3.0.0", None)),
+            ("2.0.0", engine("2.0.0", None)),
+        ],
+    );
+    e.edit_toml("routine.toml", |t| {
+        format!(
+            "{t}\n[routine.flag_allow_downgrade]\ndoc = \"test\"\nvalue = \"--allow-downgrade\"\n"
+        )
+    });
+    let args = e.path("routine-args");
+    exe(
+        &bin,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = doctor ]; then echo \"unknown setting {NEEDED}\"; exit 70; fi\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"4.0.0\",\"features\":[\"install-routine\",\"routine_allow_downgrade\"]}}' || echo 4.0.0; exit 0; fi\nif [ \"$1\" = update ]; then echo \"$*\" > '{0}.tmp'; mv '{0}.tmp' '{0}'; fi\nexit 0\n",
+            args.display()
+        ),
+    );
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        common::wait_until(std::time::Duration::from_secs(20), || args.is_file()),
+        "{out}"
+    );
+    let a = std::fs::read_to_string(&args).unwrap();
+    assert!(a.contains("--allow-downgrade 3.0.0"), "{a}");
+    assert!(!a.contains("--force"), "{a}");
+}
+
+/// P1-1 on a live kit: the bundle's plugin tree ships without ah-engine.lock (a live install sets it aside as
+/// updater.lock_not_shipped beside the tree). That set-aside pin counts; only a root with no readable pin anywhere fails closed.
+#[test]
+fn a_live_bundle_pins_through_its_set_aside_lock() {
+    for aside in [true, false] {
+        let (e, bin) = setup("uns-live-aside", "1.0.0", Some("3.0.0"));
+        live_kit(&e, None, "2.0.0");
+        let bundle = e.home.join(".anti-hall/ah-engine-live/bundle");
+        for f in ["index.toml", "engine.toml"] {
+            std::fs::copy(
+                e.root.join("engine/defaults").join(f),
+                bundle.join("plugin/engine/defaults").join(f),
+            )
+            .unwrap();
+        }
+        if aside {
+            std::fs::write(
+                bundle.join("ah-engine.lock.not-shipped"),
+                "{\"version\":\"2.0.0\"}",
+            )
+            .unwrap();
+        }
+        let (code, out) = update(
+            &e,
+            &[
+                "--channel",
+                "stable",
+                "--no-plugin",
+                "--dry-run",
+                "--no-restart",
+            ],
+            false,
+        );
+        if aside {
+            assert_eq!(code, 0, "{out}");
+            assert!(out.contains("ah-engine-v2.0.0"), "{out}");
+        } else {
+            assert_ne!(code, 0, "{out}");
+            assert!(out.contains("no readable engine pin"), "{out}");
+        }
+        assert_eq!(version_of(&bin), "1.0.0");
+    }
+}
