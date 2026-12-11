@@ -3372,7 +3372,7 @@ doc = "GH #1356: the outcome label of a refused send."
 value = "blocked"
 |AH-END
 |AH-ENTRY-0
-messages.toml	96873	870c48c29e23edc6737234b6b36aa93b96c8560d6e248912fb1c9e090b4dae50
+messages.toml	96911	66c4b46ddb16f14db3e69245e930ae86d59cc84e159f0794d211506daf7b933e
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -4463,7 +4463,7 @@ value = "already current: {bin} is this exact binary (sha256 {sha}); nothing to 
 
 [msg.updater_another_running]
 doc = "Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
-value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock: rmdir {lock}"
+value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock directory (it may hold a holder file): rm -r {lock}"
 
 [msg.update_failed_notice]
 doc = "Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step."

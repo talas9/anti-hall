@@ -1088,7 +1088,7 @@ value = "already current: {bin} is this exact binary (sha256 {sha}); nothing to 
 
 [msg.updater_another_running]
 doc = "Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
-value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock: rmdir {lock}"
+value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock directory (it may hold a holder file): rm -r {lock}"
 
 [msg.update_failed_notice]
 doc = "Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step."

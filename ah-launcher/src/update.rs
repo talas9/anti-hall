@@ -2613,7 +2613,7 @@ impl U<'_> {
                         self.target = tag.clone();
                         self.record_failure(
                             "skip_plugin_pin",
-                            pin.lines().next().unwrap_or_default(),
+                            &pin.replace('\n', "; "),
                             "unchanged",
                             false,
                         );
