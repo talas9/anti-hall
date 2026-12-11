@@ -203,7 +203,7 @@ function fpRuntime(p, tag, event, now) {
   ah.metric('fresh_rt_fired', ['tier', tier]);
   var out;
   if (tier === 'hard') out = cb.childFire(cb.r('ctxbudget.fresh_rt_what_hard', { min: min, cap: hard }), p, cb.expectedHandoverPath(p));
-  else out = text.message('warn', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.fresh_rt_what_warn', { min: min, cap: warn }), why: cb.c('ctxbudget.fresh_rt_why'), instead: cb.c('ctxbudget.fresh_rt_instead_warn') });
+  else out = text.message('warn', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.fresh_rt_what_warn', { min: min, cap: warn }), why: cb.c('ctxbudget.fresh_rt_why_warn'), instead: cb.c('ctxbudget.fresh_rt_instead_warn') });
   return { advisory: text.advisoryJson(event, out) };
 }
 

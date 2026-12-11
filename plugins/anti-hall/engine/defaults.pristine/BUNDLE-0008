@@ -1810,7 +1810,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	43894	f251a844d554abfd08c6a8688ba1319c744b3a14141eef50ff29b718185fe0ab
+guard_rules.toml	44205	513e91e7da0938d03675c0fbff45a5cfd96a4f08ee7c964a9580c2f4a0b4dc16
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -1860,6 +1860,7 @@ value = [
   { id = "ctxbudget.ah_tokens_point", setting = "", tier = "skill", source = "ctxbudget.ah_what_tokens_point" },
   { id = "ctxbudget.ah_pct", setting = "", tier = "skill", source = "ctxbudget.ah_what_pct" },
   { id = "ctxbudget.ah_workspace", setting = "", tier = "skill", source = "ctxbudget.ah_what_workspace" },
+  { id = "ctxbudget.fresh_rt", setting = "", tier = "skill", source = "ctxbudget.fresh_rt_what_warn" },
   { id = "ctxbudget.ah_nag", setting = "", tier = "skill", source = "ctxbudget.ah_nag_what" },
   { id = "ctxbudget.ah_soft", setting = "", tier = "skill", source = "ctxbudget.ah_soft_what" },
   { id = "ctxbudget.ah_pause", setting = "", tier = "skill", source = "ctxbudget.ah_pause_what" },
@@ -2031,9 +2032,10 @@ value = [
 ]
 
 [guard_rules.exempt]
-doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill)."
+doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the runtime-cap finish order (a first line of the workspace finish order, row ctxbudget.ah_workspace, with its why and instead; the warning tier is row ctxbudget.fresh_rt), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill)."
 value = [
   "silent_nudge.msg_rt_block_what",
+  "ctxbudget.fresh_rt_what_hard",
   "push_cadence.msg_deny_what",
   "push_cadence.msg_count_what",
   "overload.what_evicted",

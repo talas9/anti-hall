@@ -1114,8 +1114,8 @@ value = "this workspace session has run {min} min (cap {cap} min)"
 doc = "What to do on the runtime-cap warning."
 value = "Wrap up: finish and push the current PR, write a handover and report DONE so a fresh workspace takes the next task. Do not start new scope here. Nothing is killed."
 
-[ctxbudget.fresh_rt_why]
-doc = "Why the runtime-cap finish order is given."
+[ctxbudget.fresh_rt_why_warn]
+doc = "Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace)."
 value = "a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129)"
 
 [metric.fresh_rt_fired]

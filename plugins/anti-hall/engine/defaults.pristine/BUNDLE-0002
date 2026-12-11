@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	71052	5f2a824b1186acdf03bca82750dd0335558c908a792cbdc9d749e69658fafda7
+ctxbudget.toml	71173	6613a3968d979c8edea672020fa15a92b2e333c1eacf2ba056a21a76f76e2010
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1633,8 +1633,8 @@ value = "this workspace session has run {min} min (cap {cap} min)"
 doc = "What to do on the runtime-cap warning."
 value = "Wrap up: finish and push the current PR, write a handover and report DONE so a fresh workspace takes the next task. Do not start new scope here. Nothing is killed."
 
-[ctxbudget.fresh_rt_why]
-doc = "Why the runtime-cap finish order is given."
+[ctxbudget.fresh_rt_why_warn]
+doc = "Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace)."
 value = "a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129)"
 
 [metric.fresh_rt_fired]

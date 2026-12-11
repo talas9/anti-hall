@@ -59,6 +59,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- ctxbudget.ah_tokens_point: context is ~...K tokens, at this session's handover point (...K = the ...K compaction point minus a ...K gap): write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.
 	- ctxbudget.ah_workspace: finish this workspace: its context is ~...K tokens, over its ...K ceiling.
+	- ctxbudget.fresh_rt: this workspace session has run ... min (warn at ... min); long-running workspaces drift and are never reused
 	- ctxbudget.ah_nag: context is now ~...% (handover already saved earlier this session).
 	- ctxbudget.ah_soft: context looks high (~...%, ESTIMATED).
 	- ctxbudget.ah_pause: good stopping point: context is still ~...% and a handover is already saved.
