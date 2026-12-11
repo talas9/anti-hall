@@ -147,13 +147,8 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/learn.rs", "static LAST_REPEAT", "a thread-local counter slot that starts at zero and is set per block: an initial value, not a tunable"),
     (
         "crates/ah-ops/src/operator/routine.rs",
-        r#"["update", "--rollback", "--deploy-dir"]"#,
-        "the routine's command-line words matched BEFORE any settings load (T-360: a rollback of a deploy dir that was never created is answered without the plugin's defaults, so a defaults skew cannot fake a restore failure); the command-line contract with every shipped updater, like the engine's own --plugin-root, held equal to routine.flag_rollback / routine.flag_deploy and updater.live_rollback_cmd by routine_handoff::the_early_undo_words_are_the_shipped_flags",
-    ),
-    (
-        "crates/ah-ops/src/operator/routine.rs",
-        r#"["--handoff", "--lock-held", "--from-local", "stage.", "AH_ENGINE_DIR", "update.lock", "holder"]"#,
-        "the hand-off words matched BEFORE any settings load (T-360: an engine that cannot load the plugin's defaults, or aborts on a missing key, still gives back the update lock and the stage an updater handed it); the command-line and file contract with every shipped updater, held equal to routine.flag_handoff / flag_lock_held / flag_from_local / handoff_stage_prefix / lock_token_file, env.dir and updater.file_lock by routine_handoff::the_early_undo_words_are_the_shipped_flags",
+        r#"lock_name: "update.lock","#,
+        "the hand-off words (handoff_words: the update lock's file name is the one the scan reads as a file name) matched BEFORE any settings load (T-360: an engine that cannot load the plugin's defaults, or aborts on a missing key, still gives back the update lock and the stage an updater handed it); the command-line and file contract with every shipped updater, held equal to routine.flag_handoff / flag_lock_held / flag_from_local / handoff_stage_prefix / lock_token_file, env.dir and updater.file_lock by routine_handoff::the_early_undo_words_are_the_shipped_flags",
     ),
     (
         "src/lib.rs",
