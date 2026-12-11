@@ -122,6 +122,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--from-local` | `update` | Use the local checkout or branch as the source. |
 | `--glob` | `devswarm` | Path glob a workspace is allowed to touch (`devswarm scope add`). |
 | `--global` | `install-codex` | Install into the home directory instead of the current project (`install-codex`). |
+| `--handoff` |  | The caller hands its update lock (named with `--lock-held`) and its stage to this run, which releases both at its end and records a failure (`update` routine). |
 | `--home` | `audit`, `doctor`, `migrate`, `refresh`, `auto-rotate` | Home directory to use instead of the real one (scratch-HOME runs). |
 | `--hook-bin` | `update` | Use this ah-hook binary for an operator routine. |
 | `--host` | `docs`, `gen-hooks`, `hook` | The host the output is for: `claude` or `codex`. |
@@ -134,6 +135,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--last` | `mesh` | Only the last N entries (`mesh`). |
 | `--limit` | `config`, `devswarm`, `handovers`, `query`, `schedule`, `telemetry` | Maximum number of rows to print. |
 | `--list` | `devswarm` | List instead of acting (`devswarm notice --list`). |
+| `--lock-held` |  | The update lock directory the caller already holds; the run works under it instead of taking it (`update` routine). |
 | `--max` | `devswarm` | Upper bound on how many items one run may act on (`devswarm reap-orphans`). |
 | `--memory` | `status` | Add the per-subsystem memory breakdown to the output (`status`). |
 | `--message` | `mesh` | The body of a mesh message (`mesh send`). |
@@ -14941,6 +14943,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.msg_lock_busy` | `another update is running ({lock}); nothing changed\nwait for it to finish, t...` |  |  | A changing run found the shared update lock held by another update (the thin client's updater or another routine run). Placeholder: {lock}. Nothing was changed. |
 | `routine.msg_lock_held_mismatch` | `--lock-held {given} is not the update lock {lock}; nothing changed` |  |  | --lock-held named a directory other than the shared update lock. Placeholders: {given}, {lock}. Nothing was changed. |
 | `routine.msg_lock_legacy_caller` | `update lock {lock} held by the starting thin client (an older one that names ...` |  |  | A changing run started by a thin client that predates the lock's holder file (no --lock-held, no holder file in the lock): the lock is taken to be that client's, held for this run. Placeholder: {lock}. |
+| `routine.msg_lock_legacy_scratch` | `update lock {lock} held by the starting shell updater (its scratch directory ...` |  |  | A changing run started by the legacy shell updater (no --lock-held, no holder file in the lock): its scratch directory <state>/<updater.tmp_prefix><parent pid>, made no earlier than the lock, proves the lock is that updater's, held for this run. Placeholder: {lock}. |
 | `routine.msg_mismatch` | `update: refused: the binaries of this set are not compatible:\n{set}\n  build...` |  |  | A binary of the set is older than the new engine supports. {set} (one line per requirement), {flag}. |
 | `routine.msg_no_deploy` | `update: no saved copy of an earlier install under {dir}; name one with --depl...` |  |  | Nothing to roll back. {dir}. |
 | `routine.msg_no_engine` | `update: no ah-engine binary under {dir} (looked at the places routine.engine_...` |  |  | No engine binary under the directory. {dir}. |

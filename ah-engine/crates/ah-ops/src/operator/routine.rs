@@ -3182,7 +3182,7 @@ mod tests {
         assert!(!routine(vec![pair(&dir_var, &other), pair(&root_var, &root)]), "another state dir");
         assert!(!routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &other)]), "another root");
         assert!(!routine(vec![pair(&dir_var, &dir.join("absent")), pair(&root_var, &root)]), "an unresolvable dir");
-        assert!(!routine(vec![pair(&dir_var, &unit_state), ("AH_ENGINE_OTHER".into(), "x".into())]), "an unknown override");
+        assert!(!routine(vec![pair(&dir_var, &unit_state), (defaults::env_name("debug").to_string(), "1".into())]), "an unknown override");
         assert!(!unit_uses("", &daemon_roots, &dir_var, &unit_state.display().to_string()), "no home: nothing is the unit's");
         assert!(!unit_uses(&home_s, &[], &root_var, &root.display().to_string()), "no root the daemon uses");
         // every other caller of the kickstart is unchanged: either variable refuses it

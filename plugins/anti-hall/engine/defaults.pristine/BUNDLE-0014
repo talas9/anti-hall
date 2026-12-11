@@ -685,7 +685,7 @@ value = "/dev/tty"
 
 |AH-END
 |AH-ENTRY-0
-routine.toml	47417	b3f088ba87d00030c348776d86346c7f01e5ee099f532188fc029025d24902ad
+routine.toml	47843	431fbb752a83661ac1f3e4b31bf2cccd34f52308e19fa4bd828692b353fb5d9b
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -775,6 +775,10 @@ value = "holder"
 [routine.msg_lock_legacy_caller]
 doc = "A changing run started by a thin client that predates the lock's holder file (no --lock-held, no holder file in the lock): the lock is taken to be that client's, held for this run. Placeholder: {lock}."
 value = "update lock {lock} held by the starting thin client (an older one that names no holder): running under it"
+
+[routine.msg_lock_legacy_scratch]
+doc = "A changing run started by the legacy shell updater (no --lock-held, no holder file in the lock): its scratch directory <state>/<updater.tmp_prefix><parent pid>, made no earlier than the lock, proves the lock is that updater's, held for this run. Placeholder: {lock}."
+value = "update lock {lock} held by the starting shell updater (its scratch directory proves it): running under it"
 
 [routine.lock_live_holder_max_s]
 doc = "A lock whose holder file names a running process is never taken over before this age (a lock whose holder is gone is taken over at once; one with no holder file after updater.stale_lock_s). The cap covers a holder pid that the system has since reused."
