@@ -3035,6 +3035,7 @@ impl U<'_> {
             && cursha == newsha
             && !(have_hook && self.hook_differs(&new_hook))
         {
+            self.clear_failure();
             self.say(&self.m(
                 "msg.updater_already_current",
                 &[("bin", &bin.display().to_string()), ("sha", &newsha)],
@@ -3123,6 +3124,7 @@ impl U<'_> {
             format!("{} {} {}\n", epoch_s(), src_label, newsha),
         );
         self.record(); // under this update's hold: no check can run between the swap and the record
+        self.clear_failure();
         self.say(&crate::util::retained_summary(self.s, &self.dir));
         self.install_unlock();
         let prev_note = if cursha.is_empty() {
@@ -3656,6 +3658,7 @@ impl U<'_> {
             ),
         );
         self.record();
+        self.clear_failure();
         self.install_unlock();
         let plug_note = if commit.is_empty() {
             String::new()
