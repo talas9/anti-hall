@@ -73,11 +73,38 @@ function arOpenTasks(p, lines) {
 function arCancel(id, now) {
   var rel = arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext');
   var req = arObject(rel);
-  if (req === null || typeof req.requestedAt !== 'number' || typeof req.cancelledAt === 'number') return;
-  var handled = arObject(arDir() + '/' + arC('auto_rotate.handled_file'));
-  if (handled !== null && typeof handled[id] === 'number' && handled[id] >= req.requestedAt) return;
+  if (!arWaiting(id, req)) return;
   req.cancelledAt = now;
   try { ah.state.writeAtomic(rel, JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_cancel'); }
+}
+
+// Whether the chat's request file still waits for the job: it has requestedAt, is not cancelled and was not handled at/after requestedAt.
+// Request files persist after a rotation, so mere existence must not send a Stop down the full path.
+function arWaiting(id, req) {
+  if (req === null || typeof req.requestedAt !== 'number' || typeof req.cancelledAt === 'number') return false;
+  var handled = arObject(arDir() + '/' + arC('auto_rotate.handled_file'));
+  return !(handled !== null && typeof handled[id] === 'number' && handled[id] >= req.requestedAt);
+}
+
+// The cheap gate of the Stop check: the session's stored context reading (the statusline's or the hook writer's, never the transcript)
+// decides when it is under the rotation threshold, so the common Stop reads no transcript tail. True only when the reading is fresh, the
+// threshold is not crossed, it is not in the near-miss band, it is not older than the transcript and no pending request of the chat waits to be cancelled (that Stop must take the full path). A reading within
+// auto_rotate.near_miss_pct of the threshold is counted (auto_rotate.near_miss_metric). When the reading itself is distrusted (near-miss
+// or older than the transcript), `out.fromTranscript` is set so the full path measures from the transcript, not the same reading again.
+function arUnderThreshold(p, out) {
+  if (p.stop_hook_active === true) return false;
+  var cfg = cb.resolveEffective(), reading = cfg.enabled ? cb.cheapReading(p.session_id) : null;
+  if (reading === null || !isFinite(reading.pct)) return false;
+  var rotate = cb.c('ctxbudget.fresh_stages').rotate, none = cb.c('ctxbudget.fresh_actions').none;
+  if (cb.freshness(p, reading, cfg, rotate).action !== none) return false;
+  var own = cb.codexPayload(p) ? null : cb.ownChat();
+  if (own !== null && arWaiting(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
+  var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
+  // a reading in the near-miss band may be one turn old and that turn may have crossed: counted, and the full path decides
+  if (cb.freshness(p, near, cfg, rotate).action !== none) { ah.metric(arC('auto_rotate.near_miss_metric'), []); if (out) out.fromTranscript = true; return false; }
+  // a reading older than the transcript (by more than the slack the statusline needs to follow a write) predates the turn: the full path
+  if (cb.readingPredates(p, reading.ts)) { if (out) out.fromTranscript = true; return false; }
+  return true;
 }
 
 function decide(p) {
@@ -90,10 +117,13 @@ function decide(p) {
   // A Stop of a transcript that is not the chat's own entrypoint (a one-shot `claude -p` child that inherited the chat's environment) is
   // not the session and not a turn of it: it neither requests nor cancels anything. Checked after the enabled test (a disabled install
   // reads no transcript) and before the only two calls that act (arRequest, arCancel); the tail is read once and handed to arRequest.
+  var gate = {};
+  if (arUnderThreshold(p, gate)) return 'allow'; // the stored context reading is well under the threshold: the transcript is never read
   var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   if (arHeadless(lines)) return null;
-  var wrote = arRequest(p, tp, lines);
+  // the gate distrusted the stored reading (near-miss band or older than the transcript): arRequest measures from the transcript
+  var wrote = arRequest(gate.fromTranscript === true ? Object.assign({}, p, { ar_from_transcript: true }) : p, tp, lines);
   if (wrote === false) { var own = cb.codexPayload(p) ? null : cb.ownChat(); if (own !== null) arCancel(own, ah.clock.now()); }
   return 'allow';
 }
@@ -130,7 +160,7 @@ function arRequest(p, tp, lines) {
   if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no rotation
   var tag = cb.sessionTag(p);
   if (!tag) return false;
-  var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w);
+  var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w, { fromTranscript: p.ar_from_transcript === true });
   if (!result || !isFinite(result.pct)) return false;
   // the one freshness decision (GH #1356): the same thresholds on every surface, the action by what the surface can do
   var f = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').rotate), acts = cb.c('ctxbudget.fresh_actions');

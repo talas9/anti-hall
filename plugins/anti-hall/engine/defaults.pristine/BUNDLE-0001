@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	17887	b8cf24419b232880337d056b6e7b033e6391bc8c31257fcd507b3f745c30bd50
+auto_rotate.toml	19008	edb8788aed8d9d408aa6b962fafde70fa7d2fa7ed99d3b9f79b30e4e436d1ae4
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. ON by default (owner-approved 2026-12-09; autoRotate.enabled = false turns it off).
@@ -187,7 +187,7 @@ doc = "The autoRotate.pct setting: the context percent at which a session may be
 value = { section = "autoRotate", key = "pct", kind = "num", env = "ANTIHALL_AUTO_ROTATE_PCT", aliases = [], option = "", manifest_default = "95", default = 95, min = 1, max = 99 }
 
 [auto_rotate.set_max_tokens]
-doc = "The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. With autoHandover.maxTokens at 0 and this at 0 there is no token trigger."
+doc = "The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. Either value is cut to the handover point (compaction point minus ctxbudget.handover_gap_tokens) when the compaction point is known; with that point unknown and both at 0 there is no token trigger."
 value = { section = "autoRotate", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_ROTATE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
 
 [auto_rotate.set_delay_ms]
@@ -373,6 +373,23 @@ value = "auto_rotate_total"
 doc = "The outcome words of the ledger, the metric label and the event log."
 value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_agents = "skipped_agents", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", skipped_open_tasks = "skipped_open_tasks", child_finish = "child_finish" }
 
+[auto_rotate.near_miss_metric]
+doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
+value = "auto_rotate_near_miss"
+
+[auto_rotate.reading_slack_ms]
+doc = "How much older than the session transcript's last write a stored context reading may be and still decide a Stop cheaply: the statusline refreshes just after a write, so a reading more than this behind the transcript predates the turn and the full path decides."
+value = 3000
+unit = "ms"
+min = 0
+
+[auto_rotate.near_miss_pct]
+doc = "How close to the rotation threshold, in percent of it, a cheap context reading counts as a near miss."
+value = 5
+unit = "percent"
+min = 1
+max = 50
+
 [auto_rotate.statuses]
 doc = "The words of a rotation marker's `status`: pending (written before the send), sent (the harness accepted it, or it may have), failed (refused: handover-resume ignores it), consumed (handover-resume used it). One list for the executor (Rust), the Stop check and handover-resume (JavaScript)."
 value = { pending = "pending", sent = "sent", failed = "failed", consumed = "consumed" }
@@ -473,6 +490,10 @@ value = "in_doubt"
 [auto_rotate.act_mistake]
 doc = "The mistake kind of a send that no SessionStart(source clear) confirmed in time."
 value = "clear_not_confirmed"
+
+[metric.auto_rotate_near_miss]
+doc = "Stops under the auto-rotate threshold but within auto_rotate.near_miss_pct of it, decided from the stored context reading without reading the transcript."
+value = { kind = "counter", unit = "stops", labels = [] }
 
 [metric.auto_rotate_total]
 doc = "Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_doubt (the send timed out or was killed: it may have gone out, so it is verified like a send), in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs)."
@@ -1550,7 +1571,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	37847	123edff333c01aea638666008fa3cb4789177674e4421a7db94dadf38f9df201
+codex_handover.toml	36259	e3614ebdc5412f0fc290b87c5f0ede9dd438575ee49176906db844a7d3bae290
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1622,10 +1643,6 @@ value = "(unknown)"
 doc = "Longest table cell in a snapshot, in UTF-16 units."
 value = 200
 
-[codex_handover.checklist_title]
-doc = "The heading text of a handover's resume-verification checklist (compared without case)."
-value = "Resume-verification checklist"
-
 [codex_handover.codex_binary]
 doc = "The executable name probed on PATH."
 value = "codex"
@@ -1651,22 +1668,6 @@ unit = "ms"
 doc = "How long an outage with no usable end time is assumed to last."
 value = 21600000
 unit = "ms"
-
-[codex_handover.detail_files]
-doc = "The detail files a handover may sit beside, in the order the resume lists them."
-value = ["state.md", "decisions.md", "trials.md", "knowledge.md"]
-
-[codex_handover.detail_state]
-doc = "The detail file that holds the task list snapshot."
-value = "state.md"
-
-[codex_handover.detail_trials]
-doc = "The detail file that holds the do-not-repeat list."
-value = "trials.md"
-
-[codex_handover.details_sep]
-doc = "Separator of the detail file names in the resume steps."
-value = " / "
 
 [codex_handover.detect_echo_min_chars]
 doc = "A line of the agent's own prompt at least this long (trimmed, in UTF-16 units) is removed from its result before the quota search, as is its JSON-escaped form: a result that quotes the brief back (a brief that mentions a quota limit) is not a quota message."
@@ -2032,9 +2033,39 @@ value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex i
 doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."
 value = '^codex[:/-]?(?:codex-)?rescue$'
 
-[codex_handover.resume_do_instead]
-doc = "The line before the numbered resume steps."
-value = "Do instead: follow this guided resume path."
+[codex_handover.resume_stale]
+doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
+value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
+
+[codex_handover.inline_headings]
+doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
+value = ["Session rules (verbatim)", "Next action"]
+
+[codex_handover.inline_section]
+doc = "One inline section; {heading} and {body}."
+value = "## {heading}\n{body}"
+
+[codex_handover.inline_max_lines]
+doc = "The most lines of EACH inline handover section the resume injects (each section is capped on its own)."
+value = 10
+unit = "lines"
+min = 1
+
+[codex_handover.inline_max_chars]
+doc = "The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair)."
+value = 1500
+unit = "chars"
+min = 1
+
+[codex_handover.inline_read_bytes]
+doc = "The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used)."
+value = 65536
+unit = "bytes"
+min = 1024
+
+[codex_handover.inline_more]
+doc = "The line after inline sections cut by the caps; {path} the handover."
+value = "... (cut; the rest is in {path})"
 
 [codex_handover.resume_event]
 doc = "The hook event name in the resume advisory when the payload names none."
@@ -2061,10 +2092,6 @@ value = "💡 anti-hall · handover-resume: {prefix}: {path} ({seq_label}{pred} 
 doc = "Oldest handover or snapshot the resume still points at."
 value = 604800000
 unit = "ms"
-
-[codex_handover.resume_note]
-doc = "Closing note of the resume pointer."
-value = "Note: this handover supersedes the auto-compact summary and any legacy CONTINUE-HERE-style file for continuation state: where they conflict, trust the handover -- it is the evidence-backed record; the compact summary is lossy."
 
 [codex_handover.resume_outcome]
 doc = "The outcome part of the resume pointer; {outcome}."
@@ -2097,14 +2124,6 @@ value = "rollout-"
 [codex_handover.rollout_suffix]
 doc = "The end of a Codex rollout transcript file name."
 value = ".jsonl"
-
-[codex_handover.rule_file_claude]
-doc = "The rules file a Claude session re-reads."
-value = "CLAUDE.md"
-
-[codex_handover.rule_file_codex]
-doc = "The rules file a Codex session re-reads."
-value = "AGENTS.md"
 
 [codex_handover.scratch_leaf]
 doc = "The scratchpad directory name inside the session directory."
@@ -2285,38 +2304,6 @@ value = "deleted"
 [codex_handover.status_pending]
 doc = "The status of a task that has none."
 value = "pending"
-
-[codex_handover.step_checklist]
-doc = "Resume step when the handover has a checklist; {rule} and {path}."
-value = "Run its Resume-verification checklist (git status, pwd, {rule} re-read, smoke command) BEFORE trusting any written state, THEN append a line to {path}: `resume-verified: <ISO timestamp> -- <one-line git-status/pwd/smoke summary>`."
-
-[codex_handover.step_continue]
-doc = "Resume step: continue."
-value = "Continue from the single Next Action."
-
-[codex_handover.step_details]
-doc = "Resume step: the detail files; {files}."
-value = "Load detail files ONLY as needed via the pointer table ({files})."
-
-[codex_handover.step_generic]
-doc = "Resume step when the handover has no checklist; {rule} and {path}."
-value = "No Resume-verification checklist section was found in it -- fall back to a generic check BEFORE trusting any written state: `git status --short --branch`, `pwd`, {rule} re-read. THEN append a line to {path}: `resume-verified: <ISO timestamp> -- <one-line git-status/pwd summary>`."
-
-[codex_handover.step_read]
-doc = "Resume step: read the handover; {path}."
-value = "Read {path} FULLY -- front matter (first ~15 lines) carries Situation + Next Action."
-
-[codex_handover.step_readback]
-doc = "Resume step: tell the user what was understood."
-value = "READ-BACK: before any new work, tell the user in your own words (not a paste) the goal, the single Next Action and every active rule from its \"Session rules (verbatim)\" section, and invite corrections."
-
-[codex_handover.step_tasks]
-doc = "Resume step: rebuild the task list."
-value = "Recreate/reconcile your task list from state.md's Task list snapshot BEFORE working."
-
-[codex_handover.step_trials]
-doc = "Resume step: the do-not-repeat list."
-value = "Check trials.md do-not-repeat list before re-attempting anything."
 
 [codex_handover.task_created_re]
 doc = "JavaScript source of the result text that carries a new task's number."

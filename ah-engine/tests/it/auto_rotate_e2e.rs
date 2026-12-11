@@ -521,6 +521,37 @@ fn a_disabled_install_reads_no_transcript() {
         assert!(enabled < at, "decide reaches `{touch}` before the enabled test: a disabled install would read the transcript");
     }
     assert_eq!(decide.matches("tailLines").count(), 1, "decide reads the tail more than once");
+    // the cheap gate (the stored context reading) runs before the tail is read: a Stop under the threshold reads no transcript
+    assert!(decide.find("arUnderThreshold(").unwrap() < decide.find("tailLines").unwrap(), "the cheap context gate must precede the tail read");
+    assert!(enabled < decide.find("arUnderThreshold(").unwrap(), "the cheap gate runs before the enabled test");
+    // the gate may stat the transcript (its mtime dates the stored reading) but never reads its content
+    let gate = body("function arUnderThreshold(", "\n}\n");
+    assert!(gate.contains("cheapReading"), "the cheap gate no longer uses the stored reading");
+    for read in [
+        "tailLines",
+        "tailHasAny",
+        "readTail",
+        "readEnd",
+        "readText",
+        "readRange",
+        "readHead",
+        "readFileSync",
+        "rangeSha",
+        "fs.sha",
+        "getContextPct",
+        "estimate(",
+        "arHeadless(",
+    ] {
+        assert!(!gate.contains(read), "the cheap gate reads the transcript's content (`{read}`)");
+    }
+    let fs_calls: Vec<&str> = gate.match_indices("ah.fs.").map(|(i, _)| &gate[i..]).collect();
+    assert!(fs_calls.iter().all(|c| c.starts_with("ah.fs.mtimeMs(")), "the cheap gate touches the transcript beyond its mtime");
+    // the gate dates the reading through cb.readingPredates: that helper, too, only stats the transcript
+    let state = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/logic/lib/73-state.js")).unwrap();
+    let at = state.find("readingPredates: function").expect("no readingPredates helper");
+    let helper = &state[at..at + state[at..].find("\n  },\n").expect("readingPredates has no end")];
+    let helper_fs: Vec<&str> = helper.match_indices("ah.fs.").map(|(i, _)| &helper[i..]).collect();
+    assert!(!helper_fs.is_empty() && helper_fs.iter().all(|c| c.starts_with("ah.fs.mtimeMs(")), "readingPredates reads more than the transcript's mtime");
     let request = body("function arRequest(", "\n}\n");
     assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
     let headless = decide.find("arHeadless(").unwrap();
@@ -581,6 +612,105 @@ fn a_positive_rotate_token_threshold_is_never_below_the_handovers() {
     let e = token_only_env("ceiling", 100_000, 250_000);
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "autoRotate.maxTokens went below autoHandover.maxTokens");
+}
+
+/// A Stop with extra environment (the host's compaction variables).
+impl Env {
+    fn stop_env(&self, extra: &[(&str, &str)]) {
+        let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
+        let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+        let map = self.dir.join("stop-map.json");
+        std::fs::write(&map, serde_json::json!({ "Stop": m }).to_string()).unwrap();
+        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "Stop", "stop_hook_active": false, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")}).to_string();
+        let mut c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::None);
+        c.envs(extra.iter().copied());
+        let (code, _, err) = self.run(c, &payload);
+        assert_eq!(code, 0, "{err}");
+    }
+}
+
+/// The rotation's token setting is cut to the compaction point minus the gap: a 285K setting on a window that compacts at 167.5K (a 200K
+/// model with CLAUDE_CODE_AUTO_COMPACT_WINDOW set: window minus the 32.5K reserve) rotates the 194K session at 122.5K. Before the fix the
+/// point was unknown or too high and the 285K setting sat above the compaction: no request.
+#[test]
+fn an_absolute_rotate_setting_above_the_compaction_point_is_clamped() {
+    let e = token_only_env("clamp", 285_000, 285_000);
+    e.stop_env(&[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000")]);
+    assert!(e.request_path().is_file(), "a 285K rotate setting stayed above the compaction point");
+    let f = token_only_env("clamp-off", 285_000, 285_000);
+    f.stop_env(&[]);
+    assert!(!f.request_path().exists(), "without a known compaction point the setting is as saved");
+}
+
+/// A Stop whose stored context reading is under the rotation threshold is decided without the transcript: the session's transcript here
+/// stands at 97% with a fresh handover (the full path writes a request), so a reading under the threshold that writes none proves the
+/// transcript was not consulted; a reading over it takes the full path and requests. (The auto_rotate_near_miss counter is bumped in the
+/// dispatcher process, whose in-memory counts end with the hook; it is declared and checked by defaults_keys.)
+#[test]
+fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
+    let e = Env::new("near-miss", Break::None);
+    e.ctx(100_000); // 50% of 200K: nowhere near the 95% rotation threshold
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a reading far under the threshold still wrote a request (the stored reading was not used)");
+    e.assert_no_script_error();
+    // (a session that dropped under the threshold was re-armed by the pause nag, so the over case needs a session of its own)
+    let o = Env::new("near-miss-over", Break::None);
+    o.ctx(192_000); // 96%: over it, so the full path decides
+    o.stop(Break::None);
+    assert!(o.request_path().is_file(), "a reading over the threshold must take the full path and request");
+    o.assert_no_script_error();
+}
+
+/// A compaction point at or below the gap (a 60K window: point 27.5K, gap 45K) must not drop the trigger to 1 token: it stays at half the
+/// point (13.75K, ctxbudget.handover_min_point_pct). A 5K reading is under it (no request); a 15K reading is over it (the full path requests).
+#[test]
+fn a_small_window_keeps_the_trigger_at_a_fraction_of_the_point() {
+    let small = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "60000")];
+    let under = token_only_env("small-under", 0, 0);
+    under.ctx(5_000);
+    under.stop_env(&small);
+    assert!(!under.request_path().exists(), "a 5K session fired on a 27.5K compaction point (the trigger fell to 1)");
+    let over = token_only_env("small-over", 0, 0);
+    over.ctx(15_000);
+    over.stop_env(&small);
+    assert!(over.request_path().is_file(), "a 15K session is over the 13.75K trigger and must rotate");
+}
+
+/// A reading that can be one turn old must not skip a crossing: a reading in the near-miss band (92.5% of 200K, within 5% of the 95%
+/// threshold) takes the full path, and so does a reading far under the threshold that is older than the transcript. The transcript here
+/// stands at 97% with a fresh handover, so each of them rotates.
+#[test]
+fn a_stale_low_or_near_miss_reading_still_takes_the_full_path() {
+    let near = Env::new("near-band", Break::None);
+    near.ctx(185_000); // 92.5%, fresh: the near-miss band
+    near.stop(Break::None);
+    assert!(near.request_path().is_file(), "a near-miss reading was trusted over the transcript");
+    near.assert_no_script_error();
+    let stale = Env::new("stale-low", Break::None);
+    stale.ctx_at(100_000, now_ms() - 60_000); // 50%, a minute older than the transcript's last write
+    stale.stop(Break::None);
+    assert!(stale.request_path().is_file(), "a reading older than the transcript was trusted over it");
+    stale.assert_no_script_error();
+}
+
+/// The pause nag's re-arm trusts the same stored reading the gate distrusts: a low reading that predates the transcript must not drop a
+/// fired latch while the transcript stands past the threshold (97%). A stale low reading over a transcript that is itself low still re-arms.
+#[test]
+fn a_stale_low_reading_does_not_rearm_the_latch_over_a_high_transcript() {
+    let latch = |e: &Env| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(e.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap()).unwrap()
+    };
+    let high = Env::new("rearm-high", Break::None);
+    high.ctx_at(100_000, now_ms() - 60_000); // 50%, a minute older than the transcript's last write
+    high.stop(Break::None);
+    assert_eq!(latch(&high)["fired"], serde_json::json!(true), "a stale low reading re-armed the latch over a 97% transcript");
+    high.assert_no_script_error();
+    let low = Env::new("rearm-low", Break::None);
+    low.at(100_000); // the transcript itself at 50%
+    low.ctx_at(100_000, now_ms() - 60_000);
+    low.stop(Break::None);
+    assert_eq!(latch(&low)["fired"], serde_json::json!(false), "a low transcript no longer re-arms the latch");
+    low.assert_no_script_error();
 }
 
 // ---- GH #1356 workspace freshness: one decision, the same outcome on every surface ----
@@ -818,10 +948,15 @@ impl Env {
     /// The session's context file at `tokens` of the 200k window, written now (the statusline's exact record): the ONLY context source
     /// fresh-pretool reads.
     fn ctx(&self, tokens: u64) {
+        self.ctx_at(tokens, now_ms());
+    }
+
+    /// The stored context reading of the session, stamped `ts`.
+    fn ctx_at(&self, tokens: u64, ts: u64) {
         let d = self.home().join(".anti-hall/context-pct");
         std::fs::create_dir_all(&d).unwrap();
         let pct = tokens as f64 * 100.0 / 200_000.0;
-        std::fs::write(d.join(format!("{SID}.json")), serde_json::json!({"pct": pct, "usedTokens": tokens, "maxTokens": 200_000, "ts": now_ms()}).to_string())
+        std::fs::write(d.join(format!("{SID}.json")), serde_json::json!({"pct": pct, "usedTokens": tokens, "maxTokens": 200_000, "ts": ts}).to_string())
             .unwrap();
     }
 

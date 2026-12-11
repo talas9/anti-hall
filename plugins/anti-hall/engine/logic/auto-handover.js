@@ -64,7 +64,7 @@ function decide(p) {
   if (!tag) return ahOut(hint);
   var latch = cb.readLatch(tag), fired = latch.fired === true, w = { latch: null, inferred: null }, out = '', jev = null;
   if (!cfg.enabled) {
-    if (fired) cb.writeLatch(tag, { fired: false });
+    if (fired) cb.writeLatch(tag, Object.assign({ fired: false }, latch.clampNotified === true ? { clampNotified: true } : {}));
     return ahOut(hint);
   }
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
@@ -124,6 +124,15 @@ function decide(p) {
       out = parts.join(cb.c('ctxbudget.ah_parts_sep'));
     }
   }
+  // a token setting cut to the handover point (cb.fit) is told once per session; the saved settings are never edited
+  var rotSet = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), cut = [];
+  if (cfg.clampedFrom) cut.push({ name: ah.cfg('ctxbudget.ah_clamp_name'), set: cfg.clampedFrom });
+  if (typeof cfg.clampTokens === 'number' && rotSet > cfg.clampTokens) cut.push({ name: ah.cfg('ctxbudget.ah_clamp_name_rotate'), set: rotSet });
+  if (cut.length > 0 && latch.clampNotified !== true) {
+    var notice = cut.map(function (c) { return cb.r('ctxbudget.ah_clamp_notice', { name: c.name, set: Math.round(c.set / 1000), eff: Math.round(cfg.clampTokens / 1000), point: Math.round(cfg.compactTokens / 1000), gap: Math.round(ah.cfgNum('ctxbudget.handover_gap_tokens') / 1000) }); }).join(cb.c('ctxbudget.ah_parts_sep'));
+    out = out === '' ? notice : out + cb.c('ctxbudget.ah_parts_sep') + notice;
+    w.latch = Object.assign({}, w.latch || latch, { clampNotified: true });
+  } else if (w.latch && latch.clampNotified === true && w.latch.clampNotified === undefined) w.latch = Object.assign({}, w.latch, { clampNotified: true });
   if (w.inferred) cb.writeInferred(w.inferred);
   if (w.latch) cb.writeLatch(tag, w.latch);
   if (jev) ahConsultJev(p, cfg, jev.result);
