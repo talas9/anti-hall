@@ -115,6 +115,8 @@ struct Uc {
     routine_feature: String,
     record_file: String,
     engine_version_json: Vec<String>,
+    /// `updater.heal_flag`, read outside the required set: empty on an older plugin (no heal form then).
+    heal_flag: String,
 }
 
 fn text(s: &Settings, k: &str) -> Result<String, String> {
@@ -149,93 +151,195 @@ fn list(s: &Settings, k: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// `[updater.*]` keys only the network paths read (`--channel`, `--auto`, `--check-release`): a plugin without one still rolls back and
+/// installs `--from` a file (T-360 item 9).
+const NET_ONLY: &[&str] = &[
+    "updater.repo",
+    "updater.api_base",
+    "updater.download_base",
+    "updater.git_url",
+    "updater.channel_stable",
+    "updater.channel_dev",
+    "updater.tag_prefix_stable",
+    "updater.tag_prefix_dev",
+    "updater.default_channel",
+    "updater.sums_asset",
+    "updater.commit_asset",
+    "updater.list_per_page",
+    "updater.connect_timeout_s",
+    "updater.download_timeout_s",
+    "updater.git_timeout_s",
+    "updater.max_download_bytes",
+    "updater.auto_interval_s",
+    "updater.file_checked",
+    "updater.curl_cmd",
+    "updater.curl_cmd_test",
+    "updater.wget_cmd",
+    "updater.attest_cmd",
+    "updater.attest_auth_cmd",
+    "updater.git_init_cmd",
+    "updater.git_fetch_cmd",
+    "updater.git_archive_cmd",
+    "updater.tar_unpack_cmd",
+    "updater.plugin_dir_in_repo",
+    "updater.setting_section",
+    "updater.setting_auto_words",
+    "updater.words_on",
+    "updater.install_source_release",
+    "updater.engine_flag_auto",
+    "updater.asset_name",
+    "updater.install_record_file",
+];
+
+/// Keys an install (`--from` or a channel) reads and a rollback does not.
+const INSTALL_ONLY: &[&str] = &[
+    "updater.tar_list_cmd",
+    "updater.tar_cat_cmd",
+    "updater.engine_verb_update",
+    "updater.engine_flag_from_local",
+    "updater.engine_flag_source",
+    "updater.engine_flag_yes",
+    "updater.engine_flag_force",
+    "updater.install_source_file",
+    "updater.stage_dir",
+    "updater.routine_feature",
+    "updater.engine_version_json_args",
+    "updater.file_installed",
+];
+
 impl Uc {
-    fn load(s: &Settings) -> Result<Uc, String> {
-        let t = |k: &str| text(s, &format!("updater.{k}"));
-        let n = |k: &str| num(s, &format!("updater.{k}"));
-        let l = |k: &str| list(s, &format!("updater.{k}"));
-        Ok(Uc {
-            repo: t("repo")?,
-            api_base: t("api_base")?,
-            download_base: t("download_base")?,
-            git_url: t("git_url")?,
-            ch_stable: t("channel_stable")?,
-            ch_dev: t("channel_dev")?,
-            pre_stable: t("tag_prefix_stable")?,
-            pre_dev: t("tag_prefix_dev")?,
-            default_channel: t("default_channel")?,
-            sums_asset: t("sums_asset")?,
-            commit_asset: t("commit_asset")?,
-            per_page: n("list_per_page")?,
-            connect_s: n("connect_timeout_s")?,
-            download_s: n("download_timeout_s")?,
-            run_s: n("run_timeout_s")?.max(1),
-            git_s: n("git_timeout_s")?,
-            live_s: n("go_live_timeout_s")?,
-            max_bytes: n("max_download_bytes")?,
-            auto_interval_s: n("auto_interval_s")?,
-            selftest_s: n("launcher_selftest_timeout_s")?.max(1),
-            stale_lock_s: n("stale_lock_s")?,
-            kill_grace: Duration::from_secs(n("kill_grace_s")?),
-            poll: Duration::from_millis(n("poll_ms")?.max(1)),
-            restart_pause: Duration::from_millis(n("restart_pause_ms")?),
-            status_tries: n("status_tries")?,
-            log_max: n("log_max_bytes")?,
-            log_keep: n("log_keep_lines")? as usize,
-            excerpt_chars: n("excerpt_chars")? as usize,
-            lock_dir: t("file_lock")?,
-            log_file: t("file_log")?,
-            checked_file: t("file_checked")?,
-            installed_file: t("file_installed")?,
-            tmp_prefix: t("tmp_prefix")?,
-            prev_suffix: t("prev_suffix")?,
-            kit_dir: t("kit_dir")?,
-            kit_state: t("kit_state_file")?,
-            kit_script: t("kit_script")?,
-            kit_bundle: t("kit_bundle")?,
-            kit_plugin: t("kit_bundle_plugin")?,
-            kit_shell: t("kit_shell")?,
-            sums_file: t("sums_file")?,
-            lock_file: t("plugin_lock_file")?,
-            tar_list: l("tar_list_cmd")?,
-            tar_cat: l("tar_cat_cmd")?,
-            tar_unpack: l("tar_unpack_cmd")?,
-            curl_cmd: l("curl_cmd")?,
-            curl_cmd_test: l("curl_cmd_test")?,
-            wget_cmd: l("wget_cmd")?,
-            attest_cmd: l("attest_cmd")?,
-            attest_auth: l("attest_auth_cmd")?,
-            git_init: l("git_init_cmd")?,
-            git_fetch: l("git_fetch_cmd")?,
-            git_archive: l("git_archive_cmd")?,
-            engine_stop: t("engine_verb_stop")?,
-            engine_serve: t("engine_verb_serve")?,
-            engine_serve_args: l("engine_serve_args")?,
-            engine_status: t("engine_verb_status")?,
-            engine_version: t("engine_verb_version")?,
-            member_engine: text(s, "install.member_engine")?,
-            member_hook: text(s, "install.member_hook")?,
-            plugin_dir_in_repo: t("plugin_dir_in_repo")?,
-            setting_section: t("setting_section")?,
-            setting_auto: l("setting_auto_words")?,
-            words_on: l("words_on")?,
-            arg_finish_restart: t("arg_finish_restart")?,
-            engine_verb_update: t("engine_verb_update")?,
-            flag_from_local: t("engine_flag_from_local")?,
-            flag_source: t("engine_flag_source")?,
-            flag_yes: t("engine_flag_yes")?,
-            flag_force: t("engine_flag_force")?,
-            flag_auto: t("engine_flag_auto")?,
-            source_release: t("install_source_release")?,
-            source_file: t("install_source_file")?,
-            stage_dir: t("stage_dir")?,
-            asset_name: t("asset_name")?,
-            routine_feature: t("routine_feature")?,
-            record_file: t("install_record_file")?,
-            engine_version_json: l("engine_version_json_args")?,
-        })
+    /// Every key, with the names of those the plugin lacks (each then reads as empty / 0): the caller decides which it needs.
+    fn load(s: &Settings) -> (Uc, Vec<String>) {
+        let missing = std::cell::RefCell::new(Vec::new());
+        let miss = |r: Result<String, String>| {
+            r.unwrap_or_else(|k| {
+                missing.borrow_mut().push(k);
+                String::new()
+            })
+        };
+        let t = |k: &str| miss(text(s, &format!("updater.{k}")));
+        let n = |k: &str| {
+            num(s, &format!("updater.{k}")).unwrap_or_else(|k| {
+                missing.borrow_mut().push(k);
+                0
+            })
+        };
+        let l = |k: &str| {
+            list(s, &format!("updater.{k}")).unwrap_or_else(|k| {
+                missing.borrow_mut().push(k);
+                Vec::new()
+            })
+        };
+        let c = Uc {
+            repo: t("repo"),
+            api_base: t("api_base"),
+            download_base: t("download_base"),
+            git_url: t("git_url"),
+            ch_stable: t("channel_stable"),
+            ch_dev: t("channel_dev"),
+            pre_stable: t("tag_prefix_stable"),
+            pre_dev: t("tag_prefix_dev"),
+            default_channel: t("default_channel"),
+            sums_asset: t("sums_asset"),
+            commit_asset: t("commit_asset"),
+            per_page: n("list_per_page"),
+            connect_s: n("connect_timeout_s"),
+            download_s: n("download_timeout_s"),
+            run_s: n("run_timeout_s").max(1),
+            git_s: n("git_timeout_s"),
+            live_s: n("go_live_timeout_s"),
+            max_bytes: n("max_download_bytes"),
+            auto_interval_s: n("auto_interval_s"),
+            selftest_s: n("launcher_selftest_timeout_s").max(1),
+            stale_lock_s: n("stale_lock_s"),
+            kill_grace: Duration::from_secs(n("kill_grace_s")),
+            poll: Duration::from_millis(n("poll_ms").max(1)),
+            restart_pause: Duration::from_millis(n("restart_pause_ms")),
+            status_tries: n("status_tries"),
+            log_max: n("log_max_bytes"),
+            log_keep: n("log_keep_lines") as usize,
+            excerpt_chars: n("excerpt_chars") as usize,
+            lock_dir: t("file_lock"),
+            log_file: t("file_log"),
+            checked_file: t("file_checked"),
+            installed_file: t("file_installed"),
+            tmp_prefix: t("tmp_prefix"),
+            prev_suffix: t("prev_suffix"),
+            kit_dir: t("kit_dir"),
+            kit_state: t("kit_state_file"),
+            kit_script: t("kit_script"),
+            kit_bundle: t("kit_bundle"),
+            kit_plugin: t("kit_bundle_plugin"),
+            kit_shell: t("kit_shell"),
+            sums_file: t("sums_file"),
+            lock_file: t("plugin_lock_file"),
+            tar_list: l("tar_list_cmd"),
+            tar_cat: l("tar_cat_cmd"),
+            tar_unpack: l("tar_unpack_cmd"),
+            curl_cmd: l("curl_cmd"),
+            curl_cmd_test: l("curl_cmd_test"),
+            wget_cmd: l("wget_cmd"),
+            attest_cmd: l("attest_cmd"),
+            attest_auth: l("attest_auth_cmd"),
+            git_init: l("git_init_cmd"),
+            git_fetch: l("git_fetch_cmd"),
+            git_archive: l("git_archive_cmd"),
+            engine_stop: t("engine_verb_stop"),
+            engine_serve: t("engine_verb_serve"),
+            engine_serve_args: l("engine_serve_args"),
+            engine_status: t("engine_verb_status"),
+            engine_version: t("engine_verb_version"),
+            member_engine: miss(text(s, "install.member_engine")),
+            member_hook: miss(text(s, "install.member_hook")),
+            plugin_dir_in_repo: t("plugin_dir_in_repo"),
+            setting_section: t("setting_section"),
+            setting_auto: l("setting_auto_words"),
+            words_on: l("words_on"),
+            arg_finish_restart: t("arg_finish_restart"),
+            engine_verb_update: t("engine_verb_update"),
+            flag_from_local: t("engine_flag_from_local"),
+            flag_source: t("engine_flag_source"),
+            flag_yes: t("engine_flag_yes"),
+            flag_force: t("engine_flag_force"),
+            flag_auto: t("engine_flag_auto"),
+            source_release: t("install_source_release"),
+            source_file: t("install_source_file"),
+            stage_dir: t("stage_dir"),
+            asset_name: t("asset_name"),
+            routine_feature: t("routine_feature"),
+            record_file: t("install_record_file"),
+            engine_version_json: l("engine_version_json_args"),
+            heal_flag: text(s, "updater.heal_flag").unwrap_or_default(),
+        };
+        let missing = missing.into_inner();
+        (c, missing)
     }
 }
+
+/// The first missing key a run of this kind needs (rollback: neither the network nor the install keys; `--from`: no network key).
+fn first_needed(missing: &[String], o: &Opt) -> Option<String> {
+    missing
+        .iter()
+        .find(|k| {
+            let net = NET_ONLY.contains(&k.as_str());
+            let inst = INSTALL_ONLY.contains(&k.as_str());
+            if o.rollback || o.finish_restart {
+                !net && !inst
+            } else if o.from.is_some() {
+                !net
+            } else {
+                true
+            }
+        })
+        .cloned()
+}
+
+/// Failure texts said after the update was undone: the failure record's state is `restored`.
+const RESTORED_KEYS: &[&str] = &[
+    "msg.updater_verification_failed",
+    "msg.updater_live_golive",
+    "msg.updater_rb_live_golive",
+];
 
 // ---- command line -------------------------------------------------------------------------------------------------------------
 
@@ -258,6 +362,8 @@ struct Opt {
     finish_restart: bool,
     check_release: bool,
     force: bool,
+    /// The session start's self-heal of a broken engine (D3): rollback to a proven previous engine, else the pinned release.
+    heal: bool,
 }
 
 fn parse(c: &Uc, args: &[String]) -> Result<Opt, String> {
@@ -287,6 +393,7 @@ fn parse(c: &Uc, args: &[String]) -> Result<Opt, String> {
             "--json" => {}
             "-h" | "--help" => o.help = true,
             x if x == c.arg_finish_restart => o.finish_restart = true,
+            x if !c.heal_flag.is_empty() && x == c.heal_flag => o.heal = true,
             other => return Err(other.to_string()),
         }
     }
@@ -408,6 +515,14 @@ struct U<'a> {
     smoke_version: String,
     keep_scratch: bool,
     limit: Duration,
+    /// Where an update is (the failure record's `phase`): target, smoke_defaults, routine, golive, rollback.
+    phase: &'static str,
+    /// The release this run installs (tag or file), for the failure record.
+    target: String,
+    /// The plugin roots the candidate was proven against (the failure record's `roots`).
+    roots: Vec<PathBuf>,
+    /// The failure record's settings (`None`: the plugin predates it, nothing is recorded).
+    fcfg: Option<crate::upfail::FailCfg>,
 }
 
 impl Drop for U<'_> {
@@ -449,6 +564,72 @@ impl U<'_> {
         limit: Duration,
     ) -> Ran {
         run_limited(argv, envs, out, limit, self.c.kill_grace, self.c.poll)
+    }
+
+    /// The installed engine's version line (`<bin> version` in a scratch state), empty when it does not answer one.
+    fn installed_version(&self) -> String {
+        if !self.tmp.is_dir() {
+            return String::new();
+        }
+        let ub = self.bin.clone();
+        let out = self.tmp.join("installed.out");
+        let st = self.tmp.join("state");
+        let (root, dirk) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
+        let envs = [
+            (root.as_str(), self.proot.as_path()),
+            (dirk.as_str(), st.as_path()),
+        ];
+        let argv = vec![ub.display().to_string(), self.c.engine_version.clone()];
+        if !ub.exists()
+            || !matches!(
+                self.run_in(&argv, &envs, Some(&out), self.limit),
+                Ran::Done(0)
+            )
+        {
+            return String::new();
+        }
+        fs::read_to_string(&out)
+            .ok()
+            .and_then(|t| t.lines().next().map(str::to_string))
+            .filter(|v| v.starts_with(|ch: char| ch.is_ascii_digit()))
+            .unwrap_or_default()
+    }
+
+    /// Record a failed automatic run (T-360 item 5): only an automatic run, only while this run holds the update lock. `wait` false
+    /// for a hold that is no failure (the plugin pin): the next automatic run may try at once.
+    fn record_failure(&self, reason_code: &str, detail: &str, state: &str, wait: bool) {
+        if !self.o.auto || !self.have_lock || self.o.dry {
+            return;
+        }
+        let Some(fc) = &self.fcfg else { return };
+        let mut f = serde_json::Map::new();
+        let channel = self.o.channel.clone().unwrap_or_default();
+        f.insert("channel".into(), channel.into());
+        f.insert("target".into(), self.target.clone().into());
+        f.insert("running".into(), self.installed_version().into());
+        f.insert("phase".into(), self.phase.into());
+        f.insert("reason_code".into(), reason_code.into());
+        f.insert("detail".into(), detail.into());
+        f.insert(
+            "roots".into(),
+            self.roots
+                .iter()
+                .map(|r| serde_json::Value::from(r.display().to_string()))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        f.insert("state".into(), state.into());
+        f.insert("log".into(), self.log.display().to_string().into());
+        fc.write(&self.dir, epoch_s(), f, wait);
+    }
+
+    /// A successful update: the failure record goes.
+    fn clear_failure(&self) {
+        if !self.o.dry
+            && let Some(fc) = &self.fcfg
+        {
+            fc.clear(&self.dir);
+        }
     }
 
     /// The state line of a failure that touched nothing.
@@ -515,6 +696,15 @@ impl U<'_> {
         for l in line.lines() {
             self.say(l);
         }
+        let state = if key == "msg.updater_restore_failed" {
+            "restore_failed"
+        } else if RESTORED_KEYS.contains(&key) {
+            "restored"
+        } else {
+            "unchanged"
+        };
+        let reason = key.strip_prefix("msg.updater_").unwrap_or(key);
+        self.record_failure(reason, &what, state, true);
         self.install_unlock();
         1
     }
@@ -823,6 +1013,371 @@ impl U<'_> {
     }
 }
 
+// ---- the plugin roots a swapped-in engine reads, their pins, and the load proof (T-360 items 1-3) --------------------------------
+
+/// The `version` an `ah-engine.lock` names.
+fn lock_version(lock: &Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(lock).ok()?).ok()?;
+    v.get("version")?
+        .as_str()
+        .filter(|x| x.starts_with(|c: char| c.is_ascii_digit()))
+        .map(str::to_string)
+}
+
+impl U<'_> {
+    fn home(&self) -> String {
+        std::env::var(self.s.text("env.home")).unwrap_or_default()
+    }
+
+    fn fill_home(&self, p: &str) -> String {
+        p.replace(&self.s.text("routine.home_token"), &self.home())
+    }
+
+    /// The plugin roots the engine's install routine keeps in step (its `resolve_roots`): `routine.env_roots` when set, else the
+    /// live hook commands' roots, the primary root, the registry entries and `routine.default_roots`.
+    fn routine_roots(&self, primary: &Path) -> Vec<PathBuf> {
+        let s = self.s;
+        if let Some(explicit) = env_nonempty(&s.text("routine.env_roots")) {
+            return explicit
+                .split(':')
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .collect();
+        }
+        let home = self.home();
+        let mut roots = Vec::new();
+        if let Ok(re) = regex::Regex::new(&s.text("routine.live_hook_root_rx")) {
+            let vars = s.list("routine.live_hook_home_vars");
+            let vars: Vec<&str> = vars.iter().map(String::as_str).collect();
+            let root_of = |w: &str| {
+                re.captures(w)
+                    .and_then(|c| c.get(1))
+                    .map(|m| m.as_str().to_string())
+            };
+            let tilde = s.text("routine.live_hook_tilde");
+            let marker = s.text("routine.live_hook_marker");
+            let words = ah_installrec::Words {
+                home_vars: &vars,
+                tilde: &tilde,
+                root_of: &root_of,
+                marker: &marker,
+            };
+            let key = s.text("routine.live_hook_command_key");
+            let depth = u8::try_from(s.num("routine.live_hook_depth")).unwrap_or(0);
+            for f in s.list("routine.live_hook_files") {
+                let Some(v) = fs::read_to_string(self.fill_home(&f))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                else {
+                    continue;
+                };
+                let mut stack = vec![&v];
+                while let Some(n) = stack.pop() {
+                    match n {
+                        serde_json::Value::Object(o) => {
+                            for (k, c) in o {
+                                match c.as_str() {
+                                    Some(cmd) if *k == key => {
+                                        let mut bad = Vec::new();
+                                        ah_installrec::command_roots(
+                                            cmd, &home, &words, depth, &mut roots, &mut bad,
+                                        );
+                                    }
+                                    _ => stack.push(c),
+                                }
+                            }
+                        }
+                        serde_json::Value::Array(a) => stack.extend(a),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let primary = env_nonempty(&s.text("routine.env_primary_root"))
+            .map_or_else(|| primary.to_path_buf(), PathBuf::from);
+        roots.push(primary);
+        if let Some(v) = fs::read_to_string(self.fill_home(&s.text("routine.installed_json")))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        {
+            let reg = v.get("plugins").unwrap_or(&v);
+            roots.extend(
+                reg.get(s.text("routine.plugin_key"))
+                    .and_then(|x| x.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.get("installPath").and_then(|p| p.as_str()))
+                    .map(PathBuf::from),
+            );
+        }
+        roots.extend(
+            s.list("routine.default_roots")
+                .iter()
+                .map(|r| PathBuf::from(self.fill_home(r))),
+        );
+        roots
+    }
+
+    /// The root the install record names (it moves only on an owner's update, #1272).
+    fn record_root(&self) -> Option<PathBuf> {
+        let rec =
+            fs::read_to_string(crate::install::record_dir(&self.dir).join(&self.c.record_file))
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())?;
+        rec.get(crate::builtin::INSTALL_RECORD_ROOT_FIELD)?
+            .as_str()
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+    }
+
+    /// The root the running daemon's defaults snapshot cache was written for.
+    fn cache_root(&self) -> Option<PathBuf> {
+        let name = self.s.text("updater.cache_file");
+        if name.is_empty() {
+            return None;
+        }
+        let head = fs::read_to_string(self.dir.join(name)).ok()?;
+        let field = usize::try_from(self.s.num("updater.cache_root_field")).ok()?;
+        head.lines()
+            .next()?
+            .split('\t')
+            .nth(field)
+            .filter(|p| p.starts_with('/'))
+            .map(PathBuf::from)
+    }
+
+    /// Every plugin root the engine may read its defaults from after the swap, usable (holding a defaults index), each once.
+    /// `newplug`: the tree a live-kit install puts into the live roots; it replaces them, so only roots outside them stay.
+    fn defaults_roots(&self, newplug: Option<&Path>) -> Vec<PathBuf> {
+        let kit_root = self.kit_plugin_root();
+        let routine = self.routine_roots(&kit_root);
+        let others = [
+            Some(self.proot.clone()),
+            self.record_root(),
+            self.cache_root(),
+        ];
+        let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut all: Vec<PathBuf> = Vec::new();
+        match newplug {
+            Some(np) => {
+                all.push(np.to_path_buf());
+                let replaced: Vec<PathBuf> = routine
+                    .iter()
+                    .chain(std::iter::once(&kit_root))
+                    .map(|p| canon(p))
+                    .collect();
+                all.extend(
+                    others
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| !replaced.contains(&canon(p))),
+                );
+            }
+            None => {
+                all.push(kit_root);
+                all.extend(others.into_iter().flatten());
+                all.extend(routine);
+            }
+        }
+        let mut seen = Vec::new();
+        all.retain(|r| {
+            let k = canon(r);
+            let fresh = !seen.contains(&k);
+            seen.push(k);
+            fresh && crate::install::has_defaults_index(r)
+        });
+        all
+    }
+
+    /// The lowest engine version the given roots pin (`None`: no root carries a pin).
+    fn cap(&self, roots: &[PathBuf]) -> Option<String> {
+        let floor = self.s.text("launcher.legacy_scheme_floor");
+        roots
+            .iter()
+            .filter_map(|r| lock_version(&r.join(&self.c.lock_file)))
+            .reduce(|a, b| {
+                if crate::compat::component_cmp(&floor, &b, &a) == Some(std::cmp::Ordering::Less) {
+                    b
+                } else {
+                    a
+                }
+            })
+    }
+
+    /// Run `engine`'s scoped install check against each root, in a scratch state directory: the candidate must load every root's
+    /// defaults before anything is swapped (`version` answers without defaults, so the smoke test cannot tell). `Err((root, why))`.
+    fn prove(&self, engine: &Path, roots: &[PathBuf]) -> Result<(), (PathBuf, String)> {
+        for (i, root) in roots.iter().enumerate() {
+            let st = self.tmp.join(format!("proof-state-{i}"));
+            let out = self.tmp.join(format!("proof-{i}.out"));
+            let _ = fs::create_dir_all(&st);
+            if !crate::install::verify_install(self.s, engine, root, &st, &out) {
+                let text = fs::read_to_string(&out).unwrap_or_default();
+                let why: String = text
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .next_back()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(self.c.excerpt_chars)
+                    .collect();
+                return Err((root.clone(), why));
+            }
+        }
+        Ok(())
+    }
+
+    /// Does this engine binary list `feature` in `version --json`?
+    fn has_feature(&self, engine: &Path, feature: &str) -> bool {
+        if feature.is_empty() || !engine.is_file() {
+            return false;
+        }
+        let out = self.tmp.join("features.out");
+        let st = self.tmp.join("state");
+        let (root, dirk) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
+        let envs = [
+            (root.as_str(), self.proot.as_path()),
+            (dirk.as_str(), st.as_path()),
+        ];
+        let mut argv = vec![engine.display().to_string()];
+        argv.extend(self.c.engine_version_json.iter().cloned());
+        matches!(
+            self.run_in(&argv, &envs, Some(&out), self.limit),
+            Ran::Done(0)
+        ) && fs::read_to_string(&out)
+            .ok()
+            .and_then(|t| {
+                serde_json::from_str::<serde_json::Value>(t.lines().next().unwrap_or_default()).ok()
+            })
+            .is_some_and(|v| {
+                v["features"]
+                    .as_array()
+                    .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(feature)))
+            })
+    }
+
+    /// The routine's caller-held lock flags, when `engine` takes them (`routine_handoff`) and the plugin names them.
+    fn lock_held_args(&self, engine: &Path) -> Vec<String> {
+        let flag = self.s.text("routine.flag_lock_held");
+        if flag.is_empty()
+            || !self.have_lock
+            || !self.has_feature(engine, &self.s.text("updater.routine_handoff_feature"))
+        {
+            return Vec::new();
+        }
+        vec![flag, self.lockdir.display().to_string()]
+    }
+
+    /// Fetch the plugin directory of `refname` (a dev commit or a plugin release tag) from the repository into the scratch directory.
+    fn fetch_plugin(&mut self, refname: &str, channel: &str) -> Result<PathBuf, i32> {
+        let dir = self.dir.clone();
+        let commit = refname.to_string();
+        let channel = channel.to_string();
+        let have = crate::install::on_path;
+        if !self.c.git_init.first().is_some_and(|p| have(p)) {
+            return Err(self.fail("msg.updater_no_git", &[("channel", &channel)]));
+        }
+        if !self.c.tar_unpack.first().is_some_and(|p| have(p)) {
+            return Err(self.fail("msg.updater_no_tar", &[]));
+        }
+        let g = self.tmp.join("git");
+        let srcdir = self.tmp.join("src");
+        let _ = fs::create_dir_all(&g);
+        let _ = fs::create_dir_all(&srcdir);
+        let gs = g.display().to_string();
+        if !matches!(
+            self.run_in(
+                &subst(&self.c.git_init, &[("dir", &gs)]),
+                &[],
+                None,
+                self.limit
+            ),
+            Ran::Done(0)
+        ) {
+            return Err(self.fail(
+                "msg.updater_git_init",
+                &[("dir", &gs), ("state", &dir.display().to_string())],
+            ));
+        }
+        let out = self.tmp.join("git.out");
+        let prompt = self.s.text("updater.git_noprompt_env");
+        let envs = [(prompt.as_str(), Path::new("0"))];
+        if !matches!(
+            self.run_in(
+                &subst(
+                    &self.c.git_fetch,
+                    &[("dir", &gs), ("url", &self.c.git_url), ("commit", &commit)]
+                ),
+                &envs,
+                Some(&out),
+                Duration::from_secs(self.c.git_s)
+            ),
+            Ran::Done(0)
+        ) {
+            self.tail_to_stderr(&out, 3);
+            return Err(self.fail(
+                "msg.updater_git_fetch",
+                &[
+                    ("commit", &commit),
+                    ("url", &self.c.git_url.clone()),
+                    ("channel", &channel),
+                ],
+            ));
+        }
+        let tarf = self.tmp.join("plugin.tar");
+        let (ts, ss) = (tarf.display().to_string(), srcdir.display().to_string());
+        let ok = matches!(
+            self.run_in(
+                &subst(
+                    &self.c.git_archive,
+                    &[
+                        ("dir", &gs),
+                        ("out", &ts),
+                        ("path", &self.c.plugin_dir_in_repo)
+                    ]
+                ),
+                &[],
+                None,
+                self.limit
+            ),
+            Ran::Done(0)
+        ) && matches!(
+            self.run_in(
+                &subst(&self.c.tar_unpack, &[("archive", &ts), ("dest", &ss)]),
+                &[],
+                None,
+                self.limit
+            ),
+            Ran::Done(0)
+        );
+        if !ok {
+            return Err(self.fail(
+                "msg.updater_git_archive",
+                &[
+                    ("path", &self.c.plugin_dir_in_repo.clone()),
+                    ("commit", &commit),
+                    ("channel", &channel),
+                ],
+            ));
+        }
+        let np = srcdir.join(&self.c.plugin_dir_in_repo);
+        if !np.join("engine/defaults/index.toml").is_file() {
+            return Err(self.fail(
+                "msg.updater_plugin_incomplete",
+                &[("commit", &commit), ("channel", &channel)],
+            ));
+        }
+        self.say(&self.m(
+            "msg.updater_plugin_fetched",
+            &[
+                ("commit", &commit),
+                ("path", &self.c.plugin_dir_in_repo.clone()),
+            ],
+        ));
+        Ok(np)
+    }
+}
+
 /// `ah-hook update ...`. Exit 0 done / current / nothing to do, 1 failed, 2 usage, 3 --yes needed.
 pub fn run(
     s: &Settings,
@@ -832,13 +1387,7 @@ pub fn run(
     args: &[String],
 ) -> i32 {
     crate::limits::restore_cpu_limit(); // a maintenance verb, not a hook call
-    let c = match Uc::load(s) {
-        Ok(c) => c,
-        Err(key) => {
-            crate::util::say(&s.msg("msg.launcher_update_no_settings", &[("key", &key)]));
-            return 1;
-        }
-    };
+    let (c, missing) = Uc::load(s);
     let test = env_nonempty(&s.text("launcher.test_flag_env")).is_some_and(|v| v == "1");
     let o = match parse(&c, args) {
         Ok(o) => o,
@@ -855,6 +1404,10 @@ pub fn run(
     if o.help {
         let _ = writeln!(std::io::stdout(), "{}", s.text("msg.updater_help"));
         return 0;
+    }
+    if let Some(key) = first_needed(&missing, &o) {
+        crate::util::say(&s.msg("msg.launcher_update_no_settings", &[("key", &key)]));
+        return 1;
     }
     let knob = |k: &str| -> Option<String> {
         if test {
@@ -897,6 +1450,10 @@ pub fn run(
         smoke_version: String::new(),
         keep_scratch: false,
         limit,
+        phase: "target",
+        target: String::new(),
+        roots: Vec::new(),
+        fcfg: crate::upfail::FailCfg::load(s),
         c,
         o,
     };
@@ -923,6 +1480,10 @@ impl U<'_> {
         if self.o.auto && self.o.force {
             return self.usage_err("msg.updater_usage_auto_force", &[]);
         }
+        // the heal is an automatic form: it honours the setting and the failure backoff, never the daily limit
+        if self.o.heal {
+            self.o.auto = true;
+        }
         // ---- auto mode: setting + daily limit
         if self.o.auto {
             let setting = self.auto_setting(base);
@@ -943,11 +1504,27 @@ impl U<'_> {
                 return 0;
             }
             let now = epoch_s();
+            // a failed automatic update waits out its backoff (update_failure.*); an owner's run ignores it
+            if let Some(next) = self
+                .fcfg
+                .as_ref()
+                .and_then(|fc| fc.wait_until(&self.dir, now))
+            {
+                if self.o.dry {
+                    self.say(&self.m(
+                        "msg.updater_dry_auto_backoff",
+                        &[("seconds", &next.saturating_sub(now).to_string())],
+                    ));
+                }
+                return 0;
+            }
             let last: u64 = fs::read_to_string(self.dir.join(&self.c.checked_file))
                 .ok()
                 .and_then(|t| t.trim().parse().ok())
                 .unwrap_or(0);
-            if now > 0 && now.saturating_sub(last) < self.c.auto_interval_s {
+            if self.o.heal {
+                // the heal runs when the engine is down, whenever that is
+            } else if now > 0 && now.saturating_sub(last) < self.c.auto_interval_s {
                 if !self.o.dry {
                     return 0;
                 }
@@ -1033,6 +1610,9 @@ impl U<'_> {
         if self.o.check_release {
             return self.check_release();
         }
+        if self.o.heal {
+            return self.heal(base);
+        }
         if self.o.rollback {
             return self.rollback();
         }
@@ -1041,6 +1621,32 @@ impl U<'_> {
             crate::install::link_installed(self.s, &self.dir, &[&self.bin, &self.hook_bin]);
         }
         status
+    }
+
+    /// T-360 item 8: the session start found the engine missing, down or unable to load its defaults. An engine that proves every
+    /// root stays; else the kept previous engine comes back when it proves them; else the newest stable release the roots allow goes in.
+    fn heal(&mut self, _base: &Path) -> i32 {
+        self.phase = "heal";
+        self.roots = self.defaults_roots(None);
+        let roots = self.roots.clone();
+        let bin = self.bin.clone();
+        if bin.is_file() && self.prove(&bin, &roots).is_ok() {
+            self.clear_failure();
+            return 0;
+        }
+        let prev = self.prev_of(&bin);
+        if !self.live && prev.is_file() && self.prove(&prev, &roots).is_ok() {
+            self.phase = "rollback";
+            let status = self.rollback();
+            if status == 0 {
+                self.clear_failure();
+            }
+            return status;
+        }
+        // the release goes in even at the running version or below it: what runs is broken
+        self.o.channel = Some(self.c.ch_stable.clone());
+        self.o.force = true;
+        self.update()
     }
 
     fn live_select(&self) -> String {
@@ -1099,7 +1705,7 @@ impl U<'_> {
             return Err(deploy);
         }
         let tree = bundle.join(&self.c.kit_plugin);
-        let argv = self.live_argv(
+        let mut argv = self.live_argv(
             if restoring {
                 "updater.live_restore_cmd"
             } else {
@@ -1112,6 +1718,8 @@ impl U<'_> {
                 ("deploy", &deploy.display().to_string()),
             ],
         );
+        // this run holds the update lock: a routine that takes the update lock itself is told so
+        argv.extend(self.lock_held_args(engine));
         let root_env = self.s.text("env.plugin_root");
         let state_env = self.s.text("env.dir");
         let primary_env = self.s.text("routine.env_primary_root");
@@ -1160,13 +1768,18 @@ impl U<'_> {
         deploy: &Path,
         out: &Path,
     ) -> bool {
-        let argv = self.live_argv(
+        // T-360 item 4: no deploy directory or journal means the transaction never deployed anything: nothing to undo
+        if deploy.as_os_str().is_empty() || fs::symlink_metadata(deploy).is_err() {
+            return true;
+        }
+        let mut argv = self.live_argv(
             "updater.live_rollback_cmd",
             &[
                 ("engine", &engine.display().to_string()),
                 ("deploy", &deploy.display().to_string()),
             ],
         );
+        argv.extend(self.lock_held_args(engine));
         let root_env = self.s.text("env.plugin_root");
         let state_env = self.s.text("env.dir");
         let tree = self.kit_plugin_root();
@@ -1814,7 +2427,9 @@ impl U<'_> {
         let mut tag = String::new();
         let src_label;
         let channel = self.o.channel.clone();
+        let mut early_plug: Option<PathBuf> = None;
         if let Some(from) = self.o.from.clone() {
+            self.target = from.display().to_string();
             let base = from
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -1948,9 +2563,85 @@ impl U<'_> {
             tag = t;
             if channel == self.c.ch_stable {
                 want_version = tag[self.c.pre_stable.len()..].to_string();
+                // a live kit puts the newest plugin release live with the engine: that tree's pin sets the target (T-360 item 2)
+                if self.live && !self.o.no_plugin {
+                    let pprefix = self.s.text("updater.tag_prefix_plugin");
+                    let ptag = (!pprefix.is_empty())
+                        .then(|| {
+                            fs::read_to_string(&list)
+                                .ok()
+                                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                        })
+                        .flatten()
+                        .and_then(|v| {
+                            v.as_array()?
+                                .iter()
+                                .filter_map(|r| r.get("tag_name").and_then(|t| t.as_str()))
+                                .find(|t| {
+                                    t.strip_prefix(pprefix.as_str()).is_some_and(|rest| {
+                                        rest.starts_with(|ch: char| ch.is_ascii_digit())
+                                            && rest.chars().all(|ch| {
+                                                ch.is_ascii_alphanumeric()
+                                                    || matches!(ch, '.' | '_' | '-')
+                                            })
+                                    })
+                                })
+                                .map(str::to_string)
+                        });
+                    let Some(ptag) = ptag else {
+                        return self.fail(
+                            "msg.updater_no_plugin_tag",
+                            &[("prefix", &pprefix), ("repo", &self.c.repo.clone())],
+                        );
+                    };
+                    match self.fetch_plugin(&ptag, &channel) {
+                        Ok(np) => early_plug = Some(np),
+                        Err(code) => return code,
+                    }
+                }
+                // the target is no newer than the lowest engine version any plugin root it will read pins (T-360 item 1)
+                self.roots = self.defaults_roots(early_plug.as_deref());
+                let cap_on = self
+                    .s
+                    .shipped("updater.cap_on")
+                    .and_then(toml::Value::as_integer)
+                    .is_some_and(|v| v != 0);
+                let floor = self.s.text("launcher.legacy_scheme_floor");
+                if cap_on
+                    && let Some(cap) = self.cap(&self.roots.clone())
+                    && crate::compat::component_cmp(&floor, &want_version, &cap)
+                        == Some(std::cmp::Ordering::Greater)
+                {
+                    let pin = self.m(
+                        "msg.updater_skip_plugin_pin",
+                        &[("latest", &want_version), ("pinned", &cap)],
+                    );
+                    for l in pin.lines() {
+                        self.say(l);
+                    }
+                    let running = self.installed_version();
+                    if !self.o.heal
+                        && !running.is_empty()
+                        && crate::compat::component_cmp(&floor, &running, &cap)
+                            != Some(std::cmp::Ordering::Less)
+                    {
+                        // already at the pin: a hold, not a failure; the session start says it until the plugin moves
+                        self.target = tag.clone();
+                        self.record_failure(
+                            "skip_plugin_pin",
+                            pin.lines().next().unwrap_or_default(),
+                            "unchanged",
+                            false,
+                        );
+                        return 0;
+                    }
+                    tag = format!("{}{cap}", self.c.pre_stable);
+                    want_version = cap;
+                }
             }
+            self.target = tag.clone();
             // an automatic update never replaces a local or hand-installed build with a release that is not strictly newer
-            if self.o.auto && self.auto_not_newer(&channel, &want_version, &tag) {
+            if self.o.auto && !self.o.heal && self.auto_not_newer(&channel, &want_version, &tag) {
                 return 0;
             }
             let asset = fill(
@@ -2297,111 +2988,30 @@ impl U<'_> {
                         ],
                     );
                 }
-                let have = crate::install::on_path;
-                if !self.c.git_init.first().is_some_and(|p| have(p)) {
-                    return self.fail("msg.updater_no_git", &[("channel", &channel)]);
+                match self.fetch_plugin(&commit, &channel) {
+                    Ok(np) => newplug = Some(np),
+                    Err(code) => return code,
                 }
-                if !self.c.tar_unpack.first().is_some_and(|p| have(p)) {
-                    return self.fail("msg.updater_no_tar", &[]);
-                }
-                let g = self.tmp.join("git");
-                let srcdir = self.tmp.join("src");
-                let _ = fs::create_dir_all(&g);
-                let _ = fs::create_dir_all(&srcdir);
-                let gs = g.display().to_string();
-                if !matches!(
-                    self.run_in(
-                        &subst(&self.c.git_init, &[("dir", &gs)]),
-                        &[],
-                        None,
-                        self.limit
-                    ),
-                    Ran::Done(0)
-                ) {
-                    return self.fail(
-                        "msg.updater_git_init",
-                        &[("dir", &gs), ("state", &dir.display().to_string())],
-                    );
-                }
-                let out = self.tmp.join("git.out");
-                let prompt = self.s.text("updater.git_noprompt_env");
-                let envs = [(prompt.as_str(), Path::new("0"))];
-                if !matches!(
-                    self.run_in(
-                        &subst(
-                            &self.c.git_fetch,
-                            &[("dir", &gs), ("url", &self.c.git_url), ("commit", &commit)]
-                        ),
-                        &envs,
-                        Some(&out),
-                        Duration::from_secs(self.c.git_s)
-                    ),
-                    Ran::Done(0)
-                ) {
-                    self.tail_to_stderr(&out, 3);
-                    return self.fail(
-                        "msg.updater_git_fetch",
-                        &[
-                            ("commit", &commit),
-                            ("url", &self.c.git_url.clone()),
-                            ("channel", &channel),
-                        ],
-                    );
-                }
-                let tarf = self.tmp.join("plugin.tar");
-                let (ts, ss) = (tarf.display().to_string(), srcdir.display().to_string());
-                let ok = matches!(
-                    self.run_in(
-                        &subst(
-                            &self.c.git_archive,
-                            &[
-                                ("dir", &gs),
-                                ("out", &ts),
-                                ("path", &self.c.plugin_dir_in_repo)
-                            ]
-                        ),
-                        &[],
-                        None,
-                        self.limit
-                    ),
-                    Ran::Done(0)
-                ) && matches!(
-                    self.run_in(
-                        &subst(&self.c.tar_unpack, &[("archive", &ts), ("dest", &ss)]),
-                        &[],
-                        None,
-                        self.limit
-                    ),
-                    Ran::Done(0)
-                );
-                if !ok {
-                    return self.fail(
-                        "msg.updater_git_archive",
-                        &[
-                            ("path", &self.c.plugin_dir_in_repo.clone()),
-                            ("commit", &commit),
-                            ("channel", &channel),
-                        ],
-                    );
-                }
-                let np = srcdir.join(&self.c.plugin_dir_in_repo);
-                if !np.join("engine/defaults/index.toml").is_file() {
-                    return self.fail(
-                        "msg.updater_plugin_incomplete",
-                        &[("commit", &commit), ("channel", &channel)],
-                    );
-                }
-                self.say(&self.m(
-                    "msg.updater_plugin_fetched",
-                    &[
-                        ("commit", &commit),
-                        ("path", &self.c.plugin_dir_in_repo.clone()),
-                    ],
-                ));
-                newplug = Some(np);
             } else {
                 self.say(&self.m("msg.updater_plugin_not_synced", &[]));
             }
+        }
+        if early_plug.is_some() {
+            newplug = early_plug;
+        }
+
+        // ---- load proof: the candidate must load the defaults of every plugin root it will read, before anything is swapped
+        // (T-360 item 3; `version` answers without defaults, so the smoke test above cannot tell)
+        self.phase = "smoke_defaults";
+        if self.roots.is_empty() {
+            self.roots = self.defaults_roots(newplug.as_deref());
+        }
+        if let Err((root, why)) = self.prove(&new_engine, &self.roots.clone()) {
+            let why = format!("{}: {why}", root.display());
+            return self.fail(
+                "msg.updater_defaults_proof_failed",
+                &[("version", &self.smoke_version.clone()), ("why", &why)],
+            );
         }
 
         if self.o.dry {
@@ -2556,9 +3166,28 @@ impl U<'_> {
             make_exec(&sh);
         }
         // the engine that runs the routine: the new one when it has it, else the installed one; with neither, the caller installs itself
-        let runner = [staged_engine.clone(), self.bin.clone()]
+        let mut runner = [staged_engine.clone(), self.bin.clone()]
             .into_iter()
             .find(|e| self.has_routine(e))?;
+        self.phase = "routine";
+        let mut stage = stage;
+        // T-360 item 6: a detached routine outlives this process, whose scratch directory (and lock) go when it returns. The stage
+        // moves out of the scratch directory first; a routine that takes the hand-off also gets the update lock and removes both.
+        let prefix = self.s.text("routine.handoff_stage_prefix");
+        let handoff_flag = self.s.text("routine.flag_handoff");
+        let mut handoff = false;
+        if self.o.auto && !prefix.is_empty() {
+            let kept = self.dir.join(format!("{prefix}{}", std::process::id()));
+            let _ = fs::remove_dir_all(&kept); // keep: a stage this pid left in an earlier life, never another run's
+            if fs::rename(&stage, &kept).is_ok() {
+                if runner.starts_with(&stage) {
+                    runner = kept.join(&self.c.member_engine);
+                }
+                stage = kept;
+                handoff = !handoff_flag.is_empty()
+                    && self.has_feature(&runner, &self.s.text("updater.routine_handoff_feature"));
+            }
+        }
         let mut cmd = Command::new(&runner);
         cmd.arg(&self.c.engine_verb_update)
             .arg(&self.c.flag_from_local)
@@ -2571,9 +3200,14 @@ impl U<'_> {
         if self.o.force {
             cmd.arg(&self.c.flag_force);
         }
+        // the routine takes the update lock itself unless told this run holds it
+        cmd.args(self.lock_held_args(&runner));
         if self.o.auto {
             // an automatic run never moves the install record's plugin root (#1272), whoever started it
             cmd.arg(&self.c.flag_auto);
+            if handoff {
+                cmd.arg(&handoff_flag);
+            }
             // the job runs under the daemon being replaced: the routine finishes detached, its output goes to the update log
             let log = fs::OpenOptions::new()
                 .create(true)
@@ -2585,7 +3219,14 @@ impl U<'_> {
                 Some((out, err)) => cmd.stdout(out).stderr(err),
                 None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
             };
-            cmd.spawn().ok()?;
+            if cmd.spawn().is_err() {
+                let _ = fs::remove_dir_all(&stage); // keep: the stage this run moved out, which no routine was started on
+                return None;
+            }
+            if handoff {
+                // the routine owns the lock and the stage now, and releases both when it is done
+                self.have_lock = false;
+            }
             self.say(&self.m(
                 "msg.updater_routine_scheduled",
                 &[("log", &self.log.display().to_string())],
@@ -2594,7 +3235,11 @@ impl U<'_> {
         }
         // the routine's own lines are the report; the update lock and scratch stay ours until it is done
         let status = cmd.status().ok()?;
-        status.code().or(Some(1))
+        let code = status.code().unwrap_or(1);
+        if code == 0 {
+            self.clear_failure();
+        }
+        Some(code)
     }
 
     /// Automatic updates only: true (after saying why) when the release is not strictly newer than what runs, and what runs is a
@@ -2652,32 +3297,7 @@ impl U<'_> {
     /// Does this engine binary advertise the install routine (`version --json` lists `routine_feature`)? An older build does not, and
     /// its `update` verb is a different command that must never be handed these arguments.
     fn has_routine(&self, engine: &Path) -> bool {
-        if !engine.is_file() {
-            return false;
-        }
-        let out = self.tmp.join("features.out");
-        let st = self.tmp.join("state");
-        let (root, dirk) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
-        let envs = [
-            (root.as_str(), self.proot.as_path()),
-            (dirk.as_str(), st.as_path()),
-        ];
-        let mut argv = vec![engine.display().to_string()];
-        argv.extend(self.c.engine_version_json.iter().cloned());
-        matches!(
-            self.run_in(&argv, &envs, Some(&out), self.limit),
-            Ran::Done(0)
-        ) && fs::read_to_string(&out)
-            .ok()
-            .and_then(|t| {
-                serde_json::from_str::<serde_json::Value>(t.lines().next().unwrap_or_default()).ok()
-            })
-            .is_some_and(|v| {
-                v["features"].as_array().is_some_and(|f| {
-                    f.iter()
-                        .any(|x| x.as_str() == Some(self.c.routine_feature.as_str()))
-                })
-            })
+        self.has_feature(engine, &self.c.routine_feature)
     }
 
     /// `--check-release`: one JSON line about the latest release of the channel (the engine has no network code, so `update --check
@@ -2980,9 +3600,20 @@ impl U<'_> {
             self.tail_to_stderr(&out, self.c.excerpt_chars);
             self.tail_to_stderr(&doctor_out, self.c.excerpt_chars);
             let rollback_out = self.tmp.join("undo.out");
+            // T-360 item 4: the undo runs on the engine that was installed, against the set-aside tree it loads (the new engine may
+            // be the one that cannot load the settings); with no saved engine the new one tries
+            let saved = self
+                .tmp
+                .join(self.prev_of(&bin).file_name().unwrap_or_default());
+            let (undo_engine, undo_root) = if engine_existed && saved.is_file() {
+                (saved, aside.join(&self.c.kit_plugin))
+            } else {
+                (new_engine.to_path_buf(), runtime_root.clone())
+            };
+            self.phase = "golive";
             let roots_restored = self.rollback_live_roots(
-                new_engine,
-                &runtime_root,
+                &undo_engine,
+                &undo_root,
                 deploy.as_ref().unwrap_or_else(|journal| journal),
                 &rollback_out,
             );

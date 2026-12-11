@@ -214,6 +214,10 @@ value = "daemon.run"
 doc = "Holds the recent session ids (see launcher.notice_sessions_max) that already got the engine-unreachable notice, so the notice is shown once per session."
 value = "unreachable.notice"
 
+[files.launcher_update_failed_notice]
+doc = "Holds the recent session ids that already got the failed-automatic-update notice (msg.update_failed_notice), so it is shown once per session."
+value = "update-failed.notice"
+
 [files.launcher_stale_notice]
 doc = "Holds the session id that already got the stale-engine notice (the installed engine is older than the plugin's pin), so the notice is shown once per session (the next session overwrites it)."
 value = "stale-engine.notice"
@@ -3139,6 +3143,38 @@ value = "previous cache cleanup failed: {why}"
 [updater.rollback_native_skipped]
 doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
 value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
+
+[updater.heal_flag]
+doc = "Flag of the launcher's update verb that heals a missing, down or broken engine (T-360): keep an engine that loads every plugin root's settings, else restore the kept previous engine, else install the newest stable release the plugin roots pin. An automatic form: it honours engine.autoUpdate and the failure backoff. Empty: no heal."
+value = "--heal"
+
+[updater.heal_on]
+doc = "1: a session start that finds the engine missing, down or unable to load its settings starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). 0: off. A launcher whose plugin lacks this key does not heal."
+value = 1
+
+[updater.cap_on]
+doc = "1: a stable update installs no engine newer than the lowest version any plugin root it will read pins (ah-engine.lock), so the new engine always loads their settings. 0: off. A plugin without this key: off."
+value = 1
+
+[updater.tag_prefix_plugin]
+doc = "Prefix of the plugin's own release tags (followed by a digit). A live-kit stable update puts the newest such release live with the engine, and its pin sets the engine target."
+value = "v"
+
+[updater.cache_file]
+doc = "Defaults snapshot cache in the state directory; its first line names the plugin root the running daemon reads (tab-separated). Empty: not read."
+value = "defaults.cache"
+
+[updater.cache_root_field]
+doc = "Index (from 0) of the plugin-root field in the first tab-separated line of updater.cache_file."
+value = 3
+
+[updater.routine_handoff_feature]
+doc = "Feature an engine lists in `version --json` when its install routine takes the caller's update lock (routine.flag_lock_held) and the detached hand-off (routine.flag_handoff)."
+value = "routine_handoff"
+
+[updater.failure_retry_cmd]
+doc = "The command the failed-update session notice gives to retry by hand. Placeholders: {hook} (the ah-hook path), {channel}."
+value = "{hook} update --channel {channel}"
 
 # ---- failed automatic update (shared by the updater and the session-start notice) ------------------------
 
