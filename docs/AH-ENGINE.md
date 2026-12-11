@@ -1501,6 +1501,7 @@ Files:
 | `command.toml` | every table, pattern and limit of the command check (heavy verbs and patterns, light exceptions, wrapper grammar, cloud CLI grammars, write-scan markers, the defer triggers) |
 | `commands.toml` | the command registry data |
 | `claim_evidence.toml` | the claim-evidence guard: its two switches, claim and push patterns, the evidence commands, the hold texts and the `block`/`log` mode |
+| `cm_workers.toml` | Code Mode workers: where the per-worker records live (`cm.state_dir`), the env hint naming the current worker (`cm.env_worker`) and the closed-state name, so a standalone clone that is really a worker is never taken for the Primary of its own checkout |
 | `reply_length.toml` | the R-style reply-length guard: its switch and two limits, the allowances for code and tables, the detail patterns, the form (`block` or `note`), the texts and the `reply_style_*` metrics |
 | `pair_rule.toml` | R-pair (`task-pair-guard`): the switches `guards.pairRule` and `guards.pairRuleByTaskId`, the limits, the counter label texts, the message texts and the three `pair_rule_*` counters |
 | `push_cadence.toml` | `push-cadence`: the five switches, the thresholds, the branch rate rules and denylist, the test globs, the bucket bounds, the message texts and the five `push_cadence_*` counters |
