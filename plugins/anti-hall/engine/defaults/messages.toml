@@ -1206,6 +1206,10 @@ value = "dry run: the last automatic update failed; the next try is in {seconds}
 doc = "A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}."
 value = "no plugin release (tag {prefix}<version>) found in {repo}\nnothing was changed\nrun this again later, or update with --channel dev"
 
+[msg.updater_heal_no_downgrade]
+doc = "The heal would install the plugin roots' pinned engine below the running one, and the install routine cannot take the narrow downgrade permission (routine.flag_allow_downgrade); the heal never forces. Placeholders: {running}, {pinned}, {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings, and its install routine cannot go down from {running} to the pinned {pinned} without forcing\n{unchanged}; nothing was installed\nupdate the plugin, or run the stable-channel update by hand with --force"
+
 [msg.updater_heal_dev_none]
 doc = "The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step."
 value = "the engine cannot load the plugin's settings and no kept previous engine can\n{unchanged}; nothing was installed (the {channel} channel is never moved to stable)\nrun the update on the {channel} channel by hand, or update the plugin"

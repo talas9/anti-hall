@@ -3237,6 +3237,10 @@ value = "defaults.cache"
 doc = "Index (from 0) of the plugin-root field in the first tab-separated line of updater.cache_file."
 value = 3
 
+[updater.routine_allow_downgrade_feature]
+doc = "Feature an engine lists in `version --json` when its install routine takes routine.flag_allow_downgrade <version>: it lifts only the downgrade refusal, for that exact version (the heal's plugin-root pin), keeping the dirty and mismatch refusals that --force would also lift. Without it the heal never installs below the running version through the routine; it records the failure instead."
+value = "routine_allow_downgrade"
+
 [updater.routine_handoff_feature]
 doc = "Feature an engine lists in `version --json` when its install routine takes the caller's update lock (routine.flag_lock_held) and the detached hand-off (routine.flag_handoff)."
 value = "routine_handoff"

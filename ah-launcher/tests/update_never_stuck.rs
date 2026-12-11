@@ -625,3 +625,50 @@ fn the_heal_skips_while_the_installer_runs() {
     assert_eq!(version_of(&bin), "2.0.0", "{out}");
     assert!(!boot.exists(), "released after the heal: {out}");
 }
+
+/// P2-b: the heal never forces. Below the running version it asks the install routine only for the narrow downgrade permission
+/// (`--allow-downgrade <pin>`), and only of a routine that advertises it; otherwise it records the failure and installs nothing.
+#[test]
+fn the_heal_downgrades_only_to_the_pin_and_never_forces() {
+    for allow in [false, true] {
+        let (e, bin) = setup("uns-heal-down", "3.0.0", Some("2.0.0"));
+        e.edit_toml("routine.toml", |t| {
+            format!("{t}\n[routine.flag_allow_downgrade]\ndoc = \"test\"\nvalue = \"--allow-downgrade\"\n")
+        });
+        let args = e.path("routine-args");
+        let features = if allow {
+            r#""install-routine","routine_allow_downgrade""#
+        } else {
+            r#""install-routine""#
+        };
+        // the installed 3.0.0 cannot load the settings; it runs the install routine (it logs its arguments)
+        exe(
+            &bin,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = doctor ]; then echo \"unknown setting {NEEDED}\"; exit 70; fi\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"3.0.0\",\"features\":[{features}]}}' || echo 3.0.0; exit 0; fi\nif [ \"$1\" = update ]; then echo \"$*\" > '{}.tmp'; mv '{}.tmp' '{}'; fi\nexit 0\n",
+                args.display(),
+                args.display(),
+                args.display()
+            ),
+        );
+        let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+        if allow {
+            assert_eq!(code, 0, "{out}");
+            assert!(
+                common::wait_until(std::time::Duration::from_secs(20), || args.is_file()),
+                "{out}"
+            );
+            let a = std::fs::read_to_string(&args).unwrap();
+            assert!(a.contains("--allow-downgrade 2.0.0"), "{a}");
+            assert!(!a.contains("--force"), "the heal never forces: {a}");
+        } else {
+            assert_ne!(code, 0, "{out}");
+            assert!(out.contains("without forcing"), "{out}");
+            assert!(!args.exists(), "no routine was started: {out}");
+            assert_eq!(version_of(&bin), "3.0.0");
+            let rec = record(&e).expect("recorded");
+            assert_eq!(rec["reason_code"], "heal_no_downgrade", "{rec}");
+            assert_eq!(rec["origin"], "heal", "{rec}");
+        }
+    }
+}

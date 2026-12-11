@@ -479,6 +479,8 @@ struct U<'a> {
     fcfg: Option<crate::upfail::FailCfg>,
     /// The candidate passed the load proof (T-360): no hand-off without it.
     proved: bool,
+    /// The heal's plugin-root cap pin, when the heal's target was capped to it: the one downgrade the heal may ask the routine for.
+    heal_pin: Option<String>,
 }
 
 impl Drop for U<'_> {
@@ -1578,6 +1580,7 @@ pub fn run(
         roots: Vec::new(),
         fcfg: crate::upfail::FailCfg::load(s),
         proved: false,
+        heal_pin: None,
         c,
         o,
     };
@@ -1780,9 +1783,9 @@ impl U<'_> {
             let ch = self.c.ch_dev.clone();
             return self.fail("msg.updater_heal_dev_none", &[("channel", &ch)]);
         }
-        // the release goes in even at the running version or below it: what runs is broken
+        // the release goes in even below the running version (what runs is broken), but only down to the plugin roots' pin and
+        // only through the routine's narrow downgrade permission: its dirty and mismatch refusals stay (never --force)
         self.o.channel = Some(self.c.ch_stable.clone());
-        self.o.force = true;
         self.update()
     }
 
@@ -2805,6 +2808,9 @@ impl U<'_> {
                         return 0;
                     }
                     tag = format!("{}{cap}", self.c.pre_stable);
+                    if self.o.heal {
+                        self.heal_pin = Some(cap.clone());
+                    }
                     want_version = cap;
                 }
             }
@@ -3359,6 +3365,12 @@ impl U<'_> {
         // advertises the hand-off (updater.routine_handoff_feature) gets the stage moved out of the scratch directory, the update lock
         // and the channel, and removes the stage and the lock itself. The feature is checked BEFORE anything moves; only a stage that
         // really moved is handed off. An older routine is passed none of these flags (it would refuse them).
+        // the heal may go below what runs, down to the plugin roots' pin only, with a routine that takes that narrow permission;
+        // a routine without it would refuse the downgrade (or need --force, which also lifts its dirty and mismatch refusals)
+        let downgrade = match self.heal_downgrade(&runner) {
+            Ok(d) => d,
+            Err(code) => return Some(code),
+        };
         let handoff_ok = self.has_feature(&runner, &self.s.text("updater.routine_handoff_feature"));
         let prefix = self.s.text("routine.handoff_stage_prefix");
         let handoff_flag = self.s.text("routine.flag_handoff");
@@ -3389,6 +3401,8 @@ impl U<'_> {
             .env(self.s.text("env.plugin_root"), self.kit_plugin_root());
         if self.o.force {
             cmd.arg(&self.c.flag_force);
+        } else if let Some(args) = downgrade {
+            cmd.args(args);
         }
         if handoff_ok {
             // the routine takes the update lock itself unless told this run holds it: an attached run (it waits) or a real hand-off
@@ -3441,6 +3455,40 @@ impl U<'_> {
             self.clear_failure();
         }
         Some(code)
+    }
+
+    /// The heal's downgrade permission for `runner`: `Ok(Some(args))` (`routine.flag_allow_downgrade <pin>`) when the heal installs
+    /// the cap pin below the running version and the runner advertises `updater.routine_allow_downgrade_feature`; `Ok(None)` when no
+    /// downgrade is asked for; `Err(code)` when one is needed and the runner cannot take it (the heal then records and stops).
+    fn heal_downgrade(&mut self, runner: &Path) -> Result<Option<Vec<String>>, i32> {
+        let Some(pin) = self
+            .heal_pin
+            .clone()
+            .filter(|_| self.o.heal && !self.o.force)
+        else {
+            return Ok(None);
+        };
+        let running = self.installed_version();
+        let floor = self.s.text("launcher.legacy_scheme_floor");
+        let below = !running.is_empty()
+            && crate::compat::component_cmp(&floor, &pin, &running)
+                == Some(std::cmp::Ordering::Less);
+        if !below {
+            return Ok(None);
+        }
+        let flag = self.s.text("routine.flag_allow_downgrade");
+        if !flag.is_empty()
+            && self.has_feature(
+                runner,
+                &self.s.text("updater.routine_allow_downgrade_feature"),
+            )
+        {
+            return Ok(Some(vec![flag, pin]));
+        }
+        Err(self.fail(
+            "msg.updater_heal_no_downgrade",
+            &[("running", &running), ("pinned", &pin)],
+        ))
     }
 
     /// Automatic updates only: true (after saying why) when the release is not strictly newer than what runs, and what runs is a
