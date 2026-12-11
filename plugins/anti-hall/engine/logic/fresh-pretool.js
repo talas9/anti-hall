@@ -185,6 +185,8 @@ function fpStamp(tag) { var n = Number(ah.state.readText(fpStampRel(tag))); retu
 function fpRuntime(p, tag, event, now) {
   var warn = ah.settings.num('ctxbudget.set_rt_warn_min'), hard = ah.settings.num('ctxbudget.set_rt_hard_min');
   if (!(warn > 0) && !(hard > 0)) return null;
+  // a host whose PreToolUse context is not proven delivered gets no advisory, so no once-per-session marker is spent on it either
+  if (cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true) return null;
   var home = ah.home();
   if (!home) return null;
   var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), rel = function (ext) { return dir + '/' + tag + ext; };

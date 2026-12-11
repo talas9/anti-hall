@@ -180,7 +180,8 @@ function dsNag(p) {
   // stuck done (GH #1129): the child reported done (a report bound to HEAD) but the branch is not merged or the checkout is not clean. It is
   // never auto-archived or deleted; the Primary is advised, then ordered, to finish or close it.
   var unmerged = dsHas(req, 'merged') && !(f.merged && f.merged.merged === true), dirty = f.clean !== true;
-  var stuck = s.onDone === true && f.done && f.done.done === true && f.done.boundToHead === true && (unmerged || dirty);
+  // dirt counts as stuck only when the clean fact positively shows it (clean === false); an unreadable git state (null) is unknown and never nags
+  var stuck = s.onDone === true && f.done && f.done.done === true && f.done.boundToHead === true && (unmerged || f.clean === false);
   var why = stuck ? ah.cfg(unmerged ? 'devswarm_act.nag_stuck_why_unmerged' : 'devswarm_act.nag_stuck_why_dirty') : '';
   if (unmerged && !stuck) b.push(dsBlock('merged', dsStr((f.merged || {}).via)));
   if (dsHas(req, 'pushed') && f.pushed !== true) b.push(dsBlock('pushed', 'branch not pushed'));

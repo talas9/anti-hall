@@ -18,8 +18,12 @@ doc = "Switch guards.workspaceNoReuse (default on): hold a send of new work to a
 value = { section = "guards", key = "workspaceNoReuse", env = "ANTIHALL_WORKSPACE_NO_REUSE", aliases = [], option = "", default = true }
 
 [workspace_reuse.send_sets]
-doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration send and dispatch verbs."
+doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held."
 value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
+
+[workspace_reuse.script_ext_re]
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (devswarm.js is read as devswarm)."
+value = '\.js$'
 
 [workspace_reuse.target_flags]
 doc = "Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed."

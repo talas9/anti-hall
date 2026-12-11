@@ -926,7 +926,7 @@ doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so fa
 value = "shed so far: {count}"
 |AH-END
 |AH-ENTRY-0
-workspace_reuse.toml	6283	7ba39c21765515c0128f29bb24cd9c1c676d2aea356d617c230695e1b9210a27
+workspace_reuse.toml	6535	cd785dcb7708ab844a1141bad0676bf9c54cf3f14ad7a4eaa5d088caee5edf6b
 # ah-engine shipped defaults for the "workspace-reuse-guard" check (GH #1129): PreToolUse on Bash. A Primary never reuses a workspace
 # once its task is done: a send that carries new work to a workspace whose task is done and merged (or that is archived) is held, and
 # the order says to close it and start a fresh one. Consolidating related tasks into one workspace BEFORE it is done is allowed, a reply to
@@ -947,8 +947,12 @@ doc = "Switch guards.workspaceNoReuse (default on): hold a send of new work to a
 value = { section = "guards", key = "workspaceNoReuse", env = "ANTIHALL_WORKSPACE_NO_REUSE", aliases = [], option = "", default = true }
 
 [workspace_reuse.send_sets]
-doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration send and dispatch verbs."
+doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held."
 value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
+
+[workspace_reuse.script_ext_re]
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (devswarm.js is read as devswarm)."
+value = '\.js$'
 
 [workspace_reuse.target_flags]
 doc = "Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed."

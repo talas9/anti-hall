@@ -20,8 +20,8 @@ function wrCfg(k) { return ah.cfg('workspace_reuse.' + k); }
 function wrIsObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
 function wrUnknown(why) { ah.metric('workspace_reuse_unknown', ['why', why]); }
 
-// A word of a command, lower-cased with a `.js` tail dropped from its base name (`devswarm.js` is `devswarm`).
-function wrWord(w) { return shellScan.basename(w).toLowerCase().replace(/\.js$/, ''); }
+// A word of a command, lower-cased with a script-extension tail (workspace_reuse.script_ext_re) dropped from its base name (`devswarm.js` is `devswarm`).
+function wrWord(w) { return shellScan.basename(w).toLowerCase().replace(new RegExp(wrCfg('script_ext_re')), ''); }
 
 // True when `words` hold every word of one of the send sets.
 function wrIsSend(words) {
