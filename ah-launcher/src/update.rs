@@ -2727,6 +2727,14 @@ impl U<'_> {
                 want_version = tag[self.c.pre_stable.len()..].to_string();
                 // a live kit puts the newest plugin release live with the engine: that tree's pin sets the target (T-360 item 2)
                 if self.live && !self.o.no_plugin {
+                    // the plugin release is fetched only for a run that can go on: when even the newest engine release is not
+                    // newer than a local build that runs, the capped target (never above it) is not either
+                    if self.o.auto
+                        && !self.o.heal
+                        && self.auto_not_newer(&channel, &want_version, &tag)
+                    {
+                        return 0;
+                    }
                     let pprefix = self.s.text("updater.tag_prefix_plugin");
                     let ptag = (!pprefix.is_empty())
                         .then(|| {

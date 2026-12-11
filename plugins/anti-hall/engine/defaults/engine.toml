@@ -3252,7 +3252,7 @@ value = "{hook} update --channel {channel}"
 # ---- failed automatic update (shared by the updater and the session-start notice) ------------------------
 
 [update_failure.file]
-doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically."
+doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. Its phase is one of target, smoke_defaults, routine, golive, rollback, heal; a record the heal wrote carries origin \"heal\"; a hold at the plugin pin (no failure) carries hold true and does not raise the count or the backoff."
 value = "update-failure.json"
 
 [update_failure.kind]

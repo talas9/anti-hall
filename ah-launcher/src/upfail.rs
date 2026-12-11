@@ -10,6 +10,9 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The field that marks a hold record (record format, schema 1): the update waits for the plugin, nothing failed.
+pub const HOLD_FIELD: &str = "hold";
+
 /// The record's settings.
 pub struct FailCfg {
     pub file: String,
@@ -72,14 +75,22 @@ impl FailCfg {
         self.base_s.saturating_mul(factor).min(self.max_s)
     }
 
-    /// Write (or bump) the record. `wait` false: no backoff (a hold, not a failure: the next automatic run may try at once).
+    /// Write (or bump) the record. `wait` false: a hold, not a failure (the plugin pin): marked `"hold": true`, no backoff (the next
+    /// automatic run may try at once) and the failure count is not raised.
     pub fn write(&self, state: &Path, now: u64, mut fields: Map<String, Value>, wait: bool) {
         let prev = self.read(state);
-        let count = prev
+        let prev_count = prev
             .as_ref()
             .and_then(|p| p.get("count").and_then(Value::as_u64))
-            .unwrap_or(0)
-            .saturating_add(1);
+            .unwrap_or(0);
+        let count = if wait {
+            prev_count.saturating_add(1)
+        } else {
+            prev_count
+        };
+        if !wait {
+            fields.insert(HOLD_FIELD.into(), json!(true));
+        }
         let first = prev
             .as_ref()
             .and_then(|p| p.get("first_at").and_then(Value::as_u64))
@@ -150,6 +161,9 @@ mod tests {
         assert_eq!(c.wait_until(&d, 2200), None);
         c.write(&d, 3000, Map::new(), false);
         assert_eq!(c.wait_until(&d, 3000), None);
+        let r = c.read(&d).unwrap();
+        assert_eq!(r["count"], 2, "a hold does not count as a failure");
+        assert_eq!(r[HOLD_FIELD], true);
         c.clear(&d);
         assert!(c.read(&d).is_none());
         let _ = fs::remove_dir_all(&d);

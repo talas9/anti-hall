@@ -165,6 +165,7 @@ fn session_start(e: &Env, sid: &str) -> String {
 }
 
 const NOTICE: &str = "the automatic anti-hall engine update failed";
+const HELD: &str = "the automatic anti-hall engine update is held at the plugin pin";
 
 /// Normal automatic and manual runs: the newest release needs a key the plugin lacks, the plugin pins 2.0.0, so 2.0.0 goes in and
 /// 3.0.0 is never even downloaded. Nothing is recorded.
@@ -204,17 +205,28 @@ fn at_the_pin_the_run_holds_records_and_each_session_hears_it_once() {
         rec["next_try_at"], rec["last_at"],
         "a hold waits for no backoff: {rec}"
     );
+    assert_eq!(rec["hold"], true, "{rec}");
+    assert_eq!(rec["count"], 0, "a hold is no failure: {rec}");
+    // a second hold still counts nothing
+    let _ = std::fs::remove_file(e.state.join("update.checked"));
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(record(&e).unwrap()["count"], 0);
     let first = session_start(&e, "s-1");
-    assert_eq!(first.matches(NOTICE).count(), 1, "{first}");
+    assert!(
+        !first.contains(NOTICE),
+        "a hold is not said as failed: {first}"
+    );
+    assert_eq!(first.matches(HELD).count(), 1, "{first}");
     assert!(first.contains("update --channel stable"), "{first}");
     assert!(
         first.contains("update the plugin"),
         "the fix is named: {first}"
     );
     let again = session_start(&e, "s-1");
-    assert!(!again.contains(NOTICE), "once per session: {again}");
+    assert!(!again.contains(HELD), "once per session: {again}");
     let other = session_start(&e, "s-2");
-    assert_eq!(other.matches(NOTICE).count(), 1, "{other}");
+    assert_eq!(other.matches(HELD).count(), 1, "{other}");
 }
 
 /// The cap off (a plugin without updater.cap_on behaves so too): the newest release fails the load proof, nothing is swapped, the
@@ -671,4 +683,21 @@ fn the_heal_downgrades_only_to_the_pin_and_never_forces() {
             assert_eq!(rec["origin"], "heal", "{rec}");
         }
     }
+}
+
+/// P3: a live-kit automatic run whose newest engine release is not newer than the local build that runs stops before it fetches
+/// the plugin release (the capped target could not be newer either).
+#[test]
+fn a_live_kit_auto_run_that_cannot_go_on_fetches_no_plugin() {
+    let (e, bin) = setup("uns-live-notnewer", "3.0.0+local.1", Some("3.0.0"));
+    live_kit(&e, Some("v0.400.0"), "2.0.0");
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    let refs = std::fs::read_to_string(e.path("git-refs.log")).unwrap_or_default();
+    assert!(
+        refs.is_empty(),
+        "no plugin release was fetched: {refs}\n{out}"
+    );
+    assert!(out.contains("automatic update skipped"), "{out}");
+    assert_eq!(version_of(&bin), "3.0.0+local.1");
 }

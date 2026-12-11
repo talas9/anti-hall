@@ -1094,6 +1094,10 @@ value = "another update is running ({lock})\n{unchanged}; the running update car
 doc = "Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step."
 value = "the automatic anti-hall engine update failed: {reason}\n{state}\nsee details and retry with: {command}"
 
+[msg.update_held_notice]
+doc = "Session-start notice while the automatic engine update is held at the plugin pin (a hold record: nothing failed; the installed engine is what the plugin pins). Placeholders: {reason}, {state}, {command}. Three lines: what is held and why, what is installed now, the one next step."
+value = "the automatic anti-hall engine update is held at the plugin pin: {reason}\n{state}\nupdate the plugin to move the pin; details: {command}"
+
 [msg.updater_skip_plugin_pin]
 doc = "The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}."
 value = "the newest release ({latest}) is newer than the version the installed plugin pins ({pinned}); the target is {pinned}\nupdate the plugin to move the pin (Claude: claude plugin update anti-hall; Codex: update the anti-hall plugin the same way)"

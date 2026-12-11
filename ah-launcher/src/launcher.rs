@@ -313,8 +313,18 @@ impl L {
                 ("channel", field("channel").as_str()),
             ],
         );
+        // a hold (the plugin pin) is no failure: it is said as held, not failed
+        let hold = rec
+            .get(crate::upfail::HOLD_FIELD)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        let text_key = if hold && !self.key("msg.update_held_notice").is_empty() {
+            "msg.update_held_notice"
+        } else {
+            "msg.update_failed_notice"
+        };
         self.session_notice(
-            "msg.update_failed_notice",
+            text_key,
             "files.launcher_update_failed_notice",
             &[
                 ("reason", reason.as_str()),
