@@ -452,9 +452,15 @@ var cb = {
   },
   // `getContextPct(transcriptPath, env, {home, sessionId})`: {pct, used, max, source, estimated, windowKnown, windowLabel} or null.
   // `tp` is the path to open (a relative payload path joined to the hook's directory by the caller, hookProc.open), so it is read as
-  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded.
-  getContextPct: function (tp, sessionId, writes) {
+  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded. `opts.fromTranscript` measures from the
+  // transcript first (a caller that already found the stored reading may be one turn old); the stored reading answers only when that
+  // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
+  getContextPct: function (tp, sessionId, writes, opts) {
     var tag = cb.tagFromSessionId(sessionId);
+    if (opts && opts.fromTranscript === true) {
+      var measured = cb.estimate(tp, tag, writes);
+      if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
+    }
     if (tag) {
       var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
       if (stored) return { pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null };
@@ -511,27 +517,37 @@ var cb = {
     };
   },
   // The token count at which the host compacts, from the hook's own environment: CLAUDE_CODE_AUTO_COMPACT_WINDOW (clamped to the model
-  // window) and/or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percent of that window). null on Codex (neither variable applies), when neither is
-  // set, or when the compaction point is not below the model window (nothing to fit).
+  // window) minus the reserve the host keeps back (ctxbudget.compact_reserve_tokens, measured: a 300000 window compacts near 267.6k),
+  // and/or CLAUDE_AUTOCOMPACT_PCT_OVERRIDE (a percent of that window), which only counts when it gives a LOWER point. null on Codex
+  // (neither variable applies), when neither is set, or when the compaction point is not below the model window (nothing to fit).
   compactPoint: function (result, p) {
     if (!result || !isFinite(result.max) || result.max <= 0 || cb.codexPayload(p)) return null;
     var wRaw = ah.env.get(cb.c('ctxbudget.compact_window_env')), pRaw = ah.env.get(cb.c('ctxbudget.compact_pct_env'));
     var win = wRaw === null ? NaN : parseInt(wRaw, 10), ovr = pRaw === null ? NaN : parseInt(pRaw, 10);
-    var base = isFinite(win) && win > 0 ? Math.min(win, result.max) : result.max, point = base;
-    if (isFinite(ovr) && ovr > 0 && ovr <= 100) point = Math.floor((base * ovr) / 100);
+    var hasWin = isFinite(win) && win > 0, base = hasWin ? Math.min(win, result.max) : result.max, point = hasWin ? base - cb.n('ctxbudget.compact_reserve_tokens') : base;
+    if (isFinite(ovr) && ovr > 0 && ovr <= 100) { var byPct = Math.floor((base * ovr) / 100); if (!hasWin || byPct < point) point = byPct; }
     return point > 0 && point < result.max ? point : null;
   },
   // `fit(cfg, result, p)`: the settings with the budgets sized against the compaction point when it is known. gateBudgetPct and
   // nagStepPct are percents of the MODEL window; on a 1M model that compacts at 300000 they are re-based onto the compact window
-  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. Unknown: cfg unchanged.
+  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. The token trigger follows
+  // the point too: it is (point - ctxbudget.handover_gap_tokens), 0 means exactly that, and a setting above it is cut to it
+  // (clampedFrom names the saved value; the file is never edited). Unknown: cfg unchanged.
   fit: function (cfg, result, p) {
     if (!cfg || !cfg.enabled) return cfg;
     var point = cb.compactPoint(result, p);
     if (point === null) return cfg;
     var scale = point / result.max, margin = cb.n('ctxbudget.compact_margin_pct');
+    // a gap at or above a small point would drop the trigger to nothing: it never goes below ctxbudget.handover_min_point_pct of the point
+    var ceil = Math.max(point - cb.n('ctxbudget.handover_gap_tokens'), Math.ceil((point * cb.n('ctxbudget.handover_min_point_pct')) / 100)), tokens = cfg.maxTokens, from = null;
+    // the shipped default (the manifest's value) is not the owner's choice: it is cut to the point without a notice
+    var shipped = Math.floor(Number((cb.c('ctxbudget.set_ah_max_tokens') || {}).manifest_default));
+    if (!(tokens > 0)) tokens = ceil;
+    else if (tokens > ceil) { from = tokens === shipped ? null : tokens; tokens = ceil; }
     return Object.assign({}, cfg, {
       compactTokens: point, nagStepPct: cfg.nagStepPct * scale, budgetEffPct: cfg.gateBudgetPct * scale,
       backstopCapPct: ((point * (100 - margin)) / 100 / result.max) * 100,
+      maxTokens: tokens, clampTokens: ceil, clampedFrom: from,
     });
   },
   overThreshold: function (result, cfg) {
@@ -569,6 +585,7 @@ var cb = {
     if (!result || !isFinite(result.pct) || !cfg || !cfg.enabled) return false;
     var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
     var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
+    if (typeof cfg.clampTokens === 'number' && tokens > cfg.clampTokens) tokens = cfg.clampTokens; // never above the compaction point (cb.fit)
     var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0, maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
     return (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
   },
@@ -615,7 +632,15 @@ var cb = {
     var pct = num(raw.pct), used = num(raw.usedTokens), max = num(raw.maxTokens), hook = cb.isHookRecord(raw);
     if (pct === null && used === null) return null;
     var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
-    return { pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+    return { ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+  },
+  // Whether a stored reading stamped `ts` predates the session transcript's last write by more than auto_rotate.reading_slack_ms (the
+  // statusline refreshes just after a write): such a reading may be a turn old, so it must not decide alone. True when the transcript
+  // cannot be dated (no path, no file): nothing shows the reading is current.
+  readingPredates: function (p, ts) {
+    if (typeof ts !== 'number' || !isFinite(ts)) return true;
+    var tp = p && typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null, mt = tp ? ah.fs.mtimeMs(tp) : null;
+    return mt === null || mt - ts > ah.cfgNum('auto_rotate.reading_slack_ms');
   },
   // The percent of the compaction point a reading stands at (the compact window when the session states one, else the model window);
   // null when the window is unknown. The hard ceiling (autoHandover.preToolBlockPct) is compared against it.
@@ -754,7 +779,10 @@ var cb = {
     }
     if (via === cb.c('ctxbudget.ah_via_tokens')) {
       var ceilingK = isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens / 1000) : null;
-      what = cb.r('ctxbudget.ah_what_tokens', { usedK: Math.round((result.used || 0) / 1000), ceiling: ceilingK != null ? cb.r('ctxbudget.ah_ceiling', { k: ceilingK }) : '' });
+      // a trigger derived from the compaction point (cb.fit) is not "your ceiling": its own text names the point
+      var derived = cfg && typeof cfg.clampTokens === 'number' && cfg.maxTokens === cfg.clampTokens;
+      if (derived) what = cb.r('ctxbudget.ah_what_tokens_point', { usedK: Math.round((result.used || 0) / 1000), k: ceilingK, point: Math.round(cfg.compactTokens / 1000), gap: Math.round(cb.n('ctxbudget.handover_gap_tokens') / 1000) });
+      else what = cb.r('ctxbudget.ah_what_tokens', { usedK: Math.round((result.used || 0) / 1000), ceiling: ceilingK != null ? cb.r('ctxbudget.ah_ceiling', { k: ceilingK }) : '' });
     } else {
       var label = '';
       if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');

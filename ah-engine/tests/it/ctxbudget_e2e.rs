@@ -528,7 +528,8 @@ fn the_statusline_writer_replaces_a_hook_reading_at_once() {
     let mut ch = c.spawn().unwrap();
     let input = serde_json::json!({"session_id":"e2e","context_window":{"used_percentage":50.5,"used_tokens":505_000,"max_tokens":1_000_000}}).to_string();
     ch.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    ch.wait_with_output().unwrap();
+    let out = ch.wait_with_output().unwrap();
+    assert!(out.status.success(), "the statusline child failed ({:?}): {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
     let v = read_pct(&e).unwrap();
     assert_eq!((v["pct"].as_f64(), v["maxTokens"].as_u64(), v.get("source")), (Some(50.5), Some(1_000_000), None), "{v}");
 }
@@ -638,28 +639,69 @@ fn armed_gate(name: &str, window: (&str, &str), handover_pct: u32, tokens: u64, 
 const BACKSTOP: &str = "past the post-handover budget";
 const COMPACT_300K: (&str, &str) = ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000");
 
-/// A 1M model that compacts at 300000: the handover fired at 270000 (27%), the budget (5 points of the 300K window = 15K tokens)
-/// puts the backstop at 285000, before the compaction. Before the fix it sat at 27% + 5% of 1M = 320000, after the compaction.
+/// A 1M model with CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000: the host compacts at window minus its reserve (ctxbudget.compact_reserve_tokens,
+/// 32500: measured median 267630), NOT at 300000 or at 98% of it. The handover fired at 250000 (25%); the budget (5 points of the 267.5K
+/// point = about 13K) puts the backstop 3% before the compaction, at 259475. Before the fix the point was 300000 and the backstop 285000.
 #[test]
-fn a_1m_model_with_a_300k_compact_window_backstops_before_the_compaction() {
-    let out = armed_gate("cw-1m-300k", BIG_WINDOW, 27, 290_000, &[COMPACT_300K]);
-    assert!(out.contains(BACKSTOP), "290K of a 300K compact window is past the backstop: {out:?}");
-    assert!(out.contains("~5% of the 300K compact window (~15K tokens)"), "the budget is stated against the compact window: {out:?}");
-    assert!(!out.contains("50K"), "no 50K claim when only 30K are left: {out:?}");
-    let out = armed_gate("cw-1m-300k-early", BIG_WINDOW, 27, 280_000, &[COMPACT_300K]);
-    assert!(!out.contains(BACKSTOP), "280K is inside the 15K budget: {out:?}");
+fn a_1m_model_with_a_300k_compact_window_backstops_before_the_real_compaction() {
+    let out = armed_gate("cw-1m-300k", BIG_WINDOW, 25, 262_000, &[COMPACT_300K]);
+    assert!(out.contains(BACKSTOP), "262K is past the backstop of a window that compacts at 267.5K: {out:?}");
+    assert!(out.contains("~5% of the 268K compact window (~13K tokens)"), "the budget is stated against the real compaction point: {out:?}");
+    let out = armed_gate("cw-1m-300k-early", BIG_WINDOW, 25, 255_000, &[COMPACT_300K]);
+    assert!(!out.contains(BACKSTOP), "255K is inside the budget: {out:?}");
 }
 
-/// A 200k model: the compact window clamps to the model window, so nothing changes with or without the variable.
+/// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE only counts when it gives a LOWER point: 98 of 300000 is 294000 (above the real 267.5K), 50 is 150000.
 #[test]
-fn a_200k_model_keeps_its_budgets_whatever_the_compact_window() {
-    for (name, extra) in [("cw-200k-env", vec![COMPACT_300K]), ("cw-200k-none", vec![])] {
-        let out = armed_gate(name, WINDOW, 90, 192_000, &extra); // 96%: past 90 + 5
-        assert!(out.contains(BACKSTOP), "{name}: {out:?}");
-        assert!(out.contains("~5% of the context window (~10K tokens)"), "{name}: {out:?}");
-    }
-    let out = armed_gate("cw-200k-before", WINDOW, 90, 188_000, &[COMPACT_300K]); // 94%: inside the budget
+fn the_percent_override_counts_only_when_it_gives_a_lower_point() {
+    let out = armed_gate("cw-ovr-98", BIG_WINDOW, 25, 262_000, &[COMPACT_300K, ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "98")]);
+    assert!(out.contains("268K compact window"), "98% (294K) is above window minus reserve: {out:?}");
+    let out = armed_gate("cw-ovr-50", BIG_WINDOW, 10, 150_000, &[COMPACT_300K, ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "50")]);
+    assert!(out.contains("150K compact window"), "50% (150K) is lower: {out:?}");
+}
+
+/// A 200k model with the window variable set: the reserve applies to the clamped window too (compaction at 167.5K); without the variable
+/// nothing changes (the compaction point is unknown).
+#[test]
+fn a_200k_model_keeps_its_budgets_without_a_compact_window_and_follows_the_reserve_with_one() {
+    let out = armed_gate("cw-200k-none", WINDOW, 90, 192_000, &[]); // 96%: past 90 + 5
+    assert!(out.contains(BACKSTOP) && out.contains("~5% of the context window (~10K tokens)"), "{out:?}");
+    let out = armed_gate("cw-200k-before", WINDOW, 90, 188_000, &[]); // 94%: inside the budget
     assert!(!out.contains(BACKSTOP), "{out:?}");
+    // handover at 75%: the backstop is 75 + 5 points of the 167.5K point (4.2 points of the model window) = 79.2%
+    let out = armed_gate("cw-200k-env", WINDOW, 75, 155_000, &[COMPACT_300K]); // 77.5%
+    assert!(!out.contains(BACKSTOP), "{out:?}");
+    let out = armed_gate("cw-200k-env-late", WINDOW, 75, 162_000, &[COMPACT_300K]); // 81%
+    assert!(out.contains(BACKSTOP) && out.contains("~5% of the 168K compact window (~8K tokens)"), "{out:?}");
+}
+
+/// The token trigger follows the compaction point: with autoHandover.maxTokens 0 it is the point minus the gap (267.5K - 45K = 222.5K),
+/// and an absolute setting above that (the 285K a user saved) is cut to it, with ONE notice per session. Nothing edits the saved value.
+#[test]
+fn the_token_trigger_sits_a_gap_below_the_compaction_point_and_clamps_a_higher_setting() {
+    let fire = |name: &str, tokens: u64, setting: &str| {
+        let e = Env::new(name);
+        let map = e.map("UserPromptSubmit", &["auto-handover"], "echo NODE-{id}");
+        let tr = e.transcript(tokens);
+        let out = e.run("UserPromptSubmit", &map, &prompt(&tr), &[BIG_WINDOW, COMPACT_300K, ("ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", setting)]).1;
+        let again = e.run("UserPromptSubmit", &map, &prompt(&tr), &[BIG_WINDOW, COMPACT_300K, ("ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", setting)]).1;
+        (out, again)
+    };
+    let ceiling = "past your autoHandover.maxTokens ceiling";
+    let derived = "at this session's handover point";
+    // 0 and the shipped default 270000 are derived triggers with no notice (the default is not the owner's choice); 285000 is a saved value cut to it
+    for setting in ["0", "270000", "285000"] {
+        let (under, _) = fire(&format!("gap-under-{setting}"), 215_000, setting);
+        assert!(!under.contains(derived), "215K is under the 222.5K trigger (setting {setting}): {under:?}");
+        let (over, again) = fire(&format!("gap-over-{setting}"), 230_000, setting);
+        assert!(over.contains(derived) && over.contains("223K") && !over.contains(ceiling), "230K crosses the 222.5K trigger (setting {setting}): {over:?}");
+        assert_eq!(over.contains("is above the handover point"), setting == "285000", "the notice names a saved, cut setting only: {over:?}");
+        assert!(!over.contains("Lower the setting"), "{over:?}");
+        assert!(!again.contains("is above the handover point"), "the notice comes once per session: {again:?}");
+    }
+    // a setting already below the point is the owner's ceiling: its own text, no notice
+    let (out, _) = fire("gap-lower", 230_000, "200000");
+    assert!(out.contains(ceiling) && !out.contains(derived) && !out.contains("is above the handover point"), "{out:?}");
 }
 
 /// The compact window unknown: the 1M model keeps the old numbers (backstop at 32%, a 50K budget); and Codex ignores the variable.

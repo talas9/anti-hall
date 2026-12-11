@@ -1602,6 +1602,14 @@ value = "ah-engine docs: nothing was generated for format '{what}' (is the plugi
 doc = "Printed to stderr when `docs --out` could not write its file. Placeholders: out, err."
 value = "ah-engine docs: could not write '{out}': {err}"
 
+[msg.log_daemon_path]
+doc = "Detail of the daemon.path_log_kind event at start-up (GH #930): the directories appended to PATH. Placeholders: dirs (the appended directories, joined by the PATH separator), seeded (msg.log_daemon_path_seeded when PATH was unset and daemon.path_unset_default was seeded first, else empty)."
+value = "appended to PATH: {dirs}{seeded}"
+
+[msg.log_daemon_path_seeded]
+doc = "Suffix of msg.log_daemon_path when the daemon inherited no PATH and seeded daemon.path_unset_default before appending. Placeholder: default."
+value = " (PATH was unset; seeded {default} first)"
+
 [msg.log_supervised_start]
 doc = "Detail of a supervised_start event: the service manager started this daemon and it won the singleton lock."
 value = "started by the service manager"

@@ -57,29 +57,64 @@ function hrWriterLine(cwd, root, cand, home) {
   return '';
 }
 
-function hrBuild(cand, outcome, prefix, freshness, codex, writer) {
+// The same session's fresh handover, inline: its Session rules then its Next action sections (codex_handover.inline_headings, in that order),
+// each capped on its own by codex_handover.inline_max_lines and inline_max_chars, from at most codex_handover.inline_read_bytes of the file,
+// so a long section never floods the start of the session and never cuts the rules for the next action.
+function hrCap(text, maxLines, maxChars) {
+  var lines = text.split('\n'), cut = lines.length > maxLines, out = lines.slice(0, maxLines).join('\n');
+  if (out.length > maxChars) {
+    out = out.slice(0, maxChars);
+    var last = out.charCodeAt(out.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) out = out.slice(0, -1); // never half of a surrogate pair
+    cut = true;
+  }
+  return { text: out, cut: cut };
+}
+
+function hrInline(cand) {
+  var content = ah.fs.readText(cand.filePath, ah.cfgNum('codex_handover.inline_read_bytes'));
+  if (content === null) return '';
+  var parts = [], anyCut = false, maxLines = ah.cfgNum('codex_handover.inline_max_lines'), maxChars = ah.cfgNum('codex_handover.inline_max_chars');
+  hrC('codex_handover.inline_headings').forEach(function (h) {
+    var body = cb.extractSection(content, h);
+    if (!body) return;
+    var c = hrCap(body, maxLines, maxChars);
+    if (c.cut) anyCut = true;
+    parts.push(hrR('codex_handover.inline_section', { heading: h, body: c.text }));
+  });
+  if (parts.length === 0) return '';
+  var out = parts.join('\n');
+  return anyCut ? out + '\n' + hrR('codex_handover.inline_more', { path: cand.filePath }) : out;
+}
+
+// The pointer for a handover this session did not write, or that work has overtaken: its path only, never a claim that it replaces the
+// compaction summary.
+function hrStale(cand) {
+  return hrR('codex_handover.resume_stale', { path: cand.filePath, date: cand.date, sid: cand.sessionId });
+}
+
+function hrBuild(cand, outcome, prefix, freshness, writer) {
   var md = hrC('codex_handover.md_suffix'), seqLabel = cand.seq > 1 ? hrC('codex_handover.handover_prefix') + '-' + cand.seq + md : hrC('codex_handover.handover_plain');
   var pred = cand.seq > 1 ? (cand.seq === 2 ? hrC('codex_handover.handover_plain') : hrC('codex_handover.handover_prefix') + '-' + (cand.seq - 1) + md) : null;
-  var rule = codex ? hrC('codex_handover.rule_file_codex') : hrC('codex_handover.rule_file_claude');
-  var hasChecklist = false, existing = [];
-  var content = ah.fs.readText(cand.filePath);
-  if (content !== null) hasChecklist = new RegExp('^##\\s*' + hrC('codex_handover.checklist_title') + '\\b', 'im').test(content);
-  var dir = cand.filePath.slice(0, cand.filePath.lastIndexOf('/'));
-  existing = hrC('codex_handover.detail_files').filter(function (f) { return ah.fs.isFile(dir + '/' + f); });
-  var L = [];
-  L.push(hrR('codex_handover.resume_head', { prefix: prefix, path: cand.filePath, seq_label: seqLabel, pred: pred ? hrR('codex_handover.resume_pred', { pred: pred }) : '', date: cand.date, sid: cand.sessionId, outcome: outcome ? hrR('codex_handover.resume_outcome', { outcome: outcome }) : '' }));
+  var L = [hrR('codex_handover.resume_head', { prefix: prefix, path: cand.filePath, seq_label: seqLabel, pred: pred ? hrR('codex_handover.resume_pred', { pred: pred }) : '', date: cand.date, sid: cand.sessionId, outcome: outcome ? hrR('codex_handover.resume_outcome', { outcome: outcome }) : '' })];
   if (freshness) L.push(freshness);
   if (writer) L.push(writer);
-  L.push('', hrC('codex_handover.resume_do_instead'));
-  var steps = [hrR('codex_handover.step_read', { path: cand.filePath })];
-  steps.push(hasChecklist ? hrR('codex_handover.step_checklist', { rule: rule, path: cand.filePath }) : hrR('codex_handover.step_generic', { rule: rule, path: cand.filePath }));
-  if (existing.length) steps.push(hrR('codex_handover.step_details', { files: existing.join(hrC('codex_handover.details_sep')) }));
-  if (existing.indexOf(hrC('codex_handover.detail_trials')) >= 0) steps.push(hrC('codex_handover.step_trials'));
-  steps.push(hrC('codex_handover.step_readback'), hrC('codex_handover.step_continue'));
-  if (existing.indexOf(hrC('codex_handover.detail_state')) >= 0) steps.push(hrC('codex_handover.step_tasks'));
-  steps.forEach(function (s, i) { L.push((i + 1) + '. ' + s); });
-  L.push('', hrC('codex_handover.resume_note'));
+  var inline = hrInline(cand);
+  if (inline) L.push('', inline);
   return L.join('\n');
+}
+
+// Whether `found` is THIS session's own handover and no counted work followed it: a rotation marker names it (the rotation required a
+// fresh handover), else the same session id with cb.isFresh true over the transcript tail, or null (a format the scan cannot read, e.g. Codex). A missing transcript is not fresh.
+function hrOwnFresh(p, found, want, rot, cwd) {
+  if (rot) return true;
+  if (!want || found.sessionId !== want || typeof p.transcript_path !== 'string' || !p.transcript_path) return false;
+  var tp = hookProc.open(p, p.transcript_path), lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
+  if (lines === null) return false;
+  var fresh = cb.isFresh(lines, found.mtimeMs, ah.fs.realpath(cwd) || cwd);
+  // the scan reads Claude rows only: a null is fresh for a Codex payload (a format it cannot read says nothing against the own handover);
+  // on Claude a null (unreadable row, bad timestamp, no message row in the tail) stays stale
+  return fresh === true || (fresh === null && cb.codexPayload(p));
 }
 
 // auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker
@@ -143,10 +178,12 @@ function decide(p) {
     return !found && compactOrClear ? hrNegative(event) : 'allow';
   }
   var prefix = compactOrClear ? hrC('codex_handover.prefix_continuation') : hrC('codex_handover.prefix_previous');
-  var home = ah.home();
-  var ctx = hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), cb.codexPayload(p), hrWriterLine(cwd, root, found, home));
-  if (snap) ctx += '\n\n' + hrR(snap.mtimeMs > found.mtimeMs ? 'codex_handover.snap_newer' : 'codex_handover.snap_older', { path: snap.filePath });
-  if (rawSid) {
+  var home = ah.home(), ownFresh = hrOwnFresh(p, found, want, rot, cwd);
+  var ctx = ownFresh ? hrBuild(found, hrIndexOutcome(root, found.date, found.sessionId, found.seq), prefix, hrFreshness(cwd, found.mtimeMs), hrWriterLine(cwd, root, found, home)) : hrStale(found);
+  // a fresh handover of this session makes the mechanical snapshot noise: it is still written, just not advertised
+  if (snap && !ownFresh) ctx += '\n\n' + hrR(snap.mtimeMs > found.mtimeMs ? 'codex_handover.snap_newer' : 'codex_handover.snap_older', { path: snap.filePath });
+  // the verification rail (tasklist-guard) follows only a resume that injected the handover's own state; a reference-only line asks for nothing to verify
+  if (rawSid && ownFresh) {
     try { ah.state.writeAtomic(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + ho.sanitize(rawSid) + '.json', JSON.stringify({ handoverFile: found.filePath, ts: now })); } catch (e) { /* the verification rail just stays inactive */ }
   }
   if (rot) hrConsumeRotation(rot, now);

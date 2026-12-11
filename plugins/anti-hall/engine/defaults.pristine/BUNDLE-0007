@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	166181	520a7ef9a1665e25c26592f039fa850da4a10f11a6bf0931c3355f7bed7c55d7
+engine.toml	167726	14fd747640ec62f2f085d778f85918c046b799d3e6a33b19e1e3fc0062142ad5
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -105,6 +105,10 @@ value = "HOME"
 [env.home_alt]
 doc = "Fallback home directory variable (used by the git check when the home variable is unset)."
 value = "USERPROFILE"
+
+[env.path]
+doc = "Executable search path variable; the daemon appends daemon.path_extra_dirs to it at start-up (GH #930)."
+value = "PATH"
 
 [env.tmpdir]
 doc = "Temporary directory variable, used for the short-path socket fallback."
@@ -463,6 +467,22 @@ value = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "TMP", "TEMP", "L
 [daemon.spawn_env_deny]
 doc = "Variables the daemon never inherits even when `daemon.spawn_env_allow` matches them by prefix: the ones that name the session, the role or the DevSwarm workspace of whoever started it. Deny wins."
 value = ["ANTIHALL_ROLE", "ANTIHALL_SESSION_ID", "ANTIHALL_CALLER", "ANTIHALL_DEVSWARM_SOURCE_BRANCH", "ANTIHALL_JUDGE_CHILD", "ANTIHALL_WAKE_WATCH_HANDED_OFF", "AH_ENGINE_REQUEST_PEER_PID"]
+
+[daemon.path_extra_dirs]
+doc = "GH #930: directories appended to the daemon's PATH at start-up when they exist and are not on it yet (`~/` is the home directory). A service manager starts the daemon with a minimal PATH (launchd: /usr/bin:/bin:/usr/sbin:/sbin), so every tool it runs from the user's own directories (claude, gh, devswarm) failed to start. Appended, never prepended: a PATH the starter gave keeps its order and wins. Empty list: PATH is left as inherited."
+value = ["~/.local/bin", "~/.claude/local", "~/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"]
+
+[daemon.path_unset_default]
+doc = "GH #930: the PATH the daemon seeds before appending daemon.path_extra_dirs when it inherited no PATH at all. Without it the appended dirs would be the whole search path and the system tools (git, sh, lsof) would stop resolving; this is the default libc uses for an unset PATH. A PATH that is set (even empty) or is not valid UTF-8 is never replaced."
+value = "/usr/bin:/bin"
+
+[daemon.path_log_kind]
+doc = "Event log kind of the start-up line naming the directories appended to the daemon's PATH (daemon.path_extra_dirs)."
+value = "daemon_path"
+
+[daemon.path_log_code]
+doc = "Event log code of the daemon.path_log_kind line."
+value = "appended"
 
 [daemon.spawn_cwd_fallback]
 doc = "The working directory of a daemon whose starter has no usable home directory. Otherwise it starts in the home directory: the directory of the hook that spawned it can be a workspace's worktree that is archived and removed while the daemon, and every job it starts, keeps running."
@@ -1098,7 +1118,7 @@ doc = "Lines kept when the event log is trimmed."
 value = 200
 
 [health.event_text_max]
-doc = "Longest kind, code or detail written to one log line (newlines and tabs become spaces)."
+doc = "Longest kind, code or detail written to one log line (newlines and tabs become spaces). A longer value is cut to this length and gets health.event_text_cut appended, so the default \" [cut]\" marker adds up to 6 chars past it."
 value = 600
 unit = "chars"
 

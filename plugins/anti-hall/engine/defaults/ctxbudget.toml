@@ -282,7 +282,7 @@ doc = "The autoHandover.pct setting: the context percent that triggers the hando
 value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PCT", aliases = [], option = "auto_handover_pct", manifest_default = "93", default = 93, min = 1, max = 99 }
 
 [ctxbudget.set_ah_max_tokens]
-doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover (0 means none)."
+doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover. With the compaction point known (CLAUDE_CODE_AUTO_COMPACT_WINDOW set) a value above compaction point minus ctxbudget.handover_gap_tokens is cut to it, and 0 means exactly that point; without a known point 0 means no token ceiling."
 value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "270000", default = 270000, min = 0 }
 
 [ctxbudget.set_ah_ws_max_tokens]
@@ -460,6 +460,14 @@ value = "HANDOVER-{n}.md"
 doc = "The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause."
 value = "context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling}: write a handover now."
 
+[ctxbudget.ah_what_tokens_point]
+doc = "The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands."
+value = "context is ~{usedK}K tokens, at this session's handover point ({k}K = the {point}K compaction point minus a {gap}K gap): write a handover now."
+
+[ctxbudget.ah_instead_tokens_point]
+doc = "The step that clears the compaction-point token trigger (the instead text of ctxbudget.ah_what_tokens_point): save the handover, then the context can be cleared."
+value = "write the session handover now, following the anti-hall handover skill, then reset the context."
+
 [ctxbudget.ah_ceiling]
 doc = "The ceiling clause of the token fire line; {k} is the ceiling in thousands."
 value = " ({k}K)"
@@ -583,6 +591,37 @@ value = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 [ctxbudget.compact_pct_env]
 doc = "Claude Code's auto-compact percent override (1-100, a percent of the compact window), read from the hook's own environment; see compact_window_env."
 value = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
+
+[ctxbudget.compact_reserve_tokens]
+doc = "Tokens Claude Code keeps back below CLAUDE_CODE_AUTO_COMPACT_WINDOW: the host compacts at window minus this reserve, not at the window (and not at window x CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). Measured from session transcripts (compact_boundary preTokens): a 300000 window compacts at a median 267630 tokens (p10 266.9k, p90 269.6k), a 550000 window at 517273, so about 32.5k. Used only when the window variable is set; the percent override still wins when it gives a LOWER point."
+value = 32500
+unit = "tokens"
+min = 0
+
+[ctxbudget.handover_gap_tokens]
+doc = "The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000."
+value = 45000
+unit = "tokens"
+min = 10000
+
+[ctxbudget.handover_min_point_pct]
+doc = "The lowest the handover/rotation trigger may fall, as a percent of the compaction point: the trigger is the larger of (compaction point minus ctxbudget.handover_gap_tokens) and (this percent of the compaction point), so a small compaction window (point at or below the gap) never fires on every prompt."
+value = 50
+unit = "percent"
+min = 10
+max = 95
+
+[ctxbudget.ah_clamp_name]
+doc = "The setting named in the clamp notice."
+value = "autoHandover.maxTokens"
+
+[ctxbudget.ah_clamp_name_rotate]
+doc = "The rotation setting named in the clamp notice."
+value = "autoRotate.maxTokens"
+
+[ctxbudget.ah_clamp_notice]
+doc = "The one-time notice when a token setting was cut to the handover point; {name} the setting, {set}K what it says, {eff}K what applies, {point}K the compaction point, {gap}K the gap before it."
+value = "💡 anti-hall: {name} {set}K is above the handover point of this session ({eff}K = the {point}K compaction point minus a {gap}K gap), so {eff}K applies. The saved setting is unchanged; it applies again on a window large enough for it."
 
 [ctxbudget.compact_margin_pct]
 doc = "How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known."

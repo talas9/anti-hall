@@ -6,6 +6,43 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.313.0
+
+Ships engine 0.3.56 (hook client `ah-hook` 0.3.2 and dashboard 0.2.0 are unchanged).
+
+### Context budget and session rotation
+
+- **Compaction point is now the window minus a reserve.** Claude Code auto-compacts about 32.5k tokens below the window (measured median 267,630 on a 300k window), not at 98%, so the old handover and rotate triggers were never reached. The compaction point is now `window - ctxbudget.compact_reserve_tokens` (32,500), and handover and rotate fire `ctxbudget.handover_gap_tokens` (45,000, the measured p95 turn gap rounded up) below it: 222.5k on a 300k window. Absolute trigger settings above the compaction point are clamped, with a one-time notice (#1405).
+- The resume pointer is written inline when the session's own handover is fresh; otherwise it is one reference line (#1405).
+- The rotate Stop gate is cheaper and no longer trusts a stored reading that may be a turn old (`auto_rotate.reading_slack_ms`); near misses are counted in the new `auto_rotate_near_miss` metric (#1405).
+
+### Engine self-update
+
+- The self-update routine now holds the daemon it starts through validation and reports its pid, state, exit code, signal and stderr tail (`daemon` in the update result and the `routine_daemon` log event); stderr goes to `state/<routine.daemon_stderr_file>`. A non-zero exit or a signal counts as a failure and triggers the rollback (#1404).
+- After a binary swap or a restore, the LaunchAgent is reloaded (unload + load, only when the plist exists and the agent is loaded; the plist is never rewritten) (#1404).
+- With no plugin root named, the routine installs on the local source tree's settings and falls back to the installed settings if that fails (#1404).
+
+### Daemon and logs
+
+- **Tool directories on a minimal PATH.** At start-up the daemon appends each existing directory of the new key `daemon.path_extra_dirs` that is not already on PATH, so `claude` and `gh` start under launchd's minimal PATH. Directories are appended, never prepended (#1401, #930).
+- **Leak sentinel false alarms.** `mem.leak_warmup_s` goes from 600 to 5400 seconds, and each holder window is now fitted to its floor and must rise from the first window to the last (`mem.leak_holder_net_pct`), so caches that refill in bursts no longer read as leaks (#1402).
+- **Repeated schedule skips.** A skip with the same reason as the job's last result is logged once per run (`schedule.log_repeat_skips`, default off); `status` and the job history still record every skip (#1402).
+- **Client timeout classed by the heartbeat.** When the client's outer timer fires first, the result is now classed by the daemon's heartbeat, so a call queued behind a busy daemon is reported as slow instead of marking the daemon down (#1403, #1386).
+
+### Roles
+
+- The hook-side role check now honours `form_roles` like the engine, so an unresolved caller may run `ah-engine doctor --install-check` (#1399).
+
+### Docs
+
+- Pre-release sweep: skill, agent and hook counts re-counted on both ports; session freshness, `form_roles` and the Orca panel repository documented (#1400).
+
+### Tests and CI
+
+- Deflaked several tests (a CPU-baseline test, cold-start and git-check tests under load, the review-scan memory bound, a slow role test) (#1403). The `no_node` devswarm-primary passthrough under load is not fixed yet.
+- The deploy test builds the engine outside the checkout, pinning the deploy script's root line (#1399).
+- The local screenshot harness of the Orca plugin no longer writes query text as HTML (dev tool only, not shipped) (#1397).
+
 ## 0.312.0
 
 Ships engine 0.3.55 (hook client `ah-hook` 0.3.2 and dashboard 0.2.0 are unchanged). Engine 0.3.54 was the last published build; this release replaces it.
@@ -13,7 +50,7 @@ Ships engine 0.3.55 (hook client `ah-hook` 0.3.2 and dashboard 0.2.0 are unchang
 ### Session freshness
 
 - **Child workspaces finish instead of compacting.** One freshness decision now covers every surface: a child workspace that gets large or stale finishes its work and hands back, instead of compacting or rotating in the middle of a task. Sending new work to a workspace that already finished is warned about once, then refused, so finished workspaces are not reused by mistake (#1373, #1356).
-- **Mid-task freshness check.** The check now also runs before each tool call, not only between turns. A child workspace that reaches the hard ceiling is blocked from further tool use except a short list of read-only and hand-back commands; forced or deleting pushes, `--prune`, `--amend` and file-writing `sed` options stay refused (#1375, #1356).
+- **Mid-task freshness check.** The check now also runs before each tool call, not only between turns. A child workspace that reaches the hard ceiling is blocked from further tool use except a short list of read-only and hand-back commands; forced or deleting pushes, `--prune`, `--amend` and any `sed` other than a `-n` line print stay refused (#1375, #1356).
 
 ### Install and Orca
 

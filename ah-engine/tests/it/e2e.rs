@@ -100,10 +100,11 @@ fn alive(pid: u32) -> bool {
 #[test]
 fn cold_start_denies_and_stays_resident() {
     let e = Env::new("cold");
-    let (out, code) = e.hook("0.1.0", DENY_IN);
-    // first call may race the cold start; a retry must be served by the daemon
+    // first call may race the cold start: it fails open (exit 0) or, for this force push (a hold class), is held (exit 2; hook_cold
+    // checks the hold notice); a retry must be served by the daemon
+    let (out, code) = e.hook_cold("0.1.0", DENY_IN);
     let (out, code) = if out.is_empty() {
-        assert_eq!(code, 0, "a cold start without a fallback fails open for this call");
+        assert!(code == 0 || code == 2, "a cold start without a fallback fails open or holds this call: {code}");
         assert!(wait_for(|| e.pid().is_some()));
         e.hook("0.1.0", DENY_IN)
     } else {
@@ -120,15 +121,21 @@ fn concurrent_cold_starts_spawn_one_daemon() {
     let hs: Vec<_> = (0..12)
         .map(|_| {
             let mut c = e.cmd("0.1.0");
-            c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut ch = c.spawn().unwrap();
             ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
             ch
         })
         .collect();
-    for mut h in hs {
-        let code = h.wait().unwrap().code();
-        assert_eq!(code, Some(0), "{code:?}");
+    // every call races the cold start: it is answered or fails open (exit 0), or, DENY_IN being a force push (a hold class of
+    // dispatch.capacity_hold), is held with the plugin's notice (exit 2, nothing ran) while the daemon is still starting (#901)
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim();
+    for h in hs {
+        let o = h.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        let held = o.status.code() == Some(2) && !hold_lead.is_empty() && err.contains(hold_lead) && o.stdout.is_empty();
+        assert!(o.status.code() == Some(0) || held, "{:?} stdout {} stderr {err}", o.status.code(), String::from_utf8_lossy(&o.stdout));
     }
     assert!(wait_for(|| e.pid().is_some()));
     std::thread::sleep(Duration::from_millis(300)); // let losers of the lock race exit

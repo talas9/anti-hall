@@ -576,6 +576,14 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     assert!(out.is_some_and(|o| o.contains("other")), "an Orca child may not name a sibling");
     let out = ask("ah-engine mesh read --db x", orca_unresolved.clone(), &[]).unwrap();
     assert!(out.contains("unresolved"), "{out}");
+    // `form_roles` (#1387): the hook twin agrees with roles::check_for: the installer's `doctor <flag>` alone passes for an unresolved
+    // caller, any other doctor form stays refused
+    let flag = defaults::text("doctor.install_check_flag");
+    assert!(ask(&format!("ah-engine doctor {flag}"), orca_unresolved.clone(), &[]).is_none(), "the installer's check form passes");
+    for rest in ["", "--repair", "--check", &format!("{flag}=x"), &format!("{flag} {flag}"), &format!("-- {flag}"), &format!("{flag} --json")] {
+        let cmd = format!("ah-engine doctor {rest}");
+        assert!(ask(cmd.trim_end(), orca_unresolved.clone(), &[]).is_some(), "{cmd}: allowed");
+    }
     // DevSwarm and no harness: gh/dev's answers, the same assignments untouched
     for info in [&devswarm_primary, &devswarm_child, &none] {
         for cmd in guarded {

@@ -601,6 +601,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `daemon.nofile_log_kind` | `nofile` |  |  | Engine log kind of the start-up line that records raising the open-file limit; its code is the result word (ok:<n>, kept:<n>, off, err:<errno>). |
 | `daemon.nofile_sysctl` | `kern.maxfilesperproc` |  |  | macOS: the sysctl naming the per-process open-file ceiling; setrlimit refuses a soft limit above it, so daemon.nofile is clamped to it. |
 | `daemon.orphan_check_ms` | `2000` |  | ms | How often a daemon checks that its state directory, its lock file (same inode) and its executable still exist; non-live daemons also check that their socket file still exists, and a hand-started serve (start reason manual) that its parent process still exists. Once one is gone it drains and exits, so a daemon whose files were removed under it (a test's temporary dir, an uninstall) never runs on unreachable. |
+| `daemon.path_extra_dirs` | `~/.local/bin, ~/.claude/local, ~/bin, /opt/homebrew/bin, /opt/homebrew/sbin, ...` |  |  | GH #930: directories appended to the daemon's PATH at start-up when they exist and are not on it yet (`~/` is the home directory). A service manager starts the daemon with a minimal PATH (launchd: /usr/bin:/bin:/usr/sbin:/sbin), so every tool it runs from the user's own directories (claude, gh, devswarm) failed to start. Appended, never prepended: a PATH the starter gave keeps its order and wins. Empty list: PATH is left as inherited. |
+| `daemon.path_log_code` | `appended` |  |  | Event log code of the daemon.path_log_kind line. |
+| `daemon.path_log_kind` | `daemon_path` |  |  | Event log kind of the start-up line naming the directories appended to the daemon's PATH (daemon.path_extra_dirs). |
+| `daemon.path_unset_default` | `/usr/bin:/bin` |  |  | GH #930: the PATH the daemon seeds before appending daemon.path_extra_dirs when it inherited no PATH at all. Without it the appended dirs would be the whole search path and the system tools (git, sh, lsof) would stop resolving; this is the default libc uses for an unset PATH. A PATH that is set (even empty) or is not valid UTF-8 is never replaced. |
 | `daemon.project_burst` | `400` | `AH_ENGINE_PROJECT_BURST` |  | Token-bucket burst per project. |
 | `daemon.project_rps` | `100` | `AH_ENGINE_PROJECT_RPS` |  | Sustained requests per second allowed per project; 0 = unlimited. |
 | `daemon.qos` | `user-interactive` |  |  | #969: the macOS quality-of-service class of the threads every tool call waits on: the request workers, the accept loop, the watchdog that writes the heartbeat a waiting client reads, and the hook client while it waits. A name from daemon.qos_classes (user-interactive, the shipped default: the daemon is on the critical path of every tool call and lost the CPU at nice 0 among about 1,250 other processes on a machine at load 50-100), or any other word (off) to leave the threads as the system starts them. Set without root (pthread_set_qos_class_self_np); a thread a request thread starts inherits it. No effect on other systems. Read when a thread starts: a change applies at the next daemon start. |
@@ -684,6 +688,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `env.install_lock_token` | `AH_ENGINE_INSTALL_LOCK_TOKEN` |  |  | Set by an installer (`ah-hook update`) for the integrity check: the token of the install lock it already holds, so recording the expected sha256 runs under the caller's hold instead of waiting on it. |
 | `env.live_kit` | `AH_LIVE_KIT` |  |  | Test and operator override: the live kit directory (default: updater.kit_dir below the base directory). |
 | `env.nospawn` | `AH_ENGINE_NOSPAWN` |  |  | When set, the client never starts a daemon (tests, and hosts that manage the daemon themselves). |
+| `env.path` | `PATH` |  |  | Executable search path variable; the daemon appends daemon.path_extra_dirs to it at start-up (GH #930). |
 | `env.plugin_root` | `AH_ENGINE_PLUGIN_ROOT` |  |  | Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins). |
 | `env.release_base` | `AH_ENGINE_RELEASE_BASE` |  |  | Test-only: download base URL for the engine binary (http allowed). Honored by `ah-hook install` and hooks/install.sh only with AH_WRAPPER_TEST=1. |
 | `env.rules` | `AH_ENGINE_RULES` |  |  | Overrides the rules file path. |
@@ -755,7 +760,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `health.diag_lines` | `8` |  |  | Event-log lines included in the diagnostic block of a permanent-failure advisory. |
 | `health.error_codes` | `3 entries, 3 entries, 3 entries, 3 entries, 3 entries` |  |  | Error-code classification: environment-class codes get a plain self-fix hint (a message key); every other code is a permanent failure that asks for an issue. |
 | `health.event_text_cut` | ` [cut]` |  |  | Appended to an event-log kind, code or detail that health.event_text_max cut, so a truncated line is visible as such. |
-| `health.event_text_max` | `600` |  | chars | Longest kind, code or detail written to one log line (newlines and tabs become spaces). |
+| `health.event_text_max` | `600` |  | chars | Longest kind, code or detail written to one log line (newlines and tabs become spaces). A longer value is cut to this length and gets health.event_text_cut appended, so the default " [cut]" marker adds up to 6 chars past it. |
 | `health.exit_detail_clean` | `drained` |  |  | Detail text of a clean exit that had no recorded drain cause. |
 | `health.exit_detail_crashloop` | `crash-loop breaker tripped; supervised start declined` |  |  | Detail text of the exit row written when a supervised start is refused because the crash-loop breaker is tripped. |
 | `health.exit_detail_max` | `160` |  |  | Maximum characters of an exit row's detail text. |
@@ -2129,6 +2134,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `schedule.handovers_ms` | `600000` | `AH_ENGINE_HANDOVERS_MS` | ms | Interval of the handovers job; 0 turns it off. |
 | `schedule.history_default` | `50` |  |  | Runs `schedule history` lists unless asked for more. |
 | `schedule.idle_gate_actions` | `spool_drain` |  |  | In-process actions the ticker runs only when they have work: it makes one cheap check (for spool_drain, a stat of the spool file) and, with nothing to do, lets the window pass without starting a thread or writing a record. Without this the once-a-second spool drain spawned two threads a second with the spool empty (~0.4 % CPU). |
+| `schedule.log_repeat_skips` | `false` |  |  | Write every skipped window of a scheduled job to the event log. Off: a job that skips with the same reason as its last result logs only the first skip of the run (a job with no work skips every window; four such jobs were 37% of all event-log lines). `ah-engine status` and the job history still record every skip. |
 | `schedule.maintain_ms` | `86400000` | `AH_ENGINE_MAINTAIN_MS` | ms | Interval of the maintain job (D26); 0 turns it off. |
 | `schedule.procwatch_ms` | `30000` | `AH_ENGINE_PROCWATCH_MS` | ms | Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off. |
 | `schedule.run_wait_ms` | `5000` |  | ms | How long `schedule run <job>` waits for the run it asked for before answering that it is still running; below daemon.stuck_ms. |
@@ -3568,7 +3574,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `212 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `213 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -3838,6 +3844,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_ceiling` | ` ({k}K)` |  |  | The ceiling clause of the token fire line; {k} is the ceiling in thousands. |
 | `ctxbudget.ah_child_done_cmd` | `{bin} {verb} done --summary "handover: <path>"` |  |  | GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb). |
 | `ctxbudget.ah_child_done_prefix` | `{bin} {verb} done` |  |  | GH #1356 slice 2: the start of the done command a child past its hard ceiling may still run (ctxbudget.ah_child_done_cmd without its summary); {bin} is the shell-quoted engine binary, {verb} the mesh verb. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes. |
+| `ctxbudget.ah_clamp_name` | `autoHandover.maxTokens` |  |  | The setting named in the clamp notice. |
+| `ctxbudget.ah_clamp_name_rotate` | `autoRotate.maxTokens` |  |  | The rotation setting named in the clamp notice. |
+| `ctxbudget.ah_clamp_notice` | `💡 anti-hall: {name} {set}K is above the handover point of this session ({eff}...` |  |  | The one-time notice when a token setting was cut to the handover point; {name} the setting, {set}K what it says, {eff}K what applies, {point}K the compaction point, {gap}K the gap before it. |
 | `ctxbudget.ah_clear_claude` | `/clear` |  |  | The command that starts a fresh session on Claude. |
 | `ctxbudget.ah_clear_codex` | `/new` |  |  | The command that starts a fresh session on Codex. |
 | `ctxbudget.ah_compact_claude` | `/compact focus: continuation state is in {path}; keep pending tasks, the user...` |  |  | The compact command on Claude; {path} is the expected handover path. |
@@ -3869,6 +3878,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_heading_next` | `Next action` |  |  | The handover section whose done-word marks the task complete. |
 | `ctxbudget.ah_heading_open` | `Open items` |  |  | The handover section whose emptiness marks the task complete. |
 | `ctxbudget.ah_housekeeping` | `inbox tick, peer check, BROADCAST bug sweep` |  |  | The built-in markers (case-insensitive substrings) of a scheduled housekeeping prompt that never gets the new-work gate. |
+| `ctxbudget.ah_instead_tokens_point` | `write the session handover now, following the anti-hall handover skill, then ...` |  |  | The step that clears the compaction-point token trigger (the instead text of ctxbudget.ah_what_tokens_point): save the handover, then the context can be cleared. |
 | `ctxbudget.ah_instead_workspace` | `(1) cut scope to the current step and finish it (commit and push what is done...` |  |  | GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd). |
 | `ctxbudget.ah_jev_false` | `needs more than the remaining budget` |  |  | The label of a Jev answer that the request needs more than the budget. |
 | `ctxbudget.ah_jev_id` | `postHandoverGate` |  |  | The Jev integration the post-handover gate consults (detached, never changes the injected text). |
@@ -3915,6 +3925,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_via_workspace` | `workspace` |  |  | The firedVia word of a workspace context-ceiling crossing (autoHandover.workspaceMaxTokens). |
 | `ctxbudget.ah_what_pct` | `context is at ~{pct}%{label}: write a handover now.` |  |  | The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause. |
 | `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
+| `ctxbudget.ah_what_tokens_point` | `context is ~{usedK}K tokens, at this session's handover point ({k}K = the {po...` |  |  | The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands. |
 | `ctxbudget.ah_what_workspace` | `finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling.` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
 | `ctxbudget.ah_why_workspace` | `A child workspace never compacts and never takes new scope: the Primary start...` |  |  | The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold). |
 | `ctxbudget.ah_window_compact` | `{k}K compact window` |  |  | The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens. |
@@ -3938,6 +3949,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.codex_usage_key` | `last_token_usage` |  |  | The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is read only when this key is absent. |
 | `ctxbudget.compact_margin_pct` | `3` |  | percent | How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known. |
 | `ctxbudget.compact_pct_env` | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` |  |  | Claude Code's auto-compact percent override (1-100, a percent of the compact window), read from the hook's own environment; see compact_window_env. |
+| `ctxbudget.compact_reserve_tokens` | `32500` |  | tokens | Tokens Claude Code keeps back below CLAUDE_CODE_AUTO_COMPACT_WINDOW: the host compacts at window minus this reserve, not at the window (and not at window x CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). Measured from session transcripts (compact_boundary preTokens): a 300000 window compacts at a median 267630 tokens (p10 266.9k, p90 269.6k), a 550000 window at 517273, so about 32.5k. Used only when the window variable is set; the percent override still wins when it gives a LOWER point. |
 | `ctxbudget.compact_window_env` | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` |  |  | Claude Code's auto-compact window variable (tokens, clamped to the model window), read from the hook's own environment. When it, or the percent override below, puts the compaction before the model window, the post-handover budget, the backstop and the nag step are sized against that compaction point. Not used on Codex. |
 | `ctxbudget.config_dir_env` | `CLAUDE_CONFIG_DIR` |  |  | The environment variable naming the host config directory that holds ctxbudget.claude_json (an Orca profile or any other relocated config sets it). When it is unset or empty the home directory is used. Reading the home file while the session runs on another config directory reads the wrong account. |
 | `ctxbudget.context_window_env` | `ANTIHALL_CONTEXT_WINDOW_TOKENS` |  |  | Environment variable that overrides the context window size, in tokens (always wins over the other window sources). |
@@ -3966,6 +3978,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_pretool_max_age_ms` | `600000` |  |  | GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript). |
 | `ctxbudget.fresh_stages` | `2 entries` |  |  | GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens). |
 | `ctxbudget.fresh_surfaces` | `3 entries` |  |  | GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it). |
+| `ctxbudget.handover_gap_tokens` | `45000` |  | tokens | The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000. |
+| `ctxbudget.handover_min_point_pct` | `50` |  | percent | The lowest the handover/rotation trigger may fall, as a percent of the compaction point: the trigger is the larger of (compaction point minus ctxbudget.handover_gap_tokens) and (this percent of the compaction point), so a small compaction window (point at or below the gap) never fires on every prompt. |
 | `ctxbudget.hb_done_statuses` | `completed, deleted` |  |  | Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget. |
 | `ctxbudget.hb_instead` | `consolidate the task list and the MEMORY.md index within the budgets (handove...` |  |  | The instructions of the handover-budget block. |
 | `ctxbudget.hb_mem_chars_over` | `the MEMORY.md index has {n} characters (budget {max})` |  |  | Reason: the MEMORY.md index has {n} characters, more than {max} (handover.memoryIndexMaxChars). |
@@ -4016,7 +4030,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_ah_gate` | `8 entries` |  |  | The autoHandover.gateNewWork setting: the post-handover new-work gate. |
 | `ctxbudget.set_ah_gate_budget` | `10 entries` |  |  | The autoHandover.gateBudgetPct setting: the context points a request may use after the handover, and the backstop step. |
 | `ctxbudget.set_ah_markers` | `8 entries` |  |  | The autoHandover.gateHousekeepingMarkers setting: extra comma-separated housekeeping prompt markers (a text). |
-| `ctxbudget.set_ah_max_tokens` | `9 entries` |  |  | The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover (0 means none). |
+| `ctxbudget.set_ah_max_tokens` | `9 entries` |  |  | The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover. With the compaction point known (CLAUDE_CODE_AUTO_COMPACT_WINDOW set) a value above compaction point minus ctxbudget.handover_gap_tokens is cut to it, and 0 means exactly that point; without a known point 0 means no token ceiling. |
 | `ctxbudget.set_ah_nag` | `8 entries` |  |  | The autoHandover.nag setting: remind when a handover is due. |
 | `ctxbudget.set_ah_nag_quiet` | `9 entries` |  |  | The autoHandover.nagQuietMin setting: the minutes between two nags at a quiet pause. |
 | `ctxbudget.set_ah_nag_step` | `10 entries` |  |  | The autoHandover.nagStepPct setting: the context points between two nags. |
@@ -5278,17 +5292,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.branch_prefix` | `## ` |  |  | The prefix of the branch line of `git status --porcelain --branch`. |
 | `codex_handover.branch_unknown` | `(unknown)` |  |  | The branch shown when git gives no branch line. |
 | `codex_handover.cell_max` | `200` |  |  | Longest table cell in a snapshot, in UTF-16 units. |
-| `codex_handover.checklist_title` | `Resume-verification checklist` |  |  | The heading text of a handover's resume-verification checklist (compared without case). |
 | `codex_handover.codex_binary` | `codex` |  |  | The executable name probed on PATH. |
 | `codex_handover.codex_dir_name` | `.codex` |  |  | The directory name that marks a Codex path. |
 | `codex_handover.cooldown_default_label` | `(cooldown default)` |  |  | What the quota advisory says when the outage has no end time. |
 | `codex_handover.core_worktree_key` | `worktree` |  |  | The key that, in a git directory's config, names a submodule checkout; a config holding it is left to the Node hook. |
 | `codex_handover.date_max_ms` | `8640000000000000` |  | ms | The largest time a JavaScript Date holds, in milliseconds either side of the epoch. |
 | `codex_handover.default_cooldown_ms` | `21600000` |  | ms | How long an outage with no usable end time is assumed to last. |
-| `codex_handover.detail_files` | `state.md, decisions.md, trials.md, knowledge.md` |  |  | The detail files a handover may sit beside, in the order the resume lists them. |
-| `codex_handover.detail_state` | `state.md` |  |  | The detail file that holds the task list snapshot. |
-| `codex_handover.detail_trials` | `trials.md` |  |  | The detail file that holds the do-not-repeat list. |
-| `codex_handover.details_sep` | ` / ` |  |  | Separator of the detail file names in the resume steps. |
 | `codex_handover.detect_echo_min_chars` | `8` |  |  | A line of the agent's own prompt at least this long (trimmed, in UTF-16 units) is removed from its result before the quota search, as is its JSON-escaped form: a result that quotes the brief back (a brief that mentions a quota limit) is not a quota message. |
 | `codex_handover.detect_scan_cap` | `20000` |  |  | How much of a Codex result is searched for a quota message, in UTF-16 units. |
 | `codex_handover.detect_summary` | `Advisory: records a Codex quota or rate-limit exhaustion reported by a codex:...` |  |  | One-line description of the codex-quota-detect check in the generated reference. |
@@ -5305,6 +5314,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.index_file` | `INDEX.md` |  |  | The handover index file name. |
 | `codex_handover.index_sep` | `·` |  |  | The column separator of an INDEX.md row. |
 | `codex_handover.index_seq_prefix` | `seq ` |  |  | The text before the sequence number in the sequence column of an INDEX.md row. |
+| `codex_handover.inline_headings` | `Session rules (verbatim), Next action` |  |  | The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action. |
+| `codex_handover.inline_max_chars` | `1500` |  | chars | The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair). |
+| `codex_handover.inline_max_lines` | `10` |  | lines | The most lines of EACH inline handover section the resume injects (each section is capped on its own). |
+| `codex_handover.inline_more` | `... (cut; the rest is in {path})` |  |  | The line after inline sections cut by the caps; {path} the handover. |
+| `codex_handover.inline_read_bytes` | `65536` |  | bytes | The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used). |
+| `codex_handover.inline_section` | `## {heading}\n{body}` |  |  | One inline section; {heading} and {body}. |
 | `codex_handover.job_log_suffix` | `.log` |  |  | The suffix of a Codex job log file name. |
 | `codex_handover.job_logs_dir` | `jobs` |  |  | The directory of job logs inside each repository state directory. |
 | `codex_handover.job_max_age_ms` | `86400000` |  | ms | Oldest job log that is scanned, by modification time. |
@@ -5391,24 +5406,21 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.recovery_tail_bytes` | `1048576` |  | bytes | Maximum tail bytes inspected for the newest Codex rate-limit observation. |
 | `codex_handover.recovery_windows` | `primary, secondary` |  |  | Codex rate-limit windows checked for headroom. Every reported window must have headroom. |
 | `codex_handover.rescue_re` | `^codex[:/-]?(?:codex-)?rescue$` |  |  | JavaScript source (flag i) of the agent type of the Codex rescue seat. |
-| `codex_handover.resume_do_instead` | `Do instead: follow this guided resume path.` |  |  | The line before the numbered resume steps. |
 | `codex_handover.resume_event` | `SessionStart` |  |  | The hook event name in the resume advisory when the payload names none. |
 | `codex_handover.resume_freshness` | `Freshness (measured now): HEAD {head}; {commits} commit(s) since this handove...` |  |  | The git freshness line; {head}, {commits} and {dirty}. |
 | `codex_handover.resume_git_timeout_ms` | `1500` |  | ms | Time limit of each git call of the handover resume. |
 | `codex_handover.resume_guard` | `handover-resume` |  |  | The guard id the handover resume messages answer to. |
 | `codex_handover.resume_head` | `💡 anti-hall · handover-resume: {prefix}: {path} ({seq_label}{pred} \| date {da...` |  |  | First line of the resume pointer; {prefix}, {path}, {seq_label}, {pred}, {date}, {sid} and {outcome}. |
 | `codex_handover.resume_max_age_ms` | `604800000` |  | ms | Oldest handover or snapshot the resume still points at. |
-| `codex_handover.resume_note` | `Note: this handover supersedes the auto-compact summary and any legacy CONTIN...` |  |  | Closing note of the resume pointer. |
 | `codex_handover.resume_outcome` | ` -- INDEX.md outcome: {outcome}` |  |  | The outcome part of the resume pointer; {outcome}. |
 | `codex_handover.resume_pred` | `, predecessor {pred}` |  |  | The predecessor part of the resume pointer; {pred}. |
 | `codex_handover.resume_sources` | `clear, compact` |  |  | The SessionStart sources that count as a continuation (clear or compaction). |
+| `codex_handover.resume_stale` | `💡 anti-hall · handover-resume: newest handover {path} (date {date} \| session ...` |  |  | The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary. |
 | `codex_handover.resume_state_prefix` | `handover-resume-state-` |  |  | The start of the per-session resume state file name. |
 | `codex_handover.resume_summary` | `SessionStart: points a fresh or compacted session at the newest handover with...` |  |  | One-line description of the handover-resume check in the generated reference. |
 | `codex_handover.resume_writer` | `Writer kept running: session {sid} kept running {min} min after this handover...` |  |  | The writer-kept-running line; {sid}, {min} and {iso}. |
 | `codex_handover.rollout_prefix` | `rollout-` |  |  | The start of a Codex rollout transcript file name. |
 | `codex_handover.rollout_suffix` | `.jsonl` |  |  | The end of a Codex rollout transcript file name. |
-| `codex_handover.rule_file_claude` | `CLAUDE.md` |  |  | The rules file a Claude session re-reads. |
-| `codex_handover.rule_file_codex` | `AGENTS.md` |  |  | The rules file a Codex session re-reads. |
 | `codex_handover.scratch_leaf` | `scratchpad` |  |  | The scratchpad directory name inside the session directory. |
 | `codex_handover.scratch_prefix` | `claude-` |  |  | The start of the per-user scratchpad directory name, before the user id. |
 | `codex_handover.seq_max_digits` | `15` |  |  | Most digits of a handover sequence number the port reads; more is left to the Node hook. |
@@ -5454,14 +5466,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.state_dir` | `.anti-hall` |  |  | The per-user state directory, relative to the home directory. |
 | `codex_handover.status_deleted` | `deleted` |  |  | The status that removes a task from the snapshot. |
 | `codex_handover.status_pending` | `pending` |  |  | The status of a task that has none. |
-| `codex_handover.step_checklist` | `Run its Resume-verification checklist (git status, pwd, {rule} re-read, smoke...` |  |  | Resume step when the handover has a checklist; {rule} and {path}. |
-| `codex_handover.step_continue` | `Continue from the single Next Action.` |  |  | Resume step: continue. |
-| `codex_handover.step_details` | `Load detail files ONLY as needed via the pointer table ({files}).` |  |  | Resume step: the detail files; {files}. |
-| `codex_handover.step_generic` | `No Resume-verification checklist section was found in it -- fall back to a ge...` |  |  | Resume step when the handover has no checklist; {rule} and {path}. |
-| `codex_handover.step_read` | `Read {path} FULLY -- front matter (first ~15 lines) carries Situation + Next ...` |  |  | Resume step: read the handover; {path}. |
-| `codex_handover.step_readback` | `READ-BACK: before any new work, tell the user in your own words (not a paste)...` |  |  | Resume step: tell the user what was understood. |
-| `codex_handover.step_tasks` | `Recreate/reconcile your task list from state.md's Task list snapshot BEFORE w...` |  |  | Resume step: rebuild the task list. |
-| `codex_handover.step_trials` | `Check trials.md do-not-repeat list before re-attempting anything.` |  |  | Resume step: the do-not-repeat list. |
 | `codex_handover.task_created_re` | `Task #(\d+) created successfully` |  |  | JavaScript source of the result text that carries a new task's number. |
 | `codex_handover.task_line_words` | `TodoWrite, TaskCreate, TaskUpdate, created successfully` |  |  | Words a transcript line must contain to be parsed for the task list. |
 | `codex_handover.tmp_default` | `/tmp` |  |  | The temporary directory when none of those variables is set. |
@@ -14230,13 +14234,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `opcli.ahc_get_gate_budget` | `gateBudgetPct: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_gate_new_work` | `gateNewWork: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_max_tokens` | `maxTokens: {value}{off}` |  |  | `get` line. Placeholders: {value}, {off}. |
-| `opcli.ahc_get_max_tokens_off` | ` (ceiling off)` |  |  | The part of the maxTokens line that says the ceiling is off. |
+| `opcli.ahc_get_max_tokens_off` | ` (0: the handover point when the compaction window is known, otherwise no tok...` |  |  | The part of the maxTokens line that says the ceiling is at the handover point (0). |
 | `opcli.ahc_get_nag` | `nag: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_nag_quiet` | `nagQuietMin: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_nag_step` | `nagStepPct: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_pct` | `pct: {value} (source: {source})` |  |  | `get` line. Placeholders: {value}, {source}. |
-| `opcli.ahc_max_tokens_invalid` | `max-tokens: invalid value "{arg}" — expected an integer >= 0 (0 turns the cei...` |  |  | `max-tokens` refused. Placeholder: {arg}. |
-| `opcli.ahc_max_tokens_off_ok` | `auto-handover token ceiling off` |  |  | `max-tokens 0` confirmation. |
+| `opcli.ahc_max_tokens_invalid` | `max-tokens: invalid value "{arg}" — expected an integer >= 0 (0 = exactly the...` |  |  | `max-tokens` refused. Placeholder: {arg}. |
+| `opcli.ahc_max_tokens_off_ok` | `auto-handover token ceiling set to 0: the handover point (compaction point mi...` |  |  | `max-tokens 0` confirmation. |
 | `opcli.ahc_max_tokens_ok` | `auto-handover token ceiling set to {n} tokens` |  |  | `max-tokens` confirmation. Placeholder: {n}. |
 | `opcli.ahc_nag_ok` | `auto-handover nag {value}` |  |  | `nag` confirmation. Placeholder: {value}. |
 | `opcli.ahc_nag_quiet_invalid` | `nag-quiet: invalid value "{arg}" — expected a positive integer (minutes)` |  |  | `nag-quiet` refused. Placeholder: {arg}. |
@@ -14614,17 +14618,20 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.msg_no_handover` | `no handover file` |  |  | The detail of a request whose handover file is gone or not an absolute path (nothing is sent). |
 | `auto_rotate.msg_no_home` | `auto-rotate: no home directory` |  |  | Printed when no home directory is known. |
 | `auto_rotate.msg_unverified` | `no SessionStart(clear) within {ms} ms of the send` |  |  | The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout. |
+| `auto_rotate.near_miss_metric` | `auto_rotate_near_miss` |  |  | The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written). |
+| `auto_rotate.near_miss_pct` | `5` |  | percent | How close to the rotation threshold, in percent of it, a cheap context reading counts as a near miss. |
 | `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
 | `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
 | `auto_rotate.outcomes` | `21 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
 | `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
+| `auto_rotate.reading_slack_ms` | `3000` |  | ms | How much older than the session transcript's last write a stored context reading may be and still decide a Stop cheaply: the statusline refreshes just after a write, so a reading more than this behind the transcript predates the turn and the full path decides. |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
 | `auto_rotate.set_delay_ms` | `9 entries` |  |  | The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn. |
 | `auto_rotate.set_enabled` | `8 entries` |  |  | The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default ON (owner-approved 2026-12-09). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory. |
 | `auto_rotate.set_max_per_hour` | `9 entries` |  |  | The autoRotate.maxPerHour setting: the most clears sent in any hour (the loop breaker). |
-| `auto_rotate.set_max_tokens` | `9 entries` |  |  | The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. With autoHandover.maxTokens at 0 and this at 0 there is no token trigger. |
+| `auto_rotate.set_max_tokens` | `9 entries` |  |  | The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. Either value is cut to the handover point (compaction point minus ctxbudget.handover_gap_tokens) when the compaction point is known; with that point unknown and both at 0 there is no token trigger. |
 | `auto_rotate.set_pct` | `10 entries` |  |  | The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first. |
 | `auto_rotate.set_verify_timeout_ms` | `9 entries` |  |  | The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified. |
 | `auto_rotate.skip_name` | `auto-rotate` |  |  | The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested. |
@@ -14782,7 +14789,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.audit_args` | `audit, entry-paths, --root, {root}, --no-live` |  |  | Arguments of the new binary's entry-path audit of the plugin tree being installed ({root} is the tree). Exit 0 = clean, 1 = leftovers. |
 | `routine.bad_event_kinds` | `9 items` |  |  | Engine-log event kinds that, logged since the new daemon started, fail the validation (a panic, a crash, a failed start, a config error, a defaults fallback). |
 | `routine.call_timeout_s` | `30` |  | s | Longest any one command of the routine (the new binary's version, validate, audit, the guard probe) may run. |
+| `routine.child_detail` | `pid {pid} {state}{status}; stderr: {tail}` |  |  | The engine-log detail and the result line of the started daemon. {pid}, {state} (a routine.word_child_* word), {status} (routine.status_code / status_signal, or empty), {tail} (the end of its stderr, newlines as ' \| '). |
+| `routine.child_log_kind` | `routine_daemon` |  |  | The engine-log kind of the line that records what became of the daemon the routine started (its code is one of routine.word_child_*). |
 | `routine.ctl_stop` | `stop` |  |  | The control verb that asks the running daemon to exit. |
+| `routine.daemon_stderr_file` | `routine-daemon.stderr.log` |  |  | The file in the state directory that takes the stderr of the daemon the routine starts (emptied at each start), so a daemon that dies at once leaves its last words for the result and the engine log (T-355). Never the null device. |
 | `routine.default_roots` | `{home}/.anti-hall/ah-engine-live/state/marketplace/plugins/anti-hall` |  |  | More plugin roots to keep in step (used when they exist). |
 | `routine.defaults_dirs` | `engine/defaults, engine/defaults.pristine` |  |  | The plugin sub-directories synced first and taken whole (the engine reads them at start and on change). |
 | `routine.deploys_dir` | `deploys` |  |  | Directory in the state directory that holds the saved copy of every install (its manifest, the replaced files, the previous binaries). |
@@ -14823,6 +14833,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_auto_rollback` | `VALIDATION FAILED for sha {sha}: rolling back to the saved copy` |  |  | Validation failed: going back. {sha}. |
 | `routine.line_check_failed` | `CHECK FAILED: nothing was changed` |  |  | The pre-check found problems; nothing was changed. |
 | `routine.line_check_ok` | `CHECK OK: {roots} plugin root(s) {same}; nothing was changed` |  |  | The pre-check passed. {roots}, {same}. |
+| `routine.line_daemon` | `started daemon: {detail}` |  |  | The result line of the daemon the routine started, after validation. {detail} (routine.child_detail). |
 | `routine.line_dirty_forced` | `update: installing a build from uncommitted changes (forced): {which}` |  |  | A dirty build is installed because the force flag was given. {which}. |
 | `routine.line_doctor_skipped` | `post-install doctor skipped for {root}: release has no install-check contract` |  |  | A release predating the install-check contract uses the routine's guard and daemon validation only. |
 | `routine.line_downgrade_forced` | `downgrade allowed by --force: {running} -> {target}` |  |  | A downgrade went ahead because of --force. {running}, {target}. |
@@ -14854,6 +14865,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_staged` | `staged: {files} plugin file(s) across {roots} root(s), binaries saved` |  |  | Staging is done. {files}, {roots}. |
 | `routine.line_summary` | `INSTALLED {version} (sha {sha}, source {source}): {files} plugin file(s) chan...` |  |  | The one summary line of a successful install. {version}, {sha}, {source}, {files}, {kept}, {deploy}. |
 | `routine.line_sweep_failed` | `sweep {step} failed (the install goes on): {why}` |  |  | A sweep step failed; the install goes on. {step}, {why}. |
+| `routine.line_tree_defaults` | `settings: read from the tree being installed, {path}` |  |  | The install reads the settings of the plugin tree it installs (T-355: a new engine needs the keys of its own release; the role gate already judged the call by the installed plugin). {path}. |
+| `routine.line_tree_defaults_failed` | `settings: the tree {path} could not be loaded ({why}); the running settings a...` |  |  | The tree being installed has settings that do not load; the install goes on with the running settings and the precheck reports the tree. {path}, {why}. |
+| `routine.line_unit_refresh` | `unit refresh: {text}` |  |  | What the service-unit refresh after the binary swap did (units.refresh_* notes, or the reload's lines). {text}. |
 | `routine.line_units` | `units: {text}` |  |  | The service units of an older install were retired by `units heal`. {text}. |
 | `routine.line_validated` | `validated: one daemon (pid {pid}) on the new binary, client round trip and gu...` |  |  | Validation passed. {pid}. |
 | `routine.live_hook_command_key` | `command` |  |  | The key of a hook registration entry that holds its shell command. |
@@ -14900,6 +14914,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_audit` | `entry-path audit: the plugin tree {root} has js/sh/wrong-entry leftovers (tab...` |  |  | The entry-path audit found leftovers. {root}. |
 | `routine.problem_audit_run` | `entry-path audit could not run (exit {code}): {out}` |  |  | The audit could not run. {code}, {out}. |
 | `routine.problem_changed` | `installed release file differs: {path}` |  |  | A missing or changed installed release file after installation. |
+| `routine.problem_child_exited` | `the daemon the routine started (pid {pid}) exited{status} before validation e...` |  |  | A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}. |
 | `routine.problem_commit` | `the files could not be put in place` |  |  | Putting the files in place failed. |
 | `routine.problem_daemons` | `{n} engine daemon(s) run; exactly 1 must` |  |  | More or fewer than one daemon runs. {n}. |
 | `routine.problem_defaults_error` | `defaults.error written since the start: {text} {writer}` |  |  | The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded). |
@@ -14915,6 +14930,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_probe` | `guard probe: a force push to main was blocked {blocked}/{n} times (a guard fa...` |  |  | The guard probe was not blocked every time. {blocked}, {n}. |
 | `routine.problem_root` | `the new engine refuses the plugin defaults on {root} (exit {code}): {out}` |  |  | The new binary refuses the new defaults on a root. {root}, {code}, {out}. |
 | `routine.problem_scratch` | `cannot copy {root} to scratch for the defaults check` |  |  | The scratch copy of a root failed. {root}. |
+| `routine.problem_unit_refresh` | `the service unit reload after the binary swap failed: {text}` |  |  | A problem: the service-unit reload after a binary swap failed (the agent may be unloaded), so the install or restore is not OK. {text}. |
+| `routine.refresh_line_sep` | `; ` |  |  | Separator joining the unit refresh's lines into the one line of routine.line_unit_refresh and routine.problem_unit_refresh. |
 | `routine.release_check_args` | `update, --check-release` |  |  | Arguments with which the thin client reports the latest GitHub release (one JSON line); it is the only part that touches the network. |
 | `routine.release_check_timeout_s` | `25` |  | s | Longest `update --check --json` waits for the thin client's latest-release lookup. |
 | `routine.release_owned_trees` | `17 items` |  |  | Release-owned plugin trees and root files inventoried and reconciled before the new daemon starts. Dropped files are backed up in the install journal and restored on any failed verification. Untouched defaults follow their previous shipped SHA and upgrade with the release. Owner edits and paths outside these trees are retained. |
@@ -14928,8 +14945,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.source_release` | `release` |  |  | The install-record source of a verified release. |
 | `routine.sources` | `release, local, manual` |  |  | The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed). |
 | `routine.stage_infix` | `.deploy.` |  |  | Between a file's name and the process id in the name of its staging file (renamed into place at commit). |
-| `routine.start_wait_s` | `30` |  | s | How long the new daemon gets to answer a ping after it was started. |
+| `routine.start_wait_s` | `30` |  | s | How long the new daemon gets to answer a ping after it was started. The wait ends early when the started daemon has already exited with a failure; an exit 0 (it lost the start lock to a daemon already starting) keeps the wait going. |
 | `routine.state_file` | `install.json` |  |  | The install record, in the account's own engine state directory (`bootstrap::owner_state_dir`: the user database's home, never `HOME` or `AH_ENGINE_DIR`; the launcher's readers resolve the same directory): {version, sha, source, time, built_at, previous, deploy, plugin_root, manifest_sha256}. The Updates page and `update --check --json` read it. Its plugin_root is the host's live hook root (`bootstrap::LIVE_HOOKS`: the Codex global hook file first, then the enabled Claude plugin registry entry), whichever host serves the call. Known limit (#1282 R7): the account has ONE record root, so when the Codex hook file and the Claude registry name different plugin roots, both hosts resolve the Codex one (the hook file wins), and a per-host root would need one record root per host (follow-up). The plant is closed instead: agents may not write either host file (transcript_protect.record_globs), and `install-codex --global` is owner-only for every agent (roles.agent_owner_forms). Threat model (#1311): the guards stop negligent or confused agents, not a deliberately adversarial agent of the same user id. Accepted residuals: the double-fork ancestry escape (V15, #1141), deliberate edits of the plugin tree, and owner-force consent resolving on the running snapshot while it is stale; closing them needs a separate user id or an OS sandbox. |
+| `routine.status_code` | ` with code {code}` |  |  | How an exit with a code is told. {code}. |
+| `routine.status_signal` | ` on signal {signal}` |  |  | How a death by a signal is told. {signal}. |
+| `routine.stderr_tail_chars` | `1200` |  | chars | How many characters of the end of the started daemon's stderr the result and the engine log carry. |
 | `routine.stop_wait_s` | `10` |  | s | How long a stopped daemon gets to exit before it is stopped by its verified pid. |
 | `routine.sweep_cron_backup` | `crontab.before` |  |  | File name, inside the legacy sub-directory of routine.retired_dir, of the crontab as it was before the sweep rewrote it. |
 | `routine.sweep_cron_list` | `crontab, -l` |  |  | The command (program, then arguments) that prints the user's crontab. |
@@ -14943,6 +14963,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.sweep_step_legacy` | `legacy artefacts` |  |  | Name of the legacy-artefact step in a failure line. |
 | `routine.sweep_step_migrate` | `state migrations` |  |  | Name of the state-migration step in a failure line. |
 | `routine.sweep_step_units` | `service units` |  |  | Name of the service-unit step in a failure line. |
+| `routine.tail_line_sep` | ` \| ` |  |  | Separator joining the lines of the started daemon's stderr tail into one line (routine.child_detail, routine.problem_child_exited). |
 | `routine.tmp_ext` | `tmp` |  |  | Extension of the temporary file of an atomic write of the record, manifest or hold marker. |
 | `routine.tree_candidates` | `plugin, plugins/anti-hall, .` |  |  | Where the plugin tree is looked for under the --from-local directory (a directory that holds routine.tree_marker). Absent = binaries only; the installed plugin stays. |
 | `routine.tree_marker` | `engine/defaults/index.toml` |  |  | The file whose presence makes a directory a plugin tree / plugin root. |
@@ -14953,6 +14974,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.why_build_older` | `same engine version, older build` |  |  | Why an install is a downgrade: same engine version, older build. |
 | `routine.why_local_running` | `the running build is a local build of the same engine version; a release of i...` |  |  | Why an install is refused: the running build is a local or hand-installed build of the same engine version, which a release of that version does not replace. |
 | `routine.why_plugin_lower` | `its engine version is lower` |  |  | Why an install is a downgrade: the engine version is lower. |
+| `routine.word_child_exited` | `exited` |  |  | The started daemon has exited by the time it is looked at. |
+| `routine.word_child_none` | `not_started` |  |  | The routine started no daemon of its own: one already answered (the service manager's, started when the unit was reloaded), or the spawn failed. |
+| `routine.word_child_running` | `running` |  |  | The started daemon is still running when validation ends. |
 | `routine.word_down` | `daemon NOT answering` |  |  | The daemon did not answer after the install. |
 | `routine.word_engine` | `engine` |  |  | How the engine is named in the set messages. |
 | `routine.word_hook` | `client` |  |  | How the thin client is named in the set messages. |
@@ -15143,6 +15167,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `units.plist_template` | `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD...` |  |  | The LaunchAgent of the engine unit. {label} {args} (one units.plist_arg per argument) {env} (the units.plist_env block, or nothing) {supervise} (the units.plist_supervise block, or nothing while maintenance.unitsSupervise is off) {limits} (the units.plist_limits block, or nothing while daemon.nofile is 0) {interval} {log}; every value is XML-escaped. |
 | `units.process_type` | `Interactive` |  |  | launchd ProcessType of the engine unit. Interactive (#969): the daemon answers every guard a tool call waits on, so it runs with an app's resource limits; Background let macOS throttle its CPU and clamp every thread to the background QoS class, so daemon.qos could not raise it and guard answers missed their deadlines on a loaded machine. |
 | `units.reason_sep` | ` - ` |  |  | Between the outcome and the reason in a report line. |
+| `units.refresh_skip_absent` | `no engine LaunchAgent at {plist}; nothing reloaded` |  |  | Note of the unit refresh when the engine LaunchAgent is not installed (nothing is loaded that the owner never installed). Placeholders: {plist}. |
+| `units.refresh_skip_guarded` | `skipped (test guard or temporary home)` |  |  | Note of the unit refresh under the test guard or a temporary home: no service-manager command runs. |
+| `units.refresh_skip_manager` | `nothing to do (this service manager does not pin the binary it starts)` |  |  | Note of the install routine's unit refresh on a service manager that keeps no record of the binary (systemd) or none at all. |
+| `units.refresh_skip_other_bin` | `skipped: the swapped binary {bin} is not the unit's {unit}` |  |  | Note of the unit refresh when the swapped binary is not the one the unit runs (an install into another engine directory): the owner's agent is left alone. {bin}, {unit}. |
+| `units.refresh_skip_unloaded` | `{label} is not loaded; left as it is` |  |  | Note of the unit refresh when the engine LaunchAgent is installed but not loaded (it is left as the owner has it). Placeholders: {label}. |
 | `units.restart_sec` | `10` |  | s | systemd RestartSec of the engine unit: the wait before the service is started again. |
 | `units.retired_subdir` | `retired` |  |  | Where moved-aside unit files go, inside the units directory: `<file name>.<epoch ms>`. |
 | `units.serve_args` | `serve` |  |  | The arguments the unit gives the engine binary. |
@@ -15818,6 +15847,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mem.leak_enabled` | `true` |  |  | Run the leak sentinel (trend detection on footprint, heap and every holder). Detection and evidence only: it never restarts or kills anything. |
 | `mem.leak_flatten_pct` | `50` |  |  | The trend counts as not flattening while the slope of the newer half of the window is at least this percent of mem.leak_slope_mb_per_h. A climb that levelled off in the newer half is a plateau, not a leak. |
 | `mem.leak_floor_buckets` | `8` |  |  | The footprint, heap and holder slopes are fitted to the series' floor: the trend window is cut into this many equal time slices and each keeps its lowest reading. A burst (interpreters growing to their working size while hooks run, then falling back when idle) is not a climb; a leak lifts the floor. Under 2 fits the raw samples. A newer-half slope uses half as many slices. |
+| `mem.leak_holder_floor_buckets` | `8` |  |  | Time slices of each mem.leak_holder_window_s window whose lowest readings the holder's growth slope is fitted to, as mem.leak_floor_buckets does for the trend. A holder that refills in bursts (the QuickJS interpreters, the regex cache) is a sawtooth whose raw slope reads as growth in window after window. Under 2 fits the raw samples. |
+| `mem.leak_holder_net_pct` | `100` |  | % | Percent of mem.leak_holder_slope_kb_per_h the holder's floor must also rise by, per hour, from the first of the mem.leak_holder_windows windows to the last. A holder that climbs inside each window and falls back between them ends where it began and is not a leak. 0 turns the check off. |
 | `mem.leak_holder_over_samples` | `10` |  |  | A holder at or over its own soft limit for this many samples in a row is flagged (a cache at its soft limit evicts back below it; one that cannot shrink stays over). |
 | `mem.leak_holder_slope_kb_per_h` | `2048` |  | KB/h | Growth in KB per hour a holder must show in every one of the mem.leak_holder_windows windows to count as growing. |
 | `mem.leak_holder_window_s` | `1800` |  | s | Length of one window of the holder plateau test (mem.leak_holder_windows of them are examined, newest last). |
@@ -15828,6 +15859,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mem.leak_msg_notice` | `possible memory leak: {top} {mb_per_h} MB/h for {hours} h ({share} of the {ba...` |  |  | Event-log line and owner notice when a leak is suspected. Placeholders: top, mb_per_h, hours, footprint, soft, share, basis. |
 | `mem.leak_name_other` | `other (unattributed heap)` |  |  | Name given to heap bytes no holder claims when that unattributed part is what grows. |
 | `mem.leak_name_outside` | `outside the counted heap` |  |  | Name given to footprint bytes outside the counted heap (allocator retention, C libraries, thread stacks) when that part is what grows. |
+| `mem.leak_over_soft_warmup_s` | `600` |  | s | Seconds after daemon start before the leak sentinel's first sample. From then a holder at or over its own soft limit for mem.leak_holder_over_samples samples is flagged; that check never read warm-up as a leak, so it does not wait for mem.leak_warmup_s. |
 | `mem.leak_reason_no_plateau` | `never plateaued across the examined windows` |  |  | Reason text for a holder that grew in every examined window. |
 | `mem.leak_reason_over_soft` | `stayed at or over its soft limit` |  |  | Reason text for a holder that stayed at or over its soft limit. |
 | `mem.leak_renotify_s` | `21600` |  | s | Least time between two notices (and evidence files) while the leak stays suspected. A different top grower is not a new notice inside this time. |
@@ -15837,7 +15869,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mem.leak_state_ok` | `ok` |  |  | Leak state when no trend is growing. |
 | `mem.leak_state_suspected` | `suspected` |  |  | Leak state when a robust trend or a holder's growth says memory is leaking. |
 | `mem.leak_state_watch` | `watch` |  |  | Leak state when something grows but has not yet lasted the whole window or reached the slope limit. |
-| `mem.leak_warmup_s` | `600` |  | s | Seconds after daemon start before the first sample. Warm-up (compiling the shipped patterns, loading the checks) reaches about 85 MB in 5 minutes and is not a leak. |
+| `mem.leak_warmup_s` | `5400` |  | s | Seconds after daemon start before a sample counts for the trend (footprint and heap) and the holder plateau test; earlier samples count only for the at-or-over-soft check (mem.leak_over_soft_warmup_s). Warm-up is not a leak: compiling the shipped patterns, loading the checks, filling the caches to their working size and the allocator settling its retained pages. On the live daemon (0.3.54, jemalloc) the footprint floor rose from 150-181 MB to about 188 MB over the first 1 to 1.5 hours and then held flat for 20 hours; with 600 s the first trend windows took that rise for a leak (two false notices, at 1.7 and 2.0 hours of uptime). |
 | `mem.leak_watch_pct` | `50` |  |  | Percent of mem.leak_slope_mb_per_h at which the state becomes `watch` (growing, not yet a leak). |
 | `mem.leak_window_full_pct` | `90` |  |  | Percent of mem.leak_window_s the samples must span before the trend can be `suspected` (a shorter span can only be `watch`). |
 | `mem.leak_window_s` | `7200` |  | s | Span of the trend window the footprint and heap slopes are fitted over. A steady climb has to last this long to be flagged; shorter climbs only reach `watch`. |
@@ -17140,6 +17172,8 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.log_crashloop_new_binary` | Log detail when a crash-loop cooldown ends because the binary was replaced. Placeholder: {sha}. |
 | `msg.log_crashloop_rollback` | Log detail added when a crash-loop trip also requested a roll-back. |
 | `msg.log_daemon_killed` | Log detail when the daemon was killed by a signal while starting. |
+| `msg.log_daemon_path` | Detail of the daemon.path_log_kind event at start-up (GH #930): the directories appended to PATH. Placeholders: dirs (the appended directories, joined by the PATH separator), seeded (msg.log_daemon_path_seeded when PATH was unset and daemon.path_unset_default was seeded first, else empty). |
+| `msg.log_daemon_path_seeded` | Suffix of msg.log_daemon_path when the daemon inherited no PATH and seeded daemon.path_unset_default before appending. Placeholder: default. |
 | `msg.log_daemon_spawn_failed` | Event-log detail (kind spawn_fail, code os<n>) when the client could not start the daemon (fork or exec failed: EAGAIN, ENOMEM, a missing executable). Placeholder: {err}. |
 | `msg.log_data` | Log detail when the data segment nears the setrlimit ceiling. Placeholders: {data}, {limit}, {pct}. |
 | `msg.log_deadline_cut_queued` | Stands for the running check in msg.log_deadline_hard when the hard deadline had already passed before the request's first check started. |
@@ -17896,6 +17930,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `ingest_drops` | counter | paths | reason | Paths found as ingest projects that were not drained, counted when the reason is first seen or changes, by reason. |
 | `wake_watch_coalesced` | counter | wakes | role | New-mail wake lines the wake-watch held back because the workspace had not read the mail of its previous wake yet (GH #884, devswarm.wakeWatchCoalesce), by watcher role. Each is a woken turn not spent. |
 | `wake_watch_rebin` | counter | lines | line | #968: lines a binary-replace restart of the wake-watch sent to the engine log instead of the Monitor stream (wake_watch.rebin_quiet), by line: restart_quiet (the restart notice), arm_quiet (the successor's arm line). |
+| `auto_rotate_near_miss` | counter | stops |  | Stops under the auto-rotate threshold but within auto_rotate.near_miss_pct of it, decided from the stored context reading without reading the transcript. |
 | `auto_rotate_total` | counter | steps | outcome | Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_doubt (the send timed out or was killed: it may have gone out, so it is verified like a send), in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs). |
 | `engine_currency_check` | counter | checks | result | Engine currency checks (diagnostics.engineCurrency on, a checkout set), by result: ok, behind, files_differ, unreadable. |
 | `auto_handover_hint` | counter | prompts | host | Prompts that asked for a handover in plain words and got the handover skill and path line (autoHandover.promptHint), by host. |
