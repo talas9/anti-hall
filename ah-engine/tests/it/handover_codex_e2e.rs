@@ -575,13 +575,29 @@ fn a_transcript_of_an_unreadable_format_still_resumes_the_own_handover_inline() 
     let e = Env::new("resume-codex-shape");
     let r = repo(&e);
     write_handover(&r, "sess-1", SECTIONS);
-    let t = e.dir.join("rollout.jsonl");
+    let t = e.dir.join("rollout-2020-01-01T00-00-00-sess-1.jsonl");
     std::fs::write(&t, "{\"timestamp\":\"2020-01-01T00:00:00.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"shell\"}}\n")
         .unwrap();
     let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
     let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
     assert_eq!((code, err.as_str()), (0, ""));
     assert!(out.contains("RUN-THE-NEXT-THING") && out.contains("RULE-NEVER-FORCE-PUSH"), "{out}");
+}
+
+/// On Claude a null freshness scan (here: the tail holds no parsable message row, one huge non-message row) is NOT fresh: the same-session
+/// handover is one reference line, never the inline sections. Only a Codex payload treats null as fresh.
+#[test]
+fn a_claude_transcript_with_no_parsable_message_row_stays_a_reference_line() {
+    let e = Env::new("resume-claude-null");
+    let r = repo(&e);
+    let h = write_handover(&r, "sess-1", SECTIONS);
+    let t = e.dir.join("transcript.jsonl");
+    std::fs::write(&t, format!("{{\"type\":\"system\",\"blob\":\"{}\"}}\n", "x".repeat(200_000))).unwrap();
+    let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
+    let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains(&*h.to_string_lossy()) && out.contains("stale/other session, reference only"), "{out}");
+    assert!(!out.contains("RUN-THE-NEXT-THING") && !out.contains("RULE-NEVER-FORCE-PUSH"), "{out}");
 }
 
 /// Session rules come first and each section is capped on its own: a long Next action cannot push the rules out, and a cut never ends in

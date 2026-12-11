@@ -112,8 +112,9 @@ function hrOwnFresh(p, found, want, rot, cwd) {
   var tp = hookProc.open(p, p.transcript_path), lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
   if (lines === null) return false;
   var fresh = cb.isFresh(lines, found.mtimeMs, ah.fs.realpath(cwd) || cwd);
-  // the scan reads Claude rows only: a transcript of a format it cannot read (Codex) says nothing against the session's own handover
-  return fresh === true || fresh === null;
+  // the scan reads Claude rows only: a null is fresh for a Codex payload (a format it cannot read says nothing against the own handover);
+  // on Claude a null (unreadable row, bad timestamp, no message row in the tail) stays stale
+  return fresh === true || (fresh === null && cb.codexPayload(p));
 }
 
 // auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker
