@@ -546,6 +546,12 @@ fn a_disabled_install_reads_no_transcript() {
     }
     let fs_calls: Vec<&str> = gate.match_indices("ah.fs.").map(|(i, _)| &gate[i..]).collect();
     assert!(fs_calls.iter().all(|c| c.starts_with("ah.fs.mtimeMs(")), "the cheap gate touches the transcript beyond its mtime");
+    // the gate dates the reading through cb.readingPredates: that helper, too, only stats the transcript
+    let state = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/logic/lib/73-state.js")).unwrap();
+    let at = state.find("readingPredates: function").expect("no readingPredates helper");
+    let helper = &state[at..at + state[at..].find("\n  },\n").expect("readingPredates has no end")];
+    let helper_fs: Vec<&str> = helper.match_indices("ah.fs.").map(|(i, _)| &helper[i..]).collect();
+    assert!(!helper_fs.is_empty() && helper_fs.iter().all(|c| c.starts_with("ah.fs.mtimeMs(")), "readingPredates reads more than the transcript's mtime");
     let request = body("function arRequest(", "\n}\n");
     assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
     let headless = decide.find("arHeadless(").unwrap();
@@ -685,6 +691,26 @@ fn a_stale_low_or_near_miss_reading_still_takes_the_full_path() {
     stale.stop(Break::None);
     assert!(stale.request_path().is_file(), "a reading older than the transcript was trusted over it");
     stale.assert_no_script_error();
+}
+
+/// The pause nag's re-arm trusts the same stored reading the gate distrusts: a low reading that predates the transcript must not drop a
+/// fired latch while the transcript stands past the threshold (97%). A stale low reading over a transcript that is itself low still re-arms.
+#[test]
+fn a_stale_low_reading_does_not_rearm_the_latch_over_a_high_transcript() {
+    let latch = |e: &Env| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(e.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap()).unwrap()
+    };
+    let high = Env::new("rearm-high", Break::None);
+    high.ctx_at(100_000, now_ms() - 60_000); // 50%, a minute older than the transcript's last write
+    high.stop(Break::None);
+    assert_eq!(latch(&high)["fired"], serde_json::json!(true), "a stale low reading re-armed the latch over a 97% transcript");
+    high.assert_no_script_error();
+    let low = Env::new("rearm-low", Break::None);
+    low.at(100_000); // the transcript itself at 50%
+    low.ctx_at(100_000, now_ms() - 60_000);
+    low.stop(Break::None);
+    assert_eq!(latch(&low)["fired"], serde_json::json!(false), "a low transcript no longer re-arms the latch");
+    low.assert_no_script_error();
 }
 
 // ---- GH #1356 workspace freshness: one decision, the same outcome on every surface ----

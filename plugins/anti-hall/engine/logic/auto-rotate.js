@@ -103,8 +103,7 @@ function arUnderThreshold(p, out) {
   // a reading in the near-miss band may be one turn old and that turn may have crossed: counted, and the full path decides
   if (cb.freshness(p, near, cfg, rotate).action !== none) { ah.metric(arC('auto_rotate.near_miss_metric'), []); if (out) out.fromTranscript = true; return false; }
   // a reading older than the transcript (by more than the slack the statusline needs to follow a write) predates the turn: the full path
-  var tp = typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null, mt = tp ? ah.fs.mtimeMs(tp) : null;
-  if (mt === null || mt - reading.ts > ah.cfgNum('auto_rotate.reading_slack_ms')) { if (out) out.fromTranscript = true; return false; }
+  if (cb.readingPredates(p, reading.ts)) { if (out) out.fromTranscript = true; return false; }
   return true;
 }
 

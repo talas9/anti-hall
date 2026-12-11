@@ -59,7 +59,17 @@ function decide(p) {
   } else if (cfg.nag) {
     result = cb.getContextPct(tp, p.session_id, w);
     if (result && isFinite(result.pct)) {
-      var nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover), nchild = nf.surface === cb.c('ctxbudget.fresh_surfaces').child;
+      var nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover);
+      if (!nf.via && result.source === 'statusline') {
+        // a stored reading under the threshold re-arms only when it is current: one that predates the transcript may be a turn old, so
+        // the transcript is measured before the latch is dropped (the same test as auto-rotate's cheap gate)
+        var stored = cb.cheapReading(p.session_id);
+        if (cb.readingPredates(p, stored ? stored.ts : null)) {
+          var measured = cb.getContextPct(tp, p.session_id, w, { fromTranscript: true });
+          if (measured && isFinite(measured.pct)) { result = measured; nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover); }
+        }
+      }
+      var nchild = nf.surface === cb.c('ctxbudget.fresh_surfaces').child;
       cfg = nf.cfg;
       if (!nf.via) {
         w.latch = Object.assign({ fired: false }, (latch.clampNotified === true ? { clampNotified: true } : {})); // dropped back below: re-arm

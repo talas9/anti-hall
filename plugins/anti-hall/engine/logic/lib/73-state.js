@@ -634,6 +634,14 @@ var cb = {
     var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
     return { ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
   },
+  // Whether a stored reading stamped `ts` predates the session transcript's last write by more than auto_rotate.reading_slack_ms (the
+  // statusline refreshes just after a write): such a reading may be a turn old, so it must not decide alone. True when the transcript
+  // cannot be dated (no path, no file): nothing shows the reading is current.
+  readingPredates: function (p, ts) {
+    if (typeof ts !== 'number' || !isFinite(ts)) return true;
+    var tp = p && typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null, mt = tp ? ah.fs.mtimeMs(tp) : null;
+    return mt === null || mt - ts > ah.cfgNum('auto_rotate.reading_slack_ms');
+  },
   // The percent of the compaction point a reading stands at (the compact window when the session states one, else the model window);
   // null when the window is unknown. The hard ceiling (autoHandover.preToolBlockPct) is compared against it.
   pointPct: function (result, fit) {
