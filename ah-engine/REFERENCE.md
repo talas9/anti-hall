@@ -16996,6 +16996,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
 | `harness_ops.ops` | `28 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
+### cm_workers.toml / cm
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
+| `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
+| `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
+
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:

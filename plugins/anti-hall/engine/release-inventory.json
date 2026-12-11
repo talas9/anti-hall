@@ -114,6 +114,7 @@
   "engine/defaults/burn.toml",
   "engine/defaults/channel_ratchet.toml",
   "engine/defaults/claim_evidence.toml",
+  "engine/defaults/cm_workers.toml",
   "engine/defaults/codex_handover.toml",
   "engine/defaults/codex_scripts.toml",
   "engine/defaults/command.toml",
