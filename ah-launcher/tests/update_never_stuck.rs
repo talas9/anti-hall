@@ -202,7 +202,10 @@ fn at_the_pin_the_run_holds_records_and_each_session_hears_it_once() {
     let first = session_start(&e, "s-1");
     assert_eq!(first.matches(NOTICE).count(), 1, "{first}");
     assert!(first.contains("update --channel stable"), "{first}");
-    assert!(first.contains("update the plugin"), "the fix is named: {first}");
+    assert!(
+        first.contains("update the plugin"),
+        "the fix is named: {first}"
+    );
     let again = session_start(&e, "s-1");
     assert!(!again.contains(NOTICE), "once per session: {again}");
     let other = session_start(&e, "s-2");
