@@ -1340,20 +1340,28 @@ impl U<'_> {
         }
     }
 
-    /// May a lock someone else holds be taken over? With a holder token (`<pid> <nonce>`): only when that pid is gone. Without one
-    /// (an older holder): after `updater.stale_lock_s`, as before.
+    /// May a lock someone else holds be taken over? The routine's rule (routine.toml): a holder token (`<pid> <nonce>`) whose pid is
+    /// gone frees it at once; a living holder's lock only after `routine.lock_live_holder_max_s` (a reused pid; missing key: never);
+    /// no holder file (an older holder): after `updater.stale_lock_s`.
     fn lock_is_stale(&self) -> bool {
+        let age = fs::metadata(&self.lockdir)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map(|a| a.as_secs());
         let holder = self
             .lock_token()
             .and_then(|t| fs::read_to_string(t).ok())
             .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok());
         match holder {
-            Some(pid) => !crate::integrity::alive(pid),
-            None => fs::metadata(&self.lockdir)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|a| a.as_secs() > self.c.stale_lock_s),
+            Some(pid) if !crate::integrity::alive(pid) => true,
+            Some(_) => self
+                .s
+                .shipped("routine.lock_live_holder_max_s")
+                .and_then(toml::Value::as_integer)
+                .and_then(|v| u64::try_from(v).ok())
+                .is_some_and(|max| age.is_some_and(|a| a > max)),
+            None => age.is_some_and(|a| a > self.c.stale_lock_s),
         }
     }
 
@@ -1703,7 +1711,7 @@ impl U<'_> {
             let f = f.display().to_string();
             return self.usage_err("msg.updater_usage_nofile", &[("path", &f)]);
         }
-        // ---- one update at a time; a lock whose holder pid is gone (no holder file: older than stale_lock_s) is stale; a living holder never
+        // ---- one update at a time; a lock is stale by the routine's holder rule (lock_is_stale)
         if fs::create_dir(&self.lockdir).is_err() {
             let old = self.lock_is_stale();
             if !(old && self.drop_lock() && fs::create_dir(&self.lockdir).is_ok()) {

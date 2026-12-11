@@ -469,13 +469,14 @@ fn the_heal_on_the_dev_channel_never_installs_stable() {
     assert_eq!(session_start(&e, "s-1").matches(NOTICE).count(), 1);
 }
 
-/// The update lock's holder token: a lock whose holder is gone is taken over at once; a living holder's lock is not.
+/// The update lock's holder token: a lock whose holder is gone is taken over at once; a living holder's lock is not (before
+/// routine.lock_live_holder_max_s).
 #[test]
 fn a_lock_whose_holder_is_gone_is_taken_over_at_once() {
     for (holder, taken) in [(u32::MAX / 2, true), (std::process::id(), false)] {
         let (e, bin) = setup("uns-lock", "1.0.0", Some("2.0.0"));
         e.edit_toml("routine.toml", |t| {
-            format!("{t}\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n")
+            format!("{t}\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n\n[routine.lock_live_holder_max_s]\ndoc = \"test\"\nvalue = 3600\n")
         });
         let lock = e.state.join("update.lock");
         std::fs::create_dir_all(&lock).unwrap();
@@ -495,6 +496,25 @@ fn a_lock_whose_holder_is_gone_is_taken_over_at_once() {
             );
         }
     }
+    // a living holder past routine.lock_live_holder_max_s (a reused pid): taken over
+    let (e, bin) = setup("uns-lock-old", "1.0.0", Some("2.0.0"));
+    e.edit_toml("routine.toml", |t| {
+        format!("{t}\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n\n[routine.lock_live_holder_max_s]\ndoc = \"test\"\nvalue = 3600\n")
+    });
+    let lock = e.state.join("update.lock");
+    std::fs::create_dir_all(&lock).unwrap();
+    std::fs::write(lock.join("holder"), format!("{} 1\n", std::process::id())).unwrap();
+    assert!(
+        Command::new("touch")
+            .args(["-t", "202001010000"])
+            .arg(&lock)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (code, out) = update(&e, &["--channel", "stable", "--no-restart"], false);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
 }
 
 /// P1-1: a plugin root without the release-owned install check (no install-check file, no release inventory; the incident's bundle)
