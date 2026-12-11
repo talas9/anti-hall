@@ -1009,9 +1009,18 @@ fn observe_daemon(s: &mut Started, log: &mut Log) -> (Value, Option<String>) {
     (value, problem)
 }
 
-/// Reload the engine's service unit after its binary was swapped (T-355), and say what that did.
-fn refresh_unit(tg: &Target, log: &mut Log) -> (Value, Option<String>) {
-    unit_outcome(&crate::setup::units::refresh_after_swap(&tg.engine), log)
+/// The unit refresh: [`crate::setup::units::refresh_after_swap`], or a stand-in under test.
+type Refresher = fn(&Path, bool) -> crate::setup::units::Report;
+
+/// Reload the engine's service unit after its binary was swapped (T-355), and say what that did. `force` loads the agent even
+/// when it is not loaded (the rollback after a refresh that failed and may have left it unloaded).
+fn refresh_unit(tg: &Target, force: bool, refresh: Refresher, log: &mut Log) -> (Value, Option<String>) {
+    unit_outcome(&refresh(&tg.engine, force), log)
+}
+
+/// Whether the install's unit refresh (its JSON) failed: the unload may have run and the load not, so the agent may be unloaded.
+fn refresh_left_unloaded(unit: &Value) -> bool {
+    unit["failed"] == json!(true)
 }
 
 /// What a unit refresh did, as JSON for the result, and the problem when it failed (a reload that unloaded the agent and could
@@ -1280,7 +1289,8 @@ fn latest_deploy(tg: &Target) -> Option<PathBuf> {
 }
 
 /// Put the saved copies of one install back: files, then binaries (a file the install added is moved aside, never deleted).
-fn restore(dir: &Path, tg: &Target, scratch: &Path, log: &mut Log) -> Result<Restored, String> {
+/// `force_unit`: the install's own unit refresh failed, so the agent is loaded again whatever the probe says.
+fn restore(dir: &Path, tg: &Target, scratch: &Path, force_unit: bool, log: &mut Log) -> Result<Restored, String> {
     let m: Value = std::fs::read_to_string(dir.join(t("routine.manifest_file")))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -1291,14 +1301,17 @@ fn restore(dir: &Path, tg: &Target, scratch: &Path, log: &mut Log) -> Result<Res
     let n = restore_files(dir, &m)?;
     integrity_accept(tg, scratch);
     log.say(defaults::render("routine.line_restored", &[("n", &n), ("dir", &dir.display())]));
-    // the old binary is back at the unit's path: registered again like a new one (T-355); a failed reload is a problem of the restore
+    Ok(restore_unit(&m, tg, force_unit, crate::setup::units::refresh_after_swap, log))
+}
+
+/// The unit step of [`restore`]: the old binary is back at the unit's path, so it is registered again like a new one (T-355).
+/// After a refresh that failed (`force`) the agent is loaded even when the probe says it is not, and even when no binary came
+/// back. A failed reload is a problem of the restore.
+fn restore_unit(m: &Value, tg: &Target, force: bool, refresh: Refresher, log: &mut Log) -> Restored {
     let engine = tg.engine.display().to_string();
-    let (unit, problem) = if m["bins"].as_array().into_iter().flatten().any(|b| b["dst"].as_str() == Some(engine.as_str())) {
-        refresh_unit(tg, log)
-    } else {
-        (Value::Null, None)
-    };
-    Ok(Restored { unit, problems: problem.into_iter().collect() })
+    let swapped = m["bins"].as_array().into_iter().flatten().any(|b| b["dst"].as_str() == Some(engine.as_str()));
+    let (unit, problem) = if swapped || force { refresh_unit(tg, force, refresh, log) } else { (Value::Null, None) };
+    Restored { unit, problems: problem.into_iter().collect() }
 }
 
 /// What [`restore`] did after the files were back: the unit refresh's JSON and its problem (a failed reload).
@@ -1422,7 +1435,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
     }
     let hold = Hold::take(&tg);
     let started = health::now_ms();
-    match restore(&dir, &tg, scratch, log) {
+    match restore(&dir, &tg, scratch, false, log) {
         Ok(back) => {
             drop(hold); // the guards must answer during the validation below: the hold makes every hook pass through
             let mut daemon = start_daemon(&tg); // validation below reports a daemon that did not come up
@@ -1727,7 +1740,7 @@ fn do_install(
         log.say(t("routine.msg_stop_failed").to_string());
     }
     // a new binary at the unit's path: the service manager registers it again before anything starts it (T-355)
-    let (unit, unit_problem) = if same { (Value::Null, None) } else { refresh_unit(tg, log) };
+    let (unit, unit_problem) = if same { (Value::Null, None) } else { refresh_unit(tg, false, crate::setup::units::refresh_after_swap, log) };
     hold.refresh();
     let started_ms = health::now_ms();
     let mut started = start_daemon(tg);
@@ -1800,7 +1813,7 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
         "action": "install", "rolled_back": true, "problems": problems, "from": head["from"], "to": head["to"],
         "daemon": head["daemon"], "unit_refresh": head["unit_refresh"],
     });
-    match restore(jdir, tg, scratch, log) {
+    match restore(jdir, tg, scratch, refresh_left_unloaded(&head["unit_refresh"]), log) {
         Ok(back) => {
             let started = health::now_ms();
             let mut daemon = start_daemon(tg);
@@ -2507,6 +2520,42 @@ mod tests {
         let skipped = Report { rows: Vec::new(), notes: vec!["skipped".into()], failed: false };
         assert_eq!(unit_outcome(&skipped, &mut log).1, None);
         assert_eq!(log.lines.len(), 2, "each refresh is said: {:?}", log.lines);
+    }
+
+    /// T-355 re-review: the install refresh unloaded the agent and its load failed (a problem, so a rollback). The restore then
+    /// loads the agent whatever the probe says (`force`), and a load that fails again is a problem of the restore. Without a
+    /// failed refresh and with no binary back, nothing is reloaded. (`restore` itself stops the live daemon, so its unit step is
+    /// driven here.)
+    #[test]
+    fn a_rollback_after_a_failed_unit_refresh_loads_the_agent_again_and_says_when_that_fails() {
+        use crate::setup::units::Report;
+        fn failing(_: &Path, force: bool) -> Report {
+            Report { rows: Vec::new(), notes: vec![format!("load failed, force={force}")], failed: true }
+        }
+        fn working(_: &Path, force: bool) -> Report {
+            Report { rows: Vec::new(), notes: vec![format!("loaded, force={force}")], failed: false }
+        }
+        fn never(_: &Path, _: bool) -> Report {
+            panic!("no reload without a swapped binary or a failed refresh")
+        }
+        let dir = crate::testtmp::path(format!("ah-routine-unit-restore-{}", std::process::id()));
+        let tg =
+            Target { state: dir.clone(), bin_dir: dir.clone(), engine: dir.join("ah-engine"), hook: dir.join("h"), roots: Vec::new(), unresolved: Vec::new() };
+        let mut log = Log { json: true, lines: Vec::new() };
+        // the install's refresh failed: its JSON says so, and the rollback forces the load
+        let (install_unit, install_problem) = unit_outcome(&failing(&tg.engine, false), &mut log);
+        assert!(install_problem.is_some() && refresh_left_unloaded(&install_unit));
+        let no_bins = json!({"entries": [], "bins": []});
+        let back = restore_unit(&no_bins, &tg, refresh_left_unloaded(&install_unit), failing, &mut log);
+        assert_eq!(back.problems.len(), 1, "the load failed again: a problem of the restore");
+        assert!(back.problems[0].contains("force=true"), "{:?}", back.problems);
+        let back = restore_unit(&no_bins, &tg, true, working, &mut log);
+        assert!(back.problems.is_empty() && back.unit["notes"][0] == "loaded, force=true", "{}", back.unit);
+        // a restore that put the engine back after a refresh that worked: a plain reload
+        let with_bin = json!({"bins": [{"dst": tg.engine.display().to_string()}]});
+        let back = restore_unit(&with_bin, &tg, refresh_left_unloaded(&json!({"failed": false})), working, &mut log);
+        assert_eq!(back.unit["notes"][0], "loaded, force=false");
+        assert!(restore_unit(&no_bins, &tg, false, never, &mut log).unit.is_null());
     }
 
     /// P2-2: with no root list (no `AH_DEPLOY_ROOTS`), the targets come from the boot settings' root. Resolved before the switch

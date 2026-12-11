@@ -548,6 +548,25 @@ fn a_refresh_runs_only_for_a_swap_of_the_binary_the_unit_runs() {
     assert!(!is_unit_binary(&other, &unit), "an install into another engine directory is not the unit's binary");
     assert!(!is_unit_binary(&d.join("absent"), &unit) && !is_unit_binary(&unit, &d.join("absent")));
     // a swap elsewhere never reaches the service manager: one note, nothing run, not a failure
-    let r = refresh_after_swap(&other);
+    let r = refresh_after_swap(&other, true);
     assert!(r.rows.is_empty() && r.notes.len() == 1 && !r.failed, "{:?}", r.to_json());
+}
+
+/// T-355 rollback: after an install refresh unloaded the agent and failed to load it, the rollback's reload loads the installed
+/// agent although the probe says it is not loaded, and says when that load fails too. A plain refresh still leaves it alone.
+#[test]
+fn a_rollback_reload_loads_an_agent_the_failed_refresh_left_unloaded() {
+    let d = scratch("reload-unloaded");
+    run(Sub::Install, &d, &Fake::new("macos"), &none, false);
+    let p = plist(&d, "com.anti-hall.engine").display().to_string();
+    let unloaded = || Fake::new("macos").code("launchctl list com.anti-hall.engine", 113).code(&format!("launchctl unload {p}"), 5);
+    let sys = unloaded();
+    let r = run(Sub::Reload, &d, &sys, &none, false);
+    assert!(!r.failed, "the unload of an unloaded agent fails harmlessly: {:?}", r.to_json());
+    assert_eq!(sys.calls(), vec!["launchctl list com.anti-hall.engine".to_string(), format!("launchctl unload {p}"), format!("launchctl load {p}")]);
+    let bad = unloaded().code(&format!("launchctl load {p}"), 5);
+    assert!(run(Sub::Reload, &d, &bad, &none, false).failed, "the load failed again: said");
+    let plain = unloaded();
+    let r = run(Sub::Refresh, &d, &plain, &none, false);
+    assert!(!r.failed && plain.calls().len() == 1, "a plain refresh leaves an unloaded agent alone");
 }

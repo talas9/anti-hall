@@ -503,7 +503,10 @@ fn install_into(run: &mut Run<'_, '_>) {
 /// and kills a different binary at that path with a launch-constraint violation until the agent is registered again). Only a
 /// unit that is installed (its file is there) and loaded is reloaded: one the owner never installed is never loaded here. A
 /// guarded or dry run, a systemd unit (systemd keeps no such record) and an unsupported OS only add a note.
-fn refresh_into(run: &mut Run<'_, '_>) {
+///
+/// `force` ([`Sub::Reload`]): a rollback after a refresh that failed, which may have unloaded the agent. The installed agent is
+/// loaded again even when the probe says it is not loaded (the unload in `units.launchd_load` then fails harmlessly).
+fn refresh_into(run: &mut Run<'_, '_>, force: bool) {
     let ctx = run.ctx;
     if manager(&ctx.sys.os()) != Some(Manager::Launchd) {
         run.note(defaults::text("units.refresh_skip_manager").to_string());
@@ -516,12 +519,12 @@ fn refresh_into(run: &mut Run<'_, '_>) {
         return;
     }
     match run.probe(&argv("units.launchd_loaded", &[("label", label)])) {
-        Some(true) => {
+        Some(loaded) if loaded || force => {
             if !run.sequence(&argvs("units.launchd_load", &[("plist", &plist.display().to_string())])) {
                 run.report.failed = true;
             }
         }
-        Some(false) => run.note(fill(defaults::text("units.refresh_skip_unloaded"), &[("label", label)])),
+        Some(_) => run.note(fill(defaults::text("units.refresh_skip_unloaded"), &[("label", label)])),
         None => run.note(defaults::text("units.refresh_skip_guarded").to_string()),
     }
 }
@@ -529,7 +532,8 @@ fn refresh_into(run: &mut Run<'_, '_>) {
 /// [`Sub::Refresh`] for the install routine, right after it swapped the engine binary at `swapped` (a busy units lock or no home
 /// directory is a note, never a failure of the install). Only a swap of the binary the unit runs (`units.engine_bin_rel` under
 /// home) reloads the unit: an install into another engine directory leaves the owner's live agent alone.
-pub fn refresh_after_swap(swapped: &Path) -> Report {
+/// `force`: load the agent even when it is not loaded ([`Sub::Reload`], for the rollback after a failed refresh).
+pub fn refresh_after_swap(swapped: &Path, force: bool) -> Report {
     let note = |text: String| Report { rows: Vec::new(), notes: vec![text], failed: false };
     let Some(home) = defaults::env_var("home").filter(|h| !h.is_empty()).map(PathBuf::from) else {
         return note(defaults::text("units.msg_no_home").to_string());
@@ -541,7 +545,7 @@ pub fn refresh_after_swap(swapped: &Path) -> Report {
             &[("bin", &swapped.display().to_string()), ("unit", &unit_bin.display().to_string())],
         ));
     }
-    run_real(Sub::Refresh, false, None).unwrap_or_else(|key| note(defaults::text(key).to_string()))
+    run_real(if force { Sub::Reload } else { Sub::Refresh }, false, None).unwrap_or_else(|key| note(defaults::text(key).to_string()))
 }
 
 /// Whether `swapped` is the file the unit runs (`unit_bin`): both exist and resolve to the same path.
@@ -745,6 +749,8 @@ pub enum Sub {
     Uninstall,
     /// Reload the engine unit that is installed and loaded, after its binary was replaced (no file is written).
     Refresh,
+    /// [`Sub::Refresh`] that also loads an installed agent that is not loaded (the rollback after a refresh that failed).
+    Reload,
 }
 
 /// Run `sub` with `ctx` (no lock: the caller holds it).
@@ -758,7 +764,8 @@ pub fn execute(sub: Sub, ctx: &Ctx<'_>) -> Report {
             retire_node_units(&mut run);
         }
         Sub::Uninstall => uninstall_from(&mut run),
-        Sub::Refresh => refresh_into(&mut run),
+        Sub::Refresh => refresh_into(&mut run, false),
+        Sub::Reload => refresh_into(&mut run, true),
     }
     run.report
 }
