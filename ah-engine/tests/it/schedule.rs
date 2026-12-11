@@ -153,9 +153,12 @@ const PROBE: &str = r#"{"jobs": {"probe": {"kind": "engine", "action": "noop", "
 fn failed_refresh_subprocess_records_failure_and_scheduler_backoff() {
     let jobs = r#"{"jobs": {"refresh": {"kind": "engine", "action": "refresh", "every_ms": 60000, "timeout_ms": 5000, "retries": 2, "backoff_ms": 500, "backoff_max_ms": 500, "persist": true, "catch_up": "once"}}}"#;
     let mut e = Env::new("refresh-fail", jobs);
-    let empty = e.dir.join("empty-bin");
-    std::fs::create_dir_all(&empty).unwrap();
-    e.extra.push(("PATH".into(), empty.to_string_lossy().to_string()));
+    // The failure must not depend on PATH (the daemon appends `daemon.path_extra_dirs`, which can hold a real git) nor on the
+    // network: point the version probe's git program at an absolute file that does not exist, through the config override.
+    let missing_git = e.dir.join("no-such-dir").join("git");
+    let config = e.dir.join("config.toml");
+    std::fs::write(&config, format!("[refresh]\ngit_program = {:?}\n", missing_git.to_string_lossy())).unwrap();
+    e.extra.push(("AH_ENGINE_CONFIG".into(), config.to_string_lossy().to_string()));
     let req = e.dir.join("home").join(".anti-hall/refresh");
     std::fs::create_dir_all(&req).unwrap();
     std::fs::write(req.join("version.json"), r#"{"requestedAt":1}"#).unwrap();
