@@ -491,3 +491,82 @@ fn the_launchd_unit_sends_its_output_to_a_file_in_the_state_dir_not_to_dev_null(
     assert!(text.contains(&want) && !text.contains("/dev/null"), "{text}");
     assert!(unit_log_path(home).starts_with("/h/.anti-hall"), "{}", unit_log_path(home).display());
 }
+
+/// T-355: after the engine binary is swapped, an installed and loaded LaunchAgent is unloaded and loaded again (the service
+/// manager registers the new binary); its file is not rewritten.
+#[test]
+fn a_refresh_reloads_an_installed_and_loaded_launch_agent_without_rewriting_it() {
+    let d = scratch("refresh-loaded");
+    run(Sub::Install, &d, &Fake::new("macos"), &none, false);
+    let before = std::fs::read(plist(&d, "com.anti-hall.engine")).unwrap();
+    let sys = Fake::new("macos");
+    let r = run(Sub::Refresh, &d, &sys, &none, false);
+    assert!(!r.failed, "{:?}", r.to_json());
+    let p = plist(&d, "com.anti-hall.engine").display().to_string();
+    assert_eq!(sys.calls(), vec!["launchctl list com.anti-hall.engine".to_string(), format!("launchctl unload {p}"), format!("launchctl load {p}")]);
+    assert_eq!(std::fs::read(plist(&d, "com.anti-hall.engine")).unwrap(), before, "the unit file is left as it is");
+    // the load failed: the refresh says so
+    let bad = Fake::new("macos").code(&format!("launchctl load {p}"), 5);
+    assert!(run(Sub::Refresh, &d, &bad, &none, false).failed);
+}
+
+/// T-355: a refresh never loads a unit the owner did not install or left unloaded, runs nothing under the test guard, and does
+/// nothing on systemd (which keeps no record of the binary it starts).
+#[test]
+fn a_refresh_leaves_an_absent_unloaded_or_guarded_unit_and_systemd_alone() {
+    let d = scratch("refresh-skip");
+    let absent = Fake::new("macos");
+    let r = run(Sub::Refresh, &d, &absent, &none, false);
+    assert!(absent.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed, "{:?}", r.to_json());
+    run(Sub::Install, &d, &Fake::new("macos"), &none, false);
+    let unloaded = Fake::new("macos").code("launchctl list com.anti-hall.engine", 113);
+    let r = run(Sub::Refresh, &d, &unloaded, &none, false);
+    assert_eq!(unloaded.calls(), vec!["launchctl list com.anti-hall.engine".to_string()], "probed, never loaded");
+    assert!(r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
+    let mut guarded = Fake::new("macos");
+    guarded.guarded = true;
+    let r = run(Sub::Refresh, &d, &guarded, &none, false);
+    assert!(guarded.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
+    let sd = Fake::new("linux");
+    let r = run(Sub::Refresh, &d, &sd, &none, false);
+    assert!(sd.calls().is_empty() && r.rows.is_empty() && r.notes.len() == 1 && !r.failed);
+}
+
+#[test]
+fn a_refresh_runs_only_for_a_swap_of_the_binary_the_unit_runs() {
+    let d = scratch("refresh-other-bin");
+    let unit = d.join("home/.anti-hall/ah-engine/bin/ah-engine");
+    let other = d.join("custom/bin/ah-engine");
+    for f in [&unit, &other] {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "bin").unwrap();
+    }
+    let link = d.join("link-to-unit");
+    std::os::unix::fs::symlink(&unit, &link).unwrap();
+    assert!(is_unit_binary(&unit, &unit));
+    assert!(is_unit_binary(&link, &unit), "the same file by another path is the unit's binary");
+    assert!(!is_unit_binary(&other, &unit), "an install into another engine directory is not the unit's binary");
+    assert!(!is_unit_binary(&d.join("absent"), &unit) && !is_unit_binary(&unit, &d.join("absent")));
+    // a swap elsewhere never reaches the service manager: one note, nothing run, not a failure
+    let r = refresh_after_swap(&other, true);
+    assert!(r.rows.is_empty() && r.notes.len() == 1 && !r.failed, "{:?}", r.to_json());
+}
+
+/// T-355 rollback: after an install refresh unloaded the agent and failed to load it, the rollback's reload loads the installed
+/// agent although the probe says it is not loaded, and says when that load fails too. A plain refresh still leaves it alone.
+#[test]
+fn a_rollback_reload_loads_an_agent_the_failed_refresh_left_unloaded() {
+    let d = scratch("reload-unloaded");
+    run(Sub::Install, &d, &Fake::new("macos"), &none, false);
+    let p = plist(&d, "com.anti-hall.engine").display().to_string();
+    let unloaded = || Fake::new("macos").code("launchctl list com.anti-hall.engine", 113).code(&format!("launchctl unload {p}"), 5);
+    let sys = unloaded();
+    let r = run(Sub::Reload, &d, &sys, &none, false);
+    assert!(!r.failed, "the unload of an unloaded agent fails harmlessly: {:?}", r.to_json());
+    assert_eq!(sys.calls(), vec!["launchctl list com.anti-hall.engine".to_string(), format!("launchctl unload {p}"), format!("launchctl load {p}")]);
+    let bad = unloaded().code(&format!("launchctl load {p}"), 5);
+    assert!(run(Sub::Reload, &d, &bad, &none, false).failed, "the load failed again: said");
+    let plain = unloaded();
+    let r = run(Sub::Refresh, &d, &plain, &none, false);
+    assert!(!r.failed && plain.calls().len() == 1, "a plain refresh leaves an unloaded agent alone");
+}

@@ -1021,6 +1021,18 @@ pub fn spawn_daemon_from(exe: std::io::Result<PathBuf>, plugin_root: Option<&Pat
 
 /// Start with explicit provenance from the actual launcher (hooks and the install routine share the spawn machinery).
 pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Option<&Path>, reason: &str) -> Option<std::process::Child> {
+    spawn_daemon_capture(exe, plugin_root, reason, None)
+}
+
+/// [`spawn_daemon_from_reason`] with the daemon's stderr written to `stderr` (a file: the daemon outlives its starter, so a pipe
+/// would break under it once the starter is gone) instead of discarded. The install routine keeps the returned child and this
+/// file, so a daemon that dies at once shows its exit status and its last words (T-355), not only a ping that never answered.
+pub fn spawn_daemon_capture(
+    exe: std::io::Result<PathBuf>,
+    plugin_root: Option<&Path>,
+    reason: &str,
+    stderr: Option<std::fs::File>,
+) -> Option<std::process::Child> {
     if defaults::env_var("nospawn").is_some() {
         return None;
     }
@@ -1069,7 +1081,7 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
         .arg(reason)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
     // A daemon outlives its starter: its own session (`setsid`, which is also its own process group) so it never keeps the starter's
     // controlling terminal, and neither do its children (the owner-call check counts a terminal as a human).
     // SAFETY: the closure only calls setsid (async-signal-safe).
@@ -1798,6 +1810,30 @@ pub fn no_node_answer(event: &str, payload: Option<&serde_json::Value>, path: &s
 mod tests {
     use super::*;
     use crate::checks::Exact;
+
+    /// T-355: a started daemon's stderr goes to the file the starter hands over (not the null device), and the child is returned,
+    /// so a start that dies at once shows its exit code and its last words.
+    #[test]
+    fn a_captured_spawn_writes_the_childs_stderr_to_the_given_file_and_returns_the_child() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testtmp::path(format!("ah-client-capture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("dies");
+        std::fs::write(&exe, "#!/bin/sh\necho \"boom: $*\" >&2\nexit 3\n").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let log = dir.join("stderr.log");
+        let file = std::fs::File::create(&log).unwrap();
+        let child = spawn_daemon_capture(Ok(exe), None, "routine", Some(file));
+        if defaults::env_var("nospawn").is_some() {
+            assert!(child.is_none(), "the no-spawn switch still wins");
+            return;
+        }
+        let status = child.expect("the child is returned").wait().unwrap();
+        assert_eq!(status.code(), Some(3));
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("boom:") && text.contains(defaults::text("health.serve_arg")) && text.contains("routine"), "{text}");
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
+    }
 
     #[test]
     fn the_wait_marker_is_one_plain_empty_file_with_no_temp_file_left() {
