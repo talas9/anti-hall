@@ -34,7 +34,9 @@ pub use ah_ops::setup;
 pub use ah_ops::web;
 /// What this build can do that an updater must know before it hands work to it (`version --json` lists them): a build fact, not a setting.
 /// `install-routine`: `update --from-local <dir>` / `update --rollback` are the ONE install routine.
-pub const FEATURES: &[&str] = &["install-routine"];
+/// `routine_handoff`: the routine takes the shared update lock itself, accepts `--lock-held <dir>` (the caller holds it) and
+/// `--handoff` (it releases the lock and the caller's stage when it ends, also on failure), and records a failed hand-off.
+pub const FEATURES: &[&str] = &["install-routine", "routine_handoff"];
 pub mod cli;
 pub mod daemon;
 pub mod debug;
