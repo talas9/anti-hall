@@ -57,21 +57,34 @@ function hrWriterLine(cwd, root, cand, home) {
   return '';
 }
 
-// The same session's fresh handover, inline: its Next action and Session rules sections (codex_handover.inline_headings), capped by
-// codex_handover.inline_max_lines and inline_max_chars so a long section never floods the start of the session.
+// The same session's fresh handover, inline: its Session rules then its Next action sections (codex_handover.inline_headings, in that order),
+// each capped on its own by codex_handover.inline_max_lines and inline_max_chars, from at most codex_handover.inline_read_bytes of the file,
+// so a long section never floods the start of the session and never cuts the rules for the next action.
+function hrCap(text, maxLines, maxChars) {
+  var lines = text.split('\n'), cut = lines.length > maxLines, out = lines.slice(0, maxLines).join('\n');
+  if (out.length > maxChars) {
+    out = out.slice(0, maxChars);
+    var last = out.charCodeAt(out.length - 1);
+    if (last >= 0xD800 && last <= 0xDBFF) out = out.slice(0, -1); // never half of a surrogate pair
+    cut = true;
+  }
+  return { text: out, cut: cut };
+}
+
 function hrInline(cand) {
-  var content = ah.fs.readText(cand.filePath);
+  var content = ah.fs.readText(cand.filePath, ah.cfgNum('codex_handover.inline_read_bytes'));
   if (content === null) return '';
-  var parts = [];
+  var parts = [], anyCut = false, maxLines = ah.cfgNum('codex_handover.inline_max_lines'), maxChars = ah.cfgNum('codex_handover.inline_max_chars');
   hrC('codex_handover.inline_headings').forEach(function (h) {
     var body = cb.extractSection(content, h);
-    if (body) parts.push(hrR('codex_handover.inline_section', { heading: h, body: body }));
+    if (!body) return;
+    var c = hrCap(body, maxLines, maxChars);
+    if (c.cut) anyCut = true;
+    parts.push(hrR('codex_handover.inline_section', { heading: h, body: c.text }));
   });
   if (parts.length === 0) return '';
-  var lines = parts.join('\n').split('\n'), maxLines = ah.cfgNum('codex_handover.inline_max_lines'), maxChars = ah.cfgNum('codex_handover.inline_max_chars');
-  var cut = lines.length > maxLines, out = lines.slice(0, maxLines).join('\n');
-  if (out.length > maxChars) { out = out.slice(0, maxChars); cut = true; }
-  return cut ? out + '\n' + hrR('codex_handover.inline_more', { path: cand.filePath }) : out;
+  var out = parts.join('\n');
+  return anyCut ? out + '\n' + hrR('codex_handover.inline_more', { path: cand.filePath }) : out;
 }
 
 // The pointer for a handover this session did not write, or that work has overtaken: its path only, never a claim that it replaces the
@@ -92,12 +105,15 @@ function hrBuild(cand, outcome, prefix, freshness, writer) {
 }
 
 // Whether `found` is THIS session's own handover and no counted work followed it: a rotation marker names it (the rotation required a
-// fresh handover), else the same session id with cb.isFresh true over the transcript tail. Anything unknown is not fresh.
+// fresh handover), else the same session id with cb.isFresh true over the transcript tail, or null (a format the scan cannot read, e.g. Codex). A missing transcript is not fresh.
 function hrOwnFresh(p, found, want, rot, cwd) {
   if (rot) return true;
   if (!want || found.sessionId !== want || typeof p.transcript_path !== 'string' || !p.transcript_path) return false;
   var tp = hookProc.open(p, p.transcript_path), lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
-  return lines !== null && cb.isFresh(lines, found.mtimeMs, ah.fs.realpath(cwd) || cwd) === true;
+  if (lines === null) return false;
+  var fresh = cb.isFresh(lines, found.mtimeMs, ah.fs.realpath(cwd) || cwd);
+  // the scan reads Claude rows only: a transcript of a format it cannot read (Codex) says nothing against the session's own handover
+  return fresh === true || fresh === null;
 }
 
 // auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker

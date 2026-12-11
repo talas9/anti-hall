@@ -88,7 +88,7 @@ function arWaiting(id, req) {
 
 // The cheap gate of the Stop check: the session's stored context reading (the statusline's or the hook writer's, never the transcript)
 // decides when it is under the rotation threshold, so the common Stop reads no transcript tail. True only when the reading is fresh, the
-// threshold is not crossed and no pending request of the chat waits to be cancelled (that Stop must take the full path). A reading within
+// threshold is not crossed, it is not in the near-miss band, it is not older than the transcript and no pending request of the chat waits to be cancelled (that Stop must take the full path). A reading within
 // auto_rotate.near_miss_pct of the threshold is counted (auto_rotate.near_miss_metric).
 function arUnderThreshold(p) {
   if (p.stop_hook_active === true) return false;
@@ -99,7 +99,11 @@ function arUnderThreshold(p) {
   var own = cb.codexPayload(p) ? null : cb.ownChat();
   if (own !== null && arWaiting(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
   var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
-  if (cb.freshness(p, near, cfg, rotate).action !== none) ah.metric(arC('auto_rotate.near_miss_metric'), []);
+  // a reading in the near-miss band may be one turn old and that turn may have crossed: counted, and the full path decides
+  if (cb.freshness(p, near, cfg, rotate).action !== none) { ah.metric(arC('auto_rotate.near_miss_metric'), []); return false; }
+  // a reading older than the transcript (by more than the slack the statusline needs to follow a write) predates the turn: the full path
+  var tp = typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null, mt = tp ? ah.fs.mtimeMs(tp) : null;
+  if (mt === null || mt - reading.ts > ah.cfgNum('auto_rotate.reading_slack_ms')) return false;
   return true;
 }
 

@@ -464,24 +464,30 @@ doc = "The whole resume pointer for a handover this session did not write, or th
 value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
 
 [codex_handover.inline_headings]
-doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark)."
-value = ["Next action", "Session rules (verbatim)"]
+doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
+value = ["Session rules (verbatim)", "Next action"]
 
 [codex_handover.inline_section]
 doc = "One inline section; {heading} and {body}."
 value = "## {heading}\n{body}"
 
 [codex_handover.inline_max_lines]
-doc = "The most lines of inline handover sections the resume injects."
+doc = "The most lines of EACH inline handover section the resume injects (each section is capped on its own)."
 value = 10
 unit = "lines"
 min = 1
 
 [codex_handover.inline_max_chars]
-doc = "The most characters of inline handover sections the resume injects."
+doc = "The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair)."
 value = 1500
 unit = "chars"
 min = 1
+
+[codex_handover.inline_read_bytes]
+doc = "The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used)."
+value = 65536
+unit = "bytes"
+min = 1024
 
 [codex_handover.inline_more]
 doc = "The line after inline sections cut by the caps; {path} the handover."

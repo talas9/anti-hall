@@ -686,18 +686,21 @@ fn the_token_trigger_sits_a_gap_below_the_compaction_point_and_clamps_a_higher_s
         let again = e.run("UserPromptSubmit", &map, &prompt(&tr), &[BIG_WINDOW, COMPACT_300K, ("ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", setting)]).1;
         (out, again)
     };
-    let fired = "past your autoHandover.maxTokens ceiling";
-    for setting in ["0", "285000"] {
+    let ceiling = "past your autoHandover.maxTokens ceiling";
+    let derived = "at this session's handover point";
+    // 0 and the shipped default 270000 are derived triggers with no notice (the default is not the owner's choice); 285000 is a saved value cut to it
+    for setting in ["0", "270000", "285000"] {
         let (under, _) = fire(&format!("gap-under-{setting}"), 215_000, setting);
-        assert!(!under.contains(fired), "215K is under the 222.5K trigger (setting {setting}): {under:?}");
+        assert!(!under.contains(derived), "215K is under the 222.5K trigger (setting {setting}): {under:?}");
         let (over, again) = fire(&format!("gap-over-{setting}"), 230_000, setting);
-        assert!(over.contains(fired) && over.contains("223K"), "230K crosses the 222.5K trigger (setting {setting}): {over:?}");
-        assert_eq!(over.contains("is above the handover point"), setting != "0", "the notice names a cut setting only: {over:?}");
+        assert!(over.contains(derived) && over.contains("223K") && !over.contains(ceiling), "230K crosses the 222.5K trigger (setting {setting}): {over:?}");
+        assert_eq!(over.contains("is above the handover point"), setting == "285000", "the notice names a saved, cut setting only: {over:?}");
+        assert!(!over.contains("Lower the setting"), "{over:?}");
         assert!(!again.contains("is above the handover point"), "the notice comes once per session: {again:?}");
     }
-    // a setting already below the point is left alone
+    // a setting already below the point is the owner's ceiling: its own text, no notice
     let (out, _) = fire("gap-lower", 230_000, "200000");
-    assert!(out.contains(fired) && !out.contains("is above the handover point"), "{out:?}");
+    assert!(out.contains(ceiling) && !out.contains(derived) && !out.contains("is above the handover point"), "{out:?}");
 }
 
 /// The compact window unknown: the 1M model keeps the old numbers (backstop at 32%, a 50K budget); and Codex ignores the variable.

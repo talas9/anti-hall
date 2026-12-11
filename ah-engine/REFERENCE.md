@@ -3924,6 +3924,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_via_workspace` | `workspace` |  |  | The firedVia word of a workspace context-ceiling crossing (autoHandover.workspaceMaxTokens). |
 | `ctxbudget.ah_what_pct` | `context is at ~{pct}%{label}: write a handover now.` |  |  | The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause. |
 | `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
+| `ctxbudget.ah_what_tokens_point` | `context is ~{usedK}K tokens, at this session's handover point ({k}K = the {po...` |  |  | The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands. |
 | `ctxbudget.ah_what_workspace` | `finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling.` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
 | `ctxbudget.ah_why_workspace` | `A child workspace never compacts and never takes new scope: the Primary start...` |  |  | The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold). |
 | `ctxbudget.ah_window_compact` | `{k}K compact window` |  |  | The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens. |
@@ -3977,6 +3978,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_stages` | `2 entries` |  |  | GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens). |
 | `ctxbudget.fresh_surfaces` | `3 entries` |  |  | GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it). |
 | `ctxbudget.handover_gap_tokens` | `45000` |  | tokens | The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000. |
+| `ctxbudget.handover_min_point_pct` | `50` |  | percent | The lowest the handover/rotation trigger may fall, as a percent of the compaction point: the trigger is the larger of (compaction point minus ctxbudget.handover_gap_tokens) and (this percent of the compaction point), so a small compaction window (point at or below the gap) never fires on every prompt. |
 | `ctxbudget.hb_done_statuses` | `completed, deleted` |  |  | Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget. |
 | `ctxbudget.hb_instead` | `consolidate the task list and the MEMORY.md index within the budgets (handove...` |  |  | The instructions of the handover-budget block. |
 | `ctxbudget.hb_mem_chars_over` | `the MEMORY.md index has {n} characters (budget {max})` |  |  | Reason: the MEMORY.md index has {n} characters, more than {max} (handover.memoryIndexMaxChars). |
@@ -5311,10 +5313,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.index_file` | `INDEX.md` |  |  | The handover index file name. |
 | `codex_handover.index_sep` | `·` |  |  | The column separator of an INDEX.md row. |
 | `codex_handover.index_seq_prefix` | `seq ` |  |  | The text before the sequence number in the sequence column of an INDEX.md row. |
-| `codex_handover.inline_headings` | `Next action, Session rules (verbatim)` |  |  | The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark). |
-| `codex_handover.inline_max_chars` | `1500` |  | chars | The most characters of inline handover sections the resume injects. |
-| `codex_handover.inline_max_lines` | `10` |  | lines | The most lines of inline handover sections the resume injects. |
+| `codex_handover.inline_headings` | `Session rules (verbatim), Next action` |  |  | The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action. |
+| `codex_handover.inline_max_chars` | `1500` |  | chars | The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair). |
+| `codex_handover.inline_max_lines` | `10` |  | lines | The most lines of EACH inline handover section the resume injects (each section is capped on its own). |
 | `codex_handover.inline_more` | `... (cut; the rest is in {path})` |  |  | The line after inline sections cut by the caps; {path} the handover. |
+| `codex_handover.inline_read_bytes` | `65536` |  | bytes | The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used). |
 | `codex_handover.inline_section` | `## {heading}\n{body}` |  |  | One inline section; {heading} and {body}. |
 | `codex_handover.job_log_suffix` | `.log` |  |  | The suffix of a Codex job log file name. |
 | `codex_handover.job_logs_dir` | `jobs` |  |  | The directory of job logs inside each repository state directory. |
@@ -14230,13 +14233,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `opcli.ahc_get_gate_budget` | `gateBudgetPct: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_gate_new_work` | `gateNewWork: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_max_tokens` | `maxTokens: {value}{off}` |  |  | `get` line. Placeholders: {value}, {off}. |
-| `opcli.ahc_get_max_tokens_off` | ` (0: the handover point, compaction point minus the gap)` |  |  | The part of the maxTokens line that says the ceiling is at the handover point (0). |
+| `opcli.ahc_get_max_tokens_off` | ` (0: the handover point when the compaction window is known, otherwise no tok...` |  |  | The part of the maxTokens line that says the ceiling is at the handover point (0). |
 | `opcli.ahc_get_nag` | `nag: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_nag_quiet` | `nagQuietMin: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_nag_step` | `nagStepPct: {value}` |  |  | `get` line. Placeholder: {value}. |
 | `opcli.ahc_get_pct` | `pct: {value} (source: {source})` |  |  | `get` line. Placeholders: {value}, {source}. |
 | `opcli.ahc_max_tokens_invalid` | `max-tokens: invalid value "{arg}" — expected an integer >= 0 (0 = exactly the...` |  |  | `max-tokens` refused. Placeholder: {arg}. |
-| `opcli.ahc_max_tokens_off_ok` | `auto-handover token ceiling set to the handover point (compaction point minus...` |  |  | `max-tokens 0` confirmation. |
+| `opcli.ahc_max_tokens_off_ok` | `auto-handover token ceiling set to 0: the handover point (compaction point mi...` |  |  | `max-tokens 0` confirmation. |
 | `opcli.ahc_max_tokens_ok` | `auto-handover token ceiling set to {n} tokens` |  |  | `max-tokens` confirmation. Placeholder: {n}. |
 | `opcli.ahc_nag_ok` | `auto-handover nag {value}` |  |  | `nag` confirmation. Placeholder: {value}. |
 | `opcli.ahc_nag_quiet_invalid` | `nag-quiet: invalid value "{arg}" — expected a positive integer (minutes)` |  |  | `nag-quiet` refused. Placeholder: {arg}. |
@@ -14621,6 +14624,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
 | `auto_rotate.outcomes` | `21 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
 | `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
+| `auto_rotate.reading_slack_ms` | `3000` |  | ms | How much older than the session transcript's last write a stored context reading may be and still decide a Stop cheaply: the statusline refreshes just after a write, so a reading more than this behind the transcript predates the turn and the full path decides. |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
 | `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
 | `auto_rotate.set_delay_ms` | `9 entries` |  |  | The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn. |

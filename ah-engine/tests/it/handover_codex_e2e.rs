@@ -566,6 +566,38 @@ fn a_fresh_handover_of_this_session_is_injected_inline() {
     assert!(e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists());
 }
 
+/// A Codex rollout has no `message` rows the freshness scan can read: the scan answers unknown, and the session's own handover still goes
+/// inline (before, any unreadable transcript made it stale, so Codex never got the inline resume).
+#[test]
+fn a_transcript_of_an_unreadable_format_still_resumes_the_own_handover_inline() {
+    let e = Env::new("resume-codex-shape");
+    let r = repo(&e);
+    write_handover(&r, "sess-1", SECTIONS);
+    let t = e.dir.join("rollout.jsonl");
+    std::fs::write(&t, "{\"timestamp\":\"2020-01-01T00:00:00.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"shell\"}}\n").unwrap();
+    let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
+    let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains("RUN-THE-NEXT-THING") && out.contains("RULE-NEVER-FORCE-PUSH"), "{out}");
+}
+
+/// Session rules come first and each section is capped on its own: a long Next action cannot push the rules out, and a cut never ends in
+/// half of a surrogate pair (the 1500-char cap falls inside an emoji here).
+#[test]
+fn inline_sections_are_capped_one_by_one_with_the_rules_first() {
+    let e = Env::new("resume-caps");
+    let r = repo(&e);
+    let long = format!("{}{}", "a".repeat(1499), "\u{1F600}".repeat(5));
+    write_handover(&r, "sess-1", &format!("# H\n\n## Next action\n{long}\n\n## Session rules (verbatim)\nRULE-NEVER-FORCE-PUSH\n"));
+    let t = resume_transcript(&e, false);
+    let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
+    let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let (rules, next) = (out.find("RULE-NEVER-FORCE-PUSH").expect(&out), out.find("## Next action").expect(&out));
+    assert!(rules < next, "the rules come first: {out}");
+    assert!(out.contains("cut; the rest is in") && !out.contains('\u{FFFD}'), "{out}");
+}
+
 /// A handover of another session, or of this one with counted work after it, is one reference line: no sections, no supersede claim.
 #[test]
 fn a_stale_or_foreign_handover_is_one_reference_line() {

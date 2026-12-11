@@ -227,6 +227,12 @@ value = { requested = "requested", sent = "sent", send_failed = "send_failed", b
 doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
 value = "auto_rotate_near_miss"
 
+[auto_rotate.reading_slack_ms]
+doc = "How much older than the session transcript's last write a stored context reading may be and still decide a Stop cheaply: the statusline refreshes just after a write, so a reading more than this behind the transcript predates the turn and the full path decides."
+value = 3000
+unit = "ms"
+min = 0
+
 [auto_rotate.near_miss_pct]
 doc = "How close to the rotation threshold, in percent of it, a cheap context reading counts as a near miss."
 value = 5

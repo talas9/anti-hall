@@ -326,9 +326,9 @@ fresh `startup`/`resume`, it scans `.anti-hall/handovers/` for the newest
 from a different session) and, if it's 7 days old or newer, injects what the
 next context needs. When the handover is THIS session's own and no counted work
 followed it (or a rotation marker names it), the injection carries its path plus
-its "Next action" and "Session rules" sections inline, capped
-(`codex_handover.inline_max_lines` / `inline_max_chars`; a cut section ends with
-a pointer to the file). For any other handover (another session's, or work
+its "Session rules" then its "Next action" section inline, each capped on its own
+(`codex_handover.inline_max_lines` / `inline_max_chars` per section, the file read to
+`inline_read_bytes`; a cut section ends with a pointer to the file). For any other handover (another session's, or work
 overtook it) it is ONE "stale/other session, reference only" line with the path:
 no sections, no claim that the handover replaces the compaction summary, no
 read-back ceremony, and no resume-verification marker. Writing a handover is

@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	18674	00cf8b185267fe4b5dc8bc0e1cecb9c9e138a1e0677644268b7cef6944b3043c
+auto_rotate.toml	19008	edb8788aed8d9d408aa6b962fafde70fa7d2fa7ed99d3b9f79b30e4e436d1ae4
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. ON by default (owner-approved 2026-12-09; autoRotate.enabled = false turns it off).
@@ -376,6 +376,12 @@ value = { requested = "requested", sent = "sent", send_failed = "send_failed", b
 [auto_rotate.near_miss_metric]
 doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
 value = "auto_rotate_near_miss"
+
+[auto_rotate.reading_slack_ms]
+doc = "How much older than the session transcript's last write a stored context reading may be and still decide a Stop cheaply: the statusline refreshes just after a write, so a reading more than this behind the transcript predates the turn and the full path decides."
+value = 3000
+unit = "ms"
+min = 0
 
 [auto_rotate.near_miss_pct]
 doc = "How close to the rotation threshold, in percent of it, a cheap context reading counts as a near miss."
@@ -1565,7 +1571,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	35844	b25f01caddeb9a5726dd5633b5c54be8b6bb7d5b9e8513ac344e2c1d02a79c9d
+codex_handover.toml	36259	e3614ebdc5412f0fc290b87c5f0ede9dd438575ee49176906db844a7d3bae290
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -2032,24 +2038,30 @@ doc = "The whole resume pointer for a handover this session did not write, or th
 value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
 
 [codex_handover.inline_headings]
-doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark)."
-value = ["Next action", "Session rules (verbatim)"]
+doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
+value = ["Session rules (verbatim)", "Next action"]
 
 [codex_handover.inline_section]
 doc = "One inline section; {heading} and {body}."
 value = "## {heading}\n{body}"
 
 [codex_handover.inline_max_lines]
-doc = "The most lines of inline handover sections the resume injects."
+doc = "The most lines of EACH inline handover section the resume injects (each section is capped on its own)."
 value = 10
 unit = "lines"
 min = 1
 
 [codex_handover.inline_max_chars]
-doc = "The most characters of inline handover sections the resume injects."
+doc = "The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair)."
 value = 1500
 unit = "chars"
 min = 1
+
+[codex_handover.inline_read_bytes]
+doc = "The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used)."
+value = 65536
+unit = "bytes"
+min = 1024
 
 [codex_handover.inline_more]
 doc = "The line after inline sections cut by the caps; {path} the handover."

@@ -276,7 +276,7 @@ value = "maxTokens: {value}{off}"
 
 [opcli.ahc_get_max_tokens_off]
 doc = "The part of the maxTokens line that says the ceiling is at the handover point (0)."
-value = " (0: the handover point, compaction point minus the gap)"
+value = " (0: the handover point when the compaction window is known, otherwise no token ceiling)"
 
 [opcli.ahc_get_nag]
 doc = "`get` line. Placeholder: {value}."
@@ -344,7 +344,7 @@ value = "max-tokens: invalid value \"{arg}\" — expected an integer >= 0 (0 = e
 
 [opcli.ahc_max_tokens_off_ok]
 doc = "`max-tokens 0` confirmation."
-value = "auto-handover token ceiling set to the handover point (compaction point minus the gap)"
+value = "auto-handover token ceiling set to 0: the handover point (compaction point minus the gap) when the compaction window is known, otherwise no token ceiling"
 
 [opcli.ahc_max_tokens_ok]
 doc = "`max-tokens` confirmation. Placeholder: {n}."

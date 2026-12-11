@@ -625,9 +625,6 @@ fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
     e.ctx(100_000); // 50% of 200K: nowhere near the 95% rotation threshold
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "a reading far under the threshold still wrote a request (the stored reading was not used)");
-    e.ctx(185_000); // 92.5%: within 5% of the 95% threshold
-    e.stop(Break::None);
-    assert!(!e.request_path().exists(), "92.5% is under the threshold");
     e.assert_no_script_error();
     // (a session that dropped under the threshold was re-armed by the pause nag, so the over case needs a session of its own)
     let o = Env::new("near-miss-over", Break::None);
@@ -635,6 +632,38 @@ fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
     o.stop(Break::None);
     assert!(o.request_path().is_file(), "a reading over the threshold must take the full path and request");
     o.assert_no_script_error();
+}
+
+/// A compaction point at or below the gap (a 60K window: point 27.5K, gap 45K) must not drop the trigger to 1 token: it stays at half the
+/// point (13.75K, ctxbudget.handover_min_point_pct). A 5K reading is under it (no request); a 15K reading is over it (the full path requests).
+#[test]
+fn a_small_window_keeps_the_trigger_at_a_fraction_of_the_point() {
+    let small = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "60000")];
+    let under = token_only_env("small-under", 0, 0);
+    under.ctx(5_000);
+    under.stop_env(&small);
+    assert!(!under.request_path().exists(), "a 5K session fired on a 27.5K compaction point (the trigger fell to 1)");
+    let over = token_only_env("small-over", 0, 0);
+    over.ctx(15_000);
+    over.stop_env(&small);
+    assert!(over.request_path().is_file(), "a 15K session is over the 13.75K trigger and must rotate");
+}
+
+/// A reading that can be one turn old must not skip a crossing: a reading in the near-miss band (92.5% of 200K, within 5% of the 95%
+/// threshold) takes the full path, and so does a reading far under the threshold that is older than the transcript. The transcript here
+/// stands at 97% with a fresh handover, so each of them rotates.
+#[test]
+fn a_stale_low_or_near_miss_reading_still_takes_the_full_path() {
+    let near = Env::new("near-band", Break::None);
+    near.ctx(185_000); // 92.5%, fresh: the near-miss band
+    near.stop(Break::None);
+    assert!(near.request_path().is_file(), "a near-miss reading was trusted over the transcript");
+    near.assert_no_script_error();
+    let stale = Env::new("stale-low", Break::None);
+    stale.ctx_at(100_000, now_ms() - 60_000); // 50%, a minute older than the transcript's last write
+    stale.stop(Break::None);
+    assert!(stale.request_path().is_file(), "a reading older than the transcript was trusted over it");
+    stale.assert_no_script_error();
 }
 
 // ---- GH #1356 workspace freshness: one decision, the same outcome on every surface ----
@@ -872,10 +901,15 @@ impl Env {
     /// The session's context file at `tokens` of the 200k window, written now (the statusline's exact record): the ONLY context source
     /// fresh-pretool reads.
     fn ctx(&self, tokens: u64) {
+        self.ctx_at(tokens, now_ms());
+    }
+
+    /// The stored context reading of the session, stamped `ts`.
+    fn ctx_at(&self, tokens: u64, ts: u64) {
         let d = self.home().join(".anti-hall/context-pct");
         std::fs::create_dir_all(&d).unwrap();
         let pct = tokens as f64 * 100.0 / 200_000.0;
-        std::fs::write(d.join(format!("{SID}.json")), serde_json::json!({"pct": pct, "usedTokens": tokens, "maxTokens": 200_000, "ts": now_ms()}).to_string())
+        std::fs::write(d.join(format!("{SID}.json")), serde_json::json!({"pct": pct, "usedTokens": tokens, "maxTokens": 200_000, "ts": ts}).to_string())
             .unwrap();
     }
 

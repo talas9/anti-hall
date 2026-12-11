@@ -532,9 +532,12 @@ var cb = {
     var point = cb.compactPoint(result, p);
     if (point === null) return cfg;
     var scale = point / result.max, margin = cb.n('ctxbudget.compact_margin_pct');
-    var ceil = Math.max(1, point - cb.n('ctxbudget.handover_gap_tokens')), tokens = cfg.maxTokens, from = null;
+    // a gap at or above a small point would drop the trigger to nothing: it never goes below ctxbudget.handover_min_point_pct of the point
+    var ceil = Math.max(point - cb.n('ctxbudget.handover_gap_tokens'), Math.ceil((point * cb.n('ctxbudget.handover_min_point_pct')) / 100)), tokens = cfg.maxTokens, from = null;
+    // the shipped default (the manifest's value) is not the owner's choice: it is cut to the point without a notice
+    var shipped = Math.floor(Number((cb.c('ctxbudget.set_ah_max_tokens') || {}).manifest_default));
     if (!(tokens > 0)) tokens = ceil;
-    else if (tokens > ceil) { from = tokens; tokens = ceil; }
+    else if (tokens > ceil) { from = tokens === shipped ? null : tokens; tokens = ceil; }
     return Object.assign({}, cfg, {
       compactTokens: point, nagStepPct: cfg.nagStepPct * scale, budgetEffPct: cfg.gateBudgetPct * scale,
       backstopCapPct: ((point * (100 - margin)) / 100 / result.max) * 100,
@@ -623,7 +626,7 @@ var cb = {
     var pct = num(raw.pct), used = num(raw.usedTokens), max = num(raw.maxTokens), hook = cb.isHookRecord(raw);
     if (pct === null && used === null) return null;
     var known = hook ? raw[cb.c('ctxbudget.pct_hook_known_key')] === true && pct !== null : pct !== null;
-    return { pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
+    return { ts: raw.ts, pct: pct === null ? NaN : pct, used: used, max: max === null ? NaN : max, source: hook ? cb.c('ctxbudget.pct_source_hook') : 'statusline', estimated: hook, windowKnown: known, windowLabel: null };
   },
   // The percent of the compaction point a reading stands at (the compact window when the session states one, else the model window);
   // null when the window is unknown. The hard ceiling (autoHandover.preToolBlockPct) is compared against it.
@@ -762,7 +765,10 @@ var cb = {
     }
     if (via === cb.c('ctxbudget.ah_via_tokens')) {
       var ceilingK = isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens / 1000) : null;
-      what = cb.r('ctxbudget.ah_what_tokens', { usedK: Math.round((result.used || 0) / 1000), ceiling: ceilingK != null ? cb.r('ctxbudget.ah_ceiling', { k: ceilingK }) : '' });
+      // a trigger derived from the compaction point (cb.fit) is not "your ceiling": its own text names the point
+      var derived = cfg && typeof cfg.clampTokens === 'number' && cfg.maxTokens === cfg.clampTokens;
+      if (derived) what = cb.r('ctxbudget.ah_what_tokens_point', { usedK: Math.round((result.used || 0) / 1000), k: ceilingK, point: Math.round(cfg.compactTokens / 1000), gap: Math.round(cb.n('ctxbudget.handover_gap_tokens') / 1000) });
+      else what = cb.r('ctxbudget.ah_what_tokens', { usedK: Math.round((result.used || 0) / 1000), ceiling: ceilingK != null ? cb.r('ctxbudget.ah_ceiling', { k: ceilingK }) : '' });
     } else {
       var label = '';
       if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
