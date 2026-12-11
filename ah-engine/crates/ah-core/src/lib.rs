@@ -30,6 +30,7 @@ pub mod envsnap;
 pub mod error;
 pub mod frame;
 pub mod gate;
+pub mod handoff;
 pub mod health;
 pub mod hex;
 pub mod isotime;
