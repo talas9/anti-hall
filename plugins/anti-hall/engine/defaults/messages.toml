@@ -1198,6 +1198,10 @@ value = "dry run: the last automatic update failed; the next try is in {seconds}
 doc = "A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}."
 value = "no plugin release (tag {prefix}<version>) found in {repo}\nnothing was changed\nrun this again later, or update with --channel dev"
 
+[msg.updater_heal_dev_none]
+doc = "The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings and no kept previous engine can\n{unchanged}; nothing was installed (the {channel} channel is never moved to stable)\nrun the update on the {channel} channel by hand, or update the plugin"
+
 [msg.updater_failed_state_unchanged]
 doc = "State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}."
 value = "nothing was changed; engine {running} still runs (log: {log})"

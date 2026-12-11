@@ -17345,6 +17345,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_git_archive` | Placeholders: {path}, {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_git_fetch` | Placeholders: {commit}, {url}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_git_init` | Placeholders: {dir}, {state}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_heal_dev_none` | The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_help` | Printed by `ah-hook update --help`. |
 | `msg.updater_hook_auto_rolled_back` | Placeholder: {path}. |
 | `msg.updater_hook_rb_skipped` | Placeholder: {prev}. |

@@ -109,13 +109,18 @@ fn setup(tag: &str, installed: &str, pin: Option<&str>) -> (Env, PathBuf) {
 
 /// The update verb with ARGS; `auto` sets the automatic-update setting to stable (else off).
 fn update(e: &Env, args: &[&str], auto: bool) -> (i32, String) {
+    update_setting(e, args, if auto { "stable" } else { "off" })
+}
+
+/// The update verb with ARGS under the automatic-update setting `setting`.
+fn update_setting(e: &Env, args: &[&str], setting: &str) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
     c.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &e.home)
         .env("AH_ENGINE_TEST_HOOKS", "1")
         .env("AH_WRAPPER_TEST", "1");
-    c.env("AH_ENGINE_AUTO_UPDATE", if auto { "stable" } else { "off" });
+    c.env("AH_ENGINE_AUTO_UPDATE", setting);
     let o = c
         .arg("--plugin-root")
         .arg(&e.root)
@@ -436,4 +441,29 @@ fn a_live_kit_takes_its_target_from_the_release_plugin_pin() {
     let rec = record(&e).expect("recorded");
     assert_eq!(rec["reason_code"], "no_plugin_tag", "{rec}");
     assert_eq!(rec["state"], "unchanged", "{rec}");
+}
+
+/// The heal never moves a dev-channel install to stable: it keeps or rolls back only; with neither possible it changes nothing,
+/// fetches nothing, records the failure and the session start says it.
+#[test]
+fn the_heal_on_the_dev_channel_never_installs_stable() {
+    // a good previous engine: rolled back, as on stable
+    let (e, bin) = setup("uns-heal-dev-rb", "3.0.0", Some("2.0.0"));
+    exe(&bin, &engine("3.0.0", Some(NEEDED)));
+    exe(&e.state.join("bin/ah-engine.prev"), &engine("2.0.0", None));
+    let (code, out) = update_setting(&e, &["--heal", "--no-restart"], "dev");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+    // nothing kept that loads: no stable release goes in
+    let (e, bin) = setup("uns-heal-dev-none", "3.0.0", Some("2.0.0"));
+    exe(&bin, &engine("3.0.0", Some(NEEDED)));
+    let (code, out) = update_setting(&e, &["--heal", "--no-restart"], "dev");
+    assert_ne!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "3.0.0", "{out}");
+    assert_eq!(fetches(&e), 0, "nothing was downloaded: {out}");
+    let rec = record(&e).expect("recorded");
+    assert_eq!(rec["reason_code"], "heal_dev_none", "{rec}");
+    assert_eq!(rec["state"], "unchanged", "{rec}");
+    assert_eq!(rec["channel"], "dev", "{rec}");
+    assert_eq!(session_start(&e, "s-1").matches(NOTICE).count(), 1);
 }

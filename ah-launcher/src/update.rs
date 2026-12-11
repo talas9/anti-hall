@@ -1627,6 +1627,11 @@ impl U<'_> {
             }
             return status;
         }
+        // a dev-channel install is never moved to stable: with nothing kept that loads the settings, it says so and waits
+        if self.o.channel.as_deref() == Some(self.c.ch_dev.as_str()) {
+            let ch = self.c.ch_dev.clone();
+            return self.fail("msg.updater_heal_dev_none", &[("channel", &ch)]);
+        }
         // the release goes in even at the running version or below it: what runs is broken
         self.o.channel = Some(self.c.ch_stable.clone());
         self.o.force = true;

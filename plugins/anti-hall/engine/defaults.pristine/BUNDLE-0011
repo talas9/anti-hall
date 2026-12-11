@@ -3372,7 +3372,7 @@ doc = "GH #1356: the outcome label of a refused send."
 value = "blocked"
 |AH-END
 |AH-ENTRY-0
-messages.toml	96911	66c4b46ddb16f14db3e69245e930ae86d59cc84e159f0794d211506daf7b933e
+messages.toml	97503	081cd8ef3b20bad1ced523ab7d5bf10fb56f754e0091f2ca24e88740c8e60212
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -4572,6 +4572,10 @@ value = "dry run: the last automatic update failed; the next try is in {seconds}
 [msg.updater_no_plugin_tag]
 doc = "A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}."
 value = "no plugin release (tag {prefix}<version>) found in {repo}\nnothing was changed\nrun this again later, or update with --channel dev"
+
+[msg.updater_heal_dev_none]
+doc = "The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings and no kept previous engine can\n{unchanged}; nothing was installed (the {channel} channel is never moved to stable)\nrun the update on the {channel} channel by hand, or update the plugin"
 
 [msg.updater_failed_state_unchanged]
 doc = "State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}."
