@@ -97,7 +97,7 @@ impl Act<'_> {
         for id in &active {
             let Some(facts) = self.live.facts(kind, id) else { continue };
             let entry = per.get(id).cloned().unwrap_or_else(|| json!({}));
-            let nag = json!({"lastHead": entry["lastHead"], "lastNagMs": entry["lastNagMs"], "hourCount": sent.len()});
+            let nag = json!({"lastHead": entry["lastHead"], "lastNagMs": entry["lastNagMs"], "cycles": entry["cycles"], "hourCount": sent.len()});
             let mut p = self.payload(kind, facts.clone(), json!({}), vec![], &s);
             p["nag"] = nag;
             p["owned"] = json!(owned.contains(id));

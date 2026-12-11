@@ -332,6 +332,8 @@ tasks into one workspace, but only **before** that workspace reports done. After
 
 ## Auto-archive and prune (v0.108.0; needs DevSwarm >= 2.5.3)
 
+Close on done (GH #1129, `devswarm.autoArchive.onDone`, on by default): a workspace that is done, merged and clean, with no unread mail, running work or open turn and not being viewed, is archived right away instead of after the idle wait; one with no activity signal is still left alone. The archive notice names the merged branch to prune (`git branch -d <branch>`); the branch is never deleted for you. A workspace that is done but unmerged or dirty is never archived: the Primary gets a stuck-done nag that moves from advice to a "Do now:" order after `devswarm_act.nag_stuck_order_after` nags.
+
 Both features go through the capability gate (`devswarm-capabilities`).
 On DevSwarm < 2.5.3 the `hivecontrol workspace archive`/`delete` verbs don't exist, so both
 features stay dormant, and doctor says "feature X needs DevSwarm >= 2.5.3, you have Z".
