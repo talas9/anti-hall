@@ -967,7 +967,7 @@ fn start_daemon(tg: &Target) -> Started {
 fn stderr_tail(text: &str) -> String {
     let n = defaults::num("routine.stderr_tail_chars") as usize;
     let chars: Vec<char> = text.trim().chars().collect();
-    chars[chars.len().saturating_sub(n)..].iter().collect::<String>().replace('\n', t("routine.tail_line_sep"))
+    chars.iter().skip(chars.len().saturating_sub(n)).collect::<String>().replace('\n', t("routine.tail_line_sep"))
 }
 
 /// How an exit status is told: a code (`routine.status_code`) or a signal (`routine.status_signal`).
@@ -1020,7 +1020,7 @@ fn refresh_unit(tg: &Target, force: bool, refresh: Refresher, log: &mut Log) -> 
 
 /// Whether the install's unit refresh (its JSON) failed: the unload may have run and the load not, so the agent may be unloaded.
 fn refresh_left_unloaded(unit: &Value) -> bool {
-    unit["failed"] == json!(true)
+    unit.get("failed") == Some(&json!(true))
 }
 
 /// What a unit refresh did, as JSON for the result, and the problem when it failed (a reload that unloaded the agent and could
@@ -1309,7 +1309,7 @@ fn restore(dir: &Path, tg: &Target, scratch: &Path, force_unit: bool, log: &mut 
 /// back. A failed reload is a problem of the restore.
 fn restore_unit(m: &Value, tg: &Target, force: bool, refresh: Refresher, log: &mut Log) -> Restored {
     let engine = tg.engine.display().to_string();
-    let swapped = m["bins"].as_array().into_iter().flatten().any(|b| b["dst"].as_str() == Some(engine.as_str()));
+    let swapped = m.get("bins").and_then(Value::as_array).into_iter().flatten().any(|b| b.get("dst").and_then(Value::as_str) == Some(engine.as_str()));
     let (unit, problem) = if swapped || force { refresh_unit(tg, force, refresh, log) } else { (Value::Null, None) };
     Restored { unit, problems: problem.into_iter().collect() }
 }
@@ -1761,8 +1761,10 @@ fn do_install(
             log.say(defaults::render("routine.line_problem", &[("text", pr)]));
         }
         let mut head = head;
-        head["daemon"] = daemon;
-        head["unit_refresh"] = unit;
+        if let Some(h) = head.as_object_mut() {
+            h.insert("daemon".to_string(), daemon);
+            h.insert("unit_refresh".to_string(), unit);
+        }
         return fail_and_restore(&jdir, tg, pre, cur, scratch, log, head, problems);
     }
     log.say(defaults::render("routine.line_validated", &[("pid", &daemon_pid().unwrap_or(0))]));
@@ -1811,9 +1813,9 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
     let hold = Hold::take(tg);
     let mut out = json!({
         "action": "install", "rolled_back": true, "problems": problems, "from": head["from"], "to": head["to"],
-        "daemon": head["daemon"], "unit_refresh": head["unit_refresh"],
+        "daemon": head.get("daemon"), "unit_refresh": head.get("unit_refresh"),
     });
-    match restore(jdir, tg, scratch, refresh_left_unloaded(&head["unit_refresh"]), log) {
+    match restore(jdir, tg, scratch, head.get("unit_refresh").is_some_and(refresh_left_unloaded), log) {
         Ok(back) => {
             let started = health::now_ms();
             let mut daemon = start_daemon(tg);

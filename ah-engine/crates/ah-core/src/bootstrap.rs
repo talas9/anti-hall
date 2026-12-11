@@ -152,7 +152,7 @@ pub fn set_root_flag(root: PathBuf) {
 /// variables do not count (a host exports its own root to every hook). The install routine reads the tree it installs only
 /// when nothing here is set (T-355): an explicit choice still wins.
 pub fn explicit_root() -> Option<PathBuf> {
-    ROOT_FLAG.get().cloned().or_else(|| std::env::var_os(ROOT_ENVS[0]).filter(|v| !v.is_empty()).map(PathBuf::from))
+    ROOT_FLAG.get().cloned().or_else(|| ROOT_ENVS.first().and_then(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from))
 }
 
 /// The plugin root the environment names, if any: `AH_ENGINE_PLUGIN_ROOT` is an explicit choice, so when it is set it decides
