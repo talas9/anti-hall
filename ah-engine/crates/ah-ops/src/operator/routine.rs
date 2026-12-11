@@ -1514,8 +1514,18 @@ fn summary(log: &mut Log, o: &Opts, fields: Value, done: &Done) -> i32 {
 /// The words [`nothing_to_undo`] matches before any settings exist: the verb, `routine.flag_rollback` and `routine.flag_deploy`.
 /// They are the routine's command-line contract with every shipped updater (`updater.live_rollback_cmd`), fixed like the engine's
 /// own `--plugin-root`; a test holds them equal to the shipped keys.
-pub fn undo_words() -> [&'static str; 3] {
-    ["update", "--rollback", "--deploy-dir"]
+pub fn undo_words() -> UndoWords {
+    UndoWords { verb: "update", rollback: "--rollback", deploy: "--deploy-dir" }
+}
+
+/// The words [`undo_words`] names, one field each.
+pub struct UndoWords {
+    /// The command word.
+    pub verb: &'static str,
+    /// The rollback flag.
+    pub rollback: &'static str,
+    /// The deploy-dir flag.
+    pub deploy: &'static str,
 }
 
 /// The status word [`nothing_to_undo`] prints before the directory when the settings that hold `routine.msg_nothing_to_undo` cannot
@@ -1527,8 +1537,34 @@ pub fn undo_line_words() -> &'static str {
 /// The words [`handoff_release`] matches before any settings exist: `routine.flag_handoff`, `routine.flag_lock_held`,
 /// `routine.flag_from_local`, `routine.handoff_stage_prefix`, the `env.dir` variable, `updater.file_lock` and
 /// `routine.lock_token_file`. The hand-off contract with the updater, held equal to the shipped keys by a test.
-pub fn handoff_words() -> [&'static str; 7] {
-    ["--handoff", "--lock-held", "--from-local", "stage.", "AH_ENGINE_DIR", "update.lock", "holder"]
+pub fn handoff_words() -> HandoffWords {
+    HandoffWords {
+        handoff: "--handoff",
+        lock_held: "--lock-held",
+        from_local: "--from-local",
+        prefix: "stage.",
+        env_dir: "AH_ENGINE_DIR",
+        lock_name: "update.lock",
+        holder: "holder",
+    }
+}
+
+/// The words [`handoff_words`] names, one field each.
+pub struct HandoffWords {
+    /// The hand-off flag.
+    pub handoff: &'static str,
+    /// The lock-held flag.
+    pub lock_held: &'static str,
+    /// The from-local flag.
+    pub from_local: &'static str,
+    /// The stage directory name prefix.
+    pub prefix: &'static str,
+    /// The state-directory environment variable.
+    pub env_dir: &'static str,
+    /// The update lock file name.
+    pub lock_name: &'static str,
+    /// The lock token file name.
+    pub holder: &'static str,
 }
 
 /// T-360: what a `--handoff` run was handed, decided from the words alone for an engine that cannot load the plugin's settings (it
@@ -1536,8 +1572,8 @@ pub fn handoff_words() -> [&'static str; 7] {
 /// directory's update lock) and the updater's stage (a real directory directly under the state directory, named with the stage
 /// prefix). `None`: nothing to give back, or no explicit state directory to check the paths against.
 pub fn handoff_release(p: &Parsed) -> Option<crate::handoff::Release> {
-    let [handoff, lock_held, from_local, prefix, env_dir, lock_name, holder] = handoff_words();
-    if p.command != undo_words()[0] || !p.rest.iter().any(|a| a == handoff) {
+    let HandoffWords { handoff, lock_held, from_local, prefix, env_dir, lock_name, holder } = handoff_words();
+    if p.command != undo_words().verb || !p.rest.iter().any(|a| a == handoff) {
         return None;
     }
     let state = std::env::var_os(env_dir).filter(|d| !d.is_empty()).map(PathBuf::from)?;
@@ -1552,7 +1588,7 @@ pub fn handoff_release(p: &Parsed) -> Option<crate::handoff::Release> {
 /// never created its saved copy, so no live file changed. Decided from the words alone, BEFORE the settings load: an engine that
 /// cannot load the plugin's settings must still answer the updater's rollback with success instead of a false restore failure.
 pub fn nothing_to_undo(p: &Parsed) -> bool {
-    let [verb, rollback, deploy] = undo_words();
+    let UndoWords { verb, rollback, deploy } = undo_words();
     p.command == verb
         && p.rest.iter().any(|a| a == rollback)
         && p.rest
@@ -1813,16 +1849,19 @@ impl Run {
             return;
         }
         let state = failure_state(fields);
-        let detail = fields["problems"]
-            .as_array()
+        let text = |key: &str| fields.get(key).and_then(Value::as_str).map(str::to_string);
+        let detail = fields
+            .get("problems")
+            .and_then(Value::as_array)
             .and_then(|a| a.first())
             .and_then(Value::as_str)
             .map(str::to_string)
-            .or_else(|| fields["refused"].as_str().map(str::to_string))
-            .or_else(|| fields["error"].as_str().map(str::to_string))
+            .or_else(|| text("refused"))
+            .or_else(|| text("error"))
             .or_else(|| log.lines.last().cloned())
             .unwrap_or_default();
-        self.write(code, &detail, fields["to"]["version"].clone(), fields["from"]["version"].clone(), state, Some(log));
+        let version = |end: &str| fields.pointer(&format!("/{end}/version")).cloned().unwrap_or(Value::Null);
+        self.write(code, &detail, version("to"), version("from"), state, Some(log));
     }
 
     fn write(&self, code: &str, detail: &str, target: Value, running: Value, state: &str, log: Option<&mut Log>) {
@@ -2305,10 +2344,13 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
             for pr in &again {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
-            out["restored"] = json!({
+            let restored = json!({
                 "daemon_up": up, "problems": again, "sha": want, "doctor_skipped": doctor_skipped, "daemon": seen.value, "unit_refresh": back.unit,
                 "not_validated": not_validated(seen.refused),
             });
+            if let Some(o) = out.as_object_mut() {
+                o.insert("restored".into(), restored);
+            }
             log.say(defaults::render(rolled_back_line(again.is_empty() && up, seen.refused), &[("sha", &short(&want)), ("version", &cur.version)]));
         }
         Err(e) => {
@@ -2325,14 +2367,15 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
 /// `routine.reason_spawn_context`) is restored: the binaries are back and only the spawn context kept them from being validated, so
 /// it is no false "restore failed" (whose alert and heal backoff exception it would trigger, #1423 P2-a).
 fn failure_state(fields: &Value) -> &'static str {
-    let restored = &fields["restored"];
-    if fields["rolled_back"] != true {
+    let restored = fields.get("restored");
+    let field = |key: &str| restored.and_then(|r| r.get(key));
+    if fields.get("rolled_back").and_then(Value::as_bool) != Some(true) {
         t("routine.failure_state_unchanged")
     } else if fields.get("restore_error").is_some() {
         t("routine.failure_state_restore_failed")
-    } else if restored["not_validated"] == json!(t("routine.reason_spawn_context")) {
+    } else if field("not_validated") == Some(&json!(t("routine.reason_spawn_context"))) {
         t("routine.failure_state_restored")
-    } else if restored["daemon_up"] == false || restored["problems"].as_array().is_some_and(|a| !a.is_empty()) {
+    } else if field("daemon_up").and_then(Value::as_bool) == Some(false) || field("problems").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
         t("routine.failure_state_restore_failed")
     } else {
         t("routine.failure_state_restored")

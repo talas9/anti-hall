@@ -44,13 +44,14 @@ fn a_rollback_of_a_missing_deploy_dir_succeeds_without_any_plugin_settings() {
 fn the_early_undo_words_are_the_shipped_flags() {
     ah_engine::init();
     ah_engine::defaults::init().unwrap();
-    let [verb, rollback, deploy] = ah_engine::operator::routine::undo_words();
+    let ah_engine::operator::routine::UndoWords { verb, rollback, deploy } = ah_engine::operator::routine::undo_words();
     assert_eq!(verb, "update");
     assert_eq!(rollback, ah_engine::defaults::text("routine.flag_rollback"));
     assert_eq!(deploy, ah_engine::defaults::text("routine.flag_deploy"));
     let live: Vec<&str> = ah_engine::defaults::list("updater.live_rollback_cmd");
     assert!(live.contains(&verb) && live.contains(&rollback) && live.contains(&deploy), "the updater's rollback uses these words: {live:?}");
-    let [handoff, lock_held, from_local, prefix, env_dir, lock, holder] = ah_engine::operator::routine::handoff_words();
+    let ah_engine::operator::routine::HandoffWords { handoff, lock_held, from_local, prefix, env_dir, lock_name: lock, holder } =
+        ah_engine::operator::routine::handoff_words();
     let t = ah_engine::defaults::text;
     assert_eq!(handoff, t("routine.flag_handoff"));
     assert_eq!(lock_held, t("routine.flag_lock_held"));

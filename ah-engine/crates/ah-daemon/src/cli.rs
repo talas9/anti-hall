@@ -194,7 +194,7 @@ pub fn run(args: &[String]) -> i32 {
     // T-360: an updater's rollback of an install that never saved its copy has nothing to undo; answered before (and without) the
     // settings, so an engine that cannot load this plugin's defaults does not turn it into a false restore failure
     if ah_ops::operator::routine::nothing_to_undo(&p) {
-        let dir = p.rest.iter().position(|a| a == ah_ops::operator::routine::undo_words()[2]).and_then(|i| p.rest.get(i + 1)).cloned().unwrap_or_default();
+        let dir = p.rest.iter().position(|a| a == ah_ops::operator::routine::undo_words().deploy).and_then(|i| p.rest.get(i + 1)).cloned().unwrap_or_default();
         // the settings' line when they load and still ship it (an older plugin may not); else the words alone
         let line = if defaults::init().is_ok() && defaults::has("routine.msg_nothing_to_undo") {
             defaults::render("routine.msg_nothing_to_undo", &[("dir", &dir)])
