@@ -122,6 +122,8 @@ and getting a yes); re-arming a guard never does. /config, env and a `settings.j
 | PreToolUse (Agent/Task) | model-routing-guard | Routes spawns to the cheapest fitting model: blocks a mechanical spawn with no model (strict default), advises on flagship + mechanical; blocks a spawn that runs anti-hall's own update (it runs in the main session, guards.updateInSession). | — | guards.modelRouting (strict/advisory/off) |
 | PreToolUse (Agent/Task) | swarm-guard | Anti-fork-bomb: spawn-rate cap + real free-memory check. | — | safety.swarmGuard (safety: --confirmed) |
 | PreToolUse (Agent/Task) | phase-tracker | Records spawns for the statusline and the Stop guards. | — | — |
+| PreToolUse (Bash) | engine-role-guard | Refuses an `ah-engine`/`ah-hook` call the caller's role may not run (the `roles.matrix` rows; owner-level verbs locked against agents under Orca). A row's `form_roles` admits a listed read-only form alone: `doctor --install-check` passes for an unresolved caller (a harness terminal outside any workspace) so the installer can verify, every other doctor form stays refused (#1387). | ✓ | context.roleGuard |
+| PreToolUse (all tools) | fresh-pretool | Mid-turn freshness check (#1356, #1375): over the shared threshold a child workspace gets its finish order (an Orca chat Primary its rotate order) mid-turn; after it, a child past `autoHandover.preToolBlockPct` (default 90% of its compaction point) may only read, use skills and the task list, write its own handover and run one read or commit-and-push shell command. Main sessions are never blocked. | ✓ | autoHandover.preToolCheck, autoHandover.preToolBlock |
 | PostToolUse (Bash) | output-verify-guard | Advisory: flags a pass claim next to failing runner output. | — | `ANTIHALL_OUTPUT_VERIFY_GUARD=off` |
 | PostToolUse (Bash) | devswarm-parent-reply-tracker | Records replies to child `--question`s for the parent gate. | ✓ | devswarm.parentReplyTracker |
 | PostToolUse (Bash) | devswarm-child-drain | DevSwarm child: mid-turn inbox drain (throttled). | ✓ | devswarm.childDrain |
@@ -326,7 +328,7 @@ A read-only Orca extension (manifest `orca-plugin/orca-plugin.json`, key `talas9
 - Writes: none, and never the updater (`update` is not read-only; even `--check` fetches). It sets no setting, sends, acknowledges or decides nothing; a change is a shell-quoted command you copy and run yourself. "Mark read" is a local marker in plugin storage. Its one Orca action (`workspace:write`) opens a worktree you click.
 - Other programs: the Orca CLI (`plugin list`/`open`, to show the panel from the status bar) and `/usr/sbin/sysctl` (free memory). Each call has a time limit; a snapshot spends at most 60 s on engine calls.
 - Codex: the panel reads the one shared engine, so health, guard blocks, settings and the mesh are the same whichever harness you run; there is nothing to install on the Codex side.
-- Load: `orca plugin dev load orca-plugin`. Checks: `orca plugin validate orca-plugin`, `orca plugin test orca-plugin`.
+- Install: from its own repository https://github.com/talas9/orca-anti-hall (not yet in an Orca catalog): `git clone https://github.com/talas9/orca-anti-hall && cd orca-anti-hall && orca plugin dev load .`. From an anti-hall checkout: `orca plugin dev load orca-plugin`. Checks: `orca plugin validate orca-plugin`, `orca plugin test orca-plugin`.
 
 ## DevSwarm coordination (optional)
 

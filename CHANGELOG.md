@@ -13,7 +13,7 @@ Ships engine 0.3.55 (hook client `ah-hook` 0.3.2 and dashboard 0.2.0 are unchang
 ### Session freshness
 
 - **Child workspaces finish instead of compacting.** One freshness decision now covers every surface: a child workspace that gets large or stale finishes its work and hands back, instead of compacting or rotating in the middle of a task. Sending new work to a workspace that already finished is warned about once, then refused, so finished workspaces are not reused by mistake (#1373, #1356).
-- **Mid-task freshness check.** The check now also runs before each tool call, not only between turns. A child workspace that reaches the hard ceiling is blocked from further tool use except a short list of read-only and hand-back commands; forced or deleting pushes, `--prune`, `--amend` and file-writing `sed` options stay refused (#1375, #1356).
+- **Mid-task freshness check.** The check now also runs before each tool call, not only between turns. A child workspace that reaches the hard ceiling is blocked from further tool use except a short list of read-only and hand-back commands; forced or deleting pushes, `--prune`, `--amend` and any `sed` other than a `-n` line print stay refused (#1375, #1356).
 
 ### Install and Orca
 
