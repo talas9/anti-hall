@@ -3138,7 +3138,7 @@ doc = "A regex that matches no text at all. A settings pattern that does not com
 value = '\b\B'
 |AH-END
 |AH-ENTRY-0
-spawn_context.toml	15125	7caeb80470f4b50f1c2b8524df0b5474431b42bcb0e567320dec8c56333e1034
+spawn_context.toml	15386	73f7e5fdfcba441e34b97f41078f69b2825e1a6386f9192cedc6b7880fe2916b
 # ah-engine shipped defaults for the spawn/path context checks ported from Node: inbox-read-guard, phase-tracker,
 # orch-on-spawn and verify-first-orch (port batch 3). Every name, path, switch, message and limit of those checks lives
 # here; the Node hooks stay the reference. Format: see the header of engine.toml.
@@ -3402,7 +3402,7 @@ value = "ORCHESTRATION: rules already delivered earlier this session. Coordinato
 
 [verify_first_orch.primary_rule_short]
 doc = "The DevSwarm Primary workspace-tier rule (W) in short form, appended to the compact text sent after a compaction or resume."
-value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent; full rule W in the orchestration section of the protocol."
+value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent; never reuse a workspace after its task is done (close it, start a fresh one); full rule W in the orchestration section of the protocol."
 
 [verify_first_orch.resend_max_bytes]
 doc = "Byte budget of the orchestration text sent after a compaction or resume or on a repeated start (cut at a line break; 0 = no cap)."
@@ -3416,7 +3416,7 @@ value = "; sent in full on your first spawn"
 
 [verify_first_orch.primary_rule]
 doc = "The DevSwarm Primary workspace-tier rule (W), inserted after the header line of the full orchestration text when the session is a Primary."
-value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; bounded work inside your own branch is a subagent."
+value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; bounded work inside your own branch is a subagent. NEVER REUSE a workspace once its task is done: close it (archive; it is clean and pushed) and start a fresh one; fold related tasks into one workspace BEFORE it is done, never after."
 
 [verify_first_orch.full_lines]
 doc = "Lines of the full orchestration text for a Claude session (header plus 3 rules), joined with a newline."

@@ -107,6 +107,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `inbox_read.inbox` (skill): reading the raw DevSwarm inbox file directly is blocked. Why: It bypasses the durable cursor, so messages get re-processed or skipped. Instead: read through the mesh inbox CLI.
 - `devswarm_comms.main` (skill): target "main" points back to this session.
 - `devswarm_comms.block` (skill): target "..." belongs to a DevSwarm workspace. Why: Direct Claude remote-agent messaging between a DevSwarm Primary/child and a workspace is prohibited. Instead: send through the DevSwarm mesh.
+- `workspace_reuse.block` (skill, `guards.workspaceNoReuse`): ... is a finished workspace (...): its task is done, so it is not reused for new work. Instead: close it (archive it; it is clean and pushed), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed.
 - `devswarm_comms.ok` (skill): target "..." is a live session; messaging is allowed.
 - `swarm_guard.rate` (skill): spawn limit reached (... in 60s, cap ...). Why: A runaway swarm can make the OS unusable. Instead: wait for running agents to finish before spawning more.
 - `swarm_guard.shared` (skill): another agent is already writing in this working tree. Why: Two such agents can stage and commit each other's uncommitted changes. Instead: give the new agent its own worktree.

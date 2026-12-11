@@ -19,6 +19,8 @@ pub struct ActSettings {
     pub max_per_sweep: i64,
     /// The ignore pings.
     pub ignore_pings: bool,
+    /// Close on done: the idle-time part of the idle gate is dropped for a done, merged, clean workspace (GH #1129).
+    pub on_done: bool,
     /// The nudge max attempts.
     pub nudge_max_attempts: i64,
     /// The nudge cooldown sec.
@@ -131,6 +133,7 @@ impl ActSettings {
             idle_min: int(resolve(st, defaults::raw("devswarm_act.set_idle_min"))),
             max_per_sweep: int(resolve(st, defaults::raw("devswarm_act.set_max_per_sweep"))),
             ignore_pings: resolve(st, defaults::raw("devswarm_act.set_ignore_pings")).as_bool().unwrap_or(true),
+            on_done: resolve(st, defaults::raw("devswarm_act.set_on_done")).as_bool().unwrap_or(true),
             nudge_max_attempts: int(resolve(st, defaults::raw("devswarm_act.set_nudge_max_attempts"))),
             nudge_cooldown_sec: int(resolve(st, defaults::raw("devswarm_act.set_nudge_cooldown_sec"))),
             create_timeout_ms: int(resolve(st, defaults::raw("devswarm_act.set_create_timeout_ms"))),
@@ -146,7 +149,7 @@ impl ActSettings {
     /// The settings as the decision script receives them.
     pub fn json(&self) -> Value {
         serde_json::json!({
-            "mode": self.mode, "idleMin": self.idle_min, "maxPerSweep": self.max_per_sweep, "ignorePings": self.ignore_pings,
+            "mode": self.mode, "idleMin": self.idle_min, "maxPerSweep": self.max_per_sweep, "ignorePings": self.ignore_pings, "onDone": self.on_done, "stuckOrderAfter": defaults::num("devswarm_act.nag_stuck_order_after") as i64,
             "nudgeMaxAttempts": self.nudge_max_attempts, "nudgeCooldownSec": self.nudge_cooldown_sec, "viewedGraceMs": self.viewed_grace_ms,
             "nagEveryMs": self.nag_every_ms, "nagHourlyCap": self.nag_hourly_cap, "doneRequires": defaults::list("devswarm_act.nag_done_requires"),
         })

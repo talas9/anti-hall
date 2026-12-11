@@ -53,6 +53,7 @@ files = [
     "transcript_protect.toml",
     "pair_rule.toml",
     "push_cadence.toml",
+    "workspace_reuse.toml",
     "advisory.toml",
     "inference.toml",
     "devswarm_role.toml",

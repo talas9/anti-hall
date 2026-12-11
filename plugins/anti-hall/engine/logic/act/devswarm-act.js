@@ -54,7 +54,8 @@ function dsAutoArchive(p) {
   if (idle.pendingBackground) b.push(dsBlock('g-idle', 'background work the child launched (agent/Bash) has not reported completion'));
   else if (idle.openRealTurn) b.push(dsBlock('g-idle', 'an AI turn doing real work is still open'));
   else if (idle.uncertain) b.push(dsBlock('g-idle', ah.cfg('devswarm_act.msg_idle_uncertain')));
-  else if (typeof idle.ts !== 'number' || now - idle.ts < s.idleMin * 60000) {
+  // close on done (GH #1129): a done, merged, clean workspace needs no idle time; the gates above stay, and a workspace with no activity signal at all is still left alone
+  else if (typeof idle.ts !== 'number' || (s.onDone !== true && now - idle.ts < s.idleMin * 60000)) {
     b.push(dsBlock('g-idle', typeof idle.ts !== 'number' ? 'no activity signal' : 'active ' + idleMin + 'm ago' + (idle.via === 'real-work' ? ' (real work)' : '')));
   }
   var key = 'auto-archive:' + id + ':' + dsStr(f.head);
@@ -70,7 +71,8 @@ function dsAutoArchive(p) {
     out.cwd = f.primaryCwd || f.worktreePath || null;
     out.verb = 'archive';
     out.notice = 'auto-archived "' + (f.label || f.branch || id) + '" (' + id + ') — done, merged (' + dsStr(m.via) + '), clean, no unread, idle '
-      + idleMin + 'm. ' + ah.cfg('devswarm_act.undo_hint') + '.';
+      + idleMin + 'm. ' + ah.cfg('devswarm_act.undo_hint') + '.'
+      + (f.branch && ah.cfg('devswarm_act.prune_hint') ? ' ' + dsFill([ah.cfg('devswarm_act.prune_hint')], { branch: dsStr(f.branch) })[0] + '.' : '');
   }
   return out;
 }
@@ -175,10 +177,16 @@ function dsNag(p) {
   if (f.isPrimary !== false) b.push(dsBlock('primary', 'primary builder: the archive is always refused'));
   if (p.owned === true) b.push(dsBlock('auto-archive-owns', 'auto-archive will archive it'));
   var req = s.doneRequires || [];
-  if (dsHas(req, 'merged') && !(f.merged && f.merged.merged === true)) b.push(dsBlock('merged', dsStr((f.merged || {}).via)));
+  // stuck done (GH #1129): the child reported done (a report bound to HEAD) but the branch is not merged or the checkout is not clean. It is
+  // never auto-archived or deleted; the Primary is advised, then ordered, to finish or close it.
+  var unmerged = dsHas(req, 'merged') && !(f.merged && f.merged.merged === true), dirty = f.clean !== true;
+  // dirt counts as stuck only when the clean fact positively shows it (clean === false); an unreadable git state (null) is unknown and never nags
+  var stuck = s.onDone === true && f.done && f.done.done === true && f.done.boundToHead === true && (unmerged || f.clean === false);
+  var why = stuck ? ah.cfg(unmerged ? 'devswarm_act.nag_stuck_why_unmerged' : 'devswarm_act.nag_stuck_why_dirty') : '';
+  if (unmerged && !stuck) b.push(dsBlock('merged', dsStr((f.merged || {}).via)));
   if (dsHas(req, 'pushed') && f.pushed !== true) b.push(dsBlock('pushed', 'branch not pushed'));
   if (dsHas(req, 'validated') && !(f.done && f.done.done === true)) b.push(dsBlock('validated', 'no done report bound to HEAD'));
-  if (f.clean !== true) b.push(dsBlock('clean', dsStr(f.cleanReason)));
+  if (dirty && !stuck) b.push(dsBlock('clean', dsStr(f.cleanReason)));
   var un = f.unread || {};
   if (un.toChild !== 0 || un.fromChild !== 0) b.push(dsBlock('unread', 'to_direct=' + un.toDirect + ' to_broadcast=' + un.toBroadcast + ' from=' + un.fromChild));
   var idle = f.idle || {};
@@ -193,8 +201,15 @@ function dsNag(p) {
   out.key = 'nag:' + id + ':' + dsStr(f.head) + ':' + bucket;
   if ((n.hourCount || 0) >= s.nagHourlyCap) { out.blockers.push(dsBlock('hourly-cap', n.hourCount + ' nags in the last hour')); return out; }
   out.eligible = true;
-  var vars = { label: f.label || f.branch || id, id: id, via: dsStr((f.merged || {}).via), idle: idleMin, hint: dsFill([ah.cfg('devswarm_act.nag_hint')], { id: id })[0] };
-  out.text = dsFill([ah.cfg(edge ? 'devswarm_act.nag_edge_text' : 'devswarm_act.nag_digest_text')], vars)[0];
+  var vars = { label: f.label || f.branch || id, id: id, via: dsStr((f.merged || {}).via), idle: idleMin, hint: dsFill([ah.cfg('devswarm_act.nag_hint')], { id: id })[0], why: why };
+  var textKey = edge ? 'devswarm_act.nag_edge_text' : 'devswarm_act.nag_digest_text';
+  if (stuck) {
+    // advise first, then order once the advice was ignored s.stuckOrderAfter times at this HEAD (n.cycles counts the nags sent at it)
+    var sent = n.lastHead === f.head && typeof n.cycles === 'number' ? n.cycles : 0;
+    out.stuck = true;
+    textKey = sent >= s.stuckOrderAfter ? 'devswarm_act.nag_stuck_order_text' : (edge ? 'devswarm_act.nag_stuck_edge_text' : 'devswarm_act.nag_stuck_digest_text');
+  }
+  out.text = dsFill([ah.cfg(textKey)], vars)[0];
   return out;
 }
 

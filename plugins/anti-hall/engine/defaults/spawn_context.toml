@@ -261,7 +261,7 @@ value = "ORCHESTRATION: rules already delivered earlier this session. Coordinato
 
 [verify_first_orch.primary_rule_short]
 doc = "The DevSwarm Primary workspace-tier rule (W) in short form, appended to the compact text sent after a compaction or resume."
-value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent; full rule W in the orchestration section of the protocol."
+value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent; never reuse a workspace after its task is done (close it, start a fresh one); full rule W in the orchestration section of the protocol."
 
 [verify_first_orch.resend_max_bytes]
 doc = "Byte budget of the orchestration text sent after a compaction or resume or on a repeated start (cut at a line break; 0 = no cap)."
@@ -275,7 +275,7 @@ value = "; sent in full on your first spawn"
 
 [verify_first_orch.primary_rule]
 doc = "The DevSwarm Primary workspace-tier rule (W), inserted after the header line of the full orchestration text when the session is a Primary."
-value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; bounded work inside your own branch is a subagent."
+value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; bounded work inside your own branch is a subagent. NEVER REUSE a workspace once its task is done: close it (archive; it is clean and pushed) and start a fresh one; fold related tasks into one workspace BEFORE it is done, never after."
 
 [verify_first_orch.full_lines]
 doc = "Lines of the full orchestration text for a Claude session (header plus 3 rules), joined with a newline."
