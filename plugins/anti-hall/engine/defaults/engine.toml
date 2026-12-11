@@ -214,6 +214,10 @@ value = "daemon.run"
 doc = "Holds the recent session ids (see launcher.notice_sessions_max) that already got the engine-unreachable notice, so the notice is shown once per session."
 value = "unreachable.notice"
 
+[files.launcher_update_failed_notice]
+doc = "Holds the recent session ids that already got the failed-automatic-update notice (msg.update_failed_notice), so it is shown once per session."
+value = "update-failed.notice"
+
 [files.launcher_stale_notice]
 doc = "Holds the session id that already got the stale-engine notice (the installed engine is older than the plugin's pin), so the notice is shown once per session (the next session overwrites it)."
 value = "stale-engine.notice"
@@ -3148,10 +3152,127 @@ value = "previous cache cleanup failed: {why}"
 doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
 value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
 
+[updater.keys_network]
+doc = "Updater settings only the network runs read (a channel, --auto, --check-release): a plugin without one of them still rolls back and installs --from a file (T-360). Missing list: every run needs every key."
+value = [
+    "updater.repo",
+    "updater.api_base",
+    "updater.download_base",
+    "updater.git_url",
+    "updater.channel_stable",
+    "updater.channel_dev",
+    "updater.tag_prefix_stable",
+    "updater.tag_prefix_dev",
+    "updater.default_channel",
+    "updater.sums_asset",
+    "updater.commit_asset",
+    "updater.list_per_page",
+    "updater.connect_timeout_s",
+    "updater.download_timeout_s",
+    "updater.git_timeout_s",
+    "updater.max_download_bytes",
+    "updater.auto_interval_s",
+    "updater.file_checked",
+    "updater.curl_cmd",
+    "updater.curl_cmd_test",
+    "updater.wget_cmd",
+    "updater.attest_cmd",
+    "updater.attest_auth_cmd",
+    "updater.git_init_cmd",
+    "updater.git_fetch_cmd",
+    "updater.git_archive_cmd",
+    "updater.tar_unpack_cmd",
+    "updater.plugin_dir_in_repo",
+    "updater.setting_section",
+    "updater.setting_auto_words",
+    "updater.words_on",
+    "updater.install_source_release",
+    "updater.engine_flag_auto",
+    "updater.asset_name",
+    "updater.install_record_file",
+]
+
+[updater.keys_install]
+doc = "Updater settings an install (--from or a channel) reads and a rollback does not. Missing list: a rollback needs every key."
+value = [
+    "updater.tar_list_cmd",
+    "updater.tar_cat_cmd",
+    "updater.engine_verb_update",
+    "updater.engine_flag_from_local",
+    "updater.engine_flag_source",
+    "updater.engine_flag_yes",
+    "updater.engine_flag_force",
+    "updater.install_source_file",
+    "updater.stage_dir",
+    "updater.routine_feature",
+    "updater.engine_version_json_args",
+    "updater.file_installed",
+]
+
+[updater.failure_restored_msgs]
+doc = "Failure messages said after the update was undone: the failed-update record's state is restored (other failures: unchanged)."
+value = [
+    "msg.updater_verification_failed",
+    "msg.updater_live_golive",
+    "msg.updater_rb_live_golive",
+]
+
+[updater.heal_flag]
+doc = "Flag of the launcher's update verb that heals a missing, down or broken engine (T-360): keep an engine that loads every plugin root's settings, else restore the kept previous engine, else install the newest stable release the plugin roots pin. An automatic form: it honours engine.autoUpdate and the failure backoff. Empty: no heal."
+value = "--heal"
+
+[updater.heal_on]
+doc = "1: a session start that finds the engine missing, down or unable to load its settings starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). 0: off. A launcher whose plugin lacks this key does not heal."
+value = 1
+
+[updater.record_heal_origin]
+doc = "The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin."
+value = "heal"
+
+[updater.record_state_restore_failed]
+doc = "The failed-update record's state after an undo that failed; the heal ignores the backoff for it and clears it once a loading engine is in place. Empty: no such exception."
+value = "restore_failed"
+
+[updater.record_hold_field]
+doc = "Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked."
+value = "hold"
+
+[updater.heal_clear_phases]
+doc = "Failed-update record phases a successful heal clears (besides a record the heal wrote, origin \"heal\", and one whose undo failed, state \"restore_failed\"). A record of any other failed update keeps its backoff and its session notice. Missing: only those two."
+value = ["heal", "rollback"]
+
+[updater.cap_on]
+doc = "1: a stable update installs no engine newer than the lowest version any plugin root it will read pins (ah-engine.lock), so the new engine always loads their settings. 0: off. A plugin without this key: off."
+value = 1
+
+[updater.tag_prefix_plugin]
+doc = "Prefix of the plugin's own release tags (followed by a digit). A live-kit stable update puts the newest such release live with the engine, and its pin sets the engine target."
+value = "v"
+
+[updater.cache_file]
+doc = "Defaults snapshot cache in the state directory; its first line names the plugin root the running daemon reads (tab-separated). Empty: not read."
+value = "defaults.cache"
+
+[updater.cache_root_field]
+doc = "Index (from 0) of the plugin-root field in the first tab-separated line of updater.cache_file."
+value = 3
+
+[updater.routine_allow_downgrade_feature]
+doc = "Feature an engine lists in `version --json` when its install routine takes routine.flag_allow_downgrade <version>: it lifts only the downgrade refusal, for that exact version (the heal's plugin-root pin), keeping the dirty and mismatch refusals that --force would also lift. Without it the heal never installs below the running version through the routine; it records the failure instead."
+value = "routine_allow_downgrade"
+
+[updater.routine_handoff_feature]
+doc = "Feature an engine lists in `version --json` when its install routine takes the caller's update lock (routine.flag_lock_held) and the detached hand-off (routine.flag_handoff)."
+value = "routine_handoff"
+
+[updater.failure_retry_cmd]
+doc = "The command the failed-update session notice gives to retry by hand. Placeholders: {hook} (the ah-hook path), {channel}."
+value = "{hook} update --channel {channel}"
+
 # ---- failed automatic update (shared by the updater and the session-start notice) ------------------------
 
 [update_failure.file]
-doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically."
+doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. Its phase is one of target, smoke_defaults, routine, golive, rollback, heal; a record the heal wrote carries origin \"heal\"; a hold at the plugin pin (no failure) carries hold true and does not raise the count or the backoff."
 value = "update-failure.json"
 
 [update_failure.kind]

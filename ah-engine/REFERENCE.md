@@ -728,6 +728,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `files.launcher_spawn_lock` | `launcher.spawn.lock` |  |  | Lock file that lets only one launcher at a time ask for a cold daemon start, inside the state directory. |
 | `files.launcher_spawn_log` | `launcher.spawns` |  |  | Times (epoch ms, one per line) of the daemon starts the launcher asked for, inside the state directory; the crash-loop window counts them. |
 | `files.launcher_stale_notice` | `stale-engine.notice` |  |  | Holds the session id that already got the stale-engine notice (the installed engine is older than the plugin's pin), so the notice is shown once per session (the next session overwrites it). |
+| `files.launcher_update_failed_notice` | `update-failed.notice` |  |  | Holds the recent session ids that already got the failed-automatic-update notice (msg.update_failed_notice), so it is shown once per session. |
 | `files.load_hold_since` | `daemon.loadhold.since` |  |  | Client marker (#905): the start of the current run of holds of risky calls for a daemon that is there but unusable (a failed exchange or a hung daemon whose process is still there, an open breaker with the daemon there) and the time of its last hold. An OK reply or a new daemon removes it; a gap longer than client.load_hold_gap_ms since the last hold starts a new run; a run longer than client.load_hold_max_ms treats the daemon as down. |
 | `files.log` | `ah-engine.log` |  |  | Event log file name (state directory). |
 | `files.reaped_prefix` | `daemon.run.reaped.` |  |  | Prefix of the temporary name a stale run marker is renamed to when it is claimed (the pid is appended). |
@@ -1132,7 +1133,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `update_failure.backoff_base_s` | `86400` |  |  | Seconds to wait before the automatic update tries again after its first failure; each further failure doubles the wait up to update_failure.backoff_max_s. |
 | `update_failure.backoff_max_s` | `604800` |  |  | Upper bound, in seconds, of the wait between automatic update attempts after repeated failures. |
-| `update_failure.file` | `update-failure.json` |  |  | Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. |
+| `update_failure.file` | `update-failure.json` |  |  | Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. Its phase is one of target, smoke_defaults, routine, golive, rollback, heal; a record the heal wrote carries origin "heal"; a hold at the plugin pin (no failure) carries hold true and does not raise the count or the backoff. |
 | `update_failure.kind` | `engine_update_failed` |  |  | Stable alert kind for a failed automatic engine update; never carries a per-run id (the run goes in the details). |
 | `update_failure.schema` | `1` |  |  | Schema version of the failure file's JSON object, so a newer or older engine can tell a file it cannot read. |
 
@@ -1147,6 +1148,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.attest_auth_cmd` | `gh, auth, status` |  |  | Tells whether gh is logged in. |
 | `updater.attest_cmd` | `gh, attestation, verify, {asset}, --repo, {repo}` |  |  | Verifies the GitHub build attestation of a download. Placeholders: {asset}, {repo}. |
 | `updater.auto_interval_s` | `86400` |  | s | engine.autoUpdate: least time between two automatic checks. |
+| `updater.cache_file` | `defaults.cache` |  |  | Defaults snapshot cache in the state directory; its first line names the plugin root the running daemon reads (tab-separated). Empty: not read. |
+| `updater.cache_root_field` | `3` |  |  | Index (from 0) of the plugin-root field in the first tab-separated line of updater.cache_file. |
+| `updater.cap_on` | `1` |  |  | 1: a stable update installs no engine newer than the lowest version any plugin root it will read pins (ah-engine.lock), so the new engine always loads their settings. 0: off. A plugin without this key: off. |
 | `updater.channel_dev` | `dev` |  |  | Name of the dev channel. |
 | `updater.channel_stable` | `stable` |  |  | Name of the stable channel (the --channel value and the engine.autoUpdate value). |
 | `updater.commit_asset` | `COMMIT` |  |  | Name of the file that records the plugin commit a dev pre-release was built from. |
@@ -1173,6 +1177,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.engine_verb_version` | `version` |  |  | The engine verb that prints its version (the smoke test). |
 | `updater.engine_version_json_args` | `version, --json` |  |  | Arguments with which an engine binary reports its version and features as JSON. |
 | `updater.excerpt_chars` | `400` |  |  | How many characters of a failed command's output a log line quotes. |
+| `updater.failure_restored_msgs` | `msg.updater_verification_failed, msg.updater_live_golive, msg.updater_rb_live...` |  |  | Failure messages said after the update was undone: the failed-update record's state is restored (other failures: unchanged). |
+| `updater.failure_retry_cmd` | `{hook} update --channel {channel}` |  |  | The command the failed-update session notice gives to retry by hand. Placeholders: {hook} (the ah-hook path), {channel}. |
 | `updater.file_checked` | `update.checked` |  |  | Time of the last automatic check (epoch seconds), inside the state directory. |
 | `updater.file_installed` | `update.installed` |  |  | Record of the last update (epoch, source, sha256), inside the state directory. |
 | `updater.file_lock` | `update.lock` |  |  | Directory (state directory) that keeps two updates from running at once. |
@@ -1184,10 +1190,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.git_timeout_s` | `240` |  | s | Hard limit for the git fetch of the live kit's plugin files. |
 | `updater.git_url` | `https://github.com/talas9/anti-hall.git` |  |  | The repository URL the live kit's plugin files are fetched from. |
 | `updater.go_live_timeout_s` | `600` |  | s | Hard limit for the live kit's go-live script. rollback.lock_stale_s must stay longer. |
+| `updater.heal_clear_phases` | `heal, rollback` |  |  | Failed-update record phases a successful heal clears (besides a record the heal wrote, origin "heal", and one whose undo failed, state "restore_failed"). A record of any other failed update keeps its backoff and its session notice. Missing: only those two. |
+| `updater.heal_flag` | `--heal` |  |  | Flag of the launcher's update verb that heals a missing, down or broken engine (T-360): keep an engine that loads every plugin root's settings, else restore the kept previous engine, else install the newest stable release the plugin roots pin. An automatic form: it honours engine.autoUpdate and the failure backoff. Empty: no heal. |
+| `updater.heal_on` | `1` |  |  | 1: a session start that finds the engine missing, down or unable to load its settings starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). 0: off. A launcher whose plugin lacks this key does not heal. |
 | `updater.install_record_file` | `install.json` |  |  | The install record the routine writes in the state directory ({version, sha, source, ...}); the automatic updater reads its `source`. Its plugin root is only ever the host's OWN (a host plugin-root variable or the checkout the binary was built in, never `AH_ENGINE_PLUGIN_ROOT`, `--plugin-root`, `--root` or `AH_DEPLOY_*`); a run with no host root keeps the recorded one. Known gap (#1282): a Codex hook names the plugin to the thin client in no host variable when the Codex host sets no `PLUGIN_ROOT`, so neither the thin client's start nor `install-codex` (run from a plain terminal) records a root there; the record then names none and the lineage Primary proof stays off (fail safe: the role gate runs as before the proof). The owner records it by running `install-codex` with the host's `PLUGIN_ROOT` naming the plugin. |
 | `updater.install_source_file` | `manual` |  |  | The source recorded for a build given as an offline file (`--from FILE`). |
 | `updater.install_source_release` | `release` |  |  | The source recorded for a build downloaded from a release channel and verified. |
 | `updater.installed_live` | `live` |  |  | Word that marks an update done through the live kit in the update record. |
+| `updater.keys_install` | `12 items` |  |  | Updater settings an install (--from or a channel) reads and a rollback does not. Missing list: a rollback needs every key. |
+| `updater.keys_network` | `35 items` |  |  | Updater settings only the network runs read (a channel, --auto, --check-release): a plugin without one of them still rolls back and installs --from a file (T-360). Missing list: every run needs every key. |
 | `updater.kill_grace_s` | `2` |  | s | How long a timed-out command gets after TERM before it is killed. |
 | `updater.kit_bundle` | `bundle` |  |  | The live kit's bundle directory. |
 | `updater.kit_bundle_plugin` | `plugin` |  |  | The plugin directory inside a bundle. |
@@ -1220,12 +1231,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.previous_cleanup_warning` | `previous cache cleanup failed: {why}` |  |  | Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why. |
 | `updater.pristine_path` | `engine/defaults.pristine` |  |  | The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent. |
 | `updater.provenance_file` | `PROVENANCE.txt` |  |  | Name of the provenance note written into a staged bundle. |
+| `updater.record_heal_origin` | `heal` |  |  | The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin. |
+| `updater.record_hold_field` | `hold` |  |  | Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked. |
+| `updater.record_state_restore_failed` | `restore_failed` |  |  | The failed-update record's state after an undo that failed; the heal ignores the backoff for it and clears it once a loading engine is in place. Empty: no such exception. |
 | `updater.releases_url` | `{api}/repos/{repo}/releases?per_page={per_page}` |  |  | The release list URL. Placeholders: {api}, {repo}, {per_page}. |
 | `updater.repo` | `talas9/anti-hall` |  |  | The GitHub repository the releases come from. |
 | `updater.restart_pause_ms` | `1000` |  | ms | Pause between stopping the old daemon, starting the new one and each status probe. |
 | `updater.retired_label` | `plugin-update` |  |  | Label for files moved out of release-owned plugin trees by bootstrap updaters. |
 | `updater.rollback_native_skipped` | `event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_...` |  |  | Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once. |
+| `updater.routine_allow_downgrade_feature` | `routine_allow_downgrade` |  |  | Feature an engine lists in `version --json` when its install routine takes routine.flag_allow_downgrade <version>: it lifts only the downgrade refusal, for that exact version (the heal's plugin-root pin), keeping the dirty and mismatch refusals that --force would also lift. Without it the heal never installs below the running version through the routine; it records the failure instead. |
 | `updater.routine_feature` | `install-routine` |  |  | The feature word an engine build lists in `version --json` (`features`) when it has the install routine. The updater hands the staged build to an engine only when it lists this word; an older build's `update` is a different command. |
+| `updater.routine_handoff_feature` | `routine_handoff` |  |  | Feature an engine lists in `version --json` when its install routine takes the caller's update lock (routine.flag_lock_held) and the detached hand-off (routine.flag_handoff). |
 | `updater.run_timeout_s` | `20` |  | s | Hard limit for one command the updater runs (smoke test, extract); a child that ignores TERM is killed updater.kill_grace_s later. |
 | `updater.selftest_engine_flag` | `--engine` |  |  | The launcher argument that names the engine to self-test with. |
 | `updater.selftest_flag` | `--selftest` |  |  | The launcher argument that runs its self-test. |
@@ -1238,6 +1254,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.sums_asset` | `SHA256SUMS` |  |  | Name of the checksum file published with every release. |
 | `updater.sums_file` | `SHA256SUMS` |  |  | The checksum file looked for next to an offline file. |
 | `updater.tag_prefix_dev` | `ah-engine-dev-` |  |  | Release tag prefix of the dev channel. |
+| `updater.tag_prefix_plugin` | `v` |  |  | Prefix of the plugin's own release tags (followed by a digit). A live-kit stable update puts the newest such release live with the engine, and its pin sets the engine target. |
 | `updater.tag_prefix_stable` | `ah-engine-v` |  |  | Release tag prefix of the stable channel. |
 | `updater.tar_cat_cmd` | `tar, -xzOf, {archive}, {member}` |  |  | Writes one member of an archive to stdout. Placeholders: {archive}, {member}. |
 | `updater.tar_list_cmd` | `tar, -tzf, {archive}` |  |  | Lists the members of an archive. Placeholder: {archive}. |
@@ -17316,6 +17333,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.thread_panic_restart` | Clean restart reason when a daemon service thread exceeds its panic restart cap. Placeholder: {thread}. |
 | `msg.thread_unknown` | Thread name used in panic reports for unnamed threads. |
 | `msg.update_failed_notice` | Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step. |
+| `msg.update_held_notice` | Session-start notice while the automatic engine update is held at the plugin pin (a hold record: nothing failed; the installed engine is what the plugin pins). Placeholders: {reason}, {state}, {command}. Three lines: what is held and why, what is installed now, the one next step. |
 | `msg.updater_accepted_yes` | Said when --yes accepts an unverified file. |
 | `msg.updater_already_current` | Placeholders: {bin}, {sha}. |
 | `msg.updater_another_running` | Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
@@ -17338,8 +17356,9 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_channel_latest` | Placeholders: {channel}, {tag}, {asset}. |
 | `msg.updater_commit_note` | Placeholder: {commit}. |
 | `msg.updater_commit_paren` | Placeholder: {commit}. |
-| `msg.updater_defaults_proof_failed` | The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. |
+| `msg.updater_defaults_proof_failed` | The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_differs_from_lock` | Placeholders: {asset}, {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_dry_auto_backoff` | Said by `update --auto --dry-run` while an earlier automatic update failure waits out its backoff (update_failure.*). Placeholder: {seconds} (left). |
 | `msg.updater_dry_auto_interval` | Said by `update --auto --dry-run` when the last automatic check is younger than the daily limit, so a real automatic run would skip; the dry run checks anyway. Placeholders: {age} (seconds since the last check), {limit} (seconds). |
 | `msg.updater_dry_auto_off` | Said by `update --auto --dry-run` when the automatic-update setting is not a channel, so a real automatic run would do nothing. Placeholder: {setting}. |
 | `msg.updater_dry_rb` | Placeholders: {prev}, {version}. |
@@ -17349,9 +17368,14 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_extra_installed` | An extra file found in the installed live bundle compared with the staged release. Placeholder: {path}. |
 | `msg.updater_extracted` | Placeholders: {version}, {label}, {sha}, {path}, {commit_note}. |
 | `msg.updater_fail_frame` | The frame of every updater failure. Placeholders: {what}, {state}, {next}. |
+| `msg.updater_failed_state_restore_failed` | State line of msg.update_failed_notice when the rollback failed too. Placeholders: {running}, {log}. |
+| `msg.updater_failed_state_restored` | State line of msg.update_failed_notice when the update rolled back. Placeholders: {running}, {log}. |
+| `msg.updater_failed_state_unchanged` | State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}. |
 | `msg.updater_git_archive` | Placeholders: {path}, {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_git_fetch` | Placeholders: {commit}, {url}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_git_init` | Placeholders: {dir}, {state}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_heal_dev_none` | The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step. |
+| `msg.updater_heal_no_downgrade` | The heal would install the plugin roots' pinned engine below the running one, and the install routine cannot take the narrow downgrade permission (routine.flag_allow_downgrade); the heal never forces. Placeholders: {running}, {pinned}, {unchanged}. Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_help` | Printed by `ah-hook update --help`. |
 | `msg.updater_hook_auto_rolled_back` | Placeholder: {path}. |
 | `msg.updater_hook_rb_skipped` | Placeholder: {prev}. |
@@ -17379,6 +17403,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_no_git` | Placeholder: {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_no_home` | Printed when HOME is not set (three lines). |
 | `msg.updater_no_member` | The archive has no engine member. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_no_plugin_tag` | A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}. |
 | `msg.updater_no_sums` | Placeholders: {sums}, {tag}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_no_tar` | tar missing. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_plugin_fetched` | Placeholders: {commit}, {path}. |
@@ -17386,6 +17411,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_plugin_not_synced` | Dev channel without a live kit. |
 | `msg.updater_plugin_note` | Placeholder: {commit}. |
 | `msg.updater_prev_note` | Placeholder: {bin}. |
+| `msg.updater_proof_pre_contract` | Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}. |
 | `msg.updater_provenance` | The note written into a staged bundle. Placeholders: {label}, {commit_note}, {version}, {sha}, {when}. |
 | `msg.updater_rb_cannot_copy` | Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_cannot_move` | Placeholders: {prev}, {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
@@ -17403,6 +17429,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_restore_failed` | Live install verification failed and the saved binaries could not be restored. The backup is retained for recovery. |
 | `msg.updater_rolled_back` | Placeholders: {bin}, {version}. |
 | `msg.updater_rolled_back_live` | Placeholders: {version}, {aside}. |
+| `msg.updater_root_no_pin` | A plugin root the new engine would read has no readable ah-engine.lock, so the update cannot tell which engine it loads and refuses. Placeholders: {root}, {unchanged}. Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_routine_scheduled` | Printed by an automatic update when the install routine was started detached (the daemon running the job is replaced by it). Placeholder: {log}. |
 | `msg.updater_selftest_line` | Placeholder: {output}. |
 | `msg.updater_selftest_ok` | Placeholder: {launcher}. |
@@ -17412,7 +17439,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_sha_is` | Placeholders: {name}, {sha}. |
 | `msg.updater_sha_mismatch_dl` | Placeholders: {asset}, {sums}, {expected}, {got}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_sha_mismatch_file` | Placeholders: {name}, {expected}, {src}, {got}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
-| `msg.updater_skip_plugin_pin` | The update was skipped because the newest release is newer than the engine version the installed plugin pins. Placeholders: {latest}, {pinned}. |
+| `msg.updater_skip_plugin_pin` | The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}. |
 | `msg.updater_smoke_failed` | Placeholders: {binary}, {code}, {output}. |
 | `msg.updater_smoke_not_version` | Placeholders: {binary}, {reported}. |
 | `msg.updater_smoke_ok` | Placeholder: {version}. |
