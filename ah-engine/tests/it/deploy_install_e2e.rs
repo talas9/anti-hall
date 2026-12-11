@@ -341,6 +341,23 @@ fn the_routine_install_and_rollback_record_only_the_live_hook_root() {
     assert!(no_tmp());
 }
 
+/// T-360: a successful install answers an earlier failed automatic update: the failure record is deleted, and the update lock the
+/// run took is released.
+#[test]
+fn a_successful_install_clears_the_update_failure_record() {
+    let lab = Lab::new("failure-cleared");
+    let engine: toml::Value = toml::from_str(&std::fs::read_to_string(lab.root.join("engine/defaults/engine.toml")).unwrap()).unwrap();
+    let value = |k: &str| engine["update_failure"][k]["value"].clone();
+    let file = lab.state.join(value("file").as_str().unwrap());
+    let rec = serde_json::json!({"schema": value("schema").as_integer().unwrap(), "kind": value("kind").as_str().unwrap(), "count": 2, "first_at": 1, "last_at": 2, "next_try_at": 3});
+    std::fs::write(&file, rec.to_string()).unwrap();
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!file.exists(), "the record of the earlier failure is gone after a good install");
+    let lock = lab.state.join(engine["updater"]["file_lock"]["value"].as_str().unwrap());
+    assert!(!lock.exists(), "the lock the run took is released");
+}
+
 /// #1272: an owner-run update moves the root, prints `recorded root: X (was Y)` and pins the manifest; the same update run by an agent
 /// (unforced) or by an `--auto` run keeps the recorded root and the pin, still writes the version fields, and prints the conflict.
 #[test]

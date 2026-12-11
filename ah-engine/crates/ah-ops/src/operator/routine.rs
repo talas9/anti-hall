@@ -1484,12 +1484,20 @@ fn is_stage(dir: &Path, state: &Path) -> bool {
     named && real && under
 }
 
-/// Whether this process was started by the thin client (`rollback.client`): an updater that predates `--lock-held` holds the lock
-/// for the routine it runs and never names it, so its lock is the caller's own, not another update's.
+/// Whether an executable file name is the thin client (`rollback.client`), also after an update replaced its file under the running
+/// process: Linux then reports `<name> (deleted)`, and a kept previous copy is `<name>.<suffix>`.
+fn is_client_name(name: &str) -> bool {
+    let client = t("rollback.client");
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    name == client || name.strip_prefix(client).is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// Whether this process was started by the thin client: an updater that predates `--lock-held` holds the lock for the routine it
+/// runs and never names it, so its lock is the caller's own, not another update's.
 fn parent_is_client() -> bool {
     // SAFETY: getppid takes no arguments and cannot fail.
     let parent = unsafe { libc::getppid() };
-    u32::try_from(parent).ok().and_then(crate::procid::exe).is_some_and(|exe| exe.file_name().and_then(|n| n.to_str()) == Some(t("rollback.client")))
+    u32::try_from(parent).ok().and_then(crate::procid::exe).is_some_and(|exe| exe.file_name().and_then(|n| n.to_str()).is_some_and(is_client_name))
 }
 
 impl Run {
@@ -1527,8 +1535,10 @@ impl Run {
             self.records = self.handoff;
             return Ok(());
         }
-        if caller_is_client() {
-            return Ok(()); // an updater that predates --lock-held holds it for us and releases it itself
+        // an updater that predates --lock-held holds it for us and releases it itself; and the rollback of one named transaction
+        // (only an updater names one) is a restore that must never wait behind the lock, or a failed install stays broken
+        if caller_is_client() || (o.rollback && o.deploy.is_some()) {
+            return Ok(());
         }
         Err(defaults::render("routine.msg_lock_busy", &[("lock", &shown)]))
     }
@@ -2789,5 +2799,57 @@ mod tests {
         let inside = install_targets(target(&tree), Some(&tree));
         assert!(inside.roots.is_empty(), "resolved on the tree's settings, the boot root is gone: {:?}", inside.roots);
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
+    }
+
+    /// T-360: the thin client is recognised by its file name, also once an update replaced its file under it.
+    #[test]
+    fn the_thin_client_is_recognised_after_its_file_was_replaced() {
+        let c = t("rollback.client");
+        assert!(is_client_name(c));
+        assert!(is_client_name(&format!("{c} (deleted)")), "Linux, after the update replaced the file");
+        assert!(is_client_name(&format!("{c}.prev")), "the kept previous copy");
+        assert!(!is_client_name(&format!("{c}x")) && !is_client_name("zsh") && !is_client_name(t("rollback.bin_name")));
+    }
+
+    fn lab_run(tag: &str, held: bool) -> (PathBuf, Run) {
+        let state = crate::testtmp::path(format!("ah-routine-lock-{tag}-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&state)); // keep: a leftover of an earlier run of this test
+        std::fs::create_dir_all(&state).unwrap();
+        let p = Parsed { command: "update".into(), json: false, rest: vec![], raw: vec![] };
+        let run = Run::of(&p, &state);
+        if held {
+            std::fs::create_dir(&run.lock).unwrap();
+        }
+        (state, run)
+    }
+
+    /// An updater that predates --lock-held holds the lock for the routine it starts: the routine runs without owning it and leaves
+    /// it in place for that updater to release.
+    #[test]
+    fn a_lock_held_by_the_starting_thin_client_is_not_taken_or_released() {
+        let (state, mut run) = lab_run("legacy", true);
+        let lock = run.lock.clone();
+        assert!(run.lock(&Opts { yes: true, ..Opts::default() }, &|| true).is_ok());
+        assert!(!run.own);
+        drop(run);
+        assert!(lock.is_dir(), "the updater's lock stays");
+        let (_, mut other) = lab_run("legacy-busy", true);
+        assert!(other.lock(&Opts { yes: true, ..Opts::default() }, &|| false).is_err(), "anyone else's run is refused");
+        let rollback = Opts { yes: true, rollback: true, deploy: Some(state.join("txn")), ..Opts::default() };
+        assert!(other.lock(&rollback, &|| false).is_ok(), "the rollback of a named transaction never waits behind the lock");
+        assert!(!other.own);
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
+    /// A free lock is taken and released when the run ends.
+    #[test]
+    fn a_free_lock_is_taken_and_released() {
+        let (state, mut run) = lab_run("free", false);
+        let lock = run.lock.clone();
+        assert!(run.lock(&Opts { yes: true, ..Opts::default() }, &|| false).is_ok());
+        assert!(run.own && lock.is_dir());
+        drop(run);
+        assert!(!lock.exists());
+        std::fs::remove_dir_all(&state).unwrap();
     }
 }
