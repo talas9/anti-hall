@@ -34,6 +34,7 @@ mod procwatch_sweep;
 mod registry;
 mod replies;
 mod roles;
+mod routine_handoff;
 mod scan_upward;
 mod shipped_state_dir;
 mod tasks_cache;

@@ -57,7 +57,46 @@ struct Opts {
     leftovers: bool,
     /// A scheduled or session-start run (`--auto`): it never moves the install record's plugin root, whoever started it (#1272).
     auto: bool,
+    /// `--lock-held <dir>`: the caller holds the shared update lock (T-360).
+    lock_held: Option<PathBuf>,
+    /// `--handoff`: release the lock and the caller's stage at the end, record a failure (T-360).
+    handoff: bool,
+    /// `--allow-downgrade <version>`: lift the downgrade refusal for exactly this target version, nothing else (T-360).
+    allow_downgrade: Option<String>,
     json: bool,
+}
+
+/// An install refusal an option can lift.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Refusal {
+    Dirty,
+    Mismatch,
+    Downgrade,
+}
+
+/// How a refusal was lifted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Lift {
+    /// `--force`: every refusal.
+    Forced,
+    /// `--allow-downgrade <version>`: the downgrade refusal, for that exact target version only.
+    Allowed,
+}
+
+/// Whether the options lift `refusal` of installing `target` (None: the install is refused).
+fn lifted(o: &Opts, refusal: Refusal, target: &str) -> Option<Lift> {
+    if o.force {
+        Some(Lift::Forced)
+    } else if refusal == Refusal::Downgrade && !target.is_empty() && o.allow_downgrade.as_deref() == Some(target) {
+        Some(Lift::Allowed)
+    } else {
+        None
+    }
+}
+
+/// Whether `value` is an update channel (`updater.channel_stable` or `updater.channel_dev`).
+fn is_channel(value: &str) -> bool {
+    value == defaults::text("updater.channel_stable") || value == defaults::text("updater.channel_dev")
 }
 
 /// True when `update`'s arguments ask for the install routine (rather than the plugin update).
@@ -92,6 +131,15 @@ fn parse(p: &Parsed) -> Result<Opts, String> {
             x if x == flag("force") => o.force = true,
             x if x == flag("allow_leftovers") => o.leftovers = true,
             x if x == flag("auto") => o.auto = true,
+            x if x == flag("lock_held") => o.lock_held = Some(PathBuf::from(val(a)?)),
+            x if x == flag("handoff") => o.handoff = true,
+            x if x == flag("allow_downgrade") => o.allow_downgrade = Some(val(a)?),
+            x if x == flag("channel") => {
+                let ch = val(a)?;
+                if !is_channel(&ch) {
+                    return Err(defaults::render("routine.msg_bad_channel", &[("channel", &ch)]));
+                }
+            }
             "--json" => {}
             other => return Err(defaults::render("routine.msg_bad_arg", &[("arg", &other)])),
         }
@@ -1383,24 +1431,360 @@ fn summary(log: &mut Log, o: &Opts, fields: Value, done: &Done) -> i32 {
     done.code()
 }
 
+/// The words [`nothing_to_undo`] matches before any settings exist: the verb, `routine.flag_rollback` and `routine.flag_deploy`.
+/// They are the routine's command-line contract with every shipped updater (`updater.live_rollback_cmd`), fixed like the engine's
+/// own `--plugin-root`; a test holds them equal to the shipped keys.
+pub fn undo_words() -> [&'static str; 3] {
+    ["update", "--rollback", "--deploy-dir"]
+}
+
+/// The status word [`nothing_to_undo`] prints before the directory when the settings that hold `routine.msg_nothing_to_undo` cannot
+/// be read (one word, the shipped message's start with dashes: no text is kept in the binary).
+pub fn undo_line_words() -> &'static str {
+    "nothing-to-undo"
+}
+
+/// The words [`handoff_release`] matches before any settings exist: `routine.flag_handoff`, `routine.flag_lock_held`,
+/// `routine.flag_from_local`, `routine.handoff_stage_prefix`, the `env.dir` variable, `updater.file_lock` and
+/// `routine.lock_token_file`. The hand-off contract with the updater, held equal to the shipped keys by a test.
+pub fn handoff_words() -> [&'static str; 7] {
+    ["--handoff", "--lock-held", "--from-local", "stage.", "AH_ENGINE_DIR", "update.lock", "holder"]
+}
+
+/// T-360: what a `--handoff` run was handed, decided from the words alone for an engine that cannot load the plugin's settings (it
+/// exits before any run starts, or aborts later on a missing key): the lock it was named with `--lock-held` (only the state
+/// directory's update lock) and the updater's stage (a real directory directly under the state directory, named with the stage
+/// prefix). `None`: nothing to give back, or no explicit state directory to check the paths against.
+pub fn handoff_release(p: &Parsed) -> Option<crate::handoff::Release> {
+    let [handoff, lock_held, from_local, prefix, env_dir, lock_name, holder] = handoff_words();
+    if p.command != undo_words()[0] || !p.rest.iter().any(|a| a == handoff) {
+        return None;
+    }
+    let state = std::env::var_os(env_dir).filter(|d| !d.is_empty()).map(PathBuf::from)?;
+    let lock = state.join(lock_name);
+    let lock = word_after(p, lock_held).is_some_and(|d| same_path(Path::new(d), &lock)).then_some(lock);
+    let stage = word_after(p, from_local).map(PathBuf::from).filter(|d| stage_under(d, &state, prefix));
+    let token = lock.as_deref().and_then(|l| crate::handoff::token_of(l, holder));
+    (lock.is_some() || stage.is_some()).then(|| crate::handoff::Release { lock, holder: holder.to_string(), token, stage })
+}
+
+/// T-360: `update --rollback --deploy-dir <dir>` naming a directory that does not exist has nothing to undo: the install it names
+/// never created its saved copy, so no live file changed. Decided from the words alone, BEFORE the settings load: an engine that
+/// cannot load the plugin's settings must still answer the updater's rollback with success instead of a false restore failure.
+pub fn nothing_to_undo(p: &Parsed) -> bool {
+    let [verb, rollback, deploy] = undo_words();
+    p.command == verb
+        && p.rest.iter().any(|a| a == rollback)
+        && p.rest
+            .iter()
+            .position(|a| a == deploy)
+            .and_then(|i| p.rest.get(i + 1))
+            .map(Path::new)
+            .is_some_and(|d| !d.as_os_str().is_empty() && !d.exists() && d.parent().is_some_and(Path::is_dir))
+}
+
 /// `update --from-local <dir> | --rollback` and their flags.
 pub fn run_routine(p: &Parsed) -> i32 {
+    // T-360: the hand-off is read from the words first, so a run that cannot even parse still releases what it was handed
+    let mut run = Run::of(p, &paths::dir());
     let o = match parse(p) {
         Ok(o) => o,
         Err(e) => {
             super::warn(&e);
+            run.failed(t("routine.failure_code_usage"), &e, Value::Null);
             return Done::Usage.code();
         }
     };
+    let changing = o.yes && !o.check;
+    // SAFETY: getppid takes no arguments and cannot fail.
+    let parent = u32::try_from(unsafe { libc::getppid() }).unwrap_or_default();
+    if changing && let Err(e) = run.lock(&o, parent, &health::pid_alive, &is_client) {
+        super::warn(&e);
+        run.failed(t("routine.failure_code_refused"), &e, Value::Null);
+        return Done::Refused.code();
+    }
     let scratch = std::env::temp_dir().join(format!("{}{}", t("routine.scratch_prefix"), std::process::id()));
     if std::fs::create_dir_all(scratch.join("home")).is_err() {
-        super::warn(&defaults::render("routine.msg_scratch", &[("path", &scratch.display())]));
+        let e = defaults::render("routine.msg_scratch", &[("path", &scratch.display())]);
+        super::warn(&e);
+        run.failed(t("routine.failure_code_failed"), &e, Value::Null);
         return 1;
     }
     let mut log = Log { json: o.json, lines: Vec::new() };
     let (code, fields) = if o.rollback { manual_rollback(&o, &scratch, &mut log) } else { install(&o, &scratch, &mut log) };
     crate::discard::harmless(std::fs::remove_dir_all(&scratch)); // keep: our own scratch directory (created above under the temp dir)
-    summary(&mut log, &o, fields, &code)
+    match code {
+        // a successful install answers any earlier failed automatic update (a rollback or a check does not)
+        Done::Ok if changing && !o.rollback => run.succeeded(&mut log),
+        Done::Ok => {}
+        Done::Refused => run.failed_with(t("routine.failure_code_refused"), &fields, &mut log),
+        Done::Usage => run.failed_with(t("routine.failure_code_usage"), &fields, &mut log),
+        Done::Failed => run.failed_with(t("routine.failure_code_failed"), &fields, &mut log),
+    }
+    let exit = summary(&mut log, &o, fields, &code);
+    drop(run); // releases the stage and the lock only now, after the record was written under it
+    exit
+}
+
+// ---- the shared update lock and the hand-off (T-360) ----------------------------------------------------------------------
+
+/// One routine run's hold on the shared update lock (`<state>/<updater.file_lock>`, the thin client's updater's lock: a directory
+/// holding one `routine.lock_token_file` whose text, `<pid> <nonce>`, names its holder) and, on a `--handoff` run, the updater's
+/// stage. Dropping it releases what it owns: the stage first, then the lock while its holder text is still the one it holds.
+struct Run {
+    state: PathBuf,
+    lock: PathBuf,
+    holder: &'static str,
+    /// The holder text the lock is released against: written by this run when it took the lock, read when it was handed over.
+    token: Option<String>,
+    /// The lock is ours to release: we took it, or a `--handoff` caller named it with `--lock-held`.
+    own: bool,
+    /// The --from-local directory a `--handoff` run removes at its end, already checked to be the updater's stage.
+    stage: Option<PathBuf>,
+    /// The failure record may be written: an automatic (`--auto`) run that holds the lock.
+    records: bool,
+    /// The failure record's channel: `--channel`, else the configured one.
+    channel: String,
+}
+
+/// The value after `name` in the words of the call.
+fn word_after<'a>(p: &'a Parsed, name: &str) -> Option<&'a String> {
+    p.rest.iter().position(|a| a == name).and_then(|i| p.rest.get(i + 1))
+}
+
+/// The same path, compared through symlinks when both exist.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// `dir` is a stage: directly under `state`, a real directory (not a link), named `prefix`... (no settings read: the words-only
+/// release uses it too).
+fn stage_under(dir: &Path, state: &Path, prefix: &str) -> bool {
+    let named = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() > prefix.len() && n.starts_with(prefix));
+    let real = std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
+    let under = match (dir.parent().map(std::fs::canonicalize), std::fs::canonicalize(state)) {
+        (Some(Ok(parent)), Ok(state)) => parent == state,
+        _ => false,
+    };
+    named && real && under
+}
+
+/// Whether an executable file name is the thin client (`rollback.client`), also after an update replaced its file under the running
+/// process: Linux then reports `<name> (deleted)`, and a kept previous copy is `<name>.<suffix>`.
+fn is_client_name(name: &str) -> bool {
+    let client = t("rollback.client");
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    name == client || name.strip_prefix(client).is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// Whether the process `parent` runs the thin client's executable.
+fn is_client(parent: u32) -> bool {
+    crate::procid::exe(parent).is_some_and(|exe| exe.file_name().and_then(|n| n.to_str()).is_some_and(is_client_name))
+}
+
+/// The pid an updater wrote into the name of `dir`: `<prefix><anything>-<pid>` or `<prefix><pid>`.
+fn named_pid(dir: &Path, prefix: &str) -> Option<u32> {
+    let rest = dir.file_name()?.to_str()?.strip_prefix(prefix)?;
+    rest.rsplit_once('-').map_or(rest, |(_, pid)| pid).parse().ok()
+}
+
+/// This process's holder text for the update lock: `<pid> <nonce>`.
+fn holder_token() -> String {
+    format!("{} {}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
+}
+
+impl Run {
+    fn of(p: &Parsed, state: &Path) -> Run {
+        let lock = state.join(defaults::text("updater.file_lock"));
+        let holder = t("routine.lock_token_file");
+        let handoff = p.rest.iter().any(|a| a == flag("handoff"));
+        let named = word_after(p, flag("lock_held")).is_some_and(|d| same_path(Path::new(d), &lock));
+        let stage = word_after(p, flag("from_local")).map(PathBuf::from).filter(|d| handoff && stage_under(d, state, t("routine.handoff_stage_prefix")));
+        let auto = p.rest.iter().any(|a| a == flag("auto"));
+        let channel = word_after(p, flag("channel")).filter(|c| is_channel(c)).cloned().unwrap_or_else(super::update::configured_channel);
+        let own = handoff && named;
+        // a handed lock becomes this run's: its holder file now names this process, so the updater that handed it over and exits
+        // (a dead pid) does not make it stale while the run goes on; kept as it was if it cannot be written
+        let token = if own && lock.is_dir() {
+            let ours = holder_token();
+            std::fs::write(lock.join(holder), &ours).map_or_else(|_| crate::handoff::token_of(&lock, holder), |()| Some(ours))
+        } else {
+            None
+        };
+        let run = Run { state: state.to_path_buf(), lock, holder, token, own, stage, records: auto && own, channel };
+        run.arm();
+        run
+    }
+
+    /// What this run gives back when it ends.
+    fn release(&self) -> crate::handoff::Release {
+        crate::handoff::Release {
+            lock: self.own.then(|| self.lock.clone()),
+            holder: self.holder.to_string(),
+            token: self.token.clone(),
+            stage: self.stage.clone(),
+        }
+    }
+
+    /// Register the release for an abort on a defaults fault, which skips `Drop` (nothing to register: clear it).
+    fn arm(&self) {
+        let r = self.release();
+        crate::handoff::arm((r.lock.is_some() || r.stage.is_some()).then_some(r));
+    }
+
+    /// The process that started this run (`parent`) holds the lock and proves it. A lock with a holder file: only when its text
+    /// names `parent`. One without (an updater released before the holder file): a path it handed over carries its pid (the
+    /// transaction `<state>/<routine.deploys_dir>/<updater.live_deploy_prefix><nonce>-<pid>` or the stage inside its scratch
+    /// directory `<state>/<updater.tmp_prefix><pid>/`), or, the legacy path that released clients need, `parent` is the thin client
+    /// (`is_client`), told as such.
+    fn caller_holds(&self, o: &Opts, parent: u32, is_client: &dyn Fn(u32) -> bool) -> bool {
+        if parent <= 1 || !self.lock.is_dir() {
+            return false;
+        }
+        if let Some(token) = crate::handoff::token_of(&self.lock, self.holder) {
+            return crate::handoff::token_pid(&token) == Some(parent);
+        }
+        let deploy = o.deploy.as_deref().is_some_and(|d| {
+            d.parent().is_some_and(|dir| same_path(dir, &self.state.join(t("routine.deploys_dir"))))
+                && named_pid(d, defaults::text("updater.live_deploy_prefix")) == Some(parent)
+        });
+        let scratch =
+            o.from.as_deref().and_then(Path::parent).is_some_and(|dir| {
+                dir.parent().is_some_and(|s| same_path(s, &self.state)) && named_pid(dir, defaults::text("updater.tmp_prefix")) == Some(parent)
+            });
+        if deploy || scratch {
+            return true;
+        }
+        let legacy = is_client(parent);
+        if legacy {
+            super::warn(&defaults::render("routine.msg_lock_legacy_caller", &[("lock", &self.lock.display())]));
+        }
+        legacy
+    }
+
+    /// Hold the lock for a changing run: the caller's (`--lock-held`, which must name it exactly, or proven by
+    /// [`Run::caller_holds`]), else take it; a stale one is taken over only after that proof failed.
+    fn lock(&mut self, o: &Opts, parent: u32, alive: &dyn Fn(u32) -> bool, is_client: &dyn Fn(u32) -> bool) -> Result<(), String> {
+        let shown = self.lock.display().to_string();
+        if let Some(given) = &o.lock_held {
+            if !same_path(given, &self.lock) {
+                return Err(defaults::render("routine.msg_lock_held_mismatch", &[("given", &given.display()), ("lock", &shown)]));
+            }
+            return Ok(());
+        }
+        if self.caller_holds(o, parent, is_client) {
+            return Ok(());
+        }
+        if let Some(parent) = self.lock.parent() {
+            crate::discard::harmless(std::fs::create_dir_all(parent)); // keep: the create below reports the failure
+        }
+        if self.take(o) || (self.break_stale(alive) && self.take(o)) {
+            return Ok(());
+        }
+        Err(defaults::render("routine.msg_lock_busy", &[("lock", &shown)]))
+    }
+
+    /// Create the lock and write this run's holder text into it.
+    fn take(&mut self, o: &Opts) -> bool {
+        if std::fs::create_dir(&self.lock).is_err() {
+            return false;
+        }
+        let token = holder_token();
+        if std::fs::write(self.lock.join(self.holder), &token).is_err() {
+            crate::discard::harmless(std::fs::remove_dir(&self.lock)); // keep: the lock we just created, given back unused
+            return false;
+        }
+        self.token = Some(token);
+        self.own = true;
+        self.records = o.auto;
+        self.arm();
+        true
+    }
+
+    /// Remove a stale lock: its holder's pid is gone (or it held it past `routine.lock_live_holder_max_s`, a reused pid); a lock
+    /// with no holder text is stale past `updater.stale_lock_s`. The holder text is checked again right before the removal.
+    fn break_stale(&self, alive: &dyn Fn(u32) -> bool) -> bool {
+        let age = std::fs::metadata(&self.lock).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+        let older = |key: &str| age.is_some_and(|a| a > defaults::secs(key));
+        let seen = crate::handoff::token_of(&self.lock, self.holder);
+        let stale = match seen.as_deref().and_then(crate::handoff::token_pid) {
+            Some(pid) => !alive(pid) || older("routine.lock_live_holder_max_s"),
+            None => older("updater.stale_lock_s"),
+        };
+        if !stale || crate::handoff::token_of(&self.lock, self.holder) != seen {
+            return false;
+        }
+        if seen.is_some() {
+            crate::discard::harmless(std::fs::remove_file(self.lock.join(self.holder))); // keep: a stale holder's file; the rmdir below decides
+        }
+        std::fs::remove_dir(&self.lock).is_ok()
+    }
+
+    /// A failed run before any install step: record it (an automatic run holding the lock only).
+    fn failed(&self, code: &str, detail: &str, target: Value) {
+        if self.records {
+            self.write(code, detail, target, Value::Null, t("routine.failure_state_unchanged"), None);
+        }
+    }
+
+    /// A finished run that failed: record it with what the routine's report says.
+    fn failed_with(&self, code: &str, fields: &Value, log: &mut Log) {
+        if !self.records {
+            return;
+        }
+        let state = if fields["rolled_back"] != true {
+            t("routine.failure_state_unchanged")
+        } else if fields.get("restore_error").is_some()
+            || fields["restored"]["daemon_up"] == false
+            || fields["restored"]["problems"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            t("routine.failure_state_restore_failed")
+        } else {
+            t("routine.failure_state_restored")
+        };
+        let detail = fields["problems"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| fields["refused"].as_str().map(str::to_string))
+            .or_else(|| fields["error"].as_str().map(str::to_string))
+            .or_else(|| log.lines.last().cloned())
+            .unwrap_or_default();
+        self.write(code, &detail, fields["to"]["version"].clone(), fields["from"]["version"].clone(), state, Some(log));
+    }
+
+    fn write(&self, code: &str, detail: &str, target: Value, running: Value, state: &str, log: Option<&mut Log>) {
+        let detail: String = detail.chars().take(defaults::num("routine.failure_detail_chars") as usize).collect();
+        let roots: Vec<String> = plugin_roots().iter().map(|r| r.display().to_string()).collect();
+        let subject = json!({
+            "channel": self.channel, "target": target, "running": running, "phase": t("routine.failure_phase"), "reason_code": code,
+            "detail": detail, "roots": roots, "state": state, "log": self.state.join(defaults::text("updater.file_log")).display().to_string(),
+        });
+        let file = crate::health::update_failure::path();
+        let line = match crate::health::update_failure::record(subject.as_object().unwrap_or(&serde_json::Map::new()), now_s()) {
+            Ok(_) => defaults::render("routine.msg_failure_recorded", &[("file", &file.display()), ("reason", &detail)]),
+            Err(e) => defaults::render("routine.msg_record_failed", &[("why", &e)]),
+        };
+        match log {
+            Some(l) => l.say(line),
+            None => super::warn(&line),
+        }
+    }
+
+    /// A successful install: the failure record, if any, no longer applies.
+    fn succeeded(&self, log: &mut Log) {
+        if let Err(e) = crate::health::update_failure::clear() {
+            log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
+        }
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        crate::handoff::arm(None);
+        crate::handoff::release(&self.release());
+    }
 }
 
 fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
@@ -1409,6 +1793,11 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(defaults::render("routine.msg_no_deploy", &[("dir", &tg.state.join(t("routine.deploys_dir")).display())]));
         return (Done::Failed, json!({"action": "rollback"}));
     };
+    if o.deploy.is_some() && !dir.exists() {
+        // the named install never made its saved copy: nothing changed, nothing to undo (the same answer as before the settings load)
+        log.say(defaults::render("routine.msg_nothing_to_undo", &[("dir", &dir.display())]));
+        return (Done::Ok, json!({"action": "rollback", "deploy": dir.display().to_string(), "no_mutation": true}));
+    }
     if !dir.is_dir() {
         log.say(defaults::render("routine.msg_no_deploy", &[("dir", &dir.display())]));
         return (Done::Failed, json!({"action": "rollback", "deploy": dir.display().to_string()}));
@@ -1560,7 +1949,7 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
     let dirty = set.iter().filter(|(_, v)| v.ends_with(t("routine.dirty_suffix"))).map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>();
     if !dirty.is_empty() {
         let msg = defaults::render("routine.msg_dirty", &[("which", &dirty.join(", ")), ("flag", &flag("force"))]);
-        if !o.force {
+        if lifted(o, Refusal::Dirty, &pre.version).is_none() {
             log.say(msg);
             return (Done::Refused, json!({"action": "install", "refused": "dirty", "which": dirty}));
         }
@@ -1578,7 +1967,7 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
     if !incompatible.is_empty() {
         let list = incompatible.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n");
         let msg = defaults::render("routine.msg_mismatch", &[("set", &list), ("flag", &flag("force"))]);
-        if !o.force {
+        if lifted(o, Refusal::Mismatch, &pre.version).is_none() {
             log.say(msg);
             return (Done::Refused, json!({"action": "install", "refused": "mismatch", "problems": incompatible}));
         }
@@ -1589,11 +1978,17 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
     }
     if let Some(why) = downgrade(&cur, &pre.version, new_built, &o.source) {
         let msg = defaults::render("routine.msg_downgrade", &[("running", &cur.version), ("target", &pre.version), ("why", &why), ("flag", &flag("force"))]);
-        if !o.force {
-            log.say(msg);
-            return (Done::Refused, json!({"action": "install", "refused": "downgrade", "running": cur.version, "target": pre.version}));
+        match lifted(o, Refusal::Downgrade, &pre.version) {
+            None => {
+                log.say(msg);
+                return (Done::Refused, json!({"action": "install", "refused": "downgrade", "running": cur.version, "target": pre.version}));
+            }
+            Some(Lift::Forced) => log.say(defaults::render("routine.line_downgrade_forced", &[("running", &cur.version), ("target", &pre.version)])),
+            Some(Lift::Allowed) => log.say(defaults::render(
+                "routine.line_downgrade_allowed",
+                &[("running", &cur.version), ("target", &pre.version), ("flag", &flag("allow_downgrade"))],
+            )),
         }
-        log.say(defaults::render("routine.line_downgrade_forced", &[("running", &cur.version), ("target", &pre.version)]));
     }
     let same = cur.sha.as_deref() == Some(pre.sha.as_str());
     if o.check || !o.yes {
@@ -2581,5 +2976,134 @@ mod tests {
         let inside = install_targets(target(&tree), Some(&tree));
         assert!(inside.roots.is_empty(), "resolved on the tree's settings, the boot root is gone: {:?}", inside.roots);
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
+    }
+
+    fn lab_run(tag: &str, held: bool) -> (PathBuf, Run) {
+        let state = crate::testtmp::path(format!("ah-routine-lock-{tag}-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&state)); // keep: a leftover of an earlier run of this test
+        std::fs::create_dir_all(&state).unwrap();
+        let p = Parsed { command: "update".into(), json: false, rest: vec![], raw: vec![] };
+        let run = Run::of(&p, &state);
+        if held {
+            std::fs::create_dir(&run.lock).unwrap();
+        }
+        (state, run)
+    }
+
+    const PARENT: u32 = 4242;
+
+    /// The process that started the run holds the lock only when it proves it: the holder text names it, or with no holder file
+    /// the transaction it named, its scratch directory, or (legacy) it is the thin client. A named rollback of anyone else's transaction is refused like any other run, and a run that
+    /// did not take the lock leaves it in place.
+    #[test]
+    fn only_a_caller_that_proves_its_pid_holds_the_lock_for_the_run() {
+        let (state, mut run) = lab_run("proof", true);
+        let lock = run.lock.clone();
+        let alive = |_: u32| true;
+        let plain = Opts { yes: true, ..Opts::default() };
+        assert!(run.lock(&plain, PARENT, &alive, &|_| false).is_err(), "no proof: refused");
+        let deploys = state.join(t("routine.deploys_dir"));
+        std::fs::create_dir_all(&deploys).unwrap();
+        let txn = |pid: u32| deploys.join(format!("{}1700000000-{pid}", defaults::text("updater.live_deploy_prefix")));
+        let foreign = Opts { yes: true, rollback: true, deploy: Some(txn(PARENT + 1)), ..Opts::default() };
+        assert!(run.lock(&foreign, PARENT, &alive, &|_| false).is_err(), "a named rollback of another updater's transaction waits like any run");
+        let mine = Opts { yes: true, rollback: true, deploy: Some(txn(PARENT)), ..Opts::default() };
+        assert!(run.lock(&mine, PARENT, &alive, &|_| false).is_ok());
+        let staged = Opts { yes: true, from: Some(state.join(format!("{}{PARENT}", defaults::text("updater.tmp_prefix"))).join("stage")), ..Opts::default() };
+        assert!(run.lock(&staged, PARENT, &alive, &|_| false).is_ok());
+        assert!(run.lock(&staged, PARENT + 1, &alive, &|_| false).is_err(), "another process's scratch directory proves nothing");
+        assert!(run.lock(&plain, PARENT, &alive, &|p| p == PARENT).is_ok(), "legacy: a thin client parent and no holder file");
+        std::fs::write(lock.join(t("routine.lock_token_file")), format!("{} 7", PARENT + 1)).unwrap();
+        assert!(run.lock(&plain, PARENT, &alive, &|_| true).is_err(), "a holder file naming another pid: refused, even for a thin client");
+        assert!(run.lock(&mine, PARENT, &alive, &|_| false).is_err(), "and no path proof overrides it");
+        std::fs::write(lock.join(t("routine.lock_token_file")), format!("{PARENT} 7")).unwrap();
+        assert!(run.lock(&plain, PARENT, &alive, &|_| false).is_ok(), "the holder text names the parent");
+        assert!(!run.own);
+        drop(run);
+        assert!(lock.is_dir(), "the caller's lock stays for the caller to release");
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
+    /// T-360: the thin client is recognised by its file name, also once an update replaced its file under it.
+    #[test]
+    fn the_thin_client_is_recognised_after_its_file_was_replaced() {
+        let c = t("rollback.client");
+        assert!(is_client_name(c));
+        assert!(is_client_name(&format!("{c} (deleted)")), "Linux, after the update replaced the file");
+        assert!(is_client_name(&format!("{c}.prev")), "the kept previous copy");
+        assert!(!is_client_name(&format!("{c}x")) && !is_client_name("zsh") && !is_client_name(t("rollback.bin_name")));
+    }
+
+    /// A lock handed over with `--handoff --lock-held` now names this process, so the exiting updater's pid does not make it stale.
+    #[test]
+    fn a_handed_lock_names_the_run_that_holds_it() {
+        let state = crate::testtmp::path(format!("ah-routine-lock-handed-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&state)); // keep: a leftover of an earlier run of this test
+        let lock = state.join(defaults::text("updater.file_lock"));
+        std::fs::create_dir_all(&lock).unwrap();
+        std::fs::write(lock.join(t("routine.lock_token_file")), "999999 1\n").unwrap();
+        let rest = vec![flag("handoff").to_string(), flag("lock_held").to_string(), lock.display().to_string()];
+        let run = Run::of(&Parsed { command: "update".into(), json: false, rest, raw: vec![] }, &state);
+        let now = std::fs::read_to_string(lock.join(t("routine.lock_token_file"))).unwrap();
+        assert!(now.starts_with(&format!("{} ", std::process::id())), "{now}");
+        assert!(run.own);
+        drop(run);
+        assert!(!lock.exists(), "released against its own holder text");
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
+    /// `--allow-downgrade <version>` lifts only the downgrade refusal, and only for that exact target version; a dirty or mismatched
+    /// set stays refused. `--force` still lifts all three.
+    #[test]
+    fn allow_downgrade_lifts_only_the_downgrade_of_that_exact_version() {
+        let o = Opts { allow_downgrade: Some("0.3.42".into()), ..Opts::default() };
+        assert_eq!(lifted(&o, Refusal::Downgrade, "0.3.42"), Some(Lift::Allowed));
+        assert_eq!(lifted(&o, Refusal::Downgrade, "0.3.41"), None, "another version stays refused");
+        assert_eq!(lifted(&o, Refusal::Downgrade, "0.3.42+dirty"), None, "an exact match only");
+        assert_eq!(lifted(&o, Refusal::Dirty, "0.3.42"), None, "a dirty set stays refused");
+        assert_eq!(lifted(&o, Refusal::Mismatch, "0.3.42"), None, "a mismatched set stays refused");
+        assert_eq!(lifted(&Opts::default(), Refusal::Downgrade, ""), None);
+        let forced = Opts { force: true, ..Opts::default() };
+        assert!([Refusal::Dirty, Refusal::Mismatch, Refusal::Downgrade].iter().all(|r| lifted(&forced, *r, "1") == Some(Lift::Forced)));
+        let words = |w: &[&str]| Parsed { command: "update".into(), json: false, rest: w.iter().map(|s| s.to_string()).collect(), raw: vec![] };
+        let p = words(&[flag("from_local"), "/x", flag("allow_downgrade"), "0.3.42"]);
+        assert_eq!(parse(&p).unwrap().allow_downgrade.as_deref(), Some("0.3.42"));
+        assert!(parse(&words(&[flag("from_local"), "/x", flag("allow_downgrade")])).is_err(), "it needs the version");
+    }
+
+    /// A lock whose holder is gone is taken over; one whose holder lives is not, whatever its age within the live cap.
+    #[test]
+    fn a_lock_of_a_dead_holder_is_taken_over() {
+        let (state, mut run) = lab_run("stale", true);
+        let lock = run.lock.clone();
+        let holder = lock.join(t("routine.lock_token_file"));
+        std::fs::write(&holder, "999999 1").unwrap();
+        let plain = Opts { yes: true, ..Opts::default() };
+        assert!(run.lock(&plain, PARENT, &|_| true, &|_| false).is_err(), "a live holder keeps it");
+        assert!(run.lock(&plain, PARENT, &|_| false, &|_| false).is_ok(), "a dead holder's lock is taken over");
+        assert!(run.own);
+        let ours = std::fs::read_to_string(&holder).unwrap();
+        assert!(ours.starts_with(&format!("{} ", std::process::id())), "{ours}");
+        drop(run);
+        assert!(!lock.exists());
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
+    /// A free lock is taken with this run's holder text and released when the run ends, but not when another run has since
+    /// written its own holder text into it.
+    #[test]
+    fn a_free_lock_is_taken_and_released_against_its_holder_text() {
+        let (state, mut run) = lab_run("free", false);
+        let lock = run.lock.clone();
+        assert!(run.lock(&Opts { yes: true, ..Opts::default() }, PARENT, &|_| false, &|_| false).is_ok());
+        assert!(run.own && lock.is_dir());
+        drop(run);
+        assert!(!lock.exists());
+        let (_, mut run) = lab_run("free", false);
+        assert!(run.lock(&Opts { yes: true, ..Opts::default() }, PARENT, &|_| false, &|_| false).is_ok());
+        std::fs::write(lock.join(t("routine.lock_token_file")), "1 2").unwrap();
+        drop(run);
+        assert!(lock.is_dir(), "another holder's lock stays");
+        std::fs::remove_dir_all(&state).unwrap();
     }
 }

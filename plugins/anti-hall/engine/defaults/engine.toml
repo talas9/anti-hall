@@ -1180,6 +1180,14 @@ value = "breaker"
 doc = "Group name of an unhealthy fail-open window in a degraded reason."
 value = "fail_open"
 
+[health.group_update]
+doc = "Group name of a failed automatic engine update (the update_failure file) in a degraded reason."
+value = "update"
+
+[health.update_failed_detail]
+doc = "Detail of the failed-update degraded reason: the subject of the last failure (the kind stays update_failure.kind). Placeholders: {target}, {phase}, {state}, {detail}."
+value = "target {target}, phase {phase}, installed state {state}: {detail}"
+
 [health.system_restart_slack_ms]
 doc = "How much later than a dead daemon's last sign of life (its newest breadcrumb, or its start) the operating system must have booted for the unclean stop to be reported as a `system_restart` (the machine stopped under it) instead of a `crash`. A margin against clock steps."
 value = 0

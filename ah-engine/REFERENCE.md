@@ -781,6 +781,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `health.group_defaults` | `defaults` |  |  | Group name of a defaults fallback in a degraded reason. |
 | `health.group_fail_open` | `fail_open` |  |  | Group name of an unhealthy fail-open window in a degraded reason. |
 | `health.group_restart` | `restart` |  |  | Group name of a self-restart in a degraded reason. |
+| `health.group_update` | `update` |  |  | Group name of a failed automatic engine update (the update_failure file) in a degraded reason. |
 | `health.hung_kill_kind` | `hung_kill` |  |  | R0 (#969 hardening): the event-log kind the reap of a daemon a client ended as hung (files.hung_kill) logs when the load per core at the kill was above health.load_exit_per_core_permille. Not in health.crashy_kinds: a client ending a daemon a starved machine made look hung must not latch the crash-loop cooldown. On an idle machine the same kill is logged as a crash with this code, so a daemon that really wedges still latches. |
 | `health.judged_kinds` | `crashloop, crashloop_reset, reset` |  |  | Event kinds that mark a crash-loop judgement (a trip, a reset by a new binary, an operator reset): crashes and daemon starts logged before the latest of them no longer count toward the next trip. |
 | `health.load_exit_kind` | `watchdog_load` |  |  | R0 (#969 hardening): the event-log kind of a watchdog exit taken under load (health.load_exit_per_core_permille). It must not be listed in health.crashy_kinds. |
@@ -815,6 +816,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `health.start_ring_rows` | `128` |  |  | Maximum retained daemon-start rows; status starts_by_reason counts this retained history. |
 | `health.start_ring_write_kind` | `daemon_start_ring_write` |  |  | The discard diagnostic key when writing daemon-start provenance fails; startup continues. |
 | `health.system_restart_slack_ms` | `0` |  | ms | How much later than a dead daemon's last sign of life (its newest breadcrumb, or its start) the operating system must have booted for the unclean stop to be reported as a `system_restart` (the machine stopped under it) instead of a `crash`. A margin against clock steps. |
+| `health.update_failed_detail` | `target {target}, phase {phase}, installed state {state}: {detail}` |  |  | Detail of the failed-update degraded reason: the subject of the last failure (the kind stays update_failure.kind). Placeholders: {target}, {phase}, {state}, {detail}. |
 
 ### engine.toml / hook
 
@@ -14661,19 +14663,19 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer. |
+| `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` first checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer, then runs the updater (T-360: plugin before engine). |
 | `engine_update.client_checked_file` | `client-checked` |  |  | File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s. |
 | `engine_update.dry_flag` | `--dry-run` |  |  | A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped). |
 | `engine_update.every_ms` | `21600000` | `AH_ENGINE_UPDATE_MS` | ms | How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off. |
 | `engine_update.log_code_client` | `registered` |  |  | The event-log code of that line. |
 | `engine_update.log_code_failed` | `failed` |  |  | The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand). |
-| `engine_update.log_code_skipped` | `skipped` |  |  | The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error). |
+| `engine_update.log_code_skipped` | `skipped` |  |  | The event-log code of the line written when the updater refused a scheduled run (a usage error): its engine step was skipped. |
 | `engine_update.log_kind` | `client_update` |  |  | The event-log kind of the line written after the scheduled client plugin check re-registered the client. |
-| `engine_update.msg_client_skipped` | `engine-update --auto: the client plugin check was skipped, the updater refuse...` |  |  | The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}. |
+| `engine_update.msg_client_skipped` | `engine-update --auto: the updater refused the call (exit {code}); the client ...` |  |  | The event-log line written when the updater refused a scheduled run (a usage error); the client plugin check had already run before the engine step (T-360). Placeholders: {code}. |
 | `engine_update.msg_no_client` | `engine-update: the thin client is not installed: {path}\n  state: nothing cha...` |  |  | Printed when the thin client (the updater) is not installed. Placeholders: {path}. |
 | `engine_update.msg_spawn_failed` | `engine-update: cannot start the thin client {path}: {why}\n  state: nothing c...` |  |  | Printed when the thin client cannot be started. Placeholders: {path}, {why}. |
 | `engine_update.no_plugin_flag` | `--no-plugin` |  |  | A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped). |
-| `engine_update.usage_exit` | `2` |  |  | The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check. |
+| `engine_update.usage_exit` | `2` |  |  | The updater exit code that means a usage error (a refused call): a scheduled run logs it as a refused engine step (engine_update.msg_client_skipped). The client plugin check runs before the updater, whatever it then exits with (T-360). |
 
 ### engine_update.toml / job
 
@@ -14815,20 +14817,33 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.env_primary_root` | `AH_DEPLOY_PRIMARY_ROOT` |  |  | Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority. |
 | `routine.env_roots` | `AH_DEPLOY_ROOTS` |  |  | Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it. |
 | `routine.failed_job_codes` | `failed, timeout` |  |  | The outcome codes of that kind that count as a failed job. |
+| `routine.failure_code_failed` | `routine_failed` |  |  | reason_code of a hand-off whose install failed (validation, commit or pre-check). |
+| `routine.failure_code_refused` | `routine_refused` |  |  | reason_code of a hand-off the routine refused (a downgrade, dirty files, a mismatch, the lock). |
+| `routine.failure_code_usage` | `routine_usage` |  |  | reason_code of a hand-off the routine could not parse (the updater and the engine disagree on the command line). |
+| `routine.failure_detail_chars` | `400` |  |  | At most this many characters of the failure detail go into the update_failure file. |
+| `routine.failure_phase` | `routine` |  |  | The phase the routine writes into the update_failure file for a failed detached hand-off. |
+| `routine.failure_state_restore_failed` | `restore_failed` |  |  | Installed state in the update_failure file when the rollback of the failed run did not validate. |
+| `routine.failure_state_restored` | `restored` |  |  | Installed state in the update_failure file when the failed run was rolled back and the old install validated. |
+| `routine.failure_state_unchanged` | `unchanged` |  |  | Installed state in the update_failure file when the failed run changed nothing. |
 | `routine.files_dir` | `files` |  |  | Sub-directory of a saved copy that holds the replaced plugin files. |
+| `routine.flag_allow_downgrade` | `--allow-downgrade` |  |  | Takes the exact target version: install it although it is below what runs, lifting ONLY the downgrade refusal and only when the target's version equals the given one (the updater's heal down to the plugin's pinned engine). A dirty or mismatched set stays refused; --force still lifts everything. Advertised by the engine feature word routine_allow_downgrade (T-360). |
 | `routine.flag_allow_leftovers` | `--allow-entry-leftovers` |  |  | Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed). |
 | `routine.flag_auto` | `--auto` |  |  | Marks a scheduled or session-start run (the thin client's `--auto` passes it): such a run never moves the install record's plugin root, whoever started it (#1272). |
+| `routine.flag_channel` | `--channel` |  |  | The update channel (updater.channel_stable or updater.channel_dev) the build came from, written as the failure record's channel. Without it the routine records the configured engine.autoUpdate channel (updater.default_channel when that names no channel). |
 | `routine.flag_check` | `--check` |  |  | Pre-check only: the same checks as an install, nothing changed. |
 | `routine.flag_deploy` | `--deploy-dir` |  |  | Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback. |
 | `routine.flag_engine_bin` | `--engine-bin` |  |  | The engine binary to install, when it is not at one of routine.engine_candidates under the --from-local directory. |
 | `routine.flag_force` | `--force` |  |  | Allow installing a lower version than the one running (a downgrade). An automatic rollback never needs it. |
 | `routine.flag_from_local` | `--from-local` |  |  | Install from a local build directory (its layout: routine.*_candidates). |
+| `routine.flag_handoff` | `--handoff` |  |  | Detached hand-off from the updater: when the run ends, also on failure, the routine releases the update lock and removes the updater's stage (the --from-local directory, only when it is directly under the state directory and its name starts with routine.handoff_stage_prefix), and a failed run updates the update_failure file (T-360). |
 | `routine.flag_hook_bin` | `--hook-bin` |  |  | The thin client (ah-hook) to install, when it is not at one of routine.hook_candidates. |
+| `routine.flag_lock_held` | `--lock-held` |  |  | The caller (the thin client's updater) already holds the shared update lock and names it: <state>/<updater.file_lock>, exactly. Without it a changing run takes that lock itself, so the updater and a routine run never overlap (T-360). |
 | `routine.flag_rollback` | `--rollback` |  |  | Restore the previous install from its saved copy (also what the automatic rollback does). |
 | `routine.flag_source` | `--source` |  |  | Where the build came from, recorded in the install record (one of routine.sources). |
 | `routine.flag_tree` | `--tree` |  |  | The plugin tree (a directory holding routine.tree_marker) to install, when it is not at one of routine.tree_candidates. |
 | `routine.flag_web_bin` | `--web-bin` |  |  | The dashboard binary (ah-web) of the set, when it is not at one of routine.web_candidates: only its version stamp is checked against the engine's and the client's (the routine does not install it). |
 | `routine.flag_yes` | `--yes` |  |  | Do it. Without it the routine prints what it would do and changes nothing. |
+| `routine.handoff_stage_prefix` | `stage.` |  |  | Name prefix of the stage directory the updater hands over (<state>/<prefix><pid>): the only --from-local directory a --handoff run removes when it ends. |
 | `routine.hold_ttl_s` | `180` |  | s | Lifetime of the maintenance hold (hooks start no engine while the binary is swapped); refreshed at each step. 0 = no hold. A crashed install leaves the guards off for at most this long. |
 | `routine.home_token` | `{home}` |  |  | The placeholder for the home directory in the paths below. |
 | `routine.hook_candidates` | `ah-hook, bin/ah-hook, ah-launcher/target/release/ah-hook, target/release/ah-hook` |  |  | Where the thin client is looked for under the --from-local directory. Absent = the installed client stays. |
@@ -14846,6 +14861,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_daemon` | `started daemon: {detail}` |  |  | The result line of the daemon the routine started, after validation. {detail} (routine.child_detail). |
 | `routine.line_dirty_forced` | `update: installing a build from uncommitted changes (forced): {which}` |  |  | A dirty build is installed because the force flag was given. {which}. |
 | `routine.line_doctor_skipped` | `post-install doctor skipped for {root}: release has no install-check contract` |  |  | A release predating the install-check contract uses the routine's guard and daemon validation only. |
+| `routine.line_downgrade_allowed` | `installing {target} below the running {running}: allowed by {flag} {target}` |  |  | A downgrade let through by --allow-downgrade naming that exact version. Placeholders: {running}, {target}, {flag}. |
 | `routine.line_downgrade_forced` | `downgrade allowed by --force: {running} -> {target}` |  |  | A downgrade went ahead because of --force. {running}, {target}. |
 | `routine.line_dry` | `dry run: nothing was changed; add --yes to roll back` |  |  | Without --yes on a rollback. |
 | `routine.line_dry_plan` | `dry run: would install into {roots} plugin root(s) {same}; add --yes to do it` |  |  | Without --yes: what would happen. {roots}, {same}. |
@@ -14887,10 +14903,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.live_hook_marker` | `/hooks/install.sh` |  |  | Text that marks a hook command as running the plugin hook wrapper; a command that holds it but cannot be parsed is reported as unresolved. |
 | `routine.live_hook_root_rx` | `^(.+)/hooks/install\.sh$` |  |  | Matched against each shell word of a live hook command (after quote decoding and $HOME expansion); group 1 is the plugin root (the directory above hooks/install.sh). |
 | `routine.live_hook_tilde` | `~` |  |  | A leading tilde in a live hook path stands for the home directory. |
+| `routine.lock_live_holder_max_s` | `3600` |  | s | A lock whose holder file names a running process is never taken over before this age (a lock whose holder is gone is taken over at once; one with no holder file after updater.stale_lock_s). The cap covers a holder pid that the system has since reused. |
+| `routine.lock_token_file` | `holder` |  |  | File inside the shared update lock directory naming its holder: `<pid> <nonce>`. Whoever takes the lock writes it (the updater, or a routine run that takes the lock itself); a release removes it, only while it still holds the releaser's text, before the directory. A routine started by the holder (its parent pid) runs under that lock without taking it (T-360). |
 | `routine.manifest_field` | `manifest_sha256` |  |  | The install record field holding the manifest pin: the SHA-256 of the recorded plugin root's `engine/defaults.pristine/index.sha256` (the release manifest file ONLY: the owner-editable `engine/defaults/*.toml` and the last-known-good copies the daemon refreshes on its own are NOT covered, a known limit, #1319), written only by an owner install or update (`routine`, `install-codex --global`, the plain `update`) and recomputed at every role-gate read: a mismatch, or a record without the field, makes the record stale for agents until the owner's next update (#1272). Equals `bootstrap::INSTALL_MANIFEST_FIELD` (a test keeps them equal). |
 | `routine.manifest_file` | `manifest.json` |  |  | File name of an install's manifest inside its saved-copy directory. |
 | `routine.msg_backup_missing` | `update: the saved copy {path} is missing` |  |  | The saved copy of a file is gone. {path}. |
 | `routine.msg_bad_arg` | `update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bi...` |  |  | Unknown argument. {arg}. |
+| `routine.msg_bad_channel` | `--channel must be stable or dev, not {channel}` |  |  | --channel was given a value that is not an update channel. Placeholder: {channel}. |
 | `routine.msg_bad_source` | `update: unknown source {source} (allowed: {allowed})` |  |  | --source got an unknown word. {source}, {allowed}. |
 | `routine.msg_bad_tree` | `update: {path} is not a plugin tree (no {marker})` |  |  | The tree has no marker file. {path}, {marker}. |
 | `routine.msg_commit_failed` | `update: cannot put {path} in place: {why}` |  |  | A staged file could not be renamed into place. {path}, {why}. |
@@ -14898,12 +14917,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.msg_downgrade` | `update: refused: this is a downgrade ({why}).\n  running: {running}\n  target...` |  |  | A downgrade is refused. {running}, {target}, {why}, {flag}. |
 | `routine.msg_failure_recorded` | `update failed: {reason}\nrecorded in {file}` |  |  | The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}. |
 | `routine.msg_flag_value` | `update: {flag} needs a value` |  |  | A flag lacks its value. {flag}. |
+| `routine.msg_lock_busy` | `another update is running ({lock}); nothing changed\nwait for it to finish, t...` |  |  | A changing run found the shared update lock held by another update (the thin client's updater or another routine run). Placeholder: {lock}. Nothing was changed. |
+| `routine.msg_lock_held_mismatch` | `--lock-held {given} is not the update lock {lock}; nothing changed` |  |  | --lock-held named a directory other than the shared update lock. Placeholders: {given}, {lock}. Nothing was changed. |
+| `routine.msg_lock_legacy_caller` | `update lock {lock} held by the starting thin client (an older one that names ...` |  |  | A changing run started by a thin client that predates the lock's holder file (no --lock-held, no holder file in the lock): the lock is taken to be that client's, held for this run. Placeholder: {lock}. |
 | `routine.msg_mismatch` | `update: refused: the binaries of this set are not compatible:\n{set}\n  build...` |  |  | A binary of the set is older than the new engine supports. {set} (one line per requirement), {flag}. |
 | `routine.msg_no_deploy` | `update: no saved copy of an earlier install under {dir}; name one with --depl...` |  |  | Nothing to roll back. {dir}. |
 | `routine.msg_no_engine` | `update: no ah-engine binary under {dir} (looked at the places routine.engine_...` |  |  | No engine binary under the directory. {dir}. |
 | `routine.msg_no_manifest` | `update: {dir} has no readable manifest` |  |  | No manifest in the saved-copy directory. {dir}. |
 | `routine.msg_no_source` | `update: name what to install: --from-local <dir> (a local build) or --engine-...` |  |  | Neither --from-local nor --engine-bin was given. |
 | `routine.msg_not_file` | `update: {path} is not a file` |  |  | A named file is missing. {path}. |
+| `routine.msg_nothing_to_undo` | `nothing to undo: {dir} does not exist (that install changed nothing)` |  |  | update --rollback --deploy-dir names a directory that does not exist: that install never saved its copy, so nothing changed and there is nothing to undo (exit 0). Placeholder: {dir}. |
 | `routine.msg_pin_changed` | `manifest pin: {pin} (was {was})` |  |  | Printed by an owner-run install, rollback, update or `install-codex --global` whenever it re-pins the manifest and the pin changed (even with the root unchanged). {pin} is the new pin and {was} the old one, each shortened (the word `none` when there was none). |
 | `routine.msg_record_failed` | `update: installed, but the install record could not be written: {why}` |  |  | The install record could not be written. {why}. |
 | `routine.msg_restore_failed` | `update: cannot restore {path}: {why}` |  |  | A saved file could not be put back. {path}, {why}. |
