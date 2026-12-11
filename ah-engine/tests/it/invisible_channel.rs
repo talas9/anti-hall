@@ -114,6 +114,37 @@ struct Scenario {
     runs: usize,
     /// How many of those runs say something (the two blocks and the cap notice of a gate; the one line of a banner).
     speaks: usize,
+    /// The Bash command of a tool-call scenario (`tool_name` Bash in the payload), or none.
+    command: Option<&'static str>,
+    /// Extra setup on the laid-out home (its `proj` directory exists), or none.
+    prep: Option<fn(&Path)>,
+}
+
+/// `git` in `dir` with an isolated configuration (a CI runner has no identity of its own).
+fn git(dir: &Path, args: &[&str]) {
+    let o = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-C"])
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+}
+
+/// The Primary's project is a repository whose mesh summary lists workspace W1 as archived: a send to W1 is held (GH #1129).
+fn archived_workspace(home: &Path) {
+    let proj = home.join("proj");
+    git(&proj, &["init", "-q"]);
+    std::fs::write(proj.join("f.txt"), "base\n").unwrap();
+    git(&proj, &["add", "."]);
+    git(&proj, &["commit", "-qm", "base"]);
+    let key = ah_engine::meshw::ident::repo_key_for_worktree(&proj.to_string_lossy()).unwrap().unwrap();
+    let dir = home.join(".anti-hall/devswarm/summaries");
+    std::fs::create_dir_all(&dir).unwrap();
+    let summary = json!({"workspaces": {}, "archivedRegistryRows": [{"id": "W1", "worktreePath": null, "sessionId": null}]});
+    std::fs::write(dir.join(format!("{key}.json")), summary.to_string()).unwrap();
 }
 
 fn scenarios() -> Vec<Scenario> {
@@ -126,8 +157,10 @@ fn scenarios() -> Vec<Scenario> {
             env: vec![("DEVSWARM_BUILDER_ID", "ws1"), ("DEVSWARM_SOURCE_BRANCH", "main"), ("DEVSWARM_REPO_ID", "r1")],
             runs: 4,
             speaks: 3,
+            command: None,
+            prep: None,
         },
-        Scenario { check: "session-banner", event: "SessionStart", files: vec![], env: vec![], runs: 1, speaks: 1 },
+        Scenario { check: "session-banner", event: "SessionStart", files: vec![], env: vec![], runs: 1, speaks: 1, command: None, prep: None },
         // a DevSwarm child past its context ceiling on a tool call (GH #1356 slice 2): the fresh context record ({MS} is now) makes the
         // mid-turn check give its finish order once, as PreToolUse additionalContext (the latch is armed by the first run)
         Scenario {
@@ -137,6 +170,19 @@ fn scenarios() -> Vec<Scenario> {
             env: vec![("DEVSWARM_SOURCE_BRANCH", "dev"), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")],
             runs: 2,
             speaks: 1,
+            command: None,
+            prep: None,
+        },
+        // a Primary's send of new work to an archived workspace (GH #1129): held with a PreToolUse block reason
+        Scenario {
+            check: "workspace-reuse-guard",
+            event: "PreToolUse",
+            files: vec![],
+            env: vec![],
+            runs: 1,
+            speaks: 1,
+            command: Some("ah-engine mesh send --to W1 --message-file m.md"),
+            prep: Some(archived_workspace),
         },
     ]
 }
@@ -196,12 +242,19 @@ fn observe() -> (BTreeSet<Key>, BTreeSet<(String, String)>) {
                 std::fs::write(p, body.replace("{MS}", &now)).unwrap();
             }
             std::fs::create_dir_all(home.join("proj")).unwrap();
+            if let Some(prep) = sc.prep {
+                prep(&home);
+            }
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall").canonicalize().unwrap();
             let mut env =
                 vec![("HOME".to_string(), home.to_string_lossy().into_owned()), ("CLAUDE_PLUGIN_ROOT".to_string(), root.to_string_lossy().into_owned())];
             env.extend(sc.env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
             let env = RequestEnv::from_pairs(env);
-            let payload = json!({"hook_event_name": sc.event, "session_id": "s1", "cwd": home.join("proj")});
+            let mut payload = json!({"hook_event_name": sc.event, "session_id": "s1", "cwd": home.join("proj")});
+            if let Some(cmd) = sc.command {
+                payload["tool_name"] = json!("Bash");
+                payload["tool_input"] = json!({"command": cmd});
+            }
             spoke = 0;
             for _ in 0..sc.runs {
                 let verdict = ah_engine::script::run_forced(sc.check, &payload, &json!({"plugin_root": root}), sc.event, &env).flatten();
