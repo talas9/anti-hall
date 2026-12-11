@@ -3333,7 +3333,7 @@ doc = "Engine currency: compare the running engine's commit and plugin files wit
 value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-engine_update.toml	4483	38e264a55eddc6e6adf469b8960f70d2c7b81a4f67eff2ce6a87077d595282b5
+engine_update.toml	4620	97f79279d2774755b3ff1f070772ba982e14da5a4d45d1d096a4be0b64472513
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
 # The engine has no network code. `engine-update` only hands its arguments to the thin client's updater (`ah-engine update`), so a
@@ -3364,7 +3364,7 @@ doc = "Printed when the thin client cannot be started. Placeholders: {path}, {wh
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
 
 [engine_update.auto_flag]
-doc = "The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer."
+doc = "The argument that marks the scheduled run: with it `engine-update` first checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer, then runs the updater (T-360: plugin before engine)."
 value = "--auto"
 
 [engine_update.dry_flag]
@@ -3384,8 +3384,8 @@ doc = "The event-log code of that line."
 value = "registered"
 
 [engine_update.msg_client_skipped]
-doc = "The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}."
-value = "engine-update --auto: the client plugin check was skipped, the updater refused the call (exit {code})"
+doc = "The event-log line written when the updater refused a scheduled run (a usage error); the client plugin check had already run before the engine step (T-360). Placeholders: {code}."
+value = "engine-update --auto: the updater refused the call (exit {code}); the client plugin check ran before it"
 
 [engine_update.log_code_failed]
 doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
@@ -3396,11 +3396,11 @@ doc = "File in the state directory that holds when the scheduled client plugin c
 value = "client-checked"
 
 [engine_update.usage_exit]
-doc = "The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check."
+doc = "The updater exit code that means a usage error (a refused call): a scheduled run logs it as a refused engine step (engine_update.msg_client_skipped). The client plugin check runs before the updater, whatever it then exits with (T-360)."
 value = 2
 
 [engine_update.log_code_skipped]
-doc = "The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error)."
+doc = "The event-log code of the line written when the updater refused a scheduled run (a usage error): its engine step was skipped."
 value = "skipped"
 |AH-END
 |AH-ENTRY-0
