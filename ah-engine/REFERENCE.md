@@ -17422,6 +17422,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_rb_live_prev_broken` | Placeholder: {path}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_none` | Placeholder: {prev}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_prev_broken` | Placeholder: {prev}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_restart_refused` | The daemon the update spawned exited with the role gate's refusal code (roles.refuse_exit): the gate judged the update's own process ancestry (an agent session ran it). An environment reason, not a fault of the binary. |
 | `msg.updater_restart_scheduled` | Said by an automatic update. |
 | `msg.updater_restart_skipped` | Said when --no-restart is given. |
 | `msg.updater_restart_unconfirmed` | The new daemon did not answer status yet. |
@@ -17450,6 +17451,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_sums_no_entry` | Placeholders: {sums}, {tag}, {asset}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_unchanged_known` | The state line of a failure that touched nothing. Placeholder: {version}. |
 | `msg.updater_unchanged_unknown` | The state line of a failure that touched nothing, when the installed engine does not answer. |
+| `msg.updater_unit_started` | Verbose: the update asked the service manager to start the engine unit, which runs the binary it installed. Placeholder: {command}. |
 | `msg.updater_unknown_arg` | Usage error text. Placeholder: {arg}. |
 | `msg.updater_unsupported` | No release build for this platform. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_unverifiable_next` | Placeholder: {sha}. |

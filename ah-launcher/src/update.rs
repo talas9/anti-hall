@@ -439,6 +439,11 @@ fn tree_inventory(
     Ok(files)
 }
 
+/// Whether an exit `code` is the role gate's refusal (`refuse`, from `roles.refuse_exit`; 0 = unknown, never a match).
+fn refusal_exit(code: Option<i32>, refuse: u64) -> bool {
+    refuse != 0 && code.and_then(|c| u64::try_from(c).ok()) == Some(refuse)
+}
+
 fn stamp_dash(t: u64) -> String {
     let s = rec::stamp_name(t); // 20261130T005320Z
     format!("{}-{}", &s[..8], &s[9..15])
@@ -927,12 +932,11 @@ impl U<'_> {
             self.vsay(&self.m("msg.updater_stop_nothing", &[]));
         }
         std::thread::sleep(self.c.restart_pause);
-        let _ = self
-            .engine_cmd(&self.c.engine_serve)
-            .args(&self.c.engine_serve_args)
-            .process_group(0)
-            .spawn();
+        let mut child = self.start_daemon();
         for _ in 0..self.c.status_tries {
+            if self.refused(&mut child) {
+                return self.say(&self.m("msg.updater_restart_refused", &[]));
+            }
             let st = self.tmp.join("status.out");
             if matches!(
                 self.run_in(
@@ -947,7 +951,81 @@ impl U<'_> {
             }
             std::thread::sleep(self.c.restart_pause);
         }
-        self.say(&self.m("msg.updater_restart_unconfirmed", &[]));
+        let key = if self.refused(&mut child) {
+            "msg.updater_restart_refused"
+        } else {
+            "msg.updater_restart_unconfirmed"
+        };
+        self.say(&self.m(key, &[]));
+    }
+
+    /// Start the new daemon. The service manager is asked first when its unit runs the engine this update installed (the way
+    /// production starts the daemon: it is then the manager's child). A `serve` this process spawns is its child instead, and when an
+    /// agent session ran the update, the engine's role gate judges that ancestry and refuses it (`roles.refuse_exit`). `None` when the
+    /// manager accepted (nothing is spawned after that) or the spawn failed; else the spawned child.
+    fn start_daemon(&self) -> Option<std::process::Child> {
+        if let Some(argv) = self.unit_start_argv()
+            && matches!(self.run_in(&argv, &[], None, self.limit), Ran::Done(0))
+        {
+            self.vsay(&self.m("msg.updater_unit_started", &[("command", &argv.join(" "))]));
+            return None;
+        }
+        self.engine_cmd(&self.c.engine_serve)
+            .args(&self.c.engine_serve_args)
+            .process_group(0)
+            .spawn()
+            .ok()
+    }
+
+    /// The command that starts the engine's service unit now, when the unit is installed and runs `self.bin` (the binary at
+    /// `units.engine_bin_rel` under the home directory) on this system's service manager (launchd on macOS, systemd elsewhere).
+    /// `None` otherwise: the update then spawns the daemon itself.
+    fn unit_start_argv(&self) -> Option<Vec<String>> {
+        let home = PathBuf::from(env_nonempty(&self.s.text("env.home"))?);
+        let unit_bin = home.join(self.s.text("units.engine_bin_rel"));
+        let same = matches!((fs::canonicalize(&self.bin), fs::canonicalize(&unit_bin)), (Ok(a), Ok(b)) if a == b);
+        if !same {
+            return None;
+        }
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() }.to_string();
+        let label = self.s.text("units.label");
+        let unit = format!(
+            "{}{}",
+            self.s.text("units.unit_name"),
+            self.s.text("units.service_suffix")
+        );
+        let (file, key) = if cfg!(target_os = "macos") {
+            (
+                home.join(self.s.text("units.launchd_dir"))
+                    .join(format!("{label}{}", self.s.text("units.plist_suffix"))),
+                "units.kickstart_launchd",
+            )
+        } else {
+            (
+                home.join(self.s.text("units.systemd_dir")).join(&unit),
+                "units.kickstart_systemd",
+            )
+        };
+        let subs = [
+            ("uid", uid.as_str()),
+            ("label", label.as_str()),
+            ("unit", unit.as_str()),
+        ];
+        let argv: Vec<String> = self.s.list(key).iter().map(|a| fill(a, &subs)).collect();
+        (!label.is_empty() && file.is_file() && !argv.is_empty()).then_some(argv)
+    }
+
+    /// Whether the daemon this update spawned has exited with the role gate's refusal code (`roles.refuse_exit`): it was refused for
+    /// the update's spawn context (an agent session ran it), not for a fault of the binary.
+    fn refused(&self, child: &mut Option<std::process::Child>) -> bool {
+        refusal_exit(
+            child
+                .as_mut()
+                .and_then(|c| c.try_wait().ok().flatten())
+                .and_then(|st| st.code()),
+            self.s.num("roles.refuse_exit"),
+        )
     }
 
     /// The detached tail of an automatic update: stop the old daemon, start the new one.
@@ -955,11 +1033,7 @@ impl U<'_> {
         std::thread::sleep(self.c.restart_pause);
         let _ = self.engine_cmd(&self.c.engine_stop).status();
         std::thread::sleep(self.c.restart_pause);
-        let _ = self
-            .engine_cmd(&self.c.engine_serve)
-            .args(&self.c.engine_serve_args)
-            .process_group(0)
-            .spawn();
+        drop(self.start_daemon());
         0
     }
 
@@ -3957,5 +4031,51 @@ impl U<'_> {
         self.say(&crate::util::retained_summary(self.s, &self.dir));
         self.restart_daemon();
         0
+    }
+}
+
+#[cfg(test)]
+mod spawn_context_tests {
+    use super::refusal_exit;
+
+    /// The role gate's refusal code of a spawned `serve` is told apart from any other exit; an unknown code (0) never matches.
+    #[test]
+    fn only_the_role_gate_refusal_code_is_a_spawn_context_refusal() {
+        let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plugins/anti-hall/engine/defaults");
+        let refuse = crate::cfg::Settings::load(&plugin).num("roles.refuse_exit");
+        assert_ne!(refuse, 0, "roles.refuse_exit is read from the plugin");
+        assert!(refusal_exit(Some(refuse as i32), refuse));
+        assert!(!refusal_exit(Some(70), refuse));
+        assert!(!refusal_exit(Some(0), refuse));
+        assert!(
+            !refusal_exit(None, refuse),
+            "still running or killed by a signal"
+        );
+        assert!(
+            !refusal_exit(Some(0), 0),
+            "no configured code matches nothing"
+        );
+        // the service-unit keys the update starts the daemon with are read from the plugin's units.toml
+        let s = crate::cfg::Settings::load(&plugin);
+        for key in [
+            "units.label",
+            "units.engine_bin_rel",
+            "units.launchd_dir",
+            "units.plist_suffix",
+            "units.systemd_dir",
+            "units.unit_name",
+        ] {
+            assert!(!s.text(key).is_empty(), "{key}");
+        }
+        assert!(
+            !s.list("units.kickstart_launchd").is_empty()
+                && !s.list("units.kickstart_systemd").is_empty()
+        );
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("exit {refuse}")])
+            .status()
+            .unwrap();
+        assert!(refusal_exit(status.code(), refuse));
     }
 }

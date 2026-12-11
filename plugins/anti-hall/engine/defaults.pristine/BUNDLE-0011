@@ -3372,7 +3372,7 @@ doc = "GH #1356: the outcome label of a refused send."
 value = "blocked"
 |AH-END
 |AH-ENTRY-0
-messages.toml	99537	7b33e2dd07818b0072346d4edd2fe3d430b2ef0cd17bb0790d639f46a1c168cd
+messages.toml	100320	f135070d714e2473f63843374b9bb0703f38fa84f0c2ba4709282740288feda0
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -4828,6 +4828,14 @@ value = "daemon: restart skipped (--no-restart); the next hook call starts the n
 [msg.updater_restart_unconfirmed]
 doc = "The new daemon did not answer status yet."
 value = "daemon: started but not confirmed by 'status' yet; the next hook call starts it if needed"
+
+[msg.updater_restart_refused]
+doc = "The daemon the update spawned exited with the role gate's refusal code (roles.refuse_exit): the gate judged the update's own process ancestry (an agent session ran it). An environment reason, not a fault of the binary."
+value = "daemon: the engine's role gate refused the daemon this update spawned from an agent session (an environment reason, not a fault of the new engine); it is NOT confirmed. Start it from a terminal, or install the engine's service unit so the update starts it through the service manager"
+
+[msg.updater_unit_started]
+doc = "Verbose: the update asked the service manager to start the engine unit, which runs the binary it installed. Placeholder: {command}."
+value = "daemon: started through the service unit ({command})"
 
 [msg.updater_restarted]
 doc = "Placeholder: {binary}."
