@@ -202,4 +202,80 @@ mod tests {
         let stale = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
         assert_eq!(stale.identity, primary, "a stale open record with a vanished cwd must not break the Primary's identity");
     }
+
+    fn record_at(f: &Fx, id: &str, cwd: &str) {
+        write(
+            &f.home,
+            &Record {
+                id: id.into(),
+                host: "claude".into(),
+                cwd: cwd.into(),
+                handle: None,
+                adapter: "orca".into(),
+                created: 1,
+                state: "spawned".into(),
+                task_sha: None,
+                caps: vec![],
+                session_uuid: "00000000-0000-0000-0000-000000000000".into(),
+            },
+        )
+        .unwrap();
+    }
+
+    /// P1 (#1426 review): a record whose cwd is a non-git directory INSIDE a checkout (a clone not finished, half-deleted) must not
+    /// turn that checkout's Primary into the worker.
+    #[test]
+    fn a_record_cwd_that_is_a_non_git_subdir_never_claims_the_enclosing_checkout() {
+        let f = fx("subdir");
+        let primary = ident::primary_workspace_id(&f.clone).unwrap();
+        let sub = std::path::Path::new(&f.clone).join(".scratch").join("w1");
+        std::fs::create_dir_all(&sub).unwrap();
+        record_at(&f, "cm-eeee", &sub.to_string_lossy());
+        let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
+        assert_eq!((caller.identity.as_str(), caller.kind.as_str()), (primary.as_str(), defaults::text("mesh_write.kind_resolved")));
+    }
+
+    /// A relative record cwd is never resolved against the process cwd: it is ignored.
+    #[test]
+    fn a_relative_record_cwd_is_ignored() {
+        let f = fx("relative");
+        let primary = ident::primary_workspace_id(&f.clone).unwrap();
+        record_at(&f, "cm-ffff", ".");
+        record_at(&f, "cm-ffff2", "clone");
+        let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
+        assert_eq!(caller.identity, primary);
+    }
+
+    /// P3: two open records on one clone with no hint is ambiguous (directory order is unspecified): fail open to the normal
+    /// identity. The hint picks between them, and a hint naming neither stays ambiguous.
+    #[test]
+    fn two_records_on_one_clone_need_the_hint() {
+        let f = fx("ambig");
+        let primary = ident::primary_workspace_id(&f.clone).unwrap();
+        record(&f, "cm-1111", "spawned");
+        record(&f, "cm-2222", "spawned");
+        let none = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
+        assert_eq!(none.identity, primary, "ambiguous without a hint: refuse to match");
+        let key = defaults::text("cm.env_worker").to_string();
+        for want in ["cm-1111", "cm-2222"] {
+            let mut env = f.env.clone();
+            env.insert(key.clone(), want.to_string());
+            assert_eq!(ident::caller_identity_for(&env, &f.clone, &f.home).unwrap().identity, want);
+        }
+        let mut env = f.env.clone();
+        env.insert(key, "cm-9999".to_string());
+        assert_eq!(ident::caller_identity_for(&env, &f.clone, &f.home).unwrap().identity, primary, "a hint naming no match stays ambiguous");
+    }
+
+    /// A record cwd written in a non-canonical (symlinked) form still matches its clone; on macOS `/tmp` is `/private/tmp`.
+    #[test]
+    fn a_symlinked_record_cwd_still_matches() {
+        let f = fx("symlink");
+        let link = f.home.join("link");
+        std::os::unix::fs::symlink(&f.clone, &link).unwrap();
+        record_at(&f, "cm-5555", &link.to_string_lossy());
+        assert_ne!(link.to_string_lossy(), f.clone, "the record path is the non-canonical form");
+        let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
+        assert_eq!(caller.identity, "cm-5555");
+    }
 }

@@ -750,20 +750,30 @@ fn cm_worker_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
     let Ok(Some(wt)) = resolve_caller_worktree(cwd) else { return Ok(None) };
     let Ok(Some(root)) = canonical_worktree_real_path(&wt) else { return Ok(None) };
     let hint = env_nonempty(env, defaults::text("cm.env_worker"));
-    let mut matched: Option<String> = None;
+    let mut matched: Vec<&str> = Vec::new();
     for r in open {
         // A record whose clone was torn down without being closed must never break identity for EVERY caller (the Primary
         // included): a per-record resolution error skips that record, it is never propagated.
-        let Ok(Some(rp)) = canonical_worktree_real_path(&r.cwd) else { continue };
-        if rp != root {
+        // The record's cwd must be absolute (never resolved against this process's cwd) and must itself BE the worktree root:
+        // `canonical_worktree_real_path` walks up to the nearest `.git` and hops into superprojects, so a record cwd that is a
+        // non-git (not yet cloned, half-deleted) directory inside another checkout would otherwise resolve to THAT checkout's
+        // root and turn its Primary into this worker.
+        if !r.cwd.starts_with('/') {
             continue;
         }
-        if hint == Some(r.id.as_str()) {
-            return Ok(Some(r.id.clone())); // the hinted record, confirmed by its path
+        let Some(own) = realpath(&r.cwd) else { continue };
+        let Ok(Some(rp)) = canonical_worktree_real_path(&r.cwd) else { continue };
+        if rp != own || rp != root {
+            continue;
         }
-        matched.get_or_insert_with(|| r.id.clone());
+        matched.push(r.id.as_str());
     }
-    Ok(matched)
+    // The hint only picks among records that already matched by path. Several matches with no hint naming one of them is
+    // ambiguous (read_dir order is unspecified): refuse to match and fall through to the normal identity.
+    if let Some(h) = hint.filter(|h| matched.contains(h)) {
+        return Ok(Some(h.to_string()));
+    }
+    Ok(if matched.len() == 1 { Some(matched[0].to_string()) } else { None })
 }
 
 /// [`caller_identity_detailed`] that knows a Code Mode worker in its own clone (#T325) and a child registered at a subdirectory
