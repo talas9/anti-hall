@@ -1751,7 +1751,7 @@ impl Run {
     /// The process that started this run (`parent`) holds the lock and proves it. A lock with a holder file: only when its text
     /// names `parent`. One without (an updater released before the holder file): a path it handed over carries its pid (the
     /// transaction `<state>/<routine.deploys_dir>/<updater.live_deploy_prefix><nonce>-<pid>` or the stage inside its scratch
-    /// directory `<state>/<updater.tmp_prefix><pid>/`), or, the legacy path that released clients need, `parent` is the thin client
+    /// directory `<state>/<updater.tmp_prefix><pid>/`), or that scratch directory exists, made under the lock ([`Run::scratch_of`]), or, the legacy path that released clients need, `parent` is the thin client
     /// (`is_client`), told as such.
     fn caller_holds(&self, o: &Opts, parent: u32, is_client: &dyn Fn(u32) -> bool) -> bool {
         if parent <= 1 || !self.lock.is_dir() {
@@ -1771,11 +1771,24 @@ impl Run {
         if deploy || scratch {
             return true;
         }
+        if self.scratch_of(parent) {
+            super::warn(&defaults::render("routine.msg_lock_legacy_scratch", &[("lock", &self.lock.display())]));
+            return true;
+        }
         let legacy = is_client(parent);
         if legacy {
             super::warn(&defaults::render("routine.msg_lock_legacy_caller", &[("lock", &self.lock.display())]));
         }
         legacy
+    }
+
+    /// The legacy shell updater's proof (it predates the holder file and names no path of its own): `parent`'s scratch directory
+    /// `<state>/<updater.tmp_prefix><parent>` is a real directory made no earlier than the lock. Both updaters create it only
+    /// after taking the lock, so a leftover from before the lock proves nothing.
+    fn scratch_of(&self, parent: u32) -> bool {
+        let dir = self.state.join(format!("{}{parent}", defaults::text("updater.tmp_prefix")));
+        let modified = |p: &Path| std::fs::symlink_metadata(p).and_then(|m| if m.is_dir() { m.modified() } else { Err(std::io::ErrorKind::NotADirectory.into()) });
+        matches!((modified(&dir), modified(&self.lock)), (Ok(made), Ok(lock)) if made >= lock)
     }
 
     /// Hold the lock for a changing run: the caller's (`--lock-held`, which must name it exactly, or proven by
@@ -3290,7 +3303,7 @@ mod tests {
     const PARENT: u32 = 4242;
 
     /// The process that started the run holds the lock only when it proves it: the holder text names it, or with no holder file
-    /// the transaction it named, its scratch directory, or (legacy) it is the thin client. A named rollback of anyone else's transaction is refused like any other run, and a run that
+    /// the transaction it named, its scratch directory (named, or made under the lock), or (legacy) it is the thin client. A named rollback of anyone else's transaction is refused like any other run, and a run that
     /// did not take the lock leaves it in place.
     #[test]
     fn only_a_caller_that_proves_its_pid_holds_the_lock_for_the_run() {
@@ -3310,6 +3323,14 @@ mod tests {
         assert!(run.lock(&staged, PARENT, &alive, &|_| false).is_ok());
         assert!(run.lock(&staged, PARENT + 1, &alive, &|_| false).is_err(), "another process's scratch directory proves nothing");
         assert!(run.lock(&plain, PARENT, &alive, &|p| p == PARENT).is_ok(), "legacy: a thin client parent and no holder file");
+        let scratch = state.join(format!("{}{PARENT}", defaults::text("updater.tmp_prefix")));
+        std::fs::create_dir(&scratch).unwrap();
+        assert!(run.lock(&plain, PARENT, &alive, &|_| false).is_ok(), "legacy shell updater: its scratch directory, made under the lock");
+        assert!(run.lock(&plain, PARENT + 1, &alive, &|_| false).is_err(), "an unrelated process without a scratch directory: refused");
+        let before = std::fs::metadata(&lock).unwrap().modified().unwrap() - std::time::Duration::from_secs(60);
+        std::fs::File::open(&scratch).unwrap().set_modified(before).unwrap();
+        assert!(run.lock(&plain, PARENT, &alive, &|_| false).is_err(), "a scratch directory left from before the lock proves nothing");
+        std::fs::remove_dir(&scratch).unwrap();
         std::fs::write(lock.join(t("routine.lock_token_file")), format!("{} 7", PARENT + 1)).unwrap();
         assert!(run.lock(&plain, PARENT, &alive, &|_| true).is_err(), "a holder file naming another pid: refused, even for a thin client");
         assert!(run.lock(&mine, PARENT, &alive, &|_| false).is_err(), "and no path proof overrides it");
