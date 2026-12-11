@@ -1666,6 +1666,10 @@ Derived from the settings schema; if a row disagrees with `settings show --all`,
 | `devswarm.parentReplyTracker` | `true` | — | devswarm-parent-reply-tracker (PostToolUse Bash): record the Primary's direct replies so the parent gate can tell read from answered. |
 | `devswarm.commsGuard` | `true` | — | devswarm-comms-guard (PreToolUse SendMessage): block SendMessage to a DevSwarm workspace (mesh messaging only). |
 | `devswarm.inboxReadGuard` | `true` | — | inbox-read-guard (PreToolUse Read): block raw Read-tool reads of the DevSwarm inbox/store (use the wrapper). |
+| `guards.workspaceNoReuse` | `true` | `ANTIHALL_WORKSPACE_NO_REUSE` | workspace-reuse-guard (PreToolUse Bash): hold new work sent to a workspace that is archived, or done and merged at its current HEAD; close it and start a fresh one. Replies to its own question and unknown states pass. |
+| `devswarm.autoArchive.onDone` adv | `true` | `ANTIHALL_DEVSWARM_AUTO_ARCHIVE_ON_DONE` | Archive a done, merged and clean workspace at once instead of after the idle wait. A done workspace that is not merged or not clean is never archived; the Primary gets an advice, then an order. |
+| `devswarm.runtimeCap.warnMin` adv | `180` [0..100000] | `ANTIHALL_DEVSWARM_RUNTIME_WARN_MIN` | Minutes a child workspace session runs before it is told to wrap up (once per session, never kills; 0 = off). |
+| `devswarm.runtimeCap.hardMin` adv | `360` [0..100000] | `ANTIHALL_DEVSWARM_RUNTIME_HARD_MIN` | Minutes after which a child workspace session gets the finish order: handover, report done, stop (once per session, never kills; 0 = off). |
 | `devswarm.wakeWatch` | `true` | — | the mesh half of the merged wake-watch monitor: wake an idle session the moment new mesh mail lands (the cron fallback stays). |
 | `devswarm.appSync` | `true` | `ANTIHALL_DEVSWARM_APP_SYNC` | Supervisor app-DB sync: apply the DevSwarm app database (archive state, names, drift) every tick. |
 | `devswarm.screenshotSync` | `true` | — | `ah-engine mesh sync-ui`: reconcile a transcribed sidebar screenshot against the app DB. |

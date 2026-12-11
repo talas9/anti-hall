@@ -6,6 +6,38 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.314.0
+
+Ships engine 0.3.57 and hook client `ah-hook` 0.3.3 (dashboard 0.2.0 is unchanged).
+
+### Engine self-update never leaves you stuck
+
+- **Proof before the swap.** The candidate engine must pass `doctor --install-check` against every plugin root it will read, replacing the `version` smoke test (which exited 0 even when the settings failed to load). The update target is capped at the lowest engine version those roots pin (`msg.updater_skip_plugin_pin`); a hold at the pin is not a failure (#1423, #1128).
+- **Failure record and backoff.** A failed automatic run writes `update-failure.json` (phase, target, installed state), waits `update_failure.backoff_base_s` (one day) before the next try, doubling up to a week, gives one notice per session (Claude and Codex) and raises the stable health alert `engine_update_failed` (#1423).
+- **Heal.** With `engine.autoUpdate` on, a session start that finds the engine down or unable to load its settings starts the launcher's heal (`--heal`, switch `updater.heal_on`) in the background: keep a working engine, else restore the previous one, else install the newest stable release the plugin pins. It never forces a downgrade, never moves the dev channel to stable, never races `install --auto`, and may skip the backoff of a failed undo once (#1423).
+- **Restart and rollback.** The launcher starts the new daemon through the service unit (the kickstart is kept when the routine runs on the launcher's behalf), the validation daemon runs outside the caller's session identity, and a role-gate refusal (exit 77) is told apart from a failed start. Rollback uses the kept previous engine, so a run with nothing to undo no longer reports `updater_restore_failed` (#1423, #1424).
+- **Lock hand-off.** The launcher hands its update lock to the install routine (`--handoff`, `--lock-held`) when the engine reports `routine_handoff`; the legacy shell updater's scratch directory counts as lock proof, and the post-update sweep keeps the temp directory of a running update (#1423).
+- `--rollback` and `--from` need only the updater keys they read; the routine's `--allow-downgrade <version>` lifts exactly that downgrade (#1423).
+
+### DevSwarm workspaces are never reused
+
+- New `workspace-reuse-guard` (PreToolUse Bash, switch `guards.workspaceNoReuse`, default on) holds new work sent to a workspace that is archived, or done and merged at its current HEAD, with an order to close it and start a fresh one. Replies to the workspace's own question and unknown states pass (#1425, #1129).
+- `devswarm.autoArchive.onDone` (default on) archives a done, merged and clean workspace without the idle wait; a done workspace that is not merged or not clean gets a nag that escalates from advice to an order. Nothing is deleted (#1425).
+- Runtime cap: a child workspace session is told to wrap up at `devswarm.runtimeCap.warnMin` (180 min) and gets the finish order at `devswarm.runtimeCap.hardMin` (360 min), once each; never kills (#1425).
+- Doctrine in PROTOCOL rule W and the orchestration and devswarm skills, both ports (#1425).
+
+### Code Mode workers (first slice)
+
+- A Code Mode worker running in its own clone joins the mesh as a child on the clone's path instead of as a Primary of itself; `AH_CM_WORKER` is a hint only and a record must match the caller's worktree. Worker records live under `cm.state_dir`. No spawn, stop or wake yet (#1426).
+
+### Docs
+
+- Pre-release sweep: the failed-update record, backoff and heal in `docs/AH-ENGINE.md`; `workspace-reuse-guard` in `llms.txt`; the new guard and workspace settings in `docs/GUIDE.md`.
+
+### Dependencies
+
+- Engine: `ureq` 3.6.0, `memchr` 2.8.4, also in the fuzz crate (#1411, #1413, #1418, #1419). CI actions: `claude-code-action` 1.0.296, `dependency-review-action` 5.0.1, `install-action` 2.90.16, `setup-node` 7.2.0, `rust-cache` 2.9.3 (#1412, #1414-#1417).
+
 ## 0.313.0
 
 Ships engine 0.3.56 (hook client `ah-hook` 0.3.2 and dashboard 0.2.0 are unchanged).
