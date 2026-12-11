@@ -466,6 +466,8 @@ struct U<'a> {
     ilocked: bool,
     smoke_version: String,
     keep_scratch: bool,
+    /// The installer's lock (`install.dir_lock`) while the heal holds it, so `install --auto` and the heal never swap at once.
+    boot_lock: Option<PathBuf>,
     limit: Duration,
     /// Where an update is (the failure record's `phase`): target, smoke_defaults, routine, golive, rollback.
     phase: &'static str,
@@ -487,6 +489,9 @@ impl Drop for U<'_> {
         }
         if self.have_lock {
             self.drop_lock();
+        }
+        if let Some(b) = self.boot_lock.take() {
+            let _ = fs::remove_dir(b); // keep: the installer lock this heal took, empty
         }
     }
 }
@@ -1558,6 +1563,7 @@ pub fn run(
         ilocked: false,
         smoke_version: String::new(),
         keep_scratch: false,
+        boot_lock: None,
         limit,
         phase: "target",
         target: String::new(),
@@ -1741,6 +1747,10 @@ impl U<'_> {
     /// root stays; else the kept previous engine comes back when it proves them; else the newest stable release the roots allow goes in.
     fn heal(&mut self, _base: &Path) -> i32 {
         self.phase = "heal";
+        // the session start may have started `install --auto` too: whichever takes the installer's lock first acts, the other skips
+        if !self.take_boot_lock() {
+            return 0;
+        }
         self.roots = self.defaults_roots(None);
         let roots = self.roots.clone();
         let bin = self.bin.clone();
@@ -1766,6 +1776,28 @@ impl U<'_> {
         self.o.channel = Some(self.c.ch_stable.clone());
         self.o.force = true;
         self.update()
+    }
+
+    /// Take the installer's lock (`install.dir_lock`, stale after `install.stale_lock_s`, as the installer itself treats it).
+    /// False: an installer holds it. A plugin that names no such lock: true (nothing to sequence with).
+    fn take_boot_lock(&mut self) -> bool {
+        let name = self.s.text("install.dir_lock");
+        if name.is_empty() {
+            return true;
+        }
+        let dir = self.dir.join(name);
+        if fs::create_dir(&dir).is_err() {
+            let stale = fs::metadata(&dir)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|a| a.as_secs() > self.s.num("install.stale_lock_s"));
+            if !(stale && fs::remove_dir(&dir).is_ok() && fs::create_dir(&dir).is_ok()) {
+                return false;
+            }
+        }
+        self.boot_lock = Some(dir);
+        true
     }
 
     fn live_select(&self) -> String {

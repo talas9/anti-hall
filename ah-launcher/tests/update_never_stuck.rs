@@ -585,3 +585,23 @@ fn the_heal_leaves_an_unrelated_record() {
         assert_eq!(record(&e).is_some(), kept, "{phase}: {out}");
     }
 }
+
+/// P2-e: the heal and `install --auto` (both started by the session start) never swap at once: a heal that finds the installer's
+/// lock held skips; otherwise it holds that lock while it acts and releases it.
+#[test]
+fn the_heal_skips_while_the_installer_runs() {
+    let (e, bin) = setup("uns-heal-boot", "3.0.0", Some("2.0.0"));
+    exe(&bin, &engine("3.0.0", Some(NEEDED)));
+    let boot = e.state.join("bootstrap.lock");
+    std::fs::create_dir_all(&boot).unwrap();
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "3.0.0", "{out}");
+    assert_eq!(fetches(&e), 0, "{out}");
+    assert!(boot.is_dir(), "the installer's lock is not ours to remove");
+    std::fs::remove_dir(&boot).unwrap();
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+    assert!(!boot.exists(), "released after the heal: {out}");
+}
