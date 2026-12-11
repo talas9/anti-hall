@@ -2368,8 +2368,12 @@ fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
     ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let flag = ah_engine::defaults::text("doctor.install_check_flag");
+    let unresolved = ah_engine::defaults::text("harness.role_unresolved");
+    // the installer's own flag and the argv it runs are the very form the row opens: drift in either key would lock the installer out
+    assert_eq!(ah_engine::defaults::text("install.check_flag"), flag, "install.check_flag == doctor.install_check_flag");
+    assert_eq!(ah_engine::defaults::list("install.doctor_args"), ["doctor", flag], "the installer runs exactly `doctor <flag>`");
     let row = roles::row("doctor").unwrap();
-    assert!(row.form_roles.iter().any(|(f, rs)| *f == flag && rs == &["unresolved"]), "the form key is the installer's flag: {:?}", row.form_roles);
+    assert!(row.form_roles.iter().any(|(f, rs)| *f == flag && rs == &[unresolved]), "the form key is the installer's flag: {:?}", row.form_roles);
     let plain = env(&[("HOME", "/nonexistent")]);
     let mut h = ah_engine::harness::detect::RequestHarness::default();
     h.name = Some("orca".to_string());
@@ -2378,7 +2382,20 @@ fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
     h.role_unresolved = true;
     let gate = |a: &[&str]| roles::gate_for("doctor", &args(a), &plain, &h, false);
     assert!(gate(&[flag]).is_ok(), "the installer's verification passes for an unresolved caller");
-    for bad in [&["--repair"][..], &["--fix"], &[], &["--check"], &[flag, "--repair"], &[flag, "--repair-test-stores", "--apply"], &["--repair", flag]] {
+    let with_value = format!("{flag}=x");
+    for bad in [
+        &["--repair"][..],
+        &["--fix"],
+        &[],
+        &["--check"],
+        &[flag, "--repair"],
+        &[flag, "--repair-test-stores", "--apply"],
+        &["--repair", flag],
+        &[with_value.as_str()],
+        &[flag, flag],
+        &["--", flag],
+        &[flag, "--json"],
+    ] {
         assert!(gate(bad).is_err(), "{bad:?} stays closed to an unresolved caller");
     }
 }

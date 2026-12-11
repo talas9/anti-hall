@@ -894,7 +894,11 @@ var roles = {
     var lockable = h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
     if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
     var lifted = lockable && allowed;
-    if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
+    // a listed read-only form (`form_roles`: form -> roles) is the call's one argument: it admits its extra roles and nothing else
+    // (mirrors ah-engine roles::check_for `form_ok`, so the PreToolUse guard and the command line agree on `doctor --install-check`)
+    var forms = r.form_roles || {};
+    var formOk = args.length === 1 && Object.prototype.hasOwnProperty.call(forms, args[0]) && forms[args[0]].indexOf(role) >= 0;
+    if ((r.roles.indexOf(role) < 0 && !formOk) || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
       return { why: text.render(ah.cfg('roles.msg_refuse'), {
         verb: verb, role: role, allowed: pool.join(', '),
