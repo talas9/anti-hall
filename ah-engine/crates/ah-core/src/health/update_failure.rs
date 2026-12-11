@@ -23,8 +23,7 @@ pub fn read() -> Option<Value> {
 
 fn read_in(dir: &Path) -> Option<Value> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path_in(dir)).ok()?).ok()?;
-    (v.is_object() && v["schema"].as_u64() == Some(defaults::num("update_failure.schema")) && v["kind"] == defaults::text("update_failure.kind"))
-        .then_some(v)
+    (v.is_object() && v["schema"].as_u64() == Some(defaults::num("update_failure.schema")) && v["kind"] == defaults::text("update_failure.kind")).then_some(v)
 }
 
 /// When the automatic update may try again (epoch seconds): `last_at + min(base * 2^(count-1), max)`, saturating.

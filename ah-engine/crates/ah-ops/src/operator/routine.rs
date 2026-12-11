@@ -1489,10 +1489,7 @@ fn is_stage(dir: &Path, state: &Path) -> bool {
 fn parent_is_client() -> bool {
     // SAFETY: getppid takes no arguments and cannot fail.
     let parent = unsafe { libc::getppid() };
-    u32::try_from(parent)
-        .ok()
-        .and_then(crate::procid::exe)
-        .is_some_and(|exe| exe.file_name().and_then(|n| n.to_str()) == Some(t("rollback.client")))
+    u32::try_from(parent).ok().and_then(crate::procid::exe).is_some_and(|exe| exe.file_name().and_then(|n| n.to_str()) == Some(t("rollback.client")))
 }
 
 impl Run {

@@ -146,6 +146,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/delivery.rs", "static DECIDED", "an empty thread-local list of the answers one request produced until its end settles them: state, not a tunable"),
     ("src/learn.rs", "static LAST_REPEAT", "a thread-local counter slot that starts at zero and is set per block: an initial value, not a tunable"),
     (
+        "crates/ah-ops/src/operator/routine.rs",
+        r#"["update", "--rollback", "--deploy-dir"]"#,
+        "the routine's command-line words matched BEFORE any settings load (T-360: a rollback of a deploy dir that was never created is answered without the plugin's defaults, so a defaults skew cannot fake a restore failure); the command-line contract with every shipped updater, like the engine's own --plugin-root, held equal to routine.flag_rollback / routine.flag_deploy and updater.live_rollback_cmd by routine_handoff::the_early_undo_words_are_the_shipped_flags",
+    ),
+    (
         "src/lib.rs",
         "pub const FEATURES",
         "the capability names of this build that an updater reads from `version --json`: a build fact versioned with the binary, not a setting",
