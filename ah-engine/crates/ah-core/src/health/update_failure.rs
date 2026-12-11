@@ -23,7 +23,9 @@ pub fn read() -> Option<Value> {
 
 fn read_in(dir: &Path) -> Option<Value> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path_in(dir)).ok()?).ok()?;
-    (v.is_object() && v["schema"].as_u64() == Some(defaults::num("update_failure.schema")) && v["kind"] == defaults::text("update_failure.kind")).then_some(v)
+    let schema_ok = v.get("schema").and_then(Value::as_u64) == Some(defaults::num("update_failure.schema"));
+    let kind_ok = v.get("kind").is_some_and(|k| *k == defaults::text("update_failure.kind"));
+    (v.is_object() && schema_ok && kind_ok).then_some(v)
 }
 
 /// When the automatic update may try again (epoch seconds): `last_at + min(base * 2^(count-1), max)`, saturating.
@@ -42,15 +44,16 @@ pub fn record(subject: &Map<String, Value>, now: u64) -> std::io::Result<Value> 
 
 fn record_in(dir: &Path, subject: &Map<String, Value>, now: u64) -> std::io::Result<Value> {
     let before = read_in(dir);
-    let count = before.as_ref().and_then(|b| b["count"].as_u64()).unwrap_or(0).saturating_add(1);
-    let first_at = before.as_ref().and_then(|b| b["first_at"].as_u64()).unwrap_or(now);
-    let mut v = Value::Object(subject.clone());
-    v["schema"] = json!(defaults::num("update_failure.schema"));
-    v["kind"] = json!(defaults::text("update_failure.kind"));
-    v["first_at"] = json!(first_at);
-    v["last_at"] = json!(now);
-    v["count"] = json!(count);
-    v["next_try_at"] = json!(next_try_at(now, count));
+    let count = before.as_ref().and_then(|b| b.get("count")).and_then(Value::as_u64).unwrap_or(0).saturating_add(1);
+    let first_at = before.as_ref().and_then(|b| b.get("first_at")).and_then(Value::as_u64).unwrap_or(now);
+    let mut m = subject.clone();
+    m.insert("schema".into(), json!(defaults::num("update_failure.schema")));
+    m.insert("kind".into(), json!(defaults::text("update_failure.kind")));
+    m.insert("first_at".into(), json!(first_at));
+    m.insert("last_at".into(), json!(now));
+    m.insert("count".into(), json!(count));
+    m.insert("next_try_at".into(), json!(next_try_at(now, count)));
+    let v = Value::Object(m);
     std::fs::create_dir_all(dir)?;
     crate::atomic::write(path_in(dir), v.to_string())?;
     Ok(v)
@@ -76,31 +79,33 @@ pub fn add_reason(summary: &mut Value) {
 
 fn add_reason_from(summary: &mut Value, rec: Option<Value>) {
     // a hold (`"hold": true`: the updater kept the pinned engine on purpose) is no failure: the record stays for the backoff only
-    let Some(r) = rec.filter(|r| r["hold"] != true) else { return };
+    let Some(r) = rec.filter(|r| r.get("hold").is_none_or(|h| *h != true)) else { return };
     let kind = defaults::text("update_failure.kind");
-    let count = r["count"].as_u64().unwrap_or(1);
-    let ms = |k: &str| r[k].as_u64().map(|s| s.saturating_mul(1000));
+    let u = |k: &str| r.get(k).and_then(Value::as_u64);
+    let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
+    let count = u("count").unwrap_or(1);
+    let ms = |k: &str| u(k).map(|s| s.saturating_mul(1000));
     let detail = defaults::render(
         "health.update_failed_detail",
-        &[
-            ("target", &r["target"].as_str().unwrap_or_default()),
-            ("phase", &r["phase"].as_str().unwrap_or_default()),
-            ("state", &r["state"].as_str().unwrap_or_default()),
-            ("detail", &r["detail"].as_str().unwrap_or_default()),
-        ],
+        &[("target", &s("target")), ("phase", &s("phase")), ("state", &s("state")), ("detail", &s("detail"))],
     );
-    let code = r["reason_code"].as_str().unwrap_or_default();
+    let code = s("reason_code");
     let row = json!({"group": defaults::text("health.group_update"), "kind": kind, "code": code, "count": count, "first_ts": ms("first_at"), "last_ts": ms("last_at"), "detail": detail});
-    let mut reasons = summary["reasons"].as_array().cloned().unwrap_or_default();
-    reasons.push(row);
-    let rendered = format!("{kind}:{code} x{count}");
-    match summary["degraded_reason"].as_str() {
-        Some(prev) => summary["degraded_reason"] = json!(format!("{prev} +{kind}")),
-        None => summary["degraded_reason"] = json!(rendered),
+    if !summary.is_object() {
+        *summary = json!({});
     }
-    summary["evidence"] = json!(summary["evidence"].as_u64().unwrap_or(0).saturating_add(count));
-    summary["reasons"] = Value::Array(reasons);
-    summary["degraded"] = json!(true);
+    let Some(sum) = summary.as_object_mut() else { return };
+    let mut reasons = sum.get("reasons").and_then(Value::as_array).cloned().unwrap_or_default();
+    reasons.push(row);
+    let degraded_reason = match sum.get("degraded_reason").and_then(Value::as_str) {
+        Some(prev) => format!("{prev} +{kind}"),
+        None => format!("{kind}:{code} x{count}"),
+    };
+    let evidence = sum.get("evidence").and_then(Value::as_u64).unwrap_or(0).saturating_add(count);
+    sum.insert("degraded_reason".into(), json!(degraded_reason));
+    sum.insert("evidence".into(), json!(evidence));
+    sum.insert("reasons".into(), Value::Array(reasons));
+    sum.insert("degraded".into(), json!(true));
 }
 
 #[cfg(test)]
