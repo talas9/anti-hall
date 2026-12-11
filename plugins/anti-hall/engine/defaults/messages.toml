@@ -1098,6 +1098,14 @@ value = "the automatic anti-hall engine update failed: {reason}\n{state}\nsee de
 doc = "The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}."
 value = "the newest release ({latest}) is newer than the version the installed plugin pins ({pinned}); the target is {pinned}\nupdate the plugin to move the pin (Claude: claude plugin update anti-hall; Codex: update the anti-hall plugin the same way)"
 
+[msg.updater_proof_pre_contract]
+doc = "Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}."
+value = "this plugin root predates the install check, its doctor run did not pass, and engine {version} is newer than the version it pins ({pinned})"
+
+[msg.updater_root_no_pin]
+doc = "A plugin root the new engine would read has no readable ah-engine.lock, so the update cannot tell which engine it loads and refuses. Placeholders: {root}, {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the plugin root {root} has no readable engine pin (ah-engine.lock), so the update cannot tell which engine loads its settings\n{unchanged}; nothing was swapped\nreinstall or update the plugin at that root, then run this again"
+
 [msg.updater_defaults_proof_failed]
 doc = "The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. Three lines: what failed, what is installed now, the one next step."
 value = "the new engine {version} cannot load the installed plugin's settings: {why}\nnothing was swapped; the installed engine is unchanged\nupdate the plugin, then run this again"

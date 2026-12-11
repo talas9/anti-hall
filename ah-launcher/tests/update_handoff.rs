@@ -117,6 +117,7 @@ fn auto_update(e: &Env) -> (i32, String) {
 fn the_detached_routine_still_has_its_stage_and_the_lock_after_the_updater_exits() {
     let e = Env::new("uh-handoff-race");
     add_handoff_keys(&e);
+    std::fs::write(e.root.join("ah-engine.lock"), r#"{"version":"3.0.0"}"#).unwrap();
     let bin = e.state.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     exe(

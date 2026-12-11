@@ -1150,29 +1150,43 @@ impl U<'_> {
         all
     }
 
-    /// The lowest engine version the given roots pin (`None`: no root carries a pin).
-    fn cap(&self, roots: &[PathBuf]) -> Option<String> {
+    /// The lowest engine version the given roots pin (`Ok(None)`: no roots). A root whose `ah-engine.lock` is missing or unreadable
+    /// is `Err(root)`: what it loads cannot be told, so the cap fails closed rather than dropping it.
+    fn cap(&self, roots: &[PathBuf]) -> Result<Option<String>, PathBuf> {
         let floor = self.s.text("launcher.legacy_scheme_floor");
-        roots
-            .iter()
-            .filter_map(|r| lock_version(&r.join(&self.c.lock_file)))
-            .reduce(|a, b| {
-                if crate::compat::component_cmp(&floor, &b, &a) == Some(std::cmp::Ordering::Less) {
-                    b
-                } else {
+        let mut low: Option<String> = None;
+        for r in roots {
+            let Some(v) = lock_version(&r.join(&self.c.lock_file)) else {
+                return Err(r.clone());
+            };
+            low = Some(match low {
+                Some(a)
+                    if crate::compat::component_cmp(&floor, &v, &a)
+                        != Some(std::cmp::Ordering::Less) =>
+                {
                     a
                 }
-            })
+                _ => v,
+            });
+        }
+        Ok(low)
     }
 
     /// Run `engine`'s scoped install check against each root, in a scratch state directory: the candidate must load every root's
     /// defaults before anything is swapped (`version` answers without defaults, so the smoke test cannot tell). `Err((root, why))`.
+    /// A root that predates the release-owned check (no install-check file, no release inventory) is never passed unchecked: the
+    /// candidate runs this updater's own `install.doctor_args` against it, and when that does not pass, the root is accepted only
+    /// when the candidate is no newer than the engine version the root pins (a root without a readable pin fails).
     fn prove(&self, engine: &Path, roots: &[PathBuf]) -> Result<(), (PathBuf, String)> {
         for (i, root) in roots.iter().enumerate() {
             let st = self.tmp.join(format!("proof-state-{i}"));
             let out = self.tmp.join(format!("proof-{i}.out"));
             let _ = fs::create_dir_all(&st);
-            if !crate::install::verify_install(self.s, engine, root, &st, &out) {
+            let passed = match crate::cfg::Settings::install_check_args(root) {
+                Ok(None) => self.prove_pre_contract(engine, root, &st, &out),
+                _ => crate::install::verify_install(self.s, engine, root, &st, &out),
+            };
+            if !passed {
                 let text = fs::read_to_string(&out).unwrap_or_default();
                 let why: String = text
                     .lines()
@@ -1185,6 +1199,74 @@ impl U<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The load proof for a root without the release-owned install check (see `prove`). On a refusal `out` says why.
+    fn prove_pre_contract(&self, engine: &Path, root: &Path, st: &Path, out: &Path) -> bool {
+        let args = self.s.list("install.doctor_args");
+        if !args.is_empty() {
+            let mut argv = vec![engine.display().to_string()];
+            argv.extend(args);
+            let (rk, dk) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
+            if matches!(
+                self.run_in(
+                    &argv,
+                    &[(rk.as_str(), root), (dk.as_str(), st)],
+                    Some(out),
+                    self.limit
+                ),
+                Ran::Done(0)
+            ) {
+                return true;
+            }
+        }
+        let floor = self.s.text("launcher.legacy_scheme_floor");
+        let pin = lock_version(&root.join(&self.c.lock_file));
+        let version = self.engine_version(engine);
+        let fits = pin.as_deref().is_some_and(|p| {
+            !version.is_empty()
+                && crate::compat::component_cmp(&floor, &version, p)
+                    .is_some_and(|o| o != std::cmp::Ordering::Greater)
+        });
+        if !fits {
+            let why = self.m(
+                "msg.updater_proof_pre_contract",
+                &[
+                    ("version", &version),
+                    ("pinned", pin.as_deref().unwrap_or_default()),
+                ],
+            );
+            let prior = fs::read_to_string(out).unwrap_or_default();
+            let _ = fs::write(out, format!("{prior}\n{why}\n"));
+        }
+        fits
+    }
+
+    /// `<engine> version` in a scratch state (empty when it does not answer one).
+    fn engine_version(&self, engine: &Path) -> String {
+        let out = self.tmp.join("candidate-version.out");
+        let st = self.tmp.join("state");
+        let (rk, dk) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
+        let argv = vec![engine.display().to_string(), self.c.engine_version.clone()];
+        if !matches!(
+            self.run_in(
+                &argv,
+                &[
+                    (rk.as_str(), self.proot.as_path()),
+                    (dk.as_str(), st.as_path())
+                ],
+                Some(&out),
+                self.limit
+            ),
+            Ran::Done(0)
+        ) {
+            return String::new();
+        }
+        fs::read_to_string(&out)
+            .ok()
+            .and_then(|t| t.lines().next().map(|l| l.trim().to_string()))
+            .filter(|v| v.starts_with(|ch: char| ch.is_ascii_digit()))
+            .unwrap_or_default()
     }
 
     /// Does this engine binary list `feature` in `version --json`?
@@ -2609,8 +2691,18 @@ impl U<'_> {
                     .and_then(toml::Value::as_integer)
                     .is_some_and(|v| v != 0);
                 let floor = self.s.text("launcher.legacy_scheme_floor");
-                if cap_on
-                    && let Some(cap) = self.cap(&self.roots.clone())
+                let cap = if cap_on {
+                    match self.cap(&self.roots.clone()) {
+                        Ok(c) => c,
+                        Err(root) => {
+                            let root = root.display().to_string();
+                            return self.fail("msg.updater_root_no_pin", &[("root", &root)]);
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(cap) = cap
                     && crate::compat::component_cmp(&floor, &want_version, &cap)
                         == Some(std::cmp::Ordering::Greater)
                 {

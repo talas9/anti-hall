@@ -411,10 +411,11 @@ fn live_kit(e: &Env, plugin_tag: Option<&str>, pin: &str) {
 }
 
 /// T-360 item 2: a live-kit stable update fetches the newest plugin release first; that tree's pin sets the engine target (here
-/// 2.0.0 although the installed plugin pins nothing and 3.0.0 is newest). Without a plugin release it changes nothing.
+/// 2.0.0 although the installed plugin pins 3.0.0, the newest). Without a plugin release it changes nothing. (A root with no pin
+/// at all fails closed: a_root_without_a_readable_pin_fails_closed.)
 #[test]
 fn a_live_kit_takes_its_target_from_the_release_plugin_pin() {
-    let (e, bin) = setup("uns-live", "1.0.0", None);
+    let (e, bin) = setup("uns-live", "1.0.0", Some("3.0.0"));
     live_kit(&e, Some("v0.400.0"), "2.0.0");
     let (code, out) = update(
         &e,
@@ -493,5 +494,49 @@ fn a_lock_whose_holder_is_gone_is_taken_over_at_once() {
                 "a living holder's lock stays"
             );
         }
+    }
+}
+
+/// P1-1: a plugin root without the release-owned install check (no install-check file, no release inventory; the incident's bundle)
+/// is never passed unchecked. The candidate's own doctor runs against it; a candidate whose doctor fails there is refused unless
+/// it is no newer than that root's pin. Cap off, so only the proof stands between 3.0.0 and the swap.
+#[test]
+fn a_pre_contract_root_is_proved_not_waved_through() {
+    let (e, bin) = setup("uns-precontract", "1.0.0", Some("2.0.0"));
+    std::fs::remove_file(e.root.join("engine/install-check.toml")).unwrap();
+    e.set("updater.cap_on", "0");
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("predates the install check"), "{out}");
+    assert_eq!(version_of(&bin), "1.0.0", "nothing was swapped: {out}");
+    let rec = record(&e).expect("recorded");
+    assert_eq!(rec["reason_code"], "defaults_proof_failed", "{rec}");
+    // the cap on: 2.0.0, whose doctor passes on that root, goes in
+    let (e, bin) = setup("uns-precontract-cap", "1.0.0", Some("2.0.0"));
+    std::fs::remove_file(e.root.join("engine/install-check.toml")).unwrap();
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+}
+
+/// P1-1: with the cap on, a plugin root whose ah-engine.lock is missing or unreadable fails closed: nothing is downloaded or
+/// swapped, the failure is recorded.
+#[test]
+fn a_root_without_a_readable_pin_fails_closed() {
+    for lock in [Some("not json"), None] {
+        let (e, bin) = setup("uns-nopin", "1.0.0", Some("2.0.0"));
+        let lf = e.root.join("ah-engine.lock");
+        match lock {
+            Some(t) => std::fs::write(&lf, t).unwrap(),
+            None => std::fs::remove_file(&lf).unwrap(),
+        }
+        let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+        assert_ne!(code, 0, "{out}");
+        assert!(out.contains("no readable engine pin"), "{out}");
+        assert_eq!(version_of(&bin), "1.0.0", "{out}");
+        let log = std::fs::read_to_string(e.path("fetched.log")).unwrap_or_default();
+        assert!(!log.contains(".tar.gz"), "nothing was downloaded: {log}");
+        let rec = record(&e).expect("recorded");
+        assert_eq!(rec["reason_code"], "root_no_pin", "{rec}");
     }
 }
