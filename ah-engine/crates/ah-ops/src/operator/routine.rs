@@ -1812,16 +1812,7 @@ impl Run {
         if !self.records {
             return;
         }
-        let state = if fields["rolled_back"] != true {
-            t("routine.failure_state_unchanged")
-        } else if fields.get("restore_error").is_some()
-            || fields["restored"]["daemon_up"] == false
-            || fields["restored"]["problems"].as_array().is_some_and(|a| !a.is_empty())
-        {
-            t("routine.failure_state_restore_failed")
-        } else {
-            t("routine.failure_state_restored")
-        };
+        let state = failure_state(fields);
         let detail = fields["problems"]
             .as_array()
             .and_then(|a| a.first())
@@ -2327,6 +2318,25 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
         }
     }
     (Done::Failed, out)
+}
+
+/// The failure record's state for a finished run's report: unchanged (nothing was rolled back), restore_failed (the undo failed or
+/// the restored engine did not validate), else restored. A restored daemon the `serve` role gate refused (`not_validated` =
+/// `routine.reason_spawn_context`) is restored: the binaries are back and only the spawn context kept them from being validated, so
+/// it is no false "restore failed" (whose alert and heal backoff exception it would trigger, #1423 P2-a).
+fn failure_state(fields: &Value) -> &'static str {
+    let restored = &fields["restored"];
+    if fields["rolled_back"] != true {
+        t("routine.failure_state_unchanged")
+    } else if fields.get("restore_error").is_some() {
+        t("routine.failure_state_restore_failed")
+    } else if restored["not_validated"] == json!(t("routine.reason_spawn_context")) {
+        t("routine.failure_state_restored")
+    } else if restored["daemon_up"] == false || restored["problems"].as_array().is_some_and(|a| !a.is_empty()) {
+        t("routine.failure_state_restore_failed")
+    } else {
+        t("routine.failure_state_restored")
+    }
 }
 
 /// The result's `not_validated` reason: `routine.reason_spawn_context` when the started daemon was refused by the `serve` role gate
@@ -3008,6 +3018,13 @@ mod tests {
         assert!(problem.contains("NOT validated") && problem.contains("unresolved"), "{problem}");
         assert_eq!(not_validated(true), json!(t("routine.reason_spawn_context")));
         assert_eq!(not_validated(false), Value::Null);
+        // #1423 P2-a: a restored daemon refused by the role gate is restored, not a failed undo
+        let refused = json!({"rolled_back": true, "restored": {"daemon_up": false, "problems": ["refused"], "not_validated": not_validated(true)}});
+        assert_eq!(failure_state(&refused), t("routine.failure_state_restored"));
+        let down = json!({"rolled_back": true, "restored": {"daemon_up": false, "problems": [], "not_validated": null}});
+        assert_eq!(failure_state(&down), t("routine.failure_state_restore_failed"));
+        let lost = json!({"rolled_back": true, "restore_error": "x", "restored": {"not_validated": not_validated(true)}});
+        assert_eq!(failure_state(&lost), t("routine.failure_state_restore_failed"));
         assert_eq!(rolled_back_line(false, true), "routine.line_rolled_back_env");
         assert!(!t("routine.line_rolled_back_env").contains("does NOT validate"));
         assert_eq!(rolled_back_line(false, false), "routine.line_rolled_back_bad");

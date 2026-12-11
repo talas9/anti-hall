@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The record's settings.
+#[derive(Clone)]
 pub struct FailCfg {
     pub file: String,
     pub kind: String,
@@ -115,6 +116,17 @@ impl FailCfg {
         let p = self.path(state);
         let tmp = p.with_extension(format!("tmp.{}", std::process::id()));
         if fs::write(&tmp, Value::Object(fields).to_string() + "\n").is_ok()
+            && fs::rename(&tmp, &p).is_err()
+        {
+            let _ = fs::remove_file(&tmp); // keep: our own temporary file of a write that did not land
+        }
+    }
+
+    /// Rewrite the record as `rec`, as it is (no count, time or backoff change): a field added to a record another writer made.
+    pub fn replace(&self, state: &Path, rec: &Map<String, Value>) {
+        let p = self.path(state);
+        let tmp = p.with_extension(format!("tmp.{}", std::process::id()));
+        if fs::write(&tmp, Value::Object(rec.clone()).to_string() + "\n").is_ok()
             && fs::rename(&tmp, &p).is_err()
         {
             let _ = fs::remove_file(&tmp); // keep: our own temporary file of a write that did not land

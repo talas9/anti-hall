@@ -486,6 +486,9 @@ struct U<'a> {
     proved: bool,
     /// The heal's plugin-root cap pin, when the heal's target was capped to it: the one downgrade the heal may ask the routine for.
     heal_pin: Option<String>,
+    /// The `first_at` of a failed-undo record whose backoff this heal skips: written to `updater.heal_bypass_file` once the heal holds
+    /// its locks, so the same record never lets a heal skip its backoff twice.
+    heal_bypass: Option<u64>,
 }
 
 impl Drop for U<'_> {
@@ -602,21 +605,52 @@ impl U<'_> {
         };
         if self.o.heal
             && let Some(rec) = fc.read(&self.dir)
+            && !self.heal_owns(&rec)
+            && !self.undo_failed(&rec)
         {
-            let field = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-            let phases = self.s.list("updater.heal_clear_phases");
-            let (origin, undo) = (
-                self.s.text("updater.record_heal_origin"),
-                self.s.text("updater.record_state_restore_failed"),
-            );
-            let ours = (!origin.is_empty() && field("origin") == origin)
-                || phases.iter().any(|p| p == field("phase"))
-                || (!undo.is_empty() && field("state") == undo);
-            if !ours {
-                return;
-            }
+            return;
         }
         fc.clear(&self.dir);
+        if let Some(f) = self.heal_bypass_file() {
+            let _ = fs::remove_file(f); // keep: the bypass mark of a record that is gone
+        }
+    }
+
+    /// A record the heal speaks for: one a heal wrote (origin `updater.record_heal_origin`) or of a phase in
+    /// `updater.heal_clear_phases`. Only such a record's backoff makes the heal wait; any other failed update's stays its own.
+    fn heal_owns(&self, rec: &serde_json::Map<String, serde_json::Value>) -> bool {
+        let field = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+        let origin = self.s.text("updater.record_heal_origin");
+        (!origin.is_empty() && field("origin") == origin)
+            || self
+                .s
+                .list("updater.heal_clear_phases")
+                .iter()
+                .any(|p| p == field("phase"))
+    }
+
+    /// A record that says the undo failed (`updater.record_state_restore_failed`).
+    fn undo_failed(&self, rec: &serde_json::Map<String, serde_json::Value>) -> bool {
+        let undo = self.s.text("updater.record_state_restore_failed");
+        !undo.is_empty() && rec.get("state").and_then(|v| v.as_str()) == Some(undo.as_str())
+    }
+
+    /// The file that keeps the `first_at` of the failed-undo record whose backoff a heal skipped (`updater.heal_bypass_file`).
+    /// `None`: the plugin names none, and no heal skips a backoff.
+    fn heal_bypass_file(&self) -> Option<PathBuf> {
+        let name = self.s.text("updater.heal_bypass_file");
+        (!name.is_empty()).then(|| self.dir.join(name))
+    }
+
+    /// The `first_at` of `rec` when the heal may skip its backoff now: the record says the undo failed and no heal has skipped it
+    /// before (its `first_at` is not the one in [`Self::heal_bypass_file`]).
+    fn heal_may_skip(&self, rec: &serde_json::Map<String, serde_json::Value>) -> Option<u64> {
+        let file = self.heal_bypass_file()?;
+        let first = rec.get("first_at").and_then(serde_json::Value::as_u64)?;
+        let done = fs::read_to_string(file)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
+        (self.undo_failed(rec) && done != Some(first)).then_some(first)
     }
 
     /// The state line of a failure that touched nothing.
@@ -1438,17 +1472,18 @@ impl U<'_> {
     /// May a lock someone else holds be taken over? The routine's rule (routine.toml): a holder token (`<pid> <nonce>`) whose pid is
     /// gone frees it at once; a living holder's lock only after `routine.lock_live_holder_max_s` (a reused pid; missing key: never);
     /// no holder file (an older holder): after `updater.stale_lock_s`.
-    fn lock_is_stale(&self) -> bool {
+    /// The holder text it judged is returned with the answer, for [`Self::drop_stale_lock`].
+    fn lock_is_stale(&self) -> (bool, Option<String>) {
         let age = fs::metadata(&self.lockdir)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.elapsed().ok())
             .map(|a| a.as_secs());
-        let holder = self
-            .lock_token()
-            .and_then(|t| fs::read_to_string(t).ok())
+        let seen = self.lock_holder();
+        let holder = seen
+            .as_deref()
             .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok());
-        match holder {
+        let stale = match holder {
             Some(pid) if !crate::integrity::alive(pid) => true,
             Some(_) => self
                 .s
@@ -1457,7 +1492,59 @@ impl U<'_> {
                 .and_then(|v| u64::try_from(v).ok())
                 .is_some_and(|max| age.is_some_and(|a| a > max)),
             None => age.is_some_and(|a| a > self.c.stale_lock_s),
+        };
+        (stale, seen)
+    }
+
+    /// Remove the scratch directories (`updater.tmp_prefix<pid>`) earlier runs left behind: one whose run is gone and that is older
+    /// than `updater.scratch_sweep_s`. A run kept its scratch for a detached routine without the hand-off (which reads its stage
+    /// there and outlives the run) or as the evidence of a failed undo; past that age neither needs it. Under the update lock only;
+    /// missing key: nothing is swept.
+    fn sweep_scratch(&self) {
+        let Some(max) = self
+            .s
+            .shipped("updater.scratch_sweep_s")
+            .and_then(toml::Value::as_integer)
+            .and_then(|v| u64::try_from(v).ok())
+        else {
+            return;
+        };
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(pid) = name
+                .strip_prefix(self.c.tmp_prefix.as_str())
+                .and_then(|p| p.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|a| a.as_secs() > max);
+            if pid != std::process::id()
+                && old
+                && !crate::integrity::alive(pid)
+                && e.path().is_dir()
+            {
+                let _ = fs::remove_dir_all(e.path()); // keep: a dead run's own scratch directory, past its age
+            }
         }
+    }
+
+    /// The update lock's holder text, when it has one.
+    fn lock_holder(&self) -> Option<String> {
+        self.lock_token().and_then(|t| fs::read_to_string(t).ok())
+    }
+
+    /// Clear a lock judged stale while its holder text is still `seen` (the routine's `break_stale` rule): a holder that took the
+    /// lock over or rewrote it on a hand-off since then keeps it.
+    fn drop_stale_lock(&self, seen: &Option<String>) -> bool {
+        &self.lock_holder() == seen && self.drop_lock()
     }
 
     /// Release (or clear a stale) update lock: its holder token, then the directory.
@@ -1674,6 +1761,7 @@ pub fn run(
         fcfg: crate::upfail::FailCfg::load(s),
         proved: false,
         heal_pin: None,
+        heal_bypass: None,
         c,
         o,
     };
@@ -1725,21 +1813,20 @@ impl U<'_> {
             }
             let now = epoch_s();
             // a failed automatic update waits out its backoff (update_failure.*); an owner's run ignores it
-            // the heal does not wait when the last undo failed: a broken engine is exactly what it is for
-            let undo_word = self.s.text("updater.record_state_restore_failed");
-            let undo_failed = self.o.heal
-                && !undo_word.is_empty()
-                && self
-                    .fcfg
-                    .as_ref()
-                    .and_then(|fc| fc.read(&self.dir))
-                    .is_some_and(|r| {
-                        r.get("state").and_then(|v| v.as_str()) == Some(undo_word.as_str())
-                    });
+            // the heal waits only for a record it speaks for (an unrelated failed update must not leave a broken engine unhealed for
+            // its whole backoff), and skips even that once when the last undo failed: a broken engine is exactly what it is for
+            let rec = self.fcfg.as_ref().and_then(|fc| fc.read(&self.dir));
+            let waits = match rec.as_ref() {
+                Some(r) if self.o.heal => {
+                    self.heal_bypass = self.heal_may_skip(r);
+                    self.heal_owns(r) && self.heal_bypass.is_none()
+                }
+                _ => true,
+            };
             if let Some(next) = self
                 .fcfg
                 .as_ref()
-                .filter(|_| !undo_failed)
+                .filter(|_| waits)
                 .and_then(|fc| fc.wait_until(&self.dir, now))
             {
                 if self.o.dry {
@@ -1811,14 +1898,15 @@ impl U<'_> {
         }
         // ---- one update at a time; a lock is stale by the routine's holder rule (lock_is_stale)
         if fs::create_dir(&self.lockdir).is_err() {
-            let old = self.lock_is_stale();
-            if !(old && self.drop_lock() && fs::create_dir(&self.lockdir).is_ok()) {
+            let (old, seen) = self.lock_is_stale();
+            if !(old && self.drop_stale_lock(&seen) && fs::create_dir(&self.lockdir).is_ok()) {
                 let l = self.lockdir.display().to_string();
                 return self.fail("msg.updater_another_running", &[("lock", &l)]);
             }
         }
         self.have_lock = true;
         self.stamp_lock();
+        self.sweep_scratch();
         self.tmp = self
             .dir
             .join(format!("{}{}", self.c.tmp_prefix, std::process::id()));
@@ -1856,6 +1944,12 @@ impl U<'_> {
         // the session start may have started `install --auto` too: whichever takes the installer's lock first acts, the other skips
         if !self.take_boot_lock() {
             return 0;
+        }
+        // this heal acts on a failed-undo record: the same record never lets a later heal skip its backoff again
+        if let (Some(first), Some(file)) = (self.heal_bypass, self.heal_bypass_file())
+            && !self.o.dry
+        {
+            let _ = fs::write(file, format!("{first}\n"));
         }
         self.roots = self.defaults_roots(None);
         let roots = self.roots.clone();
@@ -3475,15 +3569,18 @@ impl U<'_> {
         // really moved is handed off. An older routine is passed none of these flags (it would refuse them).
         // the heal may go below what runs, down to the plugin roots' pin only, with a routine that takes that narrow permission;
         // a routine without it would refuse the downgrade (or need --force, which also lifts its dirty and mismatch refusals)
-        let downgrade = match self.heal_downgrade(&runner) {
+        let downgrade = match self.heal_downgrade(&mut runner) {
             Ok(d) => d,
             Err(code) => return Some(code),
         };
         let handoff_ok = self.has_feature(&runner, &self.s.text("updater.routine_handoff_feature"));
+        // the heal's routine runs attached: the heal is already a background process with no live daemon to keep up, and it keeps the
+        // installer's lock and the update lock until the routine is done, so `install --auto` cannot swap the engine under it
+        let detach = self.o.auto && !self.o.heal;
         let prefix = self.s.text("routine.handoff_stage_prefix");
         let handoff_flag = self.s.text("routine.flag_handoff");
         let mut handoff = false;
-        if self.o.auto && handoff_ok && !prefix.is_empty() && !handoff_flag.is_empty() {
+        if detach && handoff_ok && !prefix.is_empty() && !handoff_flag.is_empty() {
             let kept = self.dir.join(format!("{prefix}{}", std::process::id()));
             let _ = fs::remove_dir_all(&kept); // keep: a stage this pid left in an earlier life, never another run's
             if fs::rename(&stage, &kept).is_ok() {
@@ -3494,7 +3591,7 @@ impl U<'_> {
                 handoff = true;
             }
         }
-        if self.o.auto && !handoff {
+        if detach && !handoff {
             // no hand-off: the detached routine still reads the stage inside the scratch directory, which therefore stays
             self.keep_scratch = true;
         }
@@ -3514,7 +3611,7 @@ impl U<'_> {
         }
         if handoff_ok {
             // the routine takes the update lock itself unless told this run holds it: an attached run (it waits) or a real hand-off
-            if handoff || !self.o.auto {
+            if handoff || !detach {
                 cmd.args(self.lock_held_flag());
             }
             // the routine's failure record names the real channel (stable|dev)
@@ -3531,17 +3628,21 @@ impl U<'_> {
             if handoff {
                 cmd.arg(&handoff_flag);
             }
-            // the job runs under the daemon being replaced: the routine finishes detached, its output goes to the update log
+            // the routine's output goes to the update log: a detached job outlives this run, and the heal's own output goes nowhere
             let log = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&self.log)
                 .ok();
-            cmd.stdin(Stdio::null()).process_group(0);
+            cmd.stdin(Stdio::null());
             match log.and_then(|f| f.try_clone().ok().map(|g| (f, g))) {
                 Some((out, err)) => cmd.stdout(out).stderr(err),
                 None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
             };
+        }
+        if detach {
+            // the job runs under the daemon being replaced: the routine finishes detached
+            cmd.process_group(0);
             if cmd.spawn().is_err() {
                 let _ = fs::remove_dir_all(&stage); // keep: the stage this run moved out, which no routine was started on
                 return None;
@@ -3557,18 +3658,49 @@ impl U<'_> {
             return Some(0);
         }
         // the routine's own lines are the report; the update lock and scratch stay ours until it is done
+        let started = epoch_s();
         let status = cmd.status().ok()?;
         let code = status.code().unwrap_or(1);
         if code == 0 {
             self.clear_failure();
+        } else if self.o.heal {
+            self.heal_routine_failed(started, code);
         }
         Some(code)
+    }
+
+    /// The heal's attached routine failed: the record must be one the heal speaks for, or the next session start would ignore its
+    /// backoff and fetch, install and fail again. A record the routine wrote during this run keeps its count and backoff and gets
+    /// the heal's origin; with none, the heal records the failure itself (`msg.updater_heal_routine_failed`).
+    fn heal_routine_failed(&mut self, started: u64, code: i32) {
+        let Some(fc) = self.fcfg.clone().filter(|_| !self.o.dry) else {
+            return;
+        };
+        let origin = self.s.text("updater.record_heal_origin");
+        let fresh = fc.read(&self.dir).filter(|r| {
+            r.get("last_at")
+                .and_then(serde_json::Value::as_u64)
+                .is_some_and(|t| t >= started)
+        });
+        match fresh {
+            Some(mut rec) if !origin.is_empty() => {
+                rec.insert("origin".into(), origin.into());
+                fc.replace(&self.dir, &rec);
+            }
+            Some(_) => {}
+            None => {
+                let _ = self.fail(
+                    "msg.updater_heal_routine_failed",
+                    &[("code", &code.to_string())],
+                );
+            }
+        }
     }
 
     /// The heal's downgrade permission for `runner`: `Ok(Some(args))` (`routine.flag_allow_downgrade <pin>`) when the heal installs
     /// the cap pin below the running version and the runner advertises `updater.routine_allow_downgrade_feature`; `Ok(None)` when no
     /// downgrade is asked for; `Err(code)` when one is needed and the runner cannot take it (the heal then records and stops).
-    fn heal_downgrade(&mut self, runner: &Path) -> Result<Option<Vec<String>>, i32> {
+    fn heal_downgrade(&mut self, runner: &mut PathBuf) -> Result<Option<Vec<String>>, i32> {
         let Some(pin) = self
             .heal_pin
             .clone()
@@ -3585,12 +3717,19 @@ impl U<'_> {
             return Ok(None);
         }
         let flag = self.s.text("routine.flag_allow_downgrade");
+        let feature = self.s.text("updater.routine_allow_downgrade_feature");
+        if !flag.is_empty() && self.has_feature(runner, &feature) {
+            return Ok(Some(vec![flag, pin]));
+        }
+        // the release's routine predates the permission (every release before it ships does): the installed engine runs the routine
+        // when it takes it, installing the staged release all the same
+        let installed = self.bin.clone();
         if !flag.is_empty()
-            && self.has_feature(
-                runner,
-                &self.s.text("updater.routine_allow_downgrade_feature"),
-            )
+            && *runner != installed
+            && self.has_routine(&installed)
+            && self.has_feature(&installed, &feature)
         {
+            *runner = installed;
             return Ok(Some(vec![flag, pin]));
         }
         Err(self.fail(

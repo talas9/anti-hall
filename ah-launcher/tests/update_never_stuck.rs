@@ -857,3 +857,176 @@ fn a_live_bundle_pins_through_its_set_aside_lock() {
         assert_eq!(version_of(&bin), "1.0.0");
     }
 }
+
+/// An installed 3.0.0 that cannot load the settings and whose install routine (it takes the narrow downgrade permission) exits
+/// `code` after logging its arguments to `args`.
+fn broken_runner(bin: &Path, args: &Path, code: i32) {
+    exe(
+        bin,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = doctor ]; then echo \"unknown setting {NEEDED}\"; exit 70; fi\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"3.0.0\",\"features\":[\"install-routine\",\"routine_allow_downgrade\"]}}' || echo 3.0.0; exit 0; fi\nif [ \"$1\" = update ]; then echo \"$*\" > '{0}.tmp'; mv '{0}.tmp' '{0}'; exit {code}; fi\nexit 0\n",
+            args.display()
+        ),
+    );
+}
+
+/// #1423 P2-b: the heal's routine runs attached, so a heal that returns has finished; a routine that fails leaves a record the
+/// heal speaks for (origin heal), and the next heal waits out its backoff: no fetch, no install, no loop on every session start.
+#[test]
+fn a_failed_heal_routine_is_recorded_and_the_next_heal_waits() {
+    let (e, bin) = setup("uns-heal-attached", "3.0.0", Some("2.0.0"));
+    e.ensure_keys(
+        "routine.toml",
+        &[("routine.flag_allow_downgrade", "\"--allow-downgrade\"")],
+    );
+    let args = e.path("routine-args");
+    broken_runner(&bin, &args, 1);
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_ne!(code, 0, "{out}");
+    assert!(
+        args.is_file(),
+        "attached: the routine ran before the heal returned: {out}"
+    );
+    assert!(
+        !e.state.join("bootstrap.lock").exists(),
+        "released after the heal: {out}"
+    );
+    let rec = record(&e).expect("recorded");
+    assert_eq!(rec["origin"], "heal", "{rec}");
+    assert!(
+        rec["next_try_at"].as_u64().unwrap() > rec["last_at"].as_u64().unwrap(),
+        "{rec}"
+    );
+    let fetched = fetches(&e);
+    assert!(fetched > 0, "{out}");
+    std::fs::remove_file(&args).unwrap();
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        fetches(&e),
+        fetched,
+        "inside the heal's own backoff nothing is fetched: {out}"
+    );
+    assert!(!args.exists(), "no routine ran: {out}");
+}
+
+/// #1423 P2-a: a failed undo lets the heal skip the backoff once per record. A heal whose own undo failed again (same record) waits.
+#[test]
+fn the_heal_skips_a_failed_undos_backoff_only_once() {
+    let (e, bin) = setup("uns-heal-once", "3.0.0", Some("2.0.0"));
+    e.ensure_keys(
+        "routine.toml",
+        &[("routine.flag_allow_downgrade", "\"--allow-downgrade\"")],
+    );
+    let args = e.path("routine-args");
+    broken_runner(&bin, &args, 1);
+    write_record(&e, "rollback", "restore_failed", u64::MAX / 2);
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_ne!(code, 0, "{out}");
+    assert!(args.is_file(), "the first heal acted: {out}");
+    let fetched = fetches(&e);
+    // the same record (same first_at) says the undo failed again
+    write_record(&e, "heal", "restore_failed", u64::MAX / 2);
+    std::fs::remove_file(&args).unwrap();
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert!(!args.exists(), "the second heal waits: {out}");
+    assert_eq!(fetches(&e), fetched, "{out}");
+}
+
+/// #1423 P2-d: the backoff of an unrelated failed update (not the heal's phases, not its origin) does not keep a broken engine
+/// unhealed; the heal's own record still makes it wait.
+#[test]
+fn the_heal_waits_only_for_its_own_backoff() {
+    for (phase, healed) in [("smoke_defaults", true), ("heal", false)] {
+        let (e, bin) = setup("uns-heal-own", "3.0.0", Some("2.0.0"));
+        exe(&bin, &engine("3.0.0", Some(NEEDED)));
+        exe(&e.state.join("bin/ah-engine.prev"), &engine("2.0.0", None));
+        write_record(&e, phase, "unchanged", u64::MAX / 2);
+        let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+        assert_eq!(code, 0, "{phase}: {out}");
+        let want = if healed { "2.0.0" } else { "3.0.0" };
+        assert_eq!(version_of(&bin), want, "{phase}: {out}");
+    }
+}
+
+/// #1423 P2-c: a release whose routine predates the downgrade permission (every release before it shipped) does not block the
+/// heal: the installed engine, which takes it, runs the routine on the staged release.
+#[test]
+fn the_heal_runs_the_installed_routine_when_the_release_lacks_the_downgrade() {
+    let (e, bin) = setup("uns-heal-runner", "3.0.0", Some("2.0.0"));
+    let staged_args = e.path("staged-args");
+    serve_bodies(
+        &e,
+        &[
+            ("3.0.0", engine("3.0.0", Some(NEEDED))),
+            (
+                "2.0.0",
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = doctor ]; then exit 0; fi\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"2.0.0\",\"features\":[\"install-routine\"]}}' || echo 2.0.0; exit 0; fi\nif [ \"$1\" = update ]; then echo \"$*\" > '{}'; fi\nexit 0\n",
+                    staged_args.display()
+                ),
+            ),
+        ],
+    );
+    e.ensure_keys(
+        "routine.toml",
+        &[("routine.flag_allow_downgrade", "\"--allow-downgrade\"")],
+    );
+    let args = e.path("routine-args");
+    broken_runner(&bin, &args, 0);
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    let a = std::fs::read_to_string(&args).expect("the installed engine ran the routine");
+    assert!(a.contains("--allow-downgrade 2.0.0"), "{a}");
+    assert!(!a.contains("--force"), "{a}");
+    assert!(
+        !staged_args.exists(),
+        "the release's own routine cannot go down: {out}"
+    );
+}
+
+/// #1423 P2-e: the session start itself starts the heal, on both of its triggers: the daemon-down marker, and an engine that hands
+/// the call back (dispatch.defer_exit). The installed engine cannot load the settings; the kept previous one can and comes back.
+#[test]
+fn the_session_start_starts_the_heal() {
+    for trigger in ["down", "handed_back"] {
+        let (e, bin) = setup(&format!("uns-heal-ss-{trigger}"), "3.0.0", Some("2.0.0"));
+        // only the heal acts: the session start's `install --auto` finds no engine lock to install from
+        e.set("launcher.engine_lock_file", "\"absent.lock\"");
+        let body = engine("3.0.0", Some(NEEDED));
+        let body = if trigger == "handed_back" {
+            body.strip_suffix("exit 0\n").unwrap().to_string() + "cat >/dev/null\nexit 75\n"
+        } else {
+            let until = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+                + 600_000;
+            std::fs::write(e.state.join("daemon.down.until"), until.to_string()).unwrap();
+            body
+        };
+        exe(&bin, &body);
+        exe(&e.state.join("bin/ah-engine.prev"), &engine("2.0.0", None));
+        let payload =
+            format!("{{\"session_id\":\"s-{trigger}\",\"hook_event_name\":\"SessionStart\"}}");
+        let o = e.run(
+            "SessionStart",
+            payload.as_bytes(),
+            None,
+            &[("AH_ENGINE_AUTO_UPDATE", "stable")],
+        );
+        assert!(
+            common::wait_until(std::time::Duration::from_secs(30), || version_of(&bin)
+                == "2.0.0"),
+            "{trigger}: {}\n{}",
+            o.err,
+            e.log()
+        );
+        assert_eq!(
+            fetches(&e),
+            0,
+            "{trigger}: the kept engine came back, nothing fetched"
+        );
+    }
+}
