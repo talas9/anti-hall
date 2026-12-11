@@ -52,6 +52,18 @@ value = "--auto"
 doc = "Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed)."
 value = "--allow-entry-leftovers"
 
+[routine.flag_lock_held]
+doc = "The caller (the thin client's updater) already holds the shared update lock and names it: <state>/<updater.file_lock>, exactly. Without it a changing run takes that lock itself, so the updater and a routine run never overlap (T-360)."
+value = "--lock-held"
+
+[routine.flag_handoff]
+doc = "Detached hand-off from the updater: when the run ends, also on failure, the routine releases the update lock and removes the updater's stage (the --from-local directory, only when it is directly under the state directory and its name starts with routine.handoff_stage_prefix), and a failed run updates the update_failure file (T-360)."
+value = "--handoff"
+
+[routine.handoff_stage_prefix]
+doc = "Name prefix of the stage directory the updater hands over (<state>/<prefix><pid>): the only --from-local directory a --handoff run removes when it ends."
+value = "stage."
+
 [routine.sources]
 doc = "The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed)."
 value = ["release", "local", "manual"]
@@ -381,7 +393,7 @@ value = "same engine version, older build"
 
 [routine.msg_bad_arg]
 doc = "Unknown argument. {arg}."
-value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
+value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--lock-held D] [--handoff] [--json]\n       update --rollback [--deploy-dir D] [--lock-held D] [--yes]"
 
 [routine.msg_flag_value]
 doc = "A flag lacks its value. {flag}."
@@ -839,3 +851,44 @@ value = "update failed: {reason}\nrecorded in {file}"
 [routine.msg_nothing_to_undo]
 doc = "update --rollback --deploy-dir names a directory that does not exist: that install never saved its copy, so nothing changed and there is nothing to undo (exit 0). Placeholder: {dir}."
 value = "nothing to undo: {dir} does not exist (that install changed nothing)"
+
+[routine.msg_lock_busy]
+doc = "A changing run found the shared update lock held by another update (the thin client's updater or another routine run). Placeholder: {lock}. Nothing was changed."
+value = "another update is running ({lock}); nothing changed\nwait for it to finish, then run this again; if none is running, remove the lock: rmdir {lock}"
+
+[routine.msg_lock_held_mismatch]
+doc = "--lock-held named a directory other than the shared update lock. Placeholders: {given}, {lock}. Nothing was changed."
+value = "--lock-held {given} is not the update lock {lock}; nothing changed"
+
+[routine.failure_phase]
+doc = "The phase the routine writes into the update_failure file for a failed detached hand-off."
+value = "routine"
+
+[routine.failure_code_failed]
+doc = "reason_code of a hand-off whose install failed (validation, commit or pre-check)."
+value = "routine_failed"
+
+[routine.failure_code_refused]
+doc = "reason_code of a hand-off the routine refused (a downgrade, dirty files, a mismatch, the lock)."
+value = "routine_refused"
+
+[routine.failure_code_usage]
+doc = "reason_code of a hand-off the routine could not parse (the updater and the engine disagree on the command line)."
+value = "routine_usage"
+
+[routine.failure_state_unchanged]
+doc = "Installed state in the update_failure file when the failed run changed nothing."
+value = "unchanged"
+
+[routine.failure_state_restored]
+doc = "Installed state in the update_failure file when the failed run was rolled back and the old install validated."
+value = "restored"
+
+[routine.failure_state_restore_failed]
+doc = "Installed state in the update_failure file when the rollback of the failed run did not validate."
+value = "restore_failed"
+
+[routine.failure_detail_chars]
+doc = "At most this many characters of the failure detail go into the update_failure file."
+value = 400
+min = 40

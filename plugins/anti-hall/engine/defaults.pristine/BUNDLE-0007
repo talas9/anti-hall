@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	168747	adba514b39d4c963e89156aa0bc1843b8ad70a032ddc5f5cd5afd4ccc9599a8c
+engine.toml	169172	d04bf8dae6f73e952bd99b47fab8aba2c81e5e16358474510953f45193b36ffb
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -1183,6 +1183,14 @@ value = "breaker"
 [health.group_fail_open]
 doc = "Group name of an unhealthy fail-open window in a degraded reason."
 value = "fail_open"
+
+[health.group_update]
+doc = "Group name of a failed automatic engine update (the update_failure file) in a degraded reason."
+value = "update"
+
+[health.update_failed_detail]
+doc = "Detail of the failed-update degraded reason: the subject of the last failure (the kind stays update_failure.kind). Placeholders: {target}, {phase}, {state}, {detail}."
+value = "target {target}, phase {phase}, installed state {state}: {detail}"
 
 [health.system_restart_slack_ms]
 doc = "How much later than a dead daemon's last sign of life (its newest breadcrumb, or its start) the operating system must have booted for the unclean stop to be reported as a `system_restart` (the machine stopped under it) instead of a `crash`. A margin against clock steps."

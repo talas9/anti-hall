@@ -57,6 +57,10 @@ struct Opts {
     leftovers: bool,
     /// A scheduled or session-start run (`--auto`): it never moves the install record's plugin root, whoever started it (#1272).
     auto: bool,
+    /// `--lock-held <dir>`: the caller holds the shared update lock (T-360).
+    lock_held: Option<PathBuf>,
+    /// `--handoff`: release the lock and the caller's stage at the end, record a failure (T-360).
+    handoff: bool,
     json: bool,
 }
 
@@ -92,6 +96,8 @@ fn parse(p: &Parsed) -> Result<Opts, String> {
             x if x == flag("force") => o.force = true,
             x if x == flag("allow_leftovers") => o.leftovers = true,
             x if x == flag("auto") => o.auto = true,
+            x if x == flag("lock_held") => o.lock_held = Some(PathBuf::from(val(a)?)),
+            x if x == flag("handoff") => o.handoff = true,
             "--json" => {}
             other => return Err(defaults::render("routine.msg_bad_arg", &[("arg", &other)])),
         }
@@ -1402,22 +1408,205 @@ pub fn nothing_to_undo(p: &Parsed) -> bool {
 
 /// `update --from-local <dir> | --rollback` and their flags.
 pub fn run_routine(p: &Parsed) -> i32 {
+    // T-360: the hand-off is read from the words first, so a run that cannot even parse still releases what it was handed
+    let mut run = Run::of(p, &paths::dir());
     let o = match parse(p) {
         Ok(o) => o,
         Err(e) => {
             super::warn(&e);
+            run.failed(t("routine.failure_code_usage"), &e, Value::Null);
             return Done::Usage.code();
         }
     };
+    let changing = o.yes && !o.check;
+    if changing && let Err(e) = run.lock(&o, &parent_is_client) {
+        super::warn(&e);
+        run.failed(t("routine.failure_code_refused"), &e, Value::Null);
+        return Done::Refused.code();
+    }
     let scratch = std::env::temp_dir().join(format!("{}{}", t("routine.scratch_prefix"), std::process::id()));
     if std::fs::create_dir_all(scratch.join("home")).is_err() {
-        super::warn(&defaults::render("routine.msg_scratch", &[("path", &scratch.display())]));
+        let e = defaults::render("routine.msg_scratch", &[("path", &scratch.display())]);
+        super::warn(&e);
+        run.failed(t("routine.failure_code_failed"), &e, Value::Null);
         return 1;
     }
     let mut log = Log { json: o.json, lines: Vec::new() };
     let (code, fields) = if o.rollback { manual_rollback(&o, &scratch, &mut log) } else { install(&o, &scratch, &mut log) };
     crate::discard::harmless(std::fs::remove_dir_all(&scratch)); // keep: our own scratch directory (created above under the temp dir)
-    summary(&mut log, &o, fields, &code)
+    match code {
+        // a successful install answers any earlier failed automatic update (a rollback or a check does not)
+        Done::Ok if changing && !o.rollback => run.succeeded(&mut log),
+        Done::Ok => {}
+        Done::Refused => run.failed_with(t("routine.failure_code_refused"), &fields, &o, &mut log),
+        Done::Usage => run.failed_with(t("routine.failure_code_usage"), &fields, &o, &mut log),
+        Done::Failed => run.failed_with(t("routine.failure_code_failed"), &fields, &o, &mut log),
+    }
+    let exit = summary(&mut log, &o, fields, &code);
+    drop(run); // releases the stage and the lock only now, after the record was written under it
+    exit
+}
+
+// ---- the shared update lock and the hand-off (T-360) ----------------------------------------------------------------------
+
+/// One routine run's hold on the shared update lock (`<state>/<updater.file_lock>`, the thin client's updater's lock) and, on a
+/// `--handoff` run, the updater's stage. Dropping it releases what it owns: the stage first, then the lock (a plain `rmdir`).
+struct Run {
+    lock: PathBuf,
+    /// The lock is ours to release: we took it, or a `--handoff` caller named it with `--lock-held`.
+    own: bool,
+    handoff: bool,
+    /// The --from-local directory a `--handoff` run removes at its end, already checked to be the updater's stage.
+    stage: Option<PathBuf>,
+    /// The failure record may be written: a `--handoff` run that holds the lock.
+    records: bool,
+}
+
+/// The value after `name` in the words of the call.
+fn word_after<'a>(p: &'a Parsed, name: &str) -> Option<&'a String> {
+    p.rest.iter().position(|a| a == name).and_then(|i| p.rest.get(i + 1))
+}
+
+/// The same path, compared through symlinks when both exist.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// `dir` is the updater's stage: directly under `state`, a real directory (not a link), named `routine.handoff_stage_prefix`...
+fn is_stage(dir: &Path, state: &Path) -> bool {
+    let prefix = t("routine.handoff_stage_prefix");
+    let named = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() > prefix.len() && n.starts_with(prefix));
+    let real = std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
+    let under = match (dir.parent().map(std::fs::canonicalize), std::fs::canonicalize(state)) {
+        (Some(Ok(parent)), Ok(state)) => parent == state,
+        _ => false,
+    };
+    named && real && under
+}
+
+/// Whether this process was started by the thin client (`rollback.client`): an updater that predates `--lock-held` holds the lock
+/// for the routine it runs and never names it, so its lock is the caller's own, not another update's.
+fn parent_is_client() -> bool {
+    // SAFETY: getppid takes no arguments and cannot fail.
+    let parent = unsafe { libc::getppid() };
+    u32::try_from(parent)
+        .ok()
+        .and_then(crate::procid::exe)
+        .is_some_and(|exe| exe.file_name().and_then(|n| n.to_str()) == Some(t("rollback.client")))
+}
+
+impl Run {
+    fn of(p: &Parsed, state: &Path) -> Run {
+        let lock = state.join(defaults::text("updater.file_lock"));
+        let handoff = p.rest.iter().any(|a| a == flag("handoff"));
+        let named = word_after(p, flag("lock_held")).is_some_and(|d| same_path(Path::new(d), &lock));
+        let stage = word_after(p, flag("from_local")).map(PathBuf::from).filter(|d| handoff && is_stage(d, state));
+        Run { lock, own: handoff && named, handoff, stage, records: handoff && named }
+    }
+
+    /// Hold the lock for a changing run: the caller's (`--lock-held`, which must name it exactly), else take it; a stale one
+    /// (older than `updater.stale_lock_s`) is taken over; one held by the thin client that started this process is its own.
+    fn lock(&mut self, o: &Opts, caller_is_client: &dyn Fn() -> bool) -> Result<(), String> {
+        let shown = self.lock.display().to_string();
+        if let Some(given) = &o.lock_held {
+            if !same_path(given, &self.lock) {
+                return Err(defaults::render("routine.msg_lock_held_mismatch", &[("given", &given.display()), ("lock", &shown)]));
+            }
+            return Ok(());
+        }
+        if let Some(parent) = self.lock.parent() {
+            crate::discard::harmless(std::fs::create_dir_all(parent)); // keep: the create below reports the failure
+        }
+        let take = || std::fs::create_dir(&self.lock).is_ok();
+        let stale = || {
+            std::fs::metadata(&self.lock)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age > defaults::secs("updater.stale_lock_s"))
+        };
+        if take() || (stale() && std::fs::remove_dir(&self.lock).is_ok() && take()) {
+            self.own = true;
+            self.records = self.handoff;
+            return Ok(());
+        }
+        if caller_is_client() {
+            return Ok(()); // an updater that predates --lock-held holds it for us and releases it itself
+        }
+        Err(defaults::render("routine.msg_lock_busy", &[("lock", &shown)]))
+    }
+
+    /// A failed run before any install step: record it (a hand-off holding the lock only).
+    fn failed(&self, code: &str, detail: &str, target: Value) {
+        if self.records {
+            self.write(code, detail, target, Value::Null, "", t("routine.failure_state_unchanged"), None);
+        }
+    }
+
+    /// A finished run that failed: record it with what the routine's report says.
+    fn failed_with(&self, code: &str, fields: &Value, o: &Opts, log: &mut Log) {
+        if !self.records {
+            return;
+        }
+        let state = if fields["rolled_back"] != true {
+            t("routine.failure_state_unchanged")
+        } else if fields.get("restore_error").is_some()
+            || fields["restored"]["daemon_up"] == false
+            || fields["restored"]["problems"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            t("routine.failure_state_restore_failed")
+        } else {
+            t("routine.failure_state_restored")
+        };
+        let detail = fields["problems"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| fields["refused"].as_str().map(str::to_string))
+            .or_else(|| fields["error"].as_str().map(str::to_string))
+            .or_else(|| log.lines.last().cloned())
+            .unwrap_or_default();
+        self.write(code, &detail, fields["to"]["version"].clone(), fields["from"]["version"].clone(), &o.source, state, Some(log));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write(&self, code: &str, detail: &str, target: Value, running: Value, channel: &str, state: &str, log: Option<&mut Log>) {
+        let detail: String = detail.chars().take(defaults::num("routine.failure_detail_chars") as usize).collect();
+        let roots: Vec<String> = plugin_roots().iter().map(|r| r.display().to_string()).collect();
+        let dir = self.lock.parent().map(Path::to_path_buf).unwrap_or_default();
+        let subject = json!({
+            "channel": channel, "target": target, "running": running, "phase": t("routine.failure_phase"), "reason_code": code,
+            "detail": detail, "roots": roots, "state": state, "log": dir.join(defaults::text("updater.file_log")).display().to_string(),
+        });
+        let file = crate::health::update_failure::path();
+        let line = match crate::health::update_failure::record(subject.as_object().unwrap_or(&serde_json::Map::new()), now_s()) {
+            Ok(_) => defaults::render("routine.msg_failure_recorded", &[("file", &file.display()), ("reason", &detail)]),
+            Err(e) => defaults::render("routine.msg_record_failed", &[("why", &e)]),
+        };
+        match log {
+            Some(l) => l.say(line),
+            None => super::warn(&line),
+        }
+    }
+
+    /// A successful install: the failure record, if any, no longer applies.
+    fn succeeded(&self, log: &mut Log) {
+        if let Err(e) = crate::health::update_failure::clear() {
+            log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
+        }
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if let Some(stage) = self.stage.take() {
+            crate::discard::harmless(std::fs::remove_dir_all(&stage)); // keep: the updater's own stage, handed over with --handoff and checked by is_stage
+        }
+        if self.own {
+            crate::discard::harmless(std::fs::remove_dir(&self.lock)); // keep: our own lock directory (an empty dir); a stale one expires
+        }
+    }
 }
 
 fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
