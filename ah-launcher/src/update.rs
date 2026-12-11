@@ -1662,7 +1662,7 @@ impl U<'_> {
             let f = f.display().to_string();
             return self.usage_err("msg.updater_usage_nofile", &[("path", &f)]);
         }
-        // ---- one update at a time; a lock older than stale_lock_s is stale
+        // ---- one update at a time; a lock whose holder pid is gone (no holder file: older than stale_lock_s) is stale; a living holder never
         if fs::create_dir(&self.lockdir).is_err() {
             let old = self.lock_is_stale();
             if !(old && self.drop_lock() && fs::create_dir(&self.lockdir).is_ok()) {
