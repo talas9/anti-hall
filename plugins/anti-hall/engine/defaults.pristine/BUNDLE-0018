@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-units.toml	31314	fcf9cae24110d6d9ef224c0f64ccead40598e872f850a9a32964a07652dee9d5
+units.toml	31499	f8f85b47d54fddb821a5c70138861a4541c488d1e401e330e387928e1dc58447
 # ah-engine shipped defaults for the engine's own service units (`ah-engine units`, `src/setup/units.rs`): the one launchd /
 # systemd user unit that keeps the engine daemon (`ah-engine serve`) running, and the retirement of the units the Node installers
 # wrote. Format: see the header of
@@ -575,7 +575,7 @@ min = 1
 unit = "ms"
 
 [units.kickstart_env_prefix]
-doc = "Environment variables with this prefix change what a daemon is started with; a client that has one set (other than the units.kickstart_env_keep ones, which the unit carries) starts the daemon itself, because the service manager would not pass it on."
+doc = "Environment variables with this prefix change what a daemon is started with; a client that has one set (other than the units.kickstart_env_keep ones, which the unit carries) starts the daemon itself, because the service manager would not pass it on. The install routine alone also lets env.dir and env.plugin_root through when each names what the unit's daemon uses (its state directory, the host's recorded or live hook plugin root)."
 value = "AH_ENGINE_"
 
 [units.kickstart_env_keep]

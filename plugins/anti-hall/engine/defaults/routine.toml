@@ -268,6 +268,18 @@ value = "started daemon: {detail}"
 doc = "A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}."
 value = "the daemon the routine started (pid {pid}) exited{status} before validation ended; its stderr ended with: {tail}"
 
+[routine.problem_child_refused]
+doc = "A problem: the daemon the routine spawned was refused by the `serve` role gate (it exited with roles.refuse_exit): the gate judged the routine's own process ancestry (an agent session ran the routine), so the binary was never started and is not validated, for an environment reason. Run the update from a terminal, or with the engine's service unit installed (the routine then asks the service manager). {pid}, {status}, {tail}."
+value = "the daemon the routine spawned (pid {pid}) was refused by the engine's role gate{status}: the routine ran inside an agent session, so the binary was NOT validated (an environment reason, not a fault of the binary); run the update from a terminal or with the engine's service unit installed. Its stderr: {tail}"
+
+[routine.reason_spawn_context]
+doc = "The result's `not_validated` value when the started daemon was refused by the `serve` role gate (routine.problem_child_refused)."
+value = "spawn_context"
+
+[routine.word_unit_asked]
+doc = "Engine-log code (kind routine.child_log_kind) of a routine start through the service manager: the unit runs the installed engine and the manager accepted the start, so the routine spawns no daemon of its own."
+value = "unit_asked"
+
 [routine.line_tree_defaults]
 doc = "The install reads the settings of the plugin tree it installs (T-355: a new engine needs the keys of its own release; the role gate already judged the call by the installed plugin). {path}."
 value = "settings: read from the tree being installed, {path}"
@@ -593,6 +605,14 @@ value = "ROLLED BACK: the previous engine {version} (sha {sha}) is running and v
 [routine.line_rolled_back_bad]
 doc = "The rollback did not validate. {sha}, {version}."
 value = "ROLLED BACK but the previous engine {version} (sha {sha}) does NOT validate: run `ah-engine doctor`"
+
+[routine.line_rolled_back_env]
+doc = "The rollback could not be validated because the daemon the routine spawned was refused by the `serve` role gate (routine.problem_child_refused): an environment reason, the previous engine itself was never judged. {sha}, {version}."
+value = "ROLLED BACK to the previous engine {version} (sha {sha}), NOT validated: the engine's role gate refused the daemon the routine spawned from this agent session (an environment reason, not a fault of the engine); run `ah-engine doctor` from a terminal"
+
+[routine.line_rollback_env]
+doc = "A manual rollback whose started daemon was refused by the `serve` role gate (routine.problem_child_refused). {sha}."
+value = "rollback to sha {sha} NOT validated: the engine's role gate refused the daemon the routine spawned from this agent session (an environment reason); run `ah-engine doctor` from a terminal"
 
 [routine.line_rollback_failed]
 doc = "A rollback failed. {why}."
