@@ -52,6 +52,10 @@ pub struct Settings {
     /// Shared release ownership is needed only by updates and bootstrap parity checks.
     routine: OnceLock<Cfg>,
     wire: OnceLock<Cfg>,
+    /// The engine's service-unit settings (`units.*`), read only by an update that starts the new daemon through the unit.
+    units: OnceLock<Cfg>,
+    /// The engine's role settings (`roles.*`), read only to tell the role gate's refusal of a spawned daemon apart.
+    roles: OnceLock<Cfg>,
     routine_file: PathBuf,
     messages: Cfg,
     /// Owner-layer path metadata, also audited by the selftest against its shipped file.
@@ -192,6 +196,8 @@ impl Settings {
             dispatch,
             routine: OnceLock::new(),
             wire: OnceLock::new(),
+            units: OnceLock::new(),
+            roles: OnceLock::new(),
             routine_file: dir.join(builtin::CFG_ROUTINE_FILE),
             messages,
             config: std::sync::OnceLock::new(),
@@ -319,6 +325,14 @@ impl Settings {
             Some("routine") => self
                 .routine
                 .get_or_init(|| Cfg::load_why(&self.routine_file).unwrap_or_default()),
+            Some("units") => self.units.get_or_init(|| {
+                Cfg::load_why(&self.routine_file.with_file_name(builtin::CFG_UNITS_FILE))
+                    .unwrap_or_default()
+            }),
+            Some("roles") => self.roles.get_or_init(|| {
+                Cfg::load_why(&self.routine_file.with_file_name(builtin::CFG_ROLES_FILE))
+                    .unwrap_or_default()
+            }),
             Some("msg") => &self.messages,
             Some("doctor") | Some("doctor_msg") | Some("doctor_l") => &self.doctor,
             _ => &self.engine,

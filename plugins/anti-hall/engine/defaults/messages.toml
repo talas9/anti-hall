@@ -1454,6 +1454,14 @@ value = "daemon: restart skipped (--no-restart); the next hook call starts the n
 doc = "The new daemon did not answer status yet."
 value = "daemon: started but not confirmed by 'status' yet; the next hook call starts it if needed"
 
+[msg.updater_restart_refused]
+doc = "The daemon the update spawned exited with the role gate's refusal code (roles.refuse_exit): the gate judged the update's own process ancestry (an agent session ran it). An environment reason, not a fault of the binary."
+value = "daemon: the engine's role gate refused the daemon this update spawned from an agent session (an environment reason, not a fault of the new engine); it is NOT confirmed. Start it from a terminal, or install the engine's service unit so the update starts it through the service manager"
+
+[msg.updater_unit_started]
+doc = "Verbose: the update asked the service manager to start the engine unit, which runs the binary it installed. Placeholder: {command}."
+value = "daemon: started through the service unit ({command})"
+
 [msg.updater_restarted]
 doc = "Placeholder: {binary}."
 value = "daemon: restarted ({binary} serve)"
