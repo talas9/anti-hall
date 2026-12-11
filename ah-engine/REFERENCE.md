@@ -3977,6 +3977,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_pretool_codex_context` | `false` |  |  | GH #1356 slice 2: whether Codex is known to deliver the context a PreToolUse hook adds. Until a lab test proves it, false: fresh-pretool gives a Codex session no mid-turn order and arms no latch, so its prompt and Stop sides deliver the order (the hard-ceiling block still applies once they have). |
 | `ctxbudget.fresh_pretool_interval_ms` | `20000` |  |  | GH #1356 slice 2: least time between two freshness evaluations of fresh-pretool for one session, in milliseconds (the rate limit; the stamp file named by ctxbudget.fresh_pretool_at_ext holds the last one). Within it a tool call reads only the latch and the stamp. The hard-ceiling block is not rate-limited: once a child's order has fired, every call reads the context file. |
 | `ctxbudget.fresh_pretool_max_age_ms` | `600000` |  |  | GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript). |
+| `ctxbudget.fresh_rt_hard_ext` | `.rthard` |  |  | File suffix of the marker that the runtime-cap finish order was given to a session (once per session). |
+| `ctxbudget.fresh_rt_instead_warn` | `Wrap up: finish and push the current PR, write a handover and report DONE so ...` |  |  | What to do on the runtime-cap warning. |
+| `ctxbudget.fresh_rt_ms_per_min` | `60000` |  |  | Milliseconds in a minute, for the runtime cap's minute settings. |
+| `ctxbudget.fresh_rt_started_ext` | `.started` |  |  | File suffix of a child session's first-seen stamp (epoch ms of its first tool call), beside the freshness latch; the runtime cap measures a session's age from it. |
+| `ctxbudget.fresh_rt_warn_ext` | `.rtwarn` |  |  | File suffix of the marker that the runtime-cap warning was given to a session (once per session). |
+| `ctxbudget.fresh_rt_what_hard` | `this workspace session has run {min} min (cap {cap} min)` |  |  | What the runtime-cap finish order says. Placeholders: {min} (minutes run), {cap} (the hard threshold, minutes). |
+| `ctxbudget.fresh_rt_what_warn` | `this workspace session has run {min} min (warn at {cap} min); long-running wo...` |  |  | What the runtime-cap warning says. Placeholders: {min} (minutes this session has run), {cap} (the warning threshold, minutes). |
+| `ctxbudget.fresh_rt_why` | `a workspace past its runtime cap is closed and replaced by a fresh one, never...` |  |  | Why the runtime-cap finish order is given. |
 | `ctxbudget.fresh_stages` | `2 entries` |  |  | GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens). |
 | `ctxbudget.fresh_surfaces` | `3 entries` |  |  | GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it). |
 | `ctxbudget.handover_gap_tokens` | `45000` |  | tokens | The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000. |
@@ -4053,6 +4061,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_limit_account_check` | `8 entries` |  |  | The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed. |
 | `ctxbudget.set_limit_mode` | `9 entries` |  |  | The limitConserve.mode setting: force conservation on or off, or auto-detect from the usage cache. |
 | `ctxbudget.set_limit_threshold` | `10 entries` |  |  | The limitConserve.threshold setting: the usage percent at which conservation starts. |
+| `ctxbudget.set_rt_hard_min` | `10 entries` |  |  | The devswarm.runtimeCap.hardMin setting (GH #1129): minutes after which a child workspace session gets the finish order (handover, report done, stop; a fresh workspace replaces it). Once per session; never kills. 0 is off. |
+| `ctxbudget.set_rt_warn_min` | `10 entries` |  |  | The devswarm.runtimeCap.warnMin setting (GH #1129): minutes a child workspace session may run before fresh-pretool tells it to wrap up (finish the current PR, handover, report done). Once per session; never kills. 0 is off. |
 | `ctxbudget.skip_auto_handover` | `auto-handover` |  |  | The skip-file name of the auto-handover and auto-handover-pause-nag guards. |
 | `ctxbudget.skip_compact_advice` | `compact-advice-guard` |  |  | The skip-file name of the compact-advice-guard. |
 | `ctxbudget.skip_limit_conserve` | `limit-conserve` |  |  | The skip-file name of the limit-conserve-inject guard. |
@@ -7483,7 +7493,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `492 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `494 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -10102,7 +10112,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `514 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `516 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `25 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -17806,6 +17816,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `auto_handover_fired` | counter | fires | via | Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it. |
 | `context_pct_hook_writes` | counter | writes | source | Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript. |
 | `fresh_pretool_blocked` | counter | calls | tool | GH #1356 slice 2: tool calls refused by fresh-pretool's hard-ceiling block (a child workspace past autoHandover.preToolBlockPct after its finish order), by tool. |
+| `fresh_rt_fired` | counter | fires | tier | Runtime-cap notices given to a child workspace session, by tier (warn, hard). |
 | `context_shrunk` | counter | contexts | class | Hook contexts replaced by a summary line and a file at an event in context_size.events, by class (context_size.label_pinned, context_size.label_low). A pinned one is shrunk only by an explicit context_size.hook_caps row while context_size.sw_keep_pinned is on. |
 | `ctx_keep_dropped` | counter | contexts | event, check | Model-facing contexts dropped by the per-event budget while ctx_keep.sw_main is on, by event and by the base id of the check. Every check seen here has a priority below dispatch.context_pin_priority. |
 | `ctx_keep_dropped_chars` | counter | chars | event | Characters of model-facing context dropped by the per-event budget while ctx_keep.sw_main is on, by event. |

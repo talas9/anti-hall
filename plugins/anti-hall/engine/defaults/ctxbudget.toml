@@ -1077,3 +1077,47 @@ value = "the owner may set autoHandover.preToolBlock to false."
 doc = "GH #1356 slice 2: tool calls refused by fresh-pretool's hard-ceiling block (a child workspace past autoHandover.preToolBlockPct after its finish order), by tool."
 value = { kind = "counter", unit = "calls", labels = ["tool"] }
 
+
+[ctxbudget.set_rt_warn_min]
+doc = "The devswarm.runtimeCap.warnMin setting (GH #1129): minutes a child workspace session may run before fresh-pretool tells it to wrap up (finish the current PR, handover, report done). Once per session; never kills. 0 is off."
+value = { section = "devswarm", key = "runtimeCap.warnMin", kind = "num", env = "ANTIHALL_DEVSWARM_RUNTIME_WARN_MIN", aliases = [], option = "", manifest_default = "180", default = 180, min = 0, max = 100000 }
+
+[ctxbudget.set_rt_hard_min]
+doc = "The devswarm.runtimeCap.hardMin setting (GH #1129): minutes after which a child workspace session gets the finish order (handover, report done, stop; a fresh workspace replaces it). Once per session; never kills. 0 is off."
+value = { section = "devswarm", key = "runtimeCap.hardMin", kind = "num", env = "ANTIHALL_DEVSWARM_RUNTIME_HARD_MIN", aliases = [], option = "", manifest_default = "360", default = 360, min = 0, max = 100000 }
+
+[ctxbudget.fresh_rt_ms_per_min]
+doc = "Milliseconds in a minute, for the runtime cap's minute settings."
+value = 60000
+
+[ctxbudget.fresh_rt_started_ext]
+doc = "File suffix of a child session's first-seen stamp (epoch ms of its first tool call), beside the freshness latch; the runtime cap measures a session's age from it."
+value = ".started"
+
+[ctxbudget.fresh_rt_warn_ext]
+doc = "File suffix of the marker that the runtime-cap warning was given to a session (once per session)."
+value = ".rtwarn"
+
+[ctxbudget.fresh_rt_hard_ext]
+doc = "File suffix of the marker that the runtime-cap finish order was given to a session (once per session)."
+value = ".rthard"
+
+[ctxbudget.fresh_rt_what_warn]
+doc = "What the runtime-cap warning says. Placeholders: {min} (minutes this session has run), {cap} (the warning threshold, minutes)."
+value = "this workspace session has run {min} min (warn at {cap} min); long-running workspaces drift and are never reused"
+
+[ctxbudget.fresh_rt_what_hard]
+doc = "What the runtime-cap finish order says. Placeholders: {min} (minutes run), {cap} (the hard threshold, minutes)."
+value = "this workspace session has run {min} min (cap {cap} min)"
+
+[ctxbudget.fresh_rt_instead_warn]
+doc = "What to do on the runtime-cap warning."
+value = "Wrap up: finish and push the current PR, write a handover and report DONE so a fresh workspace takes the next task. Do not start new scope here. Nothing is killed."
+
+[ctxbudget.fresh_rt_why]
+doc = "Why the runtime-cap finish order is given."
+value = "a workspace past its runtime cap is closed and replaced by a fresh one, never extended (GH #1129)"
+
+[metric.fresh_rt_fired]
+doc = "Runtime-cap notices given to a child workspace session, by tier (warn, hard)."
+value = { kind = "counter", unit = "fires", labels = ["tier"] }

@@ -179,6 +179,32 @@ function fpClaim(tag, last) {
 function fpStampRel(tag) { return cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_pretool_at_ext')); }
 function fpStamp(tag) { var n = Number(ah.state.readText(fpStampRel(tag))); return isFinite(n) && n > 0 ? n : 0; }
 
+// The wall-clock runtime cap of a child workspace (GH #1129): a long-running workspace is told to wrap up (devswarm.runtimeCap.warnMin) and
+// then to finish (hardMin: handover, DONE, a fresh workspace replaces it). Age comes from the session's first-seen stamp; each tier fires once
+// per session (a marker file, created only when absent). Never kills, never blocks. Returns the advisory JSON or null.
+function fpRuntime(p, tag, event, now) {
+  var warn = ah.settings.num('ctxbudget.set_rt_warn_min'), hard = ah.settings.num('ctxbudget.set_rt_hard_min');
+  if (!(warn > 0) && !(hard > 0)) return null;
+  var home = ah.home();
+  if (!home) return null;
+  var dir = cb.c('ctxbudget.state_root') + '/' + cb.c('ctxbudget.latch_dir'), rel = function (ext) { return dir + '/' + tag + ext; };
+  var started = Number(ah.state.readText(rel(cb.c('ctxbudget.fresh_rt_started_ext'))));
+  if (!(isFinite(started) && started > 0)) {
+    try { ah.state.op(home, 'create', rel(cb.c('ctxbudget.fresh_rt_started_ext')), String(now)); } catch (e) { /* best effort: the next call stamps it */ }
+    return null;
+  }
+  var min = Math.floor((now - started) / cb.n('ctxbudget.fresh_rt_ms_per_min'));
+  var tier = hard > 0 && min >= hard ? 'hard' : warn > 0 && min >= warn ? 'warn' : null;
+  if (tier === null) return null;
+  var marker = rel(tier === 'hard' ? cb.c('ctxbudget.fresh_rt_hard_ext') : cb.c('ctxbudget.fresh_rt_warn_ext'));
+  if (!ah.state.op(home, 'create', marker, String(now))) return null;
+  ah.metric('fresh_rt_fired', ['tier', tier]);
+  var out;
+  if (tier === 'hard') out = cb.childFire(cb.r('ctxbudget.fresh_rt_what_hard', { min: min, cap: hard }), p, cb.expectedHandoverPath(p));
+  else out = text.message('warn', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.fresh_rt_what_warn', { min: min, cap: warn }), why: cb.c('ctxbudget.fresh_rt_why'), instead: cb.c('ctxbudget.fresh_rt_instead_warn') });
+  return { advisory: text.advisoryJson(event, out) };
+}
+
 function decide(p, opts, event) {
   if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on')) return 'allow';
   if (p === null || typeof p !== 'object' || ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return 'allow';
@@ -190,6 +216,7 @@ function decide(p, opts, event) {
   if (!tag) return 'allow';
   var latch = cb.readLatch(tag), now = ah.clock.now();
   if (latch.fired === true) return fpBlock(p, cfg);
+  if (cb.childWorkspace()) { var rt = fpRuntime(p, tag, event, now); if (rt !== null) return rt; }
   var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
   try { ah.state.writeAtomic(fpStampRel(tag), String(now)); } catch (e) { /* best effort: the next call evaluates again */ }

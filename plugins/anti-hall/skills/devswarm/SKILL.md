@@ -298,6 +298,8 @@ tasks into one workspace, but only **before** that workspace reports done. After
 - **Fails open.** No summary, no row for the target, an unreadable HEAD, a done report whose merge is not verified, or a child session: the send is allowed and counted (`workspace_reuse_unknown{why}`). Nothing is started and nothing is deleted by the guard. An owner `skip.json` entry for `workspace-reuse-guard` lifts it.
 - **Closing.** Archive the workspace (the checkout is removed only when it is clean and pushed; the branch stays until it is merged and pruned). Auto-archive does this for a done, merged, clean workspace.
 
+Long-running workspaces: a child session is timed from its first tool call. At `devswarm.runtimeCap.warnMin` minutes (default 180) it is told to wrap up; at `devswarm.runtimeCap.hardMin` (default 360) it gets the finish order (handover, report DONE, stop) and a fresh workspace replaces it. Each notice comes once, nothing is killed or blocked, and 0 turns a tier off.
+
 ## Auto-archive and prune (v0.108.0; needs DevSwarm >= 2.5.3)
 
 Close on done (GH #1129, `devswarm.autoArchive.onDone`, on by default): a workspace that is done, merged and clean, with no unread mail, running work or open turn and not being viewed, is archived right away instead of after the idle wait; one with no activity signal is still left alone. The archive notice names the merged branch to prune (`git branch -d <branch>`); the branch is never deleted for you. A workspace that is done but unmerged or dirty is never archived: the Primary gets a stuck-done nag that moves from advice to a "Do now:" order after `devswarm_act.nag_stuck_order_after` nags.
