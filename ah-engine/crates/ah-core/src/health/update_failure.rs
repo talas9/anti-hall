@@ -75,7 +75,8 @@ pub fn add_reason(summary: &mut Value) {
 }
 
 fn add_reason_from(summary: &mut Value, rec: Option<Value>) {
-    let Some(r) = rec else { return };
+    // a hold (`"hold": true`: the updater kept the pinned engine on purpose) is no failure: the record stays for the backoff only
+    let Some(r) = rec.filter(|r| r["hold"] != true) else { return };
     let kind = defaults::text("update_failure.kind");
     let count = r["count"].as_u64().unwrap_or(1);
     let ms = |k: &str| r[k].as_u64().map(|s| s.saturating_mul(1000));
@@ -161,5 +162,9 @@ mod tests {
         let mut none = json!({"degraded": false, "reasons": []});
         add_reason_from(&mut none, None);
         assert_eq!(none["degraded"], false);
+        let mut held = Value::Object(subject("0.3.9"));
+        held["hold"] = json!(true);
+        add_reason_from(&mut none, Some(held));
+        assert_eq!(none["degraded"], false, "a hold record is no failure");
     }
 }
