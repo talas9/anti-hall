@@ -537,7 +537,9 @@ const SECTIONS: &str = "# H\n\n## Situation\nlong story\n\n## Next action\nRUN-T
 
 /// The session's own transcript: one row older than any handover, no work after it (so the handover is fresh), or a counted write after it.
 fn resume_transcript(e: &Env, work_after: bool) -> PathBuf {
-    let mut rows = vec![serde_json::json!({"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"content": [{"type": "text", "text": "x"}]}}).to_string()];
+    let mut rows = vec![
+        serde_json::json!({"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"content": [{"type": "text", "text": "x"}]}}).to_string(),
+    ];
     if work_after {
         let input = serde_json::json!({"file_path": e.dir.join("repo/b.js"), "content": "work after the handover"});
         rows.push(serde_json::json!({"type": "assistant", "timestamp": "2099-01-01T00:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "tu_1", "name": "Write", "input": input}]}}).to_string());
@@ -574,7 +576,8 @@ fn a_transcript_of_an_unreadable_format_still_resumes_the_own_handover_inline() 
     let r = repo(&e);
     write_handover(&r, "sess-1", SECTIONS);
     let t = e.dir.join("rollout.jsonl");
-    std::fs::write(&t, "{\"timestamp\":\"2020-01-01T00:00:00.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"shell\"}}\n").unwrap();
+    std::fs::write(&t, "{\"timestamp\":\"2020-01-01T00:00:00.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"shell\"}}\n")
+        .unwrap();
     let p = serde_json::json!({"session_id": "sess-1", "cwd": r, "hook_event_name": "SessionStart", "source": "compact", "transcript_path": t}).to_string();
     let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
     assert_eq!((code, err.as_str()), (0, ""));
@@ -610,8 +613,15 @@ fn a_stale_or_foreign_handover_is_one_reference_line() {
         let (code, out, err) = e.run("SessionStart", "handover-resume", true, &p, &[]);
         assert_eq!((code, err.as_str()), (0, ""), "{name}");
         assert!(out.contains(&*h.to_string_lossy()) && out.contains("stale/other session, reference only"), "{name}: {out}");
-        assert!(!out.contains("RUN-THE-NEXT-THING") && !out.contains("RULE-NEVER-FORCE-PUSH") && !out.contains("supersedes") && !out.contains("READ-BACK"), "{name}: {out}");
-        assert!(!e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists() && !e.dir.join("home/.anti-hall/handover-resume-state-sess-2.json").exists(), "{name}: no verification marker");
+        assert!(
+            !out.contains("RUN-THE-NEXT-THING") && !out.contains("RULE-NEVER-FORCE-PUSH") && !out.contains("supersedes") && !out.contains("READ-BACK"),
+            "{name}: {out}"
+        );
+        assert!(
+            !e.dir.join("home/.anti-hall/handover-resume-state-sess-1.json").exists()
+                && !e.dir.join("home/.anti-hall/handover-resume-state-sess-2.json").exists(),
+            "{name}: no verification marker"
+        );
     }
 }
 
