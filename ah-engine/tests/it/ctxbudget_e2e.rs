@@ -528,7 +528,8 @@ fn the_statusline_writer_replaces_a_hook_reading_at_once() {
     let mut ch = c.spawn().unwrap();
     let input = serde_json::json!({"session_id":"e2e","context_window":{"used_percentage":50.5,"used_tokens":505_000,"max_tokens":1_000_000}}).to_string();
     ch.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    ch.wait_with_output().unwrap();
+    let out = ch.wait_with_output().unwrap();
+    assert!(out.status.success(), "the statusline child failed ({:?}): {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
     let v = read_pct(&e).unwrap();
     assert_eq!((v["pct"].as_f64(), v["maxTokens"].as_u64(), v.get("source")), (Some(50.5), Some(1_000_000), None), "{v}");
 }

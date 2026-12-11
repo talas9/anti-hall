@@ -523,8 +523,29 @@ fn a_disabled_install_reads_no_transcript() {
     assert_eq!(decide.matches("tailLines").count(), 1, "decide reads the tail more than once");
     // the cheap gate (the stored context reading) runs before the tail is read: a Stop under the threshold reads no transcript
     assert!(decide.find("arUnderThreshold(").unwrap() < decide.find("tailLines").unwrap(), "the cheap context gate must precede the tail read");
+    assert!(enabled < decide.find("arUnderThreshold(").unwrap(), "the cheap gate runs before the enabled test");
+    // the gate may stat the transcript (its mtime dates the stored reading) but never reads its content
     let gate = body("function arUnderThreshold(", "\n}\n");
-    assert!(!gate.contains("tailLines") && !gate.contains("transcript_path") && gate.contains("cheapReading"), "the cheap gate reads the transcript");
+    assert!(gate.contains("cheapReading"), "the cheap gate no longer uses the stored reading");
+    for read in [
+        "tailLines",
+        "tailHasAny",
+        "readTail",
+        "readEnd",
+        "readText",
+        "readRange",
+        "readHead",
+        "readFileSync",
+        "rangeSha",
+        "fs.sha",
+        "getContextPct",
+        "estimate(",
+        "arHeadless(",
+    ] {
+        assert!(!gate.contains(read), "the cheap gate reads the transcript's content (`{read}`)");
+    }
+    let fs_calls: Vec<&str> = gate.match_indices("ah.fs.").map(|(i, _)| &gate[i..]).collect();
+    assert!(fs_calls.iter().all(|c| c.starts_with("ah.fs.mtimeMs(")), "the cheap gate touches the transcript beyond its mtime");
     let request = body("function arRequest(", "\n}\n");
     assert!(request.starts_with("function arRequest(p, tp, lines)") && !request.contains("tailLines"), "arRequest reads its own tail");
     let headless = decide.find("arHeadless(").unwrap();

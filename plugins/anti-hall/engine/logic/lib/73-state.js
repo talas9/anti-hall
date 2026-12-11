@@ -452,9 +452,15 @@ var cb = {
   },
   // `getContextPct(transcriptPath, env, {home, sessionId})`: {pct, used, max, source, estimated, windowKnown, windowLabel} or null.
   // `tp` is the path to open (a relative payload path joined to the hook's directory by the caller, hookProc.open), so it is read as
-  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded.
-  getContextPct: function (tp, sessionId, writes) {
+  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded. `opts.fromTranscript` measures from the
+  // transcript first (a caller that already found the stored reading may be one turn old); the stored reading answers only when that
+  // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
+  getContextPct: function (tp, sessionId, writes, opts) {
     var tag = cb.tagFromSessionId(sessionId);
+    if (opts && opts.fromTranscript === true) {
+      var measured = cb.estimate(tp, tag, writes);
+      if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
+    }
     if (tag) {
       var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
       if (stored) return { pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null };
