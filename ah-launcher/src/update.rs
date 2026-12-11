@@ -1233,6 +1233,23 @@ impl U<'_> {
         }
     }
 
+    /// May a lock someone else holds be taken over? With a holder token (`<pid> <nonce>`): only when that pid is gone. Without one
+    /// (an older holder): after `updater.stale_lock_s`, as before.
+    fn lock_is_stale(&self) -> bool {
+        let holder = self
+            .lock_token()
+            .and_then(|t| fs::read_to_string(t).ok())
+            .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok());
+        match holder {
+            Some(pid) => !crate::integrity::alive(pid),
+            None => fs::metadata(&self.lockdir)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|a| a.as_secs() > self.c.stale_lock_s),
+        }
+    }
+
     /// Release (or clear a stale) update lock: its holder token, then the directory.
     fn drop_lock(&self) -> bool {
         if let Some(t) = self.lock_token() {
@@ -1565,11 +1582,7 @@ impl U<'_> {
         }
         // ---- one update at a time; a lock older than stale_lock_s is stale
         if fs::create_dir(&self.lockdir).is_err() {
-            let old = fs::metadata(&self.lockdir)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|a| a.as_secs() > self.c.stale_lock_s);
+            let old = self.lock_is_stale();
             if !(old && self.drop_lock() && fs::create_dir(&self.lockdir).is_ok()) {
                 let l = self.lockdir.display().to_string();
                 return self.fail("msg.updater_another_running", &[("lock", &l)]);
