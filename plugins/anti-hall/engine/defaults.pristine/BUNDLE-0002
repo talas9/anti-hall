@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	68014	fb0d8583dbf9840fab28c1ed06ee4f66088c0b2eaa9be2e0ac1fda8465d88bd0
+ctxbudget.toml	68327	f723aea3d350a9daf1d62857a53cbd8f378330ec348e4c74a268ca68ea87a84d
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -982,6 +982,10 @@ value = "context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{c
 [ctxbudget.ah_what_tokens_point]
 doc = "The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands."
 value = "context is ~{usedK}K tokens, at this session's handover point ({k}K = the {point}K compaction point minus a {gap}K gap): write a handover now."
+
+[ctxbudget.ah_instead_tokens_point]
+doc = "The step that clears the compaction-point token trigger (the instead text of ctxbudget.ah_what_tokens_point): save the handover, then the context can be cleared."
+value = "write the session handover now, following the anti-hall handover skill, then reset the context."
 
 [ctxbudget.ah_ceiling]
 doc = "The ceiling clause of the token fire line; {k} is the ceiling in thousands."

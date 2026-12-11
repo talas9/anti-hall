@@ -44,6 +44,7 @@ value = [
   { id = "command.hostcmd_interrupt", setting = "", tier = "skill", source = "command.msg_hostcmd_interrupt_what" },
   { id = "ctxbudget.lc", setting = "", tier = "skill", source = "ctxbudget.lc_what" },
   { id = "ctxbudget.ah_tokens", setting = "", tier = "skill", source = "ctxbudget.ah_what_tokens" },
+  { id = "ctxbudget.ah_tokens_point", setting = "", tier = "skill", source = "ctxbudget.ah_what_tokens_point" },
   { id = "ctxbudget.ah_pct", setting = "", tier = "skill", source = "ctxbudget.ah_what_pct" },
   { id = "ctxbudget.ah_workspace", setting = "", tier = "skill", source = "ctxbudget.ah_what_workspace" },
   { id = "ctxbudget.ah_nag", setting = "", tier = "skill", source = "ctxbudget.ah_nag_what" },
