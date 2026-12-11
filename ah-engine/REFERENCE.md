@@ -390,6 +390,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `auto-rotate` | Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct) or at or above the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. A child workspace (DevSwarm or Orca, Claude or Codex) is never rotated in place: the same thresholds give it the finish order (handover, report DONE, a fresh workspace replaces it; GH #1356). Writes nothing otherwise; on by default. |
 | `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing. |
 | `fresh-pretool` | PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356). Reads only the context file and the latch, rate-limited; over the shared threshold a child gets its finish order and an Orca chat Primary its handover order, once per arm; past the hard ceiling a child may only read, commit and push, write its handover and report DONE. |
+| `workspace-reuse-guard` | Holds a send that carries new work to a workspace whose task is done and merged (or archived); allows replies to its own questions and any send whose done state is unknown. |
 | `compact-advice-guard` | Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently. |
 | `version-alert` | SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh. |
 | `devswarm-version` | SessionStart advisory: the DevSwarm CLI differs from the verified version (including patch releases); a stale cache requests the native refresh and read-only dependency probe. |
@@ -3266,7 +3267,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PostToolUse` | `15 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PreToolUse` | `38 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PreToolUse` | `39 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `21 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
@@ -3278,7 +3279,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `7 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PreToolUse` | `22 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PreToolUse` | `23 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `21 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `14 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
@@ -3574,7 +3575,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `213 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `214 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -6319,6 +6320,36 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.todo_factor` | `64` |  |  | Per level of expand_depth, how many heredoc bodies and substitutions one command line may queue to be scanned as code before the scan stops (a bound on work). |
 | `push_cadence.wrapper_words` | `xargs` |  |  | Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar. |
 
+### workspace_reuse.toml / workspace_reuse
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `workspace_reuse.child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which never sends work to a workspace. |
+| `workspace_reuse.flag_eq` | `=` |  |  | The character that joins a flag and its value in one word. |
+| `workspace_reuse.flag_prefix` | `-` |  |  | The character every flag starts with; a word that starts with it is never taken for a flag's value. |
+| `workspace_reuse.git_commondir_file` | `commondir` |  |  | Name of the file in a linked checkout's git directory that points to the shared git directory (relative to it). |
+| `workspace_reuse.git_file` | `.git` |  |  | Name of the file or directory in a checkout that holds its git data. |
+| `workspace_reuse.git_gitdir_prefix` | `gitdir:` |  |  | Start of the line in a linked checkout's .git file that names its git directory. |
+| `workspace_reuse.git_head_file` | `HEAD` |  |  | Name of the file in a git directory that names the checked-out commit or branch. |
+| `workspace_reuse.git_packed_refs_file` | `packed-refs` |  |  | Name of the file in a git directory that lists packed refs. |
+| `workspace_reuse.git_read_max` | `4194304` |  | bytes | Largest part of a git file (HEAD, a ref, packed-refs) read, in bytes; a larger file reads as unknown. |
+| `workspace_reuse.git_ref_prefix` | `ref:` |  |  | Start of the HEAD line that names a branch ref instead of a commit. |
+| `workspace_reuse.git_sha_re` | `^[0-9a-f]{40}([0-9a-f]{24})?$` |  |  | A full commit id (hex, 40 or 64 characters). |
+| `workspace_reuse.guard_name` | `workspace-reuse-guard` |  |  | The guard id this check answers to in skip.json and in messages. |
+| `workspace_reuse.id_extra_chars` | `._-:` |  |  | Characters besides ASCII letters and digits that a workspace id or handle may contain; a target with any other character is not looked up. |
+| `workspace_reuse.max_commands` | `64` |  |  | Most simple commands of one Bash call read for a send; the rest are not read (and the call is allowed). |
+| `workspace_reuse.metric_archived_reason` | `archived` |  |  | Label value of the blocked-send metric for an archived workspace. |
+| `workspace_reuse.metric_blocked_reason` | `done_merged` |  |  | Label value of the blocked-send metric for a done and merged workspace. |
+| `workspace_reuse.msg_block_instead` | `close it (archive it; it is clean and pushed), then start a fresh workspace f...` |  |  | The action line of a hold: the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after. |
+| `workspace_reuse.msg_block_what` | `{target} is a finished workspace ({why}): its task is done, so it is not reus...` |  |  | The hold on a send of new work to a done workspace. Placeholders: {target}, {why}. |
+| `workspace_reuse.send_sets` | `mesh, send, devswarm, send, orchestration, send, orchestration, dispatch` |  |  | Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration send and dispatch verbs. |
+| `workspace_reuse.summary` | `Holds a send that carries new work to a workspace whose task is done and merg...` |  |  | One-line description of the workspace-reuse-guard check in the generated reference. |
+| `workspace_reuse.summary_ext` | `.json` |  |  | File extension of the Primary's mesh summary. |
+| `workspace_reuse.sw_main` | `6 entries` |  |  | Switch guards.workspaceNoReuse (default on): hold a send of new work to a workspace whose task is done and merged, or that is archived. The owner's skip.json entry for guard_name also lifts it. |
+| `workspace_reuse.target_flags` | `--to, --worktree, --terminal` |  |  | Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed. |
+| `workspace_reuse.why_archived` | `archived` |  |  | The {why} of a hold on an archived workspace. |
+| `workspace_reuse.why_done_merged` | `done and merged at its current HEAD` |  |  | The {why} of a hold on a done and merged workspace. |
+
 ### advisory.toml / advisory
 
 | Key | Default | Env override | Unit | What it is |
@@ -7452,7 +7483,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `490 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `492 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9632,7 +9663,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.check_scope` | `(function () {\n{source}\n;return typeof {entry} === 'function' ? {entry} : u...` |  |  | How a check's own files (its includes, then its script, joined by newlines) are evaluated in the one context a worker thread shares between all checks: as the body of a function, so the check's top-level declarations (its entry and helpers) stay private to it while the lib files are evaluated once per thread. The value it evaluates to must be the check's entry function. Placeholders: {entry} (script.entry), {source}. Measured 2026-10-09 (DECISIONS.md 1.111, one thread, the 16 shipped scripts): a context per check held 3.3 MB of interpreter heap (about 150 KB per check for the intrinsics, host bindings and lib files again), one shared context 1.0 MB. |
 | `script.cut_at_request_deadline` | `1` | `AH_ENGINE_SCRIPT_CUT_AT_DEADLINE` |  | 1 = a scripted check still running when its request's client stops waiting (client.deadline_ms minus daemon.reply_slack_ms) is interrupted there, and a check not yet started by then is not started: each such entry takes its check's failure policy while the entries answered in time keep the engine's answer, so a loaded machine costs single checks instead of the whole event (before, the reply came after the client had given up). Not counted as a script error. A check whose failure mode is closed (script.failure_mode_by_check) keeps only its own limit on a guard event. 0 = the checks run to their own limits whatever the client's deadline (the Node parity harness sets AH_ENGINE_SCRIPT_CUT_AT_DEADLINE=0 so its daemon answers every case, however loaded the machine). |
 | `script.enabled` | `1` | `AH_ENGINE_SCRIPT` |  | 1: a check whose script exists runs the script instead of its compiled port; 0: the compiled port always runs (the parity baseline). |
-| `script.engine_only_checks` | `92 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
+| `script.engine_only_checks` | `93 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
 | `script.entry` | `decide` |  |  | Global function a check script defines; it is called with the hook payload and returns the verdict. |
 | `script.exec_max_calls` | `64` |  |  | Most `ah.exec` runs one script call may start; past it the call answers null. |
 | `script.exec_output_max_bytes` | `4194304` |  | bytes | Largest stdout (and, separately, stderr) `ah.exec` hands back; the rest is cut and `truncated` is set. |
@@ -10071,7 +10102,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `512 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `514 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `25 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -11673,6 +11704,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.nag_pending_file` | `dsact.nag.pending` |  |  | Nag messages waiting for the Primary's next prompt (the realtime advisory channel delivers and clears them), in the engine state directory. |
 | `devswarm_act.nag_resolved` | `resolved` |  |  | The telemetry action word for a nagged workspace that was archived or closed afterwards (the nag worked). |
 | `devswarm_act.nag_state_file` | `dsact.nag` |  |  | Per-workspace nag state (last nag, last HEAD, cycles) and the rolling send times, in the engine state directory. |
+| `devswarm_act.nag_stuck_digest_text` | `still not closed: workspace "{label}" ({id}) is done but {why}; idle {idle}m.` |  |  | Repeat advice about a stuck done workspace (the first repeats). Placeholders as nag_stuck_edge_text. |
+| `devswarm_act.nag_stuck_edge_text` | `workspace "{label}" ({id}) reported done but is not closed: {why}; idle {idle...` |  |  | Advice to the Primary about a workspace that reported done but is not finished: its branch is not merged (or its checkout is not clean). Nothing is archived or deleted for such a workspace. Placeholders: {label}, {id}, {why}, {idle}. |
+| `devswarm_act.nag_stuck_order_after` | `2` |  |  | Nags about one stuck done workspace at one HEAD that go as advice before the next one is the order (nag_stuck_order_text). |
+| `devswarm_act.nag_stuck_order_text` | `Do now: finish or close workspace "{label}" ({id}); it is done but {why}, idl...` |  |  | The order about a stuck done workspace once the advice was ignored for nag_stuck_order_after nags at one HEAD. Placeholders as nag_stuck_edge_text. |
+| `devswarm_act.nag_stuck_why_dirty` | `its checkout has uncommitted or unpushed work` |  |  | The {why} of a stuck done workspace whose checkout has uncommitted or unpushed work. |
+| `devswarm_act.nag_stuck_why_unmerged` | `its branch is not merged` |  |  | The {why} of a stuck done workspace whose branch is not merged. |
 | `devswarm_act.node_archive_log` | `.anti-hall/logs/devswarm-auto-archive.ndjson` |  |  | Node's auto-archive NDJSON log, relative to the home directory; the witness compares against what Node would have appended. |
 | `devswarm_act.node_archived_state` | `.anti-hall/devswarm/auto-archived.json` |  |  | Node's durable gate-(h) file, relative to the home directory; the engine reads it so a workspace Node archived at a HEAD is never archived again at that HEAD. |
 | `devswarm_act.origins` | `automatic, owner` |  |  | The origin words in this order: automatic, owner. |
@@ -11689,6 +11726,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.poll_ms` | `10` |  |  | How often the runner checks whether its child has exited while waiting for the timeout. |
 | `devswarm_act.poll_slow_ms` | `250` |  | ms | How often the runner checks a call that has run longer than devswarm_act.poll_fast_ms. The longest a finished long poll waits to be noticed; a hundred checks a second per running drain was most of an idle daemon's wake-ups. |
 | `devswarm_act.probe_timeout_ms` | `8000` |  |  | Bound of the `--version` capability probe. |
+| `devswarm_act.prune_hint` | `its branch is merged: prune it with `git branch -d {branch}` (the safe delete...` |  |  | Text appended to the Primary's notice of an auto-archive that was made on a merged branch: the branch is merged, so the local copy is deleted with the safe delete (it refuses an unmerged branch). Placeholder: {branch}. Empty = no hint. |
 | `devswarm_act.prune_kind` | `prune-delete` |  |  | The `action` word of a delete in the prune log. |
 | `devswarm_act.prune_log` | `.anti-hall/logs/devswarm-prune.ndjson` |  |  | Node's prune NDJSON log, relative to the home directory (one line per delete, same fields). |
 | `devswarm_act.pruned_dir` | `.anti-hall/devswarm/pruned` |  |  | Where a deleted workspace's tombstone `<id>.json` goes, relative to the home directory (anti-hall side only; no store row is deleted). |
@@ -11708,6 +11746,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.set_nag_hourly_cap` | `8 entries` |  |  | Most nag messages sent to the Primary in any rolling hour. |
 | `devswarm_act.set_nudge_cooldown_sec` | `8 entries` |  |  | Seconds between two pokes of one workspace. Node: devswarm.nudgeCooldownSec. |
 | `devswarm_act.set_nudge_max_attempts` | `8 entries` |  |  | Pokes before a stale workspace is escalated. Node: devswarm.nudgeMaxAttempts. |
+| `devswarm_act.set_on_done` | `6 entries` |  |  | Close on done (GH #1129): a workspace that is done, merged and clean, has no unread mail, no running background work and no open work turn, and is not being viewed, is archived right away: the idle-time part of the idle gate (set_idle_min) is dropped for it. A workspace with no activity signal at all is still left alone. A workspace that is done but not merged, or not clean, is never archived; it gets the stuck-done nag (nag_stuck_*) instead. Node: devswarm.autoArchive.onDone. |
 | `devswarm_act.shadow_file` | `dsact.shadow` |  |  | NDJSON of the witness comparison: what the engine did and what Node would have done, per trigger (state directory). |
 | `devswarm_act.trigger_words` | `event, sweep` |  |  | What started an attempt, in this order: event, sweep. |
 | `devswarm_act.type_bool` | `bool` |  |  | The `type` word of a boolean setting entry in this file. |
@@ -17833,6 +17872,9 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `push_cadence_pr_size` | counter | calls | bucket | PRs opened with gh pr create by their changed non-test lines (label bucket: le_<bound> or gt_<last bound> of size_buckets). |
 | `push_cadence_push` | counter | calls | kind | Pushes the push-cadence check saw, by kind (counted = to a branch with an open PR, no_pr = no open PR, exempt). |
 | `push_cadence_warned` | counter | calls | rule | Warnings the push-cadence check gave, by rule (per_pr, gap, branch_rate, pr_size). |
+| `workspace_reuse_blocked` | counter | calls | reason | Sends the workspace-reuse-guard held, by reason (done_merged = the task is done and merged at the checkout's HEAD, archived = the workspace is archived). |
+| `workspace_reuse_reply_allowed` | counter | calls |  | Sends to a done workspace that were let through because they answer a question it asked. |
+| `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |

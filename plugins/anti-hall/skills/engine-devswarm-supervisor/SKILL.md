@@ -27,6 +27,7 @@ Supervisor sweep: auto-archive, pokes, app sync, retention, reconcile, housekeep
 - `devswarm.nag.hourlyCap` = 4: Most nag messages sent to the Primary in any rolling hour
 - `devswarm.nudgeCooldownSec` = 120: Cooldown (sec) between supervisor nudges
 - `devswarm.nudgeMaxAttempts` = 2: Max nudge attempts before escalation
+- `devswarm.autoArchive.onDone` = true: Close on done (GH #1129): a workspace that is done, merged and clean, with no unread mail, no...
 - `devswarm.appSync` = true: Supervisor app-DB sync: apply the DevSwarm app database (archive state, names, drift) every tick
 - `devswarm.childGateRetentionDays` = 14: Days a per-session child-gate state file is kept before the housekeeping/doctor sweep removes it
 - `devswarm_sup.dryRun.retention` = false: Retention dry run (writes nothing)

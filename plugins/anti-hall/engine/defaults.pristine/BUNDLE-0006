@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	107041	5728d4d8b99e273f1f867270fe6678ef409ab112b257ea52834722b389a6a99a
+dispatch.toml	107243	c92ff3dcf2298acb72b743e4c7abba5e2e5f89090fcb4e5eda735adddec99223
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -645,6 +645,7 @@ value = [
   { id = "coordinator-work-guard", matcher = "Bash", timeout = 10, check = "coordinator-work-guard" },
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
+  { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
   { id = "merge-gate", matcher = "Bash", timeout = 10, check = "merge-gate" },
   { id = "scan-throttle", matcher = "Bash", timeout = 10, check = "scan-throttle" },
   { id = "api-guard", matcher = "Write|Edit|MultiEdit|Bash", timeout = 45, check = "api-guard" },
@@ -783,6 +784,7 @@ value = [
   { id = "command-guard", matcher = "Bash", timeout = 10, check = "command" },
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
+  { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
   { id = "merge-gate", matcher = "Bash", timeout = 10, check = "merge-gate" },
   { id = "compact-declaration-guard", matcher = "Bash", timeout = 10, check = "compact-declaration-guard" },
   { id = "orch-on-spawn", matcher = "^(?:collaboration)?spawn_agent$", timeout = 10, check = "orch-on-spawn" },

@@ -78,7 +78,7 @@ const ORCH_HEADER =
   'ORCHESTRATION DISCIPLINE (always apply; the main thread is a coordinator, not a worker):';
 
 const ORCH_DEVSWARM_PRIMARY =
-  '  W. DEVSWARM PRIMARY — WORKSPACE IS THE TOP FAN-OUT TIER: a feature/fix/deploy (workspace-scale: owns a branch, spans many files/commits, runs to done) = a CHILD WORKSPACE, NOT a subagent. Spawn it: `node scripts/devswarm.js spawn <branch> -p "<brief>"`. Bounded work inside your OWN branch -> subagent (rules A-N). Handing workspace-scale work to a subagent leaves it off the parent task list and unsupervised.';
+  '  W. DEVSWARM PRIMARY — WORKSPACE IS THE TOP FAN-OUT TIER: a feature/fix/deploy (workspace-scale: owns a branch, spans many files/commits, runs to done) = a CHILD WORKSPACE, NOT a subagent. Spawn it: `node scripts/devswarm.js spawn <branch> -p "<brief>"`. Bounded work inside your OWN branch -> subagent (rules A-N). Handing workspace-scale work to a subagent leaves it off the parent task list and unsupervised. NEVER REUSE A WORKSPACE once its task is done: close it (archive it; it is clean and pushed) and start a fresh workspace for the next task. Related tasks are folded into ONE workspace BEFORE it is done, never after; a send of new work to a done and merged workspace is held (guards.workspaceNoReuse).';
 
 const ORCH_LINES = [
   '  A. COMMAND DELEGATION (TOP RULE): NEVER run verbose/long/state-changing commands (build, test, deploy, push, pull, install, migrate, dumps, bulk scripts) OR broad reads/Grep/Glob/code-nav searches (git grep, find, rg, ag, multi-file sweeps) inline. ALWAYS delegate to a subagent that returns a tight summary. Raw output bloats the orchestrator and INDUCES HALLUCINATION - the failure this plugin prevents.',

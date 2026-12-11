@@ -1,0 +1,123 @@
+# ah-engine shipped defaults for the "workspace-reuse-guard" check (GH #1129): PreToolUse on Bash. A Primary never reuses a workspace
+# once its task is done: a send that carries new work to a workspace whose task is done and merged (or that is archived) is held, and
+# the order says to close it and start a fresh one. Consolidating related tasks into one workspace BEFORE it is done is allowed, a reply to
+# a question the workspace asked is allowed, and an unknown done state (no summary, no HEAD, a target no row names) is allowed and
+# counted. Format: see the header of engine.toml. Done state is read from files only (the Primary's mesh summary and the checkout's
+# git files); no process is started from the hook.
+
+[workspace_reuse.summary]
+doc = "One-line description of the workspace-reuse-guard check in the generated reference."
+value = "Holds a send that carries new work to a workspace whose task is done and merged (or archived); allows replies to its own questions and any send whose done state is unknown."
+
+[workspace_reuse.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "workspace-reuse-guard"
+
+[workspace_reuse.sw_main]
+doc = "Switch guards.workspaceNoReuse (default on): hold a send of new work to a workspace whose task is done and merged, or that is archived. The owner's skip.json entry for guard_name also lifts it."
+value = { section = "guards", key = "workspaceNoReuse", env = "ANTIHALL_WORKSPACE_NO_REUSE", aliases = [], option = "", default = true }
+
+[workspace_reuse.send_sets]
+doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration send and dispatch verbs."
+value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
+
+[workspace_reuse.target_flags]
+doc = "Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed."
+value = ["--to", "--worktree", "--terminal"]
+
+[workspace_reuse.flag_eq]
+doc = "The character that joins a flag and its value in one word."
+value = "="
+
+[workspace_reuse.flag_prefix]
+doc = "The character every flag starts with; a word that starts with it is never taken for a flag's value."
+value = "-"
+
+[workspace_reuse.child_env]
+doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which never sends work to a workspace."
+value = "DEVSWARM_SOURCE_BRANCH"
+
+[workspace_reuse.id_extra_chars]
+doc = "Characters besides ASCII letters and digits that a workspace id or handle may contain; a target with any other character is not looked up."
+value = "._-:"
+
+[workspace_reuse.summary_ext]
+doc = "File extension of the Primary's mesh summary."
+value = ".json"
+
+[workspace_reuse.max_commands]
+doc = "Most simple commands of one Bash call read for a send; the rest are not read (and the call is allowed)."
+value = 64
+min = 1
+max = 10000
+
+[workspace_reuse.git_file]
+doc = "Name of the file or directory in a checkout that holds its git data."
+value = ".git"
+
+[workspace_reuse.git_head_file]
+doc = "Name of the file in a git directory that names the checked-out commit or branch."
+value = "HEAD"
+
+[workspace_reuse.git_commondir_file]
+doc = "Name of the file in a linked checkout's git directory that points to the shared git directory (relative to it)."
+value = "commondir"
+
+[workspace_reuse.git_packed_refs_file]
+doc = "Name of the file in a git directory that lists packed refs."
+value = "packed-refs"
+
+[workspace_reuse.git_gitdir_prefix]
+doc = "Start of the line in a linked checkout's .git file that names its git directory."
+value = "gitdir:"
+
+[workspace_reuse.git_ref_prefix]
+doc = "Start of the HEAD line that names a branch ref instead of a commit."
+value = "ref:"
+
+[workspace_reuse.git_sha_re]
+doc = "A full commit id (hex, 40 or 64 characters)."
+value = '^[0-9a-f]{40}([0-9a-f]{24})?$'
+
+[workspace_reuse.git_read_max]
+doc = "Largest part of a git file (HEAD, a ref, packed-refs) read, in bytes; a larger file reads as unknown."
+value = 4194304
+min = 1024
+max = 134217728
+unit = "bytes"
+
+[workspace_reuse.metric_blocked_reason]
+doc = "Label value of the blocked-send metric for a done and merged workspace."
+value = "done_merged"
+
+[workspace_reuse.metric_archived_reason]
+doc = "Label value of the blocked-send metric for an archived workspace."
+value = "archived"
+
+[metric.workspace_reuse_blocked]
+doc = "Sends the workspace-reuse-guard held, by reason (done_merged = the task is done and merged at the checkout's HEAD, archived = the workspace is archived)."
+value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[metric.workspace_reuse_unknown]
+doc = "Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[metric.workspace_reuse_reply_allowed]
+doc = "Sends to a done workspace that were let through because they answer a question it asked."
+value = { kind = "counter", unit = "calls", labels = [] }
+
+[workspace_reuse.msg_block_what]
+doc = "The hold on a send of new work to a done workspace. Placeholders: {target}, {why}."
+value = "{target} is a finished workspace ({why}): its task is done, so it is not reused for new work."
+
+[workspace_reuse.why_done_merged]
+doc = "The {why} of a hold on a done and merged workspace."
+value = "done and merged at its current HEAD"
+
+[workspace_reuse.why_archived]
+doc = "The {why} of a hold on an archived workspace."
+value = "archived"
+
+[workspace_reuse.msg_block_instead]
+doc = "The action line of a hold: the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after."
+value = "close it (archive it; it is clean and pushed), then start a fresh workspace for the new task. To add related work, do it before the workspace reports done. A reply to a question it asked is still allowed."

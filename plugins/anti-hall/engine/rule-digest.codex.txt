@@ -125,6 +125,7 @@ transcript_protect.sw	- transcript_protect.record_write: that write to the insta
 	- inbox_read.inbox: reading the raw DevSwarm inbox file directly is blocked.
 	- devswarm_comms.main: target "main" points back to this session.
 	- devswarm_comms.block: target "..." belongs to a DevSwarm workspace.
+workspace_reuse.sw_main	- workspace_reuse.block: ... is a finished workspace (...): its task is done, so it is not reused for new work.
 	- devswarm_comms.ok: target "..." is a live session; messaging is allowed.
 	- swarm_guard.rate: spawn limit reached (... in 60s, cap ...).
 	- swarm_guard.shared: another agent is already writing in this working tree.

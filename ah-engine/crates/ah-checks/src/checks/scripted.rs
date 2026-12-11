@@ -248,6 +248,10 @@ pub static CONTEXT_PCT_WRITER: Scripted = Scripted::new("context-pct-writer", "c
 /// file only, rate-limited) and a child's hard-ceiling block.
 pub static FRESH_PRETOOL: Scripted = Scripted::new("fresh-pretool", "ctxbudget.summary_fresh_pretool");
 
+/// `workspace-reuse-guard` (PreToolUse on Bash; Claude and Codex; engine-only; GH #1129): holds a send of new work to a workspace whose task is
+/// done and merged (or archived); fails open on any doubt.
+pub static WORKSPACE_REUSE_GUARD: Scripted = Scripted::new("workspace-reuse-guard", "workspace_reuse.summary");
+
 /// `auto-handover` (UserPromptSubmit).
 pub static AUTO_HANDOVER: Scripted = Scripted::new("auto-handover", "ctxbudget.summary_auto_handover");
 

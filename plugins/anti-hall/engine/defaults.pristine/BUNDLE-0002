@@ -1598,7 +1598,7 @@ value = { kind = "counter", unit = "calls", labels = ["tool"] }
 
 |AH-END
 |AH-ENTRY-0
-devswarm_act.toml	29792	ddfff8955729773367fcdcdfcf2eb8548c44eb717b2672172546fac834da0fcf
+devswarm_act.toml	32531	ee35d34f0758bd44f7592eeaa605cba4c015ee338d1f7827af99f6276b73786e
 # ah-engine shipped defaults for the DevSwarm action layer (src/dsact): the engine runs the hivecontrol actions Node used to run
 # (auto-archive, poke/escalate, on-demand archive/create/merge, owner-approved delete). Format: see the header of engine.toml.
 # The decision logic is the plugin script engine/logic/devswarm-act.js; the values below are Node's own (cited per key).
@@ -1780,6 +1780,10 @@ value = { type = "number", section = "devswarm", key = "autoArchive.idleMin", en
 doc = "Most auto-archives in one sweep. Node: devswarm.autoArchive.maxPerSweep."
 value = { type = "number", section = "devswarm", key = "autoArchive.maxPerSweep", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_MAX_PER_SWEEP", option = "devswarm_auto_archive_max_per_sweep", min = 1, max = 20, default = 3 }
 
+[devswarm_act.set_on_done]
+doc = "Close on done (GH #1129): a workspace that is done, merged and clean, has no unread mail, no running background work and no open work turn, and is not being viewed, is archived right away: the idle-time part of the idle gate (set_idle_min) is dropped for it. A workspace with no activity signal at all is still left alone. A workspace that is done but not merged, or not clean, is never archived; it gets the stuck-done nag (nag_stuck_*) instead. Node: devswarm.autoArchive.onDone."
+value = { type = "bool", section = "devswarm", key = "autoArchive.onDone", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_ON_DONE", option = "", default = true }
+
 [devswarm_act.set_ignore_pings]
 doc = "Whether the idle gate ignores the child's own wake/heartbeat/status turns. Node: devswarm.autoArchive.ignorePings."
 value = { type = "bool", section = "devswarm", key = "autoArchive.ignorePings", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_IGNORE_PINGS", option = "devswarm_auto_archive_ignore_pings", default = true }
@@ -1859,6 +1863,10 @@ value = ".anti-hall/devswarm/auto-archived.json"
 [devswarm_act.node_archive_log]
 doc = "Node's auto-archive NDJSON log, relative to the home directory; the witness compares against what Node would have appended."
 value = ".anti-hall/logs/devswarm-auto-archive.ndjson"
+
+[devswarm_act.prune_hint]
+doc = "Text appended to the Primary's notice of an auto-archive that was made on a merged branch: the branch is merged, so the local copy is deleted with the safe delete (it refuses an unmerged branch). Placeholder: {branch}. Empty = no hint."
+value = "its branch is merged: prune it with `git branch -d {branch}` (the safe delete; it refuses an unmerged branch)"
 
 [devswarm_act.undo_hint]
 doc = "Text appended to the Primary's notice of an auto-archive."
@@ -2087,6 +2095,32 @@ value = { type = "number", section = "devswarm", key = "nag.hourlyCap", env = "A
 [devswarm_act.nag_done_requires]
 doc = "What must hold for a workspace to count as done for the nag, all of them: merged (merge proof), pushed (its branch is pushed), validated (a done report bound to HEAD)."
 value = ["merged"]
+
+[devswarm_act.nag_stuck_edge_text]
+doc = "Advice to the Primary about a workspace that reported done but is not finished: its branch is not merged (or its checkout is not clean). Nothing is archived or deleted for such a workspace. Placeholders: {label}, {id}, {why}, {idle}."
+value = "workspace \"{label}\" ({id}) reported done but is not closed: {why}; idle {idle}m. Merge or push its work, then close it and start a fresh workspace for new work; it is never reused."
+
+[devswarm_act.nag_stuck_digest_text]
+doc = "Repeat advice about a stuck done workspace (the first repeats). Placeholders as nag_stuck_edge_text."
+value = "still not closed: workspace \"{label}\" ({id}) is done but {why}; idle {idle}m."
+
+[devswarm_act.nag_stuck_order_text]
+doc = "The order about a stuck done workspace once the advice was ignored for nag_stuck_order_after nags at one HEAD. Placeholders as nag_stuck_edge_text."
+value = "Do now: finish or close workspace \"{label}\" ({id}); it is done but {why}, idle {idle}m. Merge and push its work (or tell the owner why it cannot be), archive it and start a fresh workspace for anything new. Nothing is deleted for you."
+
+[devswarm_act.nag_stuck_order_after]
+doc = "Nags about one stuck done workspace at one HEAD that go as advice before the next one is the order (nag_stuck_order_text)."
+value = 2
+min = 1
+max = 1000
+
+[devswarm_act.nag_stuck_why_unmerged]
+doc = "The {why} of a stuck done workspace whose branch is not merged."
+value = "its branch is not merged"
+
+[devswarm_act.nag_stuck_why_dirty]
+doc = "The {why} of a stuck done workspace whose checkout has uncommitted or unpushed work."
+value = "its checkout has uncommitted or unpushed work"
 
 [devswarm_act.nag_ignored_cycles]
 doc = "A workspace nagged this many times at one HEAD and still open is recorded as a mistake signal (the nag was ignored)."

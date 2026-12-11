@@ -204,3 +204,4 @@ mod task_stop_cost;
 mod task_stop_memo;
 mod tmp_leak;
 mod wakewatch_native;
+mod workspace_reuse;
