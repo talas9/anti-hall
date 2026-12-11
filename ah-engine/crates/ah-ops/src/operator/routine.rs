@@ -1787,7 +1787,8 @@ impl Run {
     /// after taking the lock, so a leftover from before the lock proves nothing.
     fn scratch_of(&self, parent: u32) -> bool {
         let dir = self.state.join(format!("{}{parent}", defaults::text("updater.tmp_prefix")));
-        let modified = |p: &Path| std::fs::symlink_metadata(p).and_then(|m| if m.is_dir() { m.modified() } else { Err(std::io::ErrorKind::NotADirectory.into()) });
+        let modified =
+            |p: &Path| std::fs::symlink_metadata(p).and_then(|m| if m.is_dir() { m.modified() } else { Err(std::io::ErrorKind::NotADirectory.into()) });
         matches!((modified(&dir), modified(&self.lock)), (Ok(made), Ok(lock)) if made >= lock)
     }
 

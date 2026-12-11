@@ -85,10 +85,8 @@ fn add_reason_from(summary: &mut Value, rec: Option<Value>) {
     let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
     let count = u("count").unwrap_or(1);
     let ms = |k: &str| u(k).map(|s| s.saturating_mul(1000));
-    let detail = defaults::render(
-        "health.update_failed_detail",
-        &[("target", &s("target")), ("phase", &s("phase")), ("state", &s("state")), ("detail", &s("detail"))],
-    );
+    let detail =
+        defaults::render("health.update_failed_detail", &[("target", &s("target")), ("phase", &s("phase")), ("state", &s("state")), ("detail", &s("detail"))]);
     let code = s("reason_code");
     let row = json!({"group": defaults::text("health.group_update"), "kind": kind, "code": code, "count": count, "first_ts": ms("first_at"), "last_ts": ms("last_at"), "detail": detail});
     if !summary.is_object() {
