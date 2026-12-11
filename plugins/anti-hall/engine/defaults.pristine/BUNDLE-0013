@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-operator_cli.toml	25986	856124b3d4f166ce042cc86f64ccf91bade56814b2d341bbf29b02367f80ca12
+operator_cli.toml	26144	31204cf238ad585c4a1f25d2f73c19c95b7bbf6cfe04cc862b21a0895734df6d
 # ah-engine shipped defaults for the operator command-line verbs made engine-only by lane L03 (v1.0, no Node): the native
 # answers of `defect` and `jev-setup` for the cases that used to defer to their Node scripts, and the verbs `dispatch-report`,
 # `finding-dedup`, `auto-handover-config` and `coordinator-work-baseline`. Format: see the header of engine.toml.
@@ -279,8 +279,8 @@ doc = "`get` line. Placeholders: {value}, {off}."
 value = "maxTokens: {value}{off}"
 
 [opcli.ahc_get_max_tokens_off]
-doc = "The part of the maxTokens line that says the ceiling is off."
-value = " (ceiling off)"
+doc = "The part of the maxTokens line that says the ceiling is at the handover point (0)."
+value = " (0: the handover point, compaction point minus the gap)"
 
 [opcli.ahc_get_nag]
 doc = "`get` line. Placeholder: {value}."
@@ -344,11 +344,11 @@ value = "auto-handover nag-quiet set to {n} minutes"
 
 [opcli.ahc_max_tokens_invalid]
 doc = "`max-tokens` refused. Placeholder: {arg}."
-value = "max-tokens: invalid value \"{arg}\" — expected an integer >= 0 (0 turns the ceiling off)"
+value = "max-tokens: invalid value \"{arg}\" — expected an integer >= 0 (0 = exactly the handover point, compaction point minus the gap)"
 
 [opcli.ahc_max_tokens_off_ok]
 doc = "`max-tokens 0` confirmation."
-value = "auto-handover token ceiling off"
+value = "auto-handover token ceiling set to the handover point (compaction point minus the gap)"
 
 [opcli.ahc_max_tokens_ok]
 doc = "`max-tokens` confirmation. Placeholder: {n}."

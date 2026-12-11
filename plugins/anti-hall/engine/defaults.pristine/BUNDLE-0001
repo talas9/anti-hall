@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	18550	3f1575d5a6b103d30c123dfa6df6b2cadb65e4ddb70e817864b5c5e432a33b7a
+auto_rotate.toml	18674	00cf8b185267fe4b5dc8bc0e1cecb9c9e138a1e0677644268b7cef6944b3043c
 # ah-engine shipped defaults for auto-rotate (T-321): when a main session on the Orca chat surface is large and quiet and its own
 # handover is fresh, the engine sends `/clear` to the session's OWN chat after the Stop hook has returned; the SessionStart (source
 # clear) that follows resumes from that handover (handover-resume) instead of an auto-compact. ON by default (owner-approved 2026-12-09; autoRotate.enabled = false turns it off).
@@ -187,7 +187,7 @@ doc = "The autoRotate.pct setting: the context percent at which a session may be
 value = { section = "autoRotate", key = "pct", kind = "num", env = "ANTIHALL_AUTO_ROTATE_PCT", aliases = [], option = "", manifest_default = "95", default = 95, min = 1, max = 99 }
 
 [auto_rotate.set_max_tokens]
-doc = "The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. With autoHandover.maxTokens at 0 and this at 0 there is no token trigger."
+doc = "The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. Either value is cut to the handover point (compaction point minus ctxbudget.handover_gap_tokens) when the compaction point is known; with that point unknown and both at 0 there is no token trigger."
 value = { section = "autoRotate", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_ROTATE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
 
 [auto_rotate.set_delay_ms]
