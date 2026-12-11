@@ -243,7 +243,9 @@ fn explicitly_identified_rollback_before_prepare_is_a_noop() {
     let lab = Lab::new("unprepared");
     let dir = lab.top.join("transaction");
     let missing = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&dir).args(["--yes", "--json"]).output().unwrap();
-    assert!(!missing.status.success(), "missing deploy must fail");
+    // T-360: an install that never created its saved copy changed nothing: nothing to undo, and the rollback succeeds
+    assert!(missing.status.success(), "a missing deploy dir is nothing to undo");
+    assert_eq!(std::fs::read_to_string(lab.state.join("bin/ah-engine")).unwrap(), OLD_BINARY);
     std::fs::create_dir(&dir).unwrap();
     let routine: toml::Value = toml::from_str(&std::fs::read_to_string(lab.root.join("engine/defaults/routine.toml")).unwrap()).unwrap();
     let name = routine["routine"]["manifest_file"]["value"].as_str().unwrap();

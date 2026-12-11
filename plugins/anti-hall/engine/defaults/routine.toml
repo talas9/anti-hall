@@ -835,3 +835,7 @@ value = "post-install doctor skipped for {root}: release has no install-check co
 [routine.msg_failure_recorded]
 doc = "The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}."
 value = "update failed: {reason}\nrecorded in {file}"
+
+[routine.msg_nothing_to_undo]
+doc = "update --rollback --deploy-dir names a directory that does not exist: that install never saved its copy, so nothing changed and there is nothing to undo (exit 0). Placeholder: {dir}."
+value = "nothing to undo: {dir} does not exist (that install changed nothing)"

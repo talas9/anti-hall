@@ -191,6 +191,11 @@ pub fn run(args: &[String]) -> i32 {
     if let Some(root) = p.rest.iter().position(|a| a == "--plugin-root").and_then(|i| p.rest.get(i + 1)).filter(|r| !r.is_empty()) {
         crate::bootstrap::set_root_flag(std::path::PathBuf::from(root));
     }
+    // T-360: an updater's rollback of an install that never saved its copy has nothing to undo; answered before (and without) the
+    // settings, so an engine that cannot load this plugin's defaults does not turn it into a false restore failure
+    if ah_ops::operator::routine::nothing_to_undo(&p) {
+        return 0;
+    }
     // commands that only talk to the daemon or print a version need a few settings, not the docs of all of them
     // the status line runs after every turn: like the hook client it reads the snapshot cache instead of parsing every file
     let statusline = p.command == "statusline";

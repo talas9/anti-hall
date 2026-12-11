@@ -14904,6 +14904,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.msg_no_manifest` | `update: {dir} has no readable manifest` |  |  | No manifest in the saved-copy directory. {dir}. |
 | `routine.msg_no_source` | `update: name what to install: --from-local <dir> (a local build) or --engine-...` |  |  | Neither --from-local nor --engine-bin was given. |
 | `routine.msg_not_file` | `update: {path} is not a file` |  |  | A named file is missing. {path}. |
+| `routine.msg_nothing_to_undo` | `nothing to undo: {dir} does not exist (that install changed nothing)` |  |  | update --rollback --deploy-dir names a directory that does not exist: that install never saved its copy, so nothing changed and there is nothing to undo (exit 0). Placeholder: {dir}. |
 | `routine.msg_pin_changed` | `manifest pin: {pin} (was {was})` |  |  | Printed by an owner-run install, rollback, update or `install-codex --global` whenever it re-pins the manifest and the pin changed (even with the root unchanged). {pin} is the new pin and {was} the old one, each shortened (the word `none` when there was none). |
 | `routine.msg_record_failed` | `update: installed, but the install record could not be written: {why}` |  |  | The install record could not be written. {why}. |
 | `routine.msg_restore_failed` | `update: cannot restore {path}: {why}` |  |  | A saved file could not be put back. {path}, {why}. |

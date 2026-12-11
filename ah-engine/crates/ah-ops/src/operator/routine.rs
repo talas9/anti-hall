@@ -1383,6 +1383,23 @@ fn summary(log: &mut Log, o: &Opts, fields: Value, done: &Done) -> i32 {
     done.code()
 }
 
+/// The words [`nothing_to_undo`] matches before any settings exist: the verb, `routine.flag_rollback` and `routine.flag_deploy`.
+/// They are the routine's command-line contract with every shipped updater (`updater.live_rollback_cmd`), fixed like the engine's
+/// own `--plugin-root`; a test holds them equal to the shipped keys.
+pub fn undo_words() -> [&'static str; 3] {
+    ["update", "--rollback", "--deploy-dir"]
+}
+
+/// T-360: `update --rollback --deploy-dir <dir>` naming a directory that does not exist has nothing to undo: the install it names
+/// never created its saved copy, so no live file changed. Decided from the words alone, BEFORE the settings load: an engine that
+/// cannot load the plugin's settings must still answer the updater's rollback with success instead of a false restore failure.
+pub fn nothing_to_undo(p: &Parsed) -> bool {
+    let [verb, rollback, deploy] = undo_words();
+    p.command == verb
+        && p.rest.iter().any(|a| a == rollback)
+        && p.rest.iter().position(|a| a == deploy).and_then(|i| p.rest.get(i + 1)).is_some_and(|d| !d.is_empty() && !Path::new(d).exists())
+}
+
 /// `update --from-local <dir> | --rollback` and their flags.
 pub fn run_routine(p: &Parsed) -> i32 {
     let o = match parse(p) {
@@ -1409,6 +1426,11 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(defaults::render("routine.msg_no_deploy", &[("dir", &tg.state.join(t("routine.deploys_dir")).display())]));
         return (Done::Failed, json!({"action": "rollback"}));
     };
+    if o.deploy.is_some() && !dir.exists() {
+        // the named install never made its saved copy: nothing changed, nothing to undo (the same answer as before the settings load)
+        log.say(defaults::render("routine.msg_nothing_to_undo", &[("dir", &dir.display())]));
+        return (Done::Ok, json!({"action": "rollback", "deploy": dir.display().to_string(), "no_mutation": true}));
+    }
     if !dir.is_dir() {
         log.say(defaults::render("routine.msg_no_deploy", &[("dir", &dir.display())]));
         return (Done::Failed, json!({"action": "rollback", "deploy": dir.display().to_string()}));
