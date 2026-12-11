@@ -926,7 +926,7 @@ doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so fa
 value = "shed so far: {count}"
 |AH-END
 |AH-ENTRY-0
-workspace_reuse.toml	6535	cd785dcb7708ab844a1141bad0676bf9c54cf3f14ad7a4eaa5d088caee5edf6b
+workspace_reuse.toml	6553	1b63629e5fd1fd3531751f669bba349ee71cb4e3006be0b671117e90c60e3e28
 # ah-engine shipped defaults for the "workspace-reuse-guard" check (GH #1129): PreToolUse on Bash. A Primary never reuses a workspace
 # once its task is done: a send that carries new work to a workspace whose task is done and merged (or that is archived) is held, and
 # the order says to close it and start a fresh one. Consolidating related tasks into one workspace BEFORE it is done is allowed, a reply to
@@ -951,7 +951,7 @@ doc = "Word sets that make a Bash command plausibly a send to a workspace: a com
 value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
 
 [workspace_reuse.script_ext_re]
-doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (devswarm.js is read as devswarm)."
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it)."
 value = '\.js$'
 
 [workspace_reuse.target_flags]

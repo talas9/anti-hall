@@ -22,7 +22,7 @@ doc = "Word sets that make a Bash command plausibly a send to a workspace: a com
 value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
 
 [workspace_reuse.script_ext_re]
-doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (devswarm.js is read as devswarm)."
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it)."
 value = '\.js$'
 
 [workspace_reuse.target_flags]
