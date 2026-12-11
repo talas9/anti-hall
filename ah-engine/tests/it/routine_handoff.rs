@@ -134,6 +134,8 @@ fn a_failed_handoff_records_the_failure_and_releases_the_stage_and_the_lock() {
     std::fs::create_dir_all(&lock).unwrap();
     std::fs::create_dir_all(&stage).unwrap();
     std::fs::write(stage.join("not-an-engine"), "x").unwrap();
+    // the updater's holder text: the hand-off takes it over, and still gives the lock back at its end
+    std::fs::write(lock.join(setting("routine.toml", "routine.lock_token_file")), "999999 1\n").unwrap();
     let out = routine(&lab.0, &state, &["--from-local", stage.to_str().unwrap(), "--yes", "--auto", "--lock-held", lock.to_str().unwrap(), "--handoff"]);
     assert!(!out.status.success(), "an empty stage cannot install");
     let file = state.join(setting("engine.toml", "update_failure.file"));

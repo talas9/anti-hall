@@ -1557,6 +1557,11 @@ fn named_pid(dir: &Path, prefix: &str) -> Option<u32> {
     rest.rsplit_once('-').map_or(rest, |(_, pid)| pid).parse().ok()
 }
 
+/// This process's holder text for the update lock: `<pid> <nonce>`.
+fn holder_token() -> String {
+    format!("{} {}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()))
+}
+
 impl Run {
     fn of(p: &Parsed, state: &Path) -> Run {
         let lock = state.join(defaults::text("updater.file_lock"));
@@ -1567,7 +1572,14 @@ impl Run {
         let auto = p.rest.iter().any(|a| a == flag("auto"));
         let channel = word_after(p, flag("channel")).filter(|c| is_channel(c)).cloned().unwrap_or_else(super::update::configured_channel);
         let own = handoff && named;
-        let token = if own { crate::handoff::token_of(&lock, holder) } else { None };
+        // a handed lock becomes this run's: its holder file now names this process, so the updater that handed it over and exits
+        // (a dead pid) does not make it stale while the run goes on; kept as it was if it cannot be written
+        let token = if own && lock.is_dir() {
+            let ours = holder_token();
+            std::fs::write(lock.join(holder), &ours).map_or_else(|_| crate::handoff::token_of(&lock, holder), |()| Some(ours))
+        } else {
+            None
+        };
         let run = Run { state: state.to_path_buf(), lock, holder, token, own, stage, records: auto && own, channel };
         run.arm();
         run
@@ -1646,8 +1658,7 @@ impl Run {
         if std::fs::create_dir(&self.lock).is_err() {
             return false;
         }
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let token = format!("{} {nonce}", std::process::id());
+        let token = holder_token();
         if std::fs::write(self.lock.join(self.holder), &token).is_err() {
             crate::discard::harmless(std::fs::remove_dir(&self.lock)); // keep: the lock we just created, given back unused
             return false;
@@ -2984,6 +2995,24 @@ mod tests {
         assert!(is_client_name(&format!("{c} (deleted)")), "Linux, after the update replaced the file");
         assert!(is_client_name(&format!("{c}.prev")), "the kept previous copy");
         assert!(!is_client_name(&format!("{c}x")) && !is_client_name("zsh") && !is_client_name(t("rollback.bin_name")));
+    }
+
+    /// A lock handed over with `--handoff --lock-held` now names this process, so the exiting updater's pid does not make it stale.
+    #[test]
+    fn a_handed_lock_names_the_run_that_holds_it() {
+        let state = crate::testtmp::path(format!("ah-routine-lock-handed-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&state)); // keep: a leftover of an earlier run of this test
+        let lock = state.join(defaults::text("updater.file_lock"));
+        std::fs::create_dir_all(&lock).unwrap();
+        std::fs::write(lock.join(t("routine.lock_token_file")), "999999 1\n").unwrap();
+        let rest = vec![flag("handoff").to_string(), flag("lock_held").to_string(), lock.display().to_string()];
+        let run = Run::of(&Parsed { command: "update".into(), json: false, rest, raw: vec![] }, &state);
+        let now = std::fs::read_to_string(lock.join(t("routine.lock_token_file"))).unwrap();
+        assert!(now.starts_with(&format!("{} ", std::process::id())), "{now}");
+        assert!(run.own);
+        drop(run);
+        assert!(!lock.exists(), "released against its own holder text");
+        std::fs::remove_dir_all(&state).unwrap();
     }
 
     /// A lock whose holder is gone is taken over; one whose holder lives is not, whatever its age within the live cap.
