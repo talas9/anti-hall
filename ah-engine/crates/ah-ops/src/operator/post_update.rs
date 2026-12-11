@@ -162,6 +162,11 @@ fn alive(pid: u32) -> bool {
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+/// True when `name` is `<prefix><pid>` and that process is alive.
+fn updater_tmp_live(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix).and_then(|p| p.parse::<u32>().ok()).is_some_and(alive)
+}
+
 fn same_process(pid: u32, r: &Row) -> bool {
     Table::new().one(pid).is_some_and(|now| now.start_s == r.start_s && now.cmd == r.cmd)
 }
@@ -434,6 +439,10 @@ fn clean(o: &Opts, bin: &Path, all: &[Proc], rep: &mut Report) {
                 continue;
             }
             if name.starts_with(t("updater.tmp_prefix")) {
+                // `<prefix><pid>`: the dir of a live updater run (the legacy shell's included) is its working dir, never swept
+                if updater_tmp_live(&name, t("updater.tmp_prefix")) {
+                    continue;
+                }
                 remove(o, &path, t("post_update.why_update_tmp").to_string(), rep);
             } else if name.ends_with(t("post_update.tmp_suffix")) {
                 let pid = name.split('.').find(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).and_then(|s| s.parse::<u32>().ok());
@@ -547,4 +556,20 @@ pub fn run(p: &Parsed) -> i32 {
         return 1;
     }
     i32::from(!out.verified)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::updater_tmp_live;
+
+    #[test]
+    fn live_pid_updater_tmp_is_kept_dead_pid_is_swept() {
+        let live = format!("update.tmp.{}", std::process::id());
+        assert!(updater_tmp_live(&live, "update.tmp."));
+        let mut child = std::process::Command::new("true").spawn().expect("spawn");
+        let dead = child.id();
+        child.wait().expect("wait");
+        assert!(!updater_tmp_live(&format!("update.tmp.{dead}"), "update.tmp."));
+        assert!(!updater_tmp_live("update.tmp.notapid", "update.tmp."));
+    }
 }
