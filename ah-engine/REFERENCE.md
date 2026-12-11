@@ -14881,10 +14881,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_retired_usage` | `{dir}: {files} retained files, {bytes} bytes` |  |  | Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes. |
 | `routine.line_retired_usage_failed` | `{dir}: retained-file summary unavailable: {why}` |  |  | A retained-file summary could not be read. Placeholders: dir, why. |
 | `routine.line_retired_would` | `WOULD RETIRE {n} files -> {dir}` |  |  | Dry run: what the sweep would move out of one root. {n}, {dir}. |
+| `routine.line_rollback_env` | `rollback to sha {sha} NOT validated: the engine's role gate refused the daemo...` |  |  | A manual rollback whose started daemon was refused by the `serve` role gate (routine.problem_child_refused). {sha}. |
 | `routine.line_rollback_failed` | `ROLLBACK FAILED: {why}` |  |  | A rollback failed. {why}. |
 | `routine.line_rollback_ok` | `ROLLBACK OK: engine sha {sha} is running and validated` |  |  | A manual rollback validated. {sha}. |
 | `routine.line_rollback_plan` | `rollback of the install saved in {dir}` |  |  | A manual rollback is about to restore this copy. {dir}. |
 | `routine.line_rolled_back_bad` | `ROLLED BACK but the previous engine {version} (sha {sha}) does NOT validate: ...` |  |  | The rollback did not validate. {sha}, {version}. |
+| `routine.line_rolled_back_env` | `ROLLED BACK to the previous engine {version} (sha {sha}), NOT validated: the ...` |  |  | The rollback could not be validated because the daemon the routine spawned was refused by the `serve` role gate (routine.problem_child_refused): an environment reason, the previous engine itself was never judged. {sha}, {version}. |
 | `routine.line_rolled_back_ok` | `ROLLED BACK: the previous engine {version} (sha {sha}) is running and validated` |  |  | The rollback worked and validates. {sha}, {version}. |
 | `routine.line_root_ok` | `defaults: the new engine loads the new defaults on {root}` |  |  | The new binary loads the new defaults on this root. {root}. |
 | `routine.line_running` | `running now: {version} (sha {sha}, source {source})` |  |  | What runs now. {version}, {sha}, {source}. |
@@ -14949,6 +14951,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_audit_run` | `entry-path audit could not run (exit {code}): {out}` |  |  | The audit could not run. {code}, {out}. |
 | `routine.problem_changed` | `installed release file differs: {path}` |  |  | A missing or changed installed release file after installation. |
 | `routine.problem_child_exited` | `the daemon the routine started (pid {pid}) exited{status} before validation e...` |  |  | A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}. |
+| `routine.problem_child_refused` | `the daemon the routine spawned (pid {pid}) was refused by the engine's role g...` |  |  | A problem: the daemon the routine spawned was refused by the `serve` role gate (it exited with roles.refuse_exit): the gate judged the routine's own process ancestry (an agent session ran the routine), so the binary was never started and is not validated, for an environment reason. Run the update from a terminal, or with the engine's service unit installed (the routine then asks the service manager). {pid}, {status}, {tail}. |
 | `routine.problem_commit` | `the files could not be put in place` |  |  | Putting the files in place failed. |
 | `routine.problem_daemons` | `{n} engine daemon(s) run; exactly 1 must` |  |  | More or fewer than one daemon runs. {n}. |
 | `routine.problem_defaults_error` | `defaults.error written since the start: {text} {writer}` |  |  | The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded). |
@@ -14965,6 +14968,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_root` | `the new engine refuses the plugin defaults on {root} (exit {code}): {out}` |  |  | The new binary refuses the new defaults on a root. {root}, {code}, {out}. |
 | `routine.problem_scratch` | `cannot copy {root} to scratch for the defaults check` |  |  | The scratch copy of a root failed. {root}. |
 | `routine.problem_unit_refresh` | `the service unit reload after the binary swap failed: {text}` |  |  | A problem: the service-unit reload after a binary swap failed (the agent may be unloaded), so the install or restore is not OK. {text}. |
+| `routine.reason_spawn_context` | `spawn_context` |  |  | The result's `not_validated` value when the started daemon was refused by the `serve` role gate (routine.problem_child_refused). |
 | `routine.refresh_line_sep` | `; ` |  |  | Separator joining the unit refresh's lines into the one line of routine.line_unit_refresh and routine.problem_unit_refresh. |
 | `routine.release_check_args` | `update, --check-release` |  |  | Arguments with which the thin client reports the latest GitHub release (one JSON line); it is the only part that touches the network. |
 | `routine.release_check_timeout_s` | `25` |  | s | Longest `update --check --json` waits for the thin client's latest-release lookup. |
@@ -15017,6 +15021,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.word_no_client` | `no thin client installed` |  |  | Reported as the latest-release error when no thin client is installed. |
 | `routine.word_none` | `none` |  |  | The word for an install record that names no plugin root. |
 | `routine.word_same` | `(same binary: only the plugin files change)` |  |  | Said when the new engine binary is identical to the installed one (only the plugin files change). |
+| `routine.word_unit_asked` | `unit_asked` |  |  | Engine-log code (kind routine.child_log_kind) of a routine start through the service manager: the unit runs the installed engine and the manager accepted the start, so the routine spawns no daemon of its own. |
 | `routine.word_up` | `daemon up` |  |  | The daemon answered after the install. |
 | `routine.word_web` | `dashboard` |  |  | How the dashboard is named in the set messages. |
 

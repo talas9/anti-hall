@@ -358,6 +358,32 @@ fn a_successful_install_clears_the_update_failure_record() {
     assert!(!lock.exists(), "the lock the run took is released");
 }
 
+/// The install routine run from inside an agent session (its identity variables in the caller's environment) starts and validates
+/// the daemon: the daemon it starts carries none of the session's identity, so its `serve` role gate is not judged on the caller's
+/// session, and the result says nothing about a role refusal. (The process-ancestry side of the live failure is covered by the
+/// routine's unit tests: a test build reads no real ancestry.)
+#[test]
+fn an_install_run_inside_an_agent_session_validates_its_daemon() {
+    let lab = Lab::new("agent-session-env");
+    let one = Path::new("1");
+    let sid = Path::new("test-session-id");
+    // the Orca harness's kill switch only lets the unforced `update` itself through its gate (an Orca agent runs it with --owner-force,
+    // which needs a live grant); ORCA_AGENT_SESSION_ID stays in the environment the routine and its daemon start from
+    let extra: [(&str, &Path); 6] = [
+        ("CLAUDECODE", one),
+        ("CLAUDE_CODE_SESSION_ID", sid),
+        ("CLAUDE_CODE_ENTRYPOINT", Path::new("cli")),
+        ("ORCA_AGENT_SESSION_ID", sid),
+        ("CLAUDE_CODE_CHILD_SESSION", one),
+        ("DISABLE_ANTIHALL_ORCA", one),
+    ];
+    let (code, report, text) = lab.install_as(Who::Agent, &lab.top.join("transaction"), &extra, &[]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(report["daemon"]["refused"], serde_json::json!(false), "{report}");
+    assert!(report.get("rolled_back").is_none(), "{report}");
+    assert!(!text.contains("role gate") && !text.contains("not available to"), "{text}");
+}
+
 /// #1272: an owner-run update moves the root, prints `recorded root: X (was Y)` and pins the manifest; the same update run by an agent
 /// (unforced) or by an `--auto` run keeps the recorded root and the pin, still writes the version fields, and prints the conflict.
 #[test]
