@@ -571,7 +571,7 @@ min = 1
 unit = "ms"
 
 [units.kickstart_env_prefix]
-doc = "Environment variables with this prefix change what a daemon is started with; a client that has one set (other than the units.kickstart_env_keep ones, which the unit carries) starts the daemon itself, because the service manager would not pass it on."
+doc = "Environment variables with this prefix change what a daemon is started with; a client that has one set (other than the units.kickstart_env_keep ones, which the unit carries) starts the daemon itself, because the service manager would not pass it on. The install routine alone also lets env.dir and env.plugin_root through when each names what the unit's daemon uses (its state directory, the host's recorded or live hook plugin root)."
 value = "AH_ENGINE_"
 
 [units.kickstart_env_keep]

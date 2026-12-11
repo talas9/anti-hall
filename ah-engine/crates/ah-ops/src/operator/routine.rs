@@ -995,9 +995,37 @@ struct Starter<'a> {
 }
 
 /// The real ask: only when the service unit runs the binary just installed (`tg.engine`), so the manager starts the very binary being
-/// validated; [`crate::setup::supervise::kickstart`] then makes its own checks (switch, test home, unit current, no override).
+/// validated; [`crate::setup::supervise::kickstart_with`] then makes its own checks (switch, test home, unit current). The routine's
+/// launcher always sets the state directory and the plugin root (`AH_ENGINE_DIR`, `AH_ENGINE_PLUGIN_ROOT`), which the unit does not
+/// carry: each is let through only when it names what the unit's daemon uses anyway ([`unit_uses`]); any other override, or one of
+/// these naming something else, still makes the routine spawn the daemon itself.
 fn ask_unit(tg: &Target) -> bool {
-    crate::setup::units::unit_runs(&tg.engine) && crate::setup::supervise::kickstart(true)
+    if !crate::setup::units::unit_runs(&tg.engine) {
+        return false;
+    }
+    let home = defaults::env_var("home").unwrap_or_default();
+    let mut daemon_roots: Vec<PathBuf> = crate::bootstrap::recorded_root().into_iter().collect();
+    daemon_roots.extend(roots_of_live_hooks(&home).0);
+    crate::setup::supervise::kickstart_with(true, &|k, v| unit_uses(&home, &daemon_roots, k, v))
+}
+
+/// Whether the variable `name` set to `value` names what the unit's daemon uses: the state directory (`env.dir`) when it is the
+/// unit's (`paths.base_dir`/`paths.state_dir` under `home`), the plugin root (`env.plugin_root`) when it is one of `daemon_roots`:
+/// the host's recorded root and its live hook roots, which no variable chooses (never the routine's own target roots, whose primary
+/// entry is this very variable). Paths compare canonically; any other variable is not the unit's.
+fn unit_uses(home: &str, daemon_roots: &[PathBuf], name: &str, value: &str) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).ok();
+    let given = canon(Path::new(value));
+    if given.is_none() || home.is_empty() {
+        return false;
+    }
+    if name == defaults::env_name("dir") {
+        return given == canon(&PathBuf::from(home).join(t("paths.base_dir")).join(t("paths.state_dir")));
+    }
+    if name == defaults::env_name("plugin_root") {
+        return daemon_roots.iter().any(|r| canon(r) == given);
+    }
+    false
 }
 
 fn spawn_child(tg: &Target, file: Option<std::fs::File>) -> Option<std::process::Child> {
@@ -3053,6 +3081,42 @@ mod tests {
         std::fs::write(&tg.engine, b"").unwrap();
         assert!(!crate::setup::units::unit_runs(&tg.engine));
         assert!(!ask_unit(&tg));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
+    }
+
+    /// #1422 P1: the launcher hands the routine `AH_ENGINE_DIR` and `AH_ENGINE_PLUGIN_ROOT`. When both name what the unit's daemon
+    /// uses (its state directory under the home, the recorded or a live hook root), the routine still asks the service manager;
+    /// one naming anything else, or any other override, makes it spawn the daemon itself. Every other kickstart caller still
+    /// refuses both.
+    #[test]
+    fn the_launcher_env_keeps_the_kickstart_only_when_it_names_the_units_daemon() {
+        let dir = crate::testtmp::path(format!("ah-routine-unitenv-{}", std::process::id()));
+        let home = dir.join("home");
+        let unit_state = home.join(t("paths.base_dir")).join(t("paths.state_dir"));
+        let (root, recorded, other) = (dir.join("root"), dir.join("recorded"), dir.join("other"));
+        for d in [&unit_state, &root, &recorded, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let home_s = home.display().to_string();
+        let (dir_var, root_var) = (defaults::env_name("dir").to_string(), defaults::env_name("plugin_root").to_string());
+        let daemon_roots = vec![recorded.clone(), root.clone()];
+        let routine = |vars: Vec<(String, String)>| crate::setup::supervise::env_carried(vars.into_iter(), &|k, v| unit_uses(&home_s, &daemon_roots, k, v));
+        let pair = |k: &str, p: &Path| (k.to_string(), p.display().to_string());
+        // the launcher-delegated environment, both matching: the ask goes on to the service manager
+        assert!(routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &root)]));
+        assert!(routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &recorded)]), "the recorded root");
+        // a mismatching value: the spawn fallback
+        assert!(!routine(vec![pair(&dir_var, &other), pair(&root_var, &root)]), "another state dir");
+        assert!(!routine(vec![pair(&dir_var, &unit_state), pair(&root_var, &other)]), "another root");
+        assert!(!routine(vec![pair(&dir_var, &dir.join("absent")), pair(&root_var, &root)]), "an unresolvable dir");
+        assert!(!routine(vec![pair(&dir_var, &unit_state), ("AH_ENGINE_OTHER".into(), "x".into())]), "an unknown override");
+        assert!(!unit_uses("", &daemon_roots, &dir_var, &unit_state.display().to_string()), "no home: nothing is the unit's");
+        assert!(!unit_uses(&home_s, &[], &root_var, &root.display().to_string()), "no root the daemon uses");
+        // every other caller of the kickstart is unchanged: either variable refuses it
+        let plain = |vars: Vec<(String, String)>| crate::setup::supervise::env_carried(vars.into_iter(), &|_, _| false);
+        assert!(!plain(vec![pair(&dir_var, &unit_state)]));
+        assert!(!plain(vec![pair(&root_var, &root)]));
+        assert!(plain(vec![("AH_ENGINE_ALLOCATOR".into(), "jemalloc".into())]), "the unit carries the allocator");
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup that raced; an absent dir is the goal state
     }
 
