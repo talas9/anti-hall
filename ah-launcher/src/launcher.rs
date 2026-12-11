@@ -279,6 +279,76 @@ impl L {
         }
     }
 
+    /// T-360 item 7: an automatic engine update failed (the record `update_failure.file` holds): the session start says what failed,
+    /// what is installed now and how to retry, once per session. Both hosts run SessionStart through this binary.
+    fn update_failed_notice(&self) {
+        if self.event != "SessionStart" || self.state_dir.as_os_str().is_empty() {
+            return;
+        }
+        let Some(fc) = crate::upfail::FailCfg::load(&self.s) else {
+            return;
+        };
+        let Some(rec) = fc.read(&self.state_dir) else {
+            return;
+        };
+        let field = |k: &str| {
+            rec.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (detail, code) = (field("detail"), field("reason_code"));
+        let reason = if detail.is_empty() { code } else { detail };
+        let (running, log) = (field("running"), field("log"));
+        let state = fill(
+            &self.key(&format!("msg.updater_failed_state_{}", field("state"))),
+            &[("running", running.as_str()), ("log", log.as_str())],
+        );
+        let hook = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let command = fill(
+            &self.key("updater.failure_retry_cmd"),
+            &[
+                ("hook", hook.as_str()),
+                ("channel", field("channel").as_str()),
+            ],
+        );
+        // a hold (the plugin pin) is no failure: it is said as held, not failed
+        let hold = fc.is_hold(&rec);
+        let text_key = if hold && !self.key("msg.update_held_notice").is_empty() {
+            "msg.update_held_notice"
+        } else {
+            "msg.update_failed_notice"
+        };
+        self.session_notice(
+            text_key,
+            "files.launcher_update_failed_notice",
+            &[
+                ("reason", reason.as_str()),
+                ("state", state.as_str()),
+                ("command", command.as_str()),
+            ],
+        );
+    }
+
+    /// T-360 item 8: the session start found the engine down or unable to load its settings: the update verb's heal runs in the
+    /// background (it acts only when engine.autoUpdate is on, and waits out a failure backoff). Off without updater.heal_on.
+    fn heal(&self) {
+        if self.event != "SessionStart" || self.knob("launcher.knob_engine_bin").is_some() {
+            return;
+        }
+        let on = self
+            .s
+            .shipped("updater.heal_on")
+            .and_then(toml::Value::as_integer)
+            .is_some_and(|v| v != 0);
+        let flag = self.key("updater.heal_flag");
+        if on && !flag.is_empty() {
+            self.self_spawn(&[&flag], "launcher.cli_update_verb");
+        }
+    }
+
     /// The engine is unreachable (not installed, crashed, timed out, marked down, handed the call back): the call passes
     /// through unchecked and the session hears it once (msg.engine_unreachable_notice).
     fn unreachable_notice_for(&self, why_key: &str) {
@@ -1659,6 +1729,7 @@ impl L {
     fn handed_back(&self) -> i32 {
         self.log_line(&format!("engine_handed_back event={}", self.event));
         self.integrity("fail");
+        self.heal();
         self.unreachable_notice_for("msg.launcher_unreachable_why_handed_back");
         0
     }
@@ -2439,6 +2510,7 @@ pub fn run() -> i32 {
     l.ev_s = l.read_event_timeout();
 
     if l.event == "SessionStart" {
+        l.update_failed_notice();
         l.integrity("check");
         if l.knob("launcher.knob_engine_bin").is_none()
             && l.plugin_root
@@ -2457,6 +2529,7 @@ pub fn run() -> i32 {
     if env_nonempty(&l.key("launcher.in_process_env")).is_none_or(|v| v != "1")
         && l.fresh_marker("daemon_down_marker")
     {
+        l.heal();
         l.unreachable_notice_for("msg.launcher_unreachable_why_down");
         return 0;
     }

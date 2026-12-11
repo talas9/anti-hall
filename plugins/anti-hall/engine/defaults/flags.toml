@@ -89,6 +89,14 @@ value = "--fix"
 doc = "Go past the usual skip: `gh poll` polls now, `handovers index` rebuilds every day, `devswarm register-primary` overrides the existing registration."
 value = "--force"
 
+[flag.handoff]
+doc = "The caller hands its update lock (named with `--lock-held`) and its stage to this run, which releases both at its end and records a failure (`update` routine)."
+value = "--handoff"
+
+[flag.lock-held]
+doc = "The update lock directory the caller already holds; the run works under it instead of taking it (`update` routine)."
+value = "--lock-held"
+
 [flag.owner-force]
 doc = "Run a refused engine call once because the owner asked for it in chat (an agent adds it after the verb; the engine removes it before the call is judged or run, and it works only with a one-shot grant minted for that exact call). Setting: `owner_force.flag`."
 value = "--owner-force"

@@ -140,5 +140,6 @@ files = [
     "mesh_room.toml",
     "harness.toml",
     "harness_ops.toml",
+    "cm_workers.toml",
 ]
 extra_dir = "hooks.d"
