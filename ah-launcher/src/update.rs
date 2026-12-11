@@ -1342,11 +1342,16 @@ impl U<'_> {
 
     /// The routine's caller-held lock flags, when `engine` takes them (`routine_handoff`) and the plugin names them.
     fn lock_held_args(&self, engine: &Path) -> Vec<String> {
+        if !self.has_feature(engine, &self.s.text("updater.routine_handoff_feature")) {
+            return Vec::new();
+        }
+        self.lock_held_flag()
+    }
+
+    /// The caller-held lock flags, for a routine already known to take them.
+    fn lock_held_flag(&self) -> Vec<String> {
         let flag = self.s.text("routine.flag_lock_held");
-        if flag.is_empty()
-            || !self.have_lock
-            || !self.has_feature(engine, &self.s.text("updater.routine_handoff_feature"))
-        {
+        if flag.is_empty() || !self.have_lock {
             return Vec::new();
         }
         vec![flag, self.lockdir.display().to_string()]
@@ -3280,12 +3285,15 @@ impl U<'_> {
             .find(|e| self.has_routine(e))?;
         self.phase = "routine";
         let mut stage = stage;
-        // T-360 item 6: a detached routine outlives this process, whose scratch directory (and lock) go when it returns. The stage
-        // moves out of the scratch directory first; a routine that takes the hand-off also gets the update lock and removes both.
+        // T-360 item 6: a detached routine outlives this process, whose scratch directory (and lock) go when it returns. A routine that
+        // advertises the hand-off (updater.routine_handoff_feature) gets the stage moved out of the scratch directory, the update lock
+        // and the channel, and removes the stage and the lock itself. The feature is checked BEFORE anything moves; only a stage that
+        // really moved is handed off. An older routine is passed none of these flags (it would refuse them).
+        let handoff_ok = self.has_feature(&runner, &self.s.text("updater.routine_handoff_feature"));
         let prefix = self.s.text("routine.handoff_stage_prefix");
         let handoff_flag = self.s.text("routine.flag_handoff");
         let mut handoff = false;
-        if self.o.auto && !prefix.is_empty() {
+        if self.o.auto && handoff_ok && !prefix.is_empty() && !handoff_flag.is_empty() {
             let kept = self.dir.join(format!("{prefix}{}", std::process::id()));
             let _ = fs::remove_dir_all(&kept); // keep: a stage this pid left in an earlier life, never another run's
             if fs::rename(&stage, &kept).is_ok() {
@@ -3293,9 +3301,12 @@ impl U<'_> {
                     runner = kept.join(&self.c.member_engine);
                 }
                 stage = kept;
-                handoff = !handoff_flag.is_empty()
-                    && self.has_feature(&runner, &self.s.text("updater.routine_handoff_feature"));
+                handoff = true;
             }
+        }
+        if self.o.auto && !handoff {
+            // no hand-off: the detached routine still reads the stage inside the scratch directory, which therefore stays
+            self.keep_scratch = true;
         }
         let mut cmd = Command::new(&runner);
         cmd.arg(&self.c.engine_verb_update)
@@ -3309,14 +3320,18 @@ impl U<'_> {
         if self.o.force {
             cmd.arg(&self.c.flag_force);
         }
-        // the routine takes the update lock itself unless told this run holds it
-        cmd.args(self.lock_held_args(&runner));
-        // the routine's failure record names the real channel (stable|dev)
-        let channel_flag = self.s.text("routine.flag_channel");
-        if let Some(ch) = self.o.channel.clone().filter(|c| !c.is_empty())
-            && !channel_flag.is_empty()
-        {
-            cmd.arg(&channel_flag).arg(ch);
+        if handoff_ok {
+            // the routine takes the update lock itself unless told this run holds it: an attached run (it waits) or a real hand-off
+            if handoff || !self.o.auto {
+                cmd.args(self.lock_held_flag());
+            }
+            // the routine's failure record names the real channel (stable|dev)
+            let channel_flag = self.s.text("routine.flag_channel");
+            if let Some(ch) = self.o.channel.clone().filter(|c| !c.is_empty())
+                && !channel_flag.is_empty()
+            {
+                cmd.arg(&channel_flag).arg(ch);
+            }
         }
         if self.o.auto {
             // an automatic run never moves the install record's plugin root (#1272), whoever started it

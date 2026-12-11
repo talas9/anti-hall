@@ -113,23 +113,14 @@ fn auto_update(e: &Env) -> (i32, String) {
 /// The detached routine reads the stage and holds the update lock after `ah-hook update --auto` has exited. Before T-360 the
 /// updater's Drop removed its scratch directory (with the stage in it) and the lock the moment it returned, so the routine found
 /// no stage, and a second update could start under it.
-#[test]
-fn the_detached_routine_still_has_its_stage_and_the_lock_after_the_updater_exits() {
-    let e = Env::new("uh-handoff-race");
-    add_handoff_keys(&e);
-    std::fs::write(e.root.join("ah-engine.lock"), r#"{"version":"3.0.0"}"#).unwrap();
-    let bin = e.state.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    exe(
-        &bin.join("ah-engine"),
-        "#!/bin/sh\n[ \"$1\" = version ] && echo 1.0.0\nexit 0\n",
-    );
+/// A release engine whose install routine waits for the go-file, then writes what it saw (args, stage, lock, holder) to `seen`.
+fn routine_engine(e: &Env, features: &str) -> (PathBuf, PathBuf, PathBuf, String) {
     let go = e.path("go");
     let seen = e.path("routine-saw");
     let lock = e.state.join("update.lock");
     let engine = format!(
         r#"#!/bin/sh
-if [ "$1" = version ] && [ "$2" = --json ]; then echo '{{"version":"3.0.0","features":["install-routine","routine_handoff"]}}'; exit 0; fi
+if [ "$1" = version ] && [ "$2" = --json ]; then echo '{{"version":"3.0.0","features":[{features}]}}'; exit 0; fi
 [ "$1" = version ] && {{ echo 3.0.0; exit 0; }}
 [ "$1" = doctor ] && exit 0
 if [ "$1" = update ] && [ "$2" = --from-local ]; then
@@ -151,6 +142,21 @@ exit 0
         lock = lock.display(),
         seen = seen.display()
     );
+    (go, seen, lock, engine)
+}
+
+#[test]
+fn the_detached_routine_still_has_its_stage_and_the_lock_after_the_updater_exits() {
+    let e = Env::new("uh-handoff-race");
+    add_handoff_keys(&e);
+    std::fs::write(e.root.join("ah-engine.lock"), r#"{"version":"3.0.0"}"#).unwrap();
+    let bin = e.state.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    exe(
+        &bin.join("ah-engine"),
+        "#!/bin/sh\n[ \"$1\" = version ] && echo 1.0.0\nexit 0\n",
+    );
+    let (go, seen, lock, engine) = routine_engine(&e, r#""install-routine","routine_handoff""#);
     serve_release(&e, &engine);
     let (code, out) = auto_update(&e);
     assert_eq!(code, 0, "{out}");
@@ -183,4 +189,50 @@ exit 0
             && l != "holder=none"),
         "the lock carries no holder token: {saw}"
     );
+}
+
+/// P1-2/P2-a: an install routine without the hand-off feature (an older engine) is passed none of the hand-off flags (no --channel,
+/// --lock-held or --handoff, which it would refuse), the stage is not moved out, and the scratch directory holding it outlives the
+/// updater so the detached routine still finds it.
+#[test]
+fn a_routine_without_the_handoff_feature_gets_no_handoff_flags() {
+    let e = Env::new("uh-handoff-legacy");
+    add_handoff_keys(&e);
+    std::fs::write(e.root.join("ah-engine.lock"), r#"{"version":"3.0.0"}"#).unwrap();
+    let bin = e.state.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    exe(
+        &bin.join("ah-engine"),
+        "#!/bin/sh\n[ \"$1\" = version ] && echo 1.0.0\nexit 0\n",
+    );
+    let (go, seen, _lock, engine) = routine_engine(&e, r#""install-routine""#);
+    serve_release(&e, &engine);
+    let (code, out) = auto_update(&e);
+    assert_eq!(code, 0, "{out}");
+    std::fs::write(&go, "").unwrap();
+    assert!(
+        common::wait_until(Duration::from_secs(40), || seen.is_file()),
+        "the detached routine never reported: {out}"
+    );
+    let saw = std::fs::read_to_string(&seen).unwrap();
+    let args = saw
+        .lines()
+        .find(|l| l.starts_with("args="))
+        .unwrap_or_default();
+    for flag in ["--channel", "--lock-held", "--handoff"] {
+        assert!(
+            !args.contains(flag),
+            "{flag} passed to an older routine: {saw}"
+        );
+    }
+    assert!(args.contains("--auto"), "{saw}");
+    assert!(
+        saw.contains("stage=present"),
+        "the routine lost its stage: {saw}\n{out}"
+    );
+    let moved = std::fs::read_dir(&e.state)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|d| d.file_name().to_string_lossy().starts_with("stage."));
+    assert!(!moved, "no hand-off, so no stage is moved out: {saw}");
 }
