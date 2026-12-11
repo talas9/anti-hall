@@ -37,11 +37,17 @@ fn kickstart_argv(m: Manager) -> Vec<String> {
     }
 }
 
-/// True when the unit on disk is the one this engine writes now and the client's environment adds nothing the unit lacks.
-fn unit_matches_client(home: &Path, m: Manager) -> bool {
+/// Whether the `units.kickstart_env_prefix` variables in `vars` change nothing the unit's daemon would run with: each is one the unit
+/// carries (`units.kickstart_env_keep`) or one `same` accepts (the caller knows the unit's daemon uses that very value).
+pub(crate) fn env_carried(vars: impl Iterator<Item = (String, String)>, same: &dyn Fn(&str, &str) -> bool) -> bool {
     let prefix = defaults::text("units.kickstart_env_prefix");
     let keep = defaults::list("units.kickstart_env_keep");
-    if ah_core::envsnap::process_vars().any(|(k, _)| k.starts_with(prefix) && !keep.contains(&k.as_str())) {
+    vars.filter(|(k, _)| k.starts_with(prefix) && !keep.contains(&k.as_str())).all(|(k, v)| same(&k, &v))
+}
+
+/// True when the unit on disk is the one this engine writes now and the client's environment adds nothing the unit lacks.
+fn unit_matches_client(home: &Path, m: Manager, same: &dyn Fn(&str, &str) -> bool) -> bool {
+    if !env_carried(ah_core::envsnap::process_vars(), same) {
         return false;
     }
     let files = units::engine_files_with(m, home, &engine_exe(home), true);
@@ -56,6 +62,13 @@ fn unit_matches_client(home: &Path, m: Manager) -> bool {
 /// True when the manager accepted the ask (logged as `units.kickstart_asked`). False means the caller starts the daemon itself (the
 /// singleton lock keeps it single); it is also false when nothing was asked (switch off, no unit, a mismatch, a test home).
 pub fn kickstart(guarded: bool) -> bool {
+    kickstart_with(guarded, &|_, _| false)
+}
+
+/// [`kickstart`] for a caller that may run with `AH_ENGINE_*` overrides the unit does not carry and knows which values the unit's
+/// daemon uses anyway: `same(name, value)` true lets that variable through (the install routine, whose launcher always sets the
+/// state directory and the plugin root, see `routine::ask_unit`). Every other check is [`kickstart`]'s.
+pub fn kickstart_with(guarded: bool, same: &dyn Fn(&str, &str) -> bool) -> bool {
     if defaults::env_var("nospawn").is_some() || !enabled() {
         return false;
     }
@@ -68,7 +81,7 @@ pub fn kickstart(guarded: bool) -> bool {
     }
     let Some(m) = units::manager(std::env::consts::OS) else { return false };
     let env = crate::reqenv::RequestEnv::capture();
-    if units::RealSys::new(&home, &env).guarded() || !unit_matches_client(&home, m) {
+    if units::RealSys::new(&home, &env).guarded() || !unit_matches_client(&home, m, same) {
         return false;
     }
     let limit = defaults::millis(if guarded { "units.kickstart_timeout_ms" } else { "units.kickstart_unguarded_ms" });

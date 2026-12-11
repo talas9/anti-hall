@@ -346,6 +346,8 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
             || k.starts_with("updater.") // the thin client's updater (`ah-hook update`, ah-launcher/src/update.rs) reads these; the engine does not
             || k.starts_with("msg.updater_") // the updater's texts
             || k == "env.live_kit" // the live-kit directory override, read by the updater
+            || k == "msg.update_failed_notice" // the session-start notice of a failed automatic update: read by the launcher (T-360)
+            || k == "msg.update_held_notice" // the session-start notice of an update held at the plugin pin: read by the launcher (T-360)
             || k.starts_with("msg.install_") // the installer's texts (hooks/install.sh and the thin client)
             || k.starts_with("install.") // the thin client's installer (`ah-hook install`, ah-launcher/src/install.rs) and hooks/install.sh read these; the engine does not
             || k.starts_with("rollback.") // the thin client (`ah-hook integrity`, ah-launcher) reads its names and thresholds itself; the engine reads only the client name

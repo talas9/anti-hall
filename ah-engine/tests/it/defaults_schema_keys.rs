@@ -71,3 +71,19 @@ fn a_wrong_type_or_out_of_range_value_is_rejected_not_read() {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&root));
     }
 }
+
+/// T-360: an engine loads a NEWER plugin, one that ships settings this engine does not read (an added key in a known file and a
+/// whole new section). The release rule (plugin tag before engine tag) relies on it: an older engine keeps running on the new plugin.
+#[test]
+fn a_newer_plugin_with_extra_keys_loads() {
+    let root = plugin_copy("newer");
+    let p = root.join(bootstrap::DEFAULTS_DIR).join("routine.toml");
+    let mut text = std::fs::read_to_string(&p).unwrap();
+    text.push_str("\n[routine.zz_from_a_newer_plugin]\ndoc = \"A setting only a later engine reads.\"\nvalue = \"later\"\n");
+    text.push_str("\n[zz_newer_section.limit]\ndoc = \"A section only a later engine reads.\"\nvalue = 7\nmin = 1\n");
+    std::fs::write(&p, text).unwrap();
+    if let Err(e) = load_from(&root, None, None) {
+        panic!("a plugin with extra settings must load: {e}");
+    }
+    ah_engine::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+}
