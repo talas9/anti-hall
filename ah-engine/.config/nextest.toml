@@ -251,6 +251,13 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 filter = 'test(/parity/) | (binary(it) & test(/^(stop_parity|mesh_group_union|mesh_read_primary_hops|mesh_shipped_commands_never_unable|dssup_recon|dssup_recon_s7|dssup_recon_s8|dssup_recon_w4b)::/)) | test(/^(devswarm_parent_inbox_parity|devswarm_child_turn_parity)::/)'
 slow-timeout = { period = "60s", terminate-after = 5 }
 
+# #1386: roles::quoted_arguments_of_another_program_never_make_an_engine_call runs about 80 `ah-engine check engine-role-guard`
+# processes one after another; it took 110 s at a load average of 40 and hit the 180 s cut three times under heavier load (it passes
+# on CI). The cut was the load, not a hang: 300 s, as for the parity lanes above.
+[[profile.default.overrides]]
+filter = 'binary(it) & test(=roles::quoted_arguments_of_another_program_never_make_an_engine_call)'
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 # Real v0.308.0 rollback fixtures build an archived engine on a cold CI runner.
 # The quick pack excludes these three; full runs retain their assertions and allow the cold build to finish.
 [[profile.default.overrides]]

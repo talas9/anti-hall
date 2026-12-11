@@ -73,16 +73,26 @@ fn review_due_peak(home: &Path) -> (u64, String) {
     (peak, text)
 }
 
+/// Runs of `review-due` per log size; the lowest peak of each size is compared.
+const PEAK_SAMPLES: usize = 3;
+
 #[test]
 fn review_scan_memory_does_not_grow_with_the_decision_log() {
     let small = TempDir::at(crate::common::testtmp::path(format!("ah-jrs-small-{}", std::process::id())));
     let large = TempDir::at(crate::common::testtmp::path(format!("ah-jrs-large-{}", std::process::id())));
     home_with_rows(&small, 10);
     home_with_rows(&large, 80_000); // ~28 MB of log
-    let (base, _) = review_due_peak(&small);
-    let (big, big_out) = review_due_peak(&large);
-    // the scan still counts every row (the line names the decisions)
-    assert!(big_out.contains("80000 decisions"), "the large log was not counted: {big_out}");
+    // Whole-process peak RSS of identical runs differs by up to about 2 MB (startup, allocator and page-fault timing; measured
+    // 88.38 to 90.32 MB over eight small-log runs), the same size as the bound, so one pair of runs compares noise. The lowest of
+    // a few runs on each side removes that noise; a scan that really grows with the log grows in every run, so the minimum keeps it.
+    let base = (0..PEAK_SAMPLES).map(|_| review_due_peak(&small).0).min().unwrap();
+    let mut big = u64::MAX;
+    for _ in 0..PEAK_SAMPLES {
+        let (peak, out) = review_due_peak(&large);
+        // the scan still counts every row (the line names the decisions)
+        assert!(out.contains("80000 decisions"), "the large log was not counted: {out}");
+        big = big.min(peak);
+    }
     let growth = big.saturating_sub(base);
     // the scan may hold up to its hard limit; the same again covers allocator rounding between the two processes
     let bound = 2 * scan_hard_bytes();
