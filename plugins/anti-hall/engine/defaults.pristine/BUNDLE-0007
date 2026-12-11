@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	172984	b8a55ecd40241f092d6c43d91b319e76893cf227fa231f6dc1200824eca11572
+engine.toml	174707	46402859bde19a7dc46bbcc02012c391dde110ac7b2778af6f1ca566f35b27cd
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -3221,6 +3221,22 @@ value = "--heal"
 doc = "1: a session start that finds the engine missing, down or unable to load its settings starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). 0: off. A launcher whose plugin lacks this key does not heal."
 value = 1
 
+[updater.record_heal_origin]
+doc = "The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin."
+value = "heal"
+
+[updater.record_state_restore_failed]
+doc = "The failed-update record's state after an undo that failed; the heal ignores the backoff for it and clears it once a loading engine is in place. Empty: no such exception."
+value = "restore_failed"
+
+[updater.record_hold_field]
+doc = "Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked."
+value = "hold"
+
+[updater.heal_clear_phases]
+doc = "Failed-update record phases a successful heal clears (besides a record the heal wrote, origin \"heal\", and one whose undo failed, state \"restore_failed\"). A record of any other failed update keeps its backoff and its session notice. Missing: only those two."
+value = ["heal", "rollback"]
+
 [updater.cap_on]
 doc = "1: a stable update installs no engine newer than the lowest version any plugin root it will read pins (ah-engine.lock), so the new engine always loads their settings. 0: off. A plugin without this key: off."
 value = 1
@@ -3237,6 +3253,10 @@ value = "defaults.cache"
 doc = "Index (from 0) of the plugin-root field in the first tab-separated line of updater.cache_file."
 value = 3
 
+[updater.routine_allow_downgrade_feature]
+doc = "Feature an engine lists in `version --json` when its install routine takes routine.flag_allow_downgrade <version>: it lifts only the downgrade refusal, for that exact version (the heal's plugin-root pin), keeping the dirty and mismatch refusals that --force would also lift. Without it the heal never installs below the running version through the routine; it records the failure instead."
+value = "routine_allow_downgrade"
+
 [updater.routine_handoff_feature]
 doc = "Feature an engine lists in `version --json` when its install routine takes the caller's update lock (routine.flag_lock_held) and the detached hand-off (routine.flag_handoff)."
 value = "routine_handoff"
@@ -3248,7 +3268,7 @@ value = "{hook} update --channel {channel}"
 # ---- failed automatic update (shared by the updater and the session-start notice) ------------------------
 
 [update_failure.file]
-doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically."
+doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. Its phase is one of target, smoke_defaults, routine, golive, rollback, heal; a record the heal wrote carries origin \"heal\"; a hold at the plugin pin (no failure) carries hold true and does not raise the count or the backoff."
 value = "update-failure.json"
 
 [update_failure.kind]

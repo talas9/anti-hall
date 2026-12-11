@@ -3217,6 +3217,18 @@ value = "--heal"
 doc = "1: a session start that finds the engine missing, down or unable to load its settings starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). 0: off. A launcher whose plugin lacks this key does not heal."
 value = 1
 
+[updater.record_heal_origin]
+doc = "The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin."
+value = "heal"
+
+[updater.record_state_restore_failed]
+doc = "The failed-update record's state after an undo that failed; the heal ignores the backoff for it and clears it once a loading engine is in place. Empty: no such exception."
+value = "restore_failed"
+
+[updater.record_hold_field]
+doc = "Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked."
+value = "hold"
+
 [updater.heal_clear_phases]
 doc = "Failed-update record phases a successful heal clears (besides a record the heal wrote, origin \"heal\", and one whose undo failed, state \"restore_failed\"). A record of any other failed update keeps its backoff and its session notice. Missing: only those two."
 value = ["heal", "rollback"]

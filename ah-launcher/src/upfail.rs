@@ -10,9 +10,6 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The field that marks a hold record (record format, schema 1): the update waits for the plugin, nothing failed.
-pub const HOLD_FIELD: &str = "hold";
-
 /// The record's settings.
 pub struct FailCfg {
     pub file: String,
@@ -20,6 +17,8 @@ pub struct FailCfg {
     pub base_s: u64,
     pub max_s: u64,
     pub schema: u64,
+    /// The field that marks a hold record (`updater.record_hold_field`; empty: holds are not marked).
+    pub hold_field: String,
 }
 
 fn shipped_text(s: &Settings, k: &str) -> Option<String> {
@@ -44,11 +43,18 @@ impl FailCfg {
             base_s: shipped_num(s, "update_failure.backoff_base_s")?.max(1),
             max_s: shipped_num(s, "update_failure.backoff_max_s")?.max(1),
             schema: shipped_num(s, "update_failure.schema")?,
+            hold_field: s.text("updater.record_hold_field"),
         })
     }
 
     pub fn path(&self, state: &Path) -> PathBuf {
         state.join(&self.file)
+    }
+
+    /// Is this record a hold (the plugin pin), not a failure?
+    pub fn is_hold(&self, rec: &Map<String, Value>) -> bool {
+        !self.hold_field.is_empty()
+            && rec.get(&self.hold_field).and_then(Value::as_bool) == Some(true)
     }
 
     /// The record, when it is one this schema and kind can read.
@@ -88,8 +94,8 @@ impl FailCfg {
         } else {
             prev_count
         };
-        if !wait {
-            fields.insert(HOLD_FIELD.into(), json!(true));
+        if !wait && !self.hold_field.is_empty() {
+            fields.insert(self.hold_field.clone(), json!(true));
         }
         let first = prev
             .as_ref()
@@ -132,6 +138,7 @@ mod tests {
             base_s: 100,
             max_s: 1000,
             schema: 1,
+            hold_field: "hold".into(),
         }
     }
 
@@ -163,7 +170,7 @@ mod tests {
         assert_eq!(c.wait_until(&d, 3000), None);
         let r = c.read(&d).unwrap();
         assert_eq!(r["count"], 2, "a hold does not count as a failure");
-        assert_eq!(r[HOLD_FIELD], true);
+        assert_eq!(r["hold"], true);
         c.clear(&d);
         assert!(c.read(&d).is_none());
         let _ = fs::remove_dir_all(&d);

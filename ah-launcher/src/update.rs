@@ -581,8 +581,9 @@ impl U<'_> {
         );
         f.insert("state".into(), state.into());
         f.insert("log".into(), self.log.display().to_string().into());
-        if self.o.heal {
-            f.insert("origin".into(), HEAL_ORIGIN.into());
+        let origin = self.s.text("updater.record_heal_origin");
+        if self.o.heal && !origin.is_empty() {
+            f.insert("origin".into(), origin.into());
         }
         fc.write(&self.dir, epoch_s(), f, wait);
     }
@@ -599,9 +600,13 @@ impl U<'_> {
         {
             let field = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
             let phases = self.s.list("updater.heal_clear_phases");
-            let ours = field("origin") == HEAL_ORIGIN
+            let (origin, undo) = (
+                self.s.text("updater.record_heal_origin"),
+                self.s.text("updater.record_state_restore_failed"),
+            );
+            let ours = (!origin.is_empty() && field("origin") == origin)
                 || phases.iter().any(|p| p == field("phase"))
-                || field("state") == STATE_RESTORE_FAILED;
+                || (!undo.is_empty() && field("state") == undo);
             if !ours {
                 return;
             }
@@ -674,7 +679,7 @@ impl U<'_> {
             self.say(l);
         }
         let state = if key == "msg.updater_restore_failed" {
-            STATE_RESTORE_FAILED
+            "restore_failed"
         } else if self
             .s
             .list("updater.failure_restored_msgs")
@@ -998,10 +1003,6 @@ impl U<'_> {
 }
 
 // ---- the plugin roots a swapped-in engine reads, their pins, and the load proof (T-360 items 1-3) --------------------------------
-
-/// The failure record's `origin` of a record the heal wrote, and its `state` after a failed undo (record format words, schema 1).
-const HEAL_ORIGIN: &str = "heal";
-const STATE_RESTORE_FAILED: &str = "restore_failed";
 
 /// The `version` an `ah-engine.lock` names.
 fn lock_version(lock: &Path) -> Option<String> {
@@ -1633,13 +1634,15 @@ impl U<'_> {
             let now = epoch_s();
             // a failed automatic update waits out its backoff (update_failure.*); an owner's run ignores it
             // the heal does not wait when the last undo failed: a broken engine is exactly what it is for
+            let undo_word = self.s.text("updater.record_state_restore_failed");
             let undo_failed = self.o.heal
+                && !undo_word.is_empty()
                 && self
                     .fcfg
                     .as_ref()
                     .and_then(|fc| fc.read(&self.dir))
                     .is_some_and(|r| {
-                        r.get("state").and_then(|v| v.as_str()) == Some(STATE_RESTORE_FAILED)
+                        r.get("state").and_then(|v| v.as_str()) == Some(undo_word.as_str())
                     });
             if let Some(next) = self
                 .fcfg

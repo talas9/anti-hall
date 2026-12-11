@@ -285,9 +285,10 @@ impl L {
         if self.event != "SessionStart" || self.state_dir.as_os_str().is_empty() {
             return;
         }
-        let Some(rec) =
-            crate::upfail::FailCfg::load(&self.s).and_then(|fc| fc.read(&self.state_dir))
-        else {
+        let Some(fc) = crate::upfail::FailCfg::load(&self.s) else {
+            return;
+        };
+        let Some(rec) = fc.read(&self.state_dir) else {
             return;
         };
         let field = |k: &str| {
@@ -314,10 +315,7 @@ impl L {
             ],
         );
         // a hold (the plugin pin) is no failure: it is said as held, not failed
-        let hold = rec
-            .get(crate::upfail::HOLD_FIELD)
-            .and_then(serde_json::Value::as_bool)
-            == Some(true);
+        let hold = fc.is_hold(&rec);
         let text_key = if hold && !self.key("msg.update_held_notice").is_empty() {
             "msg.update_held_notice"
         } else {
