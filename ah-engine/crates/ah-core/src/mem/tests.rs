@@ -437,3 +437,120 @@ fn a_rebuild_after_the_holders_own_drop_is_not_a_soft_trip() {
     let h = &reg.snapshot()["holders"][0];
     assert_eq!((h["soft_trips"].as_u64(), h["rebuilds"].as_u64()), (Some(1), Some(3)), "rebuilds are counted apart from pressure");
 }
+
+/// The holder series of the live daemon before two false "never plateaued" notices (see the fixture's note): (name, samples).
+fn live_holder_series() -> Vec<(String, Vec<leak::Sample>)> {
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mem/leak_holder_windows.json")).unwrap()).unwrap();
+    doc["series"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, rows)| {
+            let samples = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    let bytes = r[1].as_u64().unwrap();
+                    leak::Sample {
+                        t_s: r[0].as_u64().unwrap(),
+                        footprint: 0,
+                        heap: 0,
+                        holders: vec![leak::HolderReading { name: name.clone(), bytes, soft: 0 }],
+                    }
+                })
+                .collect();
+            (name.clone(), samples)
+        })
+        .collect()
+}
+
+fn flagged_names(samples: &[leak::Sample], params: &leak::Params) -> Vec<String> {
+    judge_with(samples, params)["holders"].as_array().unwrap().iter().map(|h| h["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// The raw per-window slope (no floor, no net rise) is the false report the live daemon wrote for both holders.
+#[test]
+fn the_raw_plateau_test_read_a_refilling_holder_as_a_leak() {
+    let raw = leak::Params { holder_floor_buckets: 0, holder_net_pct: 0.0, ..leak::Params::from_defaults() };
+    for (name, s) in live_holder_series() {
+        assert_eq!(flagged_names(&s, &raw), vec![name.clone()], "the fixture must reproduce the false positive for {name}");
+    }
+}
+
+/// On the floor of each window, with the floor's rise across the windows required, a holder that refills and falls back is not a leak.
+#[test]
+fn a_refilling_holder_that_ends_where_it_began_is_not_a_leak() {
+    for (name, s) in live_holder_series() {
+        let v = judge_with(&s, &leak::Params::from_defaults());
+        assert!(v["holders"].as_array().unwrap().is_empty(), "{name}: {v}");
+        assert_ne!(v["state"], "suspected", "{name}: {v}");
+    }
+}
+
+/// A real leak under the same refills: every sample plus 8 MB per hour lifts each window's floor and the floor across the windows.
+#[test]
+fn a_holder_whose_floor_climbs_under_the_refills_is_still_flagged() {
+    for (name, s) in live_holder_series() {
+        let lifted: Vec<leak::Sample> = s
+            .iter()
+            .map(|x| {
+                let mut y = x.clone();
+                y.holders[0].bytes += 8 * MB * x.t_s / 3600;
+                y
+            })
+            .collect();
+        assert_eq!(flagged_names(&lifted, &leak::Params::from_defaults()), vec![name.clone()], "{name}");
+    }
+}
+
+/// The flag's margin: a leak just over the holder slope limit (1.5 x `mem.leak_holder_slope_kb_per_h`) under the same live refills is
+/// still flagged, so the floor and the net-rise check do not hide a slow real leak.
+#[test]
+fn a_leak_at_one_and_a_half_times_the_holder_slope_under_the_refills_is_flagged() {
+    let params = leak::Params::from_defaults();
+    let per_h = (params.holder_slope_kb_per_h * 1024.0 * 1.5) as u64; // bytes per hour
+    for (name, s) in live_holder_series() {
+        let t0 = s.first().unwrap().t_s;
+        let lifted: Vec<leak::Sample> = s
+            .iter()
+            .map(|x| {
+                let mut y = x.clone();
+                y.holders[0].bytes += per_h * (x.t_s - t0) / 3600;
+                y
+            })
+            .collect();
+        assert_eq!(flagged_names(&lifted, &params), vec![name.clone()], "{name}");
+    }
+}
+
+/// The two warm-ups: samples before `trend_from_s` (the long `mem.leak_warmup_s`) never feed the trend or the plateau test, but a holder
+/// stuck over its soft limit in them is flagged at once (the short `mem.leak_over_soft_warmup_s` only delays sampling).
+#[test]
+fn warm_up_samples_feed_only_the_over_soft_check() {
+    let params = leak::Params::from_defaults();
+    // a holder over its soft limit for the whole run, and a footprint climbing far past the trend limit, all inside the warm-up
+    let n = params.holder_over_samples.max(1) + 2;
+    let samples: Vec<leak::Sample> = (0..n as u64)
+        .map(|i| leak::Sample {
+            t_s: 1_000 + i * 60,
+            footprint: 100 * MB + i * 50 * MB,
+            heap: 50 * MB + i * 50 * MB,
+            holders: vec![leak::HolderReading { name: "stuck".into(), bytes: 2 * MB, soft: MB }],
+        })
+        .collect();
+    let warm = leak::Params { trend_from_s: samples.last().unwrap().t_s + 1, ..params.clone() };
+    let v = judge_with(&samples, &warm);
+    assert_eq!(v["holders"][0]["name"], "stuck", "over soft inside the warm-up is flagged: {v}");
+    assert_eq!((v["samples"].as_u64(), v["trend"].as_bool()), (Some(0), Some(false)), "warm-up samples feed no trend window: {v}");
+    assert_eq!(judge_with(&samples, &params)["samples"].as_u64(), Some(n as u64), "after the warm-up the same samples are the window");
+    // the same samples with the holder under its limit: nothing at all during the warm-up
+    let under: Vec<leak::Sample> =
+        samples.iter().map(|x| leak::Sample { holders: vec![leak::HolderReading { name: "stuck".into(), bytes: MB / 2, soft: MB }], ..x.clone() }).collect();
+    let v = judge_with(&under, &warm);
+    assert_ne!(v["state"], "suspected", "{v}");
+    assert!(v["holders"].as_array().is_none_or(Vec::is_empty), "{v}");
+    let short = crate::defaults::num("mem.leak_over_soft_warmup_s");
+    assert!(short < crate::defaults::num("mem.leak_warmup_s"), "sampling (and the over-soft check) starts before the trend warm-up");
+}
