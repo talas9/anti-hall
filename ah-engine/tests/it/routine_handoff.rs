@@ -50,6 +50,17 @@ fn the_early_undo_words_are_the_shipped_flags() {
     assert_eq!(deploy, ah_engine::defaults::text("routine.flag_deploy"));
     let live: Vec<&str> = ah_engine::defaults::list("updater.live_rollback_cmd");
     assert!(live.contains(&verb) && live.contains(&rollback) && live.contains(&deploy), "the updater's rollback uses these words: {live:?}");
+    let [handoff, lock_held, from_local, prefix, env_dir, lock, holder] = ah_engine::operator::routine::handoff_words();
+    let t = ah_engine::defaults::text;
+    assert_eq!(handoff, t("routine.flag_handoff"));
+    assert_eq!(lock_held, t("routine.flag_lock_held"));
+    assert_eq!(from_local, t("routine.flag_from_local"));
+    assert_eq!(prefix, t("routine.handoff_stage_prefix"));
+    assert_eq!(env_dir, t("env.dir"));
+    assert_eq!(lock, t("updater.file_lock"));
+    assert_eq!(holder, t("routine.lock_token_file"));
+    let line = ah_engine::operator::routine::undo_line_words();
+    assert!(t("routine.msg_nothing_to_undo").starts_with(&line.replace('-', " ")), "the fallback word is the shipped message's start");
 }
 
 /// A routine run with the real plugin settings, the given state directory and a scratch HOME.
@@ -138,9 +149,105 @@ fn a_failed_handoff_records_the_failure_and_releases_the_stage_and_the_lock() {
     let outside = lab.0.join(format!("{}7", setting("routine.toml", "routine.handoff_stage_prefix")));
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::create_dir_all(&lock).unwrap();
-    routine(&lab.0, &state, &["--from-local", outside.to_str().unwrap(), "--yes", "--lock-held", lock.to_str().unwrap(), "--handoff"]);
+    routine(&lab.0, &state, &["--from-local", outside.to_str().unwrap(), "--yes", "--auto", "--lock-held", lock.to_str().unwrap(), "--handoff"]);
     let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(rec["count"], 2);
     assert!(outside.is_dir(), "only the updater's own stage under the state directory is removed");
     assert!(!lock.exists());
+}
+
+/// The hand-off of a lock and a stage to an engine that cannot load the plugin's settings: nothing can run, but what it was handed
+/// is given back from the words alone (the lock it was named with, and only the updater's stage under the state directory), so the
+/// next update does not find the lock held. The exit stays the defaults-unavailable one.
+#[test]
+fn a_handoff_to_an_engine_without_settings_gives_back_the_lock_and_the_stage() {
+    let lab = ah_engine::testkit::TempDir::new("routine-handoff-no-root");
+    let (home, root, state) = (lab.0.join("home"), lab.0.join("empty-plugin"), lab.0.join("state"));
+    let lock = state.join(setting("engine.toml", "updater.file_lock"));
+    let stage = state.join(format!("{}77", setting("routine.toml", "routine.handoff_stage_prefix")));
+    for d in [&home, &root, &lock, &stage] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(lock.join(setting("routine.toml", "routine.lock_token_file")), "77 1").unwrap();
+    std::fs::write(stage.join("ah-engine"), "x").unwrap();
+    let args = ["update", "--from-local", stage.to_str().unwrap(), "--yes", "--auto", "--lock-held", lock.to_str().unwrap(), "--handoff"];
+    let out = engine(&home, &root, &state, &args);
+    assert_eq!(out.status.code(), Some(70), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!lock.exists(), "the lock was given back");
+    assert!(!stage.exists(), "the stage was given back");
+    // a stage-shaped directory outside the state directory, and a lock that is not the state's, stay
+    let outside = lab.0.join(format!("{}78", setting("routine.toml", "routine.handoff_stage_prefix")));
+    let other = lab.0.join("other.lock");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let args = ["update", "--from-local", outside.to_str().unwrap(), "--yes", "--lock-held", other.to_str().unwrap(), "--handoff"];
+    assert_eq!(engine(&home, &root, &state, &args).status.code(), Some(70));
+    assert!(outside.is_dir() && other.is_dir(), "only the updater's own lock and stage are given back");
+}
+
+/// The nothing-to-undo answer says so (the words alone without settings), and only for a deploy directory whose parent exists: a
+/// path under a missing directory is no install's saved copy, so it is not answered early.
+#[test]
+fn the_early_nothing_to_undo_answer_is_told_and_needs_an_existing_parent() {
+    let lab = ah_engine::testkit::TempDir::new("routine-undo-told");
+    let (home, root, state) = (lab.0.join("home"), lab.0.join("empty-plugin"), lab.0.join("state"));
+    for d in [&home, &root, &state] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let missing = lab.0.join("never-created");
+    let out = engine(&home, &root, &state, &["update", "--rollback", "--deploy-dir", missing.to_str().unwrap(), "--yes"]);
+    assert_eq!(out.status.code(), Some(0));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("nothing-to-undo") && said.contains(missing.to_str().unwrap()), "{said}");
+    let orphan = lab.0.join("no-parent").join("never-created");
+    let out = engine(&home, &root, &state, &["update", "--rollback", "--deploy-dir", orphan.to_str().unwrap(), "--yes"]);
+    assert_eq!(out.status.code(), Some(70), "not answered early: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Only an automatic run writes the failure record (a manual failure must not raise the automatic backoff), and its channel is an
+/// update channel: `--channel`, else the configured one, never the build's source.
+#[test]
+fn only_an_automatic_failure_is_recorded_with_its_update_channel() {
+    let lab = ah_engine::testkit::TempDir::new("routine-record-auto");
+    let state = lab.0.join("state");
+    let lock = state.join(setting("engine.toml", "updater.file_lock"));
+    let file = state.join(setting("engine.toml", "update_failure.file"));
+    let stage = |n: u32| {
+        let s = state.join(format!("{}{n}", setting("routine.toml", "routine.handoff_stage_prefix")));
+        std::fs::create_dir_all(&s).unwrap();
+        std::fs::create_dir_all(&lock).unwrap();
+        s
+    };
+    let manual = stage(1);
+    routine(&lab.0, &state, &["--from-local", manual.to_str().unwrap(), "--yes", "--source", "release", "--lock-held", lock.to_str().unwrap(), "--handoff"]);
+    assert!(!file.exists(), "a manual failure writes no record");
+    assert!(!lock.exists() && !manual.exists(), "and still gives back the lock and the stage");
+    let auto = stage(2);
+    routine(
+        &lab.0,
+        &state,
+        &["--from-local", auto.to_str().unwrap(), "--yes", "--auto", "--source", "release", "--lock-held", lock.to_str().unwrap(), "--handoff"],
+    );
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(rec["channel"], setting("engine.toml", "updater.default_channel"), "the configured channel (none set: the default)");
+    let dev = stage(3);
+    let ch = setting("engine.toml", "updater.channel_dev");
+    routine(&lab.0, &state, &["--from-local", dev.to_str().unwrap(), "--yes", "--auto", "--channel", &ch, "--lock-held", lock.to_str().unwrap(), "--handoff"]);
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(rec["channel"], ch.as_str());
+    assert_eq!(rec["count"], 2);
+}
+
+/// A routine that takes the free lock writes its holder text into it, and an automatic run that took it itself (an updater that
+/// detaches without a hand-off) records its failure too.
+#[test]
+fn an_automatic_run_that_took_the_lock_itself_records_its_failure() {
+    let lab = ah_engine::testkit::TempDir::new("routine-record-own");
+    let state = lab.0.join("state");
+    let from = lab.0.join("empty-build");
+    std::fs::create_dir_all(&from).unwrap();
+    let out = routine(&lab.0, &state, &["--from-local", from.to_str().unwrap(), "--yes", "--auto"]);
+    assert!(!out.status.success());
+    assert!(state.join(setting("engine.toml", "update_failure.file")).is_file(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!state.join(setting("engine.toml", "updater.file_lock")).exists(), "the lock was given back");
 }

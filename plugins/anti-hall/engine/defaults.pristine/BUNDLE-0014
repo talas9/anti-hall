@@ -685,7 +685,7 @@ value = "/dev/tty"
 
 |AH-END
 |AH-ENTRY-0
-routine.toml	43036	285aa2dd49ec694a9c0918ec5b409ec6b66024035af1bc916b872f66244c6ef4
+routine.toml	44610	6494dc34f0bd8c032af555a9fb0e80d60c6ca0377e1e868c667b7f1e40101866
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -751,6 +751,27 @@ value = "--handoff"
 [routine.handoff_stage_prefix]
 doc = "Name prefix of the stage directory the updater hands over (<state>/<prefix><pid>): the only --from-local directory a --handoff run removes when it ends."
 value = "stage."
+
+[routine.flag_channel]
+doc = "The update channel (updater.channel_stable or updater.channel_dev) the build came from, written as the failure record's channel. Without it the routine records the configured engine.autoUpdate channel (updater.default_channel when that names no channel)."
+value = "--channel"
+
+[routine.msg_bad_channel]
+doc = "--channel was given a value that is not an update channel. Placeholder: {channel}."
+value = "--channel must be stable or dev, not {channel}"
+
+[routine.lock_token_file]
+doc = "File inside the shared update lock directory naming its holder: `<pid> <nonce>`. Whoever takes the lock writes it (the updater, or a routine run that takes the lock itself); a release removes it, only while it still holds the releaser's text, before the directory. A routine started by the holder (its parent pid) runs under that lock without taking it (T-360)."
+value = "holder"
+
+[routine.msg_lock_legacy_caller]
+doc = "A changing run started by a thin client that predates the lock's holder file (no --lock-held, no holder file in the lock): the lock is taken to be that client's, held for this run. Placeholder: {lock}."
+value = "update lock {lock} held by the starting thin client (an older one that names no holder): running under it"
+
+[routine.lock_live_holder_max_s]
+doc = "A lock whose holder file names a running process is never taken over before this age (a lock whose holder is gone is taken over at once; one with no holder file after updater.stale_lock_s). The cap covers a holder pid that the system has since reused."
+value = 3600
+unit = "s"
 
 [routine.sources]
 doc = "The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed)."
@@ -1542,7 +1563,7 @@ value = "nothing to undo: {dir} does not exist (that install changed nothing)"
 
 [routine.msg_lock_busy]
 doc = "A changing run found the shared update lock held by another update (the thin client's updater or another routine run). Placeholder: {lock}. Nothing was changed."
-value = "another update is running ({lock}); nothing changed\nwait for it to finish, then run this again; if none is running, remove the lock: rmdir {lock}"
+value = "another update is running ({lock}); nothing changed\nwait for it to finish, then run this again; if none is running, remove the lock: rm -r {lock}"
 
 [routine.msg_lock_held_mismatch]
 doc = "--lock-held named a directory other than the shared update lock. Placeholders: {given}, {lock}. Nothing was changed."

@@ -194,8 +194,20 @@ pub fn run(args: &[String]) -> i32 {
     // T-360: an updater's rollback of an install that never saved its copy has nothing to undo; answered before (and without) the
     // settings, so an engine that cannot load this plugin's defaults does not turn it into a false restore failure
     if ah_ops::operator::routine::nothing_to_undo(&p) {
+        let dir = p.rest.iter().position(|a| a == ah_ops::operator::routine::undo_words()[2]).and_then(|i| p.rest.get(i + 1)).cloned().unwrap_or_default();
+        // the settings' line when they load and still ship it (an older plugin may not); else the words alone
+        let line = if defaults::init().is_ok() && defaults::has("routine.msg_nothing_to_undo") {
+            defaults::render("routine.msg_nothing_to_undo", &[("dir", &dir)])
+        } else {
+            format!("{}: {dir}", ah_ops::operator::routine::undo_line_words())
+        };
+        println!("{line}");
         return 0;
     }
+    // T-360: a hand-off's lock and stage, from the words alone: given back if the settings cannot load (below) or a later lookup of
+    // a missing key aborts (an abort skips every Drop); the routine's own run replaces this with its exact release
+    let handoff = ah_ops::operator::routine::handoff_release(&p);
+    ah_ops::handoff::arm(handoff.clone());
     // commands that only talk to the daemon or print a version need a few settings, not the docs of all of them
     // the status line runs after every turn: like the hook client it reads the snapshot cache instead of parsing every file
     let statusline = p.command == "statusline";
@@ -220,6 +232,11 @@ pub fn run(args: &[String]) -> i32 {
             return crate::doctor::degraded(&p, &e.to_string());
         }
         defaults::report_unavailable(&e);
+        // no run starts: what an updater handed over is given back here, or its next update finds them held
+        if let Some(r) = &handoff {
+            ah_ops::handoff::arm(None);
+            ah_ops::handoff::release(r);
+        }
         if p.command == "serve" {
             defaults::log_start_failure(&e);
         }
