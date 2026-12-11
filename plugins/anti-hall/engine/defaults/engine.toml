@@ -3144,6 +3144,71 @@ value = "previous cache cleanup failed: {why}"
 doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
 value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
 
+[updater.keys_network]
+doc = "Updater settings only the network runs read (a channel, --auto, --check-release): a plugin without one of them still rolls back and installs --from a file (T-360). Missing list: every run needs every key."
+value = [
+    "updater.repo",
+    "updater.api_base",
+    "updater.download_base",
+    "updater.git_url",
+    "updater.channel_stable",
+    "updater.channel_dev",
+    "updater.tag_prefix_stable",
+    "updater.tag_prefix_dev",
+    "updater.default_channel",
+    "updater.sums_asset",
+    "updater.commit_asset",
+    "updater.list_per_page",
+    "updater.connect_timeout_s",
+    "updater.download_timeout_s",
+    "updater.git_timeout_s",
+    "updater.max_download_bytes",
+    "updater.auto_interval_s",
+    "updater.file_checked",
+    "updater.curl_cmd",
+    "updater.curl_cmd_test",
+    "updater.wget_cmd",
+    "updater.attest_cmd",
+    "updater.attest_auth_cmd",
+    "updater.git_init_cmd",
+    "updater.git_fetch_cmd",
+    "updater.git_archive_cmd",
+    "updater.tar_unpack_cmd",
+    "updater.plugin_dir_in_repo",
+    "updater.setting_section",
+    "updater.setting_auto_words",
+    "updater.words_on",
+    "updater.install_source_release",
+    "updater.engine_flag_auto",
+    "updater.asset_name",
+    "updater.install_record_file",
+]
+
+[updater.keys_install]
+doc = "Updater settings an install (--from or a channel) reads and a rollback does not. Missing list: a rollback needs every key."
+value = [
+    "updater.tar_list_cmd",
+    "updater.tar_cat_cmd",
+    "updater.engine_verb_update",
+    "updater.engine_flag_from_local",
+    "updater.engine_flag_source",
+    "updater.engine_flag_yes",
+    "updater.engine_flag_force",
+    "updater.install_source_file",
+    "updater.stage_dir",
+    "updater.routine_feature",
+    "updater.engine_version_json_args",
+    "updater.file_installed",
+]
+
+[updater.failure_restored_msgs]
+doc = "Failure messages said after the update was undone: the failed-update record's state is restored (other failures: unchanged)."
+value = [
+    "msg.updater_verification_failed",
+    "msg.updater_live_golive",
+    "msg.updater_rb_live_golive",
+]
+
 [updater.heal_flag]
 doc = "Flag of the launcher's update verb that heals a missing, down or broken engine (T-360): keep an engine that loads every plugin root's settings, else restore the kept previous engine, else install the newest stable release the plugin roots pin. An automatic form: it honours engine.autoUpdate and the failure backoff. Empty: no heal."
 value = "--heal"

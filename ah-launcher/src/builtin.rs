@@ -323,6 +323,10 @@ pub const STRS: &[(&str, &str)] = &[
     ("files.unreachable_notice", "unreachable.notice"),
     ("files.launcher_stale_notice", "stale-engine.notice"),
     (
+        "files.launcher_update_failed_notice",
+        "update-failed.notice",
+    ),
+    (
         "msg.launcher_stale_engine",
         "anti-hall: the installed engine ({have}) is older than this plugin expects ({want}), so some guards may not run. Run `ah-hook install -v` (or the anti-hall setup skill) to update it; if the update fails, the reason is in ~/.anti-hall/ah-engine/bootstrap.log.",
     ),

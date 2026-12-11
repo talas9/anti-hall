@@ -65,13 +65,11 @@ impl FailCfg {
 
     /// The wait after the `count`-th failure in a row: base * 2^(count-1), at most max.
     pub fn backoff(&self, count: u64) -> u64 {
-        let shift = u32::try_from(count.saturating_sub(1))
-            .unwrap_or(u32::MAX)
-            .min(63);
-        self.base_s
-            .checked_mul(1u64 << shift)
-            .unwrap_or(u64::MAX)
-            .min(self.max_s)
+        let factor = u32::try_from(count.saturating_sub(1))
+            .ok()
+            .and_then(|shift| 1u64.checked_shl(shift))
+            .unwrap_or(u64::MAX);
+        self.base_s.saturating_mul(factor).min(self.max_s)
     }
 
     /// Write (or bump) the record. `wait` false: no backoff (a hold, not a failure: the next automatic run may try at once).

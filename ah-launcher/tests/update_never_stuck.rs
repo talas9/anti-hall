@@ -1,0 +1,435 @@
+//! T-360: an engine update never leaves the machine stuck. The release engines here are shell fixtures whose scoped install check
+//! (`doctor --install-check`) fails, as a real engine's defaults load does, when the plugin root lacks a key that release needs.
+//! Every case ends "updated" or "skipped + a failure record + one session notice"; none ends restore_failed. Scratch HOME only.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+use common::Env;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The key release 3.0.0 needs and the test plugin does not ship.
+const NEEDED: &str = "fixture.needed_by_v3";
+
+fn exe(p: &Path, body: &str) {
+    std::fs::write(p, body).unwrap();
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A fixture engine of `version`; with `needs`, its install check fails unless the plugin root ships that key.
+fn engine(version: &str, needs: Option<&str>) -> String {
+    let check = needs.map_or_else(String::new, |k| {
+        format!(
+            "grep -q '^\\[{k}\\]' \"$AH_ENGINE_PLUGIN_ROOT/engine/defaults/engine.toml\" 2>/dev/null || {{ echo \"unknown setting {k}\"; exit 70; }}\n"
+        )
+    });
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = doctor ]; then\n[ \"$2\" = --install-check ] || exit 0\n{check}exit 0\nfi\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"{version}\",\"features\":[]}}' || echo {version}; exit 0; fi\nexit 0\n"
+    )
+}
+
+fn sha256(p: &Path) -> String {
+    let o = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(p)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// Stable releases 3.0.0 (needs [`NEEDED`]) and 2.0.0 served from files; each fetch is logged to `fetched.log`.
+fn serve(e: &Env) {
+    let files = e.path("downloads");
+    std::fs::create_dir_all(&files).unwrap();
+    let mut sums = String::new();
+    for (v, needs) in [("3.0.0", Some(NEEDED)), ("2.0.0", None)] {
+        let top = format!("ah-engine-v{v}-x86_64-unknown-linux-gnu");
+        let pkg = e.path(&format!("pkg-{v}"));
+        std::fs::create_dir_all(pkg.join(&top)).unwrap();
+        exe(&pkg.join(&top).join("ah-engine"), &engine(v, needs));
+        let tgz = files.join(format!("ah-engine-v{v}.tar.gz"));
+        assert!(
+            Command::new("tar")
+                .arg("-czf")
+                .arg(&tgz)
+                .arg("-C")
+                .arg(&pkg)
+                .arg(&top)
+                .status()
+                .unwrap()
+                .success()
+        );
+        sums.push_str(&format!("{}  ah-engine-v{v}.tar.gz\n", sha256(&tgz)));
+    }
+    std::fs::write(files.join("SHA256SUMS"), sums).unwrap();
+    std::fs::write(
+        files.join("releases"),
+        r#"[{"tag_name":"ah-engine-v3.0.0"},{"tag_name":"ah-engine-v2.0.0"}]"#,
+    )
+    .unwrap();
+    let fetch = e.script(
+        "fetch",
+        &format!(
+            "echo \"$1\" >> '{}'\ncp '{}/'\"$1\" \"$2\"",
+            e.path("fetched.log").display(),
+            files.display()
+        ),
+    );
+    e.set(
+        "updater.curl_cmd_test",
+        &format!("[\"{}\", \"{{url}}\", \"{{out}}\"]", fetch.display()),
+    );
+    e.set("updater.releases_url", "\"releases\"");
+    e.set("updater.download_url", "\"{name}\"");
+    e.set("updater.asset_name", "\"{tag}.tar.gz\"");
+    e.set("updater.attest_cmd", "[\"true\"]");
+}
+
+/// A scratch install: engine `installed` in the state's bin, the plugin pinning `pin` (none: no lock file).
+fn setup(tag: &str, installed: &str, pin: Option<&str>) -> (Env, PathBuf) {
+    let e = Env::new(tag);
+    let bin = e.state.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    exe(&bin.join("ah-engine"), &engine(installed, None));
+    if let Some(p) = pin {
+        std::fs::write(
+            e.root.join("ah-engine.lock"),
+            format!("{{\"version\":\"{p}\"}}"),
+        )
+        .unwrap();
+    }
+    serve(&e);
+    (e, bin.join("ah-engine"))
+}
+
+/// The update verb with ARGS; `auto` sets the automatic-update setting to stable (else off).
+fn update(e: &Env, args: &[&str], auto: bool) -> (i32, String) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-hook"));
+    c.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &e.home)
+        .env("AH_ENGINE_TEST_HOOKS", "1")
+        .env("AH_WRAPPER_TEST", "1");
+    c.env("AH_ENGINE_AUTO_UPDATE", if auto { "stable" } else { "off" });
+    let o = c
+        .arg("--plugin-root")
+        .arg(&e.root)
+        .arg("update")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
+}
+
+fn version_of(bin: &Path) -> String {
+    let o = Command::new(bin).arg("version").output().unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn record(e: &Env) -> Option<serde_json::Value> {
+    std::fs::read_to_string(e.state.join("update-failure.json"))
+        .ok()
+        .map(|t| serde_json::from_str(&t).unwrap())
+}
+
+fn fetches(e: &Env) -> usize {
+    std::fs::read_to_string(e.path("fetched.log"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// The session-start stderr of one session (the engine is a fixture that answers nothing).
+fn session_start(e: &Env, sid: &str) -> String {
+    let payload = format!("{{\"session_id\":\"{sid}\",\"hook_event_name\":\"SessionStart\"}}");
+    let fixture = e.script("hook-engine", "cat >/dev/null\nexit 0");
+    e.run("SessionStart", payload.as_bytes(), Some(&fixture), &[])
+        .err
+}
+
+const NOTICE: &str = "the automatic anti-hall engine update failed";
+
+/// Normal automatic and manual runs: the newest release needs a key the plugin lacks, the plugin pins 2.0.0, so 2.0.0 goes in and
+/// 3.0.0 is never even downloaded. Nothing is recorded.
+#[test]
+fn the_pin_caps_the_target_and_the_update_lands() {
+    for auto in [true, false] {
+        let (e, bin) = setup("uns-cap", "1.0.0", Some("2.0.0"));
+        let args: &[&str] = if auto {
+            &["--auto", "--no-restart"]
+        } else {
+            &["--channel", "stable", "--no-restart"]
+        };
+        let (code, out) = update(&e, args, auto);
+        assert_eq!(code, 0, "auto={auto}: {out}");
+        assert_eq!(version_of(&bin), "2.0.0", "auto={auto}: {out}");
+        let log = std::fs::read_to_string(e.path("fetched.log")).unwrap();
+        assert!(
+            log.contains("ah-engine-v2.0.0.tar.gz") && !log.contains("ah-engine-v3.0.0.tar.gz"),
+            "auto={auto}: {log}"
+        );
+        assert!(record(&e).is_none(), "auto={auto}: {out}");
+        assert!(!out.contains("restore"), "auto={auto}: {out}");
+    }
+}
+
+/// Already at the pin: an automatic run holds, records it without a backoff, and every session start says it once.
+#[test]
+fn at_the_pin_the_run_holds_records_and_each_session_hears_it_once() {
+    let (e, bin) = setup("uns-hold", "2.0.0", Some("2.0.0"));
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0");
+    let rec = record(&e).expect("a held run is recorded");
+    assert_eq!(rec["reason_code"], "skip_plugin_pin", "{rec}");
+    assert_eq!(rec["state"], "unchanged", "{rec}");
+    assert_eq!(
+        rec["next_try_at"], rec["last_at"],
+        "a hold waits for no backoff: {rec}"
+    );
+    let first = session_start(&e, "s-1");
+    assert_eq!(first.matches(NOTICE).count(), 1, "{first}");
+    assert!(first.contains("update --channel stable"), "{first}");
+    let again = session_start(&e, "s-1");
+    assert!(!again.contains(NOTICE), "once per session: {again}");
+    let other = session_start(&e, "s-2");
+    assert_eq!(other.matches(NOTICE).count(), 1, "{other}");
+}
+
+/// The cap off (a plugin without updater.cap_on behaves so too): the newest release fails the load proof, nothing is swapped, the
+/// failure is recorded, and a rerun inside the backoff fetches nothing. An owner's run ignores the backoff and records nothing.
+#[test]
+fn without_the_cap_the_proof_refuses_records_and_backs_off() {
+    let (e, bin) = setup("uns-nocap", "1.0.0", Some("2.0.0"));
+    e.set("updater.cap_on", "0");
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_ne!(code, 0, "{out}");
+    assert!(
+        out.contains("cannot load the installed plugin's settings") && out.contains(NEEDED),
+        "{out}"
+    );
+    assert_eq!(version_of(&bin), "1.0.0", "nothing was swapped: {out}");
+    let rec = record(&e).expect("an automatic failure is recorded");
+    assert_eq!(rec["reason_code"], "defaults_proof_failed", "{rec}");
+    assert_eq!(rec["state"], "unchanged", "{rec}");
+    assert_eq!(rec["count"], 1, "{rec}");
+    assert!(
+        rec["next_try_at"].as_u64().unwrap() > rec["last_at"].as_u64().unwrap(),
+        "{rec}"
+    );
+    let n = fetches(&e);
+    // the daily limit would also stop a rerun: clear it so only the backoff can
+    let _ = std::fs::remove_file(e.state.join("update.checked"));
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        fetches(&e),
+        n,
+        "a rerun inside the backoff fetches nothing: {out}"
+    );
+    let (_, dry) = update(&e, &["--auto", "--dry-run", "--no-restart"], true);
+    assert!(dry.contains("next try is in"), "{dry}");
+    // an owner's run: tries now, refuses the same way, leaves the record's count alone
+    let (code, out) = update(&e, &["--channel", "stable", "--no-restart"], false);
+    assert_ne!(code, 0, "{out}");
+    assert!(
+        !out.contains("restore_failed") && !out.contains("rollback failed"),
+        "{out}"
+    );
+    assert_eq!(version_of(&bin), "1.0.0");
+    assert_eq!(record(&e).unwrap()["count"], 1);
+    assert_eq!(
+        session_start(&e, "s-1").matches(NOTICE).count(),
+        1,
+        "the recorded failure is said at session start"
+    );
+}
+
+/// A successful update clears the record, so the notice stops.
+#[test]
+fn a_successful_update_clears_the_record() {
+    let (e, bin) = setup("uns-clear", "1.0.0", Some("2.0.0"));
+    e.set("updater.cap_on", "0");
+    let (code, _) = update(&e, &["--auto", "--no-restart"], true);
+    assert_ne!(code, 0);
+    assert!(record(&e).is_some());
+    e.set("updater.cap_on", "1");
+    let (code, out) = update(&e, &["--channel", "stable", "--no-restart"], false);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0");
+    assert!(record(&e).is_none(), "{out}");
+    assert!(!session_start(&e, "s-1").contains(NOTICE));
+}
+
+/// Remove a whole `[section]` (its header and lines) from a defaults file.
+fn drop_section(e: &Env, file: &str, section: &str) {
+    e.edit_toml(file, |t| {
+        let head = format!("[{section}]");
+        let mut out = String::new();
+        let mut skip = false;
+        for l in t.lines() {
+            if l.starts_with('[') {
+                skip = l.trim() == head;
+            }
+            if !skip {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
+    });
+}
+
+/// T-360 item 9: a rollback reads no network or install-routine key, so a plugin missing one still rolls back.
+#[test]
+fn a_missing_network_key_does_not_lock_out_the_rollback() {
+    let (e, bin) = setup("uns-rb-keys", "2.0.0", None);
+    exe(&e.state.join("bin/ah-engine.prev"), &engine("1.0.0", None));
+    drop_section(&e, "engine.toml", "updater.repo");
+    let (code, out) = update(&e, &["--rollback", "--no-restart"], false);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "1.0.0", "{out}");
+    // a network run still says what is missing
+    let (code, out) = update(&e, &["--channel", "stable", "--no-restart"], false);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("updater.repo"), "{out}");
+}
+
+/// T-360 item 8: the heal keeps a working engine, brings back a kept previous engine that loads the settings, else installs the
+/// newest release the pin allows, even below what runs.
+#[test]
+fn the_heal_restores_a_loading_engine() {
+    // healthy: nothing changes, nothing is fetched
+    let (e, bin) = setup("uns-heal-ok", "2.0.0", Some("2.0.0"));
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0");
+    assert_eq!(fetches(&e), 0, "{out}");
+    // broken, with a good previous engine: rolled back
+    let (e, bin) = setup("uns-heal-rb", "3.0.0", Some("2.0.0"));
+    exe(&bin, &engine("3.0.0", Some(NEEDED)));
+    exe(&e.state.join("bin/ah-engine.prev"), &engine("2.0.0", None));
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+    assert_eq!(fetches(&e), 0, "{out}");
+    // broken, no previous engine: the pinned release goes in, below the running version
+    let (e, bin) = setup("uns-heal-dl", "3.0.0", Some("2.0.0"));
+    exe(&bin, &engine("3.0.0", Some(NEEDED)));
+    let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+    // the automatic setting off: the heal does nothing
+    let (e, bin) = setup("uns-heal-off", "3.0.0", Some("2.0.0"));
+    exe(&bin, &engine("3.0.0", Some(NEEDED)));
+    let (code, out) = update(&e, &["--heal", "--no-restart"], false);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "3.0.0", "{out}");
+}
+
+/// A live kit (`state/live.json` + `go-live.sh`) whose release plugin tree comes from a plugin release tag through the git
+/// commands; `pin` is that release plugin's engine pin.
+fn live_kit(e: &Env, plugin_tag: Option<&str>, pin: &str) {
+    let kit = e.home.join(".anti-hall/ah-engine-live");
+    std::fs::create_dir_all(kit.join("state")).unwrap();
+    std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    std::fs::create_dir_all(kit.join("bundle/plugin/engine/defaults")).unwrap();
+    exe(&kit.join("go-live.sh"), "#!/bin/sh\nexit 0\n");
+    let mut tags = vec![
+        r#"{"tag_name":"ah-engine-v3.0.0"}"#.to_string(),
+        r#"{"tag_name":"ah-engine-v2.0.0"}"#.to_string(),
+    ];
+    if let Some(t) = plugin_tag {
+        tags.insert(0, format!("{{\"tag_name\":\"{t}\"}}"));
+    }
+    std::fs::write(
+        e.path("downloads").join("releases"),
+        format!("[{}]", tags.join(",")),
+    )
+    .unwrap();
+    let src = e.path("release-source/plugins/anti-hall");
+    std::fs::create_dir_all(src.join("engine/defaults")).unwrap();
+    for f in ["index.toml", "engine.toml"] {
+        std::fs::copy(
+            e.root.join("engine/defaults").join(f),
+            src.join("engine/defaults").join(f),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        src.join("ah-engine.lock"),
+        format!("{{\"version\":\"{pin}\"}}"),
+    )
+    .unwrap();
+    let tar = e.path("source.tar");
+    assert!(
+        Command::new("tar")
+            .arg("-cf")
+            .arg(&tar)
+            .arg("-C")
+            .arg(e.path("release-source"))
+            .arg("plugins")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fetched = e.path("git-refs.log");
+    let git_fetch = e.script(
+        "git-fetch",
+        &format!("echo \"$1\" >> '{}'", fetched.display()),
+    );
+    e.set("updater.git_init_cmd", "[\"true\"]");
+    e.set(
+        "updater.git_fetch_cmd",
+        &format!("[\"{}\", \"{{commit}}\"]", git_fetch.display()),
+    );
+    e.set(
+        "updater.git_archive_cmd",
+        &format!("[\"cp\", \"{}\", \"{{out}}\"]", tar.display()),
+    );
+}
+
+/// T-360 item 2: a live-kit stable update fetches the newest plugin release first; that tree's pin sets the engine target (here
+/// 2.0.0 although the installed plugin pins nothing and 3.0.0 is newest). Without a plugin release it changes nothing.
+#[test]
+fn a_live_kit_takes_its_target_from_the_release_plugin_pin() {
+    let (e, bin) = setup("uns-live", "1.0.0", None);
+    live_kit(&e, Some("v0.400.0"), "2.0.0");
+    let (code, out) = update(
+        &e,
+        &["--channel", "stable", "--dry-run", "--no-restart"],
+        false,
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("ah-engine-v2.0.0"), "{out}");
+    let refs = std::fs::read_to_string(e.path("git-refs.log")).unwrap_or_default();
+    assert!(
+        refs.contains("v0.400.0"),
+        "the plugin release was fetched: {refs}\n{out}"
+    );
+    let log = std::fs::read_to_string(e.path("fetched.log")).unwrap_or_default();
+    assert!(!log.contains("ah-engine-v3.0.0.tar.gz"), "{log}");
+    assert_eq!(version_of(&bin), "1.0.0");
+
+    let (e, bin) = setup("uns-live-notag", "1.0.0", None);
+    live_kit(&e, None, "2.0.0");
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("no plugin release"), "{out}");
+    assert_eq!(version_of(&bin), "1.0.0");
+    let rec = record(&e).expect("recorded");
+    assert_eq!(rec["reason_code"], "no_plugin_tag", "{rec}");
+    assert_eq!(rec["state"], "unchanged", "{rec}");
+}

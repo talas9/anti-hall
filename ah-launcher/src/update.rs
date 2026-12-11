@@ -151,62 +151,6 @@ fn list(s: &Settings, k: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// `[updater.*]` keys only the network paths read (`--channel`, `--auto`, `--check-release`): a plugin without one still rolls back and
-/// installs `--from` a file (T-360 item 9).
-const NET_ONLY: &[&str] = &[
-    "updater.repo",
-    "updater.api_base",
-    "updater.download_base",
-    "updater.git_url",
-    "updater.channel_stable",
-    "updater.channel_dev",
-    "updater.tag_prefix_stable",
-    "updater.tag_prefix_dev",
-    "updater.default_channel",
-    "updater.sums_asset",
-    "updater.commit_asset",
-    "updater.list_per_page",
-    "updater.connect_timeout_s",
-    "updater.download_timeout_s",
-    "updater.git_timeout_s",
-    "updater.max_download_bytes",
-    "updater.auto_interval_s",
-    "updater.file_checked",
-    "updater.curl_cmd",
-    "updater.curl_cmd_test",
-    "updater.wget_cmd",
-    "updater.attest_cmd",
-    "updater.attest_auth_cmd",
-    "updater.git_init_cmd",
-    "updater.git_fetch_cmd",
-    "updater.git_archive_cmd",
-    "updater.tar_unpack_cmd",
-    "updater.plugin_dir_in_repo",
-    "updater.setting_section",
-    "updater.setting_auto_words",
-    "updater.words_on",
-    "updater.install_source_release",
-    "updater.engine_flag_auto",
-    "updater.asset_name",
-    "updater.install_record_file",
-];
-
-/// Keys an install (`--from` or a channel) reads and a rollback does not.
-const INSTALL_ONLY: &[&str] = &[
-    "updater.tar_list_cmd",
-    "updater.tar_cat_cmd",
-    "updater.engine_verb_update",
-    "updater.engine_flag_from_local",
-    "updater.engine_flag_source",
-    "updater.engine_flag_yes",
-    "updater.engine_flag_force",
-    "updater.install_source_file",
-    "updater.stage_dir",
-    "updater.routine_feature",
-    "updater.engine_version_json_args",
-    "updater.file_installed",
-];
-
 impl Uc {
     /// Every key, with the names of those the plugin lacks (each then reads as empty / 0): the caller decides which it needs.
     fn load(s: &Settings) -> (Uc, Vec<String>) {
@@ -317,12 +261,27 @@ impl Uc {
 }
 
 /// The first missing key a run of this kind needs (rollback: neither the network nor the install keys; `--from`: no network key).
-fn first_needed(missing: &[String], o: &Opt) -> Option<String> {
+/// The two key lists are plugin settings read outside `Uc`: a plugin without them needs every key, as before T-360.
+fn first_needed(s: &Settings, missing: &[String], o: &Opt) -> Option<String> {
+    let listed = |key: &str| -> Vec<String> {
+        s.shipped(key)
+            .and_then(toml::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (net_keys, inst_keys) = (
+        listed("updater.keys_network"),
+        listed("updater.keys_install"),
+    );
     missing
         .iter()
         .find(|k| {
-            let net = NET_ONLY.contains(&k.as_str());
-            let inst = INSTALL_ONLY.contains(&k.as_str());
+            let net = net_keys.contains(k);
+            let inst = inst_keys.contains(k);
             if o.rollback || o.finish_restart {
                 !net && !inst
             } else if o.from.is_some() {
@@ -333,13 +292,6 @@ fn first_needed(missing: &[String], o: &Opt) -> Option<String> {
         })
         .cloned()
 }
-
-/// Failure texts said after the update was undone: the failure record's state is `restored`.
-const RESTORED_KEYS: &[&str] = &[
-    "msg.updater_verification_failed",
-    "msg.updater_live_golive",
-    "msg.updater_rb_live_golive",
-];
 
 // ---- command line -------------------------------------------------------------------------------------------------------------
 
@@ -523,6 +475,8 @@ struct U<'a> {
     roots: Vec<PathBuf>,
     /// The failure record's settings (`None`: the plugin predates it, nothing is recorded).
     fcfg: Option<crate::upfail::FailCfg>,
+    /// The candidate passed the load proof (T-360): no hand-off without it.
+    proved: bool,
 }
 
 impl Drop for U<'_> {
@@ -532,7 +486,7 @@ impl Drop for U<'_> {
             let _ = fs::remove_dir_all(&self.tmp); // keep: the updater's own scratch directory
         }
         if self.have_lock {
-            let _ = fs::remove_dir(&self.lockdir);
+            self.drop_lock();
         }
     }
 }
@@ -698,12 +652,19 @@ impl U<'_> {
         }
         let state = if key == "msg.updater_restore_failed" {
             "restore_failed"
-        } else if RESTORED_KEYS.contains(&key) {
+        } else if self
+            .s
+            .list("updater.failure_restored_msgs")
+            .iter()
+            .any(|k| k == key)
+        {
             "restored"
         } else {
             "unchanged"
         };
-        let reason = key.strip_prefix("msg.updater_").unwrap_or(key);
+        // the reason code is the message key's own name, without its section and the updater's name prefix
+        let name = key.rsplit('.').next().unwrap_or(key);
+        let reason = name.strip_prefix("updater_").unwrap_or(name);
         self.record_failure(reason, &what, state, true);
         self.install_unlock();
         1
@@ -1215,8 +1176,7 @@ impl U<'_> {
                 let text = fs::read_to_string(&out).unwrap_or_default();
                 let why: String = text
                     .lines()
-                    .filter(|l| !l.trim().is_empty())
-                    .next_back()
+                    .rfind(|l| !l.trim().is_empty())
                     .unwrap_or_default()
                     .chars()
                     .take(self.c.excerpt_chars)
@@ -1254,6 +1214,31 @@ impl U<'_> {
                     .as_array()
                     .is_some_and(|f| f.iter().any(|x| x.as_str() == Some(feature)))
             })
+    }
+
+    /// The update lock's holder token file (`routine.lock_token_file`), when the plugin names one.
+    fn lock_token(&self) -> Option<PathBuf> {
+        let name = self.s.text("routine.lock_token_file");
+        (!name.is_empty()).then(|| self.lockdir.join(name))
+    }
+
+    /// Mark the freshly taken update lock as this run's: `<pid> <nonce>`, which a routine handed the lock checks before it releases it.
+    fn stamp_lock(&self) {
+        if let Some(t) = self.lock_token() {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let _ = fs::write(t, format!("{} {nonce}\n", std::process::id()));
+        }
+    }
+
+    /// Release (or clear a stale) update lock: its holder token, then the directory.
+    fn drop_lock(&self) -> bool {
+        if let Some(t) = self.lock_token() {
+            let _ = fs::remove_file(t);
+        }
+        fs::remove_dir(&self.lockdir).is_ok()
     }
 
     /// The routine's caller-held lock flags, when `engine` takes them (`routine_handoff`) and the plugin names them.
@@ -1405,7 +1390,7 @@ pub fn run(
         let _ = writeln!(std::io::stdout(), "{}", s.text("msg.updater_help"));
         return 0;
     }
-    if let Some(key) = first_needed(&missing, &o) {
+    if let Some(key) = first_needed(s, &missing, &o) {
         crate::util::say(&s.msg("msg.launcher_update_no_settings", &[("key", &key)]));
         return 1;
     }
@@ -1454,6 +1439,7 @@ pub fn run(
         target: String::new(),
         roots: Vec::new(),
         fcfg: crate::upfail::FailCfg::load(s),
+        proved: false,
         c,
         o,
     };
@@ -1584,15 +1570,13 @@ impl U<'_> {
                 .ok()
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|a| a.as_secs() > self.c.stale_lock_s);
-            if !(old
-                && fs::remove_dir(&self.lockdir).is_ok()
-                && fs::create_dir(&self.lockdir).is_ok())
-            {
+            if !(old && self.drop_lock() && fs::create_dir(&self.lockdir).is_ok()) {
                 let l = self.lockdir.display().to_string();
                 return self.fail("msg.updater_another_running", &[("lock", &l)]);
             }
         }
         self.have_lock = true;
+        self.stamp_lock();
         self.tmp = self
             .dir
             .join(format!("{}{}", self.c.tmp_prefix, std::process::id()));
@@ -3006,13 +2990,19 @@ impl U<'_> {
         if self.roots.is_empty() {
             self.roots = self.defaults_roots(newplug.as_deref());
         }
-        if let Err((root, why)) = self.prove(&new_engine, &self.roots.clone()) {
+        let proof_roots = if self.roots.is_empty() {
+            vec![self.kit_plugin_root()]
+        } else {
+            self.roots.clone()
+        };
+        if let Err((root, why)) = self.prove(&new_engine, &proof_roots) {
             let why = format!("{}: {why}", root.display());
             return self.fail(
                 "msg.updater_defaults_proof_failed",
                 &[("version", &self.smoke_version.clone()), ("why", &why)],
             );
         }
+        self.proved = true;
 
         if self.o.dry {
             self.say(&self.m(
@@ -3157,6 +3147,13 @@ impl U<'_> {
         hook: Option<&Path>,
         source: &str,
     ) -> Option<i32> {
+        // no routine is handed a build the load proof has not passed
+        if !self.proved {
+            return Some(self.fail(
+                "msg.updater_defaults_proof_failed",
+                &[("version", &self.smoke_version.clone()), ("why", "")],
+            ));
+        }
         let stage = self.tmp.join(&self.c.stage_dir);
         fs::create_dir_all(&stage).ok()?;
         let staged_engine = stage.join(&self.c.member_engine);
@@ -3204,6 +3201,13 @@ impl U<'_> {
         }
         // the routine takes the update lock itself unless told this run holds it
         cmd.args(self.lock_held_args(&runner));
+        // the routine's failure record names the real channel (stable|dev)
+        let channel_flag = self.s.text("routine.flag_channel");
+        if let Some(ch) = self.o.channel.clone().filter(|c| !c.is_empty())
+            && !channel_flag.is_empty()
+        {
+            cmd.arg(&channel_flag).arg(ch);
+        }
         if self.o.auto {
             // an automatic run never moves the install record's plugin root (#1272), whoever started it
             cmd.arg(&self.c.flag_auto);

@@ -32,7 +32,7 @@ fn sha256(p: &Path) -> String {
 pub fn add_handoff_keys(e: &Env) {
     e.edit_toml("routine.toml", |t| {
         format!(
-            "{t}\n[routine.flag_lock_held]\ndoc = \"test\"\nvalue = \"--lock-held\"\n\n[routine.flag_handoff]\ndoc = \"test\"\nvalue = \"--handoff\"\n\n[routine.handoff_stage_prefix]\ndoc = \"test\"\nvalue = \"stage.\"\n"
+            "{t}\n[routine.flag_lock_held]\ndoc = \"test\"\nvalue = \"--lock-held\"\n\n[routine.flag_handoff]\ndoc = \"test\"\nvalue = \"--handoff\"\n\n[routine.handoff_stage_prefix]\ndoc = \"test\"\nvalue = \"stage.\"\n\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n\n[routine.flag_channel]\ndoc = \"test\"\nvalue = \"--channel\"\n"
         )
     });
 }
@@ -139,6 +139,7 @@ if [ "$1" = update ] && [ "$2" = --from-local ]; then
     echo "args=$*"
     [ -d "$stage" ] && [ -f "$stage/ah-engine" ] && echo stage=present || echo stage=missing
     [ -d '{lock}' ] && echo lock=held || echo lock=free
+    [ -f '{lock}/holder' ] && echo "holder=$(cat '{lock}/holder')" || echo holder=none
   }} > '{seen}.tmp'
   mv '{seen}.tmp' '{seen}'
   exit 0
@@ -170,5 +171,15 @@ exit 0
     assert!(
         saw.contains("--handoff") && saw.contains(&format!("--lock-held {}", lock.display())),
         "the routine was not told it owns the hand-off: {saw}"
+    );
+    assert!(
+        saw.contains("--channel stable"),
+        "the routine was not told the channel: {saw}"
+    );
+    assert!(
+        saw.lines().any(|l| l.starts_with("holder=")
+            && l.split_whitespace().count() == 2
+            && l != "holder=none"),
+        "the lock carries no holder token: {saw}"
     );
 }

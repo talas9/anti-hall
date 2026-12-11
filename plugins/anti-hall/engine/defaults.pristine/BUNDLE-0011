@@ -3372,7 +3372,7 @@ doc = "GH #1356: the outcome label of a refused send."
 value = "blocked"
 |AH-END
 |AH-ENTRY-0
-messages.toml	95445	6fa50de4d9719cb9cdd3ebb765651a5c53b0f5eb26558c1aadc795df0d8a17d8
+messages.toml	96873	870c48c29e23edc6737234b6b36aa93b96c8560d6e248912fb1c9e090b4dae50
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -4470,12 +4470,12 @@ doc = "Session-start notice after an automatic engine update failed. Placeholder
 value = "the automatic anti-hall engine update failed: {reason}\n{state}\nsee details and retry with: {command}"
 
 [msg.updater_skip_plugin_pin]
-doc = "The update was skipped because the newest release is newer than the engine version the installed plugin pins. Placeholders: {latest}, {pinned}."
-value = "skipped: the newest release ({latest}) is newer than the version the installed plugin pins ({pinned})\nupdate the plugin first (claude plugin update anti-hall), then run this again"
+doc = "The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}."
+value = "the newest release ({latest}) is newer than the version the installed plugin pins ({pinned}); the target is {pinned}\nupdate the plugin to move the pin (Claude: claude plugin update anti-hall; Codex: update the anti-hall plugin the same way)"
 
 [msg.updater_defaults_proof_failed]
-doc = "The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}."
-value = "the new engine {version} cannot load the installed plugin's settings: {why}\nnothing was swapped; the installed engine is unchanged"
+doc = "The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. Three lines: what failed, what is installed now, the one next step."
+value = "the new engine {version} cannot load the installed plugin's settings: {why}\nnothing was swapped; the installed engine is unchanged\nupdate the plugin, then run this again"
 
 [msg.updater_attest_failed]
 doc = "Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
@@ -4564,6 +4564,26 @@ value = "dry run: would restore {prev} (engine {version})"
 [msg.updater_dry_auto_off]
 doc = "Said by `update --auto --dry-run` when the automatic-update setting is not a channel, so a real automatic run would do nothing. Placeholder: {setting}."
 value = "dry run: automatic update is off (setting: {setting}); a real automatic run would check nothing"
+
+[msg.updater_dry_auto_backoff]
+doc = "Said by `update --auto --dry-run` while an earlier automatic update failure waits out its backoff (update_failure.*). Placeholder: {seconds} (left)."
+value = "dry run: the last automatic update failed; the next try is in {seconds}s, so a real automatic run would do nothing"
+
+[msg.updater_no_plugin_tag]
+doc = "A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}."
+value = "no plugin release (tag {prefix}<version>) found in {repo}\nnothing was changed\nrun this again later, or update with --channel dev"
+
+[msg.updater_failed_state_unchanged]
+doc = "State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}."
+value = "nothing was changed; engine {running} still runs (log: {log})"
+
+[msg.updater_failed_state_restored]
+doc = "State line of msg.update_failed_notice when the update rolled back. Placeholders: {running}, {log}."
+value = "the previous engine {running} was restored (log: {log})"
+
+[msg.updater_failed_state_restore_failed]
+doc = "State line of msg.update_failed_notice when the rollback failed too. Placeholders: {running}, {log}."
+value = "the rollback failed too; the engine may be broken (log: {log})"
 
 [msg.updater_dry_auto_interval]
 doc = "Said by `update --auto --dry-run` when the last automatic check is younger than the daily limit, so a real automatic run would skip; the dry run checks anyway. Placeholders: {age} (seconds since the last check), {limit} (seconds)."
