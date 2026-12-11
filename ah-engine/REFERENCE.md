@@ -1124,6 +1124,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `test.engine_env_allow` | `8 items` |  |  | Host variables passed to engine test commands and parity replay children. Fixtures supply their own home, plugin root and session settings. |
 
+### engine.toml / update_failure
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `update_failure.backoff_base_s` | `86400` |  |  | Seconds to wait before the automatic update tries again after its first failure; each further failure doubles the wait up to update_failure.backoff_max_s. |
+| `update_failure.backoff_max_s` | `604800` |  |  | Upper bound, in seconds, of the wait between automatic update attempts after repeated failures. |
+| `update_failure.file` | `update-failure.json` |  |  | Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. |
+| `update_failure.kind` | `engine_update_failed` |  |  | Stable alert kind for a failed automatic engine update; never carries a per-run id (the run goes in the details). |
+| `update_failure.schema` | `1` |  |  | Schema version of the failure file's JSON object, so a newer or older engine can tell a file it cannot read. |
+
 ### engine.toml / updater
 
 | Key | Default | Env override | Unit | What it is |
@@ -14886,6 +14896,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.msg_commit_failed` | `update: cannot put {path} in place: {why}` |  |  | A staged file could not be renamed into place. {path}, {why}. |
 | `routine.msg_dirty` | `update: refused: the set was built from uncommitted changes ({which}).\n  reb...` |  |  | A build with uncommitted changes is refused. {which}, {flag}. |
 | `routine.msg_downgrade` | `update: refused: this is a downgrade ({why}).\n  running: {running}\n  target...` |  |  | A downgrade is refused. {running}, {target}, {why}, {flag}. |
+| `routine.msg_failure_recorded` | `update failed: {reason}\nrecorded in {file}` |  |  | The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}. |
 | `routine.msg_flag_value` | `update: {flag} needs a value` |  |  | A flag lacks its value. {flag}. |
 | `routine.msg_mismatch` | `update: refused: the binaries of this set are not compatible:\n{set}\n  build...` |  |  | A binary of the set is older than the new engine supports. {set} (one line per requirement), {flag}. |
 | `routine.msg_no_deploy` | `update: no saved copy of an earlier install under {dir}; name one with --depl...` |  |  | Nothing to roll back. {dir}. |
@@ -17281,6 +17292,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.thread_panic` | Log detail when a daemon service thread panics. Placeholders: {thread}, {n}, {max}. |
 | `msg.thread_panic_restart` | Clean restart reason when a daemon service thread exceeds its panic restart cap. Placeholder: {thread}. |
 | `msg.thread_unknown` | Thread name used in panic reports for unnamed threads. |
+| `msg.update_failed_notice` | Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step. |
 | `msg.updater_accepted_yes` | Said when --yes accepts an unverified file. |
 | `msg.updater_already_current` | Placeholders: {bin}, {sha}. |
 | `msg.updater_another_running` | Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
@@ -17303,6 +17315,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_channel_latest` | Placeholders: {channel}, {tag}, {asset}. |
 | `msg.updater_commit_note` | Placeholder: {commit}. |
 | `msg.updater_commit_paren` | Placeholder: {commit}. |
+| `msg.updater_defaults_proof_failed` | The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. |
 | `msg.updater_differs_from_lock` | Placeholders: {asset}, {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_dry_auto_interval` | Said by `update --auto --dry-run` when the last automatic check is younger than the daily limit, so a real automatic run would skip; the dry run checks anyway. Placeholders: {age} (seconds since the last check), {limit} (seconds). |
 | `msg.updater_dry_auto_off` | Said by `update --auto --dry-run` when the automatic-update setting is not a channel, so a real automatic run would do nothing. Placeholder: {setting}. |
@@ -17376,6 +17389,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_sha_is` | Placeholders: {name}, {sha}. |
 | `msg.updater_sha_mismatch_dl` | Placeholders: {asset}, {sums}, {expected}, {got}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_sha_mismatch_file` | Placeholders: {name}, {expected}, {src}, {got}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_skip_plugin_pin` | The update was skipped because the newest release is newer than the engine version the installed plugin pins. Placeholders: {latest}, {pinned}. |
 | `msg.updater_smoke_failed` | Placeholders: {binary}, {code}, {output}. |
 | `msg.updater_smoke_not_version` | Placeholders: {binary}, {reported}. |
 | `msg.updater_smoke_ok` | Placeholder: {version}. |

@@ -685,7 +685,7 @@ value = "/dev/tty"
 
 |AH-END
 |AH-ENTRY-0
-routine.toml	39780	70fe4303a797716554e05c369902e03ca2b09c311351b2f7ac11b7aa9aa26fdc
+routine.toml	39964	0893c27c774850bbd6d7a6564f77ff3c54fbc693620a23cfac2f2ebf4e5da793
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -1519,6 +1519,10 @@ value = "{dir}: retained-file summary unavailable: {why}"
 [routine.line_doctor_skipped]
 doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
 value = "post-install doctor skipped for {root}: release has no install-check contract"
+
+[routine.msg_failure_recorded]
+doc = "The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}."
+value = "update failed: {reason}\nrecorded in {file}"
 |AH-END
 |AH-ENTRY-0
 schedules.toml	10987	397dc1630d6e76beba84bd21dad373b69379959dbd23c395bf57852499653236

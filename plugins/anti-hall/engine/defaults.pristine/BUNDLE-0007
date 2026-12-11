@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	167726	14fd747640ec62f2f085d778f85918c046b799d3e6a33b19e1e3fc0062142ad5
+engine.toml	168747	adba514b39d4c963e89156aa0bc1843b8ad70a032ddc5f5cd5afd4ccc9599a8c
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -3143,6 +3143,30 @@ value = "previous cache cleanup failed: {why}"
 [updater.rollback_native_skipped]
 doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
 value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
+
+# ---- failed automatic update (shared by the updater and the session-start notice) ------------------------
+
+[update_failure.file]
+doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically."
+value = "update-failure.json"
+
+[update_failure.kind]
+doc = "Stable alert kind for a failed automatic engine update; never carries a per-run id (the run goes in the details)."
+value = "engine_update_failed"
+
+[update_failure.backoff_base_s]
+doc = "Seconds to wait before the automatic update tries again after its first failure; each further failure doubles the wait up to update_failure.backoff_max_s."
+value = 86400
+min = 60
+
+[update_failure.backoff_max_s]
+doc = "Upper bound, in seconds, of the wait between automatic update attempts after repeated failures."
+value = 604800
+min = 60
+
+[update_failure.schema]
+doc = "Schema version of the failure file's JSON object, so a newer or older engine can tell a file it cannot read."
+value = 1
 |AH-END
 |AH-ENTRY-0
 engine_currency.toml	7726	4bcd240c5ad34c568f7df7b97d69b4e48473a8e6f09dcf632651367e3b85540b

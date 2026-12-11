@@ -3139,3 +3139,27 @@ value = "previous cache cleanup failed: {why}"
 [updater.rollback_native_skipped]
 doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
 value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
+
+# ---- failed automatic update (shared by the updater and the session-start notice) ------------------------
+
+[update_failure.file]
+doc = "Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically."
+value = "update-failure.json"
+
+[update_failure.kind]
+doc = "Stable alert kind for a failed automatic engine update; never carries a per-run id (the run goes in the details)."
+value = "engine_update_failed"
+
+[update_failure.backoff_base_s]
+doc = "Seconds to wait before the automatic update tries again after its first failure; each further failure doubles the wait up to update_failure.backoff_max_s."
+value = 86400
+min = 60
+
+[update_failure.backoff_max_s]
+doc = "Upper bound, in seconds, of the wait between automatic update attempts after repeated failures."
+value = 604800
+min = 60
+
+[update_failure.schema]
+doc = "Schema version of the failure file's JSON object, so a newer or older engine can tell a file it cannot read."
+value = 1

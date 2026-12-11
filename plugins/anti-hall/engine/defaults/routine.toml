@@ -831,3 +831,7 @@ value = "{dir}: retained-file summary unavailable: {why}"
 [routine.line_doctor_skipped]
 doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
 value = "post-install doctor skipped for {root}: release has no install-check contract"
+
+[routine.msg_failure_recorded]
+doc = "The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}."
+value = "update failed: {reason}\nrecorded in {file}"
