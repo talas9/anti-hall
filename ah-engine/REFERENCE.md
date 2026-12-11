@@ -14826,6 +14826,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.failure_state_restored` | `restored` |  |  | Installed state in the update_failure file when the failed run was rolled back and the old install validated. |
 | `routine.failure_state_unchanged` | `unchanged` |  |  | Installed state in the update_failure file when the failed run changed nothing. |
 | `routine.files_dir` | `files` |  |  | Sub-directory of a saved copy that holds the replaced plugin files. |
+| `routine.flag_allow_downgrade` | `--allow-downgrade` |  |  | Takes the exact target version: install it although it is below what runs, lifting ONLY the downgrade refusal and only when the target's version equals the given one (the updater's heal down to the plugin's pinned engine). A dirty or mismatched set stays refused; --force still lifts everything. Advertised by the engine feature word routine_allow_downgrade (T-360). |
 | `routine.flag_allow_leftovers` | `--allow-entry-leftovers` |  |  | Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed). |
 | `routine.flag_auto` | `--auto` |  |  | Marks a scheduled or session-start run (the thin client's `--auto` passes it): such a run never moves the install record's plugin root, whoever started it (#1272). |
 | `routine.flag_channel` | `--channel` |  |  | The update channel (updater.channel_stable or updater.channel_dev) the build came from, written as the failure record's channel. Without it the routine records the configured engine.autoUpdate channel (updater.default_channel when that names no channel). |
@@ -14860,6 +14861,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_daemon` | `started daemon: {detail}` |  |  | The result line of the daemon the routine started, after validation. {detail} (routine.child_detail). |
 | `routine.line_dirty_forced` | `update: installing a build from uncommitted changes (forced): {which}` |  |  | A dirty build is installed because the force flag was given. {which}. |
 | `routine.line_doctor_skipped` | `post-install doctor skipped for {root}: release has no install-check contract` |  |  | A release predating the install-check contract uses the routine's guard and daemon validation only. |
+| `routine.line_downgrade_allowed` | `installing {target} below the running {running}: allowed by {flag} {target}` |  |  | A downgrade let through by --allow-downgrade naming that exact version. Placeholders: {running}, {target}, {flag}. |
 | `routine.line_downgrade_forced` | `downgrade allowed by --force: {running} -> {target}` |  |  | A downgrade went ahead because of --force. {running}, {target}. |
 | `routine.line_dry` | `dry run: nothing was changed; add --yes to roll back` |  |  | Without --yes on a rollback. |
 | `routine.line_dry_plan` | `dry run: would install into {roots} plugin root(s) {same}; add --yes to do it` |  |  | Without --yes: what would happen. {roots}, {same}. |

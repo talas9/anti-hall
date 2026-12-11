@@ -685,7 +685,7 @@ value = "/dev/tty"
 
 |AH-END
 |AH-ENTRY-0
-routine.toml	44610	6494dc34f0bd8c032af555a9fb0e80d60c6ca0377e1e868c667b7f1e40101866
+routine.toml	45288	cb161f703d66587d418e224740908620afbad0d354e10b1745289d0516b1368d
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -755,6 +755,14 @@ value = "stage."
 [routine.flag_channel]
 doc = "The update channel (updater.channel_stable or updater.channel_dev) the build came from, written as the failure record's channel. Without it the routine records the configured engine.autoUpdate channel (updater.default_channel when that names no channel)."
 value = "--channel"
+
+[routine.flag_allow_downgrade]
+doc = "Takes the exact target version: install it although it is below what runs, lifting ONLY the downgrade refusal and only when the target's version equals the given one (the updater's heal down to the plugin's pinned engine). A dirty or mismatched set stays refused; --force still lifts everything. Advertised by the engine feature word routine_allow_downgrade (T-360)."
+value = "--allow-downgrade"
+
+[routine.line_downgrade_allowed]
+doc = "A downgrade let through by --allow-downgrade naming that exact version. Placeholders: {running}, {target}, {flag}."
+value = "installing {target} below the running {running}: allowed by {flag} {target}"
 
 [routine.msg_bad_channel]
 doc = "--channel was given a value that is not an update channel. Placeholder: {channel}."

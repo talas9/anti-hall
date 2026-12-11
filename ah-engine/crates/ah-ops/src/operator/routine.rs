@@ -61,7 +61,37 @@ struct Opts {
     lock_held: Option<PathBuf>,
     /// `--handoff`: release the lock and the caller's stage at the end, record a failure (T-360).
     handoff: bool,
+    /// `--allow-downgrade <version>`: lift the downgrade refusal for exactly this target version, nothing else (T-360).
+    allow_downgrade: Option<String>,
     json: bool,
+}
+
+/// An install refusal an option can lift.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Refusal {
+    Dirty,
+    Mismatch,
+    Downgrade,
+}
+
+/// How a refusal was lifted.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Lift {
+    /// `--force`: every refusal.
+    Forced,
+    /// `--allow-downgrade <version>`: the downgrade refusal, for that exact target version only.
+    Allowed,
+}
+
+/// Whether the options lift `refusal` of installing `target` (None: the install is refused).
+fn lifted(o: &Opts, refusal: Refusal, target: &str) -> Option<Lift> {
+    if o.force {
+        Some(Lift::Forced)
+    } else if refusal == Refusal::Downgrade && !target.is_empty() && o.allow_downgrade.as_deref() == Some(target) {
+        Some(Lift::Allowed)
+    } else {
+        None
+    }
 }
 
 /// Whether `value` is an update channel (`updater.channel_stable` or `updater.channel_dev`).
@@ -103,6 +133,7 @@ fn parse(p: &Parsed) -> Result<Opts, String> {
             x if x == flag("auto") => o.auto = true,
             x if x == flag("lock_held") => o.lock_held = Some(PathBuf::from(val(a)?)),
             x if x == flag("handoff") => o.handoff = true,
+            x if x == flag("allow_downgrade") => o.allow_downgrade = Some(val(a)?),
             x if x == flag("channel") => {
                 let ch = val(a)?;
                 if !is_channel(&ch) {
@@ -1918,7 +1949,7 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
     let dirty = set.iter().filter(|(_, v)| v.ends_with(t("routine.dirty_suffix"))).map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>();
     if !dirty.is_empty() {
         let msg = defaults::render("routine.msg_dirty", &[("which", &dirty.join(", ")), ("flag", &flag("force"))]);
-        if !o.force {
+        if lifted(o, Refusal::Dirty, &pre.version).is_none() {
             log.say(msg);
             return (Done::Refused, json!({"action": "install", "refused": "dirty", "which": dirty}));
         }
@@ -1936,7 +1967,7 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
     if !incompatible.is_empty() {
         let list = incompatible.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n");
         let msg = defaults::render("routine.msg_mismatch", &[("set", &list), ("flag", &flag("force"))]);
-        if !o.force {
+        if lifted(o, Refusal::Mismatch, &pre.version).is_none() {
             log.say(msg);
             return (Done::Refused, json!({"action": "install", "refused": "mismatch", "problems": incompatible}));
         }
@@ -1947,11 +1978,17 @@ fn install_from(o: &Opts, src: &Source, tg: Target, scratch: &Path, log: &mut Lo
     }
     if let Some(why) = downgrade(&cur, &pre.version, new_built, &o.source) {
         let msg = defaults::render("routine.msg_downgrade", &[("running", &cur.version), ("target", &pre.version), ("why", &why), ("flag", &flag("force"))]);
-        if !o.force {
-            log.say(msg);
-            return (Done::Refused, json!({"action": "install", "refused": "downgrade", "running": cur.version, "target": pre.version}));
+        match lifted(o, Refusal::Downgrade, &pre.version) {
+            None => {
+                log.say(msg);
+                return (Done::Refused, json!({"action": "install", "refused": "downgrade", "running": cur.version, "target": pre.version}));
+            }
+            Some(Lift::Forced) => log.say(defaults::render("routine.line_downgrade_forced", &[("running", &cur.version), ("target", &pre.version)])),
+            Some(Lift::Allowed) => log.say(defaults::render(
+                "routine.line_downgrade_allowed",
+                &[("running", &cur.version), ("target", &pre.version), ("flag", &flag("allow_downgrade"))],
+            )),
         }
-        log.say(defaults::render("routine.line_downgrade_forced", &[("running", &cur.version), ("target", &pre.version)]));
     }
     let same = cur.sha.as_deref() == Some(pre.sha.as_str());
     if o.check || !o.yes {
@@ -3013,6 +3050,25 @@ mod tests {
         drop(run);
         assert!(!lock.exists(), "released against its own holder text");
         std::fs::remove_dir_all(&state).unwrap();
+    }
+
+    /// `--allow-downgrade <version>` lifts only the downgrade refusal, and only for that exact target version; a dirty or mismatched
+    /// set stays refused. `--force` still lifts all three.
+    #[test]
+    fn allow_downgrade_lifts_only_the_downgrade_of_that_exact_version() {
+        let o = Opts { allow_downgrade: Some("0.3.42".into()), ..Opts::default() };
+        assert_eq!(lifted(&o, Refusal::Downgrade, "0.3.42"), Some(Lift::Allowed));
+        assert_eq!(lifted(&o, Refusal::Downgrade, "0.3.41"), None, "another version stays refused");
+        assert_eq!(lifted(&o, Refusal::Downgrade, "0.3.42+dirty"), None, "an exact match only");
+        assert_eq!(lifted(&o, Refusal::Dirty, "0.3.42"), None, "a dirty set stays refused");
+        assert_eq!(lifted(&o, Refusal::Mismatch, "0.3.42"), None, "a mismatched set stays refused");
+        assert_eq!(lifted(&Opts::default(), Refusal::Downgrade, ""), None);
+        let forced = Opts { force: true, ..Opts::default() };
+        assert!([Refusal::Dirty, Refusal::Mismatch, Refusal::Downgrade].iter().all(|r| lifted(&forced, *r, "1") == Some(Lift::Forced)));
+        let words = |w: &[&str]| Parsed { command: "update".into(), json: false, rest: w.iter().map(|s| s.to_string()).collect(), raw: vec![] };
+        let p = words(&[flag("from_local"), "/x", flag("allow_downgrade"), "0.3.42"]);
+        assert_eq!(parse(&p).unwrap().allow_downgrade.as_deref(), Some("0.3.42"));
+        assert!(parse(&words(&[flag("from_local"), "/x", flag("allow_downgrade")])).is_err(), "it needs the version");
     }
 
     /// A lock whose holder is gone is taken over; one whose holder lives is not, whatever its age within the live cap.

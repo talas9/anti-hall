@@ -253,3 +253,15 @@ fn an_automatic_run_that_took_the_lock_itself_records_its_failure() {
     assert!(state.join(setting("engine.toml", "update_failure.file")).is_file(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!state.join(setting("engine.toml", "updater.file_lock")).exists(), "the lock was given back");
 }
+
+/// The updater gates the routine's flags on the engine's feature words: this build advertises the hand-off (with `--channel`) and
+/// the exact-version downgrade allowance.
+#[test]
+fn the_engine_advertises_the_routine_feature_words() {
+    let lab = ah_engine::testkit::TempDir::new("routine-features");
+    let (home, state) = (lab.0.join("home"), lab.0.join("state"));
+    let out = engine(&home, &crate::common::plugin_root(), &state, &["version", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let features: Vec<&str> = v["features"].as_array().unwrap().iter().filter_map(|f| f.as_str()).collect();
+    assert!(features.contains(&"routine_handoff") && features.contains(&"routine_allow_downgrade"), "{features:?}");
+}
