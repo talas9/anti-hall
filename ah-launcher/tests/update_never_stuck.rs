@@ -498,9 +498,13 @@ fn the_heal_on_the_dev_channel_never_installs_stable() {
 fn a_lock_whose_holder_is_gone_is_taken_over_at_once() {
     for (holder, taken) in [(u32::MAX / 2, true), (std::process::id(), false)] {
         let (e, bin) = setup("uns-lock", "1.0.0", Some("2.0.0"));
-        e.edit_toml("routine.toml", |t| {
-            format!("{t}\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n\n[routine.lock_live_holder_max_s]\ndoc = \"test\"\nvalue = 3600\n")
-        });
+        e.ensure_keys(
+            "routine.toml",
+            &[
+                ("routine.lock_token_file", "\"holder\""),
+                ("routine.lock_live_holder_max_s", "3600"),
+            ],
+        );
         let lock = e.state.join("update.lock");
         std::fs::create_dir_all(&lock).unwrap();
         std::fs::write(lock.join("holder"), format!("{holder} 1\n")).unwrap();
@@ -521,9 +525,13 @@ fn a_lock_whose_holder_is_gone_is_taken_over_at_once() {
     }
     // a living holder past routine.lock_live_holder_max_s (a reused pid): taken over
     let (e, bin) = setup("uns-lock-old", "1.0.0", Some("2.0.0"));
-    e.edit_toml("routine.toml", |t| {
-        format!("{t}\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n\n[routine.lock_live_holder_max_s]\ndoc = \"test\"\nvalue = 3600\n")
-    });
+    e.ensure_keys(
+        "routine.toml",
+        &[
+            ("routine.lock_token_file", "\"holder\""),
+            ("routine.lock_live_holder_max_s", "3600"),
+        ],
+    );
     let lock = e.state.join("update.lock");
     std::fs::create_dir_all(&lock).unwrap();
     std::fs::write(lock.join("holder"), format!("{} 1\n", std::process::id())).unwrap();
@@ -655,9 +663,10 @@ fn the_heal_skips_while_the_installer_runs() {
 fn the_heal_downgrades_only_to_the_pin_and_never_forces() {
     for allow in [false, true] {
         let (e, bin) = setup("uns-heal-down", "3.0.0", Some("2.0.0"));
-        e.edit_toml("routine.toml", |t| {
-            format!("{t}\n[routine.flag_allow_downgrade]\ndoc = \"test\"\nvalue = \"--allow-downgrade\"\n")
-        });
+        e.ensure_keys(
+            "routine.toml",
+            &[("routine.flag_allow_downgrade", "\"--allow-downgrade\"")],
+        );
         let args = e.path("routine-args");
         let features = if allow {
             r#""install-routine","routine_allow_downgrade""#
@@ -782,11 +791,10 @@ fn the_heal_downgrades_to_a_pin_that_is_the_newest_release() {
             ("2.0.0", engine("2.0.0", None)),
         ],
     );
-    e.edit_toml("routine.toml", |t| {
-        format!(
-            "{t}\n[routine.flag_allow_downgrade]\ndoc = \"test\"\nvalue = \"--allow-downgrade\"\n"
-        )
-    });
+    e.ensure_keys(
+        "routine.toml",
+        &[("routine.flag_allow_downgrade", "\"--allow-downgrade\"")],
+    );
     let args = e.path("routine-args");
     exe(
         &bin,

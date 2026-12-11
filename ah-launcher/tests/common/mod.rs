@@ -110,6 +110,20 @@ impl Env {
         std::fs::write(p, f(&t)).unwrap();
     }
 
+    /// Append `[<table>]` tables (`doc = "test"`, `value = <literal>`) the shipped file does not already hold. A duplicate table
+    /// would make the whole file unparseable, so a key a lane now ships is left as shipped.
+    pub fn ensure_keys(&self, file: &str, keys: &[(&str, &str)]) {
+        self.edit_toml(file, |t| {
+            let mut out = t.to_string();
+            for (table, literal) in keys {
+                if !t.contains(&format!("[{table}]")) {
+                    out.push_str(&format!("\n[{table}]\ndoc = \"test\"\nvalue = {literal}\n"));
+                }
+            }
+            out
+        });
+    }
+
     pub fn set(&self, section: &str, value: &str) {
         let file = if section.starts_with("dispatch.") {
             "dispatch.toml"

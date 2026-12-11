@@ -28,13 +28,19 @@ fn sha256(p: &Path) -> String {
         .to_string()
 }
 
-/// The routine contract keys Lane B ships in routine.toml (absent from an older plugin: then there is no hand-off).
+/// The routine contract keys Lane B ships in routine.toml. Only the ones the shipped file does not already hold are appended
+/// (a duplicate table would make the whole file unparseable); against an older plugin they are what adds the hand-off.
 pub fn add_handoff_keys(e: &Env) {
-    e.edit_toml("routine.toml", |t| {
-        format!(
-            "{t}\n[routine.flag_lock_held]\ndoc = \"test\"\nvalue = \"--lock-held\"\n\n[routine.flag_handoff]\ndoc = \"test\"\nvalue = \"--handoff\"\n\n[routine.handoff_stage_prefix]\ndoc = \"test\"\nvalue = \"stage.\"\n\n[routine.lock_token_file]\ndoc = \"test\"\nvalue = \"holder\"\n\n[routine.flag_channel]\ndoc = \"test\"\nvalue = \"--channel\"\n"
-        )
-    });
+    e.ensure_keys(
+        "routine.toml",
+        &[
+            ("routine.flag_lock_held", "\"--lock-held\""),
+            ("routine.flag_handoff", "\"--handoff\""),
+            ("routine.handoff_stage_prefix", "\"stage.\""),
+            ("routine.lock_token_file", "\"holder\""),
+            ("routine.flag_channel", "\"--channel\""),
+        ],
+    );
 }
 
 /// A stable release `ah-engine-v3.0.0` served from files: its archive holds `engine_body` as `ah-engine`.
