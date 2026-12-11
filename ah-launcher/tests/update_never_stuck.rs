@@ -44,14 +44,25 @@ fn sha256(p: &Path) -> String {
 
 /// Stable releases 3.0.0 (needs [`NEEDED`]) and 2.0.0 served from files; each fetch is logged to `fetched.log`.
 fn serve(e: &Env) {
+    serve_bodies(
+        e,
+        &[
+            ("3.0.0", engine("3.0.0", Some(NEEDED))),
+            ("2.0.0", engine("2.0.0", None)),
+        ],
+    );
+}
+
+/// Serve the given release engines (version, script body) as stable releases.
+fn serve_bodies(e: &Env, bodies: &[(&str, String)]) {
     let files = e.path("downloads");
     std::fs::create_dir_all(&files).unwrap();
     let mut sums = String::new();
-    for (v, needs) in [("3.0.0", Some(NEEDED)), ("2.0.0", None)] {
+    for (v, body) in bodies {
         let top = format!("ah-engine-v{v}-x86_64-unknown-linux-gnu");
         let pkg = e.path(&format!("pkg-{v}"));
         std::fs::create_dir_all(pkg.join(&top)).unwrap();
-        exe(&pkg.join(&top).join("ah-engine"), &engine(v, needs));
+        exe(&pkg.join(&top).join("ah-engine"), body);
         let tgz = files.join(format!("ah-engine-v{v}.tar.gz"));
         assert!(
             Command::new("tar")
@@ -700,4 +711,61 @@ fn a_live_kit_auto_run_that_cannot_go_on_fetches_no_plugin() {
     );
     assert!(out.contains("automatic update skipped"), "{out}");
     assert_eq!(version_of(&bin), "3.0.0+local.1");
+}
+
+/// The incident core (T-360 item 4): a live-kit go-live whose new engine cannot load the settings mid-transaction (after it created
+/// its deploy directory). The undo runs on the SAVED old engine against the set-aside tree, not on the new engine (which fails the
+/// same way and turned the incident into a false restore_failed); the old engine and tree are back, the record says restored.
+#[test]
+fn a_failed_live_go_live_is_undone_by_the_saved_old_engine() {
+    let (e, bin) = setup("uns-live-undo", "1.0.0", Some("3.0.0"));
+    let calls = e.path("calls.log");
+    let log = |who: &str| {
+        format!(
+            "echo \"{who} $* root=$AH_ENGINE_PLUGIN_ROOT\" >> '{}'",
+            calls.display()
+        )
+    };
+    exe(
+        &bin,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"1.0.0\",\"features\":[]}}' || echo 1.0.0; exit 0; fi\nif [ \"$1\" = update ]; then {}; fi\nexit 0\n",
+            log("old")
+        ),
+    );
+    let new = format!(
+        "#!/bin/sh\nif [ \"$1\" = doctor ]; then exit 0; fi\nif [ \"$1\" = version ]; then [ \"$2\" = --json ] && echo '{{\"version\":\"2.0.0\",\"features\":[]}}' || echo 2.0.0; exit 0; fi\nif [ \"$1\" = update ]; then\n{}\n[ \"$2\" = --rollback ] && {{ echo 'defaults unavailable: missing_key act.feature'; exit 70; }}\nwhile [ $# -gt 0 ]; do [ \"$1\" = --deploy-dir ] && mkdir -p \"$2\"; shift; done\necho 'defaults unavailable: missing_key act.feature'; exit 70\nfi\nexit 0\n",
+        log("new")
+    );
+    serve_bodies(
+        &e,
+        &[("3.0.0", engine("3.0.0", Some(NEEDED))), ("2.0.0", new)],
+    );
+    live_kit(&e, Some("v0.400.0"), "2.0.0");
+    let (code, out) = update(&e, &["--auto", "--no-restart"], true);
+    assert_ne!(code, 0, "{out}");
+    let c = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert!(
+        c.contains("new update --from-local"),
+        "the transaction ran: {c}\n{out}"
+    );
+    let undo = c
+        .lines()
+        .find(|l| l.contains("--rollback"))
+        .unwrap_or_else(|| panic!("no undo ran: {c}\n{out}"));
+    assert!(
+        undo.starts_with("old "),
+        "the undo used the new engine: {c}"
+    );
+    assert!(
+        undo.contains(".pre-update-"),
+        "the undo loads the set-aside tree: {undo}"
+    );
+    assert!(!out.contains("rollback failed"), "{out}");
+    assert_eq!(version_of(&bin), "1.0.0", "the old engine is back: {out}");
+    let rec = record(&e).expect("recorded");
+    assert_eq!(
+        rec["state"], "restored",
+        "never restore_failed: {rec}\n{out}"
+    );
 }
