@@ -574,16 +574,32 @@ impl U<'_> {
         );
         f.insert("state".into(), state.into());
         f.insert("log".into(), self.log.display().to_string().into());
+        if self.o.heal {
+            f.insert("origin".into(), HEAL_ORIGIN.into());
+        }
         fc.write(&self.dir, epoch_s(), f, wait);
     }
 
-    /// A successful update: the failure record goes.
+    /// A successful update: the failure record goes. A heal clears only a record it can speak for: one the heal wrote, one whose
+    /// phase is in `updater.heal_clear_phases`, or one that says the undo failed (the heal just put a loading engine in place). A
+    /// failed update of some other kind (its backoff, its notice) stays.
     fn clear_failure(&self) {
-        if !self.o.dry
-            && let Some(fc) = &self.fcfg
+        let Some(fc) = self.fcfg.as_ref().filter(|_| !self.o.dry) else {
+            return;
+        };
+        if self.o.heal
+            && let Some(rec) = fc.read(&self.dir)
         {
-            fc.clear(&self.dir);
+            let field = |k: &str| rec.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            let phases = self.s.list("updater.heal_clear_phases");
+            let ours = field("origin") == HEAL_ORIGIN
+                || phases.iter().any(|p| p == field("phase"))
+                || field("state") == STATE_RESTORE_FAILED;
+            if !ours {
+                return;
+            }
         }
+        fc.clear(&self.dir);
     }
 
     /// The state line of a failure that touched nothing.
@@ -651,7 +667,7 @@ impl U<'_> {
             self.say(l);
         }
         let state = if key == "msg.updater_restore_failed" {
-            "restore_failed"
+            STATE_RESTORE_FAILED
         } else if self
             .s
             .list("updater.failure_restored_msgs")
@@ -975,6 +991,10 @@ impl U<'_> {
 }
 
 // ---- the plugin roots a swapped-in engine reads, their pins, and the load proof (T-360 items 1-3) --------------------------------
+
+/// The failure record's `origin` of a record the heal wrote, and its `state` after a failed undo (record format words, schema 1).
+const HEAL_ORIGIN: &str = "heal";
+const STATE_RESTORE_FAILED: &str = "restore_failed";
 
 /// The `version` an `ah-engine.lock` names.
 fn lock_version(lock: &Path) -> Option<String> {
@@ -1595,9 +1615,19 @@ impl U<'_> {
             }
             let now = epoch_s();
             // a failed automatic update waits out its backoff (update_failure.*); an owner's run ignores it
+            // the heal does not wait when the last undo failed: a broken engine is exactly what it is for
+            let undo_failed = self.o.heal
+                && self
+                    .fcfg
+                    .as_ref()
+                    .and_then(|fc| fc.read(&self.dir))
+                    .is_some_and(|r| {
+                        r.get("state").and_then(|v| v.as_str()) == Some(STATE_RESTORE_FAILED)
+                    });
             if let Some(next) = self
                 .fcfg
                 .as_ref()
+                .filter(|_| !undo_failed)
                 .and_then(|fc| fc.wait_until(&self.dir, now))
             {
                 if self.o.dry {

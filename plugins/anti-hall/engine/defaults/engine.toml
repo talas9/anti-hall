@@ -3217,6 +3217,10 @@ value = "--heal"
 doc = "1: a session start that finds the engine missing, down or unable to load its settings starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). 0: off. A launcher whose plugin lacks this key does not heal."
 value = 1
 
+[updater.heal_clear_phases]
+doc = "Failed-update record phases a successful heal clears (besides a record the heal wrote, origin \"heal\", and one whose undo failed, state \"restore_failed\"). A record of any other failed update keeps its backoff and its session notice. Missing: only those two."
+value = ["heal", "rollback"]
+
 [updater.cap_on]
 doc = "1: a stable update installs no engine newer than the lowest version any plugin root it will read pins (ah-engine.lock), so the new engine always loads their settings. 0: off. A plugin without this key: off."
 value = 1

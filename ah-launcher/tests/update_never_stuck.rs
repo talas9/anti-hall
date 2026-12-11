@@ -540,3 +540,48 @@ fn a_root_without_a_readable_pin_fails_closed() {
         assert_eq!(rec["reason_code"], "root_no_pin", "{rec}");
     }
 }
+
+/// A failure record as the updater writes it.
+fn write_record(e: &Env, phase: &str, state: &str, next_try_at: u64) {
+    std::fs::write(
+        e.state.join("update-failure.json"),
+        format!(
+            "{{\"schema\":1,\"kind\":\"engine_update_failed\",\"first_at\":1,\"last_at\":1,\"count\":1,\"next_try_at\":{next_try_at},\"channel\":\"stable\",\"target\":\"ah-engine-v3.0.0\",\"running\":\"3.0.0\",\"phase\":\"{phase}\",\"reason_code\":\"x\",\"detail\":\"d\",\"roots\":[],\"state\":\"{state}\",\"log\":\"l\"}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// P2-d: a failed undo (restore_failed) does not make the heal wait out the backoff; any other failure still does.
+#[test]
+fn the_heal_ignores_the_backoff_after_a_failed_undo() {
+    for (state, healed) in [("restore_failed", true), ("unchanged", false)] {
+        let (e, bin) = setup("uns-heal-rf", "3.0.0", Some("2.0.0"));
+        exe(&bin, &engine("3.0.0", Some(NEEDED)));
+        exe(&e.state.join("bin/ah-engine.prev"), &engine("2.0.0", None));
+        write_record(&e, "rollback", state, u64::MAX / 2);
+        let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+        assert_eq!(code, 0, "{state}: {out}");
+        if healed {
+            assert_eq!(version_of(&bin), "2.0.0", "{state}: {out}");
+            assert!(record(&e).is_none(), "the healed failure is cleared: {out}");
+        } else {
+            assert_eq!(version_of(&bin), "3.0.0", "inside the backoff: {out}");
+            assert!(record(&e).is_some());
+        }
+    }
+}
+
+/// P2-c: a heal that finds the engine healthy leaves a record of an unrelated failed update alone (its backoff and notice stay);
+/// it clears a record of its own phases.
+#[test]
+fn the_heal_leaves_an_unrelated_record() {
+    for (phase, kept) in [("smoke_defaults", true), ("heal", false)] {
+        let (e, bin) = setup("uns-heal-keep", "2.0.0", Some("2.0.0"));
+        write_record(&e, phase, "unchanged", 0);
+        let (code, out) = update(&e, &["--heal", "--no-restart"], true);
+        assert_eq!(code, 0, "{phase}: {out}");
+        assert_eq!(version_of(&bin), "2.0.0");
+        assert_eq!(record(&e).is_some(), kept, "{phase}: {out}");
+    }
+}
