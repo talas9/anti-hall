@@ -1316,8 +1316,8 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         assert!(b, "{tool} {input} passed: {out}");
     }
     e.assert_no_script_error();
-    // under the hard ceiling (85% of the window): the order stands, nothing is refused
-    e.ctx(170_000);
+    // under the hard ceiling (148K): the order stands, nothing is refused
+    e.ctx(148_000);
     assert!(!blocked("WebSearch", serde_json::json!({"query": "x"})).0);
     // the owner's key
     e.ctx(153_000);

@@ -64,7 +64,7 @@ pub fn confirmed(dir: &Path, id: &str, op: &str) -> bool {
 
 /// A fresh operation id: `<epoch ms>-<32 hex digits>`.
 pub fn operation_id(now_ms: u64) -> Option<String> {
-    let mut b = [0u8; 16];
+    let mut b = u128::MIN.to_ne_bytes();
     ring::rand::SystemRandom::new().fill(&mut b).ok()?;
     Some(format!("{now_ms}-{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))
 }
