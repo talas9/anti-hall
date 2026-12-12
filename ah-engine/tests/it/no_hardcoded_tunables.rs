@@ -466,6 +466,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "a thread-local slot initialised empty (which code path and cause the probe reads of this thread are attributed to): state, not a tunable",
     ),
     (
+        "src/capcore.rs",
+        "static CRASHLOOP_LEFT",
+        "a thread-local slot initialised empty (the time left of the crash-loop pause the client's last call was skipped under): state, not a tunable",
+    ),
+    (
         "src/db.rs",
         "static READ_SCOPE",
         "a thread-local slot initialised empty (the database whose one-wait read scope is open on this thread): state, not a tunable",

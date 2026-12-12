@@ -694,8 +694,12 @@ fn daemon_gone(sock: &Path) -> Option<&'static str> {
     (!health::pid_alive(holder)).then_some("no_process")
 }
 
-/// #905: while the breaker is open, is a daemon process still there? The same proof as [`mark_unusable`] (`client.down_requires_gone`
-/// 0 = never: the open breaker passes everything, as before). A crash loop or the down marker still passes everything.
+/// How much longer the crash-loop hold lasts, given the cooldown and the time left of it: the hold ends `client.crashloop_hold_max_ms`
+/// after the trip.
+fn crashloop_hold_left(cooldown: Duration, left: Duration) -> Duration {
+    left.saturating_sub(cooldown.saturating_sub(defaults::millis("client.crashloop_hold_max_ms")))
+}
+
 /// R0 (#969 hardening review): whether a crash-loop cooldown of `cooldown` with `left` remaining still holds risky calls: the trip is
 /// younger than `client.crashloop_hold_max_ms` (0 = never hold).
 fn crashloop_holds(cooldown: Duration, left: Duration) -> bool {
@@ -703,6 +707,8 @@ fn crashloop_holds(cooldown: Duration, left: Duration) -> bool {
     !max.is_zero() && cooldown.saturating_sub(left) < max
 }
 
+/// #905: while the breaker is open, is a daemon process still there? The same proof as [`mark_unusable`] (`client.down_requires_gone`
+/// 0 = never: the open breaker passes everything, as before). A crash loop or the down marker still passes everything.
 fn breaker_daemon_there() -> bool {
     defaults::num("client.down_requires_gone") != 0
         && health::crashloop_remaining().is_none()
@@ -1150,6 +1156,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
     LAST_UNAVAILABLE.set(false);
+    crate::capcore::set_crashloop_hold(None);
     // #905: an open breaker with a daemon process still there (loaded, stopped) is load, as the slow marker is: risky calls are
     // held below; it passes everything only once the daemon is provably gone (a broken install must not block every push)
     let breaker_load = health::breaker_remaining().is_some() && breaker_daemon_there();
@@ -1161,6 +1168,8 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     if crashloop_hold {
         note_unavailable();
         LAST_SLOW.set(true);
+        // a hold made now is the latch's, not load's: its text says the engine is paused and when it resumes
+        crate::capcore::set_crashloop_hold(health::crashloop_remaining().map(|left| (left, crashloop_hold_left(cfg.crash_cooldown, left))));
         health::log_event("client_skip", "daemon", defaults::text("msg.client_skip_crashloop_hold"));
         crate::obs::counters::handback_why(
             crate::obs::counters::Handback::Abandoned,

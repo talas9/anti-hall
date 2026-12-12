@@ -2533,6 +2533,26 @@ fn a_fresh_crash_loop_cooldown_holds_a_force_push_and_passes_all_past_its_backst
     assert!(log.contains("skipped_crashloop_hold"), "the hold is logged: {log}");
 }
 
+/// A guard call held by the crash-loop latch is told the engine is paused after repeated restarts and when it resumes, not that the
+/// engine was too busy (the latch used to ride the load path, so its hold borrowed the load text).
+#[test]
+fn a_crash_loop_hold_tells_the_engine_is_paused_not_busy() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("crashtext", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASHLOOP_HOLD_MAX_MS", "600000")]);
+    std::fs::create_dir_all(e.eng()).unwrap();
+    let cooldown = ah_engine::config::ClientConfig::from_env().crash_cooldown.as_millis() as u64;
+    std::fs::write(e.eng().join("crashloop.until"), (ah_engine::health::now_ms() + cooldown).to_string()).unwrap(); // tripped just now
+    let mut c = e.cmd();
+    c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut ch = c.spawn().unwrap();
+    ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
+    let o = ch.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(2), "a force push is held: {err}");
+    assert!(err.contains("paused after repeated restarts") && err.contains("resumes in about"), "the hold names the pause and when it ends: {err}");
+    assert!(!err.contains("too busy"), "and does not blame load: {err}");
+}
+
 /// #905 review: a live daemon that fails every exchange (it holds the singleton lock, a live pid, and answers no frame) holds a force
 /// push only for client.load_hold_max_ms with no OK reply; past it the daemon is treated as down (counted hold_expired) and every
 /// call passes, so a broken install cannot hold pushes forever. An open breaker with an expired hold run passes everything too.

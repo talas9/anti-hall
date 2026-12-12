@@ -315,6 +315,15 @@ value = "anti-hall: the engine was too busy to check this {tool} call, and it is
 doc = "#969: stderr of an engine call held because no check could decide it for lack of capacity and its verb is not one of the local, reversible ones (dispatch.capacity_hold parsed.verbs). Placeholders: {tool}, {rule}."
 value = "anti-hall: the engine was too busy to check this {tool} call, and it is an engine call that may write settings or stop agents (hold rule {rule}). Nothing ran. Retry it in a few seconds; the engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through while the machine is loaded."
 
+[dispatch.msg_capacity_hold_crashloop]
+doc = "Stderr of a guard call held while the engine is paused by the crash-loop latch (it restarted too often): the same hold classes as dispatch.msg_capacity_hold, but the cause is the pause, not load. Claude and Codex calls alike. Placeholders: {tool}, {rule}, {minutes} (about how long until the pause ends and the engine is tried again), {lifts} (about how long until this hold lifts: past it calls pass unchecked)."
+value = "anti-hall: the engine is paused after repeated restarts, so this {tool} call could not be checked, and it is too risky to let through unchecked (hold rule {rule}: an irreversible or shared-remote action). Nothing ran. The engine resumes in about {minutes} min and this hold lifts in about {lifts} min: retry then. Read-only and local calls still go through meanwhile."
+
+[dispatch.crashloop_minute_secs]
+doc = "Seconds in the minute the crash-loop hold text counts its resume time in (the time left is rounded up to whole minutes, at least one)."
+value = 60
+min = 1
+
 [dispatch.msg_capacity_hash_line]
 doc = "One line of `capacity-hashes`: the state of a trusted-scripts entry (or of a path given), its path and the file's current sha256. Placeholders: {state}, {path}, {sha256}."
 value = "{state}  {path}  {sha256}"
