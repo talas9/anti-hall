@@ -365,11 +365,14 @@ destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup ru
 # from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
 # back to ["primary"] and move `terminal send --interrupt` here.
 interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
+# Agents reach other chats through agent mail (`orchestration send`), not the chat box (#1450): refused with the exact mail command. Only commands
+# an agent runs are matched; the engine's own ops (workspace.poke, agent.prompt and the like) start the CLI directly and never pass here.
+typed_send = ["agent send"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.
-value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file"]
+value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file", "--id", "--text"]
 # The CLI verbs a guarded command starts with (after wrappers and path prefixes).
 cli_verbs = ["orca"]
 
