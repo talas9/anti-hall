@@ -157,6 +157,12 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     if sub == defaults::text("agent_tracker.wake_verb") {
         return super::wake::run_merged(p, false);
     }
+    if sub == defaults::text("cm.verb_spawn") {
+        return super::cmw::run_spawn(p);
+    }
+    if sub == defaults::text("cm.verb_stop") {
+        return super::cmw::run_stop(p);
+    }
     if sub == "send" {
         return super::ctl::run_send(p);
     }

@@ -737,37 +737,19 @@ pub fn root_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
 /// child instead, on the clone's real path. The `cm.env_worker` variable is a HINT only: when set it decides which record to
 /// prefer, but the record's real `cwd` must still equal the caller's worktree root, so unsetting or faking the variable can
 /// never raise rank or let one worker impersonate another. A `closed` record no longer claims its path.
-fn cm_worker_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
-    // Read the records FIRST and bail when none are open: resolving the caller's worktree can shell out to git, and this runs
+pub fn cm_worker_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
+    // Read the records FIRST and bail when none are live: resolving the caller's worktree can shell out to git, and this runs
     // on every mesh identity call, so a machine with no Code Mode worker (every machine today) must pay nothing.
-    let closed = defaults::text("cm.state_closed");
-    let records = crate::meshw::cm::read_all(home);
-    let open: Vec<&crate::meshw::cm::Record> = records.iter().filter(|r| r.state != closed).collect();
-    if open.is_empty() {
+    let records = crate::meshw::cm::read_live(home);
+    if records.is_empty() {
         return Ok(None);
     }
     // Fail OPEN on the caller's own worktree: if it will not resolve, fall through to the normal identity, never error out.
     let Ok(Some(wt)) = resolve_caller_worktree(cwd) else { return Ok(None) };
     let Ok(Some(root)) = canonical_worktree_real_path(&wt) else { return Ok(None) };
     let hint = env_nonempty(env, defaults::text("cm.env_worker"));
-    let mut matched: Vec<&str> = Vec::new();
-    for r in open {
-        // A record whose clone was torn down without being closed must never break identity for EVERY caller (the Primary
-        // included): a per-record resolution error skips that record, it is never propagated.
-        // The record's cwd must be absolute (never resolved against this process's cwd) and must itself BE the worktree root:
-        // `canonical_worktree_real_path` walks up to the nearest `.git` and hops into superprojects, so a record cwd that is a
-        // non-git (not yet cloned, half-deleted) directory inside another checkout would otherwise resolve to THAT checkout's
-        // root and turn its Primary into this worker.
-        if !r.cwd.starts_with('/') {
-            continue;
-        }
-        let Some(own) = realpath(&r.cwd) else { continue };
-        let Ok(Some(rp)) = canonical_worktree_real_path(&r.cwd) else { continue };
-        if rp != own || rp != root {
-            continue;
-        }
-        matched.push(r.id.as_str());
-    }
+    // a record that does not resolve claims nothing ([`cm::claims`]): it never breaks identity for every caller
+    let matched: Vec<&str> = records.iter().filter(|r| crate::meshw::cm::claims(r, &root)).map(|r| r.id.as_str()).collect();
     // The hint only picks among records that already matched by path. Several matches with no hint naming one of them is
     // ambiguous (read_dir order is unspecified): refuse to match and fall through to the normal identity.
     if let Some(h) = hint.filter(|h| matched.contains(h)) {
@@ -1013,6 +995,15 @@ pub fn builder_for_worktree(home: &Path, env: &Env, worktree: &str) -> R<Option<
 
 /// `isPrimaryCheckout(worktreeRoot, mainWorktree, home, env)`.
 pub fn is_primary_checkout(wt: &str, main: Option<&str>, home: &Path, env: &Env) -> R<bool> {
+    // #T325: a checkout a live Code Mode record claims is a child's, for every caller of this function
+    if crate::meshw::cm::claimant(home, wt, crate::health::now_ms()).is_some() {
+        return Ok(false);
+    }
+    is_primary_by_checkout(wt, main, home, env)
+}
+
+/// [`is_primary_checkout`] without the Code Mode records: what the checkout itself says (the record writer asks this).
+pub fn is_primary_by_checkout(wt: &str, main: Option<&str>, home: &Path, env: &Env) -> R<bool> {
     if let Some(b) = builder_for_worktree(home, env, wt)?
         && let Some(bt) = b.builder_type.filter(|s| !s.is_empty())
     {

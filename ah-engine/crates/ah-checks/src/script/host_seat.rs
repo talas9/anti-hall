@@ -11,6 +11,7 @@
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
+//! | `cmWorkerRole(cwd)` | the instructions of the Code Mode worker at `cwd` (JSON text, `null` for any other session) |
 //! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
 //! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
 //! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
@@ -157,6 +158,14 @@ fn harness_env_identity(field: String) -> rquickjs::Result<String> {
     })
 }
 
+/// `cmWorkerRole`: the role text of the Code Mode worker standing at `cwd` (JSON text; `null` for every other session).
+fn cm_worker_role(cwd: String) -> rquickjs::Result<String> {
+    with_settings(|st| {
+        let home = st.env.get(defaults::text("env.home")).filter(|h| h.starts_with('/'));
+        json!(home.and_then(|h| crate::agents::cmw::role_at(&st.env, &cwd, std::path::Path::new(h)))).to_string()
+    })
+}
+
 /// `harnessOpIs`: whether the serving harness's `op` runs exactly `program` with the literal `args` (see `scriptop::op_runs`).
 fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Result<String> {
     let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
@@ -219,6 +228,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
     h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
     h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
+    h.set("cmWorkerRole", Function::new(c.clone(), cm_worker_role)?)?;
     h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",

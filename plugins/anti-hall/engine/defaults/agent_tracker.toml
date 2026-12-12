@@ -474,7 +474,7 @@ value = "unavailable, transcripts used"
 
 [msg.agent_usage]
 doc = "Usage line of `ah-engine agents`."
-value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | nudge <child> stop|msg|snooze|other ..."
+value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | spawn --code-mode [...] | stop <worker id> | nudge <child> stop|msg|snooze|other ..."
 
 [msg.agent_disabled]
 doc = "What a tick prints when the tracker switch is off."
