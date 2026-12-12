@@ -2689,6 +2689,47 @@ fn the_call_that_trips_the_crash_loop_latch_is_held_with_the_paused_text() {
     assert!(!err.contains("too busy"), "and does not blame load: {err}");
 }
 
+/// The three seeded deaths that make the next call trip the crash-loop latch, then the call itself: its exit code and stderr.
+fn tripping_call(e: &Env) -> (Option<i32>, String) {
+    let now = ah_engine::health::now_ms();
+    let crashes: String = (0..3).map(|i| format!("{}\tcrash\tseeded\tdeath {i}\n", now - 1000 + i)).collect();
+    std::fs::write(e.eng().join("ah-engine.log"), crashes).unwrap();
+    assert!(!e.eng().join("crashloop.until").exists(), "not tripped before the call");
+    let mut ch = e.wrapper_cmd_for("PreToolUse").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
+    let o = ch.wait_with_output().unwrap();
+    (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+/// The call that trips the latch is held even when the daemon is provably gone (no socket at all): it used to pass, because only the
+/// calls after it were held.
+#[test]
+fn the_call_that_trips_the_crash_loop_latch_is_held_when_the_socket_is_gone() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("tripabsent", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASH_N", "3")]);
+    std::fs::create_dir_all(e.eng()).unwrap();
+    let (code, err) = tripping_call(&e);
+    assert!(e.eng().join("crashloop.until").exists(), "this call tripped the latch: {}", e.health_log());
+    assert_eq!(code, Some(2), "a force push is held: {err}");
+    assert!(err.contains("paused after repeated restarts"), "the tripping call names the pause: {err}");
+}
+
+/// The same when a socket file is there but its daemon is gone (a failed exchange, the lock names a dead pid).
+#[test]
+fn the_call_that_trips_the_crash_loop_latch_is_held_when_the_daemon_is_gone() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("tripgone", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_SLOW_DOWN_N", "9"), ("AH_ENGINE_CRASH_N", "3")]);
+    std::fs::create_dir_all(e.eng()).unwrap();
+    let mut dead = Command::new("true").spawn().unwrap();
+    ah_engine::discard::harmless(dead.wait());
+    std::fs::write(e.eng().join("e.sock.lock"), dead.id().to_string()).unwrap(); // a pid that no longer exists, and no flock held
+    fake_server(&e, || Some(b"{\"decision\":\"allow\"}".to_vec())); // a reply that is no frame: a failed exchange
+    let (code, err) = tripping_call(&e);
+    assert!(e.eng().join("crashloop.until").exists(), "this call tripped the latch: {}", e.health_log());
+    assert_eq!(code, Some(2), "a force push is held: {err}");
+    assert!(err.contains("paused after repeated restarts"), "the tripping call names the pause: {err}");
+}
+
 /// #910: the slow-streak hold has the same continuous-run cap as the failed-exchange hold. A daemon that stays slow (never replies) holds a
 /// force push while the run is young; once the run is older than client.load_hold_max_ms with no OK reply the streak marks it down
 /// (counted hold_expired) and the force push passes, so a daemon that stays slow cannot hold risky calls forever.

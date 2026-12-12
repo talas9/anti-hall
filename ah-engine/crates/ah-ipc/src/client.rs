@@ -710,6 +710,15 @@ fn note_crashloop_hold(cooldown: Duration, left: Duration) {
     crate::capcore::set_crashloop_hold(Some((left, crashloop_hold_left(cooldown, left))));
 }
 
+/// The call that trips the crash-loop latch is held as the later ones are: marked as a hold (a guard call in a hold class is held, the
+/// rest pass) and worded as the pause, not as load. Without this the tripping call passed unchecked when the daemon was gone.
+fn hold_tripping_call(cfg: &ClientConfig) {
+    if let Some(left) = crashloop_left(cfg.crash_cooldown) {
+        LAST_SLOW.set(true);
+        note_crashloop_hold(cfg.crash_cooldown, left);
+    }
+}
+
 /// R0 (#969 hardening review): whether a crash-loop cooldown of `cooldown` with `left` remaining still holds risky calls: the trip is
 /// younger than `client.crashloop_hold_max_ms` (0 = never hold).
 fn crashloop_holds(cooldown: Duration, left: Duration) -> bool {
@@ -1236,9 +1245,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // the spawn lock is taken only when no daemon holds the singleton lock: no daemon process is there, provably gone
             let tripped = health::crashloop_tripped(cfg);
             let spawn = if tripped { None } else { spawn_lock_if_absent(&sock) };
-            // the call that trips the latch is held as the later ones are: its text names the pause, not load
-            if tripped && let Some(left) = crashloop_left(cfg.crash_cooldown) {
-                note_crashloop_hold(cfg.crash_cooldown, left);
+            // the call that trips the latch is held as the later ones are, whether or not the daemon is provably gone
+            if tripped {
+                hold_tripping_call(cfg);
             }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
@@ -1294,6 +1303,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             if health::crashloop_tripped(cfg) {
                 wait_marker(false);
                 note_unavailable();
+                hold_tripping_call(cfg);
                 return None;
             }
             // a guard call waits only for a daemon that is really starting; with spawning disabled (no daemon will come) it keeps
