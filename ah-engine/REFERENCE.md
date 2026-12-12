@@ -1182,6 +1182,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.excerpt_chars` | `400` |  |  | How many characters of a failed command's output a log line quotes. |
 | `updater.failure_restored_msgs` | `msg.updater_verification_failed, msg.updater_live_golive, msg.updater_rb_live...` |  |  | Failure messages said after the update was undone: the failed-update record's state is restored (other failures: unchanged). |
 | `updater.failure_retry_cmd` | `{hook} update --channel {channel}` |  |  | The command the failed-update session notice gives to retry by hand. Placeholders: {hook} (the ah-hook path), {channel}. |
+| `updater.fetch_exit_http` | `2 entries` |  |  | Per download program, the exit status that means the server answered an error status (curl -f: 22, wget: 8). The updater then asks updater.rate_limit_url whether the API limit is used up. |
+| `updater.fetch_exit_offline` | `2 entries` |  |  | Per download program (the first word of the download command), the exit statuses that mean the network is unreachable: it could not resolve the host, connect, finish the handshake or keep the connection. The updater then says it is offline, not that GitHub refused. curl's 28 (timeout) is not listed: it also means a slow download on a working network, so it is reported as a plain failure. |
+| `updater.fetch_exit_usage` | `1 entries` |  |  | Per download program, the exit statuses that mean the program rejected its command line (wget: 1 or 2: wget itself exits 2 on a usage error, BusyBox wget exits 1 on an unknown option). For wget the updater then runs the download again with updater.wget_cmd, which has no option an older wget could lack. A plugin that lacks this key never retries. |
 | `updater.file_checked` | `update.checked` |  |  | Time of the last automatic check (epoch seconds), inside the state directory. |
 | `updater.file_installed` | `update.installed` |  |  | Record of the last update (epoch, source, sha256), inside the state directory. |
 | `updater.file_lock` | `update.lock` |  |  | Directory (state directory) that keeps two updates from running at once. |
@@ -1215,6 +1218,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.kit_shell` | `sh` |  |  | The shell that runs the kit's script. |
 | `updater.kit_state_file` | `state/live.json` |  |  | File whose presence (with the script) marks a machine switched over to the live kit. |
 | `updater.launcher_selftest_timeout_s` | `20` |  | s | Hard limit for the launcher self-test of a candidate engine. |
+| `updater.list_max_pages` | `5` |  |  | How many pages of updater.list_per_page releases the channel lookup reads at most while the newest release of the wanted channel is not yet on the pages read (a stable engine release can be buried under a run of dev pre-releases). 1: the first page only. |
 | `updater.list_per_page` | `30` |  |  | How many recent releases the channel lookup reads. |
 | `updater.live_deploy_prefix` | `launcher-deploy.` |  |  | Prefix for an exclusive native deployment journal established before the live transaction starts. |
 | `updater.live_install_cmd` | `13 items` |  |  | Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy, auto (`--auto` for an automatic run, which never moves the install record's plugin root, #1272; an owner's run drops it). JSON reports installed.deploy for exact rollback. |
@@ -1235,11 +1239,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.previous_cleanup_warning` | `previous cache cleanup failed: {why}` |  |  | Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why. |
 | `updater.pristine_path` | `engine/defaults.pristine` |  |  | The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent. |
 | `updater.provenance_file` | `PROVENANCE.txt` |  |  | Name of the provenance note written into a staged bundle. |
+| `updater.rate_limit_core_path` | `resources.core` |  |  | Where the API's own limit is in the answer of updater.rate_limit_url, as dotted JSON keys. |
+| `updater.rate_limit_remaining_field` | `remaining` |  |  | The field of that object that holds the requests still left (0 = the limit is used up). |
+| `updater.rate_limit_reset_field` | `reset` |  |  | The field of that object that holds the epoch second the limit resets at. |
+| `updater.rate_limit_url` | `{api}/rate_limit` |  |  | GitHub's rate-limit endpoint (free: it is not counted against the limit). When a download of the release list fails with an HTTP error status, the updater reads it to tell a used-up API limit apart from any other error. Placeholder: {api}. Empty: a failed download is not probed. A plugin that lacks this key keeps the one generic message. |
 | `updater.record_heal_origin` | `heal` |  |  | The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin. |
 | `updater.record_hold_field` | `hold` |  |  | Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked. |
 | `updater.record_state_restore_failed` | `restore_failed` |  |  | The failed-update record's state after an undo that failed; the heal skips the backoff for it once per record (updater.heal_bypass_file) and clears it once a loading engine is in place. Empty: no such exception. |
+| `updater.releases_page_param` | `&page={page}` |  |  | Appended to the release-list URL for the second and later pages. Placeholder: {page}. |
 | `updater.releases_url` | `{api}/repos/{repo}/releases?per_page={per_page}` |  |  | The release list URL. Placeholders: {api}, {repo}, {per_page}. |
 | `updater.repo` | `talas9/anti-hall` |  |  | The GitHub repository the releases come from. |
+| `updater.require_attestation` | `false` |  |  | Refuse a build whose GitHub build attestation could not be checked (gh missing or not logged in). Read from the plugin's SHIPPED defaults file only: a value in your settings file or an override does not change it (the updater runs before any of those are trusted), so change it by editing the shipped file. Off (default): the build is accepted on its sha256 (the release's SHA256SUMS, and the plugin's lock when it pins that version) and the update says plainly, on stderr and in its log, that the attestation was not checked. Set it on when every machine has gh. |
 | `updater.restart_pause_ms` | `1000` |  | ms | Pause between stopping the old daemon, starting the new one and each status probe. |
 | `updater.retired_label` | `plugin-update` |  |  | Label for files moved out of release-owned plugin trees by bootstrap updaters. |
 | `updater.rollback_native_skipped` | `event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_...` |  |  | Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once. |
@@ -1266,6 +1276,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.tar_unpack_cmd` | `tar, -xf, {archive}, -C, {dest}` |  |  | Unpacks a tar archive. Placeholders: {archive}, {dest}. |
 | `updater.tmp_prefix` | `update.tmp.` |  |  | Prefix of the updater's scratch directory inside the state directory; <prefix><pid>. |
 | `updater.wget_cmd` | `7 items` |  |  | The download command when curl is not installed. |
+| `updater.wget_cmd_limited` | `9 items` |  |  | The download command when curl is not installed, with the limits curl's form has where wget has them: no retry and its own connect timeout. `--https-only` is there as a guard, but wget documents it for recursive downloads only, so it does not by itself stop a redirect to plain http (curl's `--proto =https` does). The file-size limit (updater.max_download_bytes) is applied to the download program itself, so wget is held to it too. A wget that rejects one of these options (an older or BusyBox build: a usage error, updater.fetch_exit_usage) is run again with updater.wget_cmd. --timeout is listed before --connect-timeout, because wget applies the later one last and --timeout would otherwise overwrite the connect timeout. Placeholders as updater.curl_cmd. A plugin that lacks this key uses updater.wget_cmd. |
 | `updater.words_on` | `true, on, yes, 1` |  |  | Values of engine.autoUpdate that mean on with the default channel. |
 
 ### git.toml / git
@@ -17371,6 +17382,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.restore_daemon_busy` | A restore could not stop the daemon or take its lock in time. |
 | `msg.restore_damaged` | A snapshot database failed its integrity check. Placeholders: {path}, {check}. |
 | `msg.restore_no_hot` | A snapshot directory has no hot.db. Placeholder: {path}. |
+| `msg.role_gate_installed_unreadable` | Refusal of the command line's role gate when the installed plugin lacks a setting this engine reads and could not be read as an older release either: the call is judged on no other plugin's files, so it is refused. An update run from the owner's own terminal repairs it. |
 | `msg.run_engine_missing` | Printed on stderr by the thin client (`ah-hook <verb>`) when no engine can run the command, which exits launcher.cli_no_engine_exit: nothing else runs in its place. Placeholder: {what} (the verb). |
 | `msg.schedule_agent_planned` | Result of an agent-targeted job until mailbox delivery exists (D45). |
 | `msg.schedule_daemon_gone` | An in-process job found the daemon gone (it was exiting). |
@@ -17423,7 +17435,10 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_attest_failed` | Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_attest_no_gh` | gh is not installed. |
 | `msg.updater_attest_not_logged_in` | gh is not logged in. |
+| `msg.updater_attest_required` | updater.require_attestation is on and the attestation could not be checked. Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_attest_test` | Test mode. |
+| `msg.updater_attest_unchecked_no_gh` | gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_no_gh instead. |
+| `msg.updater_attest_unchecked_not_logged_in` | gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_not_logged_in instead. |
 | `msg.updater_auto_not_newer` | Logged by an automatic update that skipped a release because the running build is a local or hand-installed build and the release is not strictly newer. {running}, {release}. |
 | `msg.updater_cannot_copy_new` | Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_cannot_create_bin` | Printed when the binary directory cannot be created (three lines). Placeholder: {path}. |
@@ -17490,6 +17505,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_no_plugin_tag` | A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}. |
 | `msg.updater_no_sums` | Placeholders: {sums}, {tag}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_no_tar` | tar missing. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_offline` | A download failed because the network is unreachable (the downloader could not resolve, connect or keep a connection). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_plugin_fetched` | Placeholders: {commit}, {path}. |
 | `msg.updater_plugin_incomplete` | Placeholders: {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_plugin_not_synced` | Dev channel without a live kit. |
@@ -17497,6 +17513,8 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_prev_note` | Placeholder: {bin}. |
 | `msg.updater_proof_pre_contract` | Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}. |
 | `msg.updater_provenance` | The note written into a staged bundle. Placeholders: {label}, {commit_note}, {version}, {sha}, {when}. |
+| `msg.updater_rate_limit_reset` | The reset time of a used-up GitHub API limit, appended to msg.updater_rate_limited. Placeholder: {minutes}. |
+| `msg.updater_rate_limited` | GitHub's API rate limit is used up (the rate-limit endpoint says no requests are left). Placeholder: {reset} (msg.updater_rate_limit_reset, or empty when the reset time is unknown). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_cannot_copy` | Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_cannot_move` | Placeholders: {prev}, {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_live_cannot_aside` | Placeholders: {bundle}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |

@@ -420,6 +420,28 @@ pub fn init() -> Result<(), DefaultsError> {
     Ok(())
 }
 
+/// [`init`] for the update command meeting a plugin older than this build (the load failed with `missing_key`): the located root is
+/// read without requiring the keys only a newer release carries, and installed as the active snapshot with NO side effect (no snapshot
+/// cache, no last-known-good copy, no heal: it is an older plugin's files, and the hook client reads that cache). The role gate then
+/// judges the call on the installed plugin's own files (#1282) and the install routine switches to the tree it installs. A key the
+/// plugin lacks that is read before that switch aborts the process, so the call fails closed. Strict for every other caller: this is
+/// reached only after a strict [`init`] failed.
+pub fn init_older() -> Result<(), DefaultsError> {
+    if current().is_some() {
+        return Ok(());
+    }
+    let cached = crate::bootstrap::cache_path().as_deref().and_then(load::cache_root);
+    let root = crate::bootstrap::locate_root(cached.as_deref()).ok_or_else(|| DefaultsError {
+        code: "no_root",
+        file: String::new(),
+        key: String::new(),
+        detail: "no plugin root with engine/defaults/index.toml (see bootstrap)".into(),
+    })?;
+    let data = load::load_older(&root, crate::bootstrap::lkg_dir().as_deref())?;
+    install_first(Backend::Full(data), true);
+    Ok(())
+}
+
 /// A value derived from the defaults (a compiled regex, a parsed table) that stays valid until the defaults change. It is
 /// rebuilt on first use after each applied reload; the previous one is dropped when its last user lets go of it, so a reload
 /// leaves nothing behind. Reads take a shared lock only.
@@ -528,6 +550,16 @@ pub fn is_cache_snapshot() -> bool {
 /// heal. [`generation`] moves on both swaps, so every derived cache (the harness registry, compiled tables) rebuilds for each one.
 /// The previous snapshot is restored even when `f` panics. On a load error nothing changes and the error is returned.
 pub fn with_root<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
+    swap_root(load::load_from(root, lkg_base, None)?, f)
+}
+
+/// [`with_root`] for a plugin older than this build: the keys only a newer release carries are not required of it (a read of one
+/// still aborts the process). For the role gate's read of the INSTALLED plugin when a strict load of it failed with `missing_key`.
+pub fn with_root_older<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
+    swap_root(load::load_older(root, lkg_base)?, f)
+}
+
+fn swap_root<T>(data: load::Data, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
     struct Restore(Option<Arc<Backend>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -536,7 +568,6 @@ pub fn with_root<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T)
             GENERATION.fetch_add(1, Ordering::SeqCst);
         }
     }
-    let data = load::load_from(root, lkg_base, None)?;
     let restore = {
         let _w = CUR_W.lock().unwrap_or_else(|e| e.into_inner());
         let prev = CUR.swap(Some(Arc::new(Backend::Full(data))));

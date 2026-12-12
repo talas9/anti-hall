@@ -1146,6 +1146,34 @@ value = "attestation: skipped, gh is not installed (install gh to verify the Git
 doc = "gh is not logged in."
 value = "attestation: skipped, gh is not logged in (gh auth login enables it)"
 
+[msg.updater_attest_unchecked_no_gh]
+doc = "gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_no_gh instead."
+value = "WARNING attestation NOT checked for {asset}: gh is not installed. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Install gh and run `gh auth login` to check it."
+
+[msg.updater_attest_unchecked_not_logged_in]
+doc = "gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_not_logged_in instead."
+value = "WARNING attestation NOT checked for {asset}: gh is not logged in. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Run `gh auth login` to check it."
+
+[msg.role_gate_installed_unreadable]
+doc = "Refusal of the command line's role gate when the installed plugin lacks a setting this engine reads and could not be read as an older release either: the call is judged on no other plugin's files, so it is refused. An update run from the owner's own terminal repairs it."
+value = "anti-hall engine: the installed plugin could not be read, so this call is refused instead of being judged on another plugin's files. Run the update from the owner's own terminal."
+
+[msg.updater_attest_required]
+doc = "updater.require_attestation is on and the attestation could not be checked. Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the GitHub build attestation of {asset} (repo {repo}) could not be checked and updater.require_attestation is on\n{unchanged}; the download was discarded\ninstall gh and run `gh auth login`, then run this again (or turn updater.require_attestation off to accept the sha256 alone)"
+
+[msg.updater_offline]
+doc = "A download failed because the network is unreachable (the downloader could not resolve, connect or keep a connection). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "this machine looks offline: the download could not reach GitHub (no connection, DNS or proxy problem), so no update was looked up\n{unchanged}\nconnect to the network and run this again; GitHub itself is not refusing you"
+
+[msg.updater_rate_limited]
+doc = "GitHub's API rate limit is used up (the rate-limit endpoint says no requests are left). Placeholder: {reset} (msg.updater_rate_limit_reset, or empty when the reset time is unknown). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "GitHub's API rate limit for this network is used up{reset}: the network is fine, GitHub refuses more release lookups for now\n{unchanged}\nwait for the limit to reset and run this again (nothing is wrong on this machine)"
+
+[msg.updater_rate_limit_reset]
+doc = "The reset time of a used-up GitHub API limit, appended to msg.updater_rate_limited. Placeholder: {minutes}."
+value = " (it resets in about {minutes} min)"
+
 [msg.updater_attest_test]
 doc = "Test mode."
 value = "attestation: skipped (test mode)"

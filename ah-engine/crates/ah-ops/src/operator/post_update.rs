@@ -164,7 +164,9 @@ fn alive(pid: u32) -> bool {
 
 /// True when `name` is `<prefix><pid>` and that process is alive.
 fn updater_tmp_live(name: &str, prefix: &str) -> bool {
-    name.strip_prefix(prefix).and_then(|p| p.parse::<u32>().ok()).is_some_and(alive)
+    // a real process id only: `kill(0, 0)` and `kill(-1, 0)` succeed for the caller's own process group and for every process, so a
+    // name such as `update.tmp.0` or one above `i32::MAX` (which wraps to a negative pid) would otherwise read as alive and never be swept
+    name.strip_prefix(prefix).and_then(|p| p.parse::<u32>().ok()).filter(|pid| (2..=i32::MAX as u32).contains(pid)).is_some_and(alive)
 }
 
 fn same_process(pid: u32, r: &Row) -> bool {
@@ -571,5 +573,9 @@ mod tests {
         child.wait().expect("wait");
         assert!(!updater_tmp_live(&format!("update.tmp.{dead}"), "update.tmp."));
         assert!(!updater_tmp_live("update.tmp.notapid", "update.tmp."));
+        // #1428: pids kill(2) answers for the group or for everyone are no process
+        for bogus in ["0", "1", "2147483648", "4294967295"] {
+            assert!(!updater_tmp_live(&format!("update.tmp.{bogus}"), "update.tmp."), "update.tmp.{bogus} is not a live updater");
+        }
     }
 }
