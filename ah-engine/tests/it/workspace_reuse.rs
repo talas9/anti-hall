@@ -216,7 +216,8 @@ fn fake_orca(fx: &Fx, state: &str) -> String {
     let agents = json!({"ok": true, "result": {"agents": [{"orcaSessionId": "chat-1", "kind": "chat", "state": state, "worktreeId": wid}]}});
     let terms = json!({"ok": true, "result": {"terminals": [{"handle": "term_1", "worktreeId": wid, "worktreePath": ws}]}});
     let p = format!("{}/orca", fx.h);
-    let body = format!("#!/bin/sh\ncase \"$1\" in\n  agent) cat <<'EOF1'\n{agents}\nEOF1\n;;\n  terminal) cat <<'EOF2'\n{terms}\nEOF2\n;;\n  *) exit 1;;\nesac\n");
+    let body =
+        format!("#!/bin/sh\ncase \"$1\" in\n  agent) cat <<'EOF1'\n{agents}\nEOF1\n;;\n  terminal) cat <<'EOF2'\n{terms}\nEOF2\n;;\n  *) exit 1;;\nesac\n");
     std::fs::write(&p, body).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     p
