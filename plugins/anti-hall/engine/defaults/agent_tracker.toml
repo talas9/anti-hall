@@ -350,7 +350,7 @@ value = "agent tracker: teammate {agent} claims running work but nothing is runn
 
 [msg.agent_underparallel]
 doc = "Reminder of the underparallel signal (GH #517): open items (unassigned tasks, gap lines of the last reply not in the task list) while fewer agents than the cap run. Placeholders: {n}, {items}, {running}, {cap}."
-value = "agent tracker: {n} dispatchable item(s) ({items}) and only {running} agent(s) running (cap {cap}). Dispatch them in parallel."
+value = "agent tracker: Do now: {n} dispatchable item(s) ({items}) and only {running} agent(s) running (cap {cap}). Write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message. Work sharing files or a build lock stays in sequence."
 
 [agent_tracker.no_work]
 doc = "The no_work signal requires a valid transcript scanned from its start through its current end. Partial, truncated or unread scans are unknown and never notify. Rescue wrappers (agent type or Codex job id in a result) are excluded because their work happens elsewhere. max_tools controls the threshold."

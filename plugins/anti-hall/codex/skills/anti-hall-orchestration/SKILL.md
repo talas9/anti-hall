@@ -34,6 +34,10 @@ Where the anti-hall Codex agents are installed (`ah-engine install-codex`), pick
 
 Codex does not have Claude Workflow JS. For 3+ parallel/nested work units, use a flat Codex orchestration plan: dispatch independent agents where available, write progress to a durable file, then synthesize and verify.
 
+## Split first
+
+With two or more independent pieces (a workspace lead above all), write the split before the first spawn: the pieces, the files each owns, what waits on what. Then start every independent piece together. Work that shares files or a build lock stays in sequence; a small job stays whole, since each extra agent costs tokens. A review or push seat waits for the work it checks.
+
 ## Planning: scenarios and error handling
 
 Before finalizing a plan, simulate the scenarios that could break it: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each scenario state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State explicitly which scenarios you chose not to cover and why. A plan handed to agents carries this section, and the plan reviewer (`AH-critic`) flags a missing one.

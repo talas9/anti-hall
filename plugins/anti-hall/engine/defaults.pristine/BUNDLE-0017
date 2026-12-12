@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-spawn_context.toml	15386	73f7e5fdfcba441e34b97f41078f69b2825e1a6386f9192cedc6b7880fe2916b
+spawn_context.toml	15853	7041f9b780978b0d6fbef15969820321621b5dc4fc6f7ce0c75939e9754c6ffd
 # ah-engine shipped defaults for the spawn/path context checks ported from Node: inbox-read-guard, phase-tracker,
 # orch-on-spawn and verify-first-orch (port batch 3). Every name, path, switch, message and limit of those checks lives
 # here; the Node hooks stay the reference. Format: see the header of engine.toml.
@@ -285,18 +285,18 @@ value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD 
 doc = "Lines of the full orchestration text for a Claude session (header plus 3 rules), joined with a newline."
 value = [
   "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
-  "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Run independent tasks as parallel background agents (cap ~min(16, cores-2)).",
+  "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Two or more independent pieces: first write the split (pieces, files each owns, what waits on what), then launch every independent piece in ONE message as parallel background agents (cap ~min(16, cores-2)). Work sharing files or a build lock stays in sequence; a small job stays whole.",
   "  B. Capture every request as a priority-sorted task and dispatch each unblocked one without being asked. A subagent's \"done\" is a claim: re-run the check or use a separate verifier; never paste raw subagent output.",
-  "  C. Workers do not re-delegate; read-only research -> Explore; 3+ parallel spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus.",
+  "  C. Workers do not re-delegate; read-only research -> Explore; parallel spawns are plain Agent calls in one message (a Workflow only for a saved script). Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus.",
 ]
 
 [verify_first_orch.full_lines_codex]
 doc = "Lines of the full orchestration text for a Codex session (header plus 3 rules), joined with a newline."
 value = [
   "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
-  "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Run independent tasks as parallel sub-agents (spawn_agent) (cap ~min(16, cores-2)).",
+  "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Two or more independent pieces: first write the split (pieces, files each owns, what waits on what), then launch every independent piece together as parallel sub-agents (spawn_agent) (cap ~min(16, cores-2)). Work sharing files or a build lock stays in sequence; a small job stays whole.",
   "  B. Capture every request as a priority-sorted task and dispatch each unblocked one without being asked. A subagent's \"done\" is a claim: re-run the check or use a separate verifier; never paste raw subagent output.",
-  "  C. Workers do not re-delegate; read-only research -> a read-only sub-agent; 3+ parallel spawns -> one flat spawn_agent fan-out. Set the model per seat (planning/review: frontier tier, build: workhorse tier, mechanical: fast tier); never all-frontier.",
+  "  C. Workers do not re-delegate; read-only research -> a read-only sub-agent; parallel spawns are one flat spawn_agent fan-out. Set the model per seat (planning/review: frontier tier, build: workhorse tier, mechanical: fast tier); never all-frontier.",
 ]
 
 |AH-END

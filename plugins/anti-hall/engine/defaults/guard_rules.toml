@@ -205,6 +205,7 @@ value = [
   { id = "pair_rule.stop", setting = "guards.pairRule", hosts = ["claude"], tier = "skill", source = "pair_rule.msg_stop_what" },
   { id = "tasklist_guard.reset", setting = "", tier = "skill", source = "tasklist_guard.what_reset" },
   { id = "rules_json.rm_rf_root", setting = "", tier = "essential", source = "guard_rules.msg_rm_rf_root" },
+  { id = "orchestration.split_first", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_split_first" },
   { id = "write.no_heredoc", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_no_heredoc" },
   { id = "tasklist_guard.no_tasks", setting = "guards.tasklistGuard", tier = "essential", source = "tasklist_guard.what_no_tasks" },
   { id = "tasklist_guard.stalled", setting = "", tier = "skill", source = "tasklist_guard.what_stalled" },
@@ -464,6 +465,10 @@ value = { deny = "anti-hall: BLOCKED. {what} {why} {instead}", warn = "anti-hall
 [guard_rules.msg_rm_rf_root]
 doc = "Rule text of the rules.json rule rm-rf-root-or-home (a warning on `rm -rf` aimed at / or the home directory); rules.json names it by message_ref."
 value = { what = "`rm -rf` on / or the home directory.", why = "Deleting data cannot be undone and needs the owner's explicit confirmation.", instead = "confirm with the owner before deleting data, and delete only the exact paths you created.", digest = "Never delete data without the owner's explicit OK; delete only paths you created." }
+
+[guard_rules.msg_split_first]
+doc = "Rule text (T-385): a lead with two or more independent pieces writes the split first and launches the independent ones together. An instruction only: the tick signal underparallel orders it when open items wait while agents run."
+value = { what = "independent pieces started one after another.", why = "Each piece run alone waits for the one before it, though nothing makes it wait.", instead = "write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.", digest = "Two or more independent pieces: write the split (pieces, files, dependencies), then launch them together in one message; shared files or a build lock stay in sequence; a small job stays whole." }
 
 [guard_rules.msg_no_heredoc]
 doc = "Rule text: files are written with the edit tools, never a Bash heredoc. The git guard and the command guard read a heredoc body as shell, so a heredoc that writes a handover, ledger or progress file is blocked or misread."

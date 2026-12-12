@@ -8,6 +8,7 @@ speculation_guard.setting	- No unverified claims: verify with a tool or label th
 !nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
+	- Two or more independent pieces: write the split (pieces, files, dependencies), then launch them together in one message; shared files or a build lock stay in sequence; a small job stays whole.
 	- Write files with the edit tools, never a Bash heredoc.
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --
