@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	71173	6613a3968d979c8edea672020fa15a92b2e333c1eacf2ba056a21a76f76e2010
+ctxbudget.toml	70021	b638f1b8669f3d46d7264fed890afaffd179d1c895ecc77d3b6c63559d95b663
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -797,16 +797,16 @@ doc = "The autoHandover.enabled setting: write an automatic handover before the 
 value = { section = "autoHandover", key = "enabled", kind = "bool", env = "", aliases = [], option = "auto_handover_enabled", manifest_default = "true", default = true }
 
 [ctxbudget.set_ah_pct]
-doc = "The autoHandover.pct setting: the context percent that triggers the handover."
-value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PCT", aliases = [], option = "auto_handover_pct", manifest_default = "93", default = 93, min = 1, max = 99 }
+doc = "The autoHandover.pct setting: the share of the session's real window its context point may take, in percent. The point is the lower of this and autoHandover.maxTokens, so a 200K model hands over at 140K and a 1M model at maxTokens."
+value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PCT", aliases = [], option = "auto_handover_pct", manifest_default = "70", default = 70, min = 1, max = 99 }
 
 [ctxbudget.set_ah_max_tokens]
-doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover. With the compaction point known (CLAUDE_CODE_AUTO_COMPACT_WINDOW set) a value above compaction point minus ctxbudget.handover_gap_tokens is cut to it, and 0 means exactly that point; without a known point 0 means no token ceiling."
-value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "270000", default = 270000, min = 0 }
+doc = "The autoHandover.maxTokens setting (GH #1442): the context point of a session on a large window, in tokens (0: only autoHandover.pct counts). The handover order, the hard stop and the clear all derive from the one point (cb.fit)."
+value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "400000", default = 400000, min = 0 }
 
 [ctxbudget.set_ah_ws_max_tokens]
-doc = "The autoHandover.workspaceMaxTokens setting (GH #884): the context ceiling of a DevSwarm workspace (child) session, in tokens (0 means none). A workspace that crosses it gets the auto-handover fire as an order to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. A main session is not affected (autoHandover.pct and maxTokens apply there and here)."
-value = { section = "autoHandover", key = "workspaceMaxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", aliases = [], option = "", manifest_default = "150000", default = 150000, min = 0 }
+doc = "The autoHandover.workspaceMaxTokens setting (GH #884, #1427): a lower context point for child workspaces, in tokens. 0 (the default): a child workspace has the same point as every session."
+value = { section = "autoHandover", key = "workspaceMaxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", aliases = [], option = "", manifest_default = "0", default = 0, min = 0 }
 
 [ctxbudget.set_ah_nag]
 doc = "The autoHandover.nag setting: remind when a handover is due."
@@ -833,8 +833,32 @@ doc = "The autoHandover.preToolBlock setting (GH #1356 slice 2): after its finis
 value = { section = "autoHandover", key = "preToolBlock", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK", aliases = [], option = "", manifest_default = "true", default = true }
 
 [ctxbudget.set_ah_pretool_block_pct]
-doc = "The autoHandover.preToolBlockPct setting (GH #1356 slice 2): the hard ceiling of a child workspace, in percent of its compaction point (the compact window when the session states one, else the model window). Past it autoHandover.preToolBlock refuses all but the finish tools."
-value = { section = "autoHandover", key = "preToolBlockPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT", aliases = [], option = "", manifest_default = "90", default = 90, min = 50, max = 100 }
+doc = "The autoHandover.preToolBlockPct setting (GH #1442): the hard stop of every session, in percent of its context point (a value under 100 counts as 100). From it on autoHandover.preToolBlock refuses every tool but what the handover needs. The room above 100 lets the step in hand land."
+value = { section = "autoHandover", key = "preToolBlockPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL_BLOCK_PCT", aliases = [], option = "", manifest_default = "105", default = 105, min = 50, max = 130 }
+
+[ctxbudget.set_agent_pct]
+doc = "The autoHandover.agentPct setting (GH #1442): where a subagent is told to hand back to its parent, in percent of the context point (measured on its own transcript). At the point itself its tools are refused, except its commit and its report."
+value = { section = "autoHandover", key = "agentPct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_AGENT_PCT", aliases = [], option = "", manifest_default = "90", default = 90, min = 50, max = 100 }
+
+[ctxbudget.set_refuse_compact]
+doc = "The autoHandover.refuseAutoCompact setting (GH #1442): refuse every auto-compact (PreCompact, trigger auto) of main sessions, workspaces and subagents; the handover and the clear replace it. Off: the host compacts as it likes and the context point is kept ctxbudget.handover_gap_tokens below its threshold. Only acts while autoHandover.enabled is on. /compact typed by the user is never refused."
+value = { section = "autoHandover", key = "refuseAutoCompact", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_REFUSE_COMPACT", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.model_windows]
+doc = "The context window of a model id, first match wins (case ignored): the real window of a session whose statusline states none. A reading above the row's window means a larger one (ctxbudget.inferred_window). Source: the model configuration page of the Claude Code docs, checked 2026-12-12."
+value = [
+  { re = '\[1m\]', tokens = 1000000 },
+  { re = 'claude-3|haiku-4|sonnet-4|opus-4-(?:[0-6](?:-|$)|20)', tokens = 200000 },
+  { re = 'claude-(?:fable|mythos|opus|sonnet|haiku)-', tokens = 1000000 },
+]
+
+[ctxbudget.window_hold]
+doc = "The environment variable that holds 1M models at a smaller window, the value that turns it on and that window."
+value = { env = "CLAUDE_CODE_DISABLE_1M_CONTEXT", on = "1", tokens = 200000 }
+
+[ctxbudget.codex_limit]
+doc = "Where Codex keeps its own auto-compact limit (relative to the home directory), how to read it and how much of the file to read: the context point stays ctxbudget.handover_gap_tokens below it."
+value = { file = ".codex/config.toml", re = '^\s*model_auto_compact_token_limit\s*=\s*([0-9]+)', max_bytes = 65536 }
 
 [ctxbudget.summary_pct_writer]
 doc = "One-line description of the context-pct-writer check in the generated reference."
@@ -849,20 +873,20 @@ doc = "How the Claude texts name the handover skill."
 value = "the /anti-hall:handover skill"
 
 [ctxbudget.ah_reset_claude]
-doc = "How the Claude texts name the reset commands."
-value = "/compact or /clear"
+doc = "How the owner of a Claude session ends its context."
+value = "type /clear (the work goes on from the handover)"
 
 [ctxbudget.ah_skill_codex]
 doc = "How the Codex texts name the handover skill."
 value = "the anti-hall-handover skill (pick it with /skills if it is not already loaded)"
 
 [ctxbudget.ah_reset_codex]
-doc = "How the Codex texts name the reset commands."
-value = "/compact or /new"
+doc = "How the owner of a Codex session ends its context."
+value = "type /clear (the work goes on from the handover)"
 
 [ctxbudget.ah_bloat]
-doc = "The sentence on why a large context hurts (BLOAT_SENTENCE)."
-value = "As context grows the model gets less efficient and more prone to hallucination, so compacting/clearing keeps answers accurate, not just under the limit."
+doc = "Why a large context is ended."
+value = "The larger the context, the less efficient and the more error-prone the model."
 
 [ctxbudget.set_ah_gate]
 doc = "The autoHandover.gateNewWork setting: the post-handover new-work gate."
@@ -947,22 +971,6 @@ value = ["taskId", "id", "task_id"]
 doc = "The status a task without one has."
 value = "pending"
 
-[ctxbudget.ah_heading_open]
-doc = "The handover section whose emptiness marks the task complete."
-value = "Open items"
-
-[ctxbudget.ah_heading_next]
-doc = "The handover section whose done-word marks the task complete."
-value = "Next action"
-
-[ctxbudget.ah_open_empty_words]
-doc = "The whole-section texts (an optional trailing dot allowed, any case) that say Open items is empty."
-value = ["none", "n/a", "-", "—", "(none)"]
-
-[ctxbudget.ah_next_done_words]
-doc = "The whole-section texts (an optional trailing dot allowed, any case) that say Next action is done."
-value = ["none", "done", "complete", "nothing"]
-
 [ctxbudget.ah_handover_dir_rel]
 doc = "The handovers directory relative to the repository, as the fire directive shows it."
 value = ".anti-hall/handovers"
@@ -975,25 +983,17 @@ value = "HANDOVER.md"
 doc = "The name of a session's n-th handover file ({n} from 2)."
 value = "HANDOVER-{n}.md"
 
-[ctxbudget.ah_what_tokens]
-doc = "The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause."
-value = "context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling}: write a handover now."
-
-[ctxbudget.ah_what_tokens_point]
-doc = "The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands."
-value = "context is ~{usedK}K tokens, at this session's handover point ({k}K = the {point}K compaction point minus a {gap}K gap): write a handover now."
-
-[ctxbudget.ah_instead_tokens_point]
-doc = "The step that clears the compaction-point token trigger (the instead text of ctxbudget.ah_what_tokens_point): save the handover, then the context can be cleared."
-value = "write the session handover now, following the anti-hall handover skill, then reset the context."
-
-[ctxbudget.ah_ceiling]
-doc = "The ceiling clause of the token fire line; {k} is the ceiling in thousands."
-value = " ({k}K)"
-
 [ctxbudget.ah_what_pct]
 doc = "The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause."
 value = "context is at ~{pct}%{label}: write a handover now."
+
+[ctxbudget.ah_what_point]
+doc = "The fire's first sentence (GH #1442, #1427). Placeholders: {usedK} and {k} (the context and the point, thousands of tokens), {key} (the setting that set the point), {label} (how the context was measured)."
+value = "context is ~{usedK}K tokens{label}, at the {k}K point of this session (set by {key}): write the handover now."
+
+[ctxbudget.ah_point_keys]
+doc = "The setting each crossing names (the keys are the values of ctxbudget.ah_via_tokens, ah_via_pct and ah_via_workspace)."
+value = { tokens = "autoHandover.maxTokens", pct = "autoHandover.pct", workspace = "autoHandover.workspaceMaxTokens" }
 
 [ctxbudget.ah_label_inferred]
 doc = "The estimate clause when the window was inferred to be one million tokens."
@@ -1004,44 +1004,36 @@ doc = "The estimate clause for any other estimated window."
 value = " (ESTIMATED, assuming a standard 200k window; for a 1M-context session set ANTIHALL_CONTEXT_WINDOW_TOKENS or install the anti-hall statusline for an exact reading)"
 
 [ctxbudget.ah_fire_why]
-doc = "The Why line of the fire directive."
-value = "It preserves the session's work against auto-compact. Do it without asking the user first."
+doc = "Why the handover is ordered now."
+value = "This session is never compacted: the handover carries the work, open tasks included, into a clean context."
 
 [ctxbudget.ah_fire_step1]
-doc = "The start of the fire directive's instructions; {skill} names the handover skill."
-value = "(1) write an anti-hall session handover YOURSELF, following the contract of {skill} exactly (self-write mandate: never delegate it to a subagent, which never lived this session; use the Write/Edit tool for every handover file, never a Bash heredoc, since git-guard scans its body as shell)"
+doc = "The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing)."
+value = "(1) write it YOURSELF following {skill} exactly (Write/Edit tool, never a subagent, never a Bash heredoc){file}; name every open task, every agent and watcher still running (its id, what it does, how to check it) and the exact next action; "
+
+[ctxbudget.ah_fire_end_chat]
+doc = "The end of the order where the engine clears the session."
+value = "(2) end your turn. The session is then cleared and goes on from the handover by itself: do not ask anyone, do not start new work here."
+
+[ctxbudget.ah_fire_end_owner]
+doc = "The end of the order where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "(2) end your reply with exactly this line, once: {line}"
+
+[ctxbudget.ah_clear_line]
+doc = "The one line the owner gets where nothing can send the clear. Placeholders: {path} (the handover), {clear} (the command)."
+value = "📝 Handover saved: {path}. Type {clear} now: the work goes on from it."
+
+[ctxbudget.ah_chat_saved]
+doc = "Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears."
+value = "💡 anti-hall · auto-handover: the handover is saved and this session is cleared when the turn ends. Do now: add this request to the handover (its next action), say so in one line and end your turn; the next context does it."
+
+[ctxbudget.ah_chat_gave_up]
+doc = "Added to a prompt on a session whose clear failed for good. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, then end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_fire_main_file]
 doc = "The clause naming the expected main handover file ({path})."
 value = "; by the skill's own date/sequence rules its main file is {path}"
-
-[ctxbudget.ah_fire_step2]
-doc = "Step 2 of the fire directive."
-value = "; (2) tell the user it was done and list every path you saved under .anti-hall/handovers/**; "
-
-[ctxbudget.ah_fire_step3_codex]
-doc = "Step 3 of the fire directive on Codex."
-value = "(3) urge them to run /compact (or /new for a fresh chat) soon (Codex re-points the post-compaction context at the handover through the anti-hall SessionStart hook, source \"compact\", so a plain `/compact` is enough) and ask "
-
-[ctxbudget.ah_fire_step3_claude]
-doc = "Step 3 of the fire directive on Claude; {cmd} is the compact command to paste."
-value = "(3) urge them to compact (or /clear) soon and give them this exact command to paste: `{cmd}` (substitute the real path if you wrote the handover elsewhere), and ask "
-
-[ctxbudget.ah_fire_tail]
-doc = "The end of the fire directive's instructions; {bloat} is the bloat sentence."
-value = "whether they would like to reach a good stopping point first. {bloat} This fires once per session at this threshold; later reminders are brief."
-
-[ctxbudget.ah_compact_codex]
-doc = "The compact command on Codex."
-value = "/compact"
-
-[ctxbudget.ah_compact_claude]
-doc = "The compact command on Claude; {path} is the expected handover path."
-value = "/compact focus: continuation state is in {path}; keep pending tasks, the user's session rules, and unverified items"
-
-[ctxbudget.ah_compact_no_path]
-doc = "The compact command's path when no handover path is known."
-value = "<the HANDOVER*.md path you wrote>"
 
 [ctxbudget.ah_nag_what]
 doc = "The milestone nag's first line; {pct} is the rounded percent."
@@ -1076,32 +1068,20 @@ doc = "The command that starts a fresh session on Claude."
 value = "/clear"
 
 [ctxbudget.ah_clear_codex]
-doc = "The command that starts a fresh session on Codex."
-value = "/new"
+doc = "The command the owner of a Codex session types after the handover (Codex SessionStart has a `clear` source, which resumes from it)."
+value = "/clear"
 
 [ctxbudget.ah_suffix_no_path]
 doc = "The handover path the decisive line shows when none is known."
 value = "<the HANDOVER*.md path you saved>"
 
 [ctxbudget.ah_suffix_stale]
-doc = "The decisive suffix when the handover went stale; {line} is the good-point line."
-value = "\n\n⚠️ The saved handover is stale (work continued after it was written): refresh it now. Once it is saved, end your reply to the user with exactly this line, verbatim: {line} Only if you could not refresh it, say so plainly instead of that line."
-
-[ctxbudget.ah_suffix_unknown]
-doc = "The decisive suffix when the handover's freshness is unknown; {path} is the handover path."
-value = "\n\nEnd your reply to the user with exactly this line, verbatim: 📝 Handover saved at {path}. If you've continued working since, refresh it; then /compact."
+doc = "Added to a Stop reminder when work followed the handover. Placeholder: {line}."
+value = "\n\n⚠️ Work continued after the saved handover: refresh it now, then end your reply with exactly this line: {line}"
 
 [ctxbudget.ah_suffix_fresh]
-doc = "The decisive suffix for a fresh handover; {line} is the good-point line."
-value = "\n\nEnd your reply to the user with exactly this line, verbatim: {line}"
-
-[ctxbudget.ah_line_complete]
-doc = "The good-point line when the task looks complete; {clear} the fresh-session command, {path} the handover path."
-value = "🟢 **GOOD POINT TO {clear} NOW**: handover saved at {path}. Task looks complete — {clear} starts fresh; /compact if you want to keep going in this session."
-
-[ctxbudget.ah_line_continue]
-doc = "The good-point line otherwise; {clear} the fresh-session command, {path} the handover path."
-value = "🟢 **GOOD POINT TO /compact NOW**: handover saved at {path}. /compact keeps working on the same task; {clear} if the next task is different."
+doc = "Added to a Stop reminder when the handover is current. Placeholder: {line}."
+value = "\n\nEnd your reply with exactly this line: {line}"
 
 [ctxbudget.compact_window_env]
 doc = "Claude Code's auto-compact window variable (tokens, clamped to the model window), read from the hook's own environment. When it, or the percent override below, puts the compaction before the model window, the post-handover budget, the backstop and the nag step are sized against that compaction point. Not used on Codex."
@@ -1118,42 +1098,20 @@ unit = "tokens"
 min = 0
 
 [ctxbudget.handover_gap_tokens]
-doc = "The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000."
+doc = "Where the host compacts by itself and nothing refuses it (Codex; Claude with autoHandover.refuseAutoCompact off), the context point stays this many tokens below that compaction."
 value = 45000
 unit = "tokens"
 min = 10000
 
 [ctxbudget.handover_min_point_pct]
-doc = "The lowest the handover/rotation trigger may fall, as a percent of the compaction point: the trigger is the larger of (compaction point minus ctxbudget.handover_gap_tokens) and (this percent of the compaction point), so a small compaction window (point at or below the gap) never fires on every prompt."
+doc = "The lowest ctxbudget.handover_gap_tokens may push the context point, in percent of the host's compaction point, so a small compaction window never fires on every prompt."
 value = 50
 unit = "percent"
 min = 10
-max = 95
-
-[ctxbudget.ah_clamp_name]
-doc = "The setting named in the clamp notice."
-value = "autoHandover.maxTokens"
-
-[ctxbudget.ah_clamp_name_rotate]
-doc = "The rotation setting named in the clamp notice."
-value = "autoRotate.maxTokens"
-
-[ctxbudget.ah_clamp_notice]
-doc = "The one-time notice when a token setting was cut to the handover point; {name} the setting, {set}K what it says, {eff}K what applies, {point}K the compaction point, {gap}K the gap before it."
-value = "💡 anti-hall: {name} {set}K is above the handover point of this session ({eff}K = the {point}K compaction point minus a {gap}K gap), so {eff}K applies. The saved setting is unchanged; it applies again on a window large enough for it."
-
-[ctxbudget.compact_margin_pct]
-doc = "How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known."
-value = 3
-unit = "percent"
 
 [ctxbudget.ah_window_model]
 doc = "The window name in the budget label when the compaction point is unknown: the model's context window."
 value = "context window"
-
-[ctxbudget.ah_window_compact]
-doc = "The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens."
-value = "{k}K compact window"
 
 [ctxbudget.ah_budget]
 doc = "The budget label of the gate; {b} is the budget percent, {win} the window it is a percent of, {tok} the token clause."
@@ -1223,10 +1181,6 @@ value = "pct"
 doc = "The firedVia word of a workspace context-ceiling crossing (autoHandover.workspaceMaxTokens)."
 value = "workspace"
 
-[ctxbudget.ah_what_workspace]
-doc = "The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands."
-value = "finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling."
-
 [ctxbudget.fresh_surfaces]
 doc = "GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it)."
 value = { child = "child", chat = "chat", other = "other" }
@@ -1234,10 +1188,6 @@ value = { child = "child", chat = "chat", other = "other" }
 [ctxbudget.fresh_actions]
 doc = "GH #1356: the action words of the shared freshness decision. none: under the threshold. Over it every surface writes its handover first; then finish: a child reports DONE and ends (a fresh workspace replaces it, never compacted or reused); rotate: the chat Primary is cleared by the auto_rotate job; advise: the handover advice stands (the surface has no actor that can clear it)."
 value = { none = "none", finish = "finish", rotate = "rotate", advise = "advise" }
-
-[ctxbudget.fresh_stages]
-doc = "GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens)."
-value = { handover = "handover", rotate = "rotate" }
 
 [ctxbudget.ah_why_workspace]
 doc = "The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold)."
@@ -1505,8 +1455,8 @@ doc = "The prefix the PreToolUse-side fire (fresh-pretool) records in the latch'
 value = "pretool-"
 
 [ctxbudget.fresh_pretool_acts]
-doc = "GH #1356 slice 2: the freshness actions (ctxbudget.fresh_actions) fresh-pretool fires mid-turn. finish (a child) and rotate (the Orca chat Primary): their next step needs the turn to end before the auto-compact. advise (any other main session) is left to the next prompt or Stop."
-value = ["finish", "rotate"]
+doc = "The actions (ctxbudget.fresh_actions) whose order is given mid-turn: all of them."
+value = ["finish", "rotate", "advise"]
 
 [ctxbudget.fresh_pretool_codex_context]
 doc = "GH #1356 slice 2: whether Codex is known to deliver the context a PreToolUse hook adds. Until a lab test proves it, false: fresh-pretool gives a Codex session no mid-turn order and arms no latch, so its prompt and Stop sides deliver the order (the hard-ceiling block still applies once they have)."
@@ -1529,8 +1479,8 @@ doc = "GH #1356 slice 2: the read-only tools a child past its hard ceiling may s
 value = ["Read", "Grep", "Glob"]
 
 [ctxbudget.fresh_block_free_tools]
-doc = "GH #1356 slice 2: the other tools a child past its hard ceiling may still call: its skills (the handover skill) and the task list."
-value = ["Skill", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"]
+doc = "GH #1356 slice 2: the other tools a session past its hard stop may still call: its skills (the handover skill), the task list, and looking at or stopping its own background work."
+value = ["Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "TaskStop", "TodoWrite"]
 
 [ctxbudget.fresh_block_shell_allow]
 doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
@@ -1557,8 +1507,8 @@ doc = "GH #1356 slice 2: the file-writing tools a child past its hard ceiling ma
 value = { claude = ["Write", "Edit", "MultiEdit"], patch = "apply_patch" }
 
 [ctxbudget.fresh_block_path_re]
-doc = "GH #1356 slice 2: a path a child past its hard ceiling may still write: inside its own session's anti-hall handovers folder (any date); {sid} is the sanitized session id."
-value = "(^|/)\\.anti-hall/handovers/[^/]+/{sid}/"
+doc = "GH #1356 slice 2: a path a session past its hard stop may still write: its own handovers folder (any date; {sid} is the sanitized session id), the handover index, and the session's progress and history notes."
+value = "(^|/)\\.anti-hall/(handovers/([^/]+/{sid}/|INDEX\\.md$)|(progress|history)/)"
 
 [ctxbudget.fresh_block_path_bad_re]
 doc = "GH #1356 slice 2: a path that is refused even inside the handovers folder: one with a parent-directory step (it could leave the folder)."
@@ -1577,25 +1527,64 @@ doc = "GH #1356 slice 2: what makes a shell command more than one command (a cha
 value = "[;&|`<>()\\n]|\\$\\{"
 
 [ctxbudget.ah_block_what]
-doc = "GH #1356 slice 2: the block of a child past its hard ceiling; {pct} the context percent of the compaction point, {ceiling} the ceiling (autoHandover.preToolBlockPct), {tool} the refused tool."
-value = "this workspace is at {pct}% of its compaction point, past its {ceiling}% hard ceiling: {tool} is refused."
+doc = "The hard stop's first sentence. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}."
+value = "context is ~{usedK}K tokens, past the {k}K hard stop of this session: {tool} is refused."
 
 [ctxbudget.ah_block_why]
-doc = "GH #1356 slice 2: why the hard ceiling blocks."
-value = "a child workspace is never compacted: past this point only its finish is allowed."
+doc = "Why the hard stop refuses."
+value = "A session is never compacted: from here only its handover is left to do."
 
 [ctxbudget.ah_block_instead]
-doc = "GH #1356 slice 2: exactly what a child past its hard ceiling may still do; {reads} the read tools, {free} the skill and task tools, {writes} the write tools, {handovers} the handovers folder, {sid} the session id, {shell} the single shell commands, {done} the done command."
-value = "allowed now: reading ({reads}); {free}; writing in {handovers}/<date>/{sid}/ ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; and the done command `{done}`. Commit and push what is done, write the handover, run the done command, then stop."
+doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {next}."
+value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}. Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
+
+[ctxbudget.ah_block_next_chat]
+doc = "The last step where the engine clears the session."
+value = "end your turn: the session is cleared and goes on from the handover by itself."
+
+[ctxbudget.ah_block_next_child]
+doc = "The last step of a child workspace nothing can clear. Placeholder: {done}."
+value = "run the done command `{done}` and stop."
+
+[ctxbudget.ah_block_next_owner]
+doc = "The last step where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line)."
+value = "end your reply with exactly this line: {line}"
+
+[ctxbudget.ah_agent_what]
+doc = "The hand-back order of a subagent (GH #1442). Placeholders: {usedK}, {k} (the point, thousands of tokens)."
+value = "your context is ~{usedK}K tokens, close to the {k}K limit of a subagent: hand back now."
+
+[ctxbudget.ah_agent_block_what]
+doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}."
+value = "your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is refused."
+
+[ctxbudget.ah_agent_why]
+doc = "Why a subagent hands back."
+value = "A subagent cannot be cleared and is never compacted; its parent starts a fresh one from your report."
+
+[ctxbudget.ah_agent_instead]
+doc = "What a subagent does then."
+value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know."
+
+[ctxbudget.ah_via_agent]
+doc = "The crossing label of a subagent's order in metric.auto_handover_fired."
+value = "agent"
+
+[ctxbudget.agent_state_ext]
+doc = "File name end of a subagent's small state file beside the latches: {at, used, point, order}."
+value = ".agent"
 
 [ctxbudget.ah_block_override]
 doc = "GH #1356 slice 2: how the owner lifts the hard-ceiling block."
 value = "the owner may set autoHandover.preToolBlock to false."
 
 [metric.fresh_pretool_blocked]
-doc = "GH #1356 slice 2: tool calls refused by fresh-pretool's hard-ceiling block (a child workspace past autoHandover.preToolBlockPct after its finish order), by tool."
+doc = "GH #1356 slice 2, #1442: tool calls refused at the hard stop of a session (autoHandover.preToolBlockPct) or the limit of a subagent, by tool."
 value = { kind = "counter", unit = "calls", labels = ["tool"] }
 
+[metric.auto_compact_total]
+doc = "Auto-compacts (GH #1442), by outcome: refused (a main session or workspace), refused_agent (a subagent), ran (one was not stopped: a defect)."
+value = { kind = "counter", unit = "compactions", labels = ["outcome"] }
 
 [ctxbudget.set_rt_warn_min]
 doc = "The devswarm.runtimeCap.warnMin setting (GH #1129): minutes a child workspace session may run before fresh-pretool tells it to wrap up (finish the current PR, handover, report done). Once per session; never kills. 0 is off."

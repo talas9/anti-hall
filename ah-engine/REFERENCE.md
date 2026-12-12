@@ -389,7 +389,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `limit-conserve-inject` | UserPromptSubmit: injects the limit-conservation directive while conservation is on or a usage bucket is at the threshold (account-switch guard and emit-dedupe as in Node), else an empty context; defers only what JavaScript could read differently. |
 | `auto-handover` | UserPromptSubmit: the threshold fire, the soft advisory, the milestone nag, the latch re-arm and the post-handover gate with its backstop, latch and inferred-window writes as in Node; defers the gate on a prompt with text (Node logs a Jev decision row there) and what JavaScript could read differently. |
 | `auto-handover-pause-nag` | Stop: the Stop-side fire with the decisive good-point line, the pause nag (step, quiet window, open tasks, recent spawns, handover freshness) and the re-arm, latch writes as in Node; defers only what JavaScript could read differently. |
-| `auto-rotate` | Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct) or at or above the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. A child workspace (DevSwarm or Orca, Claude or Codex) is never rotated in place: the same thresholds give it the finish order (handover, report DONE, a fresh workspace replaces it; GH #1356). Writes nothing otherwise; on by default. |
+| `auto-rotate` | Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a `/clear` of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); a session the engine cannot clear gets its handover noted for the owner's own /clear. Blocks nothing. |
 | `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing. |
 | `fresh-pretool` | PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356). Reads only the context file and the latch, rate-limited; over the shared threshold a child gets its finish order and an Orca chat Primary its handover order, once per arm; past the hard ceiling a child may only read, commit and push, write its handover and report DONE. |
 | `workspace-reuse-guard` | Holds a send that carries new work to a workspace whose task is done and merged (or archived); allows replies to its own questions and any send whose done state is unknown. |
@@ -432,7 +432,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `codex-availability` | SessionStart: probes PATH for a real codex executable, records it, folds a Codex job-log usage-limit error into the quota record and tells the session. |
 | `codex-quota-detect` | Advisory: records a Codex quota or rate-limit exhaustion reported by a codex:codex-rescue Agent result, once, in the shared availability file. |
 | `codex-nudge` | Stop: one soft nudge to get a Codex second opinion after several substantial code edits with no Codex review; defers when Jev is enabled for it. |
-| `precompact-snapshot` | PreCompact: writes a mechanical continuation snapshot (git state, task list, last user messages) before compaction and never blocks it. |
+| `precompact-snapshot` | PreCompact: refuses every auto-compact (autoHandover.refuseAutoCompact; a /compact the user types is never refused), writes a mechanical continuation snapshot (git state, task list, last user messages), and at the end of the window asks for the clear. |
 | `handover-resume` | SessionStart: points a fresh or compacted session at the newest handover with git facts measured now. |
 | `task-lifecycle-log` | Appends one line per TaskCreated/TaskCompleted event to the per-session history ledger and its index. |
 | `dispatch-tier` | Asks Jev (dispatchTier, detached) how a new or changed task should be dispatched, once per task text, and keeps the request marker in dispatch-tier-state.json; does nothing while the integration is off. |
@@ -3325,7 +3325,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreToolUse` | `23 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `21 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
-| `dispatch.hooks_codex_Stop` | `14 items` |  |  | The codex Stop hook entries, in dispatch order. |
+| `dispatch.hooks_codex_Stop` | `15 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_UserPromptSubmit` | `15 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.in_process` | `0` | `AH_ENGINE_DISPATCH_IN_PROCESS` |  | Run the built-in checks inside the hook client (1) instead of asking the daemon (0, the default). |
@@ -3877,34 +3877,36 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.advice_prefilter` | `compact, clear, reset, /new` |  |  | Substrings whose absence from the whole transcript tail (and from every unicode escape) proves that no assistant text of it can hold a compact recommendation. |
 | `ctxbudget.advice_safe_word` | `safe` |  |  | The word that opens the safe-to and safe-for recommendation wordings. |
 | `ctxbudget.advice_slash_compact` | `/compact` |  |  | The slash command whose mention alone can be a recommendation (run /compact, a standalone /compact line). |
+| `ctxbudget.agent_state_ext` | `.agent` |  |  | File name end of a subagent's small state file beside the latches: {at, used, point, order}. |
+| `ctxbudget.ah_agent_block_what` | `your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is ...` |  |  | The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}. |
+| `ctxbudget.ah_agent_instead` | `finish the step in hand, commit (and push, if that is your task) what is done...` |  |  | What a subagent does then. |
+| `ctxbudget.ah_agent_what` | `your context is ~{usedK}K tokens, close to the {k}K limit of a subagent: hand...` |  |  | The hand-back order of a subagent (GH #1442). Placeholders: {usedK}, {k} (the point, thousands of tokens). |
+| `ctxbudget.ah_agent_why` | `A subagent cannot be cleared and is never compacted; its parent starts a fres...` |  |  | Why a subagent hands back. |
 | `ctxbudget.ah_backstop_instead` | `refresh the handover with {skill}.` |  |  | The backstop's instructions; {skill} the handover skill, {reset} the reset commands. |
 | `ctxbudget.ah_backstop_what` | `context is ~{pct}%, past the post-handover budget.` |  |  | The backstop's first line; {pct} context percent, {b} budget, {hp} handover percent. |
-| `ctxbudget.ah_bloat` | `As context grows the model gets less efficient and more prone to hallucinatio...` |  |  | The sentence on why a large context hurts (BLOAT_SENTENCE). |
-| `ctxbudget.ah_block_instead` | `allowed now: reading ({reads}); {free}; writing in {handovers}/<date>/{sid}/ ...` |  |  | GH #1356 slice 2: exactly what a child past its hard ceiling may still do; {reads} the read tools, {free} the skill and task tools, {writes} the write tools, {handovers} the handovers folder, {sid} the session id, {shell} the single shell commands, {done} the done command. |
+| `ctxbudget.ah_bloat` | `The larger the context, the less efficient and the more error-prone the model.` |  |  | Why a large context is ended. |
+| `ctxbudget.ah_block_instead` | `allowed now: reading ({reads}); {free}; writing the handover {file} and the s...` |  |  | What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {next}. |
+| `ctxbudget.ah_block_next_chat` | `end your turn: the session is cleared and goes on from the handover by itself.` |  |  | The last step where the engine clears the session. |
+| `ctxbudget.ah_block_next_child` | `run the done command `{done}` and stop.` |  |  | The last step of a child workspace nothing can clear. Placeholder: {done}. |
+| `ctxbudget.ah_block_next_owner` | `end your reply with exactly this line: {line}` |  |  | The last step where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line). |
 | `ctxbudget.ah_block_override` | `the owner may set autoHandover.preToolBlock to false.` |  |  | GH #1356 slice 2: how the owner lifts the hard-ceiling block. |
-| `ctxbudget.ah_block_what` | `this workspace is at {pct}% of its compaction point, past its {ceiling}% hard...` |  |  | GH #1356 slice 2: the block of a child past its hard ceiling; {pct} the context percent of the compaction point, {ceiling} the ceiling (autoHandover.preToolBlockPct), {tool} the refused tool. |
-| `ctxbudget.ah_block_why` | `a child workspace is never compacted: past this point only its finish is allo...` |  |  | GH #1356 slice 2: why the hard ceiling blocks. |
+| `ctxbudget.ah_block_what` | `context is ~{usedK}K tokens, past the {k}K hard stop of this session: {tool} ...` |  |  | The hard stop's first sentence. Placeholders: {usedK}, {k} (the hard stop, thousands of tokens), {tool}. |
+| `ctxbudget.ah_block_why` | `A session is never compacted: from here only its handover is left to do.` |  |  | Why the hard stop refuses. |
 | `ctxbudget.ah_budget` | `~{b}% of the {win}{tok}` |  |  | The budget label of the gate; {b} is the budget percent, {win} the window it is a percent of, {tok} the token clause. |
 | `ctxbudget.ah_budget_tokens` | ` (~{k}K tokens)` |  |  | The token clause of the budget label; {k} is the budget in thousands of tokens. |
-| `ctxbudget.ah_ceiling` | ` ({k}K)` |  |  | The ceiling clause of the token fire line; {k} is the ceiling in thousands. |
+| `ctxbudget.ah_chat_gave_up` | `⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this re...` |  |  | Added to a prompt on a session whose clear failed for good. Placeholder: {line} (ctxbudget.ah_clear_line). |
+| `ctxbudget.ah_chat_saved` | `💡 anti-hall · auto-handover: the handover is saved and this session is cleare...` |  |  | Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears. |
 | `ctxbudget.ah_child_done_cmd` | `{bin} {verb} done --summary "handover: <path>"` |  |  | GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb). |
 | `ctxbudget.ah_child_done_prefix` | `{bin} {verb} done` |  |  | GH #1356 slice 2: the start of the done command a child past its hard ceiling may still run (ctxbudget.ah_child_done_cmd without its summary); {bin} is the shell-quoted engine binary, {verb} the mesh verb. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes. |
-| `ctxbudget.ah_clamp_name` | `autoHandover.maxTokens` |  |  | The setting named in the clamp notice. |
-| `ctxbudget.ah_clamp_name_rotate` | `autoRotate.maxTokens` |  |  | The rotation setting named in the clamp notice. |
-| `ctxbudget.ah_clamp_notice` | `💡 anti-hall: {name} {set}K is above the handover point of this session ({eff}...` |  |  | The one-time notice when a token setting was cut to the handover point; {name} the setting, {set}K what it says, {eff}K what applies, {point}K the compaction point, {gap}K the gap before it. |
 | `ctxbudget.ah_clear_claude` | `/clear` |  |  | The command that starts a fresh session on Claude. |
-| `ctxbudget.ah_clear_codex` | `/new` |  |  | The command that starts a fresh session on Codex. |
-| `ctxbudget.ah_compact_claude` | `/compact focus: continuation state is in {path}; keep pending tasks, the user...` |  |  | The compact command on Claude; {path} is the expected handover path. |
-| `ctxbudget.ah_compact_codex` | `/compact` |  |  | The compact command on Codex. |
-| `ctxbudget.ah_compact_no_path` | `<the HANDOVER*.md path you wrote>` |  |  | The compact command's path when no handover path is known. |
+| `ctxbudget.ah_clear_codex` | `/clear` |  |  | The command the owner of a Codex session types after the handover (Codex SessionStart has a `clear` source, which resumes from it). |
+| `ctxbudget.ah_clear_line` | `📝 Handover saved: {path}. Type {clear} now: the work goes on from it.` |  |  | The one line the owner gets where nothing can send the clear. Placeholders: {path} (the handover), {clear} (the command). |
 | `ctxbudget.ah_default_status` | `pending` |  |  | The status a task without one has. |
+| `ctxbudget.ah_fire_end_chat` | `(2) end your turn. The session is then cleared and goes on from the handover ...` |  |  | The end of the order where the engine clears the session. |
+| `ctxbudget.ah_fire_end_owner` | `(2) end your reply with exactly this line, once: {line}` |  |  | The end of the order where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line). |
 | `ctxbudget.ah_fire_main_file` | `; by the skill's own date/sequence rules its main file is {path}` |  |  | The clause naming the expected main handover file ({path}). |
-| `ctxbudget.ah_fire_step1` | `(1) write an anti-hall session handover YOURSELF, following the contract of {...` |  |  | The start of the fire directive's instructions; {skill} names the handover skill. |
-| `ctxbudget.ah_fire_step2` | `; (2) tell the user it was done and list every path you saved under .anti-hal...` |  |  | Step 2 of the fire directive. |
-| `ctxbudget.ah_fire_step3_claude` | `(3) urge them to compact (or /clear) soon and give them this exact command to...` |  |  | Step 3 of the fire directive on Claude; {cmd} is the compact command to paste. |
-| `ctxbudget.ah_fire_step3_codex` | `(3) urge them to run /compact (or /new for a fresh chat) soon (Codex re-point...` |  |  | Step 3 of the fire directive on Codex. |
-| `ctxbudget.ah_fire_tail` | `whether they would like to reach a good stopping point first. {bloat} This fi...` |  |  | The end of the fire directive's instructions; {bloat} is the bloat sentence. |
-| `ctxbudget.ah_fire_why` | `It preserves the session's work against auto-compact. Do it without asking th...` |  |  | The Why line of the fire directive. |
+| `ctxbudget.ah_fire_step1` | `(1) write it YOURSELF following {skill} exactly (Write/Edit tool, never a sub...` |  |  | The order: the handover itself. Placeholders: {skill}, {file} (ctxbudget.ah_fire_main_file or nothing). |
+| `ctxbudget.ah_fire_why` | `This session is never compacted: the handover carries the work, open tasks in...` |  |  | Why the handover is ordered now. |
 | `ctxbudget.ah_freshness_grace_ms` | `1000` |  | ms | How much later than the handover file the last counted work may be and the handover still count as fresh. |
 | `ctxbudget.ah_gate_allowed` | `a quick question, finishing the in-flight task the handover names, or spawnin...` |  |  | The gate's Allowed line. |
 | `ctxbudget.ah_gate_ask_claude` | `ask the user with AskUserQuestion (two options)` |  |  | How the gate asks on Claude. |
@@ -3920,10 +3922,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_handover_name_n` | `HANDOVER-{n}.md` |  |  | The name of a session's n-th handover file ({n} from 2). |
 | `ctxbudget.ah_hash_tag_len` | `16` |  |  | Hex digits of the transcript path's SHA-1 that tag a session without a usable id. |
 | `ctxbudget.ah_heading_mark` | `##` |  |  | The Markdown mark that opens a handover section heading (followed by white space). |
-| `ctxbudget.ah_heading_next` | `Next action` |  |  | The handover section whose done-word marks the task complete. |
-| `ctxbudget.ah_heading_open` | `Open items` |  |  | The handover section whose emptiness marks the task complete. |
 | `ctxbudget.ah_housekeeping` | `inbox tick, peer check, BROADCAST bug sweep` |  |  | The built-in markers (case-insensitive substrings) of a scheduled housekeeping prompt that never gets the new-work gate. |
-| `ctxbudget.ah_instead_tokens_point` | `write the session handover now, following the anti-hall handover skill, then ...` |  |  | The step that clears the compaction-point token trigger (the instead text of ctxbudget.ah_what_tokens_point): save the handover, then the context can be cleared. |
 | `ctxbudget.ah_instead_workspace` | `(1) cut scope to the current step and finish it (commit and push what is done...` |  |  | GH #1356: the instructions of a child workspace's finish order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty), {done} the done command (ctxbudget.ah_child_done_cmd). |
 | `ctxbudget.ah_jev_false` | `needs more than the remaining budget` |  |  | The label of a Jev answer that the request needs more than the budget. |
 | `ctxbudget.ah_jev_id` | `postHandoverGate` |  |  | The Jev integration the post-handover gate consults (detached, never changes the injected text). |
@@ -3933,22 +3932,19 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_jev_true` | `fits in the remaining budget` |  |  | The label of a Jev answer that the request fits. |
 | `ctxbudget.ah_label_estimated` | ` (ESTIMATED, assuming a standard 200k window; for a 1M-context session set AN...` |  |  | The estimate clause for any other estimated window. |
 | `ctxbudget.ah_label_inferred` | ` (inferred 1M window: observed usage already exceeded the standard 200k, so t...` |  |  | The estimate clause when the window was inferred to be one million tokens. |
-| `ctxbudget.ah_line_complete` | `🟢 **GOOD POINT TO {clear} NOW**: handover saved at {path}. Task looks complet...` |  |  | The good-point line when the task looks complete; {clear} the fresh-session command, {path} the handover path. |
-| `ctxbudget.ah_line_continue` | `🟢 **GOOD POINT TO /compact NOW**: handover saved at {path}. /compact keeps wo...` |  |  | The good-point line otherwise; {clear} the fresh-session command, {path} the handover path. |
 | `ctxbudget.ah_marker_seps` | `,, :` |  |  | The characters that separate the extra housekeeping markers of the setting (csvToMarkers splits on each). |
 | `ctxbudget.ah_mtime_slack_ms` | `2000` |  | ms | How much older than the fire a handover file may be and still count as this arm's handover. |
 | `ctxbudget.ah_nag_instead` | `remind the user to {reset}.` |  |  | The milestone nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
 | `ctxbudget.ah_nag_what` | `context is now ~{pct}% (handover already saved earlier this session).` |  |  | The milestone nag's first line; {pct} is the rounded percent. |
-| `ctxbudget.ah_next_done_words` | `none, done, complete, nothing` |  |  | The whole-section texts (an optional trailing dot allowed, any case) that say Next action is done. |
-| `ctxbudget.ah_open_empty_words` | `none, n/a, -, —, (none)` |  |  | The whole-section texts (an optional trailing dot allowed, any case) that say Open items is empty. |
 | `ctxbudget.ah_open_statuses` | `pending, in_progress` |  |  | The task statuses that count as open work and hold back the pause nag. |
 | `ctxbudget.ah_parts_sep` | `\n\n` |  |  | What joins the parts of one auto-handover context (backstop, gate, nag). |
 | `ctxbudget.ah_pause_instead` | `tell the user to {reset}.` |  |  | The pause nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
 | `ctxbudget.ah_pause_instead_child` | `this workspace is past its handover point: cut scope to the current step, ref...` |  |  | GH #1356: the pause nag's instructions in a child workspace (it has no user to tell): finish instead of stopping or compacting; {done} is the done command (ctxbudget.ah_child_done_cmd). |
 | `ctxbudget.ah_pause_what` | `good stopping point: context is still ~{pct}% and a handover is already saved.` |  |  | The pause nag's first line; {pct} is the rounded percent. |
+| `ctxbudget.ah_point_keys` | `3 entries` |  |  | The setting each crossing names (the keys are the values of ctxbudget.ah_via_tokens, ah_via_pct and ah_via_workspace). |
 | `ctxbudget.ah_reset_child` | `write the handover, report DONE to the Primary and end this workspace (a fres...` |  |  | GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear. |
-| `ctxbudget.ah_reset_claude` | `/compact or /clear` |  |  | How the Claude texts name the reset commands. |
-| `ctxbudget.ah_reset_codex` | `/compact or /new` |  |  | How the Codex texts name the reset commands. |
+| `ctxbudget.ah_reset_claude` | `type /clear (the work goes on from the handover)` |  |  | How the owner of a Claude session ends its context. |
+| `ctxbudget.ah_reset_codex` | `type /clear (the work goes on from the handover)` |  |  | How the owner of a Codex session ends its context. |
 | `ctxbudget.ah_skill_claude` | `the /anti-hall:handover skill` |  |  | How the Claude texts name the handover skill. |
 | `ctxbudget.ah_skill_codex` | `the anti-hall-handover skill (pick it with /skills if it is not already loaded)` |  |  | How the Codex texts name the handover skill. |
 | `ctxbudget.ah_soft_instead` | `offer to save a handover.` |  |  | The soft advisory's instructions; {bloat} the bloat sentence. |
@@ -3956,24 +3952,21 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_soft_why` | `This session's context window is unknown, so treat this as a soft heads-up.` |  |  | The soft advisory's Why line. |
 | `ctxbudget.ah_spawn_activity_ms` | `120000` |  | ms | How recent a logged subagent spawn must be to hold back the pause nag (statusline phase-bar ACTIVITY_MS). |
 | `ctxbudget.ah_spawn_log` | `.anti-hall/agent-spawns.log` |  |  | The subagent spawn log, relative to the home directory (one `<ms> <session tag>` line per spawn). |
-| `ctxbudget.ah_suffix_fresh` | `\n\nEnd your reply to the user with exactly this line, verbatim: {line}` |  |  | The decisive suffix for a fresh handover; {line} is the good-point line. |
+| `ctxbudget.ah_suffix_fresh` | `\n\nEnd your reply with exactly this line: {line}` |  |  | Added to a Stop reminder when the handover is current. Placeholder: {line}. |
 | `ctxbudget.ah_suffix_no_path` | `<the HANDOVER*.md path you saved>` |  |  | The handover path the decisive line shows when none is known. |
-| `ctxbudget.ah_suffix_stale` | `\n\n⚠️ The saved handover is stale (work continued after it was written): ref...` |  |  | The decisive suffix when the handover went stale; {line} is the good-point line. |
-| `ctxbudget.ah_suffix_unknown` | `\n\nEnd your reply to the user with exactly this line, verbatim: 📝 Handover s...` |  |  | The decisive suffix when the handover's freshness is unknown; {path} is the handover path. |
+| `ctxbudget.ah_suffix_stale` | `\n\n⚠️ Work continued after the saved handover: refresh it now, then end your...` |  |  | Added to a Stop reminder when work followed the handover. Placeholder: {line}. |
 | `ctxbudget.ah_task_id_keys` | `taskId, id, task_id` |  |  | The input fields a task update names its task by, in order. |
 | `ctxbudget.ah_task_tools` | `TodoWrite, TaskCreate, TaskUpdate` |  |  | The tool names whose calls the open-task scan reads: the list writer, the task creator, the task updater (in that order). |
 | `ctxbudget.ah_unsure_log_kind` | `ctxbudget_unsure` |  |  | Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, config_dir_relative, config_dir_missing, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads). |
+| `ctxbudget.ah_via_agent` | `agent` |  |  | The crossing label of a subagent's order in metric.auto_handover_fired. |
 | `ctxbudget.ah_via_pct` | `pct` |  |  | The firedVia word of a percent crossing. |
 | `ctxbudget.ah_via_pretool_prefix` | `pretool-` |  |  | The prefix the PreToolUse-side fire (fresh-pretool) records in the latch's firedVia. |
 | `ctxbudget.ah_via_stop_prefix` | `stop-` |  |  | The prefix the Stop-side fire records in the latch's firedVia. |
 | `ctxbudget.ah_via_tokens` | `tokens` |  |  | The firedVia word of a token-ceiling crossing. |
 | `ctxbudget.ah_via_workspace` | `workspace` |  |  | The firedVia word of a workspace context-ceiling crossing (autoHandover.workspaceMaxTokens). |
 | `ctxbudget.ah_what_pct` | `context is at ~{pct}%{label}: write a handover now.` |  |  | The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause. |
-| `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
-| `ctxbudget.ah_what_tokens_point` | `context is ~{usedK}K tokens, at this session's handover point ({k}K = the {po...` |  |  | The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands. |
-| `ctxbudget.ah_what_workspace` | `finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling.` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
+| `ctxbudget.ah_what_point` | `context is ~{usedK}K tokens{label}, at the {k}K point of this session (set by...` |  |  | The fire's first sentence (GH #1442, #1427). Placeholders: {usedK} and {k} (the context and the point, thousands of tokens), {key} (the setting that set the point), {label} (how the context was measured). |
 | `ctxbudget.ah_why_workspace` | `A child workspace never compacts and never takes new scope: the Primary start...` |  |  | The Why line of a child workspace's finish order (GH #1356; its auto-handover fire, the workspace ceiling (GH #884) or the shared threshold). |
-| `ctxbudget.ah_window_compact` | `{k}K compact window` |  |  | The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens. |
 | `ctxbudget.ah_window_model` | `context window` |  |  | The window name in the budget label when the compaction point is unknown: the model's context window. |
 | `ctxbudget.ca_ctx_low` | `low` |  |  | The context clause of the instructions when the percent is unknown. |
 | `ctxbudget.ca_ctx_pct` | `{pct}%` |  |  | The context clause of the instructions when the percent is known ({pct} rounded). |
@@ -3991,8 +3984,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ca_why_pct` | `context is {pct}% (auto-handover threshold {threshold}%)` |  |  | The reason when the context is known; {pct} rounded, {threshold} the auto-handover threshold. |
 | `ctxbudget.ca_why_unknown` | `context % is unknown` |  |  | The reason when the context is unknown. |
 | `ctxbudget.claude_json` | `.claude.json` |  |  | The host config file naming the logged-in account, relative to the host config directory (see ctxbudget.config_dir_env). |
+| `ctxbudget.codex_limit` | `3 entries` |  |  | Where Codex keeps its own auto-compact limit (relative to the home directory), how to read it and how much of the file to read: the context point stays ctxbudget.handover_gap_tokens below it. |
 | `ctxbudget.codex_usage_key` | `last_token_usage` |  |  | The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is read only when this key is absent. |
-| `ctxbudget.compact_margin_pct` | `3` |  | percent | How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known. |
 | `ctxbudget.compact_pct_env` | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` |  |  | Claude Code's auto-compact percent override (1-100, a percent of the compact window), read from the hook's own environment; see compact_window_env. |
 | `ctxbudget.compact_reserve_tokens` | `32500` |  | tokens | Tokens Claude Code keeps back below CLAUDE_CODE_AUTO_COMPACT_WINDOW: the host compacts at window minus this reserve, not at the window (and not at window x CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). Measured from session transcripts (compact_boundary preTokens): a 300000 window compacts at a median 267630 tokens (p10 266.9k, p90 269.6k), a 550000 window at 517273, so about 32.5k. Used only when the window variable is set; the percent override still wins when it gives a LOWER point. |
 | `ctxbudget.compact_window_env` | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` |  |  | Claude Code's auto-compact window variable (tokens, clamped to the model window), read from the hook's own environment. When it, or the percent override below, puts the compaction before the model window, the post-handover budget, the backstop and the nag step are sized against that compaction point. Not used on Codex. |
@@ -4003,9 +3996,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_actions` | `4 entries` |  |  | GH #1356: the action words of the shared freshness decision. none: under the threshold. Over it every surface writes its handover first; then finish: a child reports DONE and ends (a fresh workspace replaces it, never compacted or reused); rotate: the chat Primary is cleared by the auto_rotate job; advise: the handover advice stands (the surface has no actor that can clear it). |
 | `ctxbudget.fresh_block_abbrev` | `2 entries` |  |  | GH #1356 slice 2: git and GNU tools take a long option by any unambiguous start of it, so past the hard ceiling a long option word (up to its =) with at least min letters after -- that starts a denied option of ctxbudget.fresh_block_shell_deny is that option (git push --forc, git commit --amen); exact lists whole options that merely start a denied one (git diff --text, not --textconv). |
 | `ctxbudget.fresh_block_chain_re` | `[;&\|`<>()\n]\|\$\{` |  |  | GH #1356 slice 2: what makes a shell command more than one command (a chain, a pipe, a background job, a substitution, a redirection, a subshell, a second line; the Bash tool runs the user's shell, zsh on macOS, so also zsh's =(...) and glob qualifiers such as *(e:...:), both refused with every unquoted parenthesis, and ${...} parameter flags), tested with its quoted text taken out (a double-quoted $( ${ or ` is kept): such a command is refused past the hard ceiling. |
-| `ctxbudget.fresh_block_free_tools` | `Skill, TaskCreate, TaskUpdate, TaskList, TaskGet, TodoWrite` |  |  | GH #1356 slice 2: the other tools a child past its hard ceiling may still call: its skills (the handover skill) and the task list. |
+| `ctxbudget.fresh_block_free_tools` | `9 items` |  |  | GH #1356 slice 2: the other tools a session past its hard stop may still call: its skills (the handover skill), the task list, and looking at or stopping its own background work. |
 | `ctxbudget.fresh_block_path_bad_re` | `(^\|/)\.\.(/\|$)` |  |  | GH #1356 slice 2: a path that is refused even inside the handovers folder: one with a parent-directory step (it could leave the folder). |
-| `ctxbudget.fresh_block_path_re` | `(^\|/)\.anti-hall/handovers/[^/]+/{sid}/` |  |  | GH #1356 slice 2: a path a child past its hard ceiling may still write: inside its own session's anti-hall handovers folder (any date); {sid} is the sanitized session id. |
+| `ctxbudget.fresh_block_path_re` | `(^\|/)\.anti-hall/(handovers/([^/]+/{sid}/\|INDEX\.md$)\|(progress\|history)/)` |  |  | GH #1356 slice 2: a path a session past its hard stop may still write: its own handovers folder (any date; {sid} is the sanitized session id), the handover index, and the session's progress and history notes. |
 | `ctxbudget.fresh_block_read_tools` | `Read, Grep, Glob` |  |  | GH #1356 slice 2: the read-only tools a child past its hard ceiling may still call (Claude names; Codex reads through its shell: ctxbudget.fresh_block_shell_allow). |
 | `ctxbudget.fresh_block_refspec` | `2 entries` |  |  | GH #1356 slice 2: the push refspecs refused past the hard ceiling: after cmd (a word of ctxbudget.fresh_block_shell_allow), a word that starts with one of prefixes (+ forces the branch it names, a leading : deletes it). No remote name starts with either, so every word after cmd is checked. |
 | `ctxbudget.fresh_block_sed` | `5 entries` |  |  | GH #1356 slice 2: sed past the hard ceiling fails closed (sed can write a file or run a program in too many forms to deny one by one): cmd the program; it runs only with options of allow_opts (every one of require_opts present) followed by exactly one script word matching allow_script_re (a read-only print of a line or line range), then file words; any other option, an option after the script, or an expansion anywhere in the command outside single quotes (expand_re, on the command with its quoted text taken out) is refused. |
@@ -4013,7 +4006,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_block_shell_deny` | `3 entries` |  |  | GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, (a one-letter option) a cluster of short options holding its letter, or (a long option) its abbreviation (ctxbudget.fresh_block_abbrev). |
 | `ctxbudget.fresh_block_shell_tools` | `Bash` |  |  | GH #1356 slice 2: the shell tools whose command may be the done command (Claude Bash, Codex Bash). |
 | `ctxbudget.fresh_block_write_tools` | `2 entries` |  |  | GH #1356 slice 2: the file-writing tools a child past its hard ceiling may call when every target path matches ctxbudget.fresh_block_path_re (Claude tool_input.file_path / notebook_path; Codex apply_patch, every touched path). |
-| `ctxbudget.fresh_pretool_acts` | `finish, rotate` |  |  | GH #1356 slice 2: the freshness actions (ctxbudget.fresh_actions) fresh-pretool fires mid-turn. finish (a child) and rotate (the Orca chat Primary): their next step needs the turn to end before the auto-compact. advise (any other main session) is left to the next prompt or Stop. |
+| `ctxbudget.fresh_pretool_acts` | `finish, rotate, advise` |  |  | The actions (ctxbudget.fresh_actions) whose order is given mid-turn: all of them. |
 | `ctxbudget.fresh_pretool_at_ext` | `.pretool-at` |  |  | GH #1356 slice 2: the name ending (after the session tag) of fresh-pretool's rate-limit stamp in the latch folder: when it last evaluated (ms). A file of its own, so a call that does not fire never writes the latch (it could overwrite one another call armed). Swept by the migrate.retention_sweeps row sweep-auto-handover-pretool-at. |
 | `ctxbudget.fresh_pretool_claim_ext` | `.pretool-claim` |  |  | GH #1356 slice 2: the name ending of fresh-pretool's fire claim (after the evaluation time). Claims the per-call sweep misses (a session that ended) are removed by the migrate.retention_sweeps row sweep-auto-handover-claims. |
 | `ctxbudget.fresh_pretool_claim_suffix` | `.pretool-claim-` |  |  | GH #1356 slice 2: the name part (after the session tag, before the evaluation time) of fresh-pretool's fire claim in the latch folder. Parallel tool calls of one batch read the same stamp; only the call that creates the claim fires the order. |
@@ -4029,10 +4022,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_rt_what_hard` | `this workspace session has run {min} min (cap {cap} min)` |  |  | What the runtime-cap finish order says. Placeholders: {min} (minutes run), {cap} (the hard threshold, minutes). |
 | `ctxbudget.fresh_rt_what_warn` | `this workspace session has run {min} min (warn at {cap} min); long-running wo...` |  |  | What the runtime-cap warning says. Placeholders: {min} (minutes this session has run), {cap} (the warning threshold, minutes). |
 | `ctxbudget.fresh_rt_why_warn` | `a workspace past its runtime cap is closed and replaced by a fresh one, never...` |  |  | Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace). |
-| `ctxbudget.fresh_stages` | `2 entries` |  |  | GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens). |
 | `ctxbudget.fresh_surfaces` | `3 entries` |  |  | GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it). |
-| `ctxbudget.handover_gap_tokens` | `45000` |  | tokens | The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000. |
-| `ctxbudget.handover_min_point_pct` | `50` |  | percent | The lowest the handover/rotation trigger may fall, as a percent of the compaction point: the trigger is the larger of (compaction point minus ctxbudget.handover_gap_tokens) and (this percent of the compaction point), so a small compaction window (point at or below the gap) never fires on every prompt. |
+| `ctxbudget.handover_gap_tokens` | `45000` |  | tokens | Where the host compacts by itself and nothing refuses it (Codex; Claude with autoHandover.refuseAutoCompact off), the context point stays this many tokens below that compaction. |
+| `ctxbudget.handover_min_point_pct` | `50` |  | percent | The lowest ctxbudget.handover_gap_tokens may push the context point, in percent of the host's compaction point, so a small compaction window never fires on every prompt. |
 | `ctxbudget.hb_done_statuses` | `completed, deleted` |  |  | Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget. |
 | `ctxbudget.hb_instead` | `consolidate the task list and the MEMORY.md index within the budgets (handove...` |  |  | The instructions of the handover-budget block. |
 | `ctxbudget.hb_mem_chars_over` | `the MEMORY.md index has {n} characters (budget {max})` |  |  | Reason: the MEMORY.md index has {n} characters, more than {max} (handover.memoryIndexMaxChars). |
@@ -4064,6 +4056,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.lc_resets_next` | ` Defer non-urgent heavy work until the next reset.` |  |  | The reset clause when no tripped bucket states a reset time. |
 | `ctxbudget.lc_what` | `limit conservation is active ({reason}).` |  |  | The first line of the directive; {reason} is the tripped buckets joined with + (or the manual reason). |
 | `ctxbudget.lc_why` | `Usage is near a plan limit.` |  |  | The Why line of the directive. |
+| `ctxbudget.model_windows` | `2 entries, 2 entries, 2 entries` |  |  | The context window of a model id, first match wins (case ignored): the real window of a session whose statusline states none. A reading above the row's window means a larger one (ctxbudget.inferred_window). Source: the model configuration page of the Claude Code docs, checked 2026-12-12. |
 | `ctxbudget.pct_dir` | `context-pct` |  |  | The directory under the state root that holds the statusline context readings (context-pct) and the inferred-window latches. |
 | `ctxbudget.pct_fresh_ms` | `600000` |  | ms | How old a statusline context reading may be and still be used before the transcript is consulted instead. |
 | `ctxbudget.pct_hook_interval_ms` | `30000` |  | ms | Least time between two writes of the context reading by the hook writer for one session, in milliseconds. Within it the writer does not even open the transcript. |
@@ -4078,21 +4071,22 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.refresh_stale_ms` | `300000` |  | ms | How much older than the session's last task-store or progress-file change the saved handover must be before the refresh nudge is sent (a handover with no newer change is current). 0 = any newer change. |
 | `ctxbudget.refresh_what` | `context is ~{pct}% and the saved handover is behind the work.` |  |  | The refresh nudge's first line; {pct} is the rounded context percent. |
 | `ctxbudget.session_tag_max` | `64` |  |  | Characters of a session id kept in a state file tag. |
+| `ctxbudget.set_agent_pct` | `10 entries` |  |  | The autoHandover.agentPct setting (GH #1442): where a subagent is told to hand back to its parent, in percent of the context point (measured on its own transcript). At the point itself its tools are refused, except its commit and its report. |
 | `ctxbudget.set_ah_decisive` | `8 entries` |  |  | The autoHandover.decisivePrompt setting: the decisive good-point line at a Stop once the handover exists. |
 | `ctxbudget.set_ah_enabled` | `8 entries` |  |  | The autoHandover.enabled setting: write an automatic handover before the context runs out. |
 | `ctxbudget.set_ah_gate` | `8 entries` |  |  | The autoHandover.gateNewWork setting: the post-handover new-work gate. |
 | `ctxbudget.set_ah_gate_budget` | `10 entries` |  |  | The autoHandover.gateBudgetPct setting: the context points a request may use after the handover, and the backstop step. |
 | `ctxbudget.set_ah_markers` | `8 entries` |  |  | The autoHandover.gateHousekeepingMarkers setting: extra comma-separated housekeeping prompt markers (a text). |
-| `ctxbudget.set_ah_max_tokens` | `9 entries` |  |  | The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover. With the compaction point known (CLAUDE_CODE_AUTO_COMPACT_WINDOW set) a value above compaction point minus ctxbudget.handover_gap_tokens is cut to it, and 0 means exactly that point; without a known point 0 means no token ceiling. |
+| `ctxbudget.set_ah_max_tokens` | `9 entries` |  |  | The autoHandover.maxTokens setting (GH #1442): the context point of a session on a large window, in tokens (0: only autoHandover.pct counts). The handover order, the hard stop and the clear all derive from the one point (cb.fit). |
 | `ctxbudget.set_ah_nag` | `8 entries` |  |  | The autoHandover.nag setting: remind when a handover is due. |
 | `ctxbudget.set_ah_nag_quiet` | `9 entries` |  |  | The autoHandover.nagQuietMin setting: the minutes between two nags at a quiet pause. |
 | `ctxbudget.set_ah_nag_step` | `10 entries` |  |  | The autoHandover.nagStepPct setting: the context points between two nags. |
-| `ctxbudget.set_ah_pct` | `10 entries` |  |  | The autoHandover.pct setting: the context percent that triggers the handover. |
+| `ctxbudget.set_ah_pct` | `10 entries` |  |  | The autoHandover.pct setting: the share of the session's real window its context point may take, in percent. The point is the lower of this and autoHandover.maxTokens, so a 200K model hands over at 140K and a 1M model at maxTokens. |
 | `ctxbudget.set_ah_pct_hooks` | `8 entries` |  |  | The autoHandover.contextPctFromHooks setting (GH #1310): keep the session's context reading (context-pct/<session>.json) current from the hook payloads' transcript when no fresh statusline reading exists (the host statusLine belongs to another tool). A fresh exact statusline reading is never overwritten. |
 | `ctxbudget.set_ah_pretool` | `8 entries` |  |  | The autoHandover.preToolCheck setting (GH #1356 slice 2): the freshness check on every tool call (fresh-pretool, PreToolUse, Claude and Codex). It reads only the session's small context file (context-pct/<session>.json, kept current by the statusline or context-pct-writer) and the shared latch, never the transcript, at most once per ctxbudget.fresh_pretool_interval_ms; over the shared threshold a child workspace gets its finish order and an Orca chat Primary its handover order mid-turn, before the auto-compact, once per arm (the same latch as auto-handover and auto-handover-pause-nag, so it is never sent twice). Other main sessions get their order at the next prompt or Stop. |
 | `ctxbudget.set_ah_pretool_block` | `8 entries` |  |  | The autoHandover.preToolBlock setting (GH #1356 slice 2): after its finish order, a child workspace whose context is past the hard ceiling (autoHandover.preToolBlockPct) has every tool call refused except reading (ctxbudget.fresh_block_read_tools), skills and the task list (ctxbudget.fresh_block_free_tools), writing in its own handovers folder (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), single read or commit-and-push shell commands (ctxbudget.fresh_block_shell_allow) and its done command (ctxbudget.ah_child_done_prefix), so it ends before the auto-compact. Main sessions are never blocked. |
-| `ctxbudget.set_ah_pretool_block_pct` | `10 entries` |  |  | The autoHandover.preToolBlockPct setting (GH #1356 slice 2): the hard ceiling of a child workspace, in percent of its compaction point (the compact window when the session states one, else the model window). Past it autoHandover.preToolBlock refuses all but the finish tools. |
-| `ctxbudget.set_ah_ws_max_tokens` | `9 entries` |  |  | The autoHandover.workspaceMaxTokens setting (GH #884): the context ceiling of a DevSwarm workspace (child) session, in tokens (0 means none). A workspace that crosses it gets the auto-handover fire as an order to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. A main session is not affected (autoHandover.pct and maxTokens apply there and here). |
+| `ctxbudget.set_ah_pretool_block_pct` | `10 entries` |  |  | The autoHandover.preToolBlockPct setting (GH #1442): the hard stop of every session, in percent of its context point (a value under 100 counts as 100). From it on autoHandover.preToolBlock refuses every tool but what the handover needs. The room above 100 lets the step in hand land. |
+| `ctxbudget.set_ah_ws_max_tokens` | `9 entries` |  |  | The autoHandover.workspaceMaxTokens setting (GH #884, #1427): a lower context point for child workspaces, in tokens. 0 (the default): a child workspace has the same point as every session. |
 | `ctxbudget.set_ca_margin` | `10 entries` |  |  | The guards.compactAdviceMarginPct setting: context points below autoHandover.pct at which a /compact recommendation counts as low-context. |
 | `ctxbudget.set_ca_recent` | `10 entries` |  |  | The guards.compactAdviceRecentTurns setting: a compact boundary within this many turns makes a /compact recommendation a block (0: off). |
 | `ctxbudget.set_compact_advice_guard` | `8 entries` |  |  | The guards.compactAdviceGuard setting: block a /compact recommendation made at low context or just after a compact. |
@@ -4105,6 +4099,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_limit_account_check` | `8 entries` |  |  | The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed. |
 | `ctxbudget.set_limit_mode` | `9 entries` |  |  | The limitConserve.mode setting: force conservation on or off, or auto-detect from the usage cache. |
 | `ctxbudget.set_limit_threshold` | `10 entries` |  |  | The limitConserve.threshold setting: the usage percent at which conservation starts. |
+| `ctxbudget.set_refuse_compact` | `8 entries` |  |  | The autoHandover.refuseAutoCompact setting (GH #1442): refuse every auto-compact (PreCompact, trigger auto) of main sessions, workspaces and subagents; the handover and the clear replace it. Off: the host compacts as it likes and the context point is kept ctxbudget.handover_gap_tokens below its threshold. Only acts while autoHandover.enabled is on. /compact typed by the user is never refused. |
 | `ctxbudget.set_rt_hard_min` | `10 entries` |  |  | The devswarm.runtimeCap.hardMin setting (GH #1129): minutes after which a child workspace session gets the finish order (handover, report done, stop; a fresh workspace replaces it). Once per session; never kills. 0 is off. |
 | `ctxbudget.set_rt_warn_min` | `10 entries` |  |  | The devswarm.runtimeCap.warnMin setting (GH #1129): minutes a child workspace session may run before fresh-pretool tells it to wrap up (finish the current PR, handover, report done). Once per session; never kills. 0 is off. |
 | `ctxbudget.skip_auto_handover` | `auto-handover` |  |  | The skip-file name of the auto-handover and auto-handover-pause-nag guards. |
@@ -4128,6 +4123,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.usage_iterations_key` | `iterations` |  |  | The key of an assistant usage object that lists the model requests of one message (a message holding a server-tool call, such as an advisor call, reports the SUM of its main-model requests at the top level). |
 | `ctxbudget.usage_marker` | `"usage"` |  |  | Substring that a Claude transcript line must hold to be parsed as an assistant usage reading. |
 | `ctxbudget.usage_max_stale_ms` | `21600000` |  | ms | Snapshot age beyond which a usage reading is unknown (GH #981: whatever its reset times say); limit conservation, the spawn stand-down and the small-edit relief do not act on it, and doctor warns. |
+| `ctxbudget.window_hold` | `3 entries` |  |  | The environment variable that holds 1M models at a smaller window, the value that turns it on and that window. |
 
 ### inject_gate.toml / inject_gate
 
@@ -5432,8 +5428,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.path_separator` | `:` |  |  | Separator of the entries of the PATH variable. |
 | `codex_handover.precompact_git_timeout_ms` | `2000` |  | ms | Time limit of each git call of the PreCompact snapshot. |
 | `codex_handover.precompact_guard` | `precompact-snapshot` |  |  | The guard id of the PreCompact snapshot (its skip-file key). |
+| `codex_handover.precompact_min_gap_ms` | `600000` |  | ms | A refused auto-compact is tried again before every request: a new snapshot is written at most this often, except at the end of the window. |
 | `codex_handover.precompact_prefix` | `PRECOMPACT-` |  |  | The start of a PreCompact snapshot file name, through the dash before its number. |
-| `codex_handover.precompact_summary` | `PreCompact: writes a mechanical continuation snapshot (git state, task list, ...` |  |  | One-line description of the precompact-snapshot check in the generated reference. |
+| `codex_handover.precompact_summary` | `PreCompact: refuses every auto-compact (autoHandover.refuseAutoCompact; a /co...` |  |  | One-line description of the precompact-snapshot check in the generated reference. |
 | `codex_handover.precompact_unsure_log_kind` | `precompact_unsure` |  |  | Engine log kind of a precompact-snapshot case the engine cannot reproduce exactly, so it defers (logged, before anything is written): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_cwd (a relative working directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), seq_digits (a PRECOMPACT sequence number longer than codex_handover.seq_max_digits). |
 | `codex_handover.prefix_continuation` | `A session handover was found for this continuation` |  |  | Lead-in of the resume pointer after a clear or compaction. |
 | `codex_handover.prefix_previous` | `A previous session left a handover` |  |  | Lead-in of the resume pointer at a fresh start. |
@@ -5460,6 +5457,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.recovery_sessions_dir` | `.codex/sessions` |  |  | Codex live rollout directory relative to HOME. |
 | `codex_handover.recovery_tail_bytes` | `1048576` |  | bytes | Maximum tail bytes inspected for the newest Codex rate-limit observation. |
 | `codex_handover.recovery_windows` | `primary, secondary` |  |  | Codex rate-limit windows checked for headroom. Every reported window must have headroom. |
+| `codex_handover.refuse_agent` | `anti-hall: auto-compact refused: a subagent hands back to its parent instead.` |  |  | The reason of a refused auto-compact of a subagent. |
+| `codex_handover.refuse_claude` | `anti-hall: auto-compact refused: the handover and a clear replace it.` |  |  | The reason of a refused auto-compact of a Claude session. |
+| `codex_handover.refuse_codex` | `anti-hall: this session is never compacted. Write the handover if there is no...` |  |  | What Codex shows when the check stops it before an auto-compact. |
 | `codex_handover.rescue_re` | `^codex[:/-]?(?:codex-)?rescue$` |  |  | JavaScript source (flag i) of the agent type of the Codex rescue seat. |
 | `codex_handover.resume_event` | `SessionStart` |  |  | The hook event name in the resume advisory when the payload names none. |
 | `codex_handover.resume_freshness` | `Freshness (measured now): HEAD {head}; {commits} commit(s) since this handove...` |  |  | The git freshness line; {head}, {commits} and {dirty}. |
@@ -5527,6 +5527,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.tmp_env` | `TMPDIR, TMP, TEMP` |  |  | Environment variables that name the temporary directory, first set one wins. |
 | `codex_handover.tmp_roots` | `/tmp, /private/tmp` |  |  | Temporary directories always searched for the session scratchpad, besides the one the environment names. |
 | `codex_handover.transcript_tail_bytes` | `1572864` |  | bytes | How much of the end of the transcript the PreCompact snapshot reads. |
+| `codex_handover.trigger_auto` | `auto` |  |  | The PreCompact and PostCompact trigger value of an auto-compact. |
 | `codex_handover.trigger_unknown` | `unknown-trigger` |  |  | What a snapshot records for any other trigger. |
 | `codex_handover.triggers` | `manual, auto` |  |  | The PreCompact trigger values a snapshot records as they are. |
 | `codex_handover.try_again_re` | `\btry again (?:at\|after\|on)?\s*([A-Za-z0-9:,+\-\/ ]{1,60})` |  |  | JavaScript source (flag i) of the usage-limit wording that names when to try again. |
@@ -7538,7 +7539,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `494 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `496 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -14670,20 +14671,28 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.act_in_doubt` | `in_doubt` |  |  | The action-log outcome of a send that timed out or was killed (it may have gone out). |
 | `auto_rotate.act_mistake` | `clear_not_confirmed` |  |  | The mistake kind of a send that no SessionStart(source clear) confirmed in time. |
 | `auto_rotate.act_ok` | `ok` |  |  | The action-log outcome of a send the harness accepted. |
+| `auto_rotate.agent_keys` | `id, description` |  |  | The fields of a running agent's row (ah.transcript.agents) the new context is told. |
+| `auto_rotate.agent_text_max` | `120` |  |  | The most characters of one such field. |
+| `auto_rotate.agent_wait_ms` | `1800000` |  | ms | How long agents that still run may hold the clear after the handover was saved. Their result starts a turn, and that turn's Stop asks again at once; only an agent that never reports lets this pass, and the new context is then told its id (auto_rotate.resume_running). |
 | `auto_rotate.auto_kind` | `rotate` |  |  | The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml). |
 | `auto_rotate.cancel_slack_ms` | `10000` |  | ms | A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request. |
-| `auto_rotate.cap_outcomes` | `sent, send_failed, in_doubt` |  |  | The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour: every attempt that may have reached the chat, a failed or in-doubt send included, so a failing send cannot repeat without bound. Counted by the Stop check and again by the executor. |
+| `auto_rotate.cap_outcomes` | `sent, send_failed, in_doubt` |  |  | The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour of a chat: every attempt that may have reached it, a failed or in-doubt send included, so a failing send cannot repeat without bound. |
 | `auto_rotate.cap_window_ms` | `3600000` |  | ms | The window the per-hour cap counts sends in. |
 | `auto_rotate.chat_entrypoint` | `2 entries` |  |  | The transcript field that names the entrypoint a session was started through, and the one value the Orca chat surface writes there. A transcript that names any other entrypoint (a `claude -p` child that inherited the chat's environment, the SDK, a terminal CLI) is not the chat's own session: its Stop is ignored, and never cancels the parent's pending request. A transcript with no such field is not judged by this check. |
 | `auto_rotate.chat_kind` | `chat` |  |  | The agent kind (`agent list`, harness field `kind`) the clear may target. |
+| `auto_rotate.compacts_file` | `auto-compacts.ndjson` |  |  | One line per auto-compact that ran (`{ts}`), for the doctor line. Never deleted. |
+| `auto_rotate.compacts_window_ms` | `86400000` |  | ms | How far back the doctor counts them. |
+| `auto_rotate.declined_file` | `declined.json` |  |  | Why the newest session at its point was not cleared (`{ts, outcome}`), for the doctor line. |
 | `auto_rotate.detail_cap` | `300` |  |  | The most characters of a failure detail kept in a ledger line or log. |
 | `auto_rotate.dir` | `.anti-hall/auto-rotate` |  |  | Where the check writes requests and the executor writes markers, the ledger and its record, relative to the home directory. |
+| `auto_rotate.doctor_compacts` | `{n} auto-compact(s) ran in the last day; none should (autoHandover.refuseAuto...` |  |  | Doctor warning for auto-compacts that ran. Placeholder: {n}. |
+| `auto_rotate.doctor_declined` | `{why} at {iso}` |  |  | Doctor text of the last decline. Placeholders: {why} (an outcome word), {iso}. |
+| `auto_rotate.doctor_gave_up` | `the last automatic clear failed for good: type /clear in that chat, the work ...` |  |  | Doctor warning when the newest clear was given up. |
 | `auto_rotate.doctor_label` | `auto-rotate` |  |  | Doctor line label of the auto-rotate state. |
-| `auto_rotate.doctor_last` | `{outcome} for chat {id} at {iso}` |  |  | Doctor text of the last rotation. Placeholders: {outcome}, {id}, {iso}. |
-| `auto_rotate.doctor_never` | `none` |  |  | Doctor text of the last rotation when there is none. |
-| `auto_rotate.doctor_off` | `off (autoRotate.enabled is false; set it to true to let a large, idle Orca ch...` |  |  | Doctor text when the switch is off. |
-| `auto_rotate.doctor_on` | `on (pct {pct}, tokens {tokens}); last rotation: {last}` |  |  | Doctor text when the switch is on. Placeholders: {pct}, {tokens} (the effective token trigger, or auto_rotate.doctor_tokens_none), {last}. |
-| `auto_rotate.doctor_tokens_none` | `off` |  |  | Doctor text of the token trigger when there is none (autoRotate.maxTokens and autoHandover.maxTokens are both 0). |
+| `auto_rotate.doctor_last` | `{outcome} for chat {id} at {iso}` |  |  | Doctor text of the last clear. Placeholders: {outcome}, {id}, {iso}. |
+| `auto_rotate.doctor_never` | `none` |  |  | Doctor text of the last clear or decline when there is none. |
+| `auto_rotate.doctor_off` | `off (autoRotate.enabled is false: a session at its context point waits for it...` |  |  | Doctor text when the switch is off. |
+| `auto_rotate.doctor_on` | `on (context point: {tokens} tokens or {pct}% of the window, the lower); last ...` |  |  | Doctor text when the switch is on. Placeholders: {pct} and {tokens} (the settings the context point comes from), {last}, {declined}. |
 | `auto_rotate.env_forward` | `4 entries` |  |  | The environment the executor gives the harness op: the session's own id and the chat mark (taken from the request file after the id check), never anything else from the file. |
 | `auto_rotate.file_ext` | `.json` |  |  | File ending of requests and markers. |
 | `auto_rotate.handled_file` | `handled.json` |  |  | The executor's record of the newest request it handled per chat id (`{"<id>": <requestedAt>}`), relative to the directory. |
@@ -14704,6 +14713,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.log_kind` | `auto-rotate` |  |  | Engine log kind of every auto-rotate action. |
 | `auto_rotate.marker_max_age_ms` | `900000` |  | ms | handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear. |
 | `auto_rotate.marker_prefix` | `marker-` |  |  | File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path. |
+| `auto_rotate.max_attempts` | `3` |  |  | How many times a clear, or the prompt that starts the new context, is tried in all before it is given up and shown to the owner. |
 | `auto_rotate.metric` | `auto_rotate_total` |  |  | The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, cancelled, off, marker_failed, verified, unverified. |
 | `auto_rotate.msg_action` | `auto-rotate {id}: {outcome} {detail}` |  |  | The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}. |
 | `auto_rotate.msg_busy` | `auto-rotate: another run is in progress` |  |  | Printed when another run holds the run lock. |
@@ -14717,21 +14727,29 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
 | `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
-| `auto_rotate.outcomes` | `21 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
+| `auto_rotate.op_prompt_arg` | `prompt` |  |  | The placeholder of that op that takes the prompt. |
+| `auto_rotate.op_resume` | `session.poke` |  |  | The harness op that starts the new context after a confirmed clear (a queued prompt to the session's own chat). |
+| `auto_rotate.outcomes` | `23 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
+| `auto_rotate.owner_max_age_ms` | `86400000` |  | ms | handover-resume uses such a note only within this age. |
+| `auto_rotate.owner_prefix` | `owner-clear-` |  |  | File name start of the note for a clear the owner types (`<prefix><hash of the working directory><ext>`): the handover it resumes from. |
 | `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
 | `auto_rotate.reading_slack_ms` | `3000` |  | ms | How much older than the session transcript's last write a stored context reading may be and still decide a Stop cheaply: the statusline refreshes just after a write, so a reading more than this behind the transcript predates the turn and the full path decides. |
 | `auto_rotate.request_prefix` | `request-` |  |  | File name start of a request (`<prefix><chat id><ext>`). |
-| `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request older than this is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
+| `auto_rotate.request_ttl_ms` | `300000` |  | ms | A request not handled this long after it was due is never sent (it is recorded as expired), so a late job never clears a session that moved on. |
+| `auto_rotate.resume_kind` | `poke` |  |  | The automatic-caller kind of that prompt (the `auto` word on the session.poke row of harness_ops.toml). |
+| `auto_rotate.resume_order` | `Do now: read {path} in full, rebuild the task list from it, then go on with i...` |  |  | Added to the resume pointer of a session cleared at its context point. Placeholder: {path}. |
+| `auto_rotate.resume_prompt` | `anti-hall: this session was cleared at its context point. Continue the work f...` |  |  | The prompt that starts the new context. Placeholder: {path} (the handover). |
+| `auto_rotate.resume_running` | `Still running when the session was cleared (check their result or output befo...` |  |  | Added when agents were still running at the clear. Placeholder: {agents}. |
+| `auto_rotate.retry_ms` | `60000` |  | ms | The pause before the next attempt, and before a request over the hourly limit is looked at again. |
+| `auto_rotate.retry_outcomes` | `send_failed, list_failed, marker_failed` |  |  | The outcome keys after which the clear is asked again (an unconfirmed send always is), unless a turn ran since. |
 | `auto_rotate.set_delay_ms` | `9 entries` |  |  | The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn. |
-| `auto_rotate.set_enabled` | `8 entries` |  |  | The autoRotate.enabled setting: clear a large, quiet Orca chat session whose own handover is fresh, so it resumes from the handover instead of auto-compacting. Default ON (owner-approved 2026-12-09). Chat surface of a Claude main session only; terminal and Codex sessions keep the advisory. |
-| `auto_rotate.set_max_per_hour` | `9 entries` |  |  | The autoRotate.maxPerHour setting: the most clears sent in any hour (the loop breaker). |
-| `auto_rotate.set_max_tokens` | `9 entries` |  |  | The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. Either value is cut to the handover point (compaction point minus ctxbudget.handover_gap_tokens) when the compaction point is known; with that point unknown and both at 0 there is no token trigger. |
-| `auto_rotate.set_pct` | `10 entries` |  |  | The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first. |
+| `auto_rotate.set_enabled` | `8 entries` |  |  | The autoRotate.enabled setting: once a session at its context point has saved its handover and ended its turn, clear it and let it go on from the handover. Default ON. Acts on a Claude chat of the Orca surface, main session or workspace lead; every other session gets the one command for its owner. |
+| `auto_rotate.set_max_per_hour` | `9 entries` |  |  | The autoRotate.maxPerHour setting: the most clears sent to one chat in any hour (the loop breaker). A request over it waits for its turn. |
 | `auto_rotate.set_verify_timeout_ms` | `9 entries` |  |  | The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified. |
 | `auto_rotate.skip_name` | `auto-rotate` |  |  | The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested. |
 | `auto_rotate.statuses` | `4 entries` |  |  | The words of a rotation marker's `status`: pending (written before the send), sent (the harness accepted it, or it may have), failed (refused: handover-resume ignores it), consumed (handover-resume used it). One list for the executor (Rust), the Stop check and handover-resume (JavaScript). |
 | `auto_rotate.structured_env` | `2 entries` |  |  | The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1. |
-| `auto_rotate.summary` | `Stop (Claude main session, Orca chat only): when context is at or above autoR...` |  |  | One-line description of the auto-rotate check in the generated reference. |
+| `auto_rotate.summary` | `Stop: when a session is at its context point and its own handover is saved an...` |  |  | One-line description of the auto-rotate check in the generated reference. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
 
@@ -17126,6 +17144,44 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
 
+### ctxbudget.toml / ctxbudget
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `ctxbudget.ah_ceiling` | ` ({k}K)` |  |  | The ceiling clause of the token fire line; {k} is the ceiling in thousands. |
+| `ctxbudget.ah_clamp_name` | `autoHandover.maxTokens` |  |  | The setting named in the clamp notice. |
+| `ctxbudget.ah_clamp_name_rotate` | `autoRotate.maxTokens` |  |  | The rotation setting named in the clamp notice. |
+| `ctxbudget.ah_clamp_notice` | `💡 anti-hall: {name} {set}K is above the handover point of this session ({eff}...` |  |  | The one-time notice when a token setting was cut to the handover point; {name} the setting, {set}K what it says, {eff}K what applies, {point}K the compaction point, {gap}K the gap before it. |
+| `ctxbudget.ah_compact_claude` | `/compact focus: continuation state is in {path}; keep pending tasks, the user...` |  |  | The compact command on Claude; {path} is the expected handover path. |
+| `ctxbudget.ah_compact_codex` | `/compact` |  |  | The compact command on Codex. |
+| `ctxbudget.ah_compact_no_path` | `<the HANDOVER*.md path you wrote>` |  |  | The compact command's path when no handover path is known. |
+| `ctxbudget.ah_fire_step2` | `; (2) tell the user it was done and list every path you saved under .anti-hal...` |  |  | Step 2 of the fire directive. |
+| `ctxbudget.ah_fire_step3_claude` | `(3) urge them to compact (or /clear) soon and give them this exact command to...` |  |  | Step 3 of the fire directive on Claude; {cmd} is the compact command to paste. |
+| `ctxbudget.ah_fire_step3_codex` | `(3) urge them to run /compact (or /new for a fresh chat) soon (Codex re-point...` |  |  | Step 3 of the fire directive on Codex. |
+| `ctxbudget.ah_fire_tail` | `whether they would like to reach a good stopping point first. {bloat} This fi...` |  |  | The end of the fire directive's instructions; {bloat} is the bloat sentence. |
+| `ctxbudget.ah_heading_next` | `Next action` |  |  | The handover section whose done-word marks the task complete. |
+| `ctxbudget.ah_heading_open` | `Open items` |  |  | The handover section whose emptiness marks the task complete. |
+| `ctxbudget.ah_instead_tokens_point` | `write the session handover now, following the anti-hall handover skill, then ...` |  |  | The step that clears the compaction-point token trigger (the instead text of ctxbudget.ah_what_tokens_point): save the handover, then the context can be cleared. |
+| `ctxbudget.ah_line_complete` | `🟢 **GOOD POINT TO {clear} NOW**: handover saved at {path}. Task looks complet...` |  |  | The good-point line when the task looks complete; {clear} the fresh-session command, {path} the handover path. |
+| `ctxbudget.ah_line_continue` | `🟢 **GOOD POINT TO /compact NOW**: handover saved at {path}. /compact keeps wo...` |  |  | The good-point line otherwise; {clear} the fresh-session command, {path} the handover path. |
+| `ctxbudget.ah_next_done_words` | `none, done, complete, nothing` |  |  | The whole-section texts (an optional trailing dot allowed, any case) that say Next action is done. |
+| `ctxbudget.ah_open_empty_words` | `none, n/a, -, —, (none)` |  |  | The whole-section texts (an optional trailing dot allowed, any case) that say Open items is empty. |
+| `ctxbudget.ah_suffix_unknown` | `\n\nEnd your reply to the user with exactly this line, verbatim: 📝 Handover s...` |  |  | The decisive suffix when the handover's freshness is unknown; {path} is the handover path. |
+| `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
+| `ctxbudget.ah_what_tokens_point` | `context is ~{usedK}K tokens, at this session's handover point ({k}K = the {po...` |  |  | The fire directive's first line when the token trigger is derived from the compaction point (not a ceiling the owner set); {usedK} the tokens in thousands, {k} the trigger, {point} the compaction point and {gap} the gap, all in thousands. |
+| `ctxbudget.ah_what_workspace` | `finish this workspace: its context is ~{usedK}K tokens, over its {k}K ceiling.` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
+| `ctxbudget.ah_window_compact` | `{k}K compact window` |  |  | The window name in the budget label when the compaction point is known; {k} is that point in thousands of tokens. |
+| `ctxbudget.compact_margin_pct` | `3` |  | percent | How far before the compaction point, in percent of that point, the post-handover backstop must fire at the latest. Used only when the compaction point is known. |
+| `ctxbudget.fresh_stages` | `2 entries` |  |  | GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens). |
+
+### auto_rotate.toml / auto_rotate
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `auto_rotate.doctor_tokens_none` | `off` |  |  | Doctor text of the token trigger when there is none (autoRotate.maxTokens and autoHandover.maxTokens are both 0). |
+| `auto_rotate.set_max_tokens` | `9 entries` |  |  | The autoRotate.maxTokens setting: an absolute token threshold that also allows a rotation. 0 (the default) follows autoHandover.maxTokens, so a rotation is allowed at the same context size the handover is written at (the rotation still requires a fresh handover); a positive value is a ceiling and is never below autoHandover.maxTokens when that is set. Either value is cut to the handover point (compaction point minus ctxbudget.handover_gap_tokens) when the compaction point is known; with that point unknown and both at 0 there is no token trigger. |
+| `auto_rotate.set_pct` | `10 entries` |  |  | The autoRotate.pct setting: the context percent at which a session may be rotated. The effective value is never below autoHandover.pct, so the handover is always written first. |
+
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:
@@ -17917,9 +17973,10 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `archive_submodule_drift_passed` | counter | archives | verb | Archives that passed because the only uncommitted entries were submodule checkout drift (clean submodule, HEAD on a remote branch; #943, devswarm.archiveIgnoreSubmoduleDrift), by verb. |
 | `idle_order` | counter | orders | kind, outcome, reason | Idle orders (GH #744) by kind (workspace, workspace_stall, teammate, teammate_waiting, teammate_open_task) and outcome: fired (an order was given), acted_on (a child that had an order is no longer idle: given work, answered, archived or stopped), suppressed (idle past the threshold but not ordered, with the reason: interval, cap, unread, busy, plan, done, parked, focused, unknown_state, plan_unknown, running). |
 | `misfire_suppressed` | counter | suppressions | guard, reason | Nudges or blocks a reported misfire fix held back (GH #550 repeat of an already delivered idle-agents advisory, and later fixes), by guard and reason. |
+| `auto_compact_total` | counter | compactions | outcome | Auto-compacts (GH #1442), by outcome: refused (a main session or workspace), refused_agent (a subagent), ran (one was not stopped: a defect). |
 | `auto_handover_fired` | counter | fires | via | Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it. |
 | `context_pct_hook_writes` | counter | writes | source | Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript. |
-| `fresh_pretool_blocked` | counter | calls | tool | GH #1356 slice 2: tool calls refused by fresh-pretool's hard-ceiling block (a child workspace past autoHandover.preToolBlockPct after its finish order), by tool. |
+| `fresh_pretool_blocked` | counter | calls | tool | GH #1356 slice 2, #1442: tool calls refused at the hard stop of a session (autoHandover.preToolBlockPct) or the limit of a subagent, by tool. |
 | `fresh_rt_fired` | counter | fires | tier | Runtime-cap notices given to a child workspace session, by tier (warn, hard). |
 | `context_shrunk` | counter | contexts | class | Hook contexts replaced by a summary line and a file at an event in context_size.events, by class (context_size.label_pinned, context_size.label_low). A pinned one is shrunk only by an explicit context_size.hook_caps row while context_size.sw_keep_pinned is on. |
 | `ctx_keep_dropped` | counter | contexts | event, check | Model-facing contexts dropped by the per-event budget while ctx_keep.sw_main is on, by event and by the base id of the check. Every check seen here has a priority below dispatch.context_pin_priority. |
@@ -18088,7 +18145,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `wake_watch_coalesced` | counter | wakes | role | New-mail wake lines the wake-watch held back because the workspace had not read the mail of its previous wake yet (GH #884, devswarm.wakeWatchCoalesce), by watcher role. Each is a woken turn not spent. |
 | `wake_watch_rebin` | counter | lines | line | #968: lines a binary-replace restart of the wake-watch sent to the engine log instead of the Monitor stream (wake_watch.rebin_quiet), by line: restart_quiet (the restart notice), arm_quiet (the successor's arm line). |
 | `auto_rotate_near_miss` | counter | stops |  | Stops under the auto-rotate threshold but within auto_rotate.near_miss_pct of it, decided from the stored context reading without reading the transcript. |
-| `auto_rotate_total` | counter | steps | outcome | Auto-rotate steps (T-321), by outcome: requested (the Stop check wrote a request), skipped_* (a guard held it: surface, stale handover, open tasks, running agents, per-hour cap), sent (the /clear was accepted), send_failed, busy (the chat was not idle at send time), gone, not_chat, expired, in_doubt (the send timed out or was killed: it may have gone out, so it is verified like a send), in_flight (an earlier send of this chat is neither confirmed nor reported unverified), cancelled (a turn ran after the request, or a later Stop declined), off, marker_failed, list_failed, verified (a SessionStart(source clear) consumed the marker) and unverified (none arrived within autoRotate.verifyTimeoutMs). |
+| `auto_rotate_total` | counter | steps | outcome | Auto-rotate steps (T-321, GH #1442), by outcome: requested (the Stop check wrote a request), skipped_stale (no current handover), skipped_surface (the engine cannot clear this session), waiting_agents, skipped_cap (over the hourly limit, waits), sent, send_failed, busy, gone, not_chat, expired, in_doubt, verified, unverified, gave_up (no attempt left), resumed (the new context was started), resume_failed, child_finish. |
 | `engine_currency_check` | counter | checks | result | Engine currency checks (diagnostics.engineCurrency on, a checkout set), by result: ok, behind, files_differ, unreadable. |
 | `auto_handover_hint` | counter | prompts | host | Prompts that asked for a handover in plain words and got the handover skill and path line (autoHandover.promptHint), by host. |
 | `auto_handover_quiet_omc` | counter | checks |  | Context checks that stayed quiet about stopping points because an OMC autonomous loop was active (autoHandover.quietOnOmcLoop). |
