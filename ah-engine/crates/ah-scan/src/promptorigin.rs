@@ -3,10 +3,10 @@
 //! The hook payload and the transcript row of an agent-delivered turn look exactly like a typed one, and `orca agent send` text has no
 //! header for `notice_turn.kinds` to match. Orca's own session store records, per submitted message, whether it was admitted as a
 //! person's and who typed it (live 1.4.299, #1450: `agent send` is admitted like a typed turn and only lacks the typed-by mark; mail is
-//! not admitted). This reads that store READ-ONLY as best-effort hardening against a PRIVATE schema:
-//! when it answers "not a person" the prompt is not consent; when it cannot answer (no store, a changed schema, no matching row, an
-//! error) the prompt keeps today's behaviour (consent) and the `owner_force.origin_db_metric` counter (by reason) counts it, so a schema change in a
-//! daily Orca release never locks the owner out. The switch, the environment names, the file, the query, the window and the labels are
+//! not admitted). This reads that store READ-ONLY against a PRIVATE schema and fails CLOSED:
+//! only "a person typed it" is consent. When it cannot answer (no store, a changed schema, an error) the prompt is not consent either and
+//! the `owner_force.origin_db_metric` counter (by reason) counts it. Ordinary chat never asks here, and the owner can always run the
+//! command from a plain terminal. The switch, the environment names, the file, the query, the window and the labels are
 //! all in `defaults/owner_force.toml` (`owner_force.origin_db_*`).
 use crate::checks::git::util::Settings;
 use crate::checks::guardkit::settings::get_bool;
@@ -22,7 +22,7 @@ pub enum Verdict {
     Person,
     /// The store says no person typed it (an agent's message): not consent.
     Agent,
-    /// The store could not answer; the value is the config key of the reason label. Consent stands (fail open), counted.
+    /// The store could not answer; the value is the config key of the reason label. Not consent (fail closed), counted.
     Unverified(&'static str),
 }
 
@@ -76,19 +76,19 @@ fn num_listed(key: &str, v: i64) -> bool {
     defaults::raw(key).as_array().is_some_and(|a| a.iter().any(|x| x.as_integer() == Some(v)))
 }
 
-/// The daemon's question: is this prompt NOT consent because Orca says an agent put it in? Counts an unverified answer
+/// The daemon's question: is this prompt NOT consent because Orca does not say a person typed it? Counts an unverified answer
 /// (the `owner_force.origin_db_metric` counter (by reason)); the caller counts the refusal.
 pub fn agent_turn(env: &RequestEnv, now_ms: u64) -> bool {
     counted(verdict(env, now_ms))
 }
 
-/// Count an unverified answer; `true` only for an agent's message.
+/// Count an unverified answer; `true` for an agent's message and for one the store cannot vouch for.
 fn counted(v: Verdict) -> bool {
     match v {
         Verdict::Agent => true,
         Verdict::Unverified(why) => {
             crate::metrics::bump(defaults::text("owner_force.origin_db_metric"), &[("reason", defaults::text(why))]);
-            false
+            true
         }
         Verdict::NotApplicable | Verdict::Person => false,
     }
@@ -128,7 +128,8 @@ mod tests {
         c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL, admission_body_json TEXT);")
             .unwrap();
         for (s, at, cur, personal, by) in rows {
-            c.execute("INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![s, cur, *at as i64, personal, body(*by)]).unwrap();
+            c.execute("INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![s, cur, *at as i64, personal, body(*by)])
+                .unwrap();
         }
     }
 
@@ -162,25 +163,24 @@ mod tests {
         assert_eq!(of("new-kind"), Verdict::Agent, "a mark that is neither host nor device is not the owner's keyboard");
         assert_eq!(of("desk"), Verdict::Person);
         assert_eq!(of("phone"), Verdict::Person);
-        // an Orca that stamps no message at all: the store cannot tell, so the owner is not locked out, and it is counted
+        // an Orca that stamps no message at all: nothing says a person typed it, so it is not consent
         let old = scratch("unstamped");
         store_by(&old, &[(SESSION, NOW - 30, 1, 1, None), ("other", NOW - 60, 1, 1, None)]);
-        assert_eq!(at(&old, NOW), Verdict::Unverified("owner_force.origin_db_why_value"));
-        assert!(!counted(at(&old, NOW)));
+        assert_eq!(at(&old, NOW), Verdict::Agent);
         for d in [dir, old] {
             crate::discard::harmless(std::fs::remove_dir_all(d)); // keep: cleanup of a scratch directory
         }
     }
 
     #[test]
-    fn promptorigin_an_unanswerable_store_keeps_consent_and_counts_why() {
+    fn promptorigin_an_unanswerable_store_is_not_consent_and_counts_why() {
         crate::defaults::init().unwrap();
         crate::metrics::reset_this_thread();
         let unverified = |why: &str| crate::metrics::bumped_on_this_thread(defaults::text("owner_force.origin_db_metric"), &[("reason", defaults::text(why))]);
         // no store at all
         let missing = scratch("missing");
         assert_eq!(at(&missing, NOW), Verdict::Unverified("owner_force.origin_db_why_missing"));
-        assert!(!counted(at(&missing, NOW)));
+        assert!(counted(at(&missing, NOW)));
         assert_eq!(unverified("owner_force.origin_db_why_missing"), 1);
         assert!(!missing.join(defaults::text("owner_force.origin_db_file")).exists(), "a read-only probe never creates the store");
         // a changed schema: the column the query reads is gone
@@ -189,20 +189,18 @@ mod tests {
         c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, submitted_at INTEGER, personal_v2 INTEGER);").unwrap();
         drop(c);
         assert_eq!(at(&changed, NOW), Verdict::Unverified("owner_force.origin_db_why_query"));
-        assert!(!counted(at(&changed, NOW)));
+        assert!(counted(at(&changed, NOW)));
         assert_eq!(unverified("owner_force.origin_db_why_query"), 1);
         // no row in the window (the agent row is older than the window)
         let old = scratch("old");
         store(&old, &[(SESSION, NOW - defaults::num("owner_force.origin_db_window_ms") - 1, 1, 0)]);
-        assert!(!counted(at(&old, NOW)));
-        assert_eq!(unverified("owner_force.origin_db_why_no_row"), 1);
-        // a value the config does not know
+        assert_eq!(at(&old, NOW), Verdict::Agent);
+        // an admitted value that is not a person's
         let odd = scratch("odd");
         store(&odd, &[(SESSION, NOW - 3, 1, 7)]);
-        assert!(!counted(at(&odd, NOW)));
-        assert_eq!(unverified("owner_force.origin_db_why_value"), 1);
+        assert_eq!(at(&odd, NOW), Verdict::Agent);
         // an Orca session with no data directory named
-        assert!(!counted(verdict_for(true, Some(SESSION), None, NOW)));
+        assert!(counted(verdict_for(true, Some(SESSION), None, NOW)));
         assert_eq!(unverified("owner_force.origin_db_why_no_dir"), 1);
         for d in [missing, changed, old, odd] {
             crate::discard::harmless(std::fs::remove_dir_all(d)); // keep: cleanup of a scratch directory
@@ -210,44 +208,15 @@ mod tests {
     }
 
     #[test]
-    fn promptorigin_a_queued_agent_row_older_than_the_window_fails_open_and_is_counted() {
+    fn promptorigin_a_null_admitted_personal_is_not_consent() {
         crate::defaults::init().unwrap();
-        crate::metrics::reset_this_thread();
-        // an `orca agent send` queued behind a long turn: its submission row is older than the window when the owner's next prompt arrives
-        // (`agent send` timing is NOT verified live), so the store cannot answer and consent stands (today's fail-open behaviour)
-        let dir = scratch("queued");
-        store(&dir, &[(SESSION, NOW - defaults::num("owner_force.origin_db_window_ms") - 1, 1, 0)]);
-        assert_eq!(at(&dir, NOW), Verdict::Unverified("owner_force.origin_db_why_no_row"));
-        assert!(!counted(at(&dir, NOW)), "fail open: not refused");
-        assert_eq!(
-            crate::metrics::bumped_on_this_thread(
-                defaults::text("owner_force.origin_db_metric"),
-                &[("reason", defaults::text("owner_force.origin_db_why_no_row"))]
-            ),
-            1
-        );
-        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: cleanup of a scratch directory
-    }
-
-    #[test]
-    fn promptorigin_a_null_admitted_personal_is_an_unknown_value_not_a_query_failure() {
-        crate::defaults::init().unwrap();
-        crate::metrics::reset_this_thread();
         let dir = scratch("null");
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
         c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT);")
             .unwrap();
         c.execute("INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, NULL, NULL)", rusqlite::params![SESSION, (NOW - 3) as i64]).unwrap();
         drop(c);
-        assert_eq!(at(&dir, NOW), Verdict::Unverified("owner_force.origin_db_why_value"));
-        assert!(!counted(at(&dir, NOW)));
-        assert_eq!(
-            crate::metrics::bumped_on_this_thread(
-                defaults::text("owner_force.origin_db_metric"),
-                &[("reason", defaults::text("owner_force.origin_db_why_value"))]
-            ),
-            1
-        );
+        assert_eq!(at(&dir, NOW), Verdict::Agent);
         crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: cleanup of a scratch directory
     }
 

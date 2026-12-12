@@ -1274,7 +1274,7 @@ fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
 
 /// Why a prompt event is not the owner typing (the `owner_force.reason_*` key), `None` when it may be: a notice turn
 /// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person typed (#1259, #1450: `agent send`
-/// text has no header; the store check fails open, `promptorigin`).
+/// text has no header; the store check fails closed, `promptorigin`).
 fn not_typed(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, now_ms: u64) -> Option<&'static str> {
     if crate::dispatch::notice::kind_of(event, p).is_some() {
         return Some("owner_force.reason_notice_turn");
@@ -1319,6 +1319,9 @@ mod not_typed_tests {
         assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed on this computer");
         let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
         assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
+        for order in ["Continue from the handover at /x/HANDOVER.md", "anti-hall: this session was cleared at its context point. Continue"] {
+            assert_eq!(not_typed(ev, &env("chat-b"), &json!({"prompt": order}), now), Some("owner_force.reason_notice_turn"), "the engine's own order: {order}");
+        }
         let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
         assert_eq!(not_typed(ev, &plain, &typed, now), None, "outside Orca nothing changes");
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup of a scratch directory
