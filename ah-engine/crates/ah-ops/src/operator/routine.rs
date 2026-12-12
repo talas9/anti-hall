@@ -1584,6 +1584,21 @@ pub fn handoff_release(p: &Parsed) -> Option<crate::handoff::Release> {
     (lock.is_some() || stage.is_some()).then(|| crate::handoff::Release { lock, holder: holder.to_string(), token, stage })
 }
 
+/// `update --from-local <dir>` without `--rollback`, decided from the words alone: an install of a local build. Its owner-force grant is
+/// settled by the routine ([`hold_grant`]): every path of it that changes a live file passes [`grant_began_changing`] first.
+pub fn is_local_install(p: &Parsed) -> bool {
+    let UndoWords { verb, rollback, .. } = undo_words();
+    p.command == verb && !p.rest.iter().any(|a| a == rollback) && p.rest.iter().any(|a| a == handoff_words().from_local)
+}
+
+/// [`is_local_install`] that may start on a plugin older than this engine. A new engine meets the installed plugin's defaults before
+/// the tree it installs is read, and the installed plugin lacks the keys of the release being deployed, so a strict start-up would stop
+/// it before the install could switch to the tree's defaults ([`defaults::init_older`]). Not when the caller named a plugin root (a
+/// flag or the engine's variable): that choice is final and stays strict.
+pub fn installs_a_local_tree(p: &Parsed) -> bool {
+    is_local_install(p) && crate::bootstrap::explicit_root().is_none()
+}
+
 /// T-360: `update --rollback --deploy-dir <dir>` naming a directory that does not exist has nothing to undo: the install it names
 /// never created its saved copy, so no live file changed. Decided from the words alone, BEFORE the settings load: an engine that
 /// cannot load the plugin's settings must still answer the updater's rollback with success instead of a false restore failure.
@@ -1597,6 +1612,35 @@ pub fn nothing_to_undo(p: &Parsed) -> bool {
             .and_then(|i| p.rest.get(i + 1))
             .map(Path::new)
             .is_some_and(|d| !d.as_os_str().is_empty() && !d.exists() && d.parent().is_some_and(Path::is_dir))
+}
+
+/// The settle requests of the owner-force grant this process consumed at the role gate ([`hold_grant`]): `(commit, refund)`, built from
+/// the INSTALLED plugin's settings at the gate and sent unchanged, so the tree being installed (whose settings the install reads) can
+/// never change what is sent. Emptied by whichever of [`grant_began_changing`] or [`refund_unused_grant`] settles first.
+static GRANT: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+/// Remember the settle requests of the grant the role gate consumed for this run.
+pub fn hold_grant(commit: String, refund: String) {
+    *GRANT.lock().unwrap_or_else(|e| e.into_inner()) = Some((commit, refund));
+}
+
+/// The run is about to change live files: tell the daemon the grant is spent for good. Once told (or when no grant is held) it does
+/// nothing; the refund then never happens, so a run that began installing cannot give its grant back. A daemon that cannot be reached
+/// leaves the grant spent too (the refund is only ever sent for a run that never got here).
+fn grant_began_changing() {
+    let held = GRANT.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((commit, _)) = held {
+        drop(client::ctl_owner(&commit)); // keep: unanswered, the grant simply stays spent until it expires
+    }
+}
+
+/// The run ended: when it never began changing live files, give its grant back to the owner. Called by the command line once the
+/// verb returned; a run that began installing already settled it.
+pub fn refund_unused_grant() {
+    let held = GRANT.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some((_, refund)) = held {
+        drop(client::ctl_owner(&refund)); // keep: unanswered (an older daemon), the grant stays spent
+    }
 }
 
 /// `update --from-local <dir> | --rollback` and their flags.
@@ -2164,6 +2208,8 @@ fn do_install(
     head: Value,
 ) -> (Done, Value) {
     let ts = now_s();
+    // everything above only read; the deploy journal is the first live change, and from here the owner's grant is spent for good
+    grant_began_changing();
     let jdir = match create_deploy_dir(o.deploy.as_deref(), tg, ts, &pre.sha) {
         Ok(dir) => dir,
         Err(e) => {

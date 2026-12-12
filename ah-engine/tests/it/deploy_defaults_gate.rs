@@ -9,7 +9,7 @@ fn plugin_src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(crate) fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
         let (p, q) = (e.path(), to.join(e.file_name()));
@@ -21,18 +21,18 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-struct Lab {
-    top: PathBuf,
+pub(crate) struct Lab {
+    pub(crate) top: PathBuf,
     /// The target plugin root the routine installs into.
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     /// The installed engine the routine must leave alone when it rejects.
-    live: PathBuf,
-    state: PathBuf,
+    pub(crate) live: PathBuf,
+    pub(crate) state: PathBuf,
 }
 
 const SENTINEL: &[u8] = b"previous install, must stay byte-identical";
 
-fn lab(tag: &str) -> Lab {
+pub(crate) fn lab(tag: &str) -> Lab {
     let top = crate::common::testtmp::path(format!("ah-deploy-gate-{}-{tag}", std::process::id()));
     std::fs::remove_dir_all(&top).ok();
     let (root, state) = (top.join("root"), top.join("state"));
@@ -90,7 +90,7 @@ fn assert_previous_install_intact(l: &Lab) {
 }
 
 /// The first `[key]` table of `file` removed, from the edited and the pristine copy alike: a plugin of an older release.
-fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
+pub(crate) fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
     for d in ["engine/defaults", "engine/defaults.pristine"] {
         let p = l.root.join(d).join(file);
         let text = crate::common::defaults_text(&l.root, d, file);

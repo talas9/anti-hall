@@ -420,6 +420,28 @@ pub fn init() -> Result<(), DefaultsError> {
     Ok(())
 }
 
+/// [`init`] for the update command meeting a plugin older than this build (the load failed with `missing_key`): the located root is
+/// read without requiring the keys only a newer release carries, and installed as the active snapshot with NO side effect (no snapshot
+/// cache, no last-known-good copy, no heal: it is an older plugin's files, and the hook client reads that cache). The role gate then
+/// judges the call on the installed plugin's own files (#1282) and the install routine switches to the tree it installs. A key the
+/// plugin lacks that is read before that switch aborts the process, so the call fails closed. Strict for every other caller: this is
+/// reached only after a strict [`init`] failed.
+pub fn init_older() -> Result<(), DefaultsError> {
+    if current().is_some() {
+        return Ok(());
+    }
+    let cached = crate::bootstrap::cache_path().as_deref().and_then(load::cache_root);
+    let root = crate::bootstrap::locate_root(cached.as_deref()).ok_or_else(|| DefaultsError {
+        code: "no_root",
+        file: String::new(),
+        key: String::new(),
+        detail: "no plugin root with engine/defaults/index.toml (see bootstrap)".into(),
+    })?;
+    let data = load::load_older(&root, crate::bootstrap::lkg_dir().as_deref())?;
+    install_first(Backend::Full(data), true);
+    Ok(())
+}
+
 /// A value derived from the defaults (a compiled regex, a parsed table) that stays valid until the defaults change. It is
 /// rebuilt on first use after each applied reload; the previous one is dropped when its last user lets go of it, so a reload
 /// leaves nothing behind. Reads take a shared lock only.

@@ -137,6 +137,22 @@ value = 60000
 doc = "The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`)."
 value = "owner-force"
 
+[owner_force.ctl_settle_verb]
+doc = "The daemon control verb a command line sends to settle the grant it consumed (`CTL <verb> <json>`): the update routine commits it just before it first changes anything (the grant is gone for good) and gives it back when it ends without having changed anything, so a run that failed its checks does not spend the owner's one grant. Never reusable after a run that began installing. A daemon that predates the verb answers nothing and the grant stays spent."
+value = "owner-force-settle"
+
+[owner_force.settle_commit]
+doc = "The `op` word of a settle request that forgets the consumed grant for good."
+value = "commit"
+
+[owner_force.settle_refund]
+doc = "The `op` word of a settle request that arms the consumed grant again."
+value = "refund"
+
+[owner_force.code_refunded]
+doc = "The engine-log code (and mailbox notice word) of a grant given back unused."
+value = "refunded"
+
 [owner_force.reply_ok]
 doc = "The daemon's answer when a grant was used."
 value = "granted"

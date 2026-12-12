@@ -91,12 +91,24 @@ impl MintRefusal {
     }
 }
 
+/// What a command line tells the daemon about a grant it consumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settle {
+    /// The run began changing things: the grant is gone for good.
+    Commit,
+    /// The run ended before it changed anything: the grant is armed again.
+    Refund,
+}
+
 /// The consent and grant book. Pure: every method takes the time and the anchor, so tests drive it directly.
 #[derive(Debug, Default)]
 pub struct Book {
     /// Consent per (session, harness process that delivered the prompt).
     prompts: HashMap<(String, Anchor), Consent>,
     grants: Vec<Grant>,
+    /// Grants a command line consumed and has not settled yet ([`Book::settle`]): kept until they expire so a run that stopped before it
+    /// changed anything can give its grant back, and never usable meanwhile.
+    spent: Vec<Grant>,
     /// When each (session, harness process) was last resolved as the Primary (the role-lookup fallback).
     primaries: HashMap<(String, Anchor), u64>,
 }
@@ -157,6 +169,7 @@ impl Book {
         let window = defaults::num("owner_force.prompt_window_ms");
         self.prompts.retain(|_, c| now.saturating_sub(c.at_ms) <= window);
         self.grants.retain(|g| g.expires_ms > now);
+        self.spent.retain(|g| g.expires_ms > now);
         let reuse = defaults::num("owner_force.primary_reuse_ms");
         self.primaries.retain(|_, at| now.saturating_sub(*at) <= reuse);
     }
@@ -307,7 +320,31 @@ impl Book {
         let key = key_of(verb, args);
         let at = self.grants.iter().position(|g| g.key == key && g.anchor == anchor && (session.is_empty() || g.session == session))?;
         let g = self.grants.remove(at);
-        Some((g.session, g.cwd))
+        let shown = (g.session.clone(), g.cwd.clone());
+        self.spent.push(g);
+        let keep = defaults::num("owner_force.max_grants") as usize;
+        if self.spent.len() > keep {
+            self.spent.remove(0);
+        }
+        Some(shown)
+    }
+
+    /// Settle the grant [`Book::consume`] spent for `verb args` under `anchor`: [`Settle::Commit`] forgets it for good (the run began
+    /// changing things), [`Settle::Refund`] arms it again with its own expiry (the run ended before it changed anything). Only the same
+    /// harness process that consumed it (and the same session, when known) can settle it, and only once: a committed grant cannot be
+    /// refunded, so a run that started installing never gives its grant back. `false`: nothing to settle.
+    pub fn settle(&mut self, how: Settle, verb: &str, args: &[String], session: &str, anchor: Option<Anchor>, now: u64) -> bool {
+        self.prune(now);
+        let Some(anchor) = anchor else { return false };
+        let key = key_of(verb, args);
+        let Some(at) = self.spent.iter().position(|g| g.key == key && g.anchor == anchor && (session.is_empty() || g.session == session)) else {
+            return false;
+        };
+        let g = self.spent.remove(at);
+        if how == Settle::Refund {
+            self.grants.push(g);
+        }
+        true
     }
 
     /// Unused grants (tests and status).
@@ -598,6 +635,20 @@ pub fn consume(verb: &str, args: &[String], session: &str, cwd: &str) -> bool {
     }
 }
 
+/// The daemon side of the command line's settle: the grant `verb args` of `session` consumed under the request's harness process is
+/// forgotten ([`Settle::Commit`]) or armed again ([`Settle::Refund`], audited).
+pub fn settle(how: Settle, verb: &str, args: &[String], session: &str, cwd: &str) -> bool {
+    if !armed() {
+        return false;
+    }
+    let done = book().settle(how, verb, args, session, request_anchor(), now_ms());
+    if done && how == Settle::Refund {
+        let here = canonical_cwd(cwd);
+        audit("owner_force.code_refunded", verb, args, &here, &here, session, "owner_force_refunded");
+    }
+    done
+}
+
 /// The caller's session as its environment names it (the first non-empty `owner_force.session_env`), empty when none does.
 pub fn session_from(env: &dyn Fn(&str) -> Option<String>) -> String {
     defaults::list("owner_force.session_env").iter().find_map(|n| env(n).filter(|v| !v.trim().is_empty())).unwrap_or_default()
@@ -608,6 +659,36 @@ pub fn session_from(env: &dyn Fn(&str) -> Option<String>) -> String {
 pub fn ctl_request(verb: &str, args: &[String], session: &str, cwd: &str) -> String {
     let body = serde_json::json!({"verb": verb, "args": strip_flag(args), "session": session, "cwd": canonical_cwd(cwd)});
     format!("{} {body}", defaults::text("owner_force.ctl_verb"))
+}
+
+/// The control request a command line sends to settle the grant it consumed for `verb args`: the settle verb and one JSON line with
+/// the same fields as [`ctl_request`] plus `op` (`owner_force.settle_commit` or `owner_force.settle_refund`). Built when the grant is
+/// consumed, from the installed plugin's settings, and sent later unchanged.
+pub fn settle_request(how: Settle, verb: &str, args: &[String], session: &str, cwd: &str) -> String {
+    let op = defaults::text(match how {
+        Settle::Commit => "owner_force.settle_commit",
+        Settle::Refund => "owner_force.settle_refund",
+    });
+    let body = serde_json::json!({"op": op, "verb": verb, "args": strip_flag(args), "session": session, "cwd": canonical_cwd(cwd)});
+    format!("{} {body}", defaults::text("owner_force.ctl_settle_verb"))
+}
+
+/// The daemon's answer to [`settle_request`]'s body: `owner_force.reply_ok` when a consumed grant was settled, else `owner_force.reply_no`.
+pub fn settle_answer(body: &str) -> &'static str {
+    let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
+    let field = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default();
+    let how = match field("op") {
+        op if op == defaults::text("owner_force.settle_commit") => Settle::Commit,
+        op if op == defaults::text("owner_force.settle_refund") => Settle::Refund,
+        _ => return defaults::text("owner_force.reply_no"),
+    };
+    let args: Vec<String> =
+        v.get("args").and_then(serde_json::Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    if !field("verb").is_empty() && settle(how, field("verb"), &args, field("session"), field("cwd")) {
+        defaults::text("owner_force.reply_ok")
+    } else {
+        defaults::text("owner_force.reply_no")
+    }
 }
 
 /// The daemon's answer to [`ctl_request`]'s body: `owner_force.reply_ok` or `owner_force.reply_no`.
@@ -830,5 +911,70 @@ mod tests {
         assert!(!mint("s1", "update", &[], "/"));
         assert!(!consume("update", &[], "", "/"));
         set_anchor_override(None);
+    }
+
+    fn spent_grant(call: &[String]) -> Book {
+        let mut b = Book::default();
+        b.record_prompt("s1", "please update the engine", ME, T0);
+        b.mint("s1", "update", call, "/", Some(ME), T0).unwrap();
+        assert!(b.consume("update", call, "s1", Some(ME), T0 + 1).is_some());
+        b
+    }
+
+    /// A run that ended before it changed anything gives the owner's one grant back; the same call then runs once more, and only once.
+    #[test]
+    fn a_grant_given_back_unused_is_armed_again_for_the_same_call_only() {
+        init();
+        let call = a(&["update", "--from-local", "/t", "--owner-force"]);
+        let mut b = spent_grant(&call);
+        assert_eq!(b.consume("update", &call, "s1", Some(ME), T0 + 2), None, "spent while the run is in flight");
+        assert!(b.settle(Settle::Refund, "update", &call, "s1", Some(ME), T0 + 3));
+        assert!(!b.settle(Settle::Refund, "update", &call, "s1", Some(ME), T0 + 4), "a refund settles once");
+        assert_eq!(b.consume("update", &a(&["update", "--from-local", "/other"]), "s1", Some(ME), T0 + 5), None, "another call never uses it");
+        assert!(b.consume("update", &call, "s1", Some(ME), T0 + 6).is_some(), "the owner's call runs again with the grant it was given");
+        assert_eq!(b.consume("update", &call, "s1", Some(ME), T0 + 7), None, "still one shot");
+    }
+
+    /// A run that began installing committed its grant: it is gone for good and no later refund brings it back.
+    #[test]
+    fn a_committed_grant_is_never_refunded() {
+        init();
+        let call = a(&["update", "--from-local", "/t"]);
+        let mut b = spent_grant(&call);
+        assert!(b.settle(Settle::Commit, "update", &call, "s1", Some(ME), T0 + 2));
+        assert!(!b.settle(Settle::Refund, "update", &call, "s1", Some(ME), T0 + 3), "committed: nothing left to refund");
+        assert_eq!(b.consume("update", &call, "s1", Some(ME), T0 + 4), None);
+        assert_eq!(b.grants(), 0);
+    }
+
+    /// Only the harness process (and session) that consumed a grant can settle it, and a grant past its life is not given back.
+    #[test]
+    fn a_grant_is_settled_only_by_the_process_that_used_it_and_never_after_it_expired() {
+        init();
+        let call = a(&["update", "--from-local", "/t"]);
+        let mut b = spent_grant(&call);
+        assert!(!b.settle(Settle::Refund, "update", &call, "s1", Some((9, 1)), T0 + 2), "another harness process");
+        assert!(!b.settle(Settle::Refund, "update", &call, "s2", Some(ME), T0 + 2), "another session");
+        assert!(!b.settle(Settle::Refund, "update", &call, "s1", None, T0 + 2), "no harness process");
+        let late = T0 + defaults::num("owner_force.grant_ttl_ms") + 10;
+        assert!(!b.settle(Settle::Refund, "update", &call, "s1", Some(ME), late), "the grant's own life is not extended");
+        assert_eq!(b.grants(), 0);
+    }
+
+    /// The settle request carries the settings words of the process that builds it (the installed plugin's at the gate), and the
+    /// daemon's answer for an unarmed process or an unknown op is the refusal.
+    #[test]
+    fn the_settle_request_names_the_op_and_an_unarmed_daemon_refuses_it() {
+        init();
+        let call = a(&["update", "--from-local", "/t"]);
+        let req = settle_request(Settle::Refund, "update", &call, "s1", "/");
+        let (verb, body) = req.split_once(' ').unwrap();
+        assert_eq!(verb, defaults::text("owner_force.ctl_settle_verb"));
+        assert!(body.contains(&format!("\"op\":\"{}\"", defaults::text("owner_force.settle_refund"))), "{body}");
+        assert_ne!(verb, defaults::text("owner_force.ctl_verb"), "a settle is never read as a consume");
+        assert_eq!(settle_answer(&body.replace(defaults::text("owner_force.settle_refund"), "bogus")), defaults::text("owner_force.reply_no"));
+        if !armed() {
+            assert_eq!(settle_answer(body), defaults::text("owner_force.reply_no"));
+        }
     }
 }

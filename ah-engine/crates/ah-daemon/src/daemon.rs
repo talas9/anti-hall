@@ -922,6 +922,13 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         crate::ownerforce::set_request_peer(None);
         return (Reply::Ok(answer.into()), After::Continue);
     }
+    if ctl.is_some() && verb == defaults::text("owner_force.ctl_settle_verb") {
+        // the command line settles the grant it consumed: the same peer-derived harness process as the consume
+        crate::ownerforce::set_request_peer(REQUEST_PEER.with(std::cell::Cell::get));
+        let answer = crate::ownerforce::settle_answer(args);
+        crate::ownerforce::set_request_peer(None);
+        return (Reply::Ok(answer.into()), After::Continue);
+    }
     if ctl.is_some() && verb == defaults::text("primary_proof.ctl_verb") {
         // the lineage Primary proof (#1141): the caller is the socket peer, never something the request says
         // the peer as it was when the request was accepted: its pid and start time (a pid reused since names another process)

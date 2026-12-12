@@ -226,7 +226,13 @@ pub fn run(args: &[String]) -> i32 {
     if hook {
         defaults::leave_after_load_to_daemon();
     }
-    if let Err(e) = defaults::init() {
+    let loaded = match defaults::init() {
+        // a new engine deploying a release that adds settings meets the installed plugin's older files first: the call starts on them
+        // (the role gate reads nothing else) and the install switches to the tree it installs, so it is not stopped here
+        Err(e) if e.code == "missing_key" && ah_ops::operator::routine::installs_a_local_tree(&p) => defaults::init_older().or(Err(e)),
+        other => other,
+    };
+    if let Err(e) = loaded {
         if p.command == "doctor" {
             // the doctor must still diagnose a plugin whose defaults cannot load; it writes nothing and hands over to the shell doctor
             return crate::doctor::degraded(&p, &e.to_string());
@@ -285,10 +291,22 @@ pub fn run(args: &[String]) -> i32 {
     if !hook {
         // the ask goes to the daemon of the account's own state directory only (an override cannot point it at another daemon), with
         // the session the caller's environment names (a grant of another session is not used)
+        let local_install = ah_ops::operator::routine::is_local_install(&p);
         let consume = |verb: &str, args: &[String]| {
             let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
             let session = crate::ownerforce::session_from(&|n| std::env::var(n).ok());
-            client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
+            let granted = client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd))
+                .is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"));
+            // the update routine settles its grant: spent for good when it begins installing, given back when it ends without having
+            // changed anything (requests built now, on the installed plugin's settings, and sent later unchanged)
+            if granted && local_install {
+                use crate::ownerforce::{Settle, settle_request};
+                ah_ops::operator::routine::hold_grant(
+                    settle_request(Settle::Commit, verb, args, &session, &cwd),
+                    settle_request(Settle::Refund, verb, args, &session, &cwd),
+                );
+            }
+            granted
         };
         // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
         let proven = |harness: &str| {
@@ -316,7 +334,12 @@ pub fn run(args: &[String]) -> i32 {
         crate::telemetry::emit::set_read_only();
     }
     match handlers().iter().find(|(n, _)| *n == p.command) {
-        Some((_, h)) => run_recorded(&p, *h),
+        Some((_, h)) => {
+            let code = run_recorded(&p, *h);
+            // an install that ended before it changed anything gives the owner's one grant back; one that began installing spent it
+            ah_ops::operator::routine::refund_unused_grant();
+            code
+        }
         None => 70, // registered as implemented but has no handler: the registry test prevents this
     }
 }
