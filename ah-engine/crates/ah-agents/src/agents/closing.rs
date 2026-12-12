@@ -39,16 +39,21 @@ fn working_in(st: &State, path: &str) -> Option<String> {
         .map(|a| format!("{} {}", a.kind, if a.name.is_empty() { &a.id } else { &a.name }))
 }
 
-#[test]
-#[allow(clippy::unwrap_used)]
-fn silent_running_agent_protects_checkout_until_finished() {
-    crate::defaults::init().unwrap();
-    let mut st = State::default();
-    let agent = super::Agent { cwd: "/work/sub".into(), kind: "subagent".into(), id: "task".into(), running: true, last_output_ms: 1, ..Default::default() };
-    st.agents.insert(agent.id.clone(), agent);
-    assert_eq!(working_in(&st, "/work").as_deref(), Some("subagent task"));
-    st.agents.values_mut().next().unwrap().finished = true;
-    assert_eq!(working_in(&st, "/work"), None);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn silent_running_agent_protects_checkout_until_finished() {
+        crate::defaults::init().unwrap();
+        let mut st = State::default();
+        let agent = crate::agents::Agent { cwd: "/work/sub".into(), kind: "subagent".into(), id: "task".into(), running: true, last_output_ms: 1, ..Default::default() };
+        st.agents.insert(agent.id.clone(), agent);
+        assert_eq!(working_in(&st, "/work").as_deref(), Some("subagent task"));
+        st.agents.values_mut().next().unwrap().finished = true;
+        assert_eq!(working_in(&st, "/work"), None);
+    }
 }
 
 /// The hosts of this machine whose close removes a checkout, and how.

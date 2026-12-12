@@ -247,6 +247,8 @@ value = [
   "harness.retire_what_path",
   "harness.retire_what_remote",
   "harness.retire_what_row",
+  "harness.retire_what_save",
+  "harness.retire_what_tracker",
   "jev.what_read_requests",
   "jev.what_read_texts",
   "jev.what_create_dir",

@@ -20,7 +20,7 @@ case "$1 $2" in
 "worktree show") name=$(basename "$4"); main=false; [ "$name" = main ] && main=true
     if [ -d "$base/$name" ]; then printf '{"ok":true,"result":{"worktree":%s}}\n' "$(row "$name" $main)"; else echo '{"ok":false,"error":{"message":"no such worktree"}}'; exit 1; fi;;
 "worktree list") list=$(row main true); for w in ws; do [ -d "$base/$w" ] && list="$list,$(row $w false)"; done; printf '{"ok":true,"result":{"worktrees":[%s],"truncated":false}}\n' "$list";;
-"agent list") echo '{"ok":true,"result":{"agents":[{"orcaSessionId":"s1","kind":"chat","state":"done"}]}}';;
+"agent list") printf '{"ok":true,"result":{"agents":[{"orcaSessionId":"s1","kind":"chat","state":"done","worktreeId":"repo::%s/ws"}]}}\n' "$base";;
 "worktree rm") echo "$*" >> "$0.removed"
     if git -C "$base/main" worktree remove "$base/${4#identity:wt2:}" 2>"$0.err"; then echo '{"ok":true}'; else echo '{"ok":false,"error":{"message":"git refused"}}'; exit 1; fi;;
 *) echo '{"ok":false,"error":{"message":"unknown"}}'; exit 2;;
@@ -62,6 +62,11 @@ impl World {
         });
         std::fs::write(state.join(ah_engine::bootstrap::INSTALL_FILE), record.to_string()).unwrap();
         std::fs::create_dir_all(&home).unwrap();
+        // the tracker's state exists and is empty: a close is refused while that cannot be read
+        let tracker = ah_engine::defaults::raw("agent_tracker.paths");
+        let tdir = home.join(".anti-hall").join(tracker.str_field("dir"));
+        std::fs::create_dir_all(&tdir).unwrap();
+        std::fs::write(tdir.join(tracker.str_field("state")), serde_json::to_string(&ah_engine::agents::State::default()).unwrap()).unwrap();
         crate::common::host_hooks(&home, &plugin);
         let env = [
             ("PATH", std::env::var("PATH").unwrap()),
