@@ -201,7 +201,7 @@ function dsNag(p) {
   out.key = 'nag:' + id + ':' + dsStr(f.head) + ':' + bucket;
   if ((n.hourCount || 0) >= s.nagHourlyCap) { out.blockers.push(dsBlock('hourly-cap', n.hourCount + ' nags in the last hour')); return out; }
   out.eligible = true;
-  var vars = { label: f.label || f.branch || id, id: id, via: dsStr((f.merged || {}).via), idle: idleMin, hint: dsFill([ah.cfg('devswarm_act.nag_hint')], { id: id })[0], why: why };
+  var vars = { label: f.label || f.branch || id, id: id, via: dsStr((f.merged || {}).via), idle: idleMin, hint: dsFill([ah.cfg(f.removesCheckout === true ? 'devswarm_act.nag_hint_checkout' : 'devswarm_act.nag_hint')], { id: /^[\w.\/:@%+=,-]+$/.test(id) ? id : "'" + id + "'" })[0], why: why };
   var textKey = edge ? 'devswarm_act.nag_edge_text' : 'devswarm_act.nag_digest_text';
   if (stuck) {
     // advise first, then order once the advice was ignored s.stuckOrderAfter times at this HEAD (n.cycles counts the nags sent at it)

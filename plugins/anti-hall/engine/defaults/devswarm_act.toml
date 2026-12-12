@@ -540,8 +540,12 @@ doc = "Nag messages waiting for the Primary's next prompt (the realtime advisory
 value = "dsact.nag.pending"
 
 [devswarm_act.nag_hint]
-doc = "The one-command archive hint appended to a nag. Placeholder: {id}."
-value = "archive it: ah-engine workspace archive --id {id}"
+doc = "The command that closes a DevSwarm workspace, named in a nag: the guarded mesh archive, which refuses unsaved work. Placeholder: {id}."
+value = "~/.anti-hall/ah-engine/bin/ah-engine mesh archive {id}"
+
+[devswarm_act.nag_hint_checkout]
+doc = "The same on a host whose close removes the checkout (Orca): the engine checks it and saves its ignored files first. Placeholder: {id}."
+value = "ah-engine workspace archive --id {id}"
 
 [devswarm_act.nag_edge_text]
 doc = "Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}."

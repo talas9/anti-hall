@@ -632,6 +632,13 @@ fn arch_error(id: &str, error: &str) -> Answer {
     answer(2, o.done())
 }
 
+/// Whether the archive of workspace `id` at `wt` would be refused for unsaved work now: an order to archive it is given only when it is not.
+pub fn refuses(settings: &crate::checks::git::util::Settings, id: &str, wt: &str) -> bool {
+    let ignore = crate::dsact::settings::resolve(settings, defaults::raw("devswarm_cli.ar_set_ignore_submodule_drift")).as_bool() != Some(false);
+    let desc = OVal::parse(&serde_json::json!({text("mesh_write.field_worktree_path"): wt}).to_string());
+    unsafe_work(ignore, id, desc.as_ref(), None).0.is_some()
+}
+
 /// #876: the refusal of an archive whose worktree still holds uncommitted changes or commits no origin ref has. `None` when the check is
 /// off (`devswarm_cli.archive_work_guard`), the worktree is gone (nothing is lost) or it holds nothing unsaved. A worktree git cannot
 /// read is refused too: the archive cannot prove nothing is lost.

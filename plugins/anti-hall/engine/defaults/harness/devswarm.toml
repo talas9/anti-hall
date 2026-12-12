@@ -66,6 +66,8 @@ lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> l
 target = "{id}"
 argv = ["workspace", "archive", "{id}"]               # devswarm_act.argv_archive
 min_version = "2.5.3"                                 # devswarm_act.verbs archive:2.5.3
+# UNVERIFIED: whether hivecontrol deletes the checkout. `workspace archive` therefore never calls it bare: the mesh verb checks for unsaved work.
+route = "~/.anti-hall/ah-engine/bin/ah-engine mesh archive {id}"
 
 [ops."workspace.delete"]
 target = "{id}"

@@ -1237,6 +1237,15 @@ function ownOrcaCheck(command, cliName, toks, harness) {
   return !!session && terminal === ah.cfg('harness.mailbox_session_prefix') + session;
 }
 
+// The workspace a matched command names, written so it can be pasted into the command of its block ('' = it names none we can read).
+function hostGuardArg(toks, own) {
+  let v = '';
+  toks.forEach((t, i) => own.arg_flags.forEach((f) => { if (t === f) v = toks[i + 1] || ''; else if (t.startsWith(f + '=')) v = t.slice(f.length + 1); }));
+  if (!v || v[0] === '-' || /[$`'\n]/.test(v)) return '';
+  for (const r of own.arg_map) v = v.replace(new RegExp(r[0]), r[1]);
+  return new RegExp(own.arg_bare).test(v) ? v : "'" + v + "'";
+}
+
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
@@ -1264,7 +1273,9 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
             if (kind === 'consuming_read' && entry === 'orchestration check' && d === 0 && cand.idx === 0
               && guarded(() => ownOrcaCheck(command, basename(all[0]), toks, harness))) continue;
-            return { kind, entry, flagged: m.flags.length > 0 };
+            const own = ah.cfg('command.hostcmd_entry_msgs')[entry];
+            const hit = { kind, entry, flagged: m.flags.length > 0 };
+            return own && own.arg_flags ? Object.assign(hit, { arg: hostGuardArg(toks, own) }) : hit;
           }
         }
       }
@@ -1312,7 +1323,7 @@ function buildHostCommandReason(hit) {
         ? [ah.cfg('command.msg_hostcmd_interrupt_what'), ah.cfg('command.msg_hostcmd_interrupt_why'), ah.cfg('command.msg_hostcmd_interrupt_instead')]
         : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
   const own = hit.kind === 'destructive' ? ah.cfg('command.hostcmd_entry_msgs')[hit.entry] : undefined;
-  if (own && typeof own === 'object') { t[0] = own.what || t[0]; t[1] = own.why || t[1]; t[2] = own.instead || t[2]; }
+  if (own && typeof own === 'object') { t[0] = own.what || t[0]; t[1] = own.why || t[1]; t[2] = own.arg_flags && !hit.arg ? own.instead_none : own.instead ? own.instead.split('{arg}').join(hit.arg || '') : t[2]; }
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
     what: t[0].replace('{cmd}', hit.entry),

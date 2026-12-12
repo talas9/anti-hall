@@ -240,7 +240,7 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
         };
         args.insert(arg.clone(), resolved);
     }
-    let retirement = match op.retire.as_ref().map(|policy| super::retire::prepare(h, table, req, runner, depth, policy)) {
+    let mut retirement = match op.retire.as_ref().map(|policy| super::retire::prepare(h, table, req, runner, depth, policy)) {
         Some(Ok(retirement)) => {
             args.insert(defaults::text("harness.retire_id_arg").into(), retirement.selector.clone());
             Some(retirement)
@@ -273,8 +273,8 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
             };
         }
     }
-    if let Some(retirement) = &retirement
-        && let Err(why) = retirement.record(defaults::text("harness.retire_pending"))
+    if let Some(retirement) = &mut retirement
+        && let Err(why) = retirement.record(defaults::text("harness.retire_pending")).and_then(|()| retirement.set_aside())
     {
         return err(ErrorKind::Refused, why);
     }
@@ -338,7 +338,14 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
     }
     if let Some(retirement) = retirement {
         let state = if kind.is_none() { defaults::text("harness.retire_removed") } else { defaults::text("harness.retire_in_doubt") };
-        if let Err(why) = retirement.record(state) {
+        let recorded = retirement.record(state);
+        let notes = retirement.finish(kind.is_none(), kind.is_some() && (res.timed_out || res.signal.is_some()));
+        if kind.is_some() {
+            out.detail = std::iter::once(std::mem::take(&mut out.detail)).chain(notes).collect::<Vec<_>>().join("\n");
+        } else {
+            out.warnings.extend(notes);
+        }
+        if let Err(why) = recorded {
             return Outcome { ok: false, kind: Some(ErrorKind::InDoubt), detail: why, ..out };
         }
     }

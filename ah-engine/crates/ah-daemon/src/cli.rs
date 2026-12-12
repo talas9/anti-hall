@@ -106,8 +106,11 @@ fn handlers() -> &'static [(&'static str, Handler)] {
 
 /// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).
 fn cmd_workspace(p: &Parsed) -> i32 {
+    if p.rest.first().map(String::as_str) == Some(defaults::text("workspace.orders_verb")) {
+        return crate::agents::closing::run_cmd(p.json);
+    }
     let func = defaults::text("harness.record_derive_fn");
-    crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input))
+    crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input), &crate::agents::closing::at_work)
 }
 
 /// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).
