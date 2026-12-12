@@ -109,11 +109,11 @@ pub fn create(home: &Path, env: &Env, rec: &Record, made: &Created) -> std::io::
     }
     let own = |p: &str| if p.starts_with('/') { ident::realpath(p) } else { None };
     let cwd = own(&rec.cwd).filter(|c| Some(c) == own(&made.path).as_ref()).ok_or_else(|| refused("cm.msg_record_not_created", rec))?;
-    let ctx = ident::resolve_context(&cwd, true).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let ctx = ident::resolve_context(&cwd, true).map_err(|e| std::io::Error::other(e.0))?;
     if ctx.worktree_root.as_deref() != Some(cwd.as_str()) {
         return Err(refused("cm.msg_record_not_root", rec));
     }
-    let primary = ident::is_primary_by_checkout(&cwd, ctx.main_worktree.as_deref(), home, env).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let primary = ident::is_primary_by_checkout(&cwd, ctx.main_worktree.as_deref(), home, env).map_err(|e| std::io::Error::other(e.0))?;
     if primary {
         return Err(refused("cm.msg_record_primary", rec));
     }

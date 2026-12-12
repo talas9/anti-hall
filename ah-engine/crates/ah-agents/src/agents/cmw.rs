@@ -411,8 +411,8 @@ pub fn send(id: &str, text: &str) -> Result<Value, String> {
 }
 
 /// The pids of the processes still running the worker's session.
-fn session_pids(ctx: &Ctx, session_uuid: &str) -> Vec<i64> {
-    let runner = crate::dsact::runner::System::default();
+fn session_pids(session_uuid: &str) -> Vec<i64> {
+    let runner = crate::dsact::runner::System::configured();
     crate::dssup::kill::session_pids(&runner, session_uuid)
 }
 
@@ -435,10 +435,10 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
     match closed {
         Ok(_) => {
             let deadline = crate::health::now_ms().saturating_add(defaults::num("cm.stop_confirm_ms"));
-            let mut left = session_pids(ctx, &rec.session_uuid);
+            let mut left = session_pids(&rec.session_uuid);
             while !left.is_empty() && crate::health::now_ms() < deadline {
                 std::thread::sleep(Duration::from_millis(defaults::num("cm.poll_ms")));
-                left = session_pids(ctx, &rec.session_uuid);
+                left = session_pids(&rec.session_uuid);
             }
             if !left.is_empty() {
                 return Ok(json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": left, "detail": defaults::text("cm.msg_still_running")}));
@@ -454,7 +454,7 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
                 Ok((seq, _)) => (Some(seq), defaults::render("cm.msg_needs_owner", &[("id", &id), ("why", &why)])),
                 Err((_, e)) => (None, defaults::render("cm.msg_needs_owner", &[("id", &id), ("why", &format!("{why}; {e}"))])),
             };
-            Ok(json!({"id": id, "state": rec.state, "terminal_closed": false, "still_running": session_pids(ctx, &rec.session_uuid), "stop_request_seq": seq, "detail": detail}))
+            Ok(json!({"id": id, "state": rec.state, "terminal_closed": false, "still_running": session_pids(&rec.session_uuid), "stop_request_seq": seq, "detail": detail}))
         }
     }
 }
