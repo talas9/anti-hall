@@ -493,7 +493,7 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
 /// `ah-engine agents spawn --code-mode ...`.
 pub fn run_spawn(p: &Parsed) -> i32 {
     let done = parse_spawn(&p.rest).and_then(|ask| spawn(&Ctx::current()?, &ask));
-    let target = done.as_ref().ok().and_then(|v| v.get("id").as_str()).unwrap_or_default().to_string();
+    let target = done.as_ref().ok().and_then(|v| v.get("id").and_then(Value::as_str)).unwrap_or_default().to_string();
     crate::obs::actproc::finish(p, "agent", "spawn", &target, false, done)
 }
 

@@ -23,6 +23,7 @@ What the guards check and how to read a block.
 - `context-pct-writer`: UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's...
 - `fresh-pretool`: PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356)
 - `workspace-reuse-guard`: Holds a send that carries new work to a workspace whose task is done and merged (or archived);...
+- `cm-worker-role`: SessionStart: gives a Code Mode worker its instructions
 
 ## Switches
 

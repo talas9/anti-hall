@@ -875,7 +875,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7417	7f41edcc08d522ba0c78bccbbd92b25b66885805d608e88a3cdc50e9d1ff44c0
+channel_ratchet.toml	7473	afde7f7169c6930133f9d3bc1284c9b96810d4ccddc4035c51485f349ba1080a
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -923,6 +923,7 @@ value = [
 doc = "Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test."
 value = [
   { check = "advisor-guard", event = "PostToolUse" },
+  { check = "cm-worker-role", event = "SessionStart" },
   { check = "advisor-guard", event = "PostToolUseFailure" },
   { check = "advisor-guard", event = "PreToolUse" },
   { check = "advisor-guard", event = "Stop" },
@@ -1571,7 +1572,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	12356	9cbdccbf59a9bb8eb9361bc20392aa6289381ca5ad0369aee8f74978afecbdaf
+cm_workers.toml	12866	97d7309523d12505d3413cbf9156d50ebaddb6c4fadc046b3b6880270b23ea44
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -1825,15 +1826,15 @@ value = "unknown flag {flag}; see: ah-engine agents spawn --code-mode"
 doc = "A --name or --model value that may not be used. {what}, {value}."
 value = "{what} {value} has characters that may not go into a worker's command line"
 
-[cm.msg_not_in_orca]
+[cm.msg_not_in_host]
 doc = "Refusal when the caller is not served by Orca."
 value = "Code Mode workers need Orca: run this from a session inside Orca (the built-in terminal is not available yet)"
 
-[cm.msg_orca_down]
+[cm.msg_host_down]
 doc = "Refusal when Orca does not answer as running."
 value = "Orca is not running or its runtime cannot be reached; start Orca and retry"
 
-[cm.msg_orca]
+[cm.msg_host_error]
 doc = "A failed Orca call. {op}, {error}."
 value = "orca {op} failed: {error}"
 
@@ -1912,6 +1913,18 @@ value = "failed: {error}"
 [cm.permission_mode_setting]
 doc = "cm.permissionMode: the --permission-mode new Code Mode workers start with. Read from settings only: no flag of the command and no environment variable, so an agent cannot choose it."
 value = { section = "cm", key = "permissionMode", type = "enum", values = ["auto", "default", "acceptEdits", "plan", "bypassPermissions"], aliases = [], option = "", default = "auto" }
+
+[cm.engine_timeout_ms]
+doc = "How long one of the engine's own commands run by spawn or send may take (milliseconds)."
+value = 60000
+
+[cm.mesh_register_argv]
+doc = "The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}."
+value = ["mesh", "register", "{id}", "--worktree", "{path}", "--session", "{session}"]
+
+[cm.msg_no_identity]
+doc = "The host named no workspace identity for the new checkout."
+value = "no workspace identity"
 |AH-END
 |AH-ENTRY-0
 codex_handover.toml	36259	e3614ebdc5412f0fc290b87c5f0ede9dd438575ee49176906db844a7d3bae290
