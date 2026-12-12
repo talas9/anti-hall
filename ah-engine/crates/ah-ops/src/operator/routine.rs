@@ -1584,6 +1584,20 @@ pub fn handoff_release(p: &Parsed) -> Option<crate::handoff::Release> {
     (lock.is_some() || stage.is_some()).then(|| crate::handoff::Release { lock, holder: holder.to_string(), token, stage })
 }
 
+/// `update --from-local <dir>` without `--rollback`, decided from the words alone: an install of a local build.
+pub fn is_local_install(p: &Parsed) -> bool {
+    let UndoWords { verb, rollback, .. } = undo_words();
+    p.command == verb && !p.rest.iter().any(|a| a == rollback) && p.rest.iter().any(|a| a == handoff_words().from_local)
+}
+
+/// [`is_local_install`] that may start on a plugin older than this engine. A new engine meets the installed plugin's defaults before
+/// the tree it installs is read, and the installed plugin lacks the keys of the release being deployed, so a strict start-up would stop
+/// it before the install could switch to the tree's defaults ([`defaults::init_older`]). Not when the caller named a plugin root (a
+/// flag or the engine's variable): that choice is final and stays strict.
+pub fn installs_a_local_tree(p: &Parsed) -> bool {
+    is_local_install(p) && crate::bootstrap::explicit_root().is_none()
+}
+
 /// T-360: `update --rollback --deploy-dir <dir>` naming a directory that does not exist has nothing to undo: the install it names
 /// never created its saved copy, so no live file changed. Decided from the words alone, BEFORE the settings load: an engine that
 /// cannot load the plugin's settings must still answer the updater's rollback with success instead of a false restore failure.
@@ -1787,9 +1801,14 @@ impl Run {
     /// after taking the lock, so a leftover from before the lock proves nothing.
     fn scratch_of(&self, parent: u32) -> bool {
         let dir = self.state.join(format!("{}{parent}", defaults::text("updater.tmp_prefix")));
-        let modified =
-            |p: &Path| std::fs::symlink_metadata(p).and_then(|m| if m.is_dir() { m.modified() } else { Err(std::io::ErrorKind::NotADirectory.into()) });
-        matches!((modified(&dir), modified(&self.lock)), (Ok(made), Ok(lock)) if made >= lock)
+        // the time a directory was MADE, not last written: the legacy updater keeps writing into its scratch directory after a second
+        // updater took its lock as stale, and those writes must not make the old run look as if it began under the new lock. Where the
+        // platform records no creation time the modification time stands in (the pre-existing, weaker proof).
+        let made = |p: &Path| {
+            std::fs::symlink_metadata(p)
+                .and_then(|m| if m.is_dir() { m.created().or_else(|_| m.modified()) } else { Err(std::io::ErrorKind::NotADirectory.into()) })
+        };
+        matches!((made(&dir), made(&self.lock)), (Ok(made), Ok(lock)) if made >= lock)
     }
 
     /// Hold the lock for a changing run: the caller's (`--lock-held`, which must name it exactly, or proven by
@@ -3332,6 +3351,20 @@ mod tests {
         std::fs::File::open(&scratch).unwrap().set_modified(before).unwrap();
         assert!(run.lock(&plain, PARENT, &alive, &|_| false).is_err(), "a scratch directory left from before the lock proves nothing");
         std::fs::remove_dir(&scratch).unwrap();
+        // #1428: a legacy updater whose lock was taken over as stale keeps writing into the scratch directory it made BEFORE the new
+        // lock: the write moves the directory's modification time past the lock's, but it was not made under it
+        std::fs::create_dir(&scratch).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::remove_dir(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(scratch.join("late.out"), "x").unwrap();
+        assert!(
+            std::fs::metadata(&scratch).unwrap().modified().unwrap() >= std::fs::metadata(&lock).unwrap().modified().unwrap(),
+            "the premise: the late write moved the scratch directory's modification time past the lock's"
+        );
+        assert!(run.lock(&plain, PARENT, &alive, &|_| false).is_err(), "a scratch directory made before the lock proves nothing, however late it was written");
+        std::fs::remove_dir_all(&scratch).unwrap();
         std::fs::write(lock.join(t("routine.lock_token_file")), format!("{} 7", PARENT + 1)).unwrap();
         assert!(run.lock(&plain, PARENT, &alive, &|_| true).is_err(), "a holder file naming another pid: refused, even for a thin client");
         assert!(run.lock(&mine, PARENT, &alive, &|_| false).is_err(), "and no path proof overrides it");

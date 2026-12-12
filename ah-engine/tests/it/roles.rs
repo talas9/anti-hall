@@ -1716,6 +1716,15 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
         assert_eq!(code, 77, "{argv:?} {extra:?}: {out} {err}");
         assert!(err.contains("owner-level verb") || err.contains("unresolved"), "{argv:?}: refused by the installed file's lock: {err}");
     }
+    // the install verb itself: an agent that names a hostile tree to install (`update --from-local <copy> --tree <copy>`, the copy's own
+    // roles and Orca file read as shipped) changes nothing about who counts as owner: the installed file still judges the call, so it
+    // is refused before the tree is read, with or without the plugin-root variable also naming the copy
+    let install_tree = ["update", "--from-local", attacker_s.as_str(), "--tree", attacker_s.as_str()];
+    for extra in [vec![], vec![("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]] {
+        let (code, out, err) = run(&install_tree, &[&agent[..], &extra[..]].concat(), "");
+        assert_eq!(code, 77, "{extra:?}: a hostile tree does not change the owner: {out} {err}");
+        assert!(err.contains("owner-level verb") || err.contains("unresolved"), "refused by the installed file's lock: {err}");
+    }
     // round 7: a planted record (it names the copy while the host hook settings still name the installed plugin) is never trusted,
     // and the copy is not the live hook root either: the gate fails closed
     let rec = state.join(ah_engine::bootstrap::INSTALL_FILE);

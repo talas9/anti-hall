@@ -3643,6 +3643,17 @@ mod tests {
         assert_eq!(ctl(&["--limit"]), refused, "another call");
         assert_eq!(ctl(&["--owner-force"]), granted);
         assert_eq!(ctl(&["--owner-force"]), refused, "one shot");
+        // an owner approval is used up by one attempt, a failed one too: no message to the daemon (the settle/refund words of an earlier
+        // build, from any process under the same harness) brings a used grant back, for this call or any other
+        prompt("please update the engine");
+        assert!(crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"));
+        assert_eq!(ctl(&["--owner-force"]), granted);
+        for op in ["refund", "commit"] {
+            let body = serde_json::json!({"op": op, "verb": "update", "args": [], "session": "", "cwd": "/"});
+            let req = format!("CTL owner-force-settle {body}\n");
+            let _ = handle_request(req.as_bytes(), &sh);
+            assert_eq!(ctl(&["--owner-force"]), refused, "a {op} message revived a used grant");
+        }
         crate::ownerforce::set_anchor_override(None);
         crate::ownerforce::set_nested_override(None);
     }

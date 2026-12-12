@@ -487,6 +487,21 @@ pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bo
             crate::metrics::bump("role_gate_installed_root", &[("outcome", "swapped")]);
             judged
         }
+        // the installed plugin is older than this build (a release that adds a setting is being deployed): it is read as the older
+        // release it is, never judged on whatever the active settings are (a plugin-root flag or variable can point those at a tree the
+        // caller chose); when even that read fails the call is refused
+        Err(e) if e.code == "missing_key" => {
+            match defaults::with_root_older(&root, crate::bootstrap::owner_lkg_dir().as_deref(), || gate_on(verb, args, consume, proven, Trust::Installed)) {
+                Ok(judged) => {
+                    crate::metrics::bump("role_gate_installed_root", &[("outcome", "swapped_older")]);
+                    judged
+                }
+                Err(_) => {
+                    crate::metrics::bump("role_gate_installed_root", &[("outcome", "older_load_failed")]);
+                    Err(((defaults::num("roles.refuse_exit") as i32).max(1), defaults::text("msg.role_gate_installed_unreadable").to_string()))
+                }
+            }
+        }
         Err(_) => {
             crate::metrics::bump("role_gate_installed_root", &[("outcome", "load_failed")]);
             gate_on(verb, args, consume, proven, Trust::Untrusted)

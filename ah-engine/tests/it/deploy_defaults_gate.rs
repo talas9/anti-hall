@@ -9,7 +9,7 @@ fn plugin_src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(crate) fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
         let (p, q) = (e.path(), to.join(e.file_name()));
@@ -21,18 +21,18 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-struct Lab {
-    top: PathBuf,
+pub(crate) struct Lab {
+    pub(crate) top: PathBuf,
     /// The target plugin root the routine installs into.
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     /// The installed engine the routine must leave alone when it rejects.
-    live: PathBuf,
-    state: PathBuf,
+    pub(crate) live: PathBuf,
+    pub(crate) state: PathBuf,
 }
 
 const SENTINEL: &[u8] = b"previous install, must stay byte-identical";
 
-fn lab(tag: &str) -> Lab {
+pub(crate) fn lab(tag: &str) -> Lab {
     let top = crate::common::testtmp::path(format!("ah-deploy-gate-{}-{tag}", std::process::id()));
     std::fs::remove_dir_all(&top).ok();
     let (root, state) = (top.join("root"), top.join("state"));
@@ -90,14 +90,29 @@ fn assert_previous_install_intact(l: &Lab) {
 }
 
 /// The first `[key]` table of `file` removed, from the edited and the pristine copy alike: a plugin of an older release.
-fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
+pub(crate) fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
+    drop_keys_everywhere(l, &[(file, key)]);
+}
+
+/// [`drop_key_everywhere`] for several `(file, key)` pairs: every text is read before the pristine bundles are removed (they are gone
+/// after the first removal).
+pub(crate) fn drop_keys_everywhere(l: &Lab, pairs: &[(&str, &str)]) {
+    let mut files: Vec<(&str, &str, String)> = Vec::new();
     for d in ["engine/defaults", "engine/defaults.pristine"] {
-        let p = l.root.join(d).join(file);
-        let text = crate::common::defaults_text(&l.root, d, file);
-        let head = format!("[{key}]");
-        let start = text.find(&head).unwrap_or_else(|| panic!("{key} not in {file}"));
-        let end = text[start + head.len()..].find("\n[").map_or(text.len(), |i| start + head.len() + i + 1);
-        std::fs::write(&p, format!("{}{}", &text[..start], &text[end..])).unwrap();
+        for (file, _) in pairs {
+            if !files.iter().any(|(fd, ff, _)| fd == &d && ff == file) {
+                files.push((d, file, crate::common::defaults_text(&l.root, d, file)));
+            }
+        }
+    }
+    for (d, file, text) in &mut files {
+        for (_, key) in pairs.iter().filter(|(f, _)| f == file) {
+            let head = format!("[{key}]");
+            let start = text.find(&head).unwrap_or_else(|| panic!("{key} not in {file}"));
+            let end = text[start + head.len()..].find("\n[").map_or(text.len(), |i| start + head.len() + i + 1);
+            *text = format!("{}{}", &text[..start], &text[end..]);
+        }
+        std::fs::write(l.root.join(*d).join(file), text.as_str()).unwrap();
     }
     crate::common::remove_pristine_bundles(&l.root);
 }

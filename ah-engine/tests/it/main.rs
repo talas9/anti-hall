@@ -40,6 +40,7 @@ mod shipped_state_dir;
 mod tasks_cache;
 mod transcript_support;
 mod uncommitted_task_nudge;
+mod update_older_plugin;
 
 mod agent_cli;
 mod agent_scan_kept;
