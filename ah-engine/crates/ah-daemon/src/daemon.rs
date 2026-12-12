@@ -3584,6 +3584,30 @@ mod tests {
         sh.reload_config();
         assert!(crate::memstat::measure_enabled(), "diagnostics.check_mem is true in the shipped defaults");
     }
+    /// Through `serve_conn`: a control request publishes its verb (never its arguments) for the watchdog's stuck line, and writes it to
+    /// the per-request memory log, so a stuck worker and a memory spike both name the verb that caused them.
+    #[test]
+    fn a_control_request_names_its_verb_in_the_stuck_line_and_the_memory_log() {
+        use std::io::Write;
+        crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the read below fails with the missing line
+        let sh = shared();
+        let slot = Arc::new(Mutex::new(crate::deadline::Doing::default()));
+        crate::deadline::set_doing(slot.clone());
+        let since = health::now_ms();
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.write_all(b"CTL ping secret=abc\n").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        serve_conn(server, &sh, Duration::ZERO, 0);
+        let doing = slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let line = stuck_detail(0, &doing, 9000);
+        assert!(line.contains("CTL ping") && !line.contains("secret"), "the stuck line names the verb only: {line}");
+        let text = std::fs::read_to_string(crate::paths::dir().join(defaults::text("files.mem_log"))).unwrap_or_default();
+        let logged = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .any(|v| v["verb"] == "ping" && v["kind"] == "CTL" && v["ts"].as_u64().is_some_and(|t| t >= since));
+        assert!(logged && !text.contains("secret"), "the memory log line carries the verb and no argument: {text}");
+    }
     /// A legacy client (no ack) that gave up and closed the connection while its request sat in the queue is dropped by the
     /// worker without a single check; one that only shut down its write side (every legacy client does) is still served.
     #[test]
