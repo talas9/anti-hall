@@ -1698,7 +1698,7 @@ var laneWaste = {
         // a wrapper inside a loop bounds one iteration only, so it does not count
         var ownOk = !segs[s].inLoop;
         var det = laneWaste.segDetach(segs[s], pre, words, depth);
-        out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det, next: segs[s].next });
+        out.push({ words: words, raws: segs[s].raws.slice(at), inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det, next: segs[s].next });
         // `eval 'script'` runs its words as a script: read it like `sh -c`, the eval word standing for the shell
         if (ah.cfg('lane_waste.eval_words').indexOf(shellScan.basename(words[0])) >= 0 && words.length > 1) {
           var ev = laneWaste.commands(words.slice(1).join(' '), depth + 1);
@@ -2387,14 +2387,15 @@ var RX138 = /^(\s*cd\s+[^;&|\n]+?)\s*;/;
 var wideWalk = {
   // The limit (a number) of `words` (words[0] the command) per `spec`, or null when it carries none or any word is not allow-listed.
   // The last depth flag wins, as the tools do. A depth value that is not a plain number is no limit.
-  depth: function (words, spec) {
+  depth: function (words, spec, raws) {
     var depthFlags = spec.depth_flags, safe = spec.safe_flags, n = words.length, last = null, seenFlag = false, i, j;
     if (!depthFlags || depthFlags.length === 0 || !safe) return null;
     var numRe = ah.cfg('wide_search.depth_value_re'), exprStart = ah.cfg('wide_search.expr_start');
     for (i = 1; i < n; i++) {
       var w = words[i];
       // a redirection (`>/dev/null`, `2>&1`, or `>` with its target word next) is no argument of the search
-      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', w)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', w)) i++; continue; }
+      var rw = raws && typeof raws[i] === 'string' ? raws[i] : w; // a redirection is read as written: a quoted `>` is a plain word
+      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', rw)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', rw)) i++; continue; }
       if (w.charAt(0) !== '-' || w.length < 2) {
         // a positional: a pattern or a path; a find-style command takes none after its expression starts
         if (spec.style === 'paths-first' && (seenFlag || exprStart.indexOf(w) >= 0)) return null;
@@ -2421,13 +2422,14 @@ var wideWalk = {
   // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, or the command runs
   // another command (wide_search.depth_any_blocked_flags: -exec ... could walk anywhere). The words that follow a flag of
   // wide_search.depth_any_value_flags are values, never flags.
-  depthAny: function (words, spec) {
+  depthAny: function (words, spec, raws) {
     var depthFlags = spec.depth_flags, n = words.length, last = null, i, j;
     if (spec.style !== 'paths-first' || !depthFlags || depthFlags.length === 0) return null;
     var numRe = ah.cfg('wide_search.depth_value_re'), blocked = ah.cfg('wide_search.depth_any_blocked_flags'), valued = ah.cfg('wide_search.depth_any_value_flags');
     for (i = 1; i < n; i++) {
       var w = words[i];
-      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', w)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', w)) i++; continue; }
+      var rw = raws && typeof raws[i] === 'string' ? raws[i] : w; // a redirection is read as written: a quoted `>` is a plain word
+      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', rw)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', rw)) i++; continue; }
       if (blocked.indexOf(w) >= 0) return null;
       if (depthFlags.indexOf(w) >= 0) {
         if (i + 1 >= n) return null;

@@ -944,17 +944,25 @@ function opDone(payload) {
 function opRecheck(payload) {
   var args = payload.args || [], id = typeof args[1] === 'string' ? args[1] : '', ans = ah.cfg('auto_rotate.recheck_answers'), why = ah.cfg('auto_rotate.recheck_why');
   function out(decision, reason, extra) { return hhOut(0, JSON.stringify(Object.assign({ decision: ans[decision], reason: why[reason] }, extra || {})) + '\n'); }
+  // run by the auto_rotate job alone: the job's call carries the marker field, the command line never does (it builds its own payload)
+  if (payload[ah.cfg('auto_rotate.recheck_caller_field')] !== true) return hhOut(1, '', ah.cfg('auto_rotate.msg_recheck_internal') + '\n');
   if (!ah.settings.bool('auto_rotate.set_recheck') || !ah.settings.bool('auto_rotate.set_enabled')) return out('wait', 'off');
   var rec = ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? cb.readObj(cb.rotFile('auto_rotate.recheck_prefix', id)) : null;
   if (rec === null || rec.chatId !== id || typeof rec.sessionId !== 'string' || rec.sessionId === '' || typeof rec.cwd !== 'string' || !ah.path.isAbsolute(rec.cwd) || typeof rec.transcript !== 'string' || !ah.path.isAbsolute(rec.transcript)) return out('end', 'invalid');
   var p = { session_id: rec.sessionId, cwd: rec.cwd, transcript_path: rec.transcript }, tag = cb.sessionTag(p), latch = tag ? cb.readLatch(tag) : {}, now = ah.clock.now();
   var h = cb.savedHandover(p, latch);
   if (h === null) return out('wait', 'no_handover');
+  // one written a moment ago may still be growing: the job asks for the clear only from a quiet file (the executor checks again before it sends)
+  if (now - h.mtimeMs < ah.cfgNum('auto_rotate.handover_quiet_ms')) return out('wait', 'writing');
   var lines = ah.fs.tailLines(rec.transcript, cb.n('ctxbudget.tail_bytes'), false);
-  if (cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd) !== true && rec.pastHard !== true) return out('wait', 'overtaken');
-  var kinds = ah.cfg('auto_rotate.watch_kinds'), scan = ah.transcript.agents(rec.transcript), wait = ah.cfgNum('auto_rotate.agent_wait_ms');
-  var rows = (scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
-  var hold = rows.length > 0 ? wait : !scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
+  // only work KNOWN to have followed the handover may pass it past the hard stop; an unreadable transcript leaves it unknown, and that waits
+  var fresh = cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd);
+  if (fresh !== true && !(fresh === false && rec.pastHard === true)) return out('wait', 'overtaken');
+  // the host's own list of background work, as the Stop check kept it in the record, decides where it was given; else the transcript is scanned
+  var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = ah.cfgNum('auto_rotate.agent_wait_ms');
+  var kinds = ah.cfg(host !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), scan = host !== null ? null : ah.transcript.agents(rec.transcript);
+  var rows = (host !== null ? host : scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
+  var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
   if (rec.pastClear !== true && hold > 0 && now - (typeof rec.writtenAt === 'number' ? rec.writtenAt : now) < hold) return out('wait', 'agents');
   var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
   if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role)) return out('wait', 'unwritten');

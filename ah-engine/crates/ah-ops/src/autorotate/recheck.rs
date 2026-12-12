@@ -7,7 +7,7 @@
 //! already under way, is the chat idle and quiet. For a chat that passes, the plugin script (`handovers recheck`, the same finder,
 //! freshness and agent hold as the Stop check) finds the session's own handover and, when it is current, writes the normal request;
 //! the existing path of the job does the rest. A record is never edited here: the job's notes (looked at, ended and why) are in
-//! `auto_rotate.recheck_state_file`. Nothing is deleted.
+//! one file per chat (`auto_rotate.recheck_note_prefix`). Nothing is deleted.
 use super::*;
 
 /// `(chat id, record path)` of every recheck record.
@@ -29,27 +29,39 @@ fn num_of(m: &Map<String, Value>, key: &str) -> Option<f64> {
 }
 
 /// What the job's notes say of one chat: `(last looked at, write time of the record that ended)`.
-fn noted(state: &Map<String, Value>, id: &str) -> (Option<f64>, Option<f64>) {
-    let n = state.get(id).and_then(Value::as_object);
+fn noted(dir: &Path, state: &Map<String, Value>, id: &str) -> (Option<f64>, Option<f64>) {
+    let note = read_object(&dir.join(file_name("auto_rotate.recheck_note_prefix", id)));
+    let n = note.as_ref().or_else(|| state.get(id).and_then(Value::as_object));
     (n.and_then(|n| num_of(n, "checkedAt")), n.and_then(|n| num_of(n, "endedFor")))
 }
 
-fn note(state: &mut Map<String, Value>, id: &str, checked: u64, ended: Option<(f64, String)>) {
-    let mut n = state.get(id).and_then(Value::as_object).cloned().unwrap_or_default();
+fn note(dir: &Path, id: &str, checked: u64, ended: Option<(f64, String)>) {
+    let mut n = Map::new();
     n.insert("checkedAt".into(), json!(checked));
     if let Some((written, reason)) = ended {
         n.insert("endedFor".into(), json!(written));
         n.insert("endedWhy".into(), json!(reason));
     }
-    state.insert(id.to_string(), Value::Object(n));
+    let path = dir.join(file_name("auto_rotate.recheck_note_prefix", id));
+    crate::discard::harmless(write_file(&path, &Value::Object(n).to_string())); // keep: unwritten notes only repeat a look
+}
+
+/// `(written, ordered)`: the two times a usable record holds.
+fn times(path: &Path) -> Option<(f64, f64)> {
+    let r = read_object(path)?;
+    Some((num_of(&r, "writtenAt")?, num_of(&r, "orderedAt")?))
 }
 
 /// Whether some record is still to be looked at (the scheduler starts the job only then): not ended, past its interval, not aged out.
 pub(super) fn due(dir: &Path, now_ms: u64) -> bool {
     let state = read_object(&state_path(dir)).unwrap_or_default();
     record_files(dir).into_iter().any(|(id, path)| {
-        let Some(written) = read_object(&path).and_then(|r| num_of(&r, "writtenAt")) else { return false };
-        let (checked, ended) = noted(&state, &id);
+        // a record needs both times (the pass below skips one that lacks either) and ends once aged: neither is ever due
+        let Some((written, _)) = times(&path) else { return false };
+        if (now_ms as f64) - written > defaults::num("auto_rotate.recheck_max_age_ms") as f64 {
+            return false;
+        }
+        let (checked, ended) = noted(dir, &state, &id);
         ended != Some(written) && checked.is_none_or(|c| (now_ms as f64) - c >= defaults::num("auto_rotate.recheck_interval_ms") as f64)
     })
 }
@@ -92,7 +104,8 @@ enum Answer {
 }
 
 fn ask_script(id: &str, cwd: &str) -> Answer {
-    let payload = json!({"cwd": cwd, "args": [defaults::text("auto_rotate.recheck_verb"), id], "json": true});
+    // the marker field says the scheduler job calls it: the command line builds its own payload and never holds it
+    let payload = json!({"cwd": cwd, "args": [defaults::text("auto_rotate.recheck_verb"), id], "json": true, defaults::text("auto_rotate.recheck_caller_field"): true});
     let event = defaults::text("handovers.cli_event");
     let got = crate::script::run_forced(defaults::text("handovers.guard_name"), &payload, &Value::Null, event, &crate::reqenv::RequestEnv::capture());
     let Some(Some(crate::checks::Verdict::Exact(x))) = got else { return Answer::Wait };
@@ -109,7 +122,7 @@ fn ask_script(id: &str, cwd: &str) -> Answer {
 }
 
 /// Look at every due recheck record once; the ledger line `rechecked` for each request the script wrote.
-pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>, handled: &Map<String, Value>) -> Vec<Done> {
+pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>, handled: &Map<String, Value>, done_on: bool) -> Vec<Done> {
     let mut out = vec![];
     // the owner ends the context themselves: nothing is asked for, whatever a record says
     if method().is_none_or(|m| m.str_field("via").is_empty()) {
@@ -118,11 +131,11 @@ pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String
     let state_file = state_path(dir);
     let mut state = read_object(&state_file).unwrap_or_default();
     let (interval, slack) = (defaults::num("auto_rotate.recheck_interval_ms") as f64, defaults::num("auto_rotate.cancel_slack_ms") as f64);
-    let mut rows: Option<Option<Vec<Value>>> = None; // the live list, asked for once and only when a record gets that far
+    let mut rows: Option<Option<(Vec<Value>, bool)>> = None; // the live list (and whether the host cut it short), asked for once and only when a record gets that far
     for (id, path) in record_files(dir) {
         let Some(rec) = read_object(&path) else { continue };
         let (Some(written), Some(ordered)) = (num_of(&rec, "writtenAt"), num_of(&rec, "orderedAt")) else { continue };
-        let (checked, ended) = noted(&state, &id);
+        let (checked, ended) = noted(dir, &state, &id);
         if ended == Some(written) || checked.is_some_and(|c| (now_ms as f64) - c < interval) {
             continue;
         }
@@ -136,34 +149,37 @@ pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String
             marker_end(dir, &id, ordered)
         };
         if let Some(reason) = end {
-            note(&mut state, &id, now_ms, Some((written, reason)));
+            note(dir, &id, now_ms, Some((written, reason)));
             continue;
         }
-        note(&mut state, &id, now_ms, None); // looked at: the next look is one interval away, whatever follows
+        note(dir, &id, now_ms, None); // looked at: the next look is one interval away, whatever follows
         if under_way(dir, &id, handled, now_ms) {
             continue;
         }
         let list = rows.get_or_insert_with(|| {
             let l = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(&id, base_env), None, Caller::Agent);
-            l.call.ok.then_some(l.rows)
+            l.call.ok.then_some((l.rows, l.truncated))
         });
-        let Some(list) = list.as_ref() else { continue };
+        let Some((list, cut)) = list.as_ref() else { continue };
         let Some(row) = list.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id.as_str())) else {
-            note(&mut state, &id, now_ms, Some((written, why("gone"))));
+            if *cut {
+                continue; // a list the host cut short proves no absence: the next interval looks again
+            }
+            note(dir, &id, now_ms, Some((written, why("gone"))));
             continue;
         };
         if row.get("kind").and_then(Value::as_str) != Some(defaults::text("auto_rotate.chat_kind")) {
-            note(&mut state, &id, now_ms, Some((written, why("gone"))));
+            note(dir, &id, now_ms, Some((written, why("gone"))));
             continue;
         }
         let updated = row.get("updated_at").and_then(time_ms);
         if updated.is_some_and(|u| u > written + slack) {
-            note(&mut state, &id, now_ms, Some((written, why("moved"))));
+            note(dir, &id, now_ms, Some((written, why("moved"))));
             continue;
         }
         let idle = defaults::list("auto_rotate.idle_states").contains(&row.get("state").and_then(Value::as_str).unwrap_or_default());
         let quiet_for = defaults::num("auto_rotate.recheck_idle_ms") as f64;
-        let last_change = [t_mtime, updated, done_handover_mtime(dir, &rec)].into_iter().flatten().fold(0.0_f64, f64::max);
+        let last_change = [t_mtime, updated, done_on.then(|| done_handover_mtime(dir, &rec)).flatten()].into_iter().flatten().fold(0.0_f64, f64::max);
         if !idle || (now_ms as f64) - last_change < quiet_for {
             continue; // busy or not yet quiet: the next interval looks again
         }
@@ -174,10 +190,20 @@ pub(super) fn recheck(dir: &Path, now_ms: u64, base_env: &HashMap<String, String
                 record(dir, &d, written, now_ms);
                 out.push(d);
             }
-            Answer::End => note(&mut state, &id, now_ms, Some((written, why("invalid")))),
+            Answer::End => note(dir, &id, now_ms, Some((written, why("invalid")))),
             Answer::Wait => {}
         }
     }
+    // Only older installations have shared notes. Never add new entries to that bounded fallback.
+    if !state_file.exists() {
+        return out;
+    }
+    let live: std::collections::HashSet<String> = record_files(dir)
+        .into_iter()
+        .filter(|(_, path)| times(path).is_some_and(|(w, _)| (now_ms as f64) - w <= defaults::num("auto_rotate.recheck_max_age_ms") as f64))
+        .map(|(id, _)| id)
+        .collect();
+    state.retain(|id, _| live.contains(id));
     crate::discard::harmless(write_file(&state_file, &Value::Object(state).to_string())); // keep: unwritten notes only repeat a look
     out
 }

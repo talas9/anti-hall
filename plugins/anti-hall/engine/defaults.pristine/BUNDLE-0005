@@ -3670,7 +3670,7 @@ doc = "Whole daemon stderr message for the harmless duplicate startup."
 value = '^ah-engine daemon already running for socket .+; exiting(?: \(holder pid [^)]+\))?$'
 |AH-END
 |AH-ENTRY-0
-disk_watch.toml	13027	ad197c716e9535184b0997847733c6f17582a769208987769192c82321ade28c
+disk_watch.toml	13047	52198c9206af91e3c357f7d846d3efec3440322d63c03b0abecfd290e9c62b3d
 # ah-engine shipped defaults for the disk watch: a soft warning when the volumes Claude sessions write to run low on free space
 # (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It never deletes anything. At the critical floor a
 # PreToolUse advisory warns before heavy commands; blocking them is an opt-in setting.
@@ -3729,7 +3729,7 @@ value = { section = "diskWatch", key = "blockAtCritical", env = "ANTIHALL_DISK_W
 
 [disk_watch.heavy_command_re]
 doc = "Regular expression (JavaScript source, matched case-insensitively) of the commands that write a lot of data: the ones warned about or blocked at the critical level. It is matched against ONE executed command at a time, written as its program name (path removed, so `./gradlew` is `gradlew`) followed by its first judge_words words: the text of heredoc bodies, quoted arguments, notes and mail is never judged, and a wrapper (`nice`, `env`, `taskpolicy`, `sh -c`, `eval`) is read through. So it is anchored at the program."
-value = '^(cargo +(build|test|check|bench|install)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|git +(clone|worktree +add)|flutter +build|gradlew?( |$)|xcodebuild|docker +(build|pull)|make( |$)|cmake +--build|go +(build|test)|bundle +install|pod +install)'
+value = '^(cargo +(build|test|check|clippy|fmt|metadata|bench|install)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|git +(clone|worktree +add)|flutter +build|gradlew?( |$)|xcodebuild|docker +(build|pull)|make( |$)|cmake +--build|go +(build|test)|bundle +install|pod +install)'
 
 [disk_watch.judge_words]
 doc = "How many words after the program name of an executed command the disk watch reads (flags and the task or subcommand come first: `gradlew -q --no-daemon :app:compileDebugKotlin`); later words are never judged."

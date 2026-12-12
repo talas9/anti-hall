@@ -3352,7 +3352,7 @@ doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so fa
 value = "shed so far: {count}"
 |AH-END
 |AH-ENTRY-0
-workspace_reuse.toml	11731	8829c71a258dbf89f35717a29abfa7aac194c666506afe6911c76fff4a3b6dc1
+workspace_reuse.toml	11909	5efaec069bf1081825db007158a68975d6ad34d7aaba464f0b26b8c398cd0c50
 # ah-engine shipped defaults for the "workspace-reuse-guard" check (GH #1129): PreToolUse on Bash. A Primary never reuses a workspace
 # once its task is done: a send that carries new work to a workspace whose task is done and merged (or that is archived) is held, and
 # the order says to close it and start a fresh one. Consolidating related tasks into one workspace BEFORE it is done is allowed, a reply to
@@ -3497,6 +3497,10 @@ max = 10000
 [workspace_reuse.git_file]
 doc = "Name of the file or directory in a checkout that holds its git data."
 value = ".git"
+
+[workspace_reuse.git_logs_dir]
+doc = "Git directory containing the checkout and branch reflogs. Both must record the same commit action for a finished checkout."
+value = "logs"
 
 [workspace_reuse.git_head_file]
 doc = "Name of the file in a git directory that names the checked-out commit or branch."

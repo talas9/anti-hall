@@ -117,9 +117,9 @@ function decide(p, opts) {
       var root = wsResolve(paths[i], cwd, home);
       if (root === null || forbidden.indexOf(root) < 0 || allowed.indexOf(root) >= 0) continue;
       if (ah.settings.bool('wide_search.sw_depth_bound')) {
-        var depth = wideWalk.depth(words, specs[base]), limit = wsDepthMax(root);
+        var depth = wideWalk.depth(words, specs[base], cmds[c].raws), limit = wsDepthMax(root);
         // a find whose limit is at or below wide_search.depth_any_max walks next to nothing, whatever its other flags are (-exec excepted)
-        if (depth === null) { depth = wideWalk.depthAny(words, specs[base]); limit = Math.min(limit, ah.cfgNum('wide_search.depth_any_max')); }
+        if (depth === null) { depth = wideWalk.depthAny(words, specs[base], cmds[c].raws); limit = Math.min(limit, ah.cfgNum('wide_search.depth_any_max')); }
         if (depth !== null && depth <= limit) {
           try { ah.metric('wide_search_depth_bounded', ['cmd', base]); } catch (e) { /* counting never fails a hook */ }
           continue;
