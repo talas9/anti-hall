@@ -456,6 +456,8 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
                 json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": [], "detail": defaults::render("cm.msg_stopped", &[("path", &rec.cwd)])}),
             )
         }
+        // the owner's own close failed: that error is the answer, not a request to the owner
+        Err(failed) if owner => Err(failed),
         // not the owner: the worker is asked to finish, and the caller is told what only the owner can do
         Err((_, why)) => {
             let asked = deliver(ctx, &mut rec, defaults::text("cm.msg_stop_request"));

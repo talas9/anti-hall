@@ -172,7 +172,12 @@ fn spawn_starts_records_and_acknowledges_a_child_worker() {
 #[test]
 fn only_the_setting_chooses_the_permission_mode_and_flags_are_refused() {
     let w = World::new("mode");
-    for bad in [&["--permission-mode", "bypassPermissions"][..], &["--model", "sonnet --dangerously-skip-permissions"], &["--name", "a;touch x"]] {
+    for bad in [
+        &["--permission-mode", "bypassPermissions"][..],
+        &["--model", "sonnet --dangerously-skip-permissions"],
+        &["--model", "--dangerously-skip-permissions"],
+        &["--name", "a;touch x"],
+    ] {
         let argv: Vec<&str> = SPAWN.iter().chain(bad).copied().collect();
         let (code, out) = w.run(&argv);
         assert_eq!(code, 1, "{bad:?}: {out}");
@@ -229,6 +234,8 @@ fn send_types_the_message_and_an_agent_stop_does_not_close_the_terminal() {
     let file = result(&out)["result"]["file"].as_str().expect("a file").to_string();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), long);
     assert!(w.calls().contains(&file) && !w.calls().contains(&long), "the path is typed, not the whole text");
+    let (code, out) = w.run(&["agents", "stop", "not-a-worker", "--json"]);
+    assert_eq!(code, 1, "only a recorded worker can be stopped: {out}");
     let (code, out) = w.run(&["agents", "stop", &id, "--json"]);
     assert_eq!(code, 0, "{out}");
     let r = result(&out);
