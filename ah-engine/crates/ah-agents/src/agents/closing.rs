@@ -35,25 +35,15 @@ pub fn at_work(path: &str) -> Result<Option<String>, &'static str> {
 fn working_in(st: &State, path: &str) -> Option<String> {
     st.agents
         .values()
-        .find(|a| !a.cwd.is_empty() && Path::new(&a.cwd).starts_with(path) && signals::running(a))
+        .find(|a| !a.cwd.is_empty() && Path::new(&a.cwd).starts_with(path) && (signals::running(a) || codex_unfinished(a)))
         .map(|a| format!("{} {}", a.kind, if a.name.is_empty() { &a.id } else { &a.name }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[allow(clippy::unwrap_used)]
-    fn silent_running_agent_protects_checkout_until_finished() {
-        crate::defaults::init().unwrap();
-        let mut st = State::default();
-        let agent = crate::agents::Agent { cwd: "/work/sub".into(), kind: "subagent".into(), id: "task".into(), running: true, last_output_ms: 1, ..Default::default() };
-        st.agents.insert(agent.id.clone(), agent);
-        assert_eq!(working_in(&st, "/work").as_deref(), Some("subagent task"));
-        st.agents.values_mut().next().unwrap().finished = true;
-        assert_eq!(working_in(&st, "/work"), None);
-    }
+/// A Codex run that left no terminal record and whose process is not proven gone: a long silent build looks the same as a dead run, so for
+/// the close decision (never for general liveness) it counts as still at work. Proof of an end: a terminal record, the host calling it
+/// gone, or a known process that no longer exists.
+fn codex_unfinished(a: &crate::agents::Agent) -> bool {
+    a.kind == kind_name("codex") && !a.codex_terminal && !a.gone && !a.dead && !(a.pid != 0 && !crate::health::pid_alive(a.pid))
 }
 
 /// The hosts of this machine whose close removes a checkout, and how.
@@ -205,4 +195,40 @@ pub fn run_cmd(json_out: bool) -> i32 {
         done.iter().for_each(|r| println!("{r}"));
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn silent_running_agent_protects_checkout_until_finished() {
+        crate::defaults::init().unwrap();
+        let mut st = State::default();
+        let agent = crate::agents::Agent { cwd: "/work/sub".into(), kind: "subagent".into(), id: "task".into(), running: true, last_output_ms: 1, ..Default::default() };
+        st.agents.insert(agent.id.clone(), agent);
+        assert_eq!(working_in(&st, "/work").as_deref(), Some("subagent task"));
+        st.agents.values_mut().next().unwrap().finished = true;
+        assert_eq!(working_in(&st, "/work"), None);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn silent_codex_run_without_terminal_record_keeps_checkout() {
+        crate::defaults::init().unwrap();
+        let run = |edit: &dyn Fn(&mut crate::agents::Agent)| {
+            let mut st = State::default();
+            // quiet past codex_running_ms and codex_done_after_ms: general liveness already calls it finished
+            let mut a = crate::agents::Agent { cwd: "/work/sub".into(), kind: "codex".into(), id: "run".into(), finished: true, running: false, last_output_ms: 1, ..Default::default() };
+            edit(&mut a);
+            st.agents.insert(a.id.clone(), a);
+            working_in(&st, "/work")
+        };
+        assert_eq!(run(&|_| {}).as_deref(), Some("codex run"), "no terminal record, process unknown: still at work");
+        assert_eq!(run(&|a| a.pid = std::process::id()).as_deref(), Some("codex run"), "its process is alive");
+        assert_eq!(run(&|a| a.codex_terminal = true), None, "a terminal record ends it");
+        assert_eq!(run(&|a| a.gone = true), None, "the host calls it gone");
+        assert_eq!(run(&|a| a.pid = u32::MAX - 1), None, "a known process that no longer exists");
+    }
 }

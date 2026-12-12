@@ -3408,7 +3408,7 @@ doc = "Owner-approval pass decisions (guards.ownerApprovalPass on) for a command
 value = { kind = "counter", unit = "calls", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-owner_force.toml	24578	91cd73c6711de3debfb8b090bbb2cf1ca8f910142bd90544a02dba4318ee5591
+owner_force.toml	24700	ac54fdaf5b288660f8183a69b3fdaf70a74d8abff6702e93db8cb89590bc5dd5
 # Owner force settings (own file, not roles.toml: the released roles.toml pristine copy is pinned and lags on purpose, so settings the engine
 # requires must not live in it; a broken roles.toml then falls back without losing these).
 
@@ -3697,21 +3697,20 @@ doc = "Orca's agent session store inside owner_force.origin_db_dir_env (SQLite, 
 value = "agent-session-domain.db"
 
 [owner_force.origin_db_ids]
-doc = "Hook fields identifying a journal submission, a provider message or a native thread and turn. A missing or ambiguous identity never grants consent."
-value = { submission = "submission_id", message = "message_id", prompt = "prompt_id", turn = "turn_id", session = "session_id" }
+doc = "The hook field holding the prompt text, which is matched against the text of the store's submissions. The store carries no id the hook also has (its provider item id is a transcript row's uuid, written after the hook ran), so no id is read. A missing or blank prompt never grants consent."
+value = { text = "prompt" }
 
 [owner_force.origin_db_query]
-doc = "Within the session (?1), match a client message ID (?4), provider session and prompt (?5, ?6) or unique thread and turn (?5, ?7). Require exactly one matching submission across the session, then check its time (?2 through ?3), admission and typed origin."
+doc = "Within the session (?1), the submissions in the window (?2 through ?3): first column their text (the text blocks of the admitted message, joined), second 1 when a person admitted it (admission and typed origin host or device), else 0. The caller keeps the rows whose text equals the hook's prompt and grants consent only when there is at least one and every one is a person's."
 value = """
-SELECT CASE WHEN count(*) = 1 THEN coalesce(max(
-  submitted_at BETWEEN ?2 AND ?3 AND admitted_personal = 1 AND CASE WHEN json_valid(admission_body_json) THEN json_extract(admission_body_json, '$.typedBy.by') END IN ('host', 'device')
-), 0) ELSE 0 END
+SELECT coalesce((
+  SELECT group_concat(json_extract(b.value, '$.text'), '')
+  FROM json_each(CASE WHEN json_valid(admission_body_json) THEN admission_body_json ELSE '{}' END, '$.blocks') AS b
+  WHERE json_extract(b.value, '$.type') = 'text'
+), ''),
+coalesce(admitted_personal = 1 AND CASE WHEN json_valid(admission_body_json) THEN json_extract(admission_body_json, '$.typedBy.by') END IN ('host', 'device'), 0)
 FROM journal_submission_attempts
-WHERE session_id = ?1 AND current = 1
-  AND (?4 IS NOT NULL OR ?6 IS NOT NULL OR ?7 IS NOT NULL)
-  AND (?4 IS NULL OR message_id = ?4)
-  AND (?6 IS NULL OR provider_item_id = 'claude:' || ?5 || ':' || ?6)
-  AND (?7 IS NULL OR (codex_thread_id = ?5 AND codex_turn_id = ?7))
+WHERE session_id = ?1 AND current = 1 AND submitted_at BETWEEN ?2 AND ?3
 """
 
 [owner_force.origin_db_window_ms]
@@ -3761,7 +3760,7 @@ doc = "Label of metric.owner_force_orca_db_unverified: the query failed (a chang
 value = "query"
 
 [owner_force.origin_db_why_no_row]
-doc = "Label of metric.owner_force_orca_db_unverified: no submission row of the chat in the window."
+doc = "Label of metric.owner_force_orca_db_unverified: the hook carried no prompt text to look for."
 value = "no_row"
 
 [owner_force.origin_db_why_value]
