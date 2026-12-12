@@ -855,7 +855,8 @@ pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
     health::log_event("dispatch_capacity_hold", event, &rule);
     let paused = CRASHLOOP_LEFT.with(std::cell::Cell::get);
     let key = match (paused, d.via == Some("engine_unlisted")) {
-        (Some(_), _) => "dispatch.msg_capacity_hold_crashloop",
+        (Some(_), true) => "dispatch.msg_capacity_hold_crashloop_engine",
+        (Some(_), false) => "dispatch.msg_capacity_hold_crashloop",
         (None, true) => "dispatch.msg_capacity_hold_engine",
         (None, false) => "dispatch.msg_capacity_hold",
     };
@@ -902,6 +903,21 @@ mod tests {
             assert!(held.err.contains("paused after repeated restarts"), "{host}: names the cause: {}", held.err);
             assert!(held.err.contains("resumes in about 15 min") && held.err.contains("lifts in about 5 min"), "{host}: says when: {}", held.err);
             assert!(!held.err.contains("too busy"), "{host}: no longer blames load: {}", held.err);
+            assert!(held.err.contains("checks are off") && held.err.contains("Retry once the engine resumes"), "{host}: says plainly that checks are off meanwhile: {}", held.err);
         }
+    }
+
+    /// An engine call held under the latch keeps the engine hold's list of verbs that still work, says the pause and that checks are off,
+    /// and is not called irreversible.
+    #[test]
+    fn a_crash_loop_hold_of_an_engine_call_keeps_the_list_of_verbs_that_still_work() {
+        let payload = push(serde_json::json!({"tool_input": {"command": "ah-engine config set some.key value"}}));
+        set_crashloop_hold(Some((Duration::from_secs(14 * 60 + 1), Duration::from_secs(5 * 60))));
+        let held = capacity_held("PreToolUse", &payload);
+        set_crashloop_hold(None);
+        let held = held.expect("an unlisted engine verb is held");
+        assert!(held.err.contains("paused after repeated restarts") && held.err.contains("resumes in about 15 min"), "{}", held.err);
+        assert!(held.err.contains("read-only and local verbs") && held.err.contains("checks are off"), "{}", held.err);
+        assert!(!held.err.contains("irreversible") && !held.err.contains("too busy"), "{}", held.err);
     }
 }
