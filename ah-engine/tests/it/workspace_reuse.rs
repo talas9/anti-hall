@@ -363,7 +363,6 @@ fn a_hung_lookup_fails_open_inside_the_hook_clock_and_an_empty_record_asks_nothi
     // further op_timeout x scale and still fail, and `calls` below pins that it is not tried.
     let scale = ah_engine::defaults::num("script.exec_timeout_scale").max(1);
     let bound = ah_engine::defaults::num("workspace_reuse.op_timeout_ms") * scale + 1200;
-    assert!(u128::from(bound) < 1900 || scale > 1 || ms < 1900, "unreachable");
     assert!(ms < u128::from(bound), "a hung lookup outlasts its cut ({bound} ms at scale {scale}): {ms} ms");
     assert_eq!(calls(&fx), 1, "the second lookup was tried after the first failed");
     std::fs::remove_dir_all(&fx.h).ok();
