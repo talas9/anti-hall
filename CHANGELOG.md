@@ -8,6 +8,19 @@ the update.
 
 ## Unreleased
 
+Ships engine 0.3.58.
+
+### Clear and hand-over fixes
+
+- A session reports its saved handover with `handovers done <path> --role <role>`; the engine records it and picks the continue wording from its own role record. The handover is also found in submodules and nested repositories of the session's workspace, and the newest complete one wins over the done record.
+- The auto_rotate job rechecks idle chats past their order (setting `autoRotate.idleRecheck`); a chat that took the resume message counts as resumed, and `resume_failed` is raised only for an idle chat that never took it. A busy clear is retried, and a session stops its own background work before its clear.
+
+### Fewer false guard hits
+
+- The disk guard judges executed commands only; small compile and check commands pass above a lower configured floor, and an unreadable command is judged heavy. A find with a small depth limit is not a wide search. A task owned by another live session counts as owned at Stop. A refused task create gets a free unique number.
+- Delivery orders (review once, pass on what is known, finish before starting, use Codex while its limit has room) are in the orchestration skills and the shorter rule digests, Claude and Codex.
+- Clippy `-D warnings` is clean in ah-ops and the fake Orca runtime.
+
 ### Leads split independent work first
 
 - The orchestration text now says: with two or more independent pieces, write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message. Work that shares files or a build lock stays in sequence; a small job stays whole. Claude and Codex, skill and session-start digest.

@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93668	869497ffa0743c085a0906d7633a542a8881077bc05523e6021601a98dd750cf
+git.toml	93637	1dbeb9939fb04fd92b073c1554d5ec2052c4d3d3dd27d639aec51f89abb1cbf6
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -661,7 +661,7 @@ value = { what = "find could supply hidden force-push arguments.", why = "find f
 
 [git.msg_handover]
 doc = "Block: a commit that includes a session handover. Placeholders: {shown}, {skip}."
-value = { what = "this commit includes a private session handover.", why = "Handovers are private notes, never committed.", instead = "unstage the handover before committing.", override = "tell the agent \"skip git-guard\", only if you want this file committed.", digest = "Never commit a session handover: unstage it before committing." }
+value = { what = "this commit includes a private session handover.", why = "Handovers are private notes, never committed.", instead = "unstage the handover before committing.", override = "tell the agent \"skip git-guard\", only if you want this file committed.", digest = "Never commit a session handover: unstage it." }
 
 [git.msg_force_push]
 doc = "Block: a force push."
@@ -685,7 +685,7 @@ value = { what = "a trailer setting adds AI credit.", why = "Commits in this set
 
 [git.msg_commit_credit]
 doc = "Block: an inline commit message with an AI self-credit."
-value = { what = "commit has an AI co-author line.", why = "Commits in this setup carry no AI co-author line.", instead = "remove the Co-Authored-By line and commit again.", digest = "No AI co-author or credit line in commits or PRs: remove it, then commit." }
+value = { what = "commit has an AI co-author line.", why = "Commits in this setup carry no AI co-author line.", instead = "remove the Co-Authored-By line and commit again.", digest = "No AI co-author or credit line in commits or PRs: remove it." }
 
 [git.msg_commit_file_credit]
 doc = "Block: a commit message read from a file or heredoc with an AI self-credit."
@@ -1810,7 +1810,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	47086	8cab1e31fd33475ba31d067da3ffc8f6737461c1999c3c6755f04deb2eb17eb6
+guard_rules.toml	46907	5804c2ef950061d544ca615057ce15982a0beb7e2dde096ffd54c6e7a3694104
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -2282,11 +2282,11 @@ value = { what = "`rm -rf` on / or the home directory.", why = "Deleting data ca
 
 [guard_rules.msg_split_first]
 doc = "Rule text (T-385): a lead with two or more independent pieces writes the split first and launches the independent ones together. An instruction only: the tick signal underparallel orders it when open items wait while agents run."
-value = { what = "independent pieces started one after another.", why = "Each piece run alone waits for the one before it, though nothing makes it wait.", instead = "write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.", digest = "2+ independent pieces: write the split (files, order), then launch them together in one message; never brief a lead to use one worker for them; shared files or a build lock: in sequence; small job: whole." }
+value = { what = "independent pieces started one after another.", why = "Each piece run alone waits for the one before it, though nothing makes it wait.", instead = "write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.", digest = "2+ independent pieces: write the split (files, order), launch them together in one message, never as one worker's job; shared files or a build lock: in sequence; small job: whole." }
 
 [guard_rules.msg_delivery]
 doc = "Rule text (owner, 2026-12): the delivery orders of an orchestrator: review once before the push and recheck only what was fixed; hand each new worker what is already known; finish before starting; use Codex for more of the work while its weekly limit has room. An instruction only, no check blocks it. No fixed usage percentage is written here: the live limit decides. The digest is a table by host (the Claude digest sends the work to Codex; the Codex digest prefers Codex workers); the skill text is host-neutral."
-value = { what = "delivery done out of order or without handing on what is known.", why = "A second review of unchanged work, a worker that learns the files again and a lane opened before the last is merged spend time and tokens on nothing new.", instead = "review once, before the push, and after that recheck only what was fixed; give each new worker the file map, the changes and the test results; finish before starting, so open a new lane only when there is room to check and merge its work; prefer Codex for reviews, investigations and well-defined fixes while its weekly limit has room.", digest = { claude = "Review once, before the push; then recheck only what was fixed. Give each new worker the file map, changes and test results. Finish before starting: a new lane only with room to check and merge its work. Send reviews, investigations and well-defined fixes to Codex while its weekly limit has room.", codex = "Review once, before the push; then recheck only what was fixed. Give each new worker the file map, changes and test results. Finish before starting: a new lane only with room to check and merge its work. Prefer Codex workers for reviews, investigations and well-defined fixes while its weekly limit has room." } }
+value = { what = "delivery done out of order or without handing on what is known.", why = "A second review of unchanged work, a worker that learns the files again and a lane opened before the last is merged spend time and tokens on nothing new.", instead = "review once, before the push, and after that recheck only what was fixed; give each new worker the file map, the changes and the test results; finish before starting, so open a new lane only when there is room to check and merge its work; prefer Codex for reviews, investigations and well-defined fixes while its weekly limit has room.", digest = { claude = "Review once before the push, then only the fixes. Give workers the file map, changes, test results. New lane only with room to check and merge. Codex for reviews, investigations, defined fixes while its limit has room.", codex = "Review once before the push, then only the fixes. Give workers the file map, changes, test results. New lane only with room to check and merge. Prefer Codex workers for reviews, investigations, defined fixes while its limit has room." } }
 
 [guard_rules.msg_no_heredoc]
 doc = "Rule text: files are written with the edit tools, never a Bash heredoc. The git guard and the command guard read a heredoc body as shell, so a heredoc that writes a handover, ledger or progress file is blocked or misread."
@@ -2405,7 +2405,7 @@ doc = "One-line description of the session-summary check in the generated refere
 value = "SessionEnd: one user-visible line with this session's blocks and the rules that fired most; ui.sessionSummary = off turns it off."
 |AH-END
 |AH-ENTRY-0
-guards_l12.toml	13172	6eca3d189f2f8caa066ed6b8e9cac847519a4ea6523f30df790444b498a60cac
+guards_l12.toml	13164	9a31d0cac9f97d4e4ee7a386b467f79765355167c4f7bba684727bf8daf0bcc3
 # Lane L12 (v1.0): the keys the main-thread half of edit-guard and the pending-marker half of orch-on-spawn read beyond small_guards.toml
 # (edit_guard.*), spawn_context.toml (orch_on_spawn.*, orch_state.*) and command.toml (command.eg_*, command.msg_edit_*), whose texts and
 # tables they share with the Bash edit parity of command-guard.
@@ -2416,7 +2416,7 @@ value = "{tool} is not allowed: the {who} does not edit files directly."
 
 [edit_guard.msg_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "The {cfg:command.msg_edit_who_coord} and {cfg:command.msg_edit_who_orch} never edit files outside .anti-hall/**: hand the change to a worker."
+value = "The {cfg:command.msg_edit_who_coord} and {cfg:command.msg_edit_who_orch} never edit files outside .anti-hall/**: hand it to a worker."
 
 [edit_guard.msg_self_edit_what]
 doc = "Heading of the block on an edit of the repository's own edit allowlist ({tool} is the tool name)."
@@ -2691,7 +2691,7 @@ doc = "What to do instead ({max} the limit, {resets} the reset text). It never p
 value = "split the change into edits of {max} lines or fewer, or wait for the reset ({resets})."
 |AH-END
 |AH-ENTRY-0
-guards_v1.toml	14039	9cfc5db629dc5b29573d990806a5cfa9182eda560ee2dbd77a60afdd6efcaf0c
+guards_v1.toml	14030	eab15640a999713841c688edc509a5d74a5327b5466188be7ec94a09ea53486c
 # ah-engine defaults of the v1.0 lane L07 (PreToolUse guards answered without the Node hook): the bounded host spawn primitive,
 # api-guard's interpreter probes and texts, the shell-write parser's limits, and the stand-ins for what only the Node hook
 # process could see (its working directory). Format: see the header of engine.toml.
@@ -2896,7 +2896,7 @@ value = "this edit references APIs missing from the installed runtime."
 
 [api_guard_v1.msg_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Verify API names against the installed runtime before writing calls to them."
+value = "Verify API names against the installed runtime before calling them."
 
 [api_guard_v1.msg_why]
 doc = "Block message: why."

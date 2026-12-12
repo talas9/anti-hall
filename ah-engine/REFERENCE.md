@@ -4520,7 +4520,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `speculation_guard.markers` | `15 items` |  |  | Regex sources (case-insensitive) of the hedge words that assert something as probably true without evidence, in the order they are tried. |
 | `speculation_guard.max_blocks` | `3` |  |  | Most blocks per cap_scope window; retries with changing text share this budget. A new real owner turn resets it in owner_turn scope; same-text dedupe remains independent. |
 | `speculation_guard.modal_markers` | `must be, should be` |  |  | Lower-cased hedge matches that may state a requirement instead of a guess; each occurrence is judged on its own. |
-| `speculation_guard.msg_digest` | `No unverified claims: verify with a tool or label the claim unverified.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `speculation_guard.msg_digest` | `No unverified claims: verify with a tool or label it unverified.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `speculation_guard.msg_instead` | `verify the claim or label it unverified.` |  |  | Block advice. |
 | `speculation_guard.msg_what` | `your reply makes an unverified claim ("{marker}").` |  |  | Block headline; {marker} is the hedge found. |
 | `speculation_guard.msg_what_jev` | `your reply asserts a cause or outcome without evidence.` |  |  | Block headline when Jev added the block. |
@@ -5091,7 +5091,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `nested_spawn.guard_name` | `nested-spawn-guard` |  |  | Guard name in the block message and the skip file. |
-| `nested_spawn.msg_digest` | `Subagents never spawn agents: do the task yourself and report back.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `nested_spawn.msg_digest` | `Subagents never spawn agents: do it yourself and report back.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `nested_spawn.msg_instead` | `report back to the coordinator if more agents are needed.` |  |  | What to do instead of a nested spawn. |
 | `nested_spawn.msg_what` | `this agent is a worker and can't start agents of its own.` |  |  | What the block says. |
 | `nested_spawn.msg_why` | `Nested agents hide their cost from the coordinator.` |  |  | Why nested spawns are blocked. |
@@ -5154,7 +5154,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_usage.bucket_pct` | `fiveHourPercent, weeklyPercent` |  |  | The usage-cache fields holding each bucket percent (the 5-hour and weekly limits; there is no separate Sonnet pool). |
 | `spawn_usage.bucket_resets` | `fiveHourResetsAt, weeklyResetsAt` |  |  | The usage-cache fields holding each bucket reset time, parallel to bucket_pct. |
 | `spawn_usage.guard_name` | `spawn-usage` |  |  | Guard name in the messages and the skip file. |
-| `spawn_usage.msg_block_digest` | `At the usage-limit cap start no agents: finish running work or wait for reset.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `spawn_usage.msg_block_digest` | `At the usage cap start no agents: finish running work or wait for reset.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `spawn_usage.msg_block_instead` | `wait for the usage limit to reset.` |  |  | What to do instead of the blocked spawn. |
 | `spawn_usage.msg_block_what` | `new agents can't start: the {limit} usage limit is at {pct}% (stop at {cap}%,...` |  |  | What the hard block says; {limit} the bucket, {pct} its usage, {cap} the hard threshold, {resets} the reset clause. |
 | `spawn_usage.msg_block_why` | `Another spawn could use up the limit and stop all work, running agents included.` |  |  | Why the hard block applies. |
@@ -5703,7 +5703,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `task_guard.hash_sep` | ` ` |  |  | The separator between the task ids hashed into the loop state (a NUL character). |
 | `task_guard.hold_state_prefix` | `task-holds-` |  |  | Prefix of the per-session file under the state directory that holds, per task hold (the task id, the exemption kind and a hash of its marker text), when the Stop first saw it: the clock of nudges.hold.hold_max_ms. Past it the hold lapses and the normal rule applies; a changed marker text is a confirmed blocker and restarts the clock. Covers the owner, blocked_on, parked and clock exemptions of task-guard. |
 | `task_guard.idle_allowed` | `a task waiting on the user (hardware, a decision): mark it blocked on 'owner'...` |  |  | The allowed-here line of the idle-neglect block. |
-| `task_guard.idle_digest` | `Never stop with open tasks idle: assign each to an agent or report why.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `task_guard.idle_digest` | `Never stop with tasks idle: assign each to an agent or say why.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `task_guard.idle_hash_tags` | `idle, no-agents` |  |  | The words that start the hashed text of an idle-neglect block, so its loop state never equals a generic block's. |
 | `task_guard.idle_instead` | `assign the pending tasks to agents.` |  |  | The do-instead line of the idle-neglect block; `{cap}` is the parallel cap, `{upd}` the task update tool, `{devswarm}` the DevSwarm sentence (or nothing). |
 | `task_guard.idle_rule_setting` | `6 entries` |  |  | Switch guards.idleRule (default off, plan v2 D14). On: the task-guard Stop blocks leave out tasks that are not idle (live owner agent, an agent that names the task, owner decision, blockedOn reason, parked/blocked/waiting marker with its reason, a wait on a clock), stay quiet in plan mode, and name the exact task ids and the step that clears them. Off: the Stop answers are unchanged. |
@@ -5967,7 +5967,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `tasklist_guard.details_ext` | `.md` |  |  | File extension of the tasklist-guard details file. |
 | `tasklist_guard.details_head` | `Task list and progress file: what to do` |  |  | First line of the tasklist-guard details file. |
 | `tasklist_guard.details_label` | `details: ` |  |  | Label of the last line of a tasklist-guard block: the file with the long instructions. |
-| `tasklist_guard.digest_no_tasks` | `Track work in the task list and a fresh progress file: changes with no tasks ...` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `tasklist_guard.digest_no_tasks` | `Track work in the task list and a fresh progress file, or the stop is blocked.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `tasklist_guard.evidence_deferred_prefix` | `deferred_tools` |  |  | Prefix of the attachment type that lists deferred tools. |
 | `tasklist_guard.evidence_names` | `TaskCreate, TaskUpdate, TodoWrite, task_reminder` |  |  | Tool names, attachment types and prefixes that can make a transcript line evidence of task tools (the cheap pre-filter). |
 | `tasklist_guard.evidence_reminder` | `task_reminder` |  |  | Attachment type that proves task tools exist. |
@@ -15263,7 +15263,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `api_guard_v1.max_code_chars` | `600000` |  |  | A code chunk longer than this (JavaScript string length) is not checked, as in the Node guard. |
 | `api_guard_v1.max_modules` | `8` |  |  | Most module groups probed per language (one interpreter run each), as the Node guard bounds them. |
-| `api_guard_v1.msg_digest` | `Verify API names against the installed runtime before writing calls to them.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
+| `api_guard_v1.msg_digest` | `Verify API names against the installed runtime before calling them.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `api_guard_v1.msg_instead` | `verify the API names and correct the references.` |  |  | Block message: what to do instead. |
 | `api_guard_v1.msg_item_prefix` | `  • ` |  |  | Prefix of each fabricated reference listed under the block message. |
 | `api_guard_v1.msg_override` | `only if you target a NEWER version where it exists: write ~/.anti-hall/skip.j...` |  |  | Block message: the override. |
