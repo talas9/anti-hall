@@ -281,3 +281,89 @@ fn a_build_whose_attestation_could_not_be_checked_is_said_loudly_and_can_be_refu
         "{out}"
     );
 }
+
+/// curl's 28 (timeout) also means a slow download on a working network: it is a plain failure, never "offline".
+#[test]
+fn a_slow_download_is_not_reported_as_offline() {
+    let (e, bin) = setup("net-slow", Some("exit 28"));
+    let (code, out) = update(&e, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        !out.contains("looks offline"),
+        "a timeout is not proof of no network: {out}"
+    );
+    assert_eq!(version_of(&bin), "1.0.0");
+}
+
+/// The page loop stops at a short LAST page, however many releases the earlier pages added up to.
+#[test]
+fn the_release_list_stops_at_a_short_last_page() {
+    let (e, bin) = setup("net-pages-short", None);
+    let files = e.path("downloads");
+    e.set("updater.list_per_page", "2");
+    let dev = |a: &str, b: &str| {
+        format!(r#"[{{"tag_name":"ah-engine-dev-{a}"}},{{"tag_name":"ah-engine-dev-{b}"}}]"#)
+    };
+    std::fs::write(files.join("releases"), dev("aaaaaaaa", "bbbbbbbb")).unwrap();
+    // a short second page: the list ends here; a third page (which would hold the stable release) must never be asked for
+    std::fs::write(
+        files.join("releases&page=2"),
+        r#"[{"tag_name":"ah-engine-dev-cccccccc"}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        files.join("releases&page=3"),
+        r#"[{"tag_name":"ah-engine-v2.0.0"}]"#,
+    )
+    .unwrap();
+    let (code, out) = update(&e, &[]);
+    let log = std::fs::read_to_string(e.path("fetched.log")).unwrap();
+    assert!(log.contains("releases&page=2"), "{log}");
+    assert!(
+        !log.contains("releases&page=3"),
+        "a short last page was followed by another request: {log}"
+    );
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(version_of(&bin), "1.0.0");
+}
+
+/// A wget that rejects the limited form's options (a usage error) is run again with the plain form.
+#[test]
+fn a_wget_that_rejects_the_limited_form_is_run_again_with_the_plain_one() {
+    let (e, bin) = setup("net-wget-usage", None);
+    let files = e.path("downloads");
+    let log = e.path("wget.log");
+    let plain = e.script(
+        "wget-plain",
+        &format!(
+            "echo plain >> '{}'\ncp '{}'/\"$1\" \"$2\"",
+            log.display(),
+            files.display()
+        ),
+    );
+    let limited = e.script(
+        "wget-limited",
+        &format!("echo limited >> '{}'\nexit 2", log.display()),
+    );
+    e.set("updater.curl_cmd_test", "[\"no-such-curl\"]");
+    e.set(
+        "updater.wget_cmd",
+        &format!("[\"{}\", \"{{url}}\", \"{{out}}\"]", plain.display()),
+    );
+    e.set(
+        "updater.wget_cmd_limited",
+        &format!("[\"{}\", \"{{url}}\", \"{{out}}\"]", limited.display()),
+    );
+    e.set(
+        "updater.fetch_exit_usage",
+        &format!("{{ \"{}\" = [2] }}", plain.display()),
+    );
+    let (code, out) = update(&e, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        ran.starts_with("limited\nplain\n"),
+        "the limited form ran first, then the plain one: {ran}"
+    );
+}

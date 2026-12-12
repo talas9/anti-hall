@@ -951,28 +951,42 @@ impl U<'_> {
         } else {
             return (String::new(), Ran::CannotStart);
         };
-        let ran = crate::install::run_limited_capped(
-            &argv,
-            &[],
-            None,
-            Duration::from_secs(self.c.download_s + self.c.connect_s),
-            self.c.kill_grace,
-            self.c.poll,
-            (self.c.max_bytes > 0).then_some(self.c.max_bytes),
-        );
+        let run = |argv: &[String]| {
+            crate::install::run_limited_capped(
+                argv,
+                &[],
+                None,
+                Duration::from_secs(self.c.download_s + self.c.connect_s),
+                self.c.kill_grace,
+                self.c.poll,
+                (self.c.max_bytes > 0).then_some(self.c.max_bytes),
+            )
+        };
+        let mut ran = run(&argv);
+        // the limited wget form uses options an older or BusyBox wget may not know: a usage error runs the plain form instead
+        if let Ran::Done(code) = ran
+            && argv != subst(&self.c.wget_cmd, &subs)
+            && kind == self.c.wget_cmd.first().cloned().unwrap_or_default()
+            && self.in_list("updater.fetch_exit_usage", &kind, code)
+        {
+            ran = run(&subst(&self.c.wget_cmd, &subs));
+        }
         (kind, ran)
+    }
+
+    /// Whether `code` is in the list the shipped table `key` holds for the download program `kind`.
+    fn in_list(&self, key: &str, kind: &str, code: i32) -> bool {
+        self.s
+            .shipped(key)
+            .and_then(|v| v.get(kind))
+            .and_then(toml::Value::as_array)
+            .is_some_and(|a| a.iter().any(|c| c.as_integer() == Some(i64::from(code))))
     }
 
     /// Which class a downloader's exit status belongs to: `updater.fetch_exit_offline` lists, per program, the statuses that mean the
     /// network is unreachable, `updater.fetch_exit_http` the ones that mean the server answered an error status.
     fn exit_class(&self, kind: &str, code: i32) -> Class {
-        let listed = |key: &str| -> bool {
-            self.s
-                .shipped(key)
-                .and_then(|v| v.get(kind))
-                .and_then(toml::Value::as_array)
-                .is_some_and(|a| a.iter().any(|c| c.as_integer() == Some(i64::from(code))))
-        };
+        let listed = |key: &str| self.in_list(key, kind, code);
         if listed("updater.fetch_exit_offline") {
             Class::Offline
         } else if listed("updater.fetch_exit_http") {
@@ -1059,12 +1073,12 @@ impl U<'_> {
             return Ok(());
         };
         let mut page = 1;
+        // the length of the page read last: a short last page is the end of the list, however many pages came before it
+        let mut last = all.as_array().map_or(0, |a| a.len() as u64);
         while page < self.c.max_pages
             && !self.c.page_param.is_empty()
             && !tags(&all)
-            && all
-                .as_array()
-                .is_some_and(|a| a.len() as u64 >= self.c.per_page)
+            && last >= self.c.per_page
         {
             page += 1;
             let more = self.tmp.join(format!("releases-page-{page}.out"));
@@ -1079,6 +1093,7 @@ impl U<'_> {
             if rest.is_empty() {
                 break;
             }
+            last = rest.len() as u64;
             if let Some(a) = all.as_array_mut() {
                 a.extend(rest);
             }
@@ -3337,7 +3352,7 @@ impl U<'_> {
                     self.run_in(&self.c.attest_auth, &[], None, self.limit),
                     Ran::Done(0)
                 ) {
-                    unchecked = Some("msg.updater_attest_not_logged_in");
+                    unchecked = Some("msg.updater_attest_unchecked_not_logged_in");
                 } else {
                     self.tail_to_stderr(&out, 3);
                     return self.fail(
@@ -3346,7 +3361,7 @@ impl U<'_> {
                     );
                 }
             } else {
-                unchecked = Some("msg.updater_attest_no_gh");
+                unchecked = Some("msg.updater_attest_unchecked_no_gh");
             }
             if let Some(key) = unchecked {
                 if self.c.require_attest {
