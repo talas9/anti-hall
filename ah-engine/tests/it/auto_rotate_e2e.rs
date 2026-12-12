@@ -310,8 +310,18 @@ esac
         self.rot_dir().join(format!("request-{ID}.json"))
     }
 
-    /// Makes the written request due now (the delay is a setting; a test does not sleep through it) and runs the job once.
+    /// The handover as it is once its writer has been quiet for a minute (the job sends only from a quiet file), then [`Env::job_now`].
     fn job(&self, brk: Break) -> String {
+        for file in [self.own_handover()] {
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&file) {
+                f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+            }
+        }
+        self.job_now(brk)
+    }
+
+    /// Makes the written request due now (the delay is a setting; a test does not sleep through it) and runs the job once.
+    fn job_now(&self, brk: Break) -> String {
         if let Ok(t) = std::fs::read_to_string(self.request_path()) {
             let mut v: serde_json::Value = serde_json::from_str(&t).unwrap();
             v["notBefore"] = 0.into();

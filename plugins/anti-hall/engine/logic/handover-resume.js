@@ -120,7 +120,7 @@ function hrOwnFresh(p, found, want, rot, cwd) {
 // auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker
 // the auto_rotate job wrote before it sent the /clear (Orca chat id -> handover path) names THE handover instead. The chat id is the session's
 // own (env, harness identity); the marker must be fresh, not failed and not used. Returns {rel, marker, cand} or null.
-function hrRotation(root, source, now) {
+function hrRotation(root, source, now, cwd) {
   var from = hrC('auto_rotate.resume_sources');
   if ((source !== from.clear && source !== from.startup) || ah.harness.name() !== hrC('auto_rotate.harness')) return null;
   var id = ah.harness.envIdentity(hrC('auto_rotate.identity_field'));
@@ -132,13 +132,20 @@ function hrRotation(root, source, now) {
   if (source === from.startup && typeof m.clearedAt !== 'number') return null;
   var since = typeof m.clearedAt === 'number' ? m.clearedAt : m.writtenAt, age = ah.cfgNum('auto_rotate.marker_max_age_ms');
   if (typeof since !== 'number' || now - since > (since === m.clearedAt ? age : Math.min(age, ah.settings.num('auto_rotate.set_verify_timeout_ms'))) || typeof m.handoverPath !== 'string') return null;
-  var cand = hrNamed(root, m.handoverPath);
+  var cand = hrNamed(root, m.handoverPath, cwd, m.sessionId);
   return cand ? { rel: rel, marker: m, cand: cand, id: id } : null;
 }
 
 // The handover (or the snapshot that stood in for one) a marker names.
-function hrNamed(root, path) {
-  return ho.collect(root, ho.handoverRe, null).concat(ho.collect(root, ho.precompactRe, null)).filter(function (x) { return x.filePath === path; })[0];
+// The workspace's own folder is searched first. A handover the clear accepted in a submodule or nested repository lies outside it: the marker's own
+// path then counts when it is a regular file that is the marking session's own handover in a handovers folder of this workspace (cb.ownedHandover).
+function hrNamed(root, path, cwd, sid) {
+  var found = ho.collect(root, ho.handoverRe, null).concat(ho.collect(root, ho.precompactRe, null)).filter(function (x) { return x.filePath === path; })[0];
+  if (found || typeof path !== 'string' || typeof sid !== 'string' || sid === '' || typeof cwd !== 'string') return found;
+  var st = ah.fs.lstat(path), real = st && st.kind === 'file' ? ah.fs.realpath(path) : null;
+  if (real === null || cb.ownedHandover(sid, cwd, real) === null) return undefined;
+  var parts = real.split('/'), m = ho.handoverRe.exec(parts[parts.length - 1]);
+  return m ? { filePath: real, mtimeMs: ah.fs.mtimeMs(real), date: parts[parts.length - 3], sessionId: parts[parts.length - 2], seq: m[1] ? parseInt(m[1], 10) : 1 } : undefined;
 }
 
 // A /clear the owner typed at this directory (GH #1442): the file the Stop check wrote names the handover. Same shape as hrRotation, no chat id.
@@ -148,7 +155,7 @@ function hrOwnerClear(p, root, source, now) {
   var rel = cb.ownerClearRel(dir, p), m = cb.readObj(rel);
   if (m && m.sessionId === String(p.session_id || '')) return null; // the same session started again: nothing was cleared
   if (!m || m.consumedAt !== undefined || typeof m.writtenAt !== 'number' || now - m.writtenAt > ah.cfgNum('auto_rotate.owner_max_age_ms')) return null;
-  var cand = hrNamed(root, m.handoverPath);
+  var cand = hrNamed(root, m.handoverPath, dir, m.sessionId);
   return cand ? { rel: rel, marker: m, cand: cand, id: null } : null;
 }
 
@@ -192,7 +199,7 @@ function decide(p) {
     return c[0];
   })() : null;
   if (snap && (now - snap.mtimeMs) > maxAge) snap = null;
-  var rot = hrRotation(root, source, now) || hrOwnerClear(p, root, source, now), found = rot ? rot.cand : ho.newestHandover(root, want);
+  var rot = hrRotation(root, source, now, cwd) || hrOwnerClear(p, root, source, now), found = rot ? rot.cand : ho.newestHandover(root, want);
   if (!found || (!rot && (now - found.mtimeMs) > maxAge)) {
     if (snap) {
       return { advisory: text.advisoryJson(event, text.message('order', hrC('codex_handover.resume_guard'), {

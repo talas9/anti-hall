@@ -52,6 +52,15 @@ fn file_name(prefix_key: &str, id: &str) -> String {
     format!("{}{id}{}", defaults::text(prefix_key), defaults::text("auto_rotate.file_ext"))
 }
 
+/// The idle recheck's switches: the recheck itself (`autoRotate.idleRecheck`) and whether a done record counts (`autoRotate.doneSignal`).
+#[derive(Debug, Clone, Copy)]
+pub struct Recheck {
+    /// The idle recheck is on.
+    pub on: bool,
+    /// The done signal is on: a recorded handover's time counts as a change of the chat.
+    pub done: bool,
+}
+
 /// `ah-engine auto-rotate`.
 pub fn run_cmd(p: &Parsed) -> i32 {
     let flag = p.rest.iter().position(|a| a == "--home").and_then(|i| p.rest.get(i + 1)).cloned().filter(|h| !h.is_empty());
@@ -71,8 +80,8 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
     let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
-    let recheck_on = env.switch("auto_rotate.set_recheck");
-    let Some(out) = run(&home, env.now_ms, enabled, recheck_on, verify_ms, max_per_hour, &base) else {
+    let recheck = Recheck { on: env.switch("auto_rotate.set_recheck"), done: env.switch("auto_rotate.set_done") };
+    let Some(out) = run(&home, env.now_ms, enabled, recheck, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
             println!("{}", json!({"busy": true, "detail": busy}));
@@ -99,7 +108,7 @@ fn method() -> Option<&'static defaults::V> {
 
 /// Handle every due request and every unconfirmed send once, under the run lock. `None` when another run holds the lock.
 /// `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
-pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck_on: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
+pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck: Recheck, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
     let dir = dir_of(home);
     crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: the lock and record writes below fail and say so
     let held = nodelock::acquire(&dir.join(defaults::text("auto_rotate.lock_file")).to_string_lossy(), lock_params())?;
@@ -117,8 +126,8 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck_on: bool, verify_ms:
             continue;
         }
         let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
-        // a full hour waits for its turn and costs no attempt: the request stands
-        if done.outcome == outcome("skipped_cap") && reschedule(&path, at, now_ms, false) {
+        // a full hour, or a handover still being written, waits for its turn and costs no attempt: the request stands
+        if (done.outcome == outcome("skipped_cap") || done.outcome == outcome("unsettled")) && reschedule(&path, at, now_ms, false) {
             out.push(done);
             continue;
         }
@@ -138,8 +147,8 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck_on: bool, verify_ms:
             out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
         }
     }
-    if enabled && recheck_on {
-        out.extend(recheck::recheck(&dir, now_ms, base_env, &handled));
+    if enabled && recheck.on {
+        out.extend(recheck::recheck(&dir, now_ms, base_env, &handled, recheck.done));
     }
     if enabled {
         out.extend(replies(&dir, now_ms, base_env));
@@ -148,6 +157,38 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck_on: bool, verify_ms:
     crate::discard::harmless(write_file(&handled_path, &Value::Object(handled).to_string())); // keep: an unwritten record only repeats a skipped request
     held.release(); // a lock not released (no longer ours, or gone) is left alone; one left behind goes stale and is taken over
     Some(out)
+}
+
+/// Why the handover cannot be sent from yet, or `None` when it is a regular file (never a link), complete by the same rule as the Stop check
+/// (`ctxbudget.ah_handover_ready`: long enough, names its next action) and quiet (not written for `auto_rotate.handover_quiet_ms`).
+fn unsettled(path: &str, now_ms: u64) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file);
+    let Some(meta) = meta else { return Some(defaults::text("auto_rotate.msg_handover_not_file").to_string()) };
+    let quiet = defaults::num("auto_rotate.handover_quiet_ms") as f64;
+    let written = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64);
+    if written.is_none_or(|w| (now_ms as f64) - w < quiet) {
+        return Some(defaults::text("auto_rotate.msg_handover_writing").to_string());
+    }
+    if complete(path) {
+        None
+    } else {
+        Some(defaults::text("auto_rotate.msg_handover_incomplete").to_string())
+    }
+}
+
+/// Whether a handover can carry the work: the rule of the Stop check (`ctxbudget.ah_handover_ready`), read from the same config.
+fn complete(path: &str) -> bool {
+    use std::io::Read;
+    let want = defaults::raw("ctxbudget.ah_handover_ready");
+    let read = |k: &str| want.get(k).and_then(defaults::V::as_integer).unwrap_or(0).max(0) as u64;
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let mut bytes = vec![];
+    if file.take(read("read_bytes")).read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let Ok(next) = Regex::new(&format!("(?i){}", want.str_field("next_re"))) else { return false };
+    text.trim().chars().count() as u64 >= read("min_chars") && next.is_match(&text)
 }
 
 /// Ask a failed or unconfirmed clear again while attempts are left and no turn ran since; else give it up, where its owner sees it.
@@ -251,7 +292,13 @@ fn prompt(id: &str, text: &str, base_env: &HashMap<String, String>) -> Full {
 
 /// The marker of a new context that got its prompt and has not been seen to reply.
 fn awaiting_reply(m: Option<&Map<String, Value>>) -> bool {
-    m.is_some_and(|m| m.contains_key("pokedAt") && !m.contains_key("resumedAt") && !m.contains_key("gaveUpAt") && !m.contains_key("goneAt"))
+    m.is_some_and(|m| m.contains_key("pokedAt") && !m.contains_key("resumedAt") && !m.contains_key("gaveUpAt") && !m.contains_key("goneAt") && !m.contains_key("unknownAt"))
+}
+
+/// A marker whose reply is awaited and whose chat list was not found failing a moment ago (`auto_rotate.reply_list_backoff_ms`).
+fn reply_due(m: Option<&Map<String, Value>>, now_ms: u64) -> bool {
+    awaiting_reply(m)
+        && m.is_some_and(|m| m.get("listFailedAt").and_then(Value::as_u64).is_none_or(|f| now_ms.saturating_sub(f) >= defaults::num("auto_rotate.reply_list_backoff_ms")))
 }
 
 /// Record `resumed` (`resumedAt`) for a new context that took its prompt: its chat row is not idle (a first turn that is still running
@@ -262,14 +309,23 @@ fn awaiting_reply(m: Option<&Map<String, Value>>) -> bool {
 fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
     for (id, path) in marker_files(dir) {
-        let Some(m) = read_object(&path).filter(|m| awaiting_reply(Some(m))) else { continue };
+        let Some(m) = read_object(&path).filter(|m| reply_due(Some(m), now_ms)) else { continue };
         let poked = m.get("pokedAt").and_then(Value::as_u64).unwrap_or(0);
         let list = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(&id, base_env), None, Caller::Agent);
         if !list.call.ok {
-            continue; // the chat's state is unknown: no verdict either way
+            // the chat's state is unknown: no verdict either way. The next look waits `auto_rotate.reply_list_backoff_ms`, and a list that
+            // still fails `auto_rotate.reply_unknown_after_ms` after the prompt ends the watch as unknown: no notice, no second prompt
+            let mut marker = Value::Object(m);
+            let ended = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.reply_unknown_after_ms");
+            set(&mut marker, if ended { "unknownAt" } else { "listFailedAt" }, json!(now_ms));
+            crate::discard::harmless(write_file(&path, &marker.to_string())); // keep: unwritten, the next tick looks again and writes it then
+            continue;
         }
         let aged = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms");
         let row = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id.as_str()));
+        if row.is_none() && list.truncated {
+            continue; // a list the host cut short proves no absence
+        }
         let (key, mark) = match row {
             Some(r) => {
                 let idle = defaults::list("auto_rotate.idle_states").contains(&r.get("state").and_then(Value::as_str).unwrap_or_default());
@@ -338,7 +394,7 @@ pub fn has_pending(home: &Path) -> bool {
         || (recheck::due(&dir, now_ms) && crate::agents::Env::current().is_some_and(|e| e.switch("auto_rotate.set_recheck") && e.switch("auto_rotate.set_enabled")))
         || marker_files(&dir).into_iter().any(|(_, path)| {
             let m = read_object(&path);
-            unconfirmed(m.as_ref()) || unresumed(m.as_ref(), now_ms) || awaiting_reply(m.as_ref())
+            unconfirmed(m.as_ref()) || unresumed(m.as_ref(), now_ms) || reply_due(m.as_ref(), now_ms)
         })
 }
 
@@ -390,12 +446,19 @@ fn handle(
     let handover = req.get("handover").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute() && Path::new(p).is_file());
     let Some(handover) = handover else { return done("marker_failed", defaults::text("auto_rotate.msg_no_handover").to_string()) };
     let env = op_env(id, base_env);
+    // the handover must be complete, a regular file and quiet before anything is asked of the chat (checked again right before the send)
+    if let Some(why) = unsettled(handover, crate::health::now_ms()) {
+        return done("unsettled", why);
+    }
     // live re-check: the chat exists, is a chat and is idle right now (a turn since the request abandons it; the next Stop asks again)
     let list = op_full(defaults::text("auto_rotate.op_list"), &[], &env, None, Caller::Agent);
     if !list.call.ok {
         return done("list_failed", why(&list));
     }
-    let Some(row) = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id)) else { return done("gone", String::new()) };
+    let Some(row) = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id)) else {
+        // a list the host cut short proves no absence: the next attempt looks again
+        return if list.truncated { done("list_failed", defaults::text("auto_rotate.msg_list_truncated").to_string()) } else { done("gone", String::new()) };
+    };
     if row.get("kind").and_then(Value::as_str) != Some(defaults::text("auto_rotate.chat_kind")) {
         return done("not_chat", String::new());
     }
@@ -418,6 +481,10 @@ fn handle(
             && m.get("writtenAt").and_then(Value::as_f64).is_some_and(|w| w >= at)
     }) {
         return done("in_flight", String::new());
+    }
+    // the handover once more, as late as the send allows: a file still being written, cut short or replaced since is never what the new context gets
+    if let Some(why) = unsettled(handover, crate::health::now_ms()) {
+        return done("unsettled", why);
     }
     // the marker first: handover-resume reads it when the SessionStart(clear) of this very send arrives
     let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": status("pending"),

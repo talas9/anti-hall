@@ -617,14 +617,14 @@ var cb = {
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
     return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
   },
-  // This session's complete handover written since the order (`latch`), or null. The one it recorded with its done signal comes first.
+  // This session's newest complete handover written since the order (`latch`), or null (the one recorded with its done signal is one candidate among the others).
   savedHandover: function (p, latch) {
     if (!latch || latch.fired !== true) return null;
     var since = (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms');
-    var rec = cb.doneHandover(p);
-    if (rec !== null && rec.mtimeMs >= since && cb.complete(rec.filePath)) return rec;
-    var h = cb.sessionHandover(p);
-    return h !== null && h.mtimeMs >= since && cb.complete(h.filePath) ? h : null;
+    // the newest complete one since the order, whichever place it lies in: the recorded one never wins over a newer handover of the session
+    var c = cb.sessionHandovers(p, true);
+    for (var i = 0; i < c.length; i++) if (c[i].mtimeMs >= since && cb.complete(c[i].real)) return { filePath: c[i].filePath, mtimeMs: c[i].mtimeMs };
+    return null;
   },
   // Whether a handover file can carry the work (ctxbudget.ah_handover_ready).
   complete: function (file) {
@@ -776,24 +776,35 @@ var cb = {
   },
   // The same path, absolute: what every order names, so the handover lands in the session's own repository or workspace.
   orderPath: function (p) { var rel = cb.expectedHandoverPath(p); return rel === null ? null : ah.path.join(cb.repoRoot(cb.cwdOf(p)), rel); },
-  // `sessionHandover(payload)`: {filePath, mtimeMs} of this session's newest handover; null. It looks in the session's own repository and
-  // in the one the session recorded with its done signal (cb.doneHandover).
-  sessionHandover: function (p) {
+  // `sessionHandovers(payload, deep)`: every handover of this session, newest first: the folder of its repository, the one its done signal
+  // recorded and, with `deep` (and the order given), those of the submodules and nested repositories of its workspace. Each is a regular
+  // file (never a link) whose real path is this session's own (cb.ownedHandover): a link to another session's file never counts.
+  sessionHandovers: function (p, deep) {
     var cwd = cb.cwdOf(p);
-    if (cwd === null) return null;
+    if (cwd === null) return [];
     var rr = cb.repoRoot(cwd);
     var sid = ho.sanitize(p.session_id), roots = [ah.path.join(rr, cb.c('ctxbudget.ah_handover_dir_rel'))];
     var c = [];
     roots.forEach(function (root) { c = c.concat(ho.collect(root, ho.handoverRe, sid)); });
-    var rec = cb.doneHandover(p);
-    if (rec !== null && !c.some(function (x) { return x.filePath === rec.filePath; })) c.push(rec);
-    // only when the cheap lookups found nothing and the order was given (the latch is fired): the submodules and nested repositories of
-    // the session's own workspace, so a Stop of a session that never reached its point reads no folder beyond the one lookup
-    var tag = c.length === 0 ? cb.sessionTag(p) : null;
+    // only when the cheap lookups found nothing, or the caller wants them all, and the order was given (the latch is fired): the submodules
+    // and nested repositories of the session's own workspace, so a Stop of a session that never reached its point reads no folder beyond one
+    var tag = c.length === 0 || deep === true ? cb.sessionTag(p) : null;
     if (tag && cb.readLatch(tag).fired === true) cb.nestedRoots(cwd, roots[0]).forEach(function (root) { c = c.concat(ho.collect(root, ho.handoverRe, sid)); });
-    if (c.length === 0) return null;
-    c.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
-    return { filePath: c[0].filePath, mtimeMs: c[0].mtimeMs };
+    var own = [];
+    c.forEach(function (x) {
+      var st = ah.fs.lstat(x.filePath), real = st && st.kind === 'file' ? ah.fs.realpath(x.filePath) : null;
+      if (real !== null && cb.ownedHandover(p.session_id, cwd, real) !== null) own.push({ filePath: x.filePath, real: real, mtimeMs: x.mtimeMs });
+    });
+    var rec = cb.doneHandover(p);
+    if (rec !== null && !own.some(function (x) { return x.real === rec.filePath; })) own.push({ filePath: rec.filePath, real: rec.filePath, mtimeMs: rec.mtimeMs, role: rec.role });
+    own.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
+    return own;
+  },
+  // `sessionHandover(payload)`: {filePath, mtimeMs} of this session's newest handover; null. It looks in the session's own repository and
+  // in the one the session recorded with its done signal (cb.doneHandover).
+  sessionHandover: function (p) {
+    var c = cb.sessionHandovers(p, false);
+    return c.length === 0 ? null : { filePath: c[0].filePath, mtimeMs: c[0].mtimeMs };
   },
   // The handovers folders of the session's own workspace below its top (the outermost superproject of cwd, or cwd) other than `skip`: the
   // submodules and nested repositories an agent may have saved into. Bounded by ctxbudget.ah_nested_depth, ah_nested_max_dirs and

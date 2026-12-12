@@ -424,8 +424,18 @@ function twResume(sp, sid, now) {
 
 function twBlock(action, what, instead, extra) { twMetric(action); return { action: action, what: what, instead: instead, extra: extra || [] }; }
 
-// The PreToolUse rules: a refusal {what, instead, extra} or null (allow).
+// An in-progress update without an owner is told the owner to set (advice): whichever way the rest of the check ends (a blocking update saves its
+// row and returns its own notice or nothing), that advice is kept. A refusal stands alone.
 function twPre(p, tool, inp) {
+  var box = { note: '' }, r = twPreRun(p, tool, inp, box);
+  if (box.note === '') return r;
+  if (r === null || r === undefined) return { notice: box.note };
+  if (r.notice === box.note) return r;
+  return typeof r === 'object' && typeof r.notice === 'string' && Object.keys(r).length === 1 ? { notice: box.note + ' ' + r.notice } : r;
+}
+
+// The PreToolUse rules: a refusal {what, instead, extra}, a notice {notice} or null (allow).
+function twPreRun(p, tool, inp, box) {
   if (!twOn()) return null;
   var isCreate = tool === ah.cfg('tasklist_hygiene.create_tool'), sid = twSid(p), now = ah.clock.now(), S = twStates();
   var status = typeof inp.status === 'string' ? inp.status.toLowerCase() : '';
@@ -466,6 +476,7 @@ function twPre(p, tool, inp) {
       // advice, never a refusal: the update goes through with the owner to set told
       twMetric('advise_owner');
       ownerNote = twR('what_owner', { id: id }) + ' ' + twR('instead_owner', { id: id, owner: twC('owner_hint') });
+      box.note = ownerNote;
     }
   }
   var bo = jx.isObj(inp.metadata) && typeof inp.metadata.blockedOn === 'string' ? inp.metadata.blockedOn.trim() : '';

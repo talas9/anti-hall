@@ -188,7 +188,7 @@ function pwDiskLines(low) {
 }
 
 // The least free space (GB) among the volumes in `low`, from the report's human size text (`12.3 GB` / `640 MB`); null when a size cannot be read.
-function pwFreeGb(low) {
+function pwLeastFreeGb(low) {
   var least = null, re = ah.cfg('disk_watch.free_re');
   for (var i = 0; i < low.length; i++) {
     var m = ah.re.find(re, '', String(low[i].free));
@@ -230,7 +230,7 @@ function pwHeavy(cmd, low) {
     light = true;
   }
   if (!light) return false;
-  var free = pwFreeGb(low);
+  var free = pwLeastFreeGb(low);
   return free === null || free < ah.cfgNum('disk_watch.light_floor_gb');
 }
 

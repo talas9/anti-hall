@@ -156,14 +156,28 @@ function arStopOrder(sid, tag, latch, tasks, late) {
   return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } };
 }
 
+// The host's list of background work as the recheck record keeps it (null: the host did not say): per row only what the hold and the new
+// context's note need, at most auto_rotate.recheck_tasks_max rows (the rest only count: a later row of the same kind holds just as long).
+function arTaskEvidence(tasks) {
+  if (tasks === null) return null;
+  var keep = ['id', 'type', 'taskType', 'shellKind'].concat(arC('auto_rotate.agent_keys')), max = ah.cfgNum('auto_rotate.recheck_tasks_max'), cap = ah.cfgNum('auto_rotate.agent_text_max');
+  return tasks.slice(0, max).map(function (r) {
+    var o = {};
+    keep.forEach(function (k) { if (typeof r[k] === 'string') o[k] = r[k].slice(0, cap); });
+    return o;
+  });
+}
+
 // The chat's recheck record (GH #1442): written by every Stop that finds the chat at or past its point on a surface the engine clears, so
 // that the auto_rotate job can look again once the chat is idle (a Stop that declined, or a request that came to nothing, leaves no other
 // trace to act on). One small file per chat; the next Stop of the chat overwrites it, which starts its life again. `reason` is why this Stop
 // did or did not ask; `pastHard`/`pastClear` are whether the session was past its hard stop (a handover that work overtook still counts then)
 // and its latest rotation point (nothing holds the clear then).
-function arRecheck(p, id, latch, tp, why, result, cfg) {
+function arRecheck(p, id, latch, tp, why, result, cfg, tasks) {
   if (id === null || !ah.settings.bool('auto_rotate.set_recheck')) return;
-  var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null };
+  // a record needs the time of the order too (the job only looks at records that hold both times): a Stop whose order never fired leaves none
+  if (typeof latch.firedAt !== 'number' || !isFinite(latch.firedAt)) return;
+  var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null, tasks: arTaskEvidence(tasks) };
   try { ah.state.writeAtomic(cb.rotFile('auto_rotate.recheck_prefix', id), JSON.stringify(rec)); } catch (e) { ah.unable('auto-rotate:recheck_write'); }
 }
 
@@ -180,19 +194,21 @@ function arRequest(p, tp, lines) {
   if (f.action === acts.none) return false;
   if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
   var latch = cb.readLatch(tag), now = ah.clock.now(), dir = cb.cwdOf(p), file = null, h = cb.savedHandover(p, latch);
-  if (h !== null && cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir) === true) file = h.filePath;
-  // past the hard stop there is no room to refresh it: a saved one, though work followed it, is better than a compaction
-  else if (h !== null && cb.past(result, f.cfg, 'hardTokens')) file = h.filePath;
-  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(), latch, tp, 'stale', result, f.cfg); return false; }
+  var fresh = h === null ? null : cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir), tasks = arTasks(p);
+  if (h !== null && fresh === true) file = h.filePath;
+  // past the hard stop there is no room to refresh it: a saved one that KNOWN work followed is better than a compaction; one whose
+  // freshness cannot be told (no readable transcript) waits
+  else if (h !== null && fresh === false && cb.past(result, f.cfg, 'hardTokens')) file = h.filePath;
+  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(), latch, tp, 'stale', result, f.cfg, tasks); return false; }
   cb.noteOwnerClear(p, file);
   var id = f.action === acts.rotate ? cb.ownChat() : null;
   if (id === null) { cb.declined('skipped_surface'); return false; }
-  if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg); return null; }
+  if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg, tasks); return null; }
   // given up for this order: its owner was told what to type, and asking again would only repeat that
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
   if (mark !== null && mark.gaveUpAt >= latch.firedAt) { cb.declined('gave_up'); return false; }
   // the host's own list of background work decides where it is given; else the transcript is scanned for running agents
-  var tasks = arTasks(p), running = tasks !== null ? null : ah.transcript.agents(tp), kinds = arC(tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
+  var running = tasks !== null ? null : ah.transcript.agents(tp), kinds = arC(tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
   // a watch or a monitor never holds the clear: only agents whose result is still to come do
   var rows = (tasks !== null ? tasks : running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
@@ -205,7 +221,7 @@ function arRequest(p, tp, lines) {
     else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), ah.cfgNum('auto_rotate.agent_wait_ms'));
   }
   var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since);
-  if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg);
+  if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg, tasks);
   return asked;
 }
 
