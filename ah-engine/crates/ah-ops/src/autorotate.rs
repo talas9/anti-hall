@@ -117,11 +117,9 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour
         }
         let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
         // a full hour waits for its turn and costs no attempt: the request stands
-        if done.outcome == outcome("skipped_cap") {
-            if reschedule(&path, at, now_ms, false) {
-                out.push(done);
-                continue;
-            }
+        if done.outcome == outcome("skipped_cap") && reschedule(&path, at, now_ms, false) {
+            out.push(done);
+            continue;
         }
         record(&dir, &done, at, now_ms);
         handled.insert(id.clone(), json!(at));
