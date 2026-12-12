@@ -89,7 +89,9 @@ function decide(p) {
       }
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
       // ordered already: again until the handover is saved, then only what to do with this prompt (the clear follows the turn's end)
-      out = cb.savedHandover(p, latch) === null ? cb.fire(result, over, p, cfg, cb.expectedHandoverPath(p)) : cb.c('ctxbudget.ah_chat_saved');
+      var saved = cb.savedHandover(p, latch), mark = cb.readObj(cb.rotFile('auto_rotate.marker_prefix', cb.ownChat()));
+      if (saved === null) out = cb.fire(result, over, p, cfg, cb.expectedHandoverPath(p));
+      else out = mark && mark.gaveUpAt !== undefined && mark.gaveUpAt >= latch.firedAt ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.c('ctxbudget.ah_chat_saved');
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').other && cb.quiet(p)) {
       // GH #958 (b): while the session must keep working, no repeated reminder after the order; only the handover refresh
       var rf = cb.refreshNudge(p, latch, result.pct, now);

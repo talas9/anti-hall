@@ -397,7 +397,19 @@ value = "PRECOMPACT-"
 
 [codex_handover.precompact_summary]
 doc = "One-line description of the precompact-snapshot check in the generated reference."
-value = "PreCompact: writes a mechanical continuation snapshot (git state, task list, last user messages) before compaction and never blocks it."
+value = "PreCompact: refuses every auto-compact (autoHandover.refuseAutoCompact; a /compact the user types is never refused), writes a mechanical continuation snapshot (git state, task list, last user messages), and at the end of the window asks for the clear."
+
+[codex_handover.refuse_claude]
+doc = "The reason of a refused auto-compact of a Claude session."
+value = "anti-hall: auto-compact refused: the handover and a clear replace it."
+
+[codex_handover.refuse_agent]
+doc = "The reason of a refused auto-compact of a subagent."
+value = "anti-hall: auto-compact refused: a subagent hands back to its parent instead."
+
+[codex_handover.refuse_codex]
+doc = "What Codex shows when the check stops it before an auto-compact."
+value = "anti-hall: this session is never compacted. Write the handover if there is none yet, then type /clear: the work goes on from it."
 
 [codex_handover.prefix_continuation]
 doc = "Lead-in of the resume pointer after a clear or compaction."
@@ -763,6 +775,16 @@ value = "unknown-trigger"
 [codex_handover.triggers]
 doc = "The PreCompact trigger values a snapshot records as they are."
 value = ["manual", "auto"]
+
+[codex_handover.trigger_auto]
+doc = "The PreCompact and PostCompact trigger value of an auto-compact."
+value = "auto"
+
+[codex_handover.precompact_min_gap_ms]
+doc = "A refused auto-compact is tried again before every request: a new snapshot is written at most this often, except at the end of the window."
+value = 600000
+unit = "ms"
+min = 0
 
 [codex_handover.try_again_re]
 doc = "JavaScript source (flag i) of the usage-limit wording that names when to try again."
