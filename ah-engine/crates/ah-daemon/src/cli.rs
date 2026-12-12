@@ -291,22 +291,10 @@ pub fn run(args: &[String]) -> i32 {
     if !hook {
         // the ask goes to the daemon of the account's own state directory only (an override cannot point it at another daemon), with
         // the session the caller's environment names (a grant of another session is not used)
-        let local_install = ah_ops::operator::routine::is_local_install(&p);
         let consume = |verb: &str, args: &[String]| {
             let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
             let session = crate::ownerforce::session_from(&|n| std::env::var(n).ok());
-            let granted = client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd))
-                .is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"));
-            // the update routine settles its grant: spent for good when it begins installing, given back when it ends without having
-            // changed anything (requests built now, on the installed plugin's settings, and sent later unchanged)
-            if granted && local_install {
-                use crate::ownerforce::{Settle, settle_request};
-                ah_ops::operator::routine::hold_grant(
-                    settle_request(Settle::Commit, verb, args, &session, &cwd),
-                    settle_request(Settle::Refund, verb, args, &session, &cwd),
-                );
-            }
-            granted
+            client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
         };
         // the lineage Primary proof (#1141): the daemon proves this process from the socket peer; no daemon, no proof
         let proven = |harness: &str| {
@@ -334,12 +322,7 @@ pub fn run(args: &[String]) -> i32 {
         crate::telemetry::emit::set_read_only();
     }
     match handlers().iter().find(|(n, _)| *n == p.command) {
-        Some((_, h)) => {
-            let code = run_recorded(&p, *h);
-            // an install that ended before it changed anything gives the owner's one grant back; one that began installing spent it
-            ah_ops::operator::routine::refund_unused_grant();
-            code
-        }
+        Some((_, h)) => run_recorded(&p, *h),
         None => 70, // registered as implemented but has no handler: the registry test prevents this
     }
 }

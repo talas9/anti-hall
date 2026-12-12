@@ -922,13 +922,6 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         crate::ownerforce::set_request_peer(None);
         return (Reply::Ok(answer.into()), After::Continue);
     }
-    if ctl.is_some() && verb == defaults::text("owner_force.ctl_settle_verb") {
-        // the command line settles the grant it consumed: the same peer-derived harness process as the consume
-        crate::ownerforce::set_request_peer(REQUEST_PEER.with(std::cell::Cell::get));
-        let answer = crate::ownerforce::settle_answer(args);
-        crate::ownerforce::set_request_peer(None);
-        return (Reply::Ok(answer.into()), After::Continue);
-    }
     if ctl.is_some() && verb == defaults::text("primary_proof.ctl_verb") {
         // the lineage Primary proof (#1141): the caller is the socket peer, never something the request says
         // the peer as it was when the request was accepted: its pid and start time (a pid reused since names another process)
@@ -3650,6 +3643,17 @@ mod tests {
         assert_eq!(ctl(&["--limit"]), refused, "another call");
         assert_eq!(ctl(&["--owner-force"]), granted);
         assert_eq!(ctl(&["--owner-force"]), refused, "one shot");
+        // an owner approval is used up by one attempt, a failed one too: no message to the daemon (the settle/refund words of an earlier
+        // build, from any process under the same harness) brings a used grant back, for this call or any other
+        prompt("please update the engine");
+        assert!(crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"));
+        assert_eq!(ctl(&["--owner-force"]), granted);
+        for op in ["refund", "commit"] {
+            let body = serde_json::json!({"op": op, "verb": "update", "args": [], "session": "", "cwd": "/"});
+            let req = format!("CTL owner-force-settle {body}\n");
+            let _ = handle_request(req.as_bytes(), &sh);
+            assert_eq!(ctl(&["--owner-force"]), refused, "a {op} message revived a used grant");
+        }
         crate::ownerforce::set_anchor_override(None);
         crate::ownerforce::set_nested_override(None);
     }
