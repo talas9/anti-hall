@@ -270,7 +270,7 @@ doc = "Refusal label: Orca's session store says no person admitted the prompt (a
 value = "orca_agent_turn"
 
 [owner_force.origin_db_sw]
-doc = "Switch context.ownerForceOrcaDb (default on, #1259): under Orca, a prompt is not owner-force consent when Orca's own session store (owner_force.origin_db_file, read only) says no person admitted it: an agent's `orca agent send` text, which carries no header for notice_turn.kinds, and mail. Best-effort hardening against a PRIVATE Orca schema: when the store cannot answer (missing, unreadable, a changed schema, no row in the window, an unknown value) the prompt stays consent as before and metric.owner_force_orca_db_unverified counts why, so the owner is never locked out. Off: no store is read. No environment override: a variable an agent sets cannot turn it off."
+doc = "Switch context.ownerForceOrcaDb (default on, #1259): under Orca, a prompt is not owner-force consent when Orca's own session store (owner_force.origin_db_file, read only) says no person typed it: an agent's `orca agent send` text, which carries no header for notice_turn.kinds, and mail. Best-effort hardening against a PRIVATE Orca schema: when the store cannot answer (missing, unreadable, a changed schema, no row in the window, an unknown value) the prompt stays consent as before and metric.owner_force_orca_db_unverified counts why, so the owner is never locked out. Off: no store is read. No environment override: a variable an agent sets cannot turn it off."
 value = { section = "context", key = "ownerForceOrcaDb", env = "", option = "", default = true }
 
 [owner_force.origin_db_session_env]
@@ -286,8 +286,24 @@ doc = "Orca's agent session store inside owner_force.origin_db_dir_env (SQLite, 
 value = "agent-session-domain.db"
 
 [owner_force.origin_db_query]
-doc = "The SQL that answers for one prompt: ?1 = the Orca session id, ?2/?3 = the window in epoch ms (owner_force.origin_db_window_ms before the daemon received the prompt, owner_force.origin_db_skew_ms after). Its first column of the first row is compared with owner_force.origin_db_person and owner_force.origin_db_agent. Live 1.4.291: a submitted message's current attempt row says admitted_personal = 1 for a typed turn and 0 for mail (verified on 50 turns); `orca agent send` is NOT verified live (none was ever sent here). A queued message is judged by the newest submission, not its own: a person's prompt queued behind a later agent message can be refused once (the owner types again)."
-value = "SELECT admitted_personal FROM journal_submission_attempts WHERE session_id = ?1 AND current = 1 AND submitted_at BETWEEN ?2 AND ?3 ORDER BY submitted_at DESC LIMIT 1"
+doc = "The SQL that answers for one prompt: ?1 = the Orca session id, ?2/?3 = the window in epoch ms (owner_force.origin_db_window_ms before the daemon received the prompt, owner_force.origin_db_skew_ms after). Its first column of the first row is compared with owner_force.origin_db_person and owner_force.origin_db_agent. Live 1.4.299 (#1450): admitted_personal alone does NOT tell a person from an agent: it is 1 for a typed turn AND for an agent's `orca agent send`, and 0 only for mail. What tells them apart is the stored body's typedBy.by: host (typed on this computer) or device (a paired phone or computer) for a person, agent or absent for a command-line send (and for an automation). So: 1 = admitted and typed by host or device; 0 = not admitted, or typedBy names anything else, or typedBy is absent while one of this store's 2000 newest submissions carries one (this Orca stamps typed messages, so an unstamped one was not typed); NULL = absent and no recent submission carries one (an older Orca that does not stamp): the store cannot answer, consent stands and is counted, so the owner is not locked out. A queued message is judged by the newest submission, not its own: a person's prompt queued behind a later agent message can be refused once (the owner types again)."
+value = """
+SELECT CASE
+  WHEN s.admitted_personal = 0 THEN 0
+  WHEN s.typed_by IN ('host', 'device') THEN 1
+  WHEN s.typed_by IS NOT NULL THEN 0
+  WHEN EXISTS (
+    SELECT 1 FROM (SELECT admission_body_json AS b FROM journal_submission_attempts ORDER BY rowid DESC LIMIT 2000)
+    WHERE CASE WHEN json_valid(b) THEN json_extract(b, '$.typedBy.by') END IS NOT NULL
+  ) THEN 0
+END
+FROM (
+  SELECT admitted_personal, CASE WHEN json_valid(admission_body_json) THEN json_extract(admission_body_json, '$.typedBy.by') END AS typed_by
+  FROM journal_submission_attempts
+  WHERE session_id = ?1 AND current = 1 AND submitted_at BETWEEN ?2 AND ?3
+  ORDER BY submitted_at DESC LIMIT 1
+) s
+"""
 
 [owner_force.origin_db_window_ms]
 doc = "How far back from the daemon's receipt of a prompt the store's submission row may lie (ms). Live: the row precedes the hook by 15 to 1742 ms."
