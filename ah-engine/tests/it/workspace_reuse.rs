@@ -34,7 +34,8 @@ struct Fx {
     head: String,
 }
 
-/// The Primary's project (`repo`) and a workspace checkout (`ws`, also a repository) with one commit; returns the fixture.
+/// The Primary's project (`repo`, a main checkout) and a workspace checkout (`ws-1`, a linked worktree of it on branch `work`) with one
+/// commit of its own; returns the fixture.
 fn fixture(tag: &str) -> Fx {
     let h = home(tag);
     let repo = format!("{h}/repo");
@@ -44,8 +45,7 @@ fn fixture(tag: &str) -> Fx {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-qm", "base"]);
     let ws = format!("{h}/ws-1");
-    std::fs::create_dir_all(&ws).unwrap();
-    git(&ws, &["init", "-q"]);
+    git(&repo, &["worktree", "add", "-q", "-b", "work", &ws]);
     std::fs::write(format!("{ws}/g.txt"), "work\n").unwrap();
     git(&ws, &["add", "."]);
     git(&ws, &["commit", "-qm", "work"]);
@@ -75,10 +75,14 @@ fn row(fx: &Fx, done_head: Option<&str>, merged_head: Option<&str>) -> Value {
 }
 
 fn run_env(fx: &Fx, cmd: &str, extra: &[(&str, &str)]) -> String {
+    run_in(fx, &fx.repo, cmd, extra)
+}
+
+fn run_in(fx: &Fx, cwd: &str, cmd: &str, extra: &[(&str, &str)]) -> String {
     let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
     pairs.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let env = RequestEnv::from_pairs(pairs);
-    let p = json!({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": fx.repo, "session_id": "s1", "hook_event_name": "PreToolUse"});
+    let p = json!({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd, "session_id": "s1", "hook_event_name": "PreToolUse"});
     format!("{:?}", ah_engine::script::run_forced("workspace-reuse-guard", &p, &json!({}), "PreToolUse", &env))
 }
 
@@ -86,8 +90,15 @@ fn run(fx: &Fx, cmd: &str) -> String {
     run_env(fx, cmd, &[])
 }
 
+/// The hold shows a short line; its full text (the order to close the workspace) is the block-details file under the test home.
 fn held(v: &str) -> bool {
-    v.contains("workspace reuse guard") && v.contains("finished workspace")
+    v.contains("workspace reuse guard") && v.contains("Block(")
+}
+
+fn block_text(fx: &Fx, v: &str) -> String {
+    let dir = format!("{}/.anti-hall/block-details", fx.h);
+    let files: String = std::fs::read_dir(dir).map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect()).unwrap_or_default();
+    format!("{v}\n{files}")
 }
 
 #[test]
@@ -182,10 +193,19 @@ fn the_switch_turns_the_block_off() {
 
 /// The poller's record: the checkout `ws-1` finished at `head` (`<home>/.anti-hall/ah-engine/ghrt/finished.json`).
 fn write_finished(fx: &Fx, head: &str) {
+    let ws = format!("{}/ws-1", fx.h);
+    write_finished_map(fx, &[(ws.as_str(), "work", head)]);
+}
+
+/// The record with these `(root, branch, head)` entries.
+fn write_finished_map(fx: &Fx, entries: &[(&str, &str, &str)]) {
     let dir = format!("{}/.anti-hall/ah-engine/ghrt", fx.h);
     std::fs::create_dir_all(&dir).unwrap();
-    let ws = format!("{}/ws-1", fx.h);
-    std::fs::write(format!("{dir}/finished.json"), json!({ws: {"branch": "b", "head": head, "number": 7, "ts": 1}}).to_string()).unwrap();
+    let mut m = serde_json::Map::new();
+    for (root, branch, head) in entries {
+        m.insert((*root).to_string(), json!({"branch": branch, "head": head, "number": 7, "ts": 1}));
+    }
+    std::fs::write(format!("{dir}/finished.json"), Value::Object(m).to_string()).unwrap();
 }
 
 /// A fake `orca` answering `agent list` (one chat of the checkout, in `state`) and `terminal list` (one handle of the checkout).
@@ -277,6 +297,175 @@ fn the_orca_hold_reads_the_same_on_both_hosts() {
     write_finished(&fx, &fx.head);
     let w = wid(&fx);
     let v = run_orca(&fx, &format!("orca orchestration send --to '{w}' --subject s"), "done");
-    assert!(held(&v) && v.contains("close it"), "{v}");
+    assert!(held(&v) && block_text(&fx, &v).contains("close it"), "{v}");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+// ---- the review of PR 1448 (T-387): findings 3 to 11 ----
+
+/// A fake `orca` whose lists never answer in time; every call is logged to `<home>/orca-calls`.
+fn hung_orca(fx: &Fx) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let p = format!("{}/orca", fx.h);
+    let body = format!("#!/bin/sh\necho \"$1\" >> {}/orca-calls\nsleep 6\n", fx.h);
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+fn calls(fx: &Fx) -> usize {
+    std::fs::read_to_string(format!("{}/orca-calls", fx.h)).map_or(0, |t| t.lines().count())
+}
+
+#[test]
+fn a_hung_lookup_fails_open_inside_the_hook_clock_and_an_empty_record_asks_nothing() {
+    let fx = fixture("orca-hung");
+    let bin = hung_orca(&fx);
+    let env = [("ORCA_CLI_COMMAND", bin.as_str()), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_AGENT_SESSION_ID", "primary-chat")];
+    // an empty record: no lookup is started at all
+    write_finished_map(&fx, &[]);
+    let t = std::time::Instant::now();
+    assert!(!held(&run_env(&fx, "orca terminal send --terminal term_1 --text 'new work'", &env)));
+    assert_eq!(calls(&fx), 0, "an empty finished record still started a lookup");
+    assert!(t.elapsed().as_millis() < 1500, "{:?}", t.elapsed());
+    // a record with the checkout: the first lookup hangs, is cut at op_timeout_ms, and the second is not tried
+    write_finished(&fx, &fx.head);
+    let t = std::time::Instant::now();
+    let v = run_env(&fx, "orca terminal send --terminal term_1 --text 'new work'", &env);
+    let ms = t.elapsed().as_millis();
+    assert!(!held(&v), "a send whose lookups hang was held: {v}");
+    assert!(ms < 1900, "two hung lookups outlast the 2000 ms hook: {ms} ms");
+    assert_eq!(calls(&fx), 1, "the second lookup was tried after the first failed");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn a_main_checkout_and_the_senders_own_checkout_are_never_finished() {
+    let fx = fixture("orca-main");
+    let main_id = format!("repo-1::{}", fx.repo);
+    // the Primary's own main checkout, on dev after a dev to main merge: its record is real, the hold is not
+    write_finished_map(&fx, &[(fx.repo.as_str(), "work", &git(&fx.repo, &["rev-parse", "HEAD"]))]);
+    let cmd = format!("orca orchestration send --to '{main_id}' --subject report --body-file -");
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "a main checkout was held");
+    // a linked checkout is held for the Primary, but not for itself
+    write_finished(&fx, &fx.head);
+    let ws = format!("{}/ws-1", fx.h);
+    let cmd = format!("orca orchestration send --to '{}' --subject next --body-file -", wid(&fx));
+    assert!(held(&run_orca(&fx, &cmd, "done")), "control: a linked finished checkout is held");
+    let bin = fake_orca(&fx, "done");
+    let own = run_in(&fx, &ws, &cmd, &[("ORCA_CLI_COMMAND", bin.as_str()), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_AGENT_SESSION_ID", "x")]);
+    assert!(!held(&own), "a send to the sender's own checkout was held");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn a_superproject_is_finished_only_when_its_submodule_on_a_branch_is_too() {
+    let fx = fixture("orca-sub");
+    let ws = format!("{}/ws-1", fx.h);
+    std::fs::write(format!("{ws}/.gitmodules"), "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n").unwrap();
+    let sub = format!("{ws}/sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    git(&sub, &["init", "-q"]);
+    std::fs::write(format!("{sub}/s.txt"), "s\n").unwrap();
+    git(&sub, &["add", "."]);
+    git(&sub, &["commit", "-qm", "sub"]);
+    let sub_head = git(&sub, &["rev-parse", "HEAD"]);
+    let cmd = format!("orca orchestration send --to '{}' --subject next --body-file -", wid(&fx));
+    let super_only = [(ws.as_str(), "work", fx.head.as_str())];
+    write_finished_map(&fx, &super_only);
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "a merged superproject with an unfinished submodule on a branch was held");
+    write_finished_map(&fx, &[(ws.as_str(), "work", fx.head.as_str()), (sub.as_str(), "main", sub_head.as_str())]);
+    assert!(held(&run_orca(&fx, &cmd, "done")), "control: both finished is held");
+    // a submodule whose own record is at another commit: not finished
+    write_finished_map(&fx, &[(ws.as_str(), "work", fx.head.as_str()), (sub.as_str(), "main", fx.head.as_str())]);
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "a submodule record at another commit was taken for the submodule");
+    // a detached submodule is not judged
+    git(&sub, &["checkout", "-q", "--detach"]);
+    write_finished_map(&fx, &super_only);
+    assert!(held(&run_orca(&fx, &cmd, "done")), "a detached submodule blocked the hold");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn an_answer_prefix_is_let_through_and_the_hold_names_it() {
+    let fx = fixture("orca-answer");
+    write_finished(&fx, &fx.head);
+    let v = run_orca(&fx, "orca agent send chat-1 'Yes, go ahead and run the whole migration now.'", "done");
+    assert!(held(&v) && block_text(&fx, &v).contains("Answer:"), "a plain statement was not held, or the hold does not name the prefix: {v}");
+    for cmd in [
+        "orca agent send chat-1 'Answer: yes, go ahead and run the whole migration now.'",
+        "orca orchestration send --to term_1 --subject s --body 'Answer: use the second option'",
+    ] {
+        assert!(!held(&run_orca(&fx, cmd, "done")), "an answer was held: {cmd}");
+    }
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn a_correction_to_an_agent_that_is_still_working_is_allowed() {
+    let fx = fixture("orca-working");
+    write_finished(&fx, &fx.head);
+    let cmd = "orca agent send chat-1 'stop, revert the last commit'";
+    assert!(held(&run_orca(&fx, cmd, "done")), "control: a done agent is held");
+    assert!(!held(&run_orca(&fx, cmd, "working")), "a working agent was held");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn selector_prefixes_and_the_start_verbs_are_read() {
+    let fx = fixture("orca-verbs");
+    write_finished(&fx, &fx.head);
+    let (w, ws) = (wid(&fx), format!("{}/ws-1", fx.h));
+    for cmd in [
+        format!("orca orchestration send --to '@worktree:{w}' --subject s --body-file -"),
+        format!("orca orchestration send --to=id:{w} --subject s --body-file -"),
+        format!("orca orchestration send --to path:{ws} --subject s --body-file -"),
+        format!("orca orchestration worker-start --agent claude --worktree id:{w} --spec 'new task'"),
+        "orca orchestration worker-start --terminal term_1 --spec-file spec.md".to_string(),
+        format!("orca agent launch --agent claude --worktree path:{ws} --prompt 'new task'"),
+    ] {
+        assert!(held(&run_orca(&fx, &cmd, "done")), "not held: {cmd}");
+    }
+    // a worker started in a workspace that does not exist yet names no finished one
+    assert!(!held(&run_orca(&fx, "orca orchestration worker-start --agent claude --worktree new-child --spec x", "done")));
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn each_send_is_judged_alone_and_the_body_decides() {
+    let fx = fixture("orca-each");
+    write_finished(&fx, &fx.head);
+    let w = wid(&fx);
+    // a question as the subject, the work in a body file: held
+    assert!(held(&run_orca(&fx, &format!("orca orchestration send --to '{w}' --subject 'status?' --body-file work.md"), "done")));
+    assert!(held(&run_orca(&fx, &format!("orca orchestration send --to '{w}' --subject 'status?' --body 'now rewrite the parser.'"), "done")));
+    // the subject alone, a real question: allowed
+    assert!(!held(&run_orca(&fx, &format!("orca orchestration send --to '{w}' --subject 'status?'"), "done")));
+    // one question does not free a second send of work to the same target
+    let two = format!("orca orchestration send --to '{w}' --subject 'status?' && orca orchestration send --to '{w}' --subject next --body-file -");
+    assert!(held(&run_orca(&fx, &two, "done")), "a question freed the work send of the same command");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn a_reused_path_on_another_branch_is_not_the_finished_checkout() {
+    let fx = fixture("orca-branch");
+    write_finished(&fx, &fx.head);
+    let cmd = "orca agent send chat-1 'start the next task'";
+    assert!(held(&run_orca(&fx, cmd, "done")), "control");
+    // a fresh workspace at the same path and commit (a fast-forward merge): another branch
+    git(&format!("{}/ws-1", fx.h), &["checkout", "-q", "-b", "fresh"]);
+    assert!(!held(&run_orca(&fx, cmd, "done")), "a fresh branch at the same commit was held");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn an_interrupt_and_a_send_with_no_text_are_never_held() {
+    let fx = fixture("orca-interrupt");
+    write_finished(&fx, &fx.head);
+    assert!(held(&run_orca(&fx, "orca terminal send --terminal term_1 --text 'npm run build' --enter", "done")), "control");
+    assert!(!held(&run_orca(&fx, "orca terminal send --terminal term_1 --interrupt", "done")), "an interrupt was held");
+    assert!(!held(&run_orca(&fx, "orca orchestration send --to term_1 --subject s --interrupt --body-file -", "done")), "an interrupt send was held");
+    assert!(!held(&run_orca(&fx, "orca terminal send --terminal term_1 --enter", "done")), "a bare Enter was held");
     std::fs::remove_dir_all(&fx.h).ok();
 }

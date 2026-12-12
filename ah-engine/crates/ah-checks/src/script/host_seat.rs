@@ -175,6 +175,21 @@ fn timeout_ask(timeout_ms: f64) -> Option<u64> {
     Some(if timeout_ms.is_finite() && timeout_ms > 0.0 { timeout_ms as u64 } else { 0 })
 }
 
+/// The ask cut to the request's clock: while a request with a deadline is served, one lookup never takes more than a call's share of
+/// it ([`crate::deadline::share`]), whether the script asked for a time or left it to the op's own bound, so two hung lookups cannot
+/// outlast the hook and fail the whole guard event open. Outside a request, or for an ask of no time, the ask is unchanged.
+fn cut_to_request(asked: Option<u64>) -> Option<u64> {
+    if asked == Some(0) {
+        return asked;
+    }
+    let cap = crate::deadline::share(std::time::Duration::MAX);
+    if cap == std::time::Duration::MAX {
+        return asked;
+    }
+    let cap_ms = u64::try_from(cap.as_millis()).unwrap_or(u64::MAX);
+    Some(asked.map_or(cap_ms, |a| a.min(cap_ms)))
+}
+
 /// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
 /// `script.exec_max_calls` host runs. `timeout_ms`: the sentinel -1 is the script's "no ask" (the op's own bound applies); any other
 /// non-positive or non-finite value is an explicit ask for no time, so nothing starts (`scriptop::run`); see [`timeout_ask`]. `bin` (empty: none) names the declared CLI
@@ -184,7 +199,7 @@ fn harness_run(op: String, args: String, timeout_ms: f64, bin: String) -> rquick
         return Ok(json!({"served": true, "ok": false, "rows": [], "error": defaults::text("harness.err_script_budget"), "absent": false, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null}).to_string());
     }
     let started = std::time::Instant::now();
-    let asked = timeout_ask(timeout_ms);
+    let asked = cut_to_request(timeout_ask(timeout_ms));
     let out = with_settings(|st| {
         let runner = crate::harness::scriptop::ScriptRunner { env: &st.env };
         let call = crate::harness::scriptop::Call { op: &op, args: &args, timeout_ms: asked, bin: Some(bin.as_str()).filter(|b| !b.is_empty()) };
@@ -256,6 +271,21 @@ mod tests {
         for none in [0.0, -2.0, -0.5, f64::NEG_INFINITY, f64::INFINITY, f64::NAN, -1e9] {
             assert_eq!(timeout_ask(none), Some(0), "{none} spawns nothing");
         }
+    }
+
+    /// A lookup is cut to a call's share of the request clock (a guard event's ceiling), asked or not; an ask of no time stays no time.
+    #[test]
+    fn a_lookup_is_cut_to_the_request_clock_whether_asked_or_not() {
+        assert_eq!(cut_to_request(Some(60_000)), Some(60_000), "outside a request nothing is cut");
+        assert_eq!(cut_to_request(None), None);
+        crate::deadline::begin(std::time::Instant::now());
+        crate::deadline::set_event("PreToolUse");
+        let cap = cut_to_request(None).expect("a request has a clock");
+        assert!(cap > 0 && cap <= 2000, "a share of the guard ceiling, got {cap}");
+        assert_eq!(cut_to_request(Some(60_000)), Some(cap), "a long ask is cut");
+        assert_eq!(cut_to_request(Some(10)), Some(10), "a short ask is kept");
+        assert_eq!(cut_to_request(Some(0)), Some(0), "no time stays no time");
+        crate::deadline::end();
     }
 
     /// The seat holder is `desc.sessionId && !String(...).startsWith(...) ? String(...) : ''`: truthy `true`, arrays and objects have text.

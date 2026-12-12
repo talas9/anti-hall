@@ -61,18 +61,23 @@ mod tests {
         let cfg = Cfg::shipped().in_dir(&d);
         let sha = "a".repeat(40);
         track(&cfg, &repo(&root, "merged", &sha, &sha), 10);
-        assert_eq!(read(&cfg)[&root]["head"], json!(sha), "merged at the checkout's head: recorded");
+        // merged at the checkout's head: recorded
+        assert_eq!(read(&cfg)[&root]["head"], json!(sha));
         track(&cfg, &repo(&root, "merged", &sha, &sha), 20);
-        assert_eq!(read(&cfg)[&root]["ts"], json!(10), "the first time it was seen is kept");
+        // the first time it was seen is kept
+        assert_eq!(read(&cfg)[&root]["ts"], json!(10));
         track(&cfg, &repo(&root, "merged", &sha, &"b".repeat(40)), 30);
-        assert!(read(&cfg).is_empty(), "the checkout moved past the merged head: dropped");
+        // the checkout moved past the merged head: dropped
+        assert!(read(&cfg).is_empty());
         track(&cfg, &repo(&root, "merged", &sha, &sha), 40);
         track(&cfg, &repo(&root, "open", &sha, &sha), 50);
-        assert!(read(&cfg).is_empty(), "a new open pull request: dropped");
+        // a new open pull request: dropped
+        assert!(read(&cfg).is_empty());
         track(&cfg, &repo(&root, "merged", &sha, &sha), 60);
         std::fs::remove_dir_all(&root).unwrap();
         track(&cfg, &repo("/nonexistent-ws", "merged", &sha, &sha), 70);
-        assert!(read(&cfg).is_empty(), "a checkout that is gone is forgotten");
+        // a checkout that is gone is forgotten
+        assert!(read(&cfg).is_empty());
         std::fs::remove_dir_all(&d).ok();
     }
 }

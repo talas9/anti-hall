@@ -392,6 +392,10 @@ impl Ctx<'_> {
         let detached = repo.branch == cfg.txt("github_rt.git", "detached_word") || repo.branch.is_empty();
         if !detached {
             let p = self.path("pulls", repo, &[]);
+            // an answer cached before the pull request summary carried its head commit would come back as a 304 and never get it: ask again unconditionally
+            if st.etags.get(&p).is_some_and(|c| c.val.is_object() && c.val.get("head").is_none()) {
+                st.etags.remove(&p);
+            }
             let Got::Val(pr) = self.fetch(st, repo, &p, false, prev_used, &|b| parse::pulls(b)) else { return false };
             repo.pr = pr;
         } else {

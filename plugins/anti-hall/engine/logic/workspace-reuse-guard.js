@@ -16,8 +16,11 @@
 // no mesh row. For those a target that no summary row names is mapped to its checkout (a worktree id carries the path after `::`; a chat
 // through the harness op agent.list; a handle through terminal.list, both with a short timeout) and held when the poller's
 // finished-checkout record (<state dir>/ghrt/finished.json: a merged pull request whose head commit is the checkout's own) still
-// matches the checkout's HEAD. Allowed: an agent there in waiting or blocked, a question it asked, a short message ending in `?`, a
-// moved HEAD or an open pull request (the poller drops the record), and every unknown (counted).
+// matches the checkout's HEAD and branch. Allowed: an agent there in a waiting state (workspace_reuse.allow_states), a question it asked,
+// a short question or a message that starts with the answer prefix (judged per send, body first), a moved HEAD or branch or an open pull
+// request (the poller drops the record), a main checkout (its .git is a directory) or the sender's own checkout, a send with no text or
+// with --interrupt, a superproject whose submodule on a branch has no finished record at its own HEAD, and every unknown (counted). The
+// record is read first: an empty one ends the check before any lookup. A lookup that fails is not repeated in the same call.
 // Known limits: a send hidden in a script file or built from a variable is not read; the done state is only as fresh as the last mesh
 // summary. Every word, pattern, name and text is in engine/defaults/workspace_reuse.toml.
 'use strict';
@@ -35,21 +38,32 @@ function wrIsSend(words) {
   return wrCfg('send_sets').some(function (set) { return set.every(function (s) { return have.indexOf(String(s).toLowerCase()) >= 0; }); });
 }
 
-// The workspace ids a send names: the value of each target flag (`--to X` or `--to=X`) and, for the positional verbs
-// (workspace_reuse.positional_sets), the first positional word after the verb; safe ids only. `texts` collects the message words.
+// One send read from its words: the workspace ids it names (the value of each target flag, `--to X` or `--to=X`, and for the positional
+// verbs, workspace_reuse.positional_sets, the first positional word; a selector prefix, workspace_reuse.target_prefixes, is dropped; safe ids
+// only), whether it may carry no new work (`exempt`: an exempt flag, or a send of an empty_ok verb with no message at all) and whether it
+// is a reply (`reply`: judged on the BODY first; the subject only when the send has no body and no body file).
 function wrScan(words) {
-  var flags = wrCfg('target_flags'), eq = wrCfg('flag_eq'), dash = wrCfg('flag_prefix'), extra = wrCfg('id_extra_chars'), out = [], texts = [];
-  var vflags = wrCfg('value_flags'), tflags = wrCfg('text_flags');
+  var flags = wrCfg('target_flags'), eq = wrCfg('flag_eq'), dash = wrCfg('flag_prefix'), extra = wrCfg('id_extra_chars'), out = [], body = [], subj = [];
+  var vflags = wrCfg('value_flags'), bflags = wrCfg('body_flags'), sflags = wrCfg('subject_flags'), fflags = wrCfg('work_flags'), xflags = wrCfg('exempt_flags');
+  var pre = wrCfg('target_prefixes'), notTarget = wrCfg('non_target_values'), hasFile = false, exempt = false;
   var safe = function (v) {
     return typeof v === 'string' && v !== '' && v.indexOf('..') < 0 && v.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; });
   };
+  var strip = function (v) {
+    for (var q = 0; q < pre.length; q++) if (v.indexOf(pre[q]) === 0) return v.slice(pre[q].length);
+    return v;
+  };
+  var add = function (v) { v = strip(v); if (notTarget.indexOf(v) < 0 && safe(v) && out.indexOf(v) < 0) out.push(v); };
   for (var i = 0; i < words.length; i++) {
     var w = words[i], at = w.indexOf(eq), name = at > 0 ? w.slice(0, at) : w;
     var v = at > 0 ? w.slice(at + eq.length) : (i + 1 < words.length ? words[i + 1] : '');
-    if (tflags.indexOf(name) >= 0 && v.charAt(0) !== dash) texts.push(v);
-    if (flags.indexOf(name) < 0) continue;
-    if (v.charAt(0) === dash) continue;
-    if (safe(v) && out.indexOf(v) < 0) out.push(v);
+    if (xflags.indexOf(name) >= 0) exempt = true;
+    if (v.charAt(0) !== dash) {
+      if (bflags.indexOf(name) >= 0) body.push(v);
+      if (sflags.indexOf(name) >= 0) subj.push(v);
+      if (fflags.indexOf(name) >= 0) hasFile = true;
+      if (flags.indexOf(name) >= 0) add(v);
+    }
   }
   var have = words.map(wrWord);
   wrCfg('positional_sets').forEach(function (set) {
@@ -59,10 +73,20 @@ function wrScan(words) {
       if (words[j].charAt(0) === dash) { if (words[j].indexOf(eq) < 0 && vflags.indexOf(words[j]) >= 0) j++; continue; }
       pos.push(words[j]);
     }
-    if (pos.length > 0 && safe(pos[0]) && out.indexOf(pos[0]) < 0) out.push(pos[0]);
-    if (pos.length > 1) texts.push(pos[1]);
+    if (pos.length > 0) add(pos[0]);
+    if (pos.length > 1) body.push(pos[1]);
   });
-  return { ids: out, texts: texts };
+  var empty = body.length === 0 && subj.length === 0 && !hasFile;
+  if (empty && wrCfg('empty_ok_sets').some(function (set) { return set.every(function (x) { return have.indexOf(String(x).toLowerCase()) >= 0; }); })) exempt = true;
+  var texts = body.length > 0 ? body : (hasFile ? [] : subj);
+  return { ids: out, exempt: exempt, reply: texts.length > 0 && texts.every(wrAnswers) };
+}
+
+// True when one message is a reply: it starts with the answer prefix, or it is a short question (it asks, carries no new work).
+function wrAnswers(t) {
+  if (typeof t !== 'string') return false;
+  if (t.trim().indexOf(wrCfg('answer_prefix')) === 0) return true;
+  return t.length <= ah.cfgNum('workspace_reuse.question_max_chars') && ah.re.test(wrCfg('question_re'), '', t);
 }
 
 function wrJson(p) {
@@ -72,20 +96,44 @@ function wrJson(p) {
   return j.unsure || j.invalid ? null : j.v;
 }
 
+// The git directory of a checkout, from its git files: null when it cannot be told (no checkout, an odd layout, a big file).
+function wrGitDir(wt) {
+  if (typeof wt !== 'string' || wt === '' || !ah.path.isAbsolute(wt)) return null;
+  var max = ah.cfgNum('workspace_reuse.git_read_max'), dot = wt + '/' + wrCfg('git_file');
+  var st = ah.fs.lstat(dot);
+  if (st === null) return null;
+  if (st.kind === 'dir') return dot;
+  var line = ah.fs.readText(dot, max), pre = wrCfg('git_gitdir_prefix');
+  if (line === null || line.trim().indexOf(pre) !== 0) return null;
+  var g = line.trim().slice(pre.length).trim();
+  return ah.path.isAbsolute(g) ? g : ah.path.join(wt, g);
+}
+
+// True when the checkout is a main checkout (its .git is a directory, not the file of a linked worktree).
+function wrIsMain(wt) {
+  if (typeof wt !== 'string' || wt === '' || !ah.path.isAbsolute(wt)) return false;
+  var st = ah.fs.lstat(wt + '/' + wrCfg('git_file'));
+  return st !== null && st.kind === 'dir';
+}
+
+// The branch a checkout is on (the name without refs/heads/), the detached word when HEAD names a commit, null when it cannot be told.
+function wrBranch(wt) {
+  var gitdir = wrGitDir(wt);
+  if (gitdir === null) return null;
+  var head = ah.fs.readText(gitdir + '/' + wrCfg('git_head_file'), ah.cfgNum('workspace_reuse.git_read_max'));
+  if (head === null) return null;
+  head = head.trim();
+  if (ah.re.test(wrCfg('git_sha_re'), '', head)) return wrCfg('git_detached_name');
+  var rp = wrCfg('git_ref_prefix'), bp = wrCfg('git_branch_prefix');
+  if (head.indexOf(rp) !== 0) return null;
+  var ref = head.slice(rp.length).trim();
+  return ref.indexOf(bp) === 0 ? ref.slice(bp.length) : null;
+}
+
 // The commit a checkout has out, from its git files: a full id, or null when it cannot be told (no checkout, an odd layout, a big file).
 function wrHead(wt) {
-  if (typeof wt !== 'string' || wt === '' || !ah.path.isAbsolute(wt)) return null;
-  var max = ah.cfgNum('workspace_reuse.git_read_max'), sha = wrCfg('git_sha_re'), dot = wt + '/' + wrCfg('git_file');
-  var st = ah.fs.lstat(dot), gitdir = null;
-  if (st === null) return null;
-  if (st.kind === 'dir') gitdir = dot;
-  else {
-    var line = ah.fs.readText(dot, max);
-    var pre = wrCfg('git_gitdir_prefix');
-    if (line === null || line.trim().indexOf(pre) !== 0) return null;
-    var g = line.trim().slice(pre.length).trim();
-    gitdir = ah.path.isAbsolute(g) ? g : ah.path.join(wt, g);
-  }
+  var max = ah.cfgNum('workspace_reuse.git_read_max'), sha = wrCfg('git_sha_re'), gitdir = wrGitDir(wt);
+  if (gitdir === null) return null;
   var head = ah.fs.readText(gitdir + '/' + wrCfg('git_head_file'), max);
   if (head === null) return null;
   head = head.trim();
@@ -153,11 +201,15 @@ function wrVerdict(sum, target) {
   return wrAsked(ws, id) ? 'reply' : reason;
 }
 
-// The rows of a harness list op, or null when it did not answer (not served, failed, cut short, a harness that has no such op).
-function wrList(op) {
-  var r;
-  try { r = ah.harness.run(wrCfg(op), {}, { timeoutMs: ah.cfgNum('workspace_reuse.op_timeout_ms') }); } catch (e) { return null; }
-  return r && r.ok && !r.truncated && Array.isArray(r.rows) ? r.rows : null;
+// The rows of a harness list op, or null when it did not answer (not served, failed, cut short, a harness that has no such op). `lk` is
+// the call's lookup state: after one lookup fails the others are not tried (the whole hook has a short clock; the send is allowed).
+function wrList(op, lk) {
+  if (lk.dead) return null;
+  var r = null;
+  try { r = ah.harness.run(op, {}, { timeoutMs: ah.cfgNum('workspace_reuse.op_timeout_ms') }); } catch (e) { r = null; }
+  var rows = r && r.ok && !r.truncated && Array.isArray(r.rows) ? r.rows : null;
+  if (rows === null) lk.dead = true;
+  return rows;
 }
 
 // The checkout path inside a worktree id (`<repo id>::<path>`), '' when it has none.
@@ -166,46 +218,73 @@ function wrIdPath(id) {
   return at > 0 ? id.slice(at + sep.length) : '';
 }
 
-// The finished-checkout record of the poller for `path`: { head } or null.
-function wrFinished(home, path) {
+// The poller's finished-checkout record (root -> { branch, head, ... }): an object, or null when it is missing or unreadable.
+function wrFinishedAll(home) {
   var rec = wrJson(home + '/' + ah.cfg('paths.base_dir') + '/' + ah.cfg('paths.state_dir') + '/' + wrCfg('finished_dir') + '/' + ah.cfg('github_rt.files').finished);
-  var e = wrIsObj(rec) ? rec[path] : null;
+  return wrIsObj(rec) ? rec : null;
+}
+
+function wrEntry(fins, path) {
+  var e = fins[path];
   return wrIsObj(e) && typeof e.head === 'string' && e.head !== '' ? e : null;
 }
 
-// True when a message is a short question (it asks, it carries no new work: the finished workspace may answer it).
-function wrQuestion(texts) {
-  var re = wrCfg('question_re'), max = ah.cfgNum('workspace_reuse.question_max_chars');
-  return texts.some(function (t) { return typeof t === 'string' && t.length <= max && ah.re.test(re, '', t); });
+// True when `cwd` is the checkout `path` or inside it.
+function wrWithin(cwd, path) { return cwd === path || cwd.indexOf(path + '/') === 0; }
+
+// False when a submodule of the checkout that is on a branch has no finished record at its own HEAD (its pull request is still open or
+// unseen: the superproject is not finished); true otherwise. A detached or unreadable submodule is not judged.
+function wrSubsFinished(path, fins) {
+  var text = ah.fs.readText(path + '/' + wrCfg('gitmodules_file'), ah.cfgNum('workspace_reuse.git_read_max'));
+  if (text === null) return true;
+  var key = wrCfg('gitmodules_path_key'), lines = text.split(/\r\n|\r|\n/);
+  for (var i = 0; i < lines.length; i++) {
+    var eqAt = lines[i].indexOf(wrCfg('flag_eq'));
+    if (eqAt < 0 || lines[i].slice(0, eqAt).trim() !== key) continue;
+    var rel = lines[i].slice(eqAt + 1).trim(), sub = path + '/' + rel;
+    if (rel === '' || rel.indexOf('..') >= 0) continue;
+    var br = wrBranch(sub);
+    if (br === null || br === wrCfg('git_detached_name')) continue;
+    var head = wrHead(sub), e = wrEntry(fins, sub);
+    if (head === null || e === null || e.head !== head) return false;
+  }
+  return true;
 }
 
 // Orca targets (no mesh row): 'done_merged' when the target's checkout is a finished one, 'reply' when it is finished but may be
-// answered, '' when it is not provably finished (the unknowns are counted).
-function wrOrcaVerdict(home, sum, target, texts) {
+// answered, '' when it is not provably finished (the unknowns are counted). `reply`: every send to it is a question or an answer.
+function wrOrcaVerdict(home, sum, target, reply, cwd, lk) {
+  var fins = wrFinishedAll(home);
+  if (fins === null) { wrUnknown('not_merged'); return ''; }
+  // only a linked checkout other than the sender's own can be finished for this guard: a main checkout (dev after a merge) never is
+  var cands = Object.keys(fins).filter(function (k) { return wrEntry(fins, k) !== null && !wrIsMain(k) && !wrWithin(cwd, k); });
+  if (cands.length === 0) { wrUnknown('not_merged'); return ''; }
   var path = '', agents = null, rows;
   if (wrIdPath(target) !== '') path = wrIdPath(target);
   else if (ah.path.isAbsolute(target)) path = target;
   else {
     var pre = wrCfg('chat_id_prefix'), chat = target.indexOf(pre) === 0 ? target.slice(pre.length) : target;
-    agents = wrList('op_agent_list');
+    agents = wrList(wrCfg('op_agent_list'), lk);
     if (agents !== null) {
       var a = agents.filter(function (r) { return wrIsObj(r) && r.session_id === chat; })[0];
       if (a !== undefined) path = wrIdPath(a.worktree_id);
     }
     if (path === '') {
-      rows = wrList('op_terminal_list');
+      rows = wrList(wrCfg('op_terminal_list'), lk);
       var t = rows === null ? undefined : rows.filter(function (r) { return wrIsObj(r) && r.handle === target; })[0];
       if (t !== undefined) path = typeof t.worktree_path === 'string' && t.worktree_path !== '' ? t.worktree_path : wrIdPath(t.worktree_id);
     }
   }
-  if (path === '') { wrUnknown('no_row'); return ''; }
-  var fin = wrFinished(home, path);
-  if (fin === null) { wrUnknown('not_merged'); return ''; }
-  var head = wrHead(path);
+  if (path === '') { wrUnknown(lk.dead ? 'no_state' : 'no_row'); return ''; }
+  if (cands.indexOf(path) < 0) { wrUnknown(wrEntry(fins, path) === null ? 'not_merged' : 'main_checkout'); return ''; }
+  var fin = wrEntry(fins, path), head = wrHead(path);
   if (head === null) { wrUnknown('no_head'); return ''; }
   if (head !== fin.head) { wrUnknown('head_moved'); return ''; }
-  if (wrAsked(wrIsObj(sum.workspaces) ? sum.workspaces : {}, target) || wrQuestion(texts)) return 'reply';
-  if (agents === null) agents = wrList('op_agent_list');
+  var br = wrBranch(path);
+  if (br === null || (typeof fin.branch === 'string' && fin.branch !== '' && fin.branch !== br)) { wrUnknown('branch_moved'); return ''; }
+  if (!wrSubsFinished(path, fins)) { wrUnknown('submodule_open'); return ''; }
+  if (wrAsked(wrIsObj(sum.workspaces) ? sum.workspaces : {}, target) || reply) return 'reply';
+  if (agents === null) agents = wrList(wrCfg('op_agent_list'), lk);
   if (agents === null) { wrUnknown('no_state'); return ''; }
   var states = wrCfg('allow_states');
   var waiting = agents.some(function (r) { return wrIsObj(r) && wrIdPath(r.worktree_id) === path && states.indexOf(r.state) >= 0; });
@@ -220,7 +299,7 @@ function decide(p) {
   if (childEnv !== null && childEnv.trim() !== '') return 'allow'; // a child workspace never sends work to another workspace
   var home = hookProc.home(p), cwd = typeof p.cwd === 'string' ? p.cwd : '';
   if (home === null || cwd === '' || !ah.path.isAbsolute(cwd)) return 'allow';
-  var targets = [], texts = [], seen = 0, max = ah.cfgNum('workspace_reuse.max_commands');
+  var targets = [], carries = {}, seen = 0, max = ah.cfgNum('workspace_reuse.max_commands');
   var readings = shellScan.readings(cmd);
   for (var ri = 0; ri < readings.length && seen < max; ri++) {
     var cmds = laneWaste.commandsAll(roles.heredocSplit(readings[ri]).text, 0);
@@ -228,24 +307,28 @@ function decide(p) {
       var w = cmds[ci].words;
       if (w.length === 0 || !wrIsSend(w)) continue;
       var sc = wrScan(w);
-      sc.ids.forEach(function (t) { if (targets.indexOf(t) < 0) targets.push(t); });
-      texts = texts.concat(sc.texts);
+      if (sc.exempt) continue;
+      sc.ids.forEach(function (t) {
+        if (targets.indexOf(t) < 0) targets.push(t);
+        if (!sc.reply) carries[t] = true; // one send of new work to the target is enough to judge it
+      });
     }
   }
   if (targets.length === 0) return 'allow';
-  var key = ah.mesh.contextKey(cwd), sum = null;
+  var key = ah.mesh.contextKey(cwd), sum = null, lk = { dead: false };
   if (key) sum = wrJson(home + '/' + ah.cfg('devswarm_role.pg_devswarm_dir') + '/' + ah.cfg('devswarm_role.pg_dir_summaries') + '/' + key + wrCfg('summary_ext'));
   if (!wrIsObj(sum)) { wrUnknown('no_summary'); sum = {}; }
   for (var ti2 = 0; ti2 < targets.length; ti2++) {
     var v = wrVerdict(sum, targets[ti2]);
-    if (v === null) v = wrOrcaVerdict(home, sum, targets[ti2], texts);
+    if (v === null) v = wrOrcaVerdict(home, sum, targets[ti2], carries[targets[ti2]] !== true, cwd, lk);
     if (v === 'reply') { ah.metric('workspace_reuse_reply_allowed', []); continue; }
     if (v === '') continue;
     var arch = v === 'archived';
     ah.metric('workspace_reuse_blocked', ['reason', arch ? wrCfg('metric_archived_reason') : wrCfg('metric_blocked_reason')]);
     var why = arch ? wrCfg('why_archived') : wrCfg('why_done_merged');
     var what = text.render(wrCfg('msg_block_what'), { target: targets[ti2], why: why });
-    return { block: text.message('block', wrCfg('guard_name'), { what: what, why: '', instead: wrCfg('msg_block_instead') }) };
+    var instead = text.render(wrCfg('msg_block_instead'), { prefix: wrCfg('answer_prefix') });
+    return { block: text.message('block', wrCfg('guard_name'), { what: what, why: '', instead: instead }) };
   }
   return 'allow';
 }
