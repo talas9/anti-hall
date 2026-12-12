@@ -770,7 +770,7 @@ value = "this agent is a worker and can't start agents of its own."
 
 [nested_spawn.msg_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Workers never spawn agents: do the task yourself and report back."
+value = "Subagents never spawn agents: do the task yourself and report back."
 
 [nested_spawn.msg_why]
 doc = "Why nested spawns are blocked."

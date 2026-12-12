@@ -7,9 +7,10 @@ speculation_guard.setting	- No unverified claims: verify with a tool or label th
 coordinator_work.command_guard_setting	- Main thread: delegate heavy commands; after 7 shell steps that change files or repo state (git, gh, Bash writes), hand the rest to a subagent.
 model_routing.mode_setting	- Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator (why), -verifier (check), -shipper (PR), -deployer (deploy); Explore reads.
 spawn_usage.setting	- At the usage-limit cap start no agents: finish running work or wait for reset.
-!nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
+!nested_spawn.setting	- Subagents never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
+	- 2+ independent pieces: write the split (files, order), then launch them together in one message; never brief a lead to use one worker for them; shared files or a build lock: in sequence; small job: whole.
 	- Write files with the edit tools, never a Bash heredoc.
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --
@@ -209,5 +210,6 @@ roles.sw_note_short	- roles.note_short: a subagent is told its role and where th
 - nested_spawn.msg: this agent is a worker and can't start agents of its own. Nested agents hide their cost from the coordinator. report back to the coordinator if more agents are needed.
 - task_guard.idle: ... open tasks have no agent working on them. Work that could run in parallel is sitting idle. assign the pending tasks to agents.
 - rules_json.rm_rf_root: `rm -rf` on / or the home directory. Deleting data cannot be undone and needs the owner's explicit confirmation. confirm with the owner before deleting data, and delete only the exact paths you created.
+- orchestration.split_first: independent pieces started one after another. Each piece run alone waits for the one before it, though nothing makes it wait. write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.
 - write.no_heredoc: a file written through a Bash heredoc. The guards scan the heredoc body as shell, so file content gets blocked or misread. write the file with the Write or Edit tool, history-ledger entries included.
 - tasklist_guard.no_tasks: ... files changed but no tasks tracked. Work this size needs a task list and a progress file.

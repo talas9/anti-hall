@@ -161,6 +161,12 @@ isolated, fire-and-collect work.
 
 ## Discipline
 
+- **Split first (a workspace lead above all).** With two or more independent pieces, write
+  the split before the first spawn: the pieces, the files each owns, what waits on what. Then
+  launch every independent piece in ONE message. Work that shares files or a build lock stays in
+  sequence; a small job stays whole (each extra agent costs tokens). A brief that says "be lean"
+  limits how many agents, not whether independent pieces run together: when it allows two or
+  more, run them together. A review or push seat waits for the work it checks, by nature.
 - **Partition before you parallelize.** Write down which files/dirs each agent owns;
   overlapping ownership is the #1 cause of clobbered work.
 - **Don't fan out beyond the work.** A 3-file change doesn't need 10 agents. Scale the
@@ -182,6 +188,7 @@ filler. Every brief states:
 - **Context** — the why, plus the specific files/paths/symbols/branches it needs.
   Point to exact locations; don't make it re-discover what you already know.
 - **Boundaries** — what NOT to touch (its file/dir ownership), and any hard rules.
+- **Pieces** — name the independent pieces and say they run together. To save tokens cut scope or model, never "one worker" or "build it yourself".
 - **Return format** — the tight structured result you want back (a verdict, a diff
   summary, a list with `file:line` citations) — NOT a transcript.
 - **Scratchpad is volatile** — the session scratchpad (`/tmp`) does not survive a machine or session restart; anything that must outlive the session (worker reports, evidence, handoffs) goes under the repo's gitignored `.anti-hall/` directory.

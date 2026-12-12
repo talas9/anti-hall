@@ -92,6 +92,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `cache_wait.tool` (skill): ... waits ... in one call, past the ...s cache limit. Instead: lower the deadline to ...s or less and re-issue until done.
 - `edit_guard.foreign` (skill): ... of a new handover outside .anti-hall/handovers/ is not allowed. Why: Handovers live under .anti-hall/handovers/<date>/<session>/, where resume finds them. Instead: write it yourself at ....
 - `rules_json.rm_rf_root` (essential): `rm -rf` on / or the home directory. Why: Deleting data cannot be undone and needs the owner's explicit confirmation. Instead: confirm with the owner before deleting data, and delete only the exact paths you created.
+- `orchestration.split_first` (essential, instruction only, not enforced): independent pieces started one after another. Why: Each piece run alone waits for the one before it, though nothing makes it wait. Instead: write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.
 - `write.no_heredoc` (essential, instruction only, not enforced): a file written through a Bash heredoc. Why: The guards scan the heredoc body as shell, so file content gets blocked or misread. Instead: write the file with the Write or Edit tool, history-ledger entries included.
 - `roles.note_short` (skill, `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
 
