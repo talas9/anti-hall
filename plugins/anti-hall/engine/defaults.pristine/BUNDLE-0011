@@ -3372,7 +3372,7 @@ doc = "GH #1356: the outcome label of a refused send."
 value = "blocked"
 |AH-END
 |AH-ENTRY-0
-messages.toml	102331	5718a983b7397822598c4e0cd7cfb27da065bc3616307ad5436bb2f9b1213458
+messages.toml	102353	442bedc10f8b7a8c5fcca06b2854344020006dbe4c8ab68e42b1cfb9fecb8816
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -3817,7 +3817,7 @@ doc = "Log detail for a hook call that skipped the daemon because a down marker,
 value = "skipped"
 
 [msg.client_skip_crashloop_hold]
-doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during the first client.crashloop_hold_max_ms of a crash-loop cooldown: load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
+doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during a crash-loop cooldown (held for client.crashloop_hold_max_ms, which covers all of it): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
 value = "skipped_crashloop_hold"
 
 [msg.client_skip_breaker_load]

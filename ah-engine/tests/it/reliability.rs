@@ -2511,26 +2511,63 @@ fn an_open_breaker_holds_a_force_push_while_the_daemon_is_there_and_passes_all_o
     assert!(log.contains("skipped_breaker_load"), "the breaker-load skip is logged: {log}");
 }
 
-/// R0 (#969 hardening review): a crash-loop cooldown used to pass every call for its whole length, so a latch was a silent guard
-/// outage. A fresh trip is load: a force push is held, a read passes. Past client.crashloop_hold_max_ms the rest of the cooldown
-/// passes everything, so a broken install never blocks pushes for the whole cooldown.
+/// A crash-loop cooldown holds a risky call for ALL of it, not only its first minutes: 20 minutes in (past the old 10-minute backstop)
+/// a force push is still held, while reads, ordinary local commands and the engine's own recovery verbs (status, doctor, reset) pass.
 #[test]
-fn a_fresh_crash_loop_cooldown_holds_a_force_push_and_passes_all_past_its_backstop() {
+fn a_crash_loop_cooldown_holds_a_force_push_to_its_end_and_passes_reads_and_recovery() {
     let _timing = wrapper_timing_lock();
-    let e = Env::new("crashhold", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASHLOOP_HOLD_MAX_MS", "600000")]);
+    let e = Env::new("crashhold", &[("AH_ENGINE_NOSPAWN", "1")]);
     std::fs::create_dir_all(e.eng()).unwrap();
     let cooldown = ah_engine::config::ClientConfig::from_env().crash_cooldown.as_millis() as u64;
     let now = ah_engine::health::now_ms();
-    std::fs::write(e.eng().join("crashloop.until"), (now + cooldown).to_string()).unwrap(); // tripped just now
-    let (_, held, _) = e.wrapper_hook(DENY_IN);
-    let (_, read, _) = e.wrapper_hook(READ_IN);
-    std::fs::write(e.eng().join("crashloop.until"), (now + 60_000).to_string()).unwrap(); // tripped cooldown - 60 s ago: past the backstop
-    let (_, late, _) = e.wrapper_hook(DENY_IN);
+    let bash =
+        |cmd: &str| format!(r#"{{"session_id":"s1","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{cmd}"}}}}"#);
+    let mut codes = Vec::new();
+    // tripped just now, 20 min ago (past the old backstop), and with 1 min left
+    for left in [cooldown, cooldown - 1_200_000, 60_000] {
+        std::fs::write(e.eng().join("crashloop.until"), (now + left).to_string()).unwrap();
+        let row: Vec<i32> =
+            [DENY_IN.to_string(), READ_IN.to_string(), bash("ls -la /tmp"), bash("ah-engine status"), bash("ah-engine doctor"), bash("ah-engine reset")]
+                .iter()
+                .map(|i| e.wrapper_hook(i).1)
+                .collect();
+        codes.push((left, row));
+    }
     let log = e.health_log();
-    assert_eq!(held, 2, "a fresh crash-loop cooldown holds a force push: {log}");
-    assert_eq!(read, 0, "and passes a read: {log}");
-    assert_eq!(late, 0, "past client.crashloop_hold_max_ms the cooldown passes everything: {log}");
+    for (left, row) in codes {
+        assert_eq!(
+            row,
+            [2, 0, 0, 0, 0, 0],
+            "with {left} ms of the cooldown left: a force push is held; a read, a local command, status, doctor and reset pass: {log}"
+        );
+    }
     assert!(log.contains("skipped_crashloop_hold"), "the hold is logged: {log}");
+}
+
+/// The cooldown also ends at once when the engine binary is replaced (a new binary gets its own chance): the latch is cleared and the
+/// call is no longer held for it. (With spawning off, the test's own no-daemon rule may still hold a force push, so what is asserted
+/// is the latch: the stamp is gone, the reset is logged, and no further call is skipped as a crash-loop hold.)
+#[test]
+fn a_replaced_engine_binary_ends_the_crash_loop_hold() {
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("crashbin", &[("AH_ENGINE_NOSPAWN", "1")]);
+    std::fs::create_dir_all(e.eng()).unwrap();
+    let cooldown = ah_engine::config::ClientConfig::from_env().crash_cooldown.as_millis() as u64;
+    std::fs::write(e.eng().join("crashloop.until"), (ah_engine::health::now_ms() + cooldown).to_string()).unwrap();
+    let (_, held, _) = e.wrapper_hook(DENY_IN);
+    let holds = |log: &str| log.lines().filter(|l| l.contains("skipped_crashloop_hold")).count();
+    let before = holds(&e.health_log());
+    // the recorded binary is not the one that runs now
+    std::fs::write(e.eng().join("crashloop.bin"), format!("1 1 {}\n", "0".repeat(64))).unwrap();
+    let (_, read, _) = e.wrapper_hook(READ_IN);
+    let _ = e.wrapper_hook(DENY_IN);
+    let log = e.health_log();
+    assert_eq!(held, 2, "held while the cooldown runs: {log}");
+    assert!(before > 0, "the first call was held as a crash-loop hold: {log}");
+    assert_eq!(read, 0, "a read passes: {log}");
+    assert!(log.contains("crashloop_reset"), "the reset is logged: {log}");
+    assert!(!e.eng().join("crashloop.until").exists(), "the stamp is gone");
+    assert_eq!(holds(&log), before, "no call after the reset is held as a crash-loop hold: {log}");
 }
 
 /// A guard call held by the crash-loop latch is told the engine is paused after repeated restarts and when it resumes, not that the
@@ -2538,7 +2575,7 @@ fn a_fresh_crash_loop_cooldown_holds_a_force_push_and_passes_all_past_its_backst
 #[test]
 fn a_crash_loop_hold_tells_the_engine_is_paused_not_busy() {
     let _timing = wrapper_timing_lock();
-    let e = Env::new("crashtext", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_CRASHLOOP_HOLD_MAX_MS", "600000")]);
+    let e = Env::new("crashtext", &[("AH_ENGINE_NOSPAWN", "1")]);
     std::fs::create_dir_all(e.eng()).unwrap();
     let cooldown = ah_engine::config::ClientConfig::from_env().crash_cooldown.as_millis() as u64;
     std::fs::write(e.eng().join("crashloop.until"), (ah_engine::health::now_ms() + cooldown).to_string()).unwrap(); // tripped just now

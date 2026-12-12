@@ -695,7 +695,7 @@ fn daemon_gone(sock: &Path) -> Option<&'static str> {
 }
 
 /// How much longer the crash-loop hold lasts, given the cooldown and the time left of it: the hold ends `client.crashloop_hold_max_ms`
-/// after the trip.
+/// after the trip (shipped: with the cooldown itself).
 fn crashloop_hold_left(cooldown: Duration, left: Duration) -> Duration {
     left.saturating_sub(cooldown.saturating_sub(defaults::millis("client.crashloop_hold_max_ms")))
 }
@@ -1171,9 +1171,9 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     // held below; it passes everything only once the daemon is provably gone (a broken install must not block every push)
     let breaker_load = health::breaker_remaining().is_some() && breaker_daemon_there();
     // R0 (#969 hardening review): a crash-loop cooldown used to pass every call for client.crash_cooldown_s, so a latch was a silent
-    // guard outage. For its first client.crashloop_hold_max_ms it is treated as load: a guard call in a dispatch.capacity_hold
-    // class (a push, merge, delete, deploy) is held and anything else passes; past that backstop it passes everything, so a broken
-    // install never blocks every push for the whole cooldown.
+    // guard outage. For client.crashloop_hold_max_ms (shipped: the whole cooldown, never shorter) it is treated as load: a guard call
+    // in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. A replaced engine binary or an
+    // operator reset ends the cooldown at once, so a broken install never blocks pushes for longer than that.
     let latch_left = if breaker_load { None } else { crashloop_left(cfg.crash_cooldown) };
     if let Some(left) = latch_left.filter(|left| crashloop_holds(cfg.crash_cooldown, *left)) {
         note_unavailable();
@@ -2208,16 +2208,17 @@ mod tests {
         assert!(supervisor_unhealthy_marked(), "later calls skip the ask");
     }
 
-    /// R0 (#969 hardening review): a crash-loop cooldown holds risky calls only for its first client.crashloop_hold_max_ms.
+    /// The crash-loop hold must never end before the cooldown does: from the hold's end to the cooldown's end a force push would
+    /// pass unchecked. The two shipped values are compared, so a later edit of either one cannot reopen that window.
     #[test]
-    fn a_crash_loop_cooldown_holds_only_for_its_backstop() {
+    fn a_crash_loop_cooldown_holds_for_all_of_it() {
         let max = defaults::millis("client.crashloop_hold_max_ms");
         let cooldown = defaults::secs("client.crash_cooldown_s");
-        assert!(!max.is_zero() && max < cooldown, "the shipped backstop is shorter than the cooldown");
+        assert!(!max.is_zero() && max >= cooldown, "the shipped hold ({max:?}) must cover the whole cooldown ({cooldown:?})");
         assert!(crashloop_holds(cooldown, cooldown), "a trip this moment holds");
-        assert!(crashloop_holds(cooldown, cooldown - max + Duration::from_millis(1)), "just inside the backstop holds");
-        assert!(!crashloop_holds(cooldown, cooldown - max), "at the backstop it passes");
-        assert!(!crashloop_holds(cooldown, Duration::from_secs(1)), "late in the cooldown it passes");
+        assert!(crashloop_holds(cooldown, cooldown - Duration::from_secs(600)), "ten minutes in still holds");
+        assert!(crashloop_holds(cooldown, Duration::from_secs(1)), "late in the cooldown still holds");
+        assert_eq!(crashloop_hold_left(cooldown, Duration::from_secs(90)), Duration::from_secs(90), "the hold lifts when the cooldown ends");
     }
 
     /// A stamp further out than a cooldown can run is cut back to the cooldown (and written back), so it cannot hold risky calls longer.
