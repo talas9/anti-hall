@@ -445,6 +445,7 @@ function afkNoStopHold(p, now) {
 
 function afkStop(p, f, now) {
   var codex = coordinator.isCodexPayload(p);
+  if (cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
   if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return 'allow';
   var nh = afkNoStopHold(p, now); // before the stop_hook_active exit: the count, not the host flag, bounds it
   if (nh !== null) return nh;
