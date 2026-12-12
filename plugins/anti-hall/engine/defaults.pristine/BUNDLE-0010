@@ -496,7 +496,7 @@ doc = "The checks the dispatcher process runs itself, once, when the daemon defe
 value = ["speculation-judge"]
 |AH-END
 |AH-ENTRY-0
-lane_waste.toml	44902	c733be8e1442ad768ec555ac66b469ca39c22d8025206b2909b43cc01b5e58c2
+lane_waste.toml	46918	e92ee4a978a2d2eff92160fd7628210b4c3e537d05ad17f612828ba804499d1d
 # Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
 # a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
 # poll/sleep loops. Both judge SUBAGENTS only (the main session and a workspace child are never blocked). The decision logic is
@@ -934,6 +934,28 @@ max = 64
 [wide_search.depth_allow_max_by_root]
 doc = "A lower depth limit than wide_search.depth_allow_max for a search rooted exactly at one of these paths: a search from `/`, `/Volumes`, `/System/Volumes/Data` (the macOS data volume, the same tree as `/`) or `/private` fans out to every volume, so a few levels already walk far more than under the home directory. Path = largest allowed depth."
 value = { "/" = 1, "/Volumes" = 1, "/System/Volumes/Data" = 1, "/private" = 1 }
+
+[wide_search.redirect_re]
+doc = "A word of a search command that is a shell redirection (`>/dev/null`, `2>/dev/null`, `>/dev/null`, `2>&1`, `&>out`, `<in`), not an argument of the search: the depth walks skip it (before, a `>/dev/null` after `-maxdepth 0` voided the depth limit and the search was blocked as wide). Regular expression (Rust syntax)."
+value = '^[0-9]*(>>?|<|&>>?|>&)'
+
+[wide_search.redirect_bare_re]
+doc = "A redirection word that carries no target (`>`, `2>>`, `&>`): the next word is its target and is skipped too. Regular expression (Rust syntax)."
+value = '^[0-9]*(>>?|<|&>>?|>&)$'
+
+[wide_search.depth_any_max]
+doc = "A find or bfs whose depth limit is at or below this many levels is not a wide search whatever its other flags are (`find ~ -maxdepth 0 -ls`, `-mtime`, `-newer`...): at 0 it looks at the start path only, at 1 at its direct entries. It is still blocked when it runs a command (wide_search.depth_any_blocked_flags) or the limit is no plain number. Lower than or equal to wide_search.depth_allow_max (and the lower limit of a root in depth_allow_max_by_root) for it to count."
+value = 1
+min = 0
+max = 64
+
+[wide_search.depth_any_blocked_flags]
+doc = "The find flags that run another command for each file; a find holding one never gets the wide_search.depth_any_max allowance (the command it runs could walk anywhere)."
+value = ["-exec", "-execdir", "-ok", "-okdir"]
+
+[wide_search.depth_any_value_flags]
+doc = "The find flags whose next word is their value, so that word is never read as a depth flag (`-name -maxdepth`) when wide_search.depth_any_max is judged."
+value = ["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type", "-xtype", "-newer", "-anewer", "-cnewer", "-mtime", "-atime", "-ctime", "-mmin", "-amin", "-cmin", "-size", "-perm", "-user", "-group", "-uid", "-gid", "-links", "-samefile", "-lname", "-ilname", "-fstype", "-newermt", "-printf", "-fprint", "-fprint0", "-fprintf", "-fls", "-mindepth", "-regextype", "-context"]
 
 [wide_search.depth_value_re]
 doc = "A depth-limit word that counts as a number (digits only). Regular expression (Rust syntax)."
