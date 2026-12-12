@@ -1,8 +1,9 @@
 //! Owner force under Orca (#1259): was this prompt typed by a person, or put into the chat by an agent (`orca agent send`, mail)?
 //!
 //! The hook payload and the transcript row of an agent-delivered turn look exactly like a typed one, and `orca agent send` text has no
-//! header for `notice_turn.kinds` to match. Orca's own session store records, per submitted message, whether a person admitted it
-//! (live 1.4.291: typed turns 1, mail turns 0). This reads that store READ-ONLY as best-effort hardening against a PRIVATE schema:
+//! header for `notice_turn.kinds` to match. Orca's own session store records, per submitted message, whether it was admitted as a
+//! person's and who typed it (live 1.4.299, #1450: `agent send` is admitted like a typed turn and only lacks the typed-by mark; mail is
+//! not admitted). This reads that store READ-ONLY as best-effort hardening against a PRIVATE schema:
 //! when it answers "not a person" the prompt is not consent; when it cannot answer (no store, a changed schema, no matching row, an
 //! error) the prompt keeps today's behaviour (consent) and the `owner_force.origin_db_metric` counter (by reason) counts it, so a schema change in a
 //! daily Orca release never locks the owner out. The switch, the environment names, the file, the query, the window and the labels are
@@ -17,9 +18,9 @@ use crate::reqenv::RequestEnv;
 pub enum Verdict {
     /// Not an Orca chat (no Orca session in the request environment) or the switch is off: nothing to check.
     NotApplicable,
-    /// The store says a person admitted the message: consent stands.
+    /// The store says a person typed the message: consent stands.
     Person,
-    /// The store says no person admitted it (an agent's message): not consent.
+    /// The store says no person typed it (an agent's message): not consent.
     Agent,
     /// The store could not answer; the value is the config key of the reason label. Consent stands (fail open), counted.
     Unverified(&'static str),
@@ -107,13 +108,27 @@ mod tests {
         dir
     }
 
-    /// A store with the live 1.4.291 columns the shipped query reads (the real table has many more).
+    /// The stored body of a message typed by `by`; `None`: no typed-by mark (the live shape of an `orca agent send`).
+    fn body(by: Option<&str>) -> String {
+        match by {
+            Some(by) => serde_json::json!({"kind": "message", "role": "user", "blocks": [], "typedBy": {"by": by}}).to_string(),
+            None => serde_json::json!({"kind": "message", "role": "user", "blocks": []}).to_string(),
+        }
+    }
+
+    /// [`store_by`] with a person's typed-by mark on every admitted row, as a typed turn has.
     fn store(dir: &std::path::Path, rows: &[(&str, u64, i64, i64)]) {
+        let rows: Vec<_> = rows.iter().map(|(s, at, cur, personal)| (*s, *at, *cur, *personal, (*personal == 1).then_some("host"))).collect();
+        store_by(dir, &rows);
+    }
+
+    /// A store with the live 1.4.299 columns the shipped query reads (the real table has many more).
+    fn store_by(dir: &std::path::Path, rows: &[(&str, u64, i64, i64, Option<&str>)]) {
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL);")
+        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL, admission_body_json TEXT);")
             .unwrap();
-        for (s, at, cur, personal) in rows {
-            c.execute("INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4)", rusqlite::params![s, cur, *at as i64, personal]).unwrap();
+        for (s, at, cur, personal, by) in rows {
+            c.execute("INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![s, cur, *at as i64, personal, body(*by)]).unwrap();
         }
     }
 
@@ -131,6 +146,30 @@ mod tests {
         assert!(counted(at(&dir, NOW)));
         assert_eq!(at(&dir, NOW - 1_000), Verdict::Person, "at the typed prompt's time its own row decides");
         assert!(!counted(at(&dir, NOW - 1_000)));
+    }
+
+    #[test]
+    fn promptorigin_an_agent_send_admitted_like_a_typed_turn_is_not_consent() {
+        crate::defaults::init().unwrap();
+        crate::metrics::reset_this_thread();
+        // #1450, the live 1.4.299 shapes: every row below is admitted_personal = 1; only the typed-by mark differs
+        let dir = scratch("typedby");
+        let rows = [("sent", None), ("cli", Some("agent")), ("desk", Some("host")), ("phone", Some("device")), ("new-kind", Some("someone"))];
+        store_by(&dir, &rows.map(|(s, by)| (s, NOW - 30, 1, 1, by)));
+        let of = |s: &str| verdict_for(true, Some(s), dir.to_str(), NOW);
+        assert_eq!(of("sent"), Verdict::Agent, "`orca agent send`: admitted, no typed-by mark");
+        assert_eq!(of("cli"), Verdict::Agent, "marked as the command line's");
+        assert_eq!(of("new-kind"), Verdict::Agent, "a mark that is neither host nor device is not the owner's keyboard");
+        assert_eq!(of("desk"), Verdict::Person);
+        assert_eq!(of("phone"), Verdict::Person);
+        // an Orca that stamps no message at all: the store cannot tell, so the owner is not locked out, and it is counted
+        let old = scratch("unstamped");
+        store_by(&old, &[(SESSION, NOW - 30, 1, 1, None), ("other", NOW - 60, 1, 1, None)]);
+        assert_eq!(at(&old, NOW), Verdict::Unverified("owner_force.origin_db_why_value"));
+        assert!(!counted(at(&old, NOW)));
+        for d in [dir, old] {
+            crate::discard::harmless(std::fs::remove_dir_all(d)); // keep: cleanup of a scratch directory
+        }
     }
 
     #[test]
@@ -196,9 +235,9 @@ mod tests {
         crate::metrics::reset_this_thread();
         let dir = scratch("null");
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER);")
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT);")
             .unwrap();
-        c.execute("INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, NULL)", rusqlite::params![SESSION, (NOW - 3) as i64]).unwrap();
+        c.execute("INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, NULL, NULL)", rusqlite::params![SESSION, (NOW - 3) as i64]).unwrap();
         drop(c);
         assert_eq!(at(&dir, NOW), Verdict::Unverified("owner_force.origin_db_why_value"));
         assert!(!counted(at(&dir, NOW)));

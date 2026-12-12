@@ -1253,7 +1253,7 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 /// `D <client-version>\n<meta JSON>\n<payload>`: the built-in checks of one event's dispatch table (D58), under the
 /// same rate limits and telemetry as a hook request. The reply lists each check's answer; the client runs the rest.
 /// Owner force: a typed prompt (an event of `owner_force.prompt_events` whose prompt is no notice turn: not a wake, a task
-/// notification, a teammate, another session's message or Orca mail, and not a message Orca's store says no person admitted,
+/// notification, a teammate, another session's message or Orca mail, and not a message Orca's store says no person typed,
 /// `promptorigin`) is the owner's consent for its session, recorded in daemon memory only,
 /// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
 /// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
@@ -1273,7 +1273,7 @@ fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
 }
 
 /// Why a prompt event is not the owner typing (the `owner_force.reason_*` key), `None` when it may be: a notice turn
-/// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person admitted (#1259: `agent send`
+/// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person typed (#1259, #1450: `agent send`
 /// text has no header; the store check fails open, `promptorigin`).
 fn not_typed(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, now_ms: u64) -> Option<&'static str> {
     if crate::dispatch::notice::kind_of(event, p).is_some() {
@@ -1301,9 +1301,9 @@ mod not_typed_tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER);")
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT);")
             .unwrap();
-        c.execute("INSERT INTO journal_submission_attempts VALUES ('chat-a', 1, ?1, 0), ('chat-b', 1, ?1, 1)", [now as i64 - 30]).unwrap();
+        c.execute("INSERT INTO journal_submission_attempts VALUES ('chat-a', 1, ?1, 1, '{}'), ('chat-b', 1, ?1, 1, '{\"typedBy\":{\"by\":\"host\"}}')", [now as i64 - 30]).unwrap();
         drop(c);
         let env = |chat: &str| {
             crate::reqenv::RequestEnv::from_pairs([
@@ -1315,8 +1315,8 @@ mod not_typed_tests {
         let typed = json!({"prompt": "please update the engine"});
         let forwarded = env("chat-a");
         assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some(), "the request environment forwards the store directory");
-        assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "agent send: the store says 0");
-        assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed: the store says 1");
+        assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "agent send: admitted, but nobody typed it");
+        assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed on this computer");
         let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
         assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
         let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
