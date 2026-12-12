@@ -1,6 +1,1724 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+messages.toml	103381	c08bb818eb91f5ef016db5830d248e6fa923c93393f9468dd21faed359e11047
+# ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
+# except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
+# Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
+
+# ---- failure hints (one per environment-class error code group, see engine.toml health.error_codes) ----
+
+[msg.hint_disk_full]
+doc = "Self-fix hint when the disk is full (error code os28)."
+value = "the disk is full (no space left); free some space, then it recovers by itself"
+
+[msg.hint_state_dir]
+doc = "Self-fix hint when the state directory is not writable or not private. Placeholders: {state_dir}, {env_dir}."
+value = "ah-engine's state directory is not writable or not private; fix its ownership (chown to yourself) and permissions (chmod 700 {state_dir}), or set {env_dir} to a directory you own"
+
+[msg.hint_socket_path]
+doc = "Self-fix hint when the socket path is too long. Placeholder: {env_dir}."
+value = "the socket path is too long; set {env_dir} to a shorter path (e.g. /tmp/ah)"
+
+[msg.hint_fds]
+doc = "Self-fix hint when the process ran out of file descriptors."
+value = "the process ran out of file descriptors; raise `ulimit -n` or close other programs"
+
+[msg.hint_memory]
+doc = "Self-fix hint when the OS killed or starved the daemon. Placeholder: {env_mem}."
+value = "the OS killed or starved ah-engine (low memory); close other programs or lower {env_mem}"
+
+# ---- advisories ---------------------------------------------------------------------------------------
+
+[msg.advisory_env]
+doc = "Once-per-session advisory for an environment-class failure. Placeholder: {hint}."
+value = "⚠️ anti-hall · ah-engine: {hint}. Using the built-in checks instead."
+
+[msg.advisory_degraded]
+doc = "Once-per-session notice that the engine is running below full strength. Placeholders: {restarts} self-restarts and {fallbacks} fallbacks to Node in the last {mins} minutes, {log} the event-log path."
+value = "anti-hall engine degraded: {restarts} self-restarts, {fallbacks} hand-backs (calls passed through unchecked) in the last {mins} min (`ah-engine status --json`, log {log})."
+
+[msg.advisory_permanent]
+doc = "Once-per-session advisory for a permanent failure; nothing is ever filed automatically. Placeholders: {reason}, {diagnostics}."
+value = "⚠️ anti-hall · ah-engine: stopped after repeated failures ({reason}). Using the built-in checks instead. Please file an issue: https://github.com/talas9/anti-hall/issues/new\n{diagnostics}"
+
+[msg.diagnostics]
+doc = "Secret-scrubbed diagnostic block attached to a permanent-failure advisory. Placeholders: {version}, {os}, {arch}, {code}, {log}."
+value = "--- anti-hall ah-engine diagnostics ---\nversion: {version}\nos: {os} {arch}\nerror code: {code}\nlast log lines (ts, kind, code, detail):\n{log}\n---"
+
+[msg.reason_crashloop]
+doc = "Recorded reason when the daemon keeps dying. Placeholders: {n}, {secs}."
+value = "daemon died {n} times in {secs} s"
+
+[msg.log_rollback_request]
+doc = "Log detail when the crash-loop rule asks for a roll-back. Placeholder: {sha}."
+value = "binary {sha} never ran healthy; asked the integrity check to restore the known-good binary"
+
+[msg.log_crashloop_rollback]
+doc = "Log detail added when a crash-loop trip also requested a roll-back."
+value = "roll-back to the known-good binary requested"
+
+[msg.log_crashloop_new_binary]
+doc = "Log detail when a crash-loop cooldown ends because the binary was replaced. Placeholder: {sha}."
+value = "binary replaced ({sha}); respawning allowed again"
+
+
+[msg.reason_breaker]
+doc = "Recorded reason when the client breaker opens. Placeholders: {n}, {secs}, {why}."
+value = "{n} engine failures in {secs} s (last: {why})"
+
+[msg.state_open]
+doc = "Status text for a breaker that is open. Placeholder: {secs}."
+value = "open ({secs} s left)"
+
+[msg.state_stopped]
+doc = "Status text for a crash-loop stop that is active. Placeholder: {secs}."
+value = "stopped ({secs} s left)"
+
+# ---- event log details --------------------------------------------------------------------------------
+
+[msg.log_daemon_killed]
+doc = "Log detail when the daemon was killed by a signal while starting."
+value = "daemon killed while starting"
+
+[msg.log_client_panic]
+doc = "Log detail when the hook client hit an internal error (a panic) and failed open."
+value = "hook client internal error; failing open"
+
+[msg.log_fallback_read_timeout]
+doc = "Log detail when the Node fallback finished but its stdout or stderr was still open at the deadline."
+value = "node fallback output not read to the end"
+
+[msg.fallback_read_timeout]
+doc = "Printed on stderr when the Node fallback finished but its output could not be read to the end in time, so no decision exists. In the legacy direct forced-fallback path this exits 2 for guard events and 0 for non-guard events; otherwise it exits 1."
+value = "anti-hall: the hook finished but its output was not complete before the deadline; no decision was made for this call"
+
+[msg.log_operator_reset]
+doc = "Log detail for `reset`."
+value = "operator reset"
+
+[msg.log_system_restart]
+doc = "Log detail when a daemon is found gone without a clean exit AND the operating system booted after its last sign of life (a reboot, an OS update, a power loss): the machine stopped it, it did not crash. Placeholders: {pid}, {last_alive_ms}, {boot_ms}."
+value = "daemon pid {pid} was ended by the system stopping (its last sign of life {last_alive_ms} ms, the system booted at {boot_ms} ms): not a crash"
+
+[msg.log_crash_context]
+doc = "Log detail when a daemon is found dead without a clean exit. Placeholders: {pid}, {summary} (the one-line crash summary; the full report is in last-crash.json)."
+value = "daemon pid {pid} died without a clean exit; {summary}"
+
+[msg.crash_summary]
+doc = "One-line summary of a crash report. Placeholders: {pid}, {ts} (ISO time), {kind}, {uptime_s}, {mem_mb}, {request} (the request type the daemon was in), {event} (the hook event), {check} (the check it was running), {path} (the full report)."
+value = "pid {pid} at {ts}, {kind}, up {uptime_s}s, {mem_mb} MB, in request {request}, event {event}, check {check}; details: {path}"
+
+[msg.crash_field_missing]
+doc = "What a crash-summary field shows when the report has no value for it."
+value = "?"
+
+[msg.panic_payload_unknown]
+doc = "Panic payload text when Rust did not carry a string."
+value = "non-string panic payload"
+
+[msg.panic_row]
+doc = "Event-log detail for a panic: message and source location first so the row's length cap never cuts them; the backtrace lives only in the crash file. Placeholders: {message}, {location}, {thread}, {context}."
+value = "{message} @ {location} (thread {thread}, context {context})"
+
+[msg.thread_unknown]
+doc = "Thread name used in panic reports for unnamed threads."
+value = "unnamed"
+
+[msg.thread_panic]
+doc = "Log detail when a daemon service thread panics. Placeholders: {thread}, {n}, {max}."
+value = "daemon service thread {thread} panicked ({n}/{max})"
+
+[msg.thread_panic_restart]
+doc = "Clean restart reason when a daemon service thread exceeds its panic restart cap. Placeholder: {thread}."
+value = "daemon service thread {thread} exceeded panic restart cap"
+
+[msg.log_budget]
+doc = "Log detail when a rule evaluation exceeded its CPU budget."
+value = "rule evaluation exceeded its cpu budget"
+
+[msg.log_answer_dropped]
+doc = "Event-log detail (kinds answer_dropped and guard_answer_dropped, at most one per check and reason per diagnostics.abandoned_log_interval_ms) when a check of a request gave no answer. Reasons: shed (CPU hard limit, diagnostics.shed_checks), client_gone (the client closed its connection), hard_deadline (the request passed daemon.request_hard_ms), cpu_budget (this check alone used more than daemon.eval_budget_us), check_deferred (the check itself gave no answer). The check's failure policy decides in its place."
+value = "{check} ({event}) gave no answer: {reason}"
+
+[msg.log_budget_crossed]
+doc = "Log detail when a check ran and crossed the per-check CPU budget (daemon.eval_budget_us) alone, so its answer was dropped: the check's own thread CPU and wall time."
+value = "cpu budget crossed by {check}: it used {cpu_us} us of cpu and {wall_us} us of wall time"
+
+[msg.log_budget_skipped]
+doc = "Log detail when a check was not started because the request's CPU budget was already spent; `by` names the check that crossed it (empty when it was crossed before the first check)."
+value = "{check} deferred, cpu budget already spent (crossed by {by})"
+
+[msg.script_limit_cpu]
+doc = "Name of the script CPU-time limit in the line that says which limit interrupted a script call."
+value = "cpu limit"
+
+[msg.script_limit_wall]
+doc = "Name of the script wall-clock backstop in the line that says which limit interrupted a script call."
+value = "wall-clock backstop"
+
+[msg.script_limit_request]
+doc = "Name of the request's client deadline in the line that says which limit interrupted a script call."
+value = "request deadline"
+
+[msg.script_interrupted]
+doc = "Failure detail of a script call that was interrupted: the interpreter's error, the limit that fired and the limits' sizes."
+value = "{error} (interrupted by the {limit}; cpu limit {cpu_ms} ms, wall backstop {wall_ms} ms)"
+
+[msg.log_budget_soft]
+doc = "Log detail when a request used more thread CPU than its SOFT budget (a warning; nothing was cut)."
+value = "request used {used_us} us of thread cpu, over the soft budget of {soft_us} us (hard budget {hard_us} us)"
+
+[msg.log_deadline_soft]
+doc = "Log detail when the client's fail-fast wait (the request's SOFT deadline) ended while a check was running: the request is {elapsed_ms} ms old and that check ran {ran_ms} ms. Nothing is cut: the checks keep running up to the hard deadline and the client uses the late reply."
+value = "{check} ({event}): ran {ran_ms} ms, the client's fail-fast wait ended {elapsed_ms} ms after the request arrived; the request keeps running to its hard deadline"
+
+[msg.log_deadline_soft_queued]
+doc = "Log detail when the client's fail-fast wait (the request's SOFT deadline) had already ended before the first check of the request started, so the request waited {elapsed_ms} ms (queue, connection) before any check ran. {check} is the first check of the request. Nothing is cut."
+value = "{check} ({event}): the client's fail-fast wait had ended {elapsed_ms} ms after the request arrived, before the first check started; the request keeps running to its hard deadline"
+
+[msg.log_deadline_hard]
+doc = "Log detail (kind deadline_hard, once per request) when the request passed its HARD deadline and a check was cut for it (#763). {event} is the hook event, {running} the check that was running when the deadline passed ({ran_ms} ms it had run; msg.log_deadline_cut_queued when none was: the request waited before any check started) and {skipped} the checks from the first cut one on, which take their failure policy."
+value = "{event}: hard deadline passed while {running} was running ({ran_ms} ms); cut: {skipped}"
+
+[msg.log_deadline_cut_queued]
+doc = "Stands for the running check in msg.log_deadline_hard when the hard deadline had already passed before the request's first check started."
+value = "(no check: the request waited before its first check)"
+
+[msg.log_check_cut]
+doc = "Log detail (kind check_cut) when ONE check ran to its cap (what the request had left less the time reserved for the cut-eligible checks after it: daemon.check_reserve_ms) and was cut there (#763), so the checks after it keep their time. {ran_ms} is how long it ran. Its answer is recorded as a drop (diagnostics.drop_reason_check_cut), not an allow."
+value = "{check} ({event}): ran {ran_ms} ms to its cap and was cut, its answer is dropped; the checks after it still run request_id={request_id} command_class={command_class} queue_ms={queue_ms} cpu_us={cpu_us} elapsed_ms={elapsed_ms}"
+
+[msg.script_soft_overrun]
+doc = "Log detail (code script_soft, rate-limited) of a script call that used more thread CPU than its SOFT limit; it was not cut."
+value = "{check} ({event}) used {used_us} us of cpu, over its soft limit of {soft_ms} ms (hard limit {hard_ms} ms)"
+
+[msg.jev_slow]
+doc = "Log detail (code jev_slow, rate-limited) of a Jev call slower than its SOFT limit; its answer was still used."
+value = "{id}: Jev took {ms} ms, over the soft limit of {soft_ms} ms"
+
+[msg.log_panic]
+doc = "Log and failure detail when a request handler panicked."
+value = "a request handler panicked"
+
+[msg.log_stall]
+doc = "Log detail when the accept loop stalled."
+value = "accept loop stalled"
+
+[msg.failure_stall]
+doc = "Failure reason when the accept loop stalled."
+value = "the ah-engine loop stalled"
+
+[msg.log_stuck]
+doc = "Log detail when a worker is stuck. Placeholder: {i}."
+value = "worker {i} stuck"
+
+[msg.failure_stuck]
+doc = "Failure reason when a worker is stuck."
+value = "an ah-engine worker got stuck"
+
+[msg.log_rss]
+doc = "Log detail when the daemon is over its memory cap. Placeholders: {rss}, {cap}."
+value = "rss {rss} KB over cap {cap} KB; restarting cleanly"
+
+[msg.log_start]
+doc = "Log detail for a daemon start. Placeholders: {version}, {pid}, {rlimit}."
+value = "v{version} pid {pid} mem_limit {rlimit}"
+
+[msg.log_lock_fail]
+doc = "Start-failure detail when the lock file cannot be opened. Placeholders: {path}, {err}."
+value = "lock {path}: {err}"
+
+[msg.log_not_socket]
+doc = "Start-failure detail when something other than a socket sits at the socket path. Placeholder: {path}."
+value = "{path} exists and is not a socket"
+
+[msg.log_bind_fail]
+doc = "Start-failure detail when binding the socket fails. Placeholders: {path}, {err}."
+value = "bind {path}: {err}"
+
+[msg.log_accept_error]
+doc = "Event-log detail (rate-limited) when the daemon's accept failed for a reason other than nothing pending. Placeholders: {code} (os<n>), {err}."
+value = "accept failed ({code}: {err}); backing off before the next poll"
+
+[msg.log_accept_recovered]
+doc = "Event-log detail when the daemon accepts a connection again after accept failures (logged then, because a full descriptor table can keep the failure's own log line from being written). Placeholders: {n}, {code} (os<n> of the last failure)."
+value = "accept works again after {n} failed accepts (last {code})"
+
+[msg.log_proc_spawn]
+doc = "Event-log detail (rate-limited, code proc_spawn_failed) when a helper process could not be started. Placeholders: {what} (the program), {code} (os<n>), {err}."
+value = "could not start {what} ({code}: {err})"
+
+[msg.log_proc_timeout]
+doc = "Event-log detail (rate-limited, code proc_timeout) when a helper process ran past its timeout and its process group was killed. Placeholders: {what}, {ms}, {request_id}, {check}."
+value = "{what} ran past {ms} ms; its process group was killed request_id={request_id} check={check}"
+
+[msg.log_proc_unread]
+doc = "Event-log detail (rate-limited, code proc_unread) when a helper exited but its output did not reach end of file within proc.read_grace_ms (a process it left behind held a pipe); its group was killed. Placeholder: {what}."
+value = "{what} exited but its output was not complete; its process group was killed"
+
+[msg.log_lock_no_daemon]
+doc = "Log detail when a starting daemon gives up on the singleton lock while no daemon answers on the socket. Placeholders: {path}, {pid} (the pid the lock file names, may be empty), {live_engine}."
+value = "lock {path} held (pid {pid}, live_engine={live_engine}) but no daemon answers; this start gives up and the call falls back to Node"
+
+[msg.daemon_already_running]
+doc = "Printed on stderr when a second daemon start finds an existing daemon/lock holder for the socket. Placeholders: {path}, {pid}, {live_engine}, {answers}."
+value = "ah-engine daemon already running for socket {path}; exiting (holder pid {pid}, live_engine={live_engine}, answers={answers})"
+
+[msg.log_cpu_sustained]
+doc = "Event-log detail when the daemon CPU self-check observes sustained CPU and backs off scheduled jobs. Placeholders: {pct}, {ms}, {backoff_ms}."
+value = "daemon CPU {pct}% over {ms} ms; backing off scheduled jobs for {backoff_ms} ms"
+
+[msg.exit_reason_handoff]
+doc = "Drain reason for a handoff to a newer build or a stop request."
+value = "handoff or stop"
+
+[msg.exit_reason_stall]
+doc = "Drain reason for a stalled loop."
+value = "loop stalled"
+
+[msg.exit_reason_stuck]
+doc = "Drain reason for a stuck worker."
+value = "worker stuck"
+
+[msg.log_data]
+doc = "Log detail when the data segment nears the setrlimit ceiling. Placeholders: {data}, {limit}, {pct}."
+value = "data segment {data} KB reached {pct} % of the {limit} KB limit; restarting cleanly"
+
+[msg.exit_reason_data]
+doc = "Drain reason for nearing the data-segment limit."
+value = "data limit"
+
+[msg.exit_reason_rss]
+doc = "Drain reason for exceeding the memory cap."
+value = "rss cap"
+
+[msg.exit_reason_idle]
+doc = "Drain reason for idle exit (only when daemon.idle_exit_s is set)."
+value = "idle"
+
+[msg.exit_reason_sigterm]
+doc = "Drain reason for SIGTERM."
+value = "SIGTERM"
+
+[msg.exit_reason_sigint]
+doc = "Drain reason for SIGINT."
+value = "SIGINT"
+
+# ---- daemon replies -----------------------------------------------------------------------------------
+
+[msg.reply_unknown_request]
+doc = "ERR body for a request the daemon does not understand."
+value = "unknown request"
+
+[msg.reply_malformed]
+doc = "ERR body for a hook payload that is not JSON."
+value = "malformed payload"
+
+[msg.reply_defer]
+doc = "ERR body when a built-in check defers to the Node hook."
+value = "built-in check defers to the Node hook"
+
+[msg.reply_budget]
+doc = "ERR body when evaluation exceeded the CPU budget."
+value = "cpu budget exceeded"
+
+[msg.reply_missing_cwd]
+doc = "ERR body for a project request without a cwd."
+value = "missing cwd"
+
+[msg.reply_internal]
+doc = "ERR body after a contained panic."
+value = "internal error"
+
+[msg.reply_read_deadline]
+doc = "ERR body when the client did not deliver its request in time."
+value = "read deadline"
+
+[msg.reply_too_large]
+doc = "ERR body for an oversize request."
+value = "request too large"
+
+[msg.reply_read_error]
+doc = "ERR body for a socket read error."
+value = "read error"
+
+[msg.reply_write_deadline]
+doc = "Log reason when the client did not read the reply in time."
+value = "write deadline"
+
+[msg.reply_test_panic]
+doc = "Panic text of the test-only `panic` verb."
+value = "test panic"
+
+# ---- client failure reasons ---------------------------------------------------------------------------
+
+[msg.client_bad_socket]
+doc = "Exchange failure when the socket path is not a socket owned by this user."
+value = "socket is not a socket owned by this user"
+
+[msg.run_engine_missing]
+doc = "Printed on stderr by the thin client (`ah-hook <verb>`) when no engine can run the command, which exits launcher.cli_no_engine_exit: nothing else runs in its place. Placeholder: {what} (the verb)."
+value = "anti-hall: the engine is not installed or not runnable, so `{what}` did not run. Start a new session to reinstall it, or run `ah-hook doctor`."
+
+[msg.engine_unreachable_notice]
+doc = "Printed once per session on stderr by the thin client when the engine is unreachable (not installed, crashed, did not answer in time, marked down): the call passes through unchecked because no fallback hooks exist. Placeholders: {event}, {why}."
+value = "anti-hall: the engine did not answer this {event} call ({why}); it went through unchecked. Run `ah-engine doctor` if it keeps happening."
+
+[msg.launcher_unreachable_why_missing]
+doc = "The {why} of the engine-unreachable notice when no engine is installed."
+value = "the engine is not installed"
+
+[msg.launcher_unreachable_why_down]
+doc = "The {why} of the engine-unreachable notice when the daemon-down marker is fresh."
+value = "the engine is marked down"
+
+[msg.launcher_unreachable_why_slow]
+doc = "The {why} of the engine-unreachable notice when the slow-streak marker (files.daemon_slow_marker) is fresh: the engine is loaded, not down; the call passed because it is in no dispatch.capacity_hold class."
+value = "the engine is too busy right now (several late replies in a row)"
+
+[msg.launcher_unreachable_why_handed_back]
+doc = "The {why} of the engine-unreachable notice when the engine handed the call back."
+value = "the engine handed the call back"
+
+[msg.launcher_unreachable_why_silent]
+doc = "The {why} of the engine-unreachable notice when the engine exited without an answer."
+value = "the engine exited without an answer"
+
+[msg.launcher_unreachable_why_timed_out]
+doc = "The {why} of the engine-unreachable notice when the engine did not answer in time."
+value = "the engine did not answer in time"
+
+[msg.launcher_unreachable_why_unfinished]
+doc = "The {why} of the engine-unreachable notice when the engine did not finish."
+value = "the engine did not finish"
+
+[msg.launcher_unreachable_why_not_started]
+doc = "The {why} of the engine-unreachable notice when the engine could not be started."
+value = "the engine could not be started"
+
+[msg.engine_unreachable_why_busy]
+doc = "The {why} of the engine-unreachable notice when the engine had no capacity for the call (the daemon shed it under load, or a check waited past its wall-clock backstop) and dispatch.failure_mode `capacity` let it through."
+value = "the engine was too busy to answer it in time"
+
+[msg.engine_unreachable_why_daemon]
+doc = "The {why} of the engine-unreachable notice when the client could not reach the engine's daemon (down, breaker open, crash-loop stop)."
+value = "the engine daemon could not be reached"
+
+[msg.launcher_stale_engine]
+doc = "Printed once per session on stderr by the thin client (and by hooks/install.sh, whose SessionStart call also shows it as the JSON notice) when the installed engine is older than the version the plugin pins (ah-engine.lock): guards written for the newer engine may not run. Placeholders: {have} (installed), {want} (pinned)."
+value = "anti-hall: the installed engine ({have}) is older than this plugin expects ({want}), so some guards may not run. Run `ah-hook install -v` (or the anti-hall setup skill) to update it; if the update fails, the reason is in ~/.anti-hall/ah-engine/bootstrap.log."
+
+[msg.install_defaults_failed]
+doc = "Shown by hooks/install.sh at SessionStart (JSON notice, and once per host process on stderr) when the installed engine could not load this plugin's defaults (its defaults.error is newer than the plugin's defaults): every hook call is then handed back and passes UNCHECKED. Placeholders: {have} (installed engine version, or unknown), {want} (version the plugin pins)."
+value = "anti-hall: the installed engine ({have}) cannot load this plugin's settings (it expects {want}), so the guards are NOT running: every hook call passes through unchecked. Run `ah-hook install -v` to update the engine (or `sh <plugin>/hooks/install.sh --download -v`); the reason, if it fails, is in ~/.anti-hall/ah-engine/bootstrap.log."
+
+[msg.install_engine_missing]
+doc = "Shown by hooks/install.sh at SessionStart (JSON notice, and once per host process on stderr) when the hook client is installed, the engine binary is missing, and a fresh defaults.error exists: the missing engine, not the defaults, is the problem. Placeholders: {have} (installed engine version, or unknown), {want} (version the plugin pins)."
+value = "anti-hall: the engine binary is missing (installed marker: {have}, plugin expects {want}), so the guards are NOT running: every hook call passes through unchecked. Run `sh <plugin>/hooks/install.sh --download -v` (or /anti-hall:activate) to reinstall it; the reason, if it fails, is in ~/.anti-hall/ah-engine/bootstrap.log."
+
+[msg.install_notice_json_template]
+doc = "The JSON object hooks/install.sh prints on stdout for a SessionStart notice (the user sees systemMessage; the model gets additionalContext). {text} is the notice text, JSON-escaped by the script. The backslashes are TOML escapes: the script reads the raw line and removes them."
+value = "{\"systemMessage\":\"{text}\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"{text}\"}}"
+
+[msg.cold_guard_notice]
+doc = "Printed once per session on stderr when a guard event gave up waiting for a cold-starting daemon and was let through unchecked; {event} is the event name."
+value = "anti-hall: the engine was still starting, so this {event} was not checked; the guards apply again once it is up"
+
+[msg.client_skip]
+doc = "Log detail for a hook call that skipped the daemon because a down marker, the breaker or the crash-loop cooldown was active."
+value = "skipped"
+
+[msg.client_skip_crashloop_hold]
+doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during the first client.crashloop_hold_max_ms of a crash-loop cooldown: load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
+value = "skipped_crashloop_hold"
+
+[msg.client_skip_breaker_load]
+doc = "Log detail for a hook call that skipped the daemon because the client breaker (files.breaker_until) was open while a daemon process was still there (#905, client.down_requires_gone): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
+value = "skipped_breaker_load"
+
+[msg.client_skip_slow]
+doc = "Log detail for a hook call that skipped the daemon because the slow marker (files.daemon_slow_marker: a loaded daemon, not a down one) was active; a guard call in a dispatch.capacity_hold class is then held, anything else passes."
+value = "skipped_slow"
+
+[msg.client_no_progress]
+doc = "Log detail for a hook call that stopped waiting for a late reply because the daemon shows no progress on its work. {age} = the progress age in ms (heartbeat age plus the busy worker's silence), `idle` when two successive beats show no busy worker, or `unknown` when the heartbeat carries none; {limit} = client.progress_stale_ms."
+value = "daemon progress age {age} ms (limit {limit} ms): ending the wait and applying the capacity policy"
+
+[msg.client_hung]
+doc = "Log detail for a hook call that stopped waiting because the daemon's heartbeat is stale, seen for the first time (a suspicion, nothing is signalled). {pid} = the daemon, {age} = the heartbeat's age in ms."
+value = "daemon {pid} heartbeat stale ({age} ms): suspected stopped or wedged"
+
+[msg.client_hung_confirmed]
+doc = "Log detail for a hook call that stopped waiting because the daemon's heartbeat stayed stale and unchanged past client.heartbeat_confirm_ms (a confirmed hang). {pid} = the daemon, {age} = the heartbeat's age in ms, {held} = how long the same heartbeat was seen unchanged in ms."
+value = "daemon {pid} heartbeat stale ({age} ms) and unchanged for {held} ms: stopped or wedged"
+
+[msg.log_hung_spared]
+doc = "Log detail when a client declines to end a daemon it found hung, because the heartbeat moved, or the process generation (pid, start time, executable, state dir) could not be confirmed. {pid} = the pid the heartbeat names, {why} = the stale-heartbeat detail."
+value = "did not end daemon {pid}: its heartbeat moved or its process generation could not be confirmed ({why})"
+
+[msg.log_hung_kill]
+doc = "Log detail when a client ends a hung daemon (verified pid) so a new one can start. {pid} = the ended daemon, {why} = the stale-heartbeat detail."
+value = "ended hung daemon {pid} with SIGKILL: {why}"
+
+[msg.client_timeout]
+doc = "Exchange failure when the hard deadline passed."
+value = "timeout"
+
+[msg.client_connect]
+doc = "Exchange failure when connecting failed. Placeholder: {err}."
+value = "connect: {err}"
+
+[msg.client_io]
+doc = "Exchange failure for another I/O step. Placeholders: {what}, {err}."
+value = "{what}: {err}"
+
+[msg.client_bad_frame]
+doc = "Exchange failure when the reply frame was damaged. Placeholder: {err}."
+value = "bad reply frame: {err}"
+
+[msg.client_what_stat]
+doc = "The step named in msg.client_io when the socket path cannot be examined (a permission or path error, not a missing socket)."
+value = "stat"
+
+[msg.client_no_verdict]
+doc = "Event-log detail and stderr reason when the engine answered a hook call with no verdict (BUSY, ERR or a damaged reply) on a guard event: the event's configured failure mode (dispatch.failure_mode, path infra) answers."
+value = "anti-hall: the engine gave no verdict for this guard event"
+
+[msg.log_malloc_decay_applied]
+doc = "Event-log detail (kind malloc_decay) when the daemon, started without the allocator tuning in its environment, applied the decay settings of daemon.malloc_conf at runtime. Placeholder: {settings} (key=value list)."
+value = "allocator decay applied at start: {settings}"
+
+[msg.log_malloc_decay_skipped]
+doc = "Event-log detail (kind malloc_decay) when the allocator decay settings could not be applied at start; the daemon runs with the allocator's own defaults. Placeholder: {reason}."
+value = "allocator decay not applied: {reason}"
+
+[msg.log_allocator_invalid]
+doc = "Event-log detail (kind alloc_invalid) when diagnostics.allocator holds a value that is not an accepted allocator; the daemon starts with jemalloc. Placeholder: {value}."
+value = "diagnostics.allocator={value} is not an accepted allocator; using jemalloc"
+
+[msg.log_daemon_spawn_failed]
+doc = "Event-log detail (kind spawn_fail, code os<n>) when the client could not start the daemon (fork or exec failed: EAGAIN, ENOMEM, a missing executable). Placeholder: {err}."
+value = "could not start the daemon: {err}"
+
+[msg.client_unavailable]
+doc = "Printed on stderr when stdin cannot safely be sent to the engine (undecodable or oversized). Guard events exit 2; non-guard events exit 0 with this note."
+value = "hook input unavailable for the engine (undecodable or oversized stdin)\\n"
+
+[msg.dispatch_stdin_utf8]
+doc = "Reason in dispatch.msg_fail_closed when a guard event's stdin payload is not valid UTF-8."
+value = "the hook payload is not valid UTF-8"
+
+[msg.dispatch_stdin_spool]
+doc = "Reason (event log and stderr, with dispatch.defer_exit) when the hook's stdin payload cannot be read, or an over-cap payload cannot be spooled for the Node hooks. Placeholder: {err}."
+value = "the hook payload could not be read, or spooled when over the in-memory cap: {err}"
+
+# ---- typed errors (Display text) ----------------------------------------------------------------------
+
+[msg.err_rules_json]
+doc = "Rules file is not valid JSON. Placeholder: {err}."
+value = "rules json: {err}"
+
+[msg.err_rules_version]
+doc = "Rules file version is not supported. Placeholder: {version}."
+value = "unsupported rules version {version}"
+
+[msg.err_rules_action]
+doc = "A rule has an unknown action. Placeholders: {index}, {action}."
+value = "rule {index}: unknown action {action}"
+
+[msg.err_rules_check]
+doc = "A rule names an unknown check. Placeholders: {index}, {name}."
+value = "rule {index}: unknown check {name}"
+
+[msg.err_rules_pattern]
+doc = "A rule's pattern is not a valid regular expression. Placeholders: {index}, {id}, {err}."
+value = "rule {index} ({id}): {err}"
+
+[msg.err_path_io]
+doc = "An OS error on a path. Placeholders: {path}, {err}."
+value = "{path}: {err}"
+
+[msg.err_not_dir]
+doc = "A state or socket directory is not a plain directory. Placeholder: {path}."
+value = "{path} is not a plain directory"
+
+[msg.err_wrong_owner]
+doc = "A state or socket directory belongs to another user. Placeholders: {path}, {found}, {expected}."
+value = "{path} is owned by uid {found}, not {expected}"
+
+[msg.err_too_many_projects]
+doc = "The project partition limit was reached."
+value = "too many projects"
+
+[msg.err_value_too_large]
+doc = "A stored value exceeds the per-value cap."
+value = "value too large"
+
+[msg.err_mailbox_full]
+doc = "The project mailbox is full."
+value = "mailbox full"
+
+[msg.err_too_many_keys]
+doc = "The project key limit was reached."
+value = "too many keys"
+
+[msg.err_unknown_verb]
+doc = "A project operation verb is not known. Placeholder: {verb}."
+value = "unknown verb {verb}"
+
+[msg.err_db_sql]
+doc = "A storage operation failed inside SQLite. Placeholder: {err}."
+value = "storage error: {err}"
+
+[msg.err_db_schema]
+doc = "A database was written by a newer build of the engine. Placeholders: {db}, {found}, {known}."
+value = "{db} has schema version {found}, newer than this build knows ({known}); storage stays off until the matching build runs"
+
+[msg.err_db_journal]
+doc = "The journal mode could not be set. Placeholder: {mode}."
+value = "the database journal mode could not be set (got {mode}); the file system may not support it"
+
+[msg.err_db_busy]
+doc = "The storage writer queue is full."
+value = "storage is busy; retry later"
+
+[msg.err_db_unavailable]
+doc = "Storage is not open."
+value = "storage is not available"
+
+[msg.err_db_timeout]
+doc = "A write did not commit in time; it may still commit, and its write id makes a retry harmless."
+value = "the write did not commit in time; retry with the same write id"
+
+[msg.storage_ok]
+doc = "Status value when the databases are open."
+value = "ok"
+
+[msg.storage_off]
+doc = "Status value when the daemon runs without storage (unit tests, or before it opened)."
+value = "memory only"
+
+[msg.spool_spooled]
+doc = "Printed by `proj` when the engine could not take a write and it was spooled. Placeholder: {id}."
+value = "spooled {id}: the engine applies it when it is back"
+
+[msg.spool_full]
+doc = "Printed by `proj` when the spool is full, so the write was not kept."
+value = "the engine is unavailable and the spool is full; the write was not kept"
+
+[msg.spool_io]
+doc = "Printed by `proj` when the spool could not be written. Placeholder: {err}."
+value = "the engine is unavailable and the spool could not be written: {err}"
+
+[msg.spool_rewrite_failed]
+doc = "Log detail when the spool could not be replaced after a drain. The old spool stays whole (the records already applied are applied again, harmlessly, by their write ids). Placeholders: {err} the OS error, {n} unapplied records still in it."
+value = "{err}; the spool is kept as it was ({n} unapplied record(s) still in it)"
+
+[msg.spool_damaged]
+doc = "Quarantine reason for spool bytes that are not a valid record."
+value = "damaged spool record"
+
+[msg.log_pruned]
+doc = "Event-log detail when maintenance forgets old applied write ids. Placeholder: {n}."
+value = "forgot {n} applied write ids past retention"
+
+[msg.backup_exists]
+doc = "A backup destination already holds a snapshot. Placeholder: {path}."
+value = "{path} already holds a snapshot; choose another directory"
+
+[msg.restore_daemon_busy]
+doc = "A restore could not stop the daemon or take its lock in time."
+value = "the daemon did not stop in time; nothing was changed"
+
+[msg.restore_damaged]
+doc = "A snapshot database failed its integrity check. Placeholders: {path}, {check}."
+value = "{path} failed its integrity check ({check}); nothing was changed"
+
+[msg.restore_no_hot]
+doc = "A snapshot directory has no hot.db. Placeholder: {path}."
+value = "{path} holds no hot.db snapshot; nothing was changed"
+
+[msg.log_restored]
+doc = "Event-log detail of a restore. Placeholders: {from}, {kept}."
+value = "restored from {from}; the state before it is kept in {kept}"
+
+[msg.schedule_unknown_action]
+doc = "A job names an action the scheduler does not know; the job is ignored. Placeholders: {job}, {action}."
+value = "job {job} names unknown action {action}; it is ignored"
+
+[msg.schedule_unknown_job]
+doc = "`schedule run` named a job that is not configured. Placeholder: {job}."
+value = "no job named {job}"
+
+[msg.schedule_agent_planned]
+doc = "Result of an agent-targeted job until mailbox delivery exists (D45)."
+value = "delivery to a session's mailbox is planned (D45); the run is recorded, not delivered"
+
+[msg.schedule_timeout]
+doc = "Detail of a run that passed its timeout."
+value = "the run passed its timeout and was stopped"
+
+[msg.schedule_panic]
+doc = "Detail of a scheduled run panic caught at the job boundary."
+value = "the run panicked and was stopped"
+
+[msg.schedule_failed]
+doc = "Event-log detail of a failed run. Placeholders: {job}, {detail}."
+value = "job {job} failed: {detail}"
+
+[msg.schedule_failed_no_detail]
+doc = "Detail of a failed run that gave no reason at all (never left empty in the history or the log)."
+value = "the run failed without giving a reason"
+
+[msg.schedule_no_command]
+doc = "Detail of a subprocess job with no command line to run."
+value = "the job has no command line"
+
+[msg.schedule_spawn_failed]
+doc = "Detail of a subprocess job that could not be started or read. Placeholders: {program}, {err}."
+value = "could not run {program}: {err}"
+
+[msg.schedule_exit_code]
+doc = "How a subprocess job's exit is named in its failure detail. Placeholder: {code}."
+value = "exit status {code}"
+
+[msg.schedule_exit_signal]
+doc = "How a subprocess job killed by a signal is named in its failure detail. Placeholder: {signal}."
+value = "killed by signal {signal}"
+
+[msg.schedule_exit_output]
+doc = "Failure detail of a subprocess job: its exit and the end of what it wrote (stderr, else stdout, where a --json command reports its error). Placeholders: {status}, {output}."
+value = "{status}: {output}"
+
+[msg.schedule_exit_silent]
+doc = "Failure detail of a subprocess job that wrote nothing on stderr or stdout. Placeholder: {status}."
+value = "{status}, nothing written on stderr or stdout"
+
+[msg.schedule_skipped]
+doc = "Event-log detail when a scheduled job skipped itself because there was no work. Placeholders: {job}, {detail}."
+value = "job {job} skipped: {detail}"
+
+[msg.schedule_no_work]
+doc = "Reason text when a scheduled job has no recent sessions or pending requests to handle."
+value = "no recent sessions or pending work"
+
+[msg.schedule_daemon_gone]
+doc = "An in-process job found the daemon gone (it was exiting)."
+value = "the daemon is exiting"
+
+[msg.schedule_snapshot_failed]
+doc = "The metrics snapshot job could not keep its snapshot."
+value = "the metrics snapshot could not be stored"
+
+[msg.err_unknown_check]
+doc = "`check` was asked for a check that is not registered. Placeholder: {name}."
+value = "unknown check {name}"
+
+# ---- command line -------------------------------------------------------------------------------------
+
+[msg.cli_no_daemon]
+doc = "Printed to stderr when a control command finds no daemon."
+value = "no daemon"
+
+[msg.cli_usage]
+doc = "Usage text for an unknown or missing subcommand. The command list is generated from the command registry."
+value = "usage: ah-engine {commands}"
+
+[msg.cli_help]
+doc = "Printed for `ah-engine <command> --help` (or -h): usage only, nothing runs. Placeholders: {command}, {args} (the command's argument form from the command registry), {doc} (what the command does)."
+value = "usage: ah-engine {command} {args}\n\n{doc}"
+
+# ---- warnings -----------------------------------------------------------------------------------------
+
+[msg.regex_literal_invalid]
+doc = "Panic text when a literal regular expression in the source does not compile (a bug the tests catch)."
+value = "literal regex is valid (compiled by the tests that run its code path)"
+
+[msg.cli_planned]
+doc = "Printed when a planned command is run. Placeholders: {command}, {decision}."
+value = "{command} is planned ({decision}) and is not implemented yet"
+
+[msg.window_bad]
+doc = "Printed when a --window / --since value is not a whole number of days (the telemetry data is kept in per-day buckets, so hours and minutes cannot be honoured). Placeholder: {window}."
+value = "unsupported window '{window}': telemetry is kept per day, so use a number of days like 7d (or just 7)"
+
+[msg.net_not_measured]
+doc = "Listed in net.not_measured for a part of the NET figure that has no data in the window. Placeholder: {name}."
+value = "{name}: not measured"
+
+[msg.cli_reply_failed]
+doc = "Printed in place of a report when a daemon is running but its reply could not be read (too large, cut off or late); `--json` output carries running=true, reply=false."
+value = "the daemon is running but its reply could not be read: narrow the request (a shorter --since) and retry"
+
+[msg.cli_unknown]
+doc = "Printed to stderr for an unknown command. Placeholder: {command}."
+value = "ah-engine: unknown command '{command}'"
+
+[msg.cli_not_running]
+doc = "Printed in place of a report when no daemon is running (`--json` output carries running=false)."
+value = "no daemon is running: start one with a hook call or `ah-engine serve`; metrics and impact are kept in memory by the running daemon"
+
+[msg.docs_intro]
+doc = "Opening paragraph of the generated reference."
+value = "This reference is generated from the engine's registries and shipped defaults by `ah-engine docs --format md`; do not edit it by hand. A test fails when it differs from the generated text."
+
+[msg.docs_checks_note]
+doc = "Paragraph under the checks heading of the generated reference."
+value = "A rule selects a built-in check with `\"check\": \"<name>\"`; the check's tables, limits and messages are in its defaults file."
+
+[msg.docs_rule_fields]
+doc = "Paragraph listing the fields of a rule in the generated reference."
+value = "Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`, `options`, `action` (deny, warn or context), `message`, `paths`."
+
+[msg.impact_no_routing]
+doc = "Status shown in place of a model-routing saving figure while no routing events are recorded."
+value = "no model-routing events are recorded yet (planned, D52)"
+
+[msg.metrics_quantile_note]
+doc = "Printed with a histogram whose percentiles come from its buckets (a byte histogram, or telemetry.hdr_sigfig = 0): how to read them."
+value = "upper bound of the histogram bucket holding that rank"
+
+[msg.metrics_quantile_note_hdr]
+doc = "#969 hardening: printed with a latency histogram whose percentiles come from its HdrHistogram (telemetry.hdr_sigfig)."
+value = "value at that rank, within telemetry.hdr_sigfig significant digits (never above max)"
+
+[msg.tel_err]
+doc = "A telemetry value was refused. Placeholders: {code} (stable short code) and {field} (the field, when one is named)."
+value = "telemetry value refused: {code} {field}"
+
+[msg.tel_loss_window]
+doc = "Printed with the telemetry summary: how much a crash can lose. Placeholder: {flush_ms}."
+value = "counters are kept in memory and flushed to hot.db every {flush_ms} ms and at shutdown; a kill -9 loses at most the data recorded since the last flush"
+
+[msg.tel_net_status]
+doc = "Status shown with the model-routing saving once routing decisions exist. Placeholders: {n} decisions, {days} days."
+value = "computed from {n} routing decisions in the last {days} days (estimate, see net)"
+
+[msg.tel_no_db]
+doc = "The telemetry rollup cannot run: storage did not open."
+value = "telemetry rollup needs the database, and storage is not open"
+
+[msg.no_price_for_model]
+doc = "Said by `impact` for a model that is not in the price table, instead of a guessed figure. Placeholder: {model}."
+value = "no price for model {model}"
+
+[msg.err_mesh_missing]
+doc = "A mesh reader was pointed at a store file that does not exist (a reader never creates one). Placeholder: {path}."
+value = "{path}: no such store file"
+
+[msg.err_mesh_backend]
+doc = "A mesh reader refused a store directory whose BACKEND marker is not sqlite. Placeholders: {path}, {backend}."
+value = "{path}: the store backend is {backend}, not sqlite; Node owns it"
+
+[msg.err_mesh_sql]
+doc = "A mesh read failed in SQLite or hit a value it cannot read the way Node does. Placeholder: {err}."
+value = "store read failed: {err}"
+
+[msg.err_mesh_usage]
+doc = "The mesh command was called without a verb (or the store reader without a store)."
+value = "usage: ah-engine mesh unread|dump|read <id> [--db <devswarm.db>] [--since <n>] [--last <n>] (the project's own store without --db), or ah-engine mesh <mesh verb argv>: `help --short` lists the verbs"
+
+[msg.err_mesh_range]
+doc = "A store value is an integer JavaScript cannot represent exactly, which Node's reader rejects too. Placeholder: {value}."
+value = "integer {value} is out of range for a JavaScript number"
+
+[msg.docs_flags_intro]
+doc = "Introduction of the Flags section of the generated reference."
+value = "Every flag in a command's arguments, with the commands that take it. A flag shared by several commands is described once; the command's own entry says how it uses it."
+
+[msg.docs_env_intro]
+doc = "Introduction of the Environment variables section of the generated reference."
+value = "Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that overrides a setting names that setting."
+
+[msg.log_debug_on]
+doc = "Event-log detail when debug mode turns on (the setting, the environment variable or the flag)."
+value = "debug mode on: verbose module logs, invariant checks, per-thread CPU and memory samples go to the debug log"
+
+[msg.log_debug_off]
+doc = "Event-log detail when debug mode turns off (the setting was switched off and neither the environment variable nor the flag holds it on)."
+value = "debug mode off"
+
+[msg.log_budget_cpu]
+doc = "Event-log detail when the daemon CPU budget is breached or back within budget. Placeholders: {state}, {value} (percent of one core over the last window), {limit} (the budget, percent)."
+value = "daemon CPU budget {state}: {value}% of one core (budget {limit}%)"
+
+[msg.log_budget_cpu_hard]
+doc = "Event-log detail when the daemon passes its HARD CPU limit and starts shedding optional work, or recovers. Placeholders: {state}, {value} (percent of one core over the last window), {limit} (the hard limit, percent), {soft} (the soft limit, percent)."
+value = "daemon CPU hard limit {state}: {value}% of one core (hard {limit}%, shedding ends under {soft}%)"
+
+[msg.state_shed_on]
+doc = "The word for the HARD CPU limit when optional work is being shed."
+value = "crossed, shedding optional work"
+
+[msg.state_shed_off]
+doc = "The word for the HARD CPU limit when shedding has ended."
+value = "recovered, work resumed"
+
+[msg.log_budget_mem]
+doc = "Event-log detail when the daemon memory budget is breached or back within budget. Placeholders: {state}, {value} (MB), {limit} (the budget, MB)."
+value = "daemon memory budget {state}: {value} MB (budget {limit} MB)"
+
+[msg.state_budget_over]
+doc = "The word for a resource budget that has just been breached."
+value = "breached"
+
+[msg.state_budget_within]
+doc = "The word for a resource budget that is back within its limit."
+value = "back within budget"
+
+[msg.dbg_request]
+doc = "Debug-log line for a served daemon request. Placeholders: {request}, {event}, {depth} (queued connections), {busy} (busy workers)."
+value = "{request} {event} served, queue {depth} busy {busy}"
+
+[msg.dbg_hook]
+doc = "Debug-log line for one finished hook invocation of the client. Placeholders: {code} (exit code), {out} and {err} (bytes written), {us} (microseconds spent)."
+value = "exit {code} out {out} B err {err} B in {us} us"
+
+[msg.dbg_cpu_window]
+doc = "Debug-log line for one CPU self-check window of the daemon. Placeholders: {ms} (window length), {pct} (percent of one core)."
+value = "window {ms} ms: {pct}% of one core"
+
+[msg.inv_queue_pop]
+doc = "Invariant violation: after a worker took a connection, the queue-depth counter and the queue length differ. Placeholders: {depth}, {len}."
+value = "depth counter {depth} != queue length {len} after a pop"
+
+[msg.inv_queue_push]
+doc = "Invariant violation: after the accept loop queued a connection, the queue-depth counter and the queue length differ. Placeholders: {depth}, {len}."
+value = "depth counter {depth} != queue length {len} after a push"
+
+[msg.inv_busy_workers]
+doc = "Invariant violation: more workers are marked busy than there are workers. Placeholder: {workers}."
+value = "more workers busy than the {workers} there are"
+
+[msg.inv_violated]
+doc = "Debug-log line for a violated runtime invariant (checked only in debug mode). Placeholder: {what}, the specific check that failed."
+value = "INVARIANT VIOLATED: {what}"
+
+[msg.launcher_ignored_knobs]
+doc = "Printed when test-only variables are set without the test flag; {vars} lists them."
+value = "anti-hall: ignoring test-only variables (need AH_WRAPPER_TEST=1): {vars}"
+
+[msg.launcher_bad_host]
+doc = "Printed when --host names a host the launcher does not serve; the default host is used."
+value = "anti-hall: ignoring unknown --host value"
+
+[msg.install_notice]
+doc = "The one line per session hooks/install.sh prints on stderr while the thin client is not installed (hook calls pass through unchecked)."
+value = "anti-hall: the engine is not installed, so the guards are not running. Run /anti-hall:activate to install it (a sha256-pinned download); until then every hook call passes through."
+
+[msg.install_notice_no_client]
+doc = "Like msg.install_notice, for an engine that is installed without its hook client (the 0.300 bootstrap installed only the engine): hooks/install.sh could not install the client. Placeholder: {installer} (the path of install.sh)."
+value = "anti-hall: the engine is installed but its hook client (ah-hook) is missing, so the guards are not running and every hook call passes through unchecked. Run `sh {installer} --download -v` (or /anti-hall:activate) to install it; a failure is logged in ~/.anti-hall/ah-engine/bootstrap.log."
+
+[msg.install_done]
+doc = "Printed by `hooks/install.sh --download` when it installed the binaries. Placeholders: {version}, {triple}, {path}."
+value = "anti-hall: installed ah-engine {version} ({triple}) in {path}"
+
+[msg.install_failed]
+doc = "Printed on stderr by `hooks/install.sh --download` when the install did not complete. Placeholder: {why}."
+value = "anti-hall: the engine install did not complete ({why}); nothing was changed. The details are in ~/.anti-hall/ah-engine/bootstrap.log."
+
+[msg.install_unsupported]
+doc = "Printed by `ah-hook install --print-target` on a platform without a release build."
+value = "unsupported"
+
+[msg.launcher_integrity_usage]
+doc = "Printed by `ah-hook integrity` for a verb it does not know."
+value = "usage: ah-hook integrity record|accept|check|fail|status|lock TOKEN|unlock TOKEN"
+
+[msg.launcher_integrity_status]
+doc = "Printed by `ah-hook integrity status`. Placeholders: {binary}, {installed}, {expected}, {healthy}, {good}, {last} (the sha256s are empty when not known)."
+value = "binary    {binary}\ninstalled {installed}\nexpected  {expected}\nhealthy   {healthy}\ngood      {good}\nlast      {last}\n"
+
+[msg.launcher_fail_closed]
+doc = "Printed when a guard event is blocked because the launcher cannot run it safely; {event} is the event, {why} the reason."
+value = "anti-hall: fail closed for {event}: {why}"
+
+[msg.launcher_fail_open_stop]
+doc = "Printed instead of blocking when the event is a stop hook that is already active; {event} and {why} as above."
+value = "anti-hall: fail open for {event} because stop_hook_active is true: {why}"
+
+[msg.launcher_why_timeout_s]
+doc = "Reason: the seconds budget knob is not a positive integer."
+value = "AH_HOOK_TIMEOUT_S must be a positive integer"
+
+[msg.launcher_why_timeout_ms]
+doc = "Reason: the milliseconds budget knob is not a positive integer."
+value = "AH_HOOK_TIMEOUT_MS must be a positive integer"
+
+[msg.launcher_internal]
+doc = "Printed (once) when the launcher itself failed and let the hook through; {what} is the failure."
+value = "anti-hall: launcher internal failure, hook let through: {what}"
+
+[msg.launcher_mem_hard]
+doc = "Printed when the launcher passed its hard heap limit and let the hook through."
+value = "anti-hall: launcher memory limit reached, hook let through"
+
+[msg.launcher_cpu_hard]
+doc = "Printed when the launcher passed its hard CPU limit and let the hook through."
+value = "anti-hall: launcher CPU limit reached, hook let through"
+
+[msg.launcher_wall_hard]
+doc = "Printed when the launcher passed its wall-clock backstop and let the hook through."
+value = "anti-hall: launcher time limit reached, hook let through"
+
+[msg.launcher_config_invalid]
+doc = "Log line when a defaults file is missing or invalid and the built-in copy is used; {file} names it."
+value = "defaults file unusable, built-in values used: {file}"
+
+[msg.launcher_selftest_ok]
+doc = "Selftest line for a passing check; {check} names it."
+value = "ok {check}"
+
+[msg.launcher_selftest_fail]
+doc = "Selftest line for a failing check; {check} names it, {why} the reason."
+value = "FAIL {check}: {why}"
+
+[msg.launcher_st_unusable]
+doc = "Selftest reason: a defaults file is missing or invalid; {files} names them."
+value = "unusable: {files}"
+
+[msg.launcher_st_missing]
+doc = "Selftest reason: shipped settings the launcher needs are missing or of the wrong type; {keys} names them."
+value = "missing or wrong type: {keys}"
+
+[msg.launcher_st_incoherent]
+doc = "Selftest reason: settings contradict each other; {rules} names the broken rules."
+value = "incoherent: {rules}"
+
+[msg.launcher_st_no_state]
+doc = "Selftest reason: there is no state directory."
+value = "no state directory (home directory unset or not absolute)"
+
+[msg.launcher_st_socket_len]
+doc = "Selftest reason: the socket path is longer than the operating system allows."
+value = "socket path is {len} bytes, limit {max}"
+
+[msg.launcher_st_no_engine]
+doc = "Selftest reason: no engine binary is installed."
+value = "no executable engine binary"
+
+[msg.launcher_st_not_exec]
+doc = "Selftest reason: the named engine binary is not an executable file."
+value = "not an executable file: {path}"
+
+[msg.launcher_st_ver_empty]
+doc = "Selftest reason: the engine's version check printed nothing."
+value = "the version check printed nothing"
+
+[msg.launcher_st_ver_exit]
+doc = "Selftest reason: the engine's version check failed with exit code {code}."
+value = "the version check exited {code}"
+
+[msg.launcher_st_ver_timeout]
+doc = "Selftest reason: the engine's version check did not finish in {ms} ms."
+value = "the version check did not finish in {ms} ms"
+
+[msg.launcher_st_cannot_start]
+doc = "Selftest reason: the engine binary could not be started; {errno} is the system error number."
+value = "cannot start (errno {errno})"
+
+[msg.launcher_st_mem_below]
+doc = "Selftest reason: the hard heap limit is below the heap already in use."
+value = "hard heap limit is below the current heap"
+
+[msg.launcher_st_no_wall]
+doc = "Selftest reason: the wall-clock backstop could not be armed."
+value = "cannot arm the wall-clock backstop"
+
+[msg.client_ack_timeout]
+doc = "Health-log and exchange text: the daemon did not acknowledge a request within wire.ack_timeout_ms."
+value = "no ACK(req) from the daemon"
+
+[msg.reply_busy_detail]
+doc = "Fail-open detail of a request that was shed (queue full or rate limited) and answered BUSY."
+value = "request shed under load"
+
+[msg.client_closed_before_ack]
+doc = "Exchange text: the daemon closed the connection before it acknowledged the request."
+value = "closed before ACK(req)"
+
+
+[msg.obs_diag_usage]
+doc = "Usage of `ah-engine diag`; {topics} is the list in diagnostics.diag_topics."
+value = "usage: ah-engine diag <{topics}>"
+
+[msg.obs_diag_unknown]
+doc = "Printed when `diag` is given a topic that is not in diagnostics.diag_topics."
+value = "unknown diag topic: {topic}"
+
+[msg.obs_profile_usage]
+doc = "Usage of `ah-engine ctl profile`."
+value = "usage: ah-engine ctl profile <on [sample|full] [--for <duration>]|off|status>"
+
+[msg.obs_profile_bad_duration]
+doc = "Reply to a `--for` value that is not a number with an optional unit suffix."
+value = "bad duration: {value}"
+
+[msg.obs_profile_on]
+doc = "Log line when a runtime profiling window starts."
+value = "profiling on: mode {mode} for {ms} ms"
+
+[msg.obs_profile_off]
+doc = "Log line when a runtime profiling window ends or is switched off; {why} is off, expired or full-file."
+value = "profiling back to {mode} ({why})"
+
+[msg.obs_trace_dumped]
+doc = "Log line when the trace ring is written because a hard limit tripped."
+value = "trace ring dumped ({reason}, {entries} entries) to {path}"
+
+[msg.obs_trace_dump_failed]
+doc = "Log line when the trace ring could not be written."
+value = "trace ring dump failed ({reason}): {err}"
+
+[msg.obs_counter_write_failed]
+doc = "Log line when a counter could not be appended to the journal (the count is lost; nothing else changes)."
+value = "counter journal write failed: {err}"
+
+# ---- the updater (`ah-hook update`) ----
+
+[msg.launcher_update_no_settings]
+doc = "Printed by `ah-hook update` when the plugin's settings lack a key it needs. Placeholder: {key}."
+value = "ah-update: the updater's settings are missing or incomplete ({key} in engine/defaults/engine.toml)\n  state: nothing changed\n  next: reinstall the anti-hall plugin so its settings are back (claude plugin update anti-hall) and run again"
+
+[msg.updater_accepted_yes]
+doc = "Said when --yes accepts an unverified file."
+value = "  accepted with --yes"
+
+[msg.updater_already_current]
+doc = "Placeholders: {bin}, {sha}."
+value = "already current: {bin} is this exact binary (sha256 {sha}); nothing to do"
+
+[msg.updater_another_running]
+doc = "Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock directory (it may hold a holder file): rm -r {lock}"
+
+[msg.update_failed_notice]
+doc = "Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step."
+value = "the automatic anti-hall engine update failed: {reason}\n{state}\nsee details and retry with: {command}"
+
+[msg.update_held_notice]
+doc = "Session-start notice while the automatic engine update is held at the plugin pin (a hold record: nothing failed; the installed engine is what the plugin pins). Placeholders: {reason}, {state}, {command}. Three lines: what is held and why, what is installed now, the one next step."
+value = "the automatic anti-hall engine update is held at the plugin pin: {reason}\n{state}\nupdate the plugin to move the pin; details: {command}"
+
+[msg.updater_skip_plugin_pin]
+doc = "The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}."
+value = "the newest release ({latest}) is newer than the version the installed plugin pins ({pinned}); the target is {pinned}\nupdate the plugin to move the pin (Claude: claude plugin update anti-hall; Codex: update the anti-hall plugin the same way)"
+
+[msg.updater_proof_pre_contract]
+doc = "Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}."
+value = "this plugin root predates the install check, its doctor run did not pass, and engine {version} is newer than the version it pins ({pinned})"
+
+[msg.updater_root_no_pin]
+doc = "A plugin root the new engine would read has no readable ah-engine.lock, so the update cannot tell which engine it loads and refuses. Placeholders: {root}, {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the plugin root {root} has no readable engine pin (ah-engine.lock), so the update cannot tell which engine loads its settings\n{unchanged}; nothing was swapped\nreinstall or update the plugin at that root, then run this again"
+
+[msg.updater_defaults_proof_failed]
+doc = "The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. Three lines: what failed, what is installed now, the one next step."
+value = "the new engine {version} cannot load the installed plugin's settings: {why}\nnothing was swapped; the installed engine is unchanged\nupdate the plugin, then run this again"
+
+[msg.updater_attest_failed]
+doc = "Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the GitHub build attestation check failed for {asset} (repo {repo}; the gh output is above)\n{unchanged}; the download was discarded\ndo not install this build; run gh attestation verify yourself against the release asset, and report it at https://github.com/{repo}/issues if it fails there too"
+
+[msg.updater_attest_no_gh]
+doc = "gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}."
+value = "WARNING attestation NOT checked for {asset}: gh is not installed. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Install gh and run `gh auth login` to check it."
+
+[msg.updater_attest_not_logged_in]
+doc = "gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}."
+value = "WARNING attestation NOT checked for {asset}: gh is not logged in. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Run `gh auth login` to check it."
+
+[msg.updater_attest_required]
+doc = "updater.require_attestation is on and the attestation could not be checked. Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the GitHub build attestation of {asset} (repo {repo}) could not be checked and updater.require_attestation is on\n{unchanged}; the download was discarded\ninstall gh and run `gh auth login`, then run this again (or turn updater.require_attestation off to accept the sha256 alone)"
+
+[msg.updater_offline]
+doc = "A download failed because the network is unreachable (the downloader could not resolve, connect or keep a connection). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "this machine looks offline: the download could not reach GitHub (no connection, DNS or proxy problem), so no update was looked up\n{unchanged}\nconnect to the network and run this again; GitHub itself is not refusing you"
+
+[msg.updater_rate_limited]
+doc = "GitHub's API rate limit is used up (the rate-limit endpoint says no requests are left). Placeholder: {reset} (msg.updater_rate_limit_reset, or empty when the reset time is unknown). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "GitHub's API rate limit for this network is used up{reset}: the network is fine, GitHub refuses more release lookups for now\n{unchanged}\nwait for the limit to reset and run this again (nothing is wrong on this machine)"
+
+[msg.updater_rate_limit_reset]
+doc = "The reset time of a used-up GitHub API limit, appended to msg.updater_rate_limited. Placeholder: {minutes}."
+value = " (it resets in about {minutes} min)"
+
+[msg.updater_attest_test]
+doc = "Test mode."
+value = "attestation: skipped (test mode)"
+
+[msg.updater_cannot_copy_new]
+doc = "Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot copy the new engine next to {bin}\n{unchanged}\nfree some disk space or fix the permissions of {bindir}, then run again"
+
+[msg.updater_cannot_create_bin]
+doc = "Printed when the binary directory cannot be created (three lines). Placeholder: {path}."
+value = "ah-update: cannot create {path}\n  state: nothing changed\n  next: fix the permissions of its parent directory and run again"
+
+[msg.updater_cannot_create_tmp]
+doc = "Placeholders: {tmp}, {dir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot create the work directory {tmp}\nnothing changed\nfree some disk space or fix the permissions of {dir}, then run again"
+
+[msg.updater_cannot_extract]
+doc = "Placeholder: {member}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot extract {member} from the downloaded archive\n{unchanged}\nthe archive is damaged: download it again and run again"
+
+[msg.updater_cannot_extract_to]
+doc = "Placeholder: {path}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot write the verified engine to {path}\n{unchanged}; nothing was installed\nchoose a writable path for --extract-to and run again"
+
+[msg.updater_cannot_keep_prev]
+doc = "Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot keep the current binary as {bin}.prev before replacing it\n{unchanged}\nfree some disk space or fix the permissions of {bindir}, then run again"
+
+[msg.updater_cannot_move_new]
+doc = "Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot move the new engine into place as {bin}\n{unchanged}; the previous binary is kept as {bin}.prev\nfix the permissions of {bindir}, then run again; to put the previous binary back: ah-hook update --rollback"
+
+[msg.updater_auto_not_newer]
+doc = "Logged by an automatic update that skipped a release because the running build is a local or hand-installed build and the release is not strictly newer. {running}, {release}."
+value = "automatic update skipped: running local build {running} is newer than or equal to release {release}; not replaced (a manual `update` needs --force)"
+
+[msg.updater_routine_scheduled]
+doc = "Printed by an automatic update when the install routine was started detached (the daemon running the job is replaced by it). Placeholder: {log}."
+value = "install routine started in the background; its report is in {log}"
+
+[msg.updater_cannot_reach]
+doc = "Placeholders: {api}, {repo}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot reach {api}/repos/{repo}/releases to look up the latest {channel} build (network down, offline, or rate limited)\n{unchanged}\ncheck the connection and run again: ah-hook update --channel {channel}"
+
+[msg.updater_cannot_read]
+doc = "Placeholder: {path}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot read {path}\n{unchanged}\ncheck that the file is readable by this user (ls -l {path}), then run again"
+
+[msg.updater_cannot_stage]
+doc = "Placeholders: {tmp}, {dir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot stage the binary in {tmp}\n{unchanged}\nfree some disk space or fix the permissions of {dir}, then run again"
+
+[msg.updater_channel_latest]
+doc = "Placeholders: {channel}, {tag}, {asset}."
+value = "channel {channel}: latest is {tag}; fetching {asset}"
+
+[msg.updater_commit_note]
+doc = "Placeholder: {commit}."
+value = "; commit {commit}"
+
+[msg.updater_commit_paren]
+doc = "Placeholder: {commit}."
+value = " (commit {commit})"
+
+[msg.updater_differs_from_lock]
+doc = "Placeholders: {asset}, {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the checksum of {asset} differs from this plugin's ah-engine.lock ({lock})\n{unchanged}; the download was discarded\nupdate the plugin (claude plugin update anti-hall) so its lock matches the release, or use --channel dev; do not install a build that disagrees with the lock"
+
+[msg.updater_dry_rb]
+doc = "Placeholders: {prev}, {version}."
+value = "dry run: would restore {prev} (engine {version})"
+
+[msg.updater_dry_auto_off]
+doc = "Said by `update --auto --dry-run` when the automatic-update setting is not a channel, so a real automatic run would do nothing. Placeholder: {setting}."
+value = "dry run: automatic update is off (setting: {setting}); a real automatic run would check nothing"
+
+[msg.updater_dry_auto_backoff]
+doc = "Said by `update --auto --dry-run` while an earlier automatic update failure waits out its backoff (update_failure.*). Placeholder: {seconds} (left)."
+value = "dry run: the last automatic update failed; the next try is in {seconds}s, so a real automatic run would do nothing"
+
+[msg.updater_no_plugin_tag]
+doc = "A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}."
+value = "no plugin release (tag {prefix}<version>) found in {repo}\nnothing was changed\nrun this again later, or update with --channel dev"
+
+[msg.updater_heal_no_downgrade]
+doc = "The heal would install the plugin roots' pinned engine below the running one, and the install routine cannot take the narrow downgrade permission (routine.flag_allow_downgrade); the heal never forces. Placeholders: {running}, {pinned}, {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings, and its install routine cannot go down from {running} to the pinned {pinned} without forcing\n{unchanged}; nothing was installed\nupdate the plugin, or run the stable-channel update by hand with --force"
+
+[msg.updater_heal_routine_failed]
+doc = "The heal's install routine (run attached) failed and wrote no failure record of its own; the heal records it so the next session start waits out the backoff. Placeholders: {code} (the routine's exit code), {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the heal's install routine failed (exit {code})\n{unchanged}; the routine undoes its own install\nsee the update log, or run the stable-channel update by hand"
+
+[msg.updater_heal_dev_none]
+doc = "The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings and no kept previous engine can\n{unchanged}; nothing was installed (the {channel} channel is never moved to stable)\nrun the update on the {channel} channel by hand, or update the plugin"
+
+[msg.updater_failed_state_unchanged]
+doc = "State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}."
+value = "nothing was changed; engine {running} still runs (log: {log})"
+
+[msg.updater_failed_state_restored]
+doc = "State line of msg.update_failed_notice when the update rolled back. Placeholders: {running}, {log}."
+value = "the previous engine {running} was restored (log: {log})"
+
+[msg.updater_failed_state_restore_failed]
+doc = "State line of msg.update_failed_notice when the rollback failed too. Placeholders: {running}, {log}."
+value = "the rollback failed too; the engine may be broken (log: {log})"
+
+[msg.updater_dry_auto_interval]
+doc = "Said by `update --auto --dry-run` when the last automatic check is younger than the daily limit, so a real automatic run would skip; the dry run checks anyway. Placeholders: {age} (seconds since the last check), {limit} (seconds)."
+value = "dry run: the last automatic check was {age}s ago (limit {limit}s), so a real automatic run would skip now; checking anyway"
+
+[msg.updater_dry_rb_live]
+doc = "Placeholders: {prev}, {version}."
+value = "dry run: would restore {prev} (engine {version}) and re-apply go-live"
+
+[msg.updater_dry_run]
+doc = "Placeholders: {version}, {label}, {sha}."
+value = "dry run: would install engine {version} from {label} (sha256 {sha}); nothing changed"
+
+[msg.updater_empty]
+doc = "The engine file is empty. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the engine file is empty\n{unchanged}\nget the file again (it may have been cut off) and run again"
+
+[msg.updater_extracted]
+doc = "Placeholders: {version}, {label}, {sha}, {path}, {commit_note}."
+value = "extracted: verified engine {version} from {label} (sha256 {sha}) written to {path}{commit_note}; nothing installed"
+
+[msg.updater_fail_frame]
+doc = "The frame of every updater failure. Placeholders: {what}, {state}, {next}."
+value = "ah-update: {what}\n  state: {state}\n  next: {next}"
+
+[msg.updater_git_archive]
+doc = "Placeholders: {path}, {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot unpack {path} of commit {commit}\n{unchanged}\nrun again; if it repeats, install the engine alone: ah-hook update --channel {channel} --no-plugin"
+
+[msg.updater_git_fetch]
+doc = "Placeholders: {commit}, {url}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot fetch the plugin files of commit {commit} from {url} (the git output is above)\n{unchanged}\ncheck the connection and run again, or install the engine alone: ah-hook update --channel {channel} --no-plugin"
+
+[msg.updater_git_init]
+doc = "Placeholders: {dir}, {state}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "git could not set up a scratch repository in {dir}\n{unchanged}\nfree some disk space or fix the permissions of {state}, then run again"
+
+[msg.updater_help]
+doc = "Printed by `ah-hook update --help`."
+value = "ah-hook update: move the local ah-engine binary (and the thin client, when the release ships it) to an offline file, the latest stable release or the latest dev pre-release.\n  --from FILE [--sha256 X] [--yes]   offline: FILE is a release .tar.gz or a bare binary. Expected sha256 = --sha256, else the SHA256SUMS next to FILE, else the plugin's ah-engine.lock; with none of them the sha is printed and --yes is required\n  --channel stable|dev               latest ah-engine-v* release / latest ah-engine-dev-<sha8> pre-release (dev also syncs the plugin files when the live kit is installed)\n  --rollback                         restore the previous binaries (bin/ah-engine.prev, bin/ah-hook.prev); run twice to toggle\n  --auto                             honour the engine.autoUpdate setting (off|stable|dev) and the daily limit\noptions: --check-release (print one JSON line about the latest release of the channel, change nothing)  --force (reinstall even when the installed sha equals the new one, and allow a downgrade or a dirty or mismatched install)  --launcher FILE  --dry-run (verify and smoke-test, install nothing)  --extract-to PATH  --no-restart  --no-plugin  --live-select LIST  -v  --json (ignored)\nOnline sources are verified against the release SHA256SUMS and, when gh is installed and logged in, the GitHub build attestation. Steps: verify, smoke test (<new> version), launcher self-test, then the NEW engine's install routine (`ah-engine update --from-local`: rollback copy, install, settle, validate, automatic rollback on failure, cleanup, install record); the client installs by itself (atomic swap, previous kept as .prev) only when that routine cannot be started. Nothing is deleted; a failure at any step keeps the old binary.\nExit: 0 done / already current / nothing to do, 1 failed (old binary kept), 2 usage, 3 --yes needed."
+
+[msg.updater_hook_auto_rolled_back]
+doc = "Placeholder: {path}."
+value = "ah-hook: the new thin client failed its self-test and was put back at once ({path})"
+
+[msg.updater_hook_rb_skipped]
+doc = "Placeholder: {prev}."
+value = "ah-hook: the previous thin client ({prev}) fails its self-test; left as it is"
+
+[msg.updater_hook_rolled_back]
+doc = "Placeholder: {path}."
+value = "ah-hook: rolled back ({path})"
+
+[msg.updater_hook_skipped]
+doc = "Placeholder: {path}."
+value = "ah-hook: not replaced ({path}); the engine was updated alone"
+
+[msg.updater_hook_updated]
+doc = "Placeholder: {path}."
+value = "ah-hook: updated at {path} (the previous one is kept as .prev)"
+
+[msg.updater_install_lock_held]
+doc = "Placeholders: {holder}, {log}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the engine install lock is held by another install or roll-back\n{unchanged}\nwait for it to finish, then run this again (its holder is in {log})"
+
+[msg.updater_label_channel]
+doc = "Source label of a channel build. Placeholders: {channel}, {tag}."
+value = "{channel} {tag}"
+
+[msg.updater_label_file]
+doc = "Source label of an offline file. Placeholder: {path}."
+value = "file {path}"
+
+[msg.updater_launcher_not_exec]
+doc = "Placeholders: {launcher}, {bin}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the launcher {launcher} is not an executable file\n{unchanged}; {bin} was not replaced\npass the path of the ah-hook binary to --launcher, or leave the option out"
+
+[msg.updater_live_cannot_aside]
+doc = "Placeholders: {bundle}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot move the current bundle ({bundle}) aside\n{unchanged}\ncheck that you can write in {kit}, then run again"
+
+[msg.updater_live_cannot_copy_cur_plugin]
+doc = "Placeholder: {stage}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot copy the current plugin files into {stage}\n{unchanged}; the half-built {stage} is left in place\nfree some disk space, then run again"
+
+[msg.updater_live_cannot_copy_engine]
+doc = "Placeholder: {stage}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot copy the new engine into {stage}\n{unchanged}; the half-built {stage} is left in place\nfree some disk space, then run again"
+
+[msg.updater_live_cannot_copy_plugin]
+doc = "Placeholder: {stage}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot copy the new plugin files into {stage}\n{unchanged}; the half-built {stage} is left in place\nfree some disk space, then run again"
+
+[msg.updater_live_cannot_put]
+doc = "Placeholders: {stage}, {bundle}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot put the new bundle ({stage}) in place\nrolled back: the bundle that was current is back in place at {bundle}\ncheck that you can write in {kit}, then run again"
+
+[msg.updater_live_cannot_stage]
+doc = "Placeholders: {stage}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot create {stage} in the live kit\n{unchanged}\ncheck that you can write in {kit}, then run again"
+
+[msg.updater_live_current]
+doc = "Placeholders: {plugin}, {sha}."
+value = "already current: the live kit bundle holds this exact engine{plugin} (sha256 {sha}); nothing to do"
+
+[msg.updater_live_golive]
+doc = "Placeholders: {bundle}, {failed}, {log}, {kit}, {select}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the live kit could not apply the new bundle (the go-live step exited with an error; its last lines are above)\nrolled back: the bundle that was current is back in place at {bundle}; the new one is kept as {failed}\nread the log (tail -n 30 {log}), fix what go-live reports, then run again; to re-apply the current bundle by hand, run the kit's go-live step again ({kit}, {select})"
+
+[msg.updater_live_updated]
+doc = "Placeholders: {version}, {plugin_note}, {aside}."
+value = "updated through the live kit: engine {version}{plugin_note}; previous bundle kept as {aside} (undo: ah-hook update --rollback)"
+
+[msg.updater_no_asset]
+doc = "Placeholders: {asset}, {tag}, {triple}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot download {asset} ({tag} may not publish a build for {triple}, or the network dropped)\n{unchanged}\nretry later with ah-hook update --channel {channel}, or install a build you have: ah-hook update --from FILE"
+
+[msg.updater_no_build]
+doc = "Placeholders: {channel}, {prefix}, {per_page}, {repo}, {other}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "no {channel} build is published yet (no release tagged '{prefix}...' among the latest {per_page} releases of {repo})\n{unchanged}\nretry after a build is published (a push to the engine branch publishes one), or use the other channel: ah-hook update --channel {other}"
+
+[msg.updater_no_commit]
+doc = "Placeholders: {tag}, {commit_asset}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the pre-release {tag} does not record which plugin commit it was built from (no {commit_asset})\n{unchanged}\ninstall the engine alone: ah-hook update --channel {channel} --no-plugin"
+
+[msg.updater_no_downloader]
+doc = "Neither curl nor wget. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "neither curl nor wget is installed, so nothing can be downloaded\n{unchanged}\ninstall curl (or wget), or fetch the release yourself and use: ah-hook update --from FILE"
+
+[msg.updater_no_expected]
+doc = "Placeholder: {name}."
+value = "no expected sha256 given (no --sha256, no SHA256SUMS next to the file, no lock entry for {name})"
+
+[msg.updater_no_git]
+doc = "Placeholder: {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "git is not installed, and the live kit's plugin files are fetched with it\n{unchanged}\ninstall git, or install the engine alone: ah-hook update --channel {channel} --no-plugin"
+
+[msg.updater_no_home]
+doc = "Printed when HOME is not set (three lines)."
+value = "ah-update: HOME is not set, so the engine directory cannot be found\n  state: nothing changed\n  next: run it with HOME set: HOME=/home/you ah-hook update <your arguments>"
+
+[msg.updater_no_member]
+doc = "The archive has no engine member. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the downloaded archive has no <dir>/ah-engine member\n{unchanged}\nthis file is not an engine release archive: pass the .tar.gz of an ah-engine release, or the bare binary, to --from"
+
+[msg.updater_no_sums]
+doc = "Placeholders: {sums}, {tag}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot download the checksum file {sums} of {tag} (the release may still be uploading, or the network dropped)\n{unchanged}\nwait a few minutes and run again: ah-hook update --channel {channel}"
+
+[msg.updater_no_tar]
+doc = "tar missing. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "tar is not installed, and it is needed to unpack the plugin files\n{unchanged}\ninstall tar, then run again"
+
+[msg.updater_plugin_fetched]
+doc = "Placeholders: {commit}, {path}."
+value = "plugin: {commit} ({path}) fetched for the live kit"
+
+[msg.updater_plugin_incomplete]
+doc = "Placeholders: {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the plugin files of commit {commit} are incomplete (no engine/defaults/index.toml)\n{unchanged}\nwait for the next pre-release, or install the engine alone: ah-hook update --channel {channel} --no-plugin"
+
+[msg.updater_plugin_not_synced]
+doc = "Dev channel without a live kit."
+value = "plugin: not synced (the live kit is not installed). The dev engine reads its settings from the plugin: install the matching plugin files (install-shadow-remote.sh --live) or the engine may drift from them"
+
+[msg.updater_plugin_note]
+doc = "Placeholder: {commit}."
+value = ", plugin {commit}"
+
+[msg.updater_prev_note]
+doc = "Placeholder: {bin}."
+value = "; previous kept as {bin}.prev (undo: ah-hook update --rollback)"
+
+[msg.updater_provenance]
+doc = "The note written into a staged bundle. Placeholders: {label}, {commit_note}, {version}, {sha}, {when}."
+value = "source: ah-update {label}{commit_note}\nengine: {version}\n{sha}  bundle/ah-engine\nupdated: {when}\n"
+
+[msg.updater_rb_cannot_copy]
+doc = "Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot copy {bin} aside to swap it with .prev\n{unchanged}\nfree some disk space or fix the permissions of {bindir}, then run ah-hook update --rollback again"
+
+[msg.updater_rb_cannot_move]
+doc = "Placeholders: {prev}, {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot move {prev} into place as {bin}\nnothing was replaced: {bin} is as it was\nfix the permissions of {bindir}, then run ah-hook update --rollback again"
+
+[msg.updater_rb_live_cannot_aside]
+doc = "Placeholders: {bundle}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot move the current bundle ({bundle}) aside\n{unchanged}\ncheck that you can write in {kit}, then run ah-hook update --rollback again"
+
+[msg.updater_rb_live_cannot_restore]
+doc = "Placeholders: {prev}, {bundle}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "cannot restore {prev} as the live bundle\nrolled back: the bundle that was current is back in place at {bundle}\ncheck that you can write in {kit}, then run ah-hook update --rollback again"
+
+[msg.updater_rb_live_golive]
+doc = "Placeholders: {bundle}, {failed}, {log}, {kit}, {select}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the live kit could not re-apply the previous bundle (go-live.sh exited with an error; its last lines are above)\nrolled back: the bundle that was current is back in place at {bundle}; the previous one is kept as {failed}\nread the log (tail -n 30 {log}), fix what go-live reports, then run ah-hook update --rollback again; to re-apply the current bundle by hand, run the kit's go-live step again ({kit}, {select})"
+
+[msg.updater_rb_live_none]
+doc = "Placeholder: {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "nothing to roll back to: there is no {kit}/bundle.pre-update-* from an earlier update\n{unchanged}\nupdate first (ah-hook update --channel stable, or dev); --rollback then has an earlier bundle to restore"
+
+[msg.updater_rb_live_prev_broken]
+doc = "Placeholder: {path}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the previous engine ({path}) does not run on this machine (see the smoke test line above)\n{unchanged}\ninstall a fresh build instead: ah-hook update --channel stable"
+
+[msg.updater_rb_none]
+doc = "Placeholder: {prev}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "nothing to roll back to: {prev} does not exist\n{unchanged}\nan update keeps the previous binary as .prev, so run one first (ah-hook update --channel stable), or install a known build: ah-hook update --from FILE"
+
+[msg.updater_rb_prev_broken]
+doc = "Placeholder: {prev}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the previous binary ({prev}) does not run on this machine (see the smoke test line above)\n{unchanged}\ninstall a fresh build instead: ah-hook update --channel stable"
+
+[msg.updater_restart_scheduled]
+doc = "Said by an automatic update."
+value = "daemon: restart scheduled"
+
+[msg.updater_restart_skipped]
+doc = "Said when --no-restart is given."
+value = "daemon: restart skipped (--no-restart); the next hook call starts the new one"
+
+[msg.updater_restart_unconfirmed]
+doc = "The new daemon did not answer status yet."
+value = "daemon: started but not confirmed by 'status' yet; the next hook call starts it if needed"
+
+[msg.updater_restart_refused]
+doc = "The daemon the update spawned exited with the role gate's refusal code (roles.refuse_exit): the gate judged the update's own process ancestry (an agent session ran it). An environment reason, not a fault of the binary."
+value = "daemon: the engine's role gate refused the daemon this update spawned from an agent session (an environment reason, not a fault of the new engine); it is NOT confirmed. Start it from a terminal, or install the engine's service unit so the update starts it through the service manager"
+
+[msg.updater_unit_started]
+doc = "Verbose: the update asked the service manager to start the engine unit, which runs the binary it installed. Placeholder: {command}."
+value = "daemon: started through the service unit ({command})"
+
+[msg.updater_restarted]
+doc = "Placeholder: {binary}."
+value = "daemon: restarted ({binary} serve)"
+
+[msg.updater_rolled_back]
+doc = "Placeholders: {bin}, {version}."
+value = "rolled back: {bin} is now engine {version} (the replaced binary is kept as .prev; --rollback again toggles)"
+
+[msg.updater_rolled_back_live]
+doc = "Placeholders: {version}, {aside}."
+value = "rolled back: live kit re-applied with the previous bundle (engine {version}); the replaced one is kept as {aside}"
+
+[msg.updater_selftest_line]
+doc = "Placeholder: {output}."
+value = "launcher self-test: {output}"
+
+[msg.updater_selftest_ok]
+doc = "Placeholder: {launcher}."
+value = "launcher self-test: ok ({launcher})"
+
+[msg.updater_selftest_rejected]
+doc = "Placeholders: {code}, {bin}, {launcher}, {stable}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the launcher self-test rejected the new engine (exit {code}; see the line above)\n{unchanged}; {bin} was not replaced\nrun '{launcher} --selftest --engine <the engine>' by hand to see which check fails, or try the other channel (ah-hook update --channel {stable})"
+
+[msg.updater_selftest_skipped]
+doc = "No launcher to test with."
+value = "launcher self-test: skipped (no launcher found)"
+
+[msg.updater_selftest_timeout]
+doc = "Placeholder: {seconds}."
+value = "timed out after {seconds}s"
+
+[msg.updater_sha_is]
+doc = "Placeholders: {name}, {sha}."
+value = "  sha256({name}) = {sha}"
+
+[msg.updater_sha_mismatch_dl]
+doc = "Placeholders: {asset}, {sums}, {expected}, {got}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the checksum of the downloaded {asset} does not match: {sums} says {expected}, got {got}\n{unchanged}; the download was discarded\nrun the same command again (a cut-off download is the usual cause); if it differs again, do not install it and report it at https://github.com/{repo}/issues"
+
+[msg.updater_sha_mismatch_file]
+doc = "Placeholders: {name}, {expected}, {src}, {got}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the checksum of {name} does not match: expected {expected} (from {src}), got {got}\n{unchanged}; the file was not installed\nget a fresh copy of the file together with its SHA256SUMS from the release page and run again; if it still differs, do not install it"
+
+[msg.updater_smoke_failed]
+doc = "Placeholders: {binary}, {code}, {output}."
+value = "smoke test: '{binary} version' failed (exit {code}): {output}"
+
+[msg.updater_smoke_not_version]
+doc = "Placeholders: {binary}, {reported}."
+value = "smoke test: '{binary} version' printed '{reported}', not a version"
+
+[msg.updater_smoke_ok]
+doc = "Placeholder: {version}."
+value = "smoke test: ok (engine {version})"
+
+[msg.updater_smoke_rejected]
+doc = "Placeholders: {bin}, {stable}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the new engine does not run on this machine (see the smoke test line above)\n{unchanged}; {bin} was not replaced\ntry the other channel (ah-hook update --channel {stable}) or report the platform and the line above at https://github.com/{repo}/issues"
+
+[msg.updater_smoke_timeout]
+doc = "Placeholders: {binary}, {seconds}."
+value = "smoke test: '{binary} version' did not answer within {seconds}s"
+
+[msg.updater_smoke_wrong_version]
+doc = "Placeholders: {reported}, {expected}."
+value = "smoke test: binary reports '{reported}', expected {expected}"
+
+[msg.updater_stop_nothing]
+doc = "Verbose line."
+value = "daemon: stop reported nothing to stop"
+
+[msg.updater_sums_no_entry]
+doc = "Placeholders: {sums}, {tag}, {asset}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the checksum file {sums} of {tag} has no entry for {asset}\n{unchanged}\nthe release is probably still being assembled: wait a few minutes and run again: ah-hook update --channel {channel}"
+
+[msg.updater_unchanged_known]
+doc = "The state line of a failure that touched nothing. Placeholder: {version}."
+value = "nothing changed - engine {version} is still active"
+
+[msg.updater_unchanged_unknown]
+doc = "The state line of a failure that touched nothing, when the installed engine does not answer."
+value = "nothing changed - the installed engine is still active"
+
+[msg.updater_unknown_arg]
+doc = "Usage error text. Placeholder: {arg}."
+value = "unknown argument '{arg}'"
+
+[msg.updater_unsupported]
+doc = "No release build for this platform. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "no ah-engine build is published for this platform\n{unchanged}\ninstall a binary you built or obtained for this platform: ah-hook update --from FILE --sha256 <sha256 of FILE>"
+
+[msg.updater_unverifiable_next]
+doc = "Placeholder: {sha}."
+value = "  next: check the sha256 above against the source of the file, then re-run with --sha256 {sha} (or add --yes to accept it as is)"
+
+[msg.updater_unverifiable_state]
+doc = "Placeholder: {unchanged}."
+value = "  state: {unchanged}; the file was not installed"
+
+[msg.updater_unverifiable_what]
+doc = "Placeholder: {name}."
+value = "ah-update: {name} cannot be verified: nothing to compare its checksum with"
+
+[msg.updater_updated]
+doc = "Placeholders: {bin}, {version}, {label}, {sha}, {prev_note}."
+value = "updated: {bin} is engine {version} from {label} (sha256 {sha}){prev_note}"
+
+[msg.updater_usage_channel]
+doc = "Usage error text. Placeholders: {channel}, {stable}, {dev}."
+value = "unknown channel '{channel}' (use {stable} or {dev})"
+
+[msg.updater_usage_frame]
+doc = "The frame of a usage error (exit 2). Placeholders: {what}, {usage}."
+value = "ah-update: {what}\n  usage: {usage}"
+
+[msg.updater_usage_hint]
+doc = "The usage hint. Placeholders: {stable}, {dev}."
+value = "ah-hook update --from FILE [--sha256 X] [--yes] | --channel {stable}|{dev} | --rollback | --auto   (ah-hook update --help lists every option)"
+
+[msg.updater_usage_nofile]
+doc = "Usage error text. Placeholder: {path}."
+value = "no such file: {path} (--from takes a release .tar.gz or a bare ah-engine binary)"
+
+[msg.updater_usage_nothing]
+doc = "Usage error text."
+value = "nothing to do: give exactly one of --from, --channel, --rollback or --auto"
+
+[msg.updater_usage_auto_force]
+doc = "Usage error text: --auto and --force together."
+value = "--auto and --force cannot be combined: an automatic run never forces (run --channel stable|dev --force by hand)"
+
+[msg.updater_usage_several]
+doc = "Usage error text."
+value = "give exactly one of --from, --channel, --rollback or --auto, not several"
+
+[msg.updater_usage_sha]
+doc = "Usage error text."
+value = "--sha256 must be 64 lowercase hex digits (sha256sum FILE prints one)"
+
+[msg.updater_verified_attest]
+doc = "Placeholders: {asset}, {repo}."
+value = "verified: GitHub build attestation for {asset} (repo {repo})"
+
+[msg.updater_verified_dl]
+doc = "Placeholders: {asset}, {sums}."
+value = "verified: sha256 of {asset} matches the release {sums}"
+
+[msg.updater_verified_file]
+doc = "Placeholders: {name}, {src}."
+value = "verified: sha256 of {name} matches {src}"
+
+[msg.updater_verified_lock]
+doc = "Said when the download also matches the plugin lock."
+value = "verified: also matches this plugin's ah-engine.lock"
+
+[msg.launcher_nodeback_why_no_list]
+doc = "The reason a guard event fails closed while the Node fallback switch is on and the fallback list is missing or empty."
+value = "no fallback list"
+
+[msg.launcher_nodeback_why_no_match]
+doc = "The reason a guard event fails closed when no fallback hook matches its tool (the list has no neutral answer)."
+value = "no matching fallback hooks"
+
+[msg.launcher_nodeback_why_not_run]
+doc = "The reason a guard event fails closed when matching fallback hooks existed but none finished."
+value = "fallback hooks did not run"
+
+[msg.launcher_nodeback_why_hard]
+doc = "The reason a guard event fails closed when a fallback hook died or could not be started and no hook blocked."
+value = "fallback hook failed before producing a complete answer"
+
+[msg.launcher_nodeback_script_missing]
+doc = "Written when a fallback command names a script under the plugin root that does not exist; that hook is skipped and counted as an error. Placeholder: {path}."
+value = "anti-hall: hook script not found: {path}"
+
+[msg.launcher_nodeback_merge_differs]
+doc = "Written when the JSON answers of several fallback hooks carry different fields besides the merged additionalContext and systemMessage; the first hook's fields are kept."
+value = "anti-hall: fallback merge kept the first hook's other fields; a later hook set different ones"
+
+[msg.err_mesh_no_project]
+doc = "The store reader was run without --db from a directory that is in no DevSwarm project (or whose project has no store yet). Placeholder: {cwd}."
+value = "no DevSwarm store for {cwd}: run this inside the project's checkout, or pass --db <devswarm.db>"
+
+[msg.err_mesh_read_id]
+doc = "`mesh read` of the store reader was given no workspace id. The broadcast read is the mesh verb `mesh mesh read`."
+value = "mesh read needs a workspace id: `ah-engine mesh read <id>` (or --id <id>). The broadcast read is `ah-engine mesh mesh read [--peek]`."
+
+[msg.err_mesh_ambiguous_store]
+doc = "The workspace id is in more than one project store. Placeholders: {id}, {stores} (comma separated repo keys)."
+value = "workspace {id} is in several project stores ({stores}): run this from that project's checkout, or pass --db <devswarm.db>"
+
+[msg.docs_empty]
+doc = "Printed to stderr when `docs` generated no text (the defaults it reads could not be used), so nothing is written. Placeholders: what (the format asked for), out (the --out file, left as it was; empty when printing)."
+value = "ah-engine docs: nothing was generated for format '{what}' (is the plugin's engine/defaults readable? set AH_ENGINE_PLUGIN_ROOT); the --out file '{out}' was left as it was"
+
+[msg.docs_write_failed]
+doc = "Printed to stderr when `docs --out` could not write its file. Placeholders: out, err."
+value = "ah-engine docs: could not write '{out}': {err}"
+
+[msg.log_daemon_path]
+doc = "Detail of the daemon.path_log_kind event at start-up (GH #930): the directories appended to PATH. Placeholders: dirs (the appended directories, joined by the PATH separator), seeded (msg.log_daemon_path_seeded when PATH was unset and daemon.path_unset_default was seeded first, else empty)."
+value = "appended to PATH: {dirs}{seeded}"
+
+[msg.log_daemon_path_seeded]
+doc = "Suffix of msg.log_daemon_path when the daemon inherited no PATH and seeded daemon.path_unset_default before appending. Placeholder: default."
+value = " (PATH was unset; seeded {default} first)"
+
+[msg.log_supervised_start]
+doc = "Detail of a supervised_start event: the service manager started this daemon and it won the singleton lock."
+value = "started by the service manager"
+
+[msg.log_sqlite_alloc_failed]
+doc = "Event-log detail when SQLite could not be routed through the engine's allocator (it had already started); it stays on the C library's allocator."
+value = "sqlite already initialised: staying on the C library allocator"
+
+[msg.updater_verification_failed]
+doc = "Post-install doctor failed and the previous binaries were restored."
+value = "Post-install doctor check failed.\n{unchanged}\nRun ah-hook doctor --check and inspect the update log before retrying."
+
+[msg.updater_restore_failed]
+doc = "Live install verification failed and the saved binaries could not be restored. The backup is retained for recovery."
+value = "Post-install verification failed and restoring the previous binaries failed.\nThe saved bundle and binary backups remain available.\nInspect the update log and restore the saved binaries before retrying."
+
+[msg.updater_extra_installed]
+doc = "An extra file found in the installed live bundle compared with the staged release. Placeholder: {path}."
+value = "extra installed file: {path}"
+
+[msg.updater_changed_installed]
+doc = "An installed live-bundle file is missing or differs from its staged bytes or symlink target. Placeholder: path."
+value = "changed installed file: {path}"
+|AH-END
+|AH-ENTRY-0
 migrate.toml	23711	5a83d1cb3ded7e91ad726443450e918a9ab7073b2ec5f3dd3077d5cf7f1709fc
 # ah-engine shipped defaults for `ah-engine migrate` and the repair pass of `ah-engine doctor --repair` (D81): the persisted-state
 # migrations and sweeps the Node doctor ran, as the engine runs them. Names and numbers here are the Node plugin's own (the
@@ -1472,2300 +3190,4 @@ value = { read = "read", parse = "parse", write = "write", facts = "facts", subj
 [metric.nudge_ladder_state_error]
 doc = "Ladder state failures (the ladder takes no action on that call), by op: read, parse, write, facts or subject."
 value = { kind = "counter", unit = "failures", labels = ["op"] }
-|AH-END
-|AH-ENTRY-0
-omc_coexist.toml	26172	593862bb073dfde49dbd9e7b7e1939cfaea74fa904467a5a842c878101f06be6
-# ---- Coexistence with OMC / OMX text and plugins (GH #981) ----
-# Instruction text of another orchestration layer (OMC for Claude, OMX for Codex) can stay in a user's global instructions after its
-# plugin is switched off, and keeps steering models: handovers written to its folder, blocking questions, its usage cache, its loops.
-# These keys keep anti-hall's own rules in force and defer to the other plugin only while it is really on.
-
-[omc_coexist.owner_omc]
-doc = "The owner name of a foreign path that belongs to the OMC plugin: such a path is left alone while OMC is enabled (task_guard.omc_plugin_id in the user's or the project's Claude Code settings). An owner with no detector is treated as off."
-value = "omc"
-
-[omc_coexist.owner_omx]
-doc = "The owner name of a foreign path that belongs to the OMX plugin (oh-my-codex): such a path is left alone while OMX is on, i.e. while the Codex config file (omc_coexist.omx_config_file) carries omc_coexist.omx_marker."
-value = "omx"
-
-[omc_coexist.omx_home_env]
-doc = "The environment variable that moves Codex's home directory; unset, the directory is omc_coexist.omx_codex_dir under the home directory."
-value = "CODEX_HOME"
-
-[omc_coexist.omx_codex_dir]
-doc = "Codex's default home directory name, under the user's home directory."
-value = ".codex"
-
-[omc_coexist.omx_config_file]
-doc = "The Codex config file inside Codex's home directory. OMX seeds its settings there on install and removes them on uninstall."
-value = "config.toml"
-
-[omc_coexist.omx_marker]
-doc = "The text OMX writes into the Codex config file while it is installed (its seeded settings header). A config file that holds it counts as OMX being on."
-value = "oh-my-codex top-level settings"
-
-[omc_coexist.omx_config_max_bytes]
-doc = "Largest Codex config file read for the OMX switch; a larger one counts as OMX being off."
-value = 1048576
-min = 1
-
-# ---- 1. Handovers at a foreign path ---------------------------------------------------------------------------------
-
-[edit_guard.foreign_handover_setting]
-doc = "Redirect new handovers written outside anti-hall's handover folder. Switch guards.handoverRedirect (default on): a NEW file at a path of edit_guard.foreign_handover_globs (another plugin's hand-off folder, or a HANDOVER*.md anywhere) that is not under edit_guard.handover_home_globs is blocked for every agent with the exact session handover path to write instead. A row whose owner plugin is on keeps its folder; an existing file stays editable. Off: such writes follow the usual edit-guard rules."
-value = { section = "guards", key = "handoverRedirect", kind = "bool", env = "ANTIHALL_HANDOVER_REDIRECT", aliases = [], option = "", manifest_default = "", default = true }
-
-[edit_guard.foreign_handover_globs]
-doc = "Handover-shaped paths, relative to the session's directory and matched case-insensitively (`**` any depth, `*` one segment), that are redirected to the session handover path when the file does not exist yet. `owner` names the plugin whose own folder it is (omc_coexist.owner_omc): while that plugin is enabled the row is skipped. Empty owner: always redirected."
-value = [
-  { glob = ".omc/handoffs/**", owner = "omc" },
-  { glob = "**/.omc/handoffs/**", owner = "omc" },
-  { glob = ".omx/handoffs/**", owner = "omx" },
-  { glob = "**/.omx/handoffs/**", owner = "omx" },
-  { glob = "handover*.md", owner = "" },
-  { glob = "**/handover*.md", owner = "" },
-]
-
-[edit_guard.handover_home_globs]
-doc = "anti-hall's own handover folder (relative to the session's directory, case-insensitive): never redirected."
-value = [".anti-hall/handovers/**", "**/.anti-hall/handovers/**"]
-
-[edit_guard.msg_foreign_what]
-doc = "Heading of the block on a new handover outside anti-hall's handover folder ({tool} is the tool name, {file} the target, kept in the saved details)."
-value = "{tool} of a new handover outside .anti-hall/handovers/ is not allowed."
-
-[edit_guard.msg_foreign_why]
-doc = "Why a handover outside anti-hall's handover folder is blocked."
-value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume finds them."
-
-[edit_guard.msg_foreign_instead]
-doc = "What to do instead ({path} is the repository-relative path of this session's next handover; the absolute path is in the saved details). Kept under 115 characters with a full session id, or the visible line falls back to the details link."
-value = "write it yourself at {path}."
-
-[metric.edit_guard_handover_redirected]
-doc = "New handovers outside anti-hall's handover folder that edit-guard blocked with the session handover path (guards.handoverRedirect), by tool."
-value = { kind = "counter", unit = "blocks", labels = ["tool"] }
-
-[ctxbudget.handover_hint_setting]
-doc = "Point a plain-words handover request at anti-hall's handover skill. Switch autoHandover.promptHint (default on): a prompt matching ctxbudget.handover_hint_res (and none of ctxbudget.handover_hint_skip_res) gets one context line from auto-handover naming the handover skill and the exact path of this session's next handover, so instruction text of another plugin does not choose the place. Off: nothing is added."
-value = { section = "autoHandover", key = "promptHint", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PROMPT_HINT", aliases = [], option = "", manifest_default = "", default = true }
-
-[ctxbudget.handover_hint_res]
-doc = "Regular expressions (case-insensitive) over the start of the prompt that ask for a handover in plain words."
-value = [
-  '\b(?:write|make|create|prepare|produce|save|do|draft|update|refresh)\b[^.?!\n]{0,60}\bhand-?(?:over|off)s?\b',
-  '\bhand-?(?:over|off)\b[^.?!\n]{0,20}\b(?:now|please|doc|document|file|note|notes)\b',
-  '^\s*hand-?(?:over|off)\s*[.!]?\s*$',
-]
-
-[ctxbudget.handover_hint_skip_res]
-doc = "Prompts that already run the handover skill or a slash command (no hint is added)."
-value = ['<command-name>', '(?:^|\s)/(?:anti-hall:)?handover\b', '\$anti-hall-handover\b']
-
-[ctxbudget.handover_hint_prompt_max]
-doc = "Characters of the prompt the handover phrases are tested against."
-value = 2000
-unit = "chars"
-
-[ctxbudget.handover_hint_msg]
-doc = "The handover hint line. Placeholders: {skill} (how to load the skill on this host), {path} (the repository-relative path of this session's next handover)."
-value = "Handover asked: load {skill} and write the handover yourself at {path} (never under .omc/, .omx/ or another plugin's folder; resume reads only .anti-hall/handovers/)."
-
-[ctxbudget.handover_hint_skill_claude]
-doc = "How the handover hint names the handover skill on Claude Code."
-value = "the anti-hall handover skill (/anti-hall:handover)"
-
-[ctxbudget.handover_hint_skill_codex]
-doc = "How the handover hint names the handover skill on Codex."
-value = "the anti-hall-handover skill ($anti-hall-handover)"
-
-[ctxbudget.handover_hint_host_claude]
-doc = "metric.auto_handover_hint host label on Claude Code."
-value = "claude"
-
-[ctxbudget.handover_hint_host_codex]
-doc = "metric.auto_handover_hint host label on Codex."
-value = "codex"
-
-[metric.auto_handover_hint]
-doc = "Prompts that asked for a handover in plain words and got the handover skill and path line (autoHandover.promptHint), by host."
-value = { kind = "counter", unit = "prompts", labels = ["host"] }
-
-# ---- doctor: instruction text that contradicts anti-hall ------------------------------------------------------------
-
-[doctor.omc_text_files]
-doc = "The instruction files doctor reads for text of another orchestration layer that anti-hall contradicts: `base` is home (the home directory) or cwd (the project), `rel` the path under it."
-value = [
-  { base = "home", rel = ".claude/CLAUDE.md" },
-  { base = "home", rel = ".codex/AGENTS.md" },
-  { base = "cwd", rel = "CLAUDE.md" },
-  { base = "cwd", rel = "AGENTS.md" },
-  { base = "cwd", rel = ".claude/CLAUDE.md" },
-]
-
-[doctor.omc_text_base_home]
-doc = "The `base` value of doctor.omc_text_files that means the home directory (any other value is the project)."
-value = "home"
-
-[doctor.omc_text_rules]
-doc = "Lines doctor flags in doctor.omc_text_files: `re` (regular expression, Rust syntax), `msg` (why it matters), `when` = omc_off (only while the OMC plugin is not enabled: the text then steers models with nothing behind it) or always."
-value = [
-  { re = '\.om[cx]/handoffs\b', when = "omc_off", msg = "names another plugin's handover folder; anti-hall handovers go to .anti-hall/handovers/ (edit-guard blocks new ones elsewhere)" },
-  { re = '(?i)\buse\s+`?AskUserQuestion\b', when = "always", msg = "tells agents to ask the owner through AskUserQuestion; anti-hall denies it in a workspace child, under AFK and under a no-stop order (decide, ask the advisor, or ask the Primary on the mesh)" },
-]
-
-[doctor.omc_text_when_off]
-doc = "The `when` value of doctor.omc_text_rules that applies a rule only while the OMC plugin is not enabled."
-value = "omc_off"
-
-[doctor.omc_text_max_bytes]
-doc = "Largest instruction file doctor reads for doctor.omc_text_rules."
-value = 1048576
-unit = "bytes"
-
-[doctor.omc_text_max_findings]
-doc = "Most instruction-text lines doctor lists."
-value = 20
-
-[doctor.omc_text_line_max]
-doc = "Characters of a flagged instruction line doctor shows."
-value = 160
-unit = "chars"
-
-[doctor_msg.head_omc_text]
-doc = "Heading of the doctor section on instruction text that contradicts anti-hall."
-value = "Instruction text from another orchestration layer"
-
-[doctor_msg.omc_text_line]
-doc = "One flagged instruction line. Placeholders: {file}, {line} (number), {why}, {text} (the line, cut)."
-value = "{file}:{line} {why}: {text}"
-
-# ---- 6. Wrapper scripts: comments and main-thread roles -------------------------------------------------------------
-
-[command.sw_role_as_written]
-doc = "Judge role scripts as written. Switch guards.commandDeployScriptsAsWritten (default on): a `sh|bash <script>` whose file name matches command.wrapper_as_written_res (a deploy script, which runs in the main thread) is judged as the wrapper command as written, not by its body (#547), so a test or build step inside the deploy does not label the deploy a heavy command. Off: every wrapper is judged by its body."
-value = { section = "guards", key = "commandDeployScriptsAsWritten", kind = "bool", env = "ANTIHALL_COMMAND_DEPLOY_SCRIPTS_AS_WRITTEN", aliases = [], option = "", manifest_default = "", default = true }
-
-[command.wrapper_as_written_res]
-doc = "Regular expressions (case-insensitive) over a wrapped script's file name that give it a main-thread role (judged as written, command.sw_role_as_written)."
-value = ['^deploy(?:[-_.][^/]*)?\.(?:sh|bash|zsh)$', '[-_]deploy(?:[-_.][^/]*)?\.(?:sh|bash|zsh)$']
-
-[command.wrapper_role_label]
-doc = "The metric.command_wrapper_resolved verdict label of a wrapper judged as written because of its role."
-value = "role"
-
-[command.wrapper_comment_line_re]
-doc = "A line of a wrapped script's body that is a shell comment (dropped before the body is judged: a word in a comment runs nothing)."
-value = '^\s*#'
-
-# ---- 2. Questions ---------------------------------------------------------------------------------------------------
-
-[layers.descriptor_layer_names]
-doc = "Names of the layers `config explain <section.key>` shows for a switch read through a setting descriptor, highest precedence first: the environment variable, settings.json, the shipped default."
-value = ["env", "settings", "default"]
-
-[layers.descriptor_source_other]
-doc = "The source `config explain <section.key>` names when no listed layer holds the effective value (a plugin option or a legacy file decided it)."
-value = "plugin option"
-
-[afk.set_offer_hold]
-doc = "Hold a turn that ends offering work. Switch afk.offerHold (default on): while AFK, or under the session's no-stop order, a final reply whose last afk.offer_tail_lines lines offer work to the owner (afk.offer_res: \"Want me to ...\", \"Let me know if ...\") is held like a turn ending on a question (afk.question_max_holds), with afk.msg_offer_stop. Off: only a last line ending on a question mark is held."
-value = { section = "afk", key = "offerHold", kind = "bool", env = "ANTIHALL_AFK_OFFER_HOLD", aliases = [], option = "", manifest_default = "", default = true }
-
-[afk.offer_res]
-doc = "Regular expressions (case-insensitive) over the last lines of a final reply that offer work to the owner instead of doing it."
-value = [
-  '\b(?:want|would you like|do you want)\s+me\s+to\b',
-  '\b(?:shall|should)\s+i\b[^\n]{0,80}\?',
-  '\blet\s+me\s+know\s+(?:if|whether|when|which)\b',
-  '\bif\s+you(?:\s+would|\x27d)?\s+(?:like|want)(?:\s+(?:me\s+to|it))?,?\s+i\s+(?:can|could|will)\b',
-  '(?:^|[.!?:;,\n—–-]\s*|\b(?:just|please|simply|then|you|can|could|may|to)\s+)(?:say|reply)\s+(?:the\s+word|yes|go)\b',
-]
-
-[afk.offer_tail_lines]
-doc = "How many of the last non-empty lines of a final reply afk.offer_res is tested against."
-value = 3
-
-[afk.msg_offer_stop]
-doc = "Reason of the Stop hold of a turn that ends offering work to the owner while AFK or under a no-stop order."
-value = "Your turn ended offering work to the owner, who is away or told you not to stop. Do instead: do it now and report the result; a step the reply ties to a gate or review it names waits on that, so say what it waits on instead of offering it. Only a destructive or irreversible choice the plan does not imply is parked as `- [ ] NEEDS OWNER: <question>` in your progress file; then continue the other parts of the plan."
-
-[afk.action_offer]
-doc = "afk_question_parked action label: a turn ending on an offer of work was held."
-value = "offer"
-
-# ---- 3. Usage source ------------------------------------------------------------------------------------------------
-
-[ctxbudget.set_usage_source]
-doc = "Where usage readings come from. Setting limitConserve.usageSource (default auto): omc-cache reads the OMC plugin's usage cache (ctxbudget.usage_cache), statusline reads anti-hall's own snapshot of the host's rate limits (ctxbudget.usage_statusline_file, written by the statusline), auto takes the fresher of the two. Whatever the source, a snapshot older than ctxbudget.usage_max_stale_ms is unknown: limit conservation, the spawn stand-down and the small-edit relief do not act on it."
-value = { section = "limitConserve", key = "usageSource", kind = "enum", values = ["auto", "omc-cache", "statusline"], env = "ANTIHALL_LIMIT_USAGE_SOURCE", aliases = [], option = "", manifest_default = "auto", default = "auto" }
-
-[ctxbudget.usage_source_section]
-doc = "The settings section of limitConserve.usageSource (read by the statusline's snapshot writer)."
-value = "limitConserve"
-
-[ctxbudget.usage_source_key]
-doc = "The settings key of limitConserve.usageSource (read by the statusline's snapshot writer)."
-value = "usageSource"
-
-[ctxbudget.usage_source_omc]
-doc = "The limitConserve.usageSource value that reads only the OMC usage cache (and stops the statusline snapshot)."
-value = "omc-cache"
-
-[ctxbudget.usage_source_statusline]
-doc = "The limitConserve.usageSource value that reads only anti-hall's statusline snapshot."
-value = "statusline"
-
-[ctxbudget.usage_statusline_file]
-doc = "anti-hall's usage snapshot, relative to the home directory: the host's rate limits as the statusline last saw them, in the usage-cache shape ({timestamp, source, data: {fiveHourPercent, weeklyPercent, ...}})."
-value = ".anti-hall/usage-statusline.json"
-
-[ctxbudget.usage_reader_conserve]
-doc = "metric.usage_snapshot_stale reader label of limit conservation."
-value = "limit-conserve"
-
-[ctxbudget.usage_reader_spawn]
-doc = "metric.usage_snapshot_stale reader label of the spawn stand-down and swarm-guard."
-value = "spawn"
-
-[ctxbudget.usage_reader_edit]
-doc = "metric.usage_snapshot_stale reader label of edit-guard's small-edit relief."
-value = "edit-guard"
-
-[metric.usage_snapshot_stale]
-doc = "Usage readings ignored because the snapshot was older than ctxbudget.usage_max_stale_ms (GH #981), by reader."
-value = { kind = "counter", unit = "readings", labels = ["reader"] }
-
-[metric.usage_state_total]
-doc = "Changes of the usage source state of a session, by state (fresh, stale, unavailable, unknown) and reason. The first reading of a session counts."
-value = { kind = "counter", unit = "transitions", labels = ["state", "reason"] }
-
-
-[metric.usage_unjudged_total]
-doc = "Usage readings a guard could not judge and so did not act on (the guard still allows), by reader, state and reason: stale, unavailable, or a bucket the snapshot does not hold (unknown)."
-value = { kind = "counter", unit = "readings", labels = ["reader", "state", "reason"] }
-
-
-[usage_state.fresh]
-doc = "Usage source state: the freshest snapshot is within ctxbudget.usage_max_stale_ms."
-value = "fresh"
-
-
-[usage_state.stale]
-doc = "Usage source state: a snapshot exists but is older than ctxbudget.usage_max_stale_ms, or of unknown age."
-value = "stale"
-
-
-[usage_state.unavailable]
-doc = "Usage source state: no source file exists, or none can be read as a snapshot."
-value = "unavailable"
-
-
-[usage_state.unknown]
-doc = "Usage state of a reading that cannot be judged: a bucket the snapshot does not hold (never counted as 0%); reserved for a source of another account."
-value = "unknown"
-
-
-[usage_state.reason_ok]
-doc = "Reason of the fresh state."
-value = "within_max_age"
-
-
-[usage_state.reason_older]
-doc = "Reason of the stale state: the snapshot is older than ctxbudget.usage_max_stale_ms."
-value = "older_than_max"
-
-
-[usage_state.reason_no_age]
-doc = "Reason of the stale state: the snapshot has neither a timestamp nor a modification time."
-value = "no_timestamp"
-
-
-[usage_state.reason_no_source]
-doc = "Reason of the unavailable state: none of the source files exists."
-value = "no_source_file"
-
-
-[usage_state.reason_unreadable]
-doc = "Reason of the unavailable state: a source file exists but is too big, not JSON or holds no data object."
-value = "unreadable"
-
-
-[usage_state.reason_missing_bucket]
-doc = "Reason of the unknown state of one bucket: the snapshot holds no percentage for it."
-value = "missing_bucket"
-
-
-[usage_state.lc_auto_mode]
-doc = "The limitConserve.mode value that reads the usage snapshot (on and off need no reading)."
-value = "auto"
-
-
-[usage_state.dedupe_key]
-doc = "Key of the session's usage-state memory ({key, told, n}) in the emit-dedupe state file. The memory lives in that file, so turning emit dedupe off (guards.emitDedupe off, or context.dedupeWindowMin 0) drops the usage notice AND the usage_state_total transition count: with no memory there is no change to detect."
-value = "usage_state"
-
-[usage_state.max_notices]
-doc = "The most usage-source notices one session is told, however often the state changes. Counted per session in the usage-state memory."
-value = 5
-min = 1
-max = 1000
-
-
-[usage_state.guard_name]
-doc = "Name of the usage-source notice in its message."
-value = "usage-source"
-
-
-[usage_state.msg_notice]
-doc = "The notice when a guard would have acted but the usage source cannot be judged, told once per state change of a session. Placeholders: {state}, {reason}, {age}, {paths} (the source files), {guards} (the guards that cannot judge)."
-value = "Usage is {state} ({reason}, reading {age}; sources: {paths}). Guards that would have acted on it ({guards}) cannot judge it, so no usage limit applies right now."
-
-
-[usage_state.msg_form]
-doc = "The layout of the usage-source line (not the guard-message form, which cuts its claim at 115 characters: this one names the source files whole). Placeholders: {icon}, {name}, {what}, {why}."
-value = "{icon} {name}: {what} {why}"
-
-[usage_state.msg_why]
-doc = "Why the usage-source notice matters."
-value = "Nothing is blocked on an unknown reading; a refreshed source (the statusline or OMC usage cache) restores the limits."
-
-
-[usage_state.msg_age]
-doc = "The age of the newest usage reading in the notice; {n} the whole minutes."
-value = "{n} min old"
-
-
-[usage_state.msg_age_none]
-doc = "The age in the notice when no usage reading exists or its age is unknown."
-value = "age unknown"
-
-
-[usage_state.age_unit_ms]
-doc = "Milliseconds in the unit the notice shows the age of the usage reading in (minutes)."
-value = 60000
-unit = "ms"
-min = 1
-
-
-[usage_state.join]
-doc = "Text between names in the usage-source notice (paths, guards)."
-value = ", "
-
-
-[usage_state.line_join]
-doc = "Text between the lines of one up-front notice when the switch line and the usage-source line come together."
-value = "\n"
-
-
-[doctor_msg.usage_state]
-doc = "The usage source state, one line in doctor. Placeholders: {state}, {reason}, {age}, {paths}."
-value = "Usage source is {state} ({reason}); newest reading {age}; sources: {paths}."
-
-
-[statusline.usage_snapshot_min_ms]
-doc = "Least time between two writes of the usage snapshot by the statusline (it is drawn far more often)."
-value = 60000
-unit = "ms"
-
-[statusline.usage_snapshot_map]
-doc = "How the statusline's rate_limits windows map to the usage-cache fields of the snapshot: `window` (the rate_limits entry), `pct` and `resets` (the snapshot fields)."
-value = [
-  { window = "five_hour", pct = "fiveHourPercent", resets = "fiveHourResetsAt" },
-  { window = "seven_day", pct = "weeklyPercent", resets = "weeklyResetsAt" },
-]
-
-[statusline.usage_pct_field]
-doc = "The field of a rate_limits window holding its used percentage."
-value = "used_percentage"
-
-[statusline.usage_resets_field]
-doc = "The field of a rate_limits window holding its reset time; copied only when it is text."
-value = "resets_at"
-
-[statusline.usage_snapshot_source]
-doc = "The `source` the statusline writes into the usage snapshot."
-value = "statusline"
-
-[doctor.usage_stale_hour_ms]
-doc = "Milliseconds in the hour doctor shows a stale usage snapshot's age in."
-value = 3600000
-unit = "ms"
-
-[doctor_msg.head_usage]
-doc = "Heading of the doctor section on a stale usage snapshot."
-value = "Usage readings"
-
-[doctor_msg.usage_stale]
-doc = "A usage snapshot the configured source reads is older than ctxbudget.usage_max_stale_ms. Placeholders: {path}, {hours}."
-value = "{path} is {hours} h old: usage readers ignore it (limitConserve.usageSource; nothing refreshes it, e.g. the OMC plugin is off). Set limitConserve.usageSource = statusline or enable the plugin that writes it."
-
-# ---- 4. Quiet while an OMC loop runs --------------------------------------------------------------------------------
-
-[ctxbudget.set_quiet_on_omc_loop]
-doc = "Stay quiet about stopping points while an OMC loop runs. Switch autoHandover.quietOnOmcLoop (default on): while an OMC autonomous loop is active for the session (the loop state task-guard and tasklist-guard already defer to), auto-handover and its pause nag give no stopping-point, /compact or /clear advice (quiet mode: only the handover refresh). Off: the OMC loop is not considered."
-value = { section = "autoHandover", key = "quietOnOmcLoop", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_QUIET_ON_OMC_LOOP", aliases = [], option = "", manifest_default = "", default = true }
-
-[ctxbudget.omc_tag]
-doc = "The label of the native_unable counts of the OMC reads made by the context checks."
-value = "ctxbudget"
-
-[metric.auto_handover_quiet_omc]
-doc = "Context checks that stayed quiet about stopping points because an OMC autonomous loop was active (autoHandover.quietOnOmcLoop)."
-value = { kind = "counter", unit = "checks", labels = [] }
-
-# ---- 5. Compact advice next to OMC's context guard ------------------------------------------------------------------
-
-[ctxbudget.set_compact_defer_omc]
-doc = "Defer compact advice to OMC's context guard. Switch guards.compactAdviceDeferToOmc (default on): while the OMC plugin is enabled and its Stop context guard orders /compact (the context between its threshold and its critical level, or it blocked this session within omc_coexist.guard_recent_ms), compact-advice-guard does not block a reply that recommends compacting, so the two never give contrary orders for the same Stop. Off: compact-advice-guard decides alone."
-value = { section = "guards", key = "compactAdviceDeferToOmc", kind = "bool", env = "ANTIHALL_COMPACT_ADVICE_DEFER_TO_OMC", aliases = [], option = "", manifest_default = "", default = true }
-
-[ctxbudget.omc_guard_env]
-doc = "The environment variable OMC's Stop context guard reads its threshold percent from."
-value = "OMC_CONTEXT_GUARD_THRESHOLD"
-
-[ctxbudget.omc_guard_default_pct]
-doc = "OMC's context guard threshold when its environment variable is not set (its shipped default)."
-value = 75
-unit = "percent"
-
-[ctxbudget.omc_guard_critical_pct]
-doc = "The context percent from which OMC's context guard lets a Stop through instead of blocking (its critical level)."
-value = 95
-unit = "percent"
-
-[omc_coexist.guard_file]
-doc = "OMC's per-session context-guard block counter, relative to the home directory: `dir`, then `prefix` + session id + `ext`. It holds only a count, so its modification time is the last block."
-value = { dir = ".claude/projects/.omc-guards", prefix = "context-guard-", ext = ".json" }
-
-[omc_coexist.guard_sid_re]
-doc = "A session id OMC keeps a context-guard counter for (others are never looked up)."
-value = '^[A-Za-z0-9_-]{1,128}$'
-
-[omc_coexist.guard_recent_ms]
-doc = "How recent OMC's context-guard block must be for compact-advice-guard to defer to it."
-value = 120000
-unit = "ms"
-
-[metric.compact_advice_deferred_omc]
-doc = "Compact recommendations compact-advice-guard let through because OMC's context guard orders /compact (guards.compactAdviceDeferToOmc)."
-value = { kind = "counter", unit = "checks", labels = [] }
-
-[doctor_msg.omc_compact_below]
-doc = "OMC's context guard threshold is below anti-hall's compact-advice cutoff and the defer switch is off. Placeholders: {omc}, {cutoff}."
-value = "OMC's context guard orders /compact from {omc}% but anti-hall blocks compact advice below {cutoff}% (autoHandover.pct minus guards.compactAdviceMarginPct): turn guards.compactAdviceDeferToOmc on, or raise OMC_CONTEXT_GUARD_THRESHOLD"
-
-[doctor_msg.omc_compact_below_deferred]
-doc = "OMC's context guard threshold is below anti-hall's compact-advice cutoff; anti-hall defers to it. Placeholders: {omc}, {cutoff}."
-value = "OMC's context guard orders /compact from {omc}%, below anti-hall's compact-advice cutoff {cutoff}%: anti-hall defers to OMC there (guards.compactAdviceDeferToOmc)"
-|AH-END
-|AH-ENTRY-0
-operator.toml	56561	42cb7114e23c9946dd5c2fbb18e9fa4227e27ed95b24ee25aa0d05ffe049e0b9
-# ah-engine shipped defaults for the operator command-line tools (L9a): `settings`, `defect` and `statusline` (the `src/ops/`
-# module). Format: see the header of engine.toml.
-#
-# The message texts are the Node tools' own, word for word, because the parity tests compare the commands' output with the
-# scripts' byte for byte. Generated once during the port; edit this file directly from now on.
-
-[ops.list_sep]
-doc = "Separator of the values listed in a settings message."
-value = ", "
-
-[ops.empty_value]
-doc = "How `settings` prints an empty or missing value."
-value = "(empty)"
-
-[ops.code_quote]
-doc = "The quote around an object value in the settings tables."
-value = "`"
-
-[ops.cell_sep]
-doc = "Between two cells of a settings table row."
-value = " | "
-
-[ops.rule_cell]
-doc = "One header-rule cell of a settings table."
-value = "---"
-
-[ops.heading_prefix]
-doc = "In front of a section label in `settings show`."
-value = "## "
-
-[ops.table_headers]
-doc = "The columns of a settings table."
-value = ["Setting", "Value", "Default", "Source", "Description"]
-
-[ops.table_headers_integrations]
-doc = "The columns of the Jev integrations table."
-value = ["Integration", "Effective", "Configured", "Source", "Logs to"]
-
-[ops.advanced_suffix]
-doc = "After the name of an advanced setting in the tables."
-value = " (advanced)"
-
-[ops.locked_suffix]
-doc = "After the name of a safety setting in the tables."
-value = " (safety: needs --confirmed)"
-
-[ops.advanced_label]
-doc = "Heading of the advanced settings table."
-value = "**Advanced:**"
-
-[ops.advanced_hidden]
-doc = "Line shown when a section has advanced settings and `--all` was not given. Placeholder: count."
-value = "_{count} advanced setting(s) hidden — rerun with `--all` to show them._"
-
-[ops.integrations_title]
-doc = "Heading of the Jev integrations table."
-value = "**Jev integrations — effective mode** (what the runtime applies, including the master switch and env kill switches):"
-
-[ops.not_toggleable_title]
-doc = "Heading of the list of parts without a switch."
-value = "## Not toggleable"
-
-[ops.not_toggleable_intro]
-doc = "Introduction of the list of parts without a switch."
-value = "These parts have no switch on purpose:"
-
-[ops.not_toggleable_line]
-doc = "One part without a switch. Placeholders: name, reason."
-value = "- `{name}`: {reason}"
-
-[ops.settings_sources]
-doc = "The label `settings` prints for each tier a value can come from."
-value = { "env" = "env", "file" = "file", "plugin-option" = "/config", "legacy" = "legacy", "default" = "default" }
-
-[ops.jev_section]
-doc = "The settings section of the Jev switches."
-value = "jev"
-
-[ops.jev_integrations_section]
-doc = "The settings section of the per-integration Jev modes."
-value = "jevIntegrations"
-
-[ops.jev_effective_key]
-doc = "The key of the effective-integrations list in `settings show --json`."
-value = "jevEffectiveIntegrations"
-
-[ops.mode_on]
-doc = "The word for an integration or switch that is on."
-value = "on"
-
-[ops.mode_off]
-doc = "The word for an integration or switch that is off."
-value = "off"
-
-[ops.logs_triage]
-doc = "Where the triage integration logs."
-value = "jev-triage.ndjson (+ outcome rows in jev-assist.ndjson)"
-
-[ops.logs_default]
-doc = "Where every other integration logs."
-value = "jev-assist.ndjson"
-
-[ops.undefined_word]
-doc = "What the Node tool prints for a missing argument."
-value = "undefined"
-
-[ops.settings_err]
-doc = "An error line of `settings`. Placeholder: error."
-value = "❌ anti-hall · settings: {error}"
-
-[ops.settings_unknown_section]
-doc = "Unknown `--section`. Placeholder: name."
-value = "❌ anti-hall · settings: unknown section: {name}"
-
-[ops.settings_unknown_setting]
-doc = "Unknown setting name. Placeholder: name."
-value = "❌ anti-hall · settings: unknown setting: {name} (expected section.key)"
-
-[ops.settings_usage_set]
-doc = "Usage of `settings set`."
-value = "💡 anti-hall · settings: usage: settings.js set <section.key> <value>"
-
-[ops.settings_usage_judge]
-doc = "Usage of `settings judge`."
-value = "💡 anti-hall · settings: usage: settings.js judge on|off|status"
-
-[ops.settings_usage]
-doc = "Usage of `settings`."
-value = "💡 anti-hall · settings: usage: settings.js <show|get|set|reset|judge|trust-command-allow|trust-edit-allow> [args] [--json]"
-
-[ops.get_line]
-doc = "Output of `settings get`. Placeholders: name, value, source, default."
-value = "{name} = {value} (source: {source}, default: {default})"
-
-[ops.set_line]
-doc = "Output of `settings set`. Placeholders: name, value."
-value = "{name} = {value}"
-
-[ops.reset_line]
-doc = "Output of `settings reset`. Placeholders: name, value."
-value = "{name} reset -> {value}"
-
-[ops.lock_busy]
-doc = "Said when another process holds the settings lock past the wait budget. Placeholders: pid (the holder's process id, or the lock_pid_unknown word)."
-value = "settings.json is being written by another process (pid {pid}); retry"
-
-[ops.lock_pid_unknown]
-doc = "Stands for the holder's pid in lock_busy when the lock record names none."
-value = "unknown"
-
-[ops.set_err_object]
-doc = "Why a file-only setting cannot be set."
-value = "this setting is file-only (edit ~/.anti-hall/settings.json directly); it cannot be changed via set()"
-
-[ops.set_err_bool]
-doc = "Why a value is not a boolean. Placeholder: got (JSON text)."
-value = "expected a boolean (true/false/on/off/1/0), got {got}"
-
-[ops.set_err_number]
-doc = "Why a value is not a number. Placeholder: got (JSON text)."
-value = "expected a number, got {got}"
-
-[ops.set_err_min]
-doc = "A number below the minimum. Placeholder: bound."
-value = "must be >= {bound}"
-
-[ops.set_err_max]
-doc = "A number above the maximum. Placeholder: bound."
-value = "must be <= {bound}"
-
-[ops.set_err_integer]
-doc = "A fraction given to a whole-number setting. Placeholder: got (JSON text)."
-value = "expected a whole number, got {got}"
-
-[ops.set_err_exclusive_min]
-doc = "A number at or below the exclusive minimum. Placeholder: bound."
-value = "must be > {bound}"
-
-[ops.set_err_enum]
-doc = "A value outside the allowed words. Placeholder: values."
-value = "must be one of: {values}"
-
-[ops.safety_note_default]
-doc = "The consequence named when a safety setting has no note of its own."
-value = "this weakens a safety guard"
-
-[ops.safety_add]
-doc = "Warning for widening an allow list. Placeholders: list, note."
-value = "Adding {list} to edit-guard's allow list means {note}. Ask the user to confirm, then re-run with --confirmed."
-
-[ops.safety_change]
-doc = "Warning for re-targeting a bound credential. Placeholders: guard, note."
-value = "Changing {guard} means {note}. Ask the user to confirm, then re-run with --confirmed."
-
-[ops.safety_turn]
-doc = "Warning for turning a guard off or a bypass on. Placeholders: verb, guard, note."
-value = "Turning {verb} {guard} means {note}. Ask the user to confirm, then re-run with --confirmed."
-
-[ops.safety_verb_on]
-doc = "The verb of a warning about turning a bypass on."
-value = "on"
-
-[ops.safety_verb_off]
-doc = "The verb of a warning about turning a guard off."
-value = "off"
-
-[ops.judge_switch_key]
-doc = "The setting that switches the semantic judge."
-value = "semanticJudge"
-
-[ops.judge_model_key]
-doc = "The setting that names the judge model."
-value = "judgeModel"
-
-[ops.judge_model_default]
-doc = "The model alias `judge status` shows when none is set."
-value = "haiku"
-
-[ops.judge_backend_key]
-doc = "The setting that names how the judge reaches the model."
-value = "judgeBackend"
-
-[ops.judge_backend_default]
-doc = "The backend `judge` assumes when none is set."
-value = "api"
-
-[ops.judge_cli]
-doc = "The backend value that runs the local Claude CLI."
-value = "cli"
-
-[ops.judge_auto]
-doc = "The backend value that uses the API with a key and the CLI without."
-value = "auto"
-
-[ops.true_word]
-doc = "The value `judge on` stores."
-value = "true"
-
-[ops.false_word]
-doc = "The value `judge off` stores."
-value = "false"
-
-[ops.speculation_id]
-doc = "The Jev integration that decides the speculation backend."
-value = "speculation"
-
-[ops.backend_jev]
-doc = "Backend name when the speculation guard asks Jev."
-value = "jev"
-
-[ops.backend_api]
-doc = "Backend name when the paid API judge is used."
-value = "api"
-
-[ops.backend_lexical]
-doc = "Backend name when only the lexical guard runs."
-value = "lexical"
-
-[ops.judge_line]
-doc = "First line of `judge`. Placeholders: state, extra."
-value = "judge: {state}{extra}"
-
-[ops.judge_still_on]
-doc = "Added after `judge: on` when `judge off` finds it still on."
-value = " (still on via env ANTIHALL_SEMANTIC_JUDGE)"
-
-[ops.backend_line]
-doc = "The backend line of `judge`. Placeholders: backend, detail."
-value = "backend: {backend}{detail}"
-
-[ops.backend_jev_detail]
-doc = "Detail when the backend is Jev. Placeholder: tail."
-value = " (speculation-guard asks Jev; the paid API judge exits early{tail}"
-
-[ops.jev_detail_skipped]
-doc = "Tail of the Jev detail when the judge switch is on."
-value = ", API judge skipped)"
-
-[ops.jev_detail_plain]
-doc = "Tail of the Jev detail when the judge switch is off."
-value = ")"
-
-[ops.backend_api_cli]
-doc = "Detail when the judge calls the local CLI. Placeholder: backend."
-value = " (speculation-judge calls the local claude CLI, jev.judgeBackend={backend})"
-
-[ops.backend_api_api]
-doc = "Detail when the judge calls the Anthropic API."
-value = " (speculation-judge calls the Anthropic API)"
-
-[ops.backend_lexical_detail]
-doc = "Detail when only the lexical guard runs."
-value = " (lexical speculation-guard only)"
-
-[ops.key_found]
-doc = "The key line when an Anthropic key is visible."
-value = "key: found (value not shown)"
-
-[ops.key_missing]
-doc = "The key line when no key is visible."
-value = "key: not visible to this process"
-
-[ops.model_line]
-doc = "The model line of `judge status`. Placeholder: model."
-value = "model: {model}"
-
-[ops.judge_no_key_lines]
-doc = "Said by `judge on` when no key is visible and the API would be used."
-value = ["No key visible here. Add one so the judge can call the Anthropic API:", "  Claude Code: plugin options screen, anti-hall -> anthropic_api_key (visible to hooks only, so this CLI cannot confirm it).", "  Codex: set guards.allowAnthropicEnvKey to true in ~/.anti-hall/settings.json and export ANTHROPIC_API_KEY.", "Without a key the judge is fail-open (does nothing). Or use your Claude login instead of a key: settings.js set jev.judgeBackend cli"]
-
-[ops.cost_line]
-doc = "The cost line of `judge on`. Placeholder: cost."
-value = "Cost: {cost}."
-
-[ops.judge_cost_api]
-doc = "What the API judge costs."
-value = "about $0.0001–0.001 and 1–3 s per turn end, estimated, not measured; precision 0.78–0.81 and recall 1.0 measured on the inference benchmark (84 synthetic cases)"
-
-[ops.judge_cost_cli]
-doc = "What the CLI judge costs."
-value = "no API bill (your Claude login's usage) and about 5–6 s per turn end, measured; precision 0.78–0.81 and recall 1.0 measured on the inference benchmark (84 synthetic cases)"
-
-[ops.kind_command]
-doc = "The name of the command allowlist kind."
-value = "command"
-
-[ops.kind_edit]
-doc = "The name of the edit allowlist kind."
-value = "edit"
-
-[ops.allow_kinds]
-doc = "Per allowlist kind: the file in the repository, the per-user trust record and the key of the list in the file."
-value = { "command" = { "rel" = ".anti-hall/command-allow.json", "trust_file" = "trusted-command-allow.json", "list_key" = "patterns" }, "edit" = { "rel" = ".anti-hall/edit-allow.json", "trust_file" = "trusted-edit-allow.json", "list_key" = "paths" } }
-
-[ops.pat_not_string]
-doc = "Why an allowlist entry is ignored: it is not a string."
-value = "not a string"
-
-[ops.pat_start]
-doc = "Why a command pattern is ignored."
-value = "must start with ^"
-
-[ops.pat_end]
-doc = "Why a command pattern is ignored."
-value = "must end with $"
-
-[ops.pat_word]
-doc = "Why a command pattern is ignored."
-value = "must begin with a literal command word after ^"
-
-[ops.pat_alt]
-doc = "Why a command pattern is ignored."
-value = "top-level | alternation"
-
-[ops.pat_wildcard]
-doc = "Why a command pattern is ignored. Placeholder: what (the wildcard)."
-value = "unbounded wildcard ({what})"
-
-[ops.pat_regex]
-doc = "Why a command pattern is ignored."
-value = "invalid regex"
-
-[ops.edit_empty]
-doc = "Why an edit path is ignored."
-value = "empty or padded with whitespace"
-
-[ops.edit_absolute]
-doc = "Why an edit path is ignored."
-value = "absolute path"
-
-[ops.edit_home]
-doc = "Why an edit path is ignored."
-value = "home-relative path"
-
-[ops.edit_backslash]
-doc = "Why an edit path is ignored."
-value = "backslash (use / separators)"
-
-[ops.edit_dotdot]
-doc = "Why an edit path is ignored."
-value = ".. path segment"
-
-[ops.edit_everything]
-doc = "Why an edit path is ignored."
-value = "matches every file"
-
-[ops.js_pattern_var]
-doc = "The name of the global the embedded interpreter receives a regex source in."
-value = "__ah_pattern"
-
-[ops.js_compile]
-doc = "The script that checks a regex source compiles, in the embedded interpreter."
-value = "new RegExp(globalThis.__ah_pattern)"
-
-[ops.row_indent]
-doc = "In front of an allowlist row."
-value = "  "
-
-[ops.row_ok]
-doc = "Between the indent and a valid allowlist entry."
-value = "  "
-
-[ops.row_bad]
-doc = "Between the indent and an ignored allowlist entry."
-value = "! "
-
-[ops.row_ignored]
-doc = "After an ignored allowlist entry. Placeholder: why."
-value = "   (ignored: {why})"
-
-[ops.state_unreadable]
-doc = "The allowlist file state."
-value = "unreadable"
-
-[ops.state_invalid_json]
-doc = "The allowlist file state."
-value = "not valid JSON"
-
-[ops.trust_unsure]
-doc = "Said when the repository holding the target has a .git file whose line breaks cannot be classified exactly, or the repository cannot be located exactly; nothing is recorded. Placeholders: target."
-value = "cannot classify the repository layout at {target} exactly; nothing was recorded. Run the command from the repository's top-level directory"
-
-[ops.trust_unparsable]
-doc = "Said when the allow file holds JSON the engine's parser does not reproduce (a lone surrogate escape, or nesting past the limit); nothing is recorded. Placeholders: rel, top."
-value = "{rel} in {top} uses JSON the engine cannot read exactly (a lone surrogate escape or very deep nesting); nothing was recorded"
-
-[ops.trust_exotic_breaks]
-doc = "Line-break characters that make a .git file's gitdir line ambiguous between the engine and JavaScript; a repository whose .git file holds one is refused. List of strings."
-value = ["\r", "\u2028", "\u2029"]
-
-[ops.trust_not_git]
-doc = "No repository. Placeholder: target."
-value = "not inside a git repository: {target}"
-
-[ops.trust_missing]
-doc = "No allowlist file. Placeholders: rel, top."
-value = "no {rel} in {top}"
-
-[ops.trust_symlink]
-doc = "A symlinked allowlist. Placeholders: rel, top."
-value = "refusing a symlinked {rel} (or .anti-hall dir) in {top}"
-
-[ops.trust_state]
-doc = "An unusable allowlist file. Placeholders: rel, top, state."
-value = "{rel} in {top} is {state}"
-
-[ops.trust_what_command]
-doc = "What trusting a command allowlist allows."
-value = "Trusting lets the main thread run these commands in "
-
-[ops.trust_what_edit]
-doc = "What trusting an edit allowlist allows."
-value = "Trusting lets the main thread edit files matching these paths in "
-
-[ops.trust_warning]
-doc = "The confirmation request. Placeholders: what, repo, hash."
-value = "{what}{repo} without delegating them. Re-run with --confirmed to trust this exact file content (sha256 {hash})."
-
-[ops.trust_done]
-doc = "First line after a trust is recorded. Placeholders: repo, rel, hash."
-value = "trusted {repo}/{rel} (sha256 {hash}):"
-
-[ops.trust_write_failed]
-doc = "The trust record could not be written. Placeholders: path, error."
-value = "could not write {path}: {error}"
-
-[defect.dir]
-doc = "The defect store directory, under the base directory of the home."
-value = "defects"
-
-[defect.archive_dir]
-doc = "The archive of ruled, stale defects, inside the store directory."
-value = "archive"
-
-[defect.history_dir]
-doc = "Where `backfill` keeps the fixed bugs imported from git history, inside the store directory."
-value = "history"
-
-[defect.file_ext]
-doc = "The extension of a defect file."
-value = ".jsonl"
-
-[defect.class_enum]
-doc = "The defect classes a report may name."
-value = ["guard-false-positive", "guard-miss", "hook-crash", "state-leak", "messaging", "doc", "install", "other"]
-
-[defect.default_class]
-doc = "The class a report gets when --class is omitted."
-value = "other"
-
-[defect.flag_aliases]
-doc = "Alias flags of `defect report`, each `alias target`: the alias fills the target flag when the target itself is not given."
-value = ["title sym", "body repro"]
-
-[defect.help_flag]
-doc = "The bare flag that prints a subcommand's help."
-value = "help"
-
-[defect.help_values_cmd]
-doc = "The subcommand whose help also lists the accepted values."
-value = "report"
-
-[defect.help_values]
-doc = "The value lists printed under `defect report --help`. Placeholders: classes, default_class, severities, aliases."
-value = "classes (--class, default {default_class}): {classes}\nseverities (--sev): {severities}\naliases (alias target): {aliases}"
-
-[defect.key_valid_classes]
-doc = "The result key naming the classes a rejected report may use."
-value = "validClasses"
-
-[defect.key_valid_severities]
-doc = "The result key naming the severities a rejected report may use."
-value = "validSeverities"
-
-[defect.severity_enum]
-doc = "The severities a report may name."
-value = ["p0", "p1", "p2"]
-
-[defect.cause_enum]
-doc = "The root-cause taxonomy of the optional cause field."
-value = ["archived-or-held-state", "id-mismatch", "home-or-state-leak", "lock-or-race", "timing-or-load-flake", "transcript-parse", "blocking-hook-loop", "fail-open-missing", "stale-path-or-version", "platform-compat", "wrong-default", "other"]
-
-[defect.cause_other]
-doc = "The cause given when no rule matches."
-value = "other"
-
-[defect.ruling_status_enum]
-doc = "The statuses a ruling may set."
-value = ["ack", "fixed", "wontfix", "notabug", "dup", "partial"]
-
-[defect.closed_statuses]
-doc = "The derived statuses that mean a defect is finished."
-value = ["fixed", "wontfix", "notabug", "dup"]
-
-[defect.status_open]
-doc = "The status of a defect nobody has ruled on."
-value = "open"
-
-[defect.status_fixed]
-doc = "The status of a fixed defect."
-value = "fixed"
-
-[defect.status_regressed]
-doc = "The derived status of a fixed defect that reappeared in a build at or after the fix."
-value = "regressed"
-
-[defect.max_open_files]
-doc = "Most open defect files; a new defect past it is refused."
-value = 1000
-
-[defect.max_file_bytes]
-doc = "Most bytes of one defect file."
-value = 65536
-
-[defect.max_report_lines]
-doc = "Most report lines of one defect."
-value = 20
-
-[defect.regression_extra]
-doc = "Extra report lines allowed past the cap when the defect is fixed or regressed."
-value = 3
-
-[defect.max_line_bytes]
-doc = "Most bytes of one NDJSON line."
-value = 4096
-
-[defect.max_archive_files]
-doc = "Most files in the archive across all month buckets."
-value = 1000
-
-[defect.archive_age_ms]
-doc = "How long a closed defect stays in the open directory after its last report (30 days), in milliseconds."
-value = 2592000000
-
-[defect.overflow_chunk_bytes]
-doc = "Bytes of one spilled overflow chunk, well under the line cap."
-value = 3200
-
-[defect.field_caps]
-doc = "The length caps, in UTF-16 units, of the narrative and identifying fields of a report or ruling."
-value = { "sym" = 200, "repro" = 1200, "claimed" = 600, "observed" = 600, "note" = 1200 }
-
-[defect.v_cap]
-doc = "Cap of the version fields."
-value = 40
-
-[defect.loose_cap]
-doc = "Cap of the project and session fields (bounds pathological input only)."
-value = 5000
-
-[defect.commit_cap]
-doc = "Cap of the commit field of a ruling."
-value = 64
-
-[defect.fp_len]
-doc = "Length of a fingerprint (and of the supersededBy field)."
-value = 12
-
-[defect.component_cap]
-doc = "Cap of the component field."
-value = 120
-
-[defect.identity_cap]
-doc = "Cap of a project identity."
-value = 64
-
-[defect.repo_name_cap]
-doc = "Cap of the readable repository name in a project key."
-value = 40
-
-[defect.repo_word]
-doc = "The repository name when nothing readable is left."
-value = "repo"
-
-[defect.history_subject_cap]
-doc = "Cap of a backfilled commit subject."
-value = 200
-
-[defect.history_changelog_cap]
-doc = "Cap of a backfilled changelog bullet."
-value = 600
-
-[defect.short_sha]
-doc = "Characters of a commit hash shown in the text reports."
-value = 7
-
-[defect.summary_cap]
-doc = "Characters of a summary shown by `similar`."
-value = 100
-
-[defect.default_top]
-doc = "How many rows the text reports show unless --top says otherwise."
-value = 10
-
-[defect.hotspot_component_min]
-doc = "Fixes of one component that make it a hotspot."
-value = 3
-
-[defect.hotspot_pair_min]
-doc = "Fixes of one component and cause that make a hotspot."
-value = 2
-
-[defect.regression_window]
-doc = "Releases within which a second fix of the same component and cause is a likely regression."
-value = 5
-
-[defect.extra_keys]
-doc = "The optional fields a record can carry; the last line with one wins."
-value = ["component", "cause", "regressionOf", "fixedIn", "fixCommit", "source", "subject"]
-
-[defect.valid_flags]
-doc = "The closed set of flags of each subcommand (the first word is the subcommand)."
-value = ["report class sev sym title body repro sym-file repro-file claimed observed proj sid v component cause regression-of json", "list mine open unfinished json", "show json", "rule status fixed-in commit note superseded-by component cause regression-of json", "archive json", "backfill repo dry-run json", "recurring since top json", "similar component top json"]
-
-[defect.component_steps]
-doc = "The steps that reduce a path to its module, each `regex => replacement` in order: separators, leading ./, the plugin directory, lib segments, the file extension."
-value = ["^\\.\\/ => ", "^plugins\\/anti-hall\\/ => ", "\\/lib\\/ => /", "\\.(c|m)?js$|\\.(sh|py|ts|json)$ => "]
-
-[defect.step_sep]
-doc = "Separates a regex from its replacement in a component step."
-value = " => "
-
-[defect.collation_symbols]
-doc = "The printable ASCII symbols in the order the root collation sorts them (before digits and letters)."
-value = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$"
-
-[defect.cause_rules]
-doc = "The keyword rules that classify a fix commit into a root cause: the cause, its patterns (JavaScript syntax, matched against the lower-cased subject and body) and its case-insensitive patterns. The highest score wins, ties go to the rule listed first."
-value = [{ "cause" = "archived-or-held-state", "patterns" = ["\\barchiv", "\\bheld\\b", "\\bheldpartition", "\\bunarchiv", "\\bretire", "\\bresurrect", "\\borphan", "\\bghost\\b", "\\breused id\\b"], "patterns_ci" = [] }, { "cause" = "lock-or-race", "patterns" = ["\\block\\b", "\\blocks\\b", "acquirelock", "\\brace\\b", "\\bracers?\\b", "toctou", "lost-update", "\\bconcurren", "\\batomic", "both win"], "patterns_ci" = [] }, { "cause" = "home-or-state-leak", "patterns" = ["\\bhome\\b", "\\bleak", "unbounded", "grow without limit", "real machine", "\\bpollut", "real launchd", "\\bisolat"], "patterns_ci" = [] }, { "cause" = "transcript-parse", "patterns" = ["transcript", "\\bpars(e|ing|er)\\b", "\\bregex", "\\bcrlf\\b", "\\bshapes?\\b", "quote-aware", "\\bescap", "line-ending", "\\btokeniz"], "patterns_ci" = [] }, { "cause" = "id-mismatch", "patterns" = ["\\bidentit", "\\bsession ?id\\b", "\\bsessionid", "\\bpartition", "\\brepokey", "\\balias", "\\btwin\\b", "\\bfamil(y|ies)\\b", "attribution", "\\bshortid", "builder_?id", "\\bmesh ?id", "\\bwrong row\\b", "\\bid\\b"], "patterns_ci" = ["builderType"] }, { "cause" = "timing-or-load-flake", "patterns" = ["\\bflak", "timeout", "timed out", "deadline", "contention", "\\bpacing\\b", "\\bpace\\b", "\\bttl\\b", "grace window", "\\bmtime\\b", "\\bslow\\b", "\\bbudget\\b"], "patterns_ci" = [] }, { "cause" = "platform-compat", "patterns" = ["\\bwindows\\b", "\\bwin32\\b", "cross-platform", "\\bmacos\\b", "\\blinux\\b", "\\bnode (18|20|22)\\b", "\\bcmux\\b", "8\\.3 short"], "patterns_ci" = [] }, { "cause" = "blocking-hook-loop", "patterns" = ["\\bblocks?\\b", "\\bblocking\\b", "\\bblocked\\b", "stop gate", "stop-gate", "\\bnag", "\\bescalat", "false[- ]positiv", "false-block", "\\bhard-block", "\\bloop\\b"], "patterns_ci" = [] }, { "cause" = "fail-open-missing", "patterns" = ["fail[- ]open", "fail[- ]closed", "\\bsilent", "\\binert\\b", "\\bswallow", "\\bcrash", "\\bthrows?\\b", "no silent", "\\bhonest"], "patterns_ci" = [] }, { "cause" = "stale-path-or-version", "patterns" = ["\\bstale\\b", "\\bpath\\b", "\\bpaths\\b", "\\bversion\\b", "\\bcache\\b", "\\bcached\\b", "\\bresolv", "\\brelative\\b", "re-register", "\\bre-exec"], "patterns_ci" = [] }, { "cause" = "wrong-default", "patterns" = ["\\bdefaults?\\b", "\\bopt-in\\b", "\\bopt-out\\b", "\\bto off\\b"], "patterns_ci" = [] }]
-
-[defect.source_ext]
-doc = "A file that can name a fix's component: shipped code."
-value = "\\.(c|m)?js$|\\.(sh|py|ts)$"
-
-[defect.nonsource_dir]
-doc = "Directories whose files never name a component."
-value = "(^|\\/)(tests?|__tests__|fixtures|docs|eval)\\/"
-
-[defect.test_file]
-doc = "A test file name."
-value = "\\.test\\.(c|m)?js$|\\.spec\\.(c|m)?js$"
-
-[defect.tested_module]
-doc = "A test file path; group 1 is the module it tests."
-value = "^tests\\/(.+?)(\\.[a-z0-9-]+)*\\.test\\.(c|m)?js$"
-
-[defect.skill_file]
-doc = "A skill document path."
-value = "(^|\\/)skills\\/[^/]+\\/SKILL\\.md$"
-
-[defect.skill_suffix]
-doc = "The skill document name removed to name its directory."
-value = "\\/SKILL\\.md$"
-
-[defect.fix_subject]
-doc = "A fix commit subject (case-insensitive); group 2 is the scope."
-value = "^fix(\\(([^)]*)\\))?!?:\\s*"
-
-[defect.subject_version]
-doc = "A fix subject that names its own release (case-insensitive); group 2 is the version."
-value = "^fix(\\([^)]*\\))?!?:\\s*v(\\d+\\.\\d+(?:\\.\\d+)?)\\b"
-
-[defect.tag_re]
-doc = "A release tag."
-value = "^v?\\d+\\.\\d+\\.\\d+$"
-
-[defect.version_re]
-doc = "A version given to --since."
-value = "^v?\\d+\\.\\d+\\.\\d+$"
-
-[defect.cl_heading]
-doc = "A changelog release heading; group 1 is the version."
-value = "^##\\s+v?(\\d+\\.\\d+\\.\\d+)\\b"
-
-[defect.cl_any_heading]
-doc = "Any changelog heading."
-value = "^#"
-
-[defect.cl_bullet]
-doc = "A changelog bullet; group 1 is its text."
-value = "^[-*]\\s+(.*)$"
-
-[defect.cl_continuation]
-doc = "A continuation line of a changelog bullet."
-value = "^\\s+\\S"
-
-[defect.changelog_file]
-doc = "The changelog read by `backfill`, at the repository root."
-value = "CHANGELOG.md"
-
-[defect.stop_words]
-doc = "Words ignored when matching a new bug against past fixes."
-value = "the and for not but with from into that this than then when what does never now its it's are was were has have had can could should would will all any one two out off via per fix fixes fixed only also still just more less new old instead again after before"
-
-[defect.git_bin]
-doc = "The git program `backfill` runs."
-value = "git"
-
-[defect.git_dir_flag]
-doc = "The git flag that names the repository directory."
-value = "-C"
-
-[defect.rs_char]
-doc = "Separates commits in the git log format."
-value = "\u001e"
-
-[defect.us_char]
-doc = "Separates the fields of a commit in the git log format."
-value = "\u001f"
-
-[defect.git_log_args]
-doc = "The arguments of the git log that lists the commits ({rs} and {us} are the two separators)."
-value = ["log", "--no-merges", "--no-renames", "--numstat", "--format={rs}%H{us}%aI{us}%s{us}%b{us}"]
-
-[defect.git_tag_args]
-doc = "The arguments of the git command that lists the tags."
-value = ["tag", "--list"]
-
-[defect.git_revlist_args]
-doc = "The arguments of the git command that lists the commits under a tag."
-value = ["rev-list", "{tag}"]
-
-[defect.git_spawn_failed]
-doc = "Why git could not run. Placeholder: bin."
-value = "spawnSync {bin} ENOENT"
-
-[defect.git_command_failed]
-doc = "First line of a git failure. Placeholder: cmd."
-value = "Command failed: {cmd}"
-
-[defect.backfill_failed]
-doc = "A history that could not be read. Placeholders: repo, msg."
-value = "❌ anti-hall · defect: backfill could not read git history at {repo}: {msg}"
-
-[defect.err_line]
-doc = "An error line of `defect`. Placeholder: e."
-value = "❌ anti-hall · defect: {e}"
-
-[defect.flag_valid_for]
-doc = "A flag typed against the wrong subcommand. Placeholders: k, others, cmd."
-value = "--{k} is valid for `{others}`, not `{cmd}`"
-
-[defect.others_sep]
-doc = "Between the subcommands named in a wrong-flag message."
-value = "`, `"
-
-[defect.flag_not_valid]
-doc = "An unknown flag. Placeholders: k, cmd."
-value = "--{k} is not a valid flag for `{cmd}`"
-
-[defect.valid_flags_line]
-doc = "Lists the flags a subcommand accepts. Placeholders: cmd, list."
-value = "valid flags for `{cmd}`: {list}"
-
-[defect.list_sep]
-doc = "Between items of a listed message."
-value = ", "
-
-[defect.usage_show]
-doc = "Usage of `defect show`."
-value = "💡 anti-hall · defect: usage: defect.js show <fp>"
-
-[defect.usage_rule]
-doc = "Usage of `defect rule`."
-value = "💡 anti-hall · defect: usage: defect.js rule <fp> --status ..."
-
-[defect.usage_similar]
-doc = "Usage of `defect similar`."
-value = "💡 anti-hall · defect: usage: defect.js similar <text...> [--component X] [--top N] [--json]"
-
-[defect.usage]
-doc = "Usage of `defect`."
-value = "💡 anti-hall · defect: usage: defect.js <report|list|show|rule|archive|backfill|recurring|similar> [...flags]"
-
-[defect.warn_identity]
-doc = "A project identity cut to its cap. Placeholders: label, n, cap."
-value = "⚠️ anti-hall · defect: {label} truncated to fit the identity cap: {n} chars -> cap {cap}"
-
-[defect.label_proj_flag]
-doc = "Names the --proj flag in a truncation warning."
-value = "--proj"
-
-[defect.label_proj_setting]
-doc = "Names the default-project setting in a truncation warning."
-value = "defects.defaultProj"
-
-[defect.warn_truncated]
-doc = "Fields cut to fit the schema. Placeholder: parts."
-value = "⚠️ anti-hall · defect: content was truncated to fit the defect schema: {parts}"
-
-[defect.trunc_part]
-doc = "One cut field. Placeholders: k, len, cap, marked."
-value = "{k} ({len} chars -> cap {cap}{marked})"
-
-[defect.marker_written]
-doc = "Added when a truncation marker was written into the value."
-value = ", marker written"
-
-[defect.true_word]
-doc = "How a bare flag reads as text."
-value = "true"
-
-[defect.unknown_word]
-doc = "The version or session when none is known."
-value = "unknown"
-
-[defect.no_repo]
-doc = "The project of a report filed outside any repository."
-value = "no-repo"
-
-[defect.null_word]
-doc = "How a missing value reads as text in a comparison."
-value = "null"
-
-[defect.proj_section]
-doc = "The settings section of the default project."
-value = "defects"
-
-[defect.proj_key]
-doc = "The setting that holds the default project."
-value = "defaultProj"
-
-[defect.notice_pointer]
-doc = "Prepended to the truncation marker when the cut tail was kept in overflow lines."
-value = " (rest continued in this record's overflow lines - see `defect show`)"
-
-[defect.notice]
-doc = "The marker appended to a truncated value. Placeholders: pointer, n."
-value = "{pointer} [truncated from {n} chars]"
-
-[defect.out_recorded]
-doc = "The outcome word `recorded`."
-value = "recorded"
-
-[defect.out_occurrence_appended]
-doc = "The outcome word `occurrence-appended`."
-value = "occurrence-appended"
-
-[defect.out_invalid_class]
-doc = "The outcome word `invalid-class`."
-value = "invalid-class"
-
-[defect.out_invalid_severity]
-doc = "The outcome word `invalid-severity`."
-value = "invalid-severity"
-
-[defect.out_invalid_cause]
-doc = "The outcome word `invalid-cause`."
-value = "invalid-cause"
-
-[defect.out_invalid_regression]
-doc = "The outcome word `invalid-regression-of`."
-value = "invalid-regression-of"
-
-[defect.out_invalid_status]
-doc = "The outcome word `invalid-status`."
-value = "invalid-status"
-
-[defect.out_registry_full]
-doc = "The outcome word `registry-full`."
-value = "registry-full"
-
-[defect.out_occurrence_capped]
-doc = "The outcome word `occurrence-capped`."
-value = "occurrence-capped"
-
-[defect.out_defect_full]
-doc = "The outcome word `defect-full`."
-value = "defect-full"
-
-[defect.out_too_large]
-doc = "The outcome word `too-large`."
-value = "too-large"
-
-[defect.out_write_unverified]
-doc = "The outcome word `write-unverified`."
-value = "write-unverified"
-
-[defect.out_not_found]
-doc = "The outcome word `not-found`."
-value = "not-found"
-
-[defect.out_found]
-doc = "The outcome word `found`."
-value = "found"
-
-[defect.out_ruled]
-doc = "The outcome word `ruled`."
-value = "ruled"
-
-[defect.out_exists]
-doc = "The outcome word `exists`."
-value = "exists"
-
-[defect.reason_too_recent]
-doc = "Why a closed defect was not archived."
-value = "too-recent"
-
-[defect.reason_archive_full]
-doc = "Why a closed defect was not archived."
-value = "archive-full"
-
-[defect.key_t]
-doc = "The record or result key `t`."
-value = "t"
-
-[defect.key_at]
-doc = "The record or result key `at`."
-value = "at"
-
-[defect.key_v]
-doc = "The record or result key `v`."
-value = "v"
-
-[defect.key_status]
-doc = "The record or result key `status`."
-value = "status"
-
-[defect.key_commit]
-doc = "The record or result key `commit`."
-value = "commit"
-
-[defect.key_fixed_in]
-doc = "The record or result key `fixedIn`."
-value = "fixedIn"
-
-[defect.key_fix_commit]
-doc = "The record or result key `fixCommit`."
-value = "fixCommit"
-
-[defect.key_component]
-doc = "The record or result key `component`."
-value = "component"
-
-[defect.key_for_type]
-doc = "The record or result key `forType`."
-value = "forType"
-
-[defect.key_seq]
-doc = "The record or result key `seq`."
-value = "seq"
-
-[defect.key_field]
-doc = "The record or result key `field`."
-value = "field"
-
-[defect.key_part]
-doc = "The record or result key `part`."
-value = "part"
-
-[defect.key_of]
-doc = "The record or result key `of`."
-value = "of"
-
-[defect.key_text]
-doc = "The record or result key `text`."
-value = "text"
-
-[defect.key_chunks]
-doc = "The record or result key `chunks`."
-value = "chunks"
-
-[defect.key_outcome]
-doc = "The record or result key `outcome`."
-value = "outcome"
-
-[defect.key_fp]
-doc = "The record or result key `fp`."
-value = "fp"
-
-[defect.key_overflow]
-doc = "The record or result key `overflow`."
-value = "overflow"
-
-[defect.key_truncated]
-doc = "The record or result key `truncated`."
-value = "truncated"
-
-[defect.t_report]
-doc = "The line type `report`."
-value = "report"
-
-[defect.t_ruling]
-doc = "The line type `ruling`."
-value = "ruling"
-
-[defect.t_backfill]
-doc = "The line type `backfill`."
-value = "backfill"
-
-[defect.t_overflow]
-doc = "The line type `overflow`."
-value = "overflow"
-
-[defect.source_reported]
-doc = "The source of a record that was reported, not backfilled."
-value = "reported"
-
-[defect.unclassified]
-doc = "The group of records with no component or cause."
-value = "(unclassified)"
-
-[defect.kind_component]
-doc = "The hotspot kind for one component."
-value = "component"
-
-[defect.kind_pair]
-doc = "The hotspot kind for a component and cause."
-value = "component+cause"
-
-[defect.pair_sep]
-doc = "Joins a component and cause into a grouping key."
-value = "\u0001"
-
-[defect.any_word]
-doc = "The cause shown for a component hotspot."
-value = "(any)"
-
-[defect.none]
-doc = "Shown under a report section with no rows."
-value = "none"
-
-[defect.dash]
-doc = "Shown for a missing value in the text reports."
-value = "-"
-
-[defect.indent]
-doc = "In front of every row of the text reports."
-value = "  "
-
-[defect.span_sep]
-doc = "Between the two ends of a version or date span."
-value = ".."
-
-[defect.pad_cut]
-doc = "Ends a column cut to its width."
-value = "~ "
-
-[defect.unreleased]
-doc = "The release of a fix not in any release."
-value = "unreleased"
-
-[defect.explicit_word]
-doc = "Marks an explicit regression."
-value = " (explicit)"
-
-[defect.rec_since]
-doc = "Added to the total line when --since was given. Placeholder: since."
-value = " since {since}"
-
-[defect.rec_total]
-doc = "First line of `recurring`. Placeholders: total, since."
-value = "{total} records{since} (reported + backfill)"
-
-[defect.rec_hotspots]
-doc = "Heading of the hotspots. Placeholders: component_min, pair_min."
-value = "HOTSPOTS (component fixed >= {component_min}x, or same component+cause >= {pair_min}x) — fix the class, not the instance"
-
-[defect.rec_regressions]
-doc = "Heading of the likely regressions. Placeholder: window."
-value = "LIKELY REGRESSIONS (same component+cause fixed again within {window} releases, or explicit regressionOf)"
-
-[defect.rec_more]
-doc = "More regressions than shown. Placeholder: n."
-value = "  ... {n} more (--top N / --json)"
-
-[defect.rec_by_component]
-doc = "Heading of the per-component table."
-value = "BY COMPONENT"
-
-[defect.rec_by_cause]
-doc = "Heading of the per-cause table."
-value = "BY CAUSE"
-
-[defect.sim_none]
-doc = "Said when `similar` finds nothing."
-value = "no similar past fixes found"
-
-[defect.col_count]
-doc = "The column heading `COUNT`."
-value = "COUNT"
-
-[defect.col_component]
-doc = "The column heading `COMPONENT`."
-value = "COMPONENT"
-
-[defect.col_cause]
-doc = "The column heading `CAUSE`."
-value = "CAUSE"
-
-[defect.col_versions]
-doc = "The column heading `VERSIONS`."
-value = "VERSIONS"
-
-[defect.col_dates]
-doc = "The column heading `DATES`."
-value = "DATES"
-
-[defect.col_top_cause]
-doc = "The column heading `TOP CAUSE`."
-value = "TOP CAUSE"
-
-[defect.col_components]
-doc = "The column heading `COMPONENTS`."
-value = "COMPONENTS"
-
-[defect.col_score]
-doc = "The column heading `SCORE`."
-value = "SCORE"
-
-[defect.col_commit]
-doc = "The column heading `COMMIT`."
-value = "COMMIT"
-
-[defect.col_version]
-doc = "The column heading `VERSION`."
-value = "VERSION"
-
-[defect.col_summary]
-doc = "The column heading `SUMMARY`."
-value = "SUMMARY"
-
-[env.claude_session_id]
-doc = "The session id the host exports; `defect report` files a report under it."
-value = "CLAUDE_SESSION_ID"
-
-[env.antihall_session_id]
-doc = "The session id anti-hall exports when the host does not."
-value = "ANTIHALL_SESSION_ID"
-
-[defect.rec_regression_row]
-doc = "One likely regression row. Placeholders: what, fixed, was, earlier, component, cause, explicit."
-value = "  {what} {fixed} re-fixes {was} {earlier} {component} [{cause}]{explicit}"
-
-[defect.repo_hash_hex]
-doc = "Hex digits of the hash in a project key."
-value = 6
-
-[defect.ansi_re]
-doc = "An ANSI control sequence."
-value = "\\x1b\\[[0-9;]*[a-zA-Z]"
-
-[defect.control_re]
-doc = "A control character."
-value = "[\\x00-\\x1f\\x7f]"
-
-[statusline.poll_ms]
-doc = "How often a bounded child is checked, in milliseconds."
-value = 2
-min = 1
-max = 100
-
-[statusline.read_grace_ms]
-doc = "Extra time to collect a finished child's output, in milliseconds."
-value = 200
-
-[statusline.stdin_watchdog_ms]
-doc = "Longest the status line waits for its input, in milliseconds."
-value = 3000
-
-[statusline.total_deadline_ms]
-doc = "Longest the whole status line run may take, input wait included, in milliseconds. Past it the first line already rendered is printed and the run ends, and every step's own limit (git, base command) is cut to what is left, so a loaded machine costs a late second line, never a status line the host has stopped waiting for. Set it just under the host's own wait."
-value = 3000
-env = "AH_ENGINE_STATUSLINE_DEADLINE_MS"
-min = 500
-max = 30000
-
-[statusline.cut_grace_ms]
-doc = "How long past the overall deadline the run waits for a step that is finishing, before it prints what it has."
-value = 100
-min = 0
-max = 5000
-
-[statusline.inner_timeout_ms]
-doc = "Longest a base command may run, in milliseconds."
-value = 2500
-
-[statusline.consolidated_timeout_ms]
-doc = "Longest a consolidated base command may run, in milliseconds."
-value = 3000
-
-[statusline.base_max_buffer]
-doc = "Most bytes a base command may print."
-value = 262144
-
-[statusline.git_timeout_ms]
-doc = "Longest one git question may take, in milliseconds."
-value = 1500
-
-[statusline.simple_git_timeout_ms]
-doc = "Longest the simple renderer waits for git, in milliseconds."
-value = 2000
-
-[statusline.git_max_buffer]
-doc = "Most bytes one git answer may have."
-value = 4194304
-
-[statusline.porcelain_cap]
-doc = "Most git status lines read."
-value = 500
-
-[statusline.git_bin]
-doc = "The git program."
-value = "git"
-
-[statusline.shell]
-doc = "The shell that runs a base command."
-value = "sh"
-
-[statusline.shell_flag]
-doc = "The shell flag that takes the command."
-value = "-c"
-
-[statusline.dir]
-doc = "The status line renderer directory, relative to the plugin root. The renderers are Node and live in the Node backup tree (nodeback.node_dir), outside the published plugin."
-value = "../anti-hall-node/statusline"
-
-[statusline.rich_file]
-doc = "The rich renderer file."
-value = "statusline-rich.js"
-
-[statusline.phase_file]
-doc = "The phase bar file."
-value = "phase-bar.js"
-
-[statusline.own_re]
-doc = "A base command that runs one of the plugin's own renderers."
-value = "^node\\s+\"?([^\"|;&<>]+?\\.js)\"?\\s*$"
-
-[statusline.base_file]
-doc = "The base status line configuration, in the base directory."
-value = "base-statusline.json"
-
-[statusline.consolidated_file]
-doc = "The consolidated base configuration, in the base directory."
-value = "consolidated-base.json"
-
-[statusline.version_check]
-doc = "The version check cache, in the base directory."
-value = "version-check.json"
-
-[statusline.phase_state_file]
-doc = "The phase state file."
-value = "phase-state.json"
-
-[statusline.tmp_dir]
-doc = "The phase state directory under the temp directory."
-value = "anti-hall"
-
-[statusline.tmp_default]
-doc = "The temp directory when no variable names one."
-value = "/tmp"
-
-[statusline.spawn_log]
-doc = "The agent spawn log, in the base directory."
-value = "agent-spawns.log"
-
-[statusline.pct_dir]
-doc = "Where the context figure is kept for the hooks, in the base directory."
-value = "context-pct"
-
-[statusline.claude_json]
-doc = "The host account file in the home directory."
-value = ".claude.json"
-
-[statusline.claude_dir]
-doc = "The host configuration directory name."
-value = ".claude"
-
-[statusline.settings_file]
-doc = "The project settings file."
-value = "settings.json"
-
-[statusline.settings_local_file]
-doc = "The local project settings file."
-value = "settings.local.json"
-
-[statusline.session_file]
-doc = "The local session file."
-value = "session.json"
-
-[statusline.gitmodules]
-doc = "The file that marks a monorepo."
-value = ".gitmodules"
-
-[ops.judge_verbs]
-doc = "The verbs of `settings judge`."
-value = ["on", "off", "status"]
-
-[statusline.tmp_env]
-doc = "The variables that name the temp directory, first match wins."
-value = ["TMPDIR", "TMP", "TEMP"]
-
-[statusline.used_keys]
-doc = "The context_window fields that carry the used tokens."
-value = ["used_tokens", "tokens"]
-
-[statusline.max_keys]
-doc = "The context_window fields that carry the window size, first match wins (context_window_size is the field Claude Code documents; the others are older guesses kept as fallbacks)."
-value = ["context_window_size", "max_tokens", "total_tokens", "context_size"]
-
-[statusline.phase_template]
-doc = "The phase bar line. Placeholders: bar yellow pct reset dim bold magenta code white desc cyan done total extra."
-value = "{bar} {yellow}{pct}%{reset} {dim}|{reset} {bold}{magenta}{code}{reset} {dim}-{reset} {white}{desc}{reset} {cyan}{done}/{total}{reset}{extra}"
-
-[statusline.context_template]
-doc = "The context gauge line. Placeholders: bar col pct reset dim tokens."
-value = "{bar} {col}{pct}%{reset} {dim}context{reset}{tokens}"
-
-[statusline.activity_template]
-doc = "The swarm activity line. Placeholders: cells cyan reset dim blue count plural ctx (the context gauge, empty when unknown)."
-value = "[{cells}] {cyan}orchestrating{reset} {dim}·{reset} {blue}{count} agent{plural}{reset} {dim}active{reset}{ctx}"
-
-[statusline.git_name_args]
-doc = "The git question for the user name."
-value = ["config", "user.name"]
-
-[statusline.git_status_args]
-doc = "The git question for branch and changes."
-value = ["status", "--porcelain=v2", "--branch"]
-
-[statusline.git_stash_args]
-doc = "The git question for the stash."
-value = ["stash", "list"]
-
-[statusline.git_dir_args]
-doc = "The git question for the git directory."
-value = ["rev-parse", "--absolute-git-dir"]
-
-[statusline.git_top_args]
-doc = "The git question for the project root."
-value = ["rev-parse", "--show-toplevel"]
-
-[statusline.git_branch_args]
-doc = "The git question the simple line asks for the branch."
-value = ["rev-parse", "--abbrev-ref", "HEAD"]
-
-[statusline.xy_offset]
-doc = "Where the staged and unstaged letters start in a git status line."
-value = 2
-
-[statusline.model_id_skip]
-doc = "Words skipped when a model id is shown as a name."
-value = 1
-
-[statusline.model_id_take]
-doc = "Words kept when a model id is shown as a name."
-value = 2
-
-[statusline.read_chunk]
-doc = "Bytes read at a time from a child process."
-value = 8192
-
-[statusline.section]
-doc = "The settings section of the status line."
-value = "statusline"
-
-[statusline.base_key]
-doc = "The setting that holds the base command."
-value = "base"
-
-[statusline.no_email_key]
-doc = "The setting that hides the account email."
-value = "noEmail"
-
-[statusline.usage_key]
-doc = "The setting that shows the weekly and 5-hour usage segment."
-value = "usage"
-
-[statusline.usage_week_window]
-doc = "The rate_limits entry of the weekly window in the statusline input."
-value = "seven_day"
-
-[statusline.usage_5h_window]
-doc = "The rate_limits entry of the 5-hour window in the statusline input."
-value = "five_hour"
-
-[statusline.usage_week_label]
-doc = "Before the weekly usage percentage."
-value = "wk:"
-
-[statusline.usage_5h_label]
-doc = "Before the 5-hour usage percentage."
-value = "5h:"
-
-[statusline.version_key]
-doc = "The setting that shows the version chip."
-value = "version"
-
-[statusline.sep_pad]
-doc = "Spaces on each side of every separator on the rich line (the usage chip uses the same separator)."
-value = 1
-min = 0
-max = 4
-
-[statusline.activity_marker]
-doc = "The moving marker of the swarm activity bar (never the fill glyph of the context bar)."
-value = "◆"
-
-[statusline.duration_min_unit]
-doc = "After the minutes of the duration."
-value = "m"
-
-[statusline.duration_sec_unit]
-doc = "After the seconds of the duration."
-value = "s"
-
-[statusline.no_color_env]
-doc = "The variable that turns colors off."
-value = "NO_COLOR"
-
-[statusline.compact_env]
-doc = "The auto-compact window variable."
-value = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
-
-[statusline.compact_default]
-doc = "The auto-compact buffer, in percent, when no window is set."
-value = "16.5"
-
-[statusline.config_dir_env]
-doc = "The variable that moves the host configuration directory."
-value = "CLAUDE_CONFIG_DIR"
-
-[statusline.todos_dir]
-doc = "The todos directory inside the host configuration directory."
-value = "todos"
-
-[statusline.agent_infix]
-doc = "Marks a todo file of an agent."
-value = "-agent-"
-
-[statusline.in_progress]
-doc = "The status of the task in progress."
-value = "in_progress"
-
-[statusline.claude_dir_prefix]
-doc = "Temp directories of the host start with this."
-value = "claude-"
-
-[statusline.tasks_dir]
-doc = "The tasks directory of a session."
-value = "tasks"
-
-[statusline.output_ext]
-doc = "A task output file ends with this."
-value = ".output"
-
-[statusline.active_ms]
-doc = "How recently a task output must have changed to count as active, in milliseconds."
-value = 60000
-
-[statusline.phase_stale_ms]
-doc = "How old a phase state may be before it is ignored, in milliseconds."
-value = 1800000
-
-[statusline.phase_slow_secs]
-doc = "Seconds after which a phase's elapsed time turns yellow."
-value = 1200
-
-[statusline.activity_ms]
-doc = "How recent a spawn must be to count as active, in milliseconds."
-value = 120000
-
-[statusline.sweep_ms]
-doc = "Milliseconds the activity sweep stays on one cell."
-value = 400
-
-[statusline.bar_width]
-doc = "Cells of a bar."
-value = 20
-
-[statusline.level_red]
-doc = "Context percentage from which the gauge is red."
-value = 90
-
-[statusline.level_yellow]
-doc = "Context percentage from which the gauge is yellow."
-value = 70
-
-[statusline.desc_max]
-doc = "Longest phase description shown."
-value = 32
-
-[statusline.step_max]
-doc = "Longest phase step shown."
-value = 28
-
-[statusline.tag_max]
-doc = "Longest session tag."
-value = 64
-
-[statusline.pct_write_interval_ms]
-doc = "Least time between two writes of the context figure, in milliseconds."
-value = 30000
-
-[statusline.pct_min_delta]
-doc = "Smallest change of the context figure that is written before the interval has passed."
-value = 1
-
-[statusline.tofixed_limit]
-doc = "From this cost a number prints in exponent form, which the port leaves to Node."
-value = "1e21"
-
-[statusline.cwd_tag_prefix]
-doc = "Prefix of a session tag made from a directory."
-value = "cwd-"
-
-[statusline.ellipsis]
-doc = "Ends a cut label."
-value = "..."
-
-[statusline.plural_s]
-doc = "The plural ending."
-value = "s"
-
-[statusline.agent_one]
-doc = "The word after one agent."
-value = " agent"
-
-[statusline.agent_many]
-doc = "The word after several agents."
-value = " agents"
-
-[statusline.spinner]
-doc = "The spinner frames."
-value = ["◐", "◓", "◑", "◒"]
-
-[statusline.bar_fill]
-doc = "A filled bar cell."
-value = "█"
-
-[statusline.bar_empty]
-doc = "An empty bar cell."
-value = "─"
-
-[statusline.safe_osc]
-doc = "Operating-system command sequences removed from labels."
-value = "\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)?"
-
-[statusline.safe_csi]
-doc = "Control sequences removed from labels."
-value = "\\x1b[@-_][0-?]*[ -/]*[@-~]?"
-
-[statusline.safe_esc_any]
-doc = "Any other escape pair removed from labels."
-value = "\\x1b."
-
-[statusline.safe_controls]
-doc = "Control characters removed from labels."
-value = "[\\x00-\\x1F\\x7F-\\x9F]"
-
-[statusline.safe_bidi]
-doc = "Bidirectional overrides removed from labels."
-value = "[\\u202a-\\u202e\\u2066-\\u2069]"
-
-[statusline.phase_colors]
-doc = "The colors of the phase bar."
-value = { "reset" = "\u001b[0m", "cyan" = "\u001b[36m", "green" = "\u001b[32m", "red" = "\u001b[31m", "dim" = "\u001b[2m", "bold" = "\u001b[1m", "yellow" = "\u001b[33m", "magenta" = "\u001b[35m", "white" = "\u001b[97m", "blue" = "\u001b[34m" }
-
-[statusline.rich_colors]
-doc = "The colors of the rich line."
-value = { "reset" = "\u001b[0m", "bold" = "\u001b[1m", "dim" = "\u001b[2m", "red" = "\u001b[0;31m", "green" = "\u001b[0;32m", "yellow" = "\u001b[0;33m", "blue" = "\u001b[0;34m", "purple" = "\u001b[0;35m", "cyan" = "\u001b[0;36m", "brightRed" = "\u001b[1;31m", "brightGreen" = "\u001b[1;32m", "brightYellow" = "\u001b[1;33m", "brightBlue" = "\u001b[1;34m", "brightPurple" = "\u001b[1;35m", "brightCyan" = "\u001b[1;36m", "brightWhite" = "\u001b[1;37m" }
-
-[statusline.simple_colors]
-doc = "The colors of the simple and monorepo lines."
-value = { "reset" = "\u001b[0m", "bold" = "\u001b[1m", "dim" = "\u001b[2m", "green" = "\u001b[32m", "yellow" = "\u001b[33m", "red" = "\u001b[31m", "blue" = "\u001b[34m", "orange" = "\u001b[38;5;208m", "boldred" = "\u001b[1;38;5;196m" }
-
-[statusline.simple_join]
-doc = "Between the segments of the simple line."
-value = " | "
-
-[statusline.simple_model]
-doc = "The model shown when the input names none."
-value = "Claude"
-
-[statusline.default_model]
-doc = "The model shown when nothing names one."
-value = "Claude Code"
-
-[statusline.default_user]
-doc = "The git user shown when none is configured."
-value = "user"
-
-[statusline.default_project]
-doc = "The project shown when the directory has no name."
-value = "project"
-
-[statusline.model_words]
-doc = "The model families recognised in a model id or setting, in priority order."
-value = [{ "seg" = "fable", "name" = "Fable" }, { "seg" = "opus", "name" = "Opus" }, { "seg" = "sonnet", "name" = "Sonnet" }, { "seg" = "haiku", "name" = "Haiku" }]
-
-[statusline.sep]
-doc = "Between the segments of the rich line."
-value = "│"
-
-[statusline.header_mark]
-doc = "Starts the rich line."
-value = "▊ "
-
-[statusline.user_mark]
-doc = "Before the git user."
-value = "● "
-
-[statusline.dir_icon]
-doc = "Before the sub-directory."
-value = "📂 "
-
-[statusline.tree_icon]
-doc = "Before a linked worktree's branch."
-value = "🌳"
-
-[statusline.branch_icon]
-doc = "Before a branch."
-value = "🌿"
-
-[statusline.up]
-doc = "Commits ahead."
-value = "↑"
-
-[statusline.down]
-doc = "Commits behind."
-value = "↓"
-
-[statusline.stash_icon]
-doc = "Before the stash count."
-value = "📦 "
-
-[statusline.agent_icon]
-doc = "Before the subagent count."
-value = "🤖 "
-
-[statusline.clock_icon]
-doc = "Before the duration."
-value = "⏱ "
-
-[statusline.email_icon]
-doc = "Before the account email."
-value = "✉ "
-
-[statusline.update_star]
-doc = "Marks an available update."
-value = "★ "
-
-[statusline.chip_fmt]
-doc = "The version chip: `{plugin}` is the plugin version, `{engine}` the engine version (no build suffix), each `?` when not known."
-value = "AH: V{plugin}/V{engine}"
-
-[statusline.chip_unknown]
-doc = "Shown in place of a version that is not known."
-value = "?"
-
-[statusline.chip_color_ok]
-doc = "The color of the version chip when nothing is wrong."
-value = "dim"
-
-[statusline.chip_color_warn]
-doc = "The color of the version chip when the engine is older than the plugin supports, or a minor update is available."
-value = "yellow"
-
-[statusline.chip_color_bad]
-doc = "The color of the version chip when the engine version cannot be read, or a major update is available."
-value = "red"
-
-[statusline.level_color_red]
-doc = "The color of a context or usage percentage at or above the red level."
-value = "brightRed"
-
-[statusline.level_color_yellow]
-doc = "The color of a context or usage percentage at or above the yellow level."
-value = "brightYellow"
-
-[statusline.level_color_ok]
-doc = "The color of a context or usage percentage below the yellow level."
-value = "brightGreen"
-
-[statusline.branch_head]
-doc = "The git status line that names the branch."
-value = "# branch.head "
-
-[statusline.branch_ab]
-doc = "The git status line that counts commits ahead and behind."
-value = "# branch.ab "
-
-[statusline.detached]
-doc = "The branch name of a detached head."
-value = "(detached)"
-
-[statusline.ahead_behind_re]
-doc = "The ahead and behind counts."
-value = "\\+(\\d+)\\s+-(\\d+)"
-
-[statusline.worktree_re]
-doc = "A git directory of a linked worktree."
-value = "[/\\\\]\\.git[/\\\\]worktrees[/\\\\]"
-
-# ---- tunables: the engine's own keys, listed from the shipped defaults themselves (`ah-engine settings tunables`) ----------
-
-[ops.tunable_verb]
-doc = "The `settings` sub-verb that lists every key of the plugin's engine/defaults/*.toml (the keys the Node schema does not hold)."
-value = "tunables"
-
-[ops.tunable_file_suffix]
-doc = "Suffix of a defaults file name that is dropped to name the category of its keys."
-value = ".toml"
-
-[ops.tunable_title]
-doc = "Heading of the tunables listing."
-value = "Engine tunables"
-
-[ops.tunable_intro]
-doc = "Intro line of the tunables listing."
-value = "Every key of the plugin's engine/defaults/*.toml (the single source; category = the file). Change one by editing that file in the plugin, or through the environment variable in its Env column; the engine re-reads it on change. Node-schema settings are listed by `settings show`."
-
-[ops.tunable_headers]
-doc = "Column headers of the tunables table."
-value = ["Key", "Category", "Default", "Env", "Range", "What it does"]
-
-[ops.tunable_cat_headers]
-doc = "Column headers of the tunables category table."
-value = ["Category", "Keys"]
-
-[ops.tunable_more]
-doc = "Closing line of the category table. Placeholder: total."
-value = "{total} keys. `settings tunables <category|key prefix>` lists one group, `settings tunables --all` every key, `--json` the full data (descriptions in full)."
-
-[ops.tunable_unknown]
-doc = "Error when no engine key or category matches. Placeholder: name."
-value = "💡 anti-hall · settings: no engine key or category matches '{name}' (see `settings tunables`)"
-
-[ops.tunable_value_max]
-doc = "Longest default shown in a table cell, in characters (longer ones are cut; --json has them whole)."
-value = 60
-min = 10
-
-[ops.tunable_doc_max]
-doc = "Longest description shown in a table cell, in characters (the first sentence, cut at a word)."
-value = 120
-min = 20
-
-[ops.tunable_ellipsis]
-doc = "Appended to a cut cell."
-value = "…"
-
-[ops.tunable_sentence_end]
-doc = "The text that ends the first sentence of a description."
-value = ". "
-
-[ops.tunable_list]
-doc = "Cell for a list default. Placeholder: n."
-value = "[{n} items]"
-
-[ops.tunable_table]
-doc = "Cell for a table default. Placeholder: n."
-value = "[{n} keys]"
-
-[ops.tunable_json_depth]
-doc = "Deepest nesting read back when a default is rendered in `--json`."
-value = 64
-min = 8
-
-[statusline.ctx_mark]
-doc = "Before the context percentage."
-value = "● "
-
-[statusline.chip_label]
-doc = "The version chip label."
-value = "AH: V"
 |AH-END

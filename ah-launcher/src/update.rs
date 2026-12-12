@@ -35,6 +35,26 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+/// Why a download did not come.
+#[derive(Debug, PartialEq, Eq)]
+enum Why {
+    /// The network is unreachable (the downloader could not resolve, connect or keep a connection).
+    Offline,
+    /// GitHub's API limit is used up; the epoch second it resets at, when it said.
+    RateLimited(Option<u64>),
+    /// The server answered an error status (and the API limit is not what is used up).
+    Http,
+    /// Anything else: no downloader, a timeout, a killed or capped download.
+    Other,
+}
+
+/// What a downloader's exit status says ([`Uc`]'s `updater.fetch_exit_*` lists).
+enum Class {
+    Offline,
+    Http,
+    Other,
+}
+
 /// Every `[updater.*]` setting, read once.
 struct Uc {
     repo: String,
@@ -117,6 +137,16 @@ struct Uc {
     engine_version_json: Vec<String>,
     /// `updater.heal_flag`, read outside the required set: empty on an older plugin (no heal form then).
     heal_flag: String,
+    /// The settings below are read outside the required set too: a plugin that predates them keeps the old behaviour (empty / 0 / false).
+    /// `updater.rate_limit_url`: the free endpoint that says whether GitHub's API limit is used up (empty: a failure is not probed).
+    rate_limit_url: String,
+    /// `updater.releases_page_param` / `updater.list_max_pages`: the extra pages of the release list (empty / 0 or 1: the first page only).
+    page_param: String,
+    max_pages: u64,
+    /// `updater.wget_cmd_limited`: the wget form with the connect and https limits curl has (empty: `updater.wget_cmd`).
+    wget_cmd_limited: Vec<String>,
+    /// `updater.require_attestation`: a build whose attestation could not be checked is refused.
+    require_attest: bool,
 }
 
 fn text(s: &Settings, k: &str) -> Result<String, String> {
@@ -254,6 +284,14 @@ impl Uc {
             record_file: t("install_record_file"),
             engine_version_json: l("engine_version_json_args"),
             heal_flag: text(s, "updater.heal_flag").unwrap_or_default(),
+            rate_limit_url: text(s, "updater.rate_limit_url").unwrap_or_default(),
+            page_param: text(s, "updater.releases_page_param").unwrap_or_default(),
+            max_pages: num(s, "updater.list_max_pages").unwrap_or(1),
+            wget_cmd_limited: list(s, "updater.wget_cmd_limited").unwrap_or_default(),
+            require_attest: s
+                .shipped("updater.require_attestation")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
         };
         let missing = missing.into_inner();
         (c, missing)
@@ -853,6 +891,28 @@ impl U<'_> {
     }
 
     fn fetch(&self, url: &str, out: &Path) -> bool {
+        self.fetch_why(url, out).is_ok()
+    }
+
+    /// One download under the configured limits. A failure says why: the network is unreachable, the server answered an error
+    /// (then GitHub's rate-limit endpoint tells a used-up API limit apart from any other error), or anything else.
+    fn fetch_why(&self, url: &str, out: &Path) -> Result<(), Why> {
+        let (kind, ran) = self.download(url, out);
+        match ran {
+            Ran::Done(0) => Ok(()),
+            Ran::Done(code) => match self.exit_class(&kind, code) {
+                Class::Offline => Err(Why::Offline),
+                Class::Http => Err(self.http_failure()),
+                Class::Other => Err(Why::Other),
+            },
+            Ran::TimedOut | Ran::CannotStart => Err(Why::Other),
+        }
+    }
+
+    /// Run the downloader for `url` into `out`: curl, else wget. The files it may write are capped at `updater.max_download_bytes`
+    /// whichever program runs (the kernel's file-size limit: curl's `--max-filesize` does not bound a body of unknown length and wget
+    /// has no such option), so a program with no size flag of its own is held to the same limit.
+    fn download(&self, url: &str, out: &Path) -> (String, Ran) {
         let (conn, dl, max) = (
             self.c.connect_s.to_string(),
             self.c.download_s.to_string(),
@@ -872,22 +932,161 @@ impl U<'_> {
         } else {
             &self.c.curl_cmd
         };
-        let argv = if cmd.first().is_some_and(|p| have(p)) {
-            subst(cmd, &subs)
+        // the program's name keys its exit statuses (`updater.fetch_exit_offline`); the test form is curl's
+        let (kind, argv) = if cmd.first().is_some_and(|p| have(p)) {
+            (
+                self.c.curl_cmd.first().cloned().unwrap_or_default(),
+                subst(cmd, &subs),
+            )
         } else if self.c.wget_cmd.first().is_some_and(|p| have(p)) {
-            subst(&self.c.wget_cmd, &subs)
+            let wget = if self.c.wget_cmd_limited.is_empty() {
+                &self.c.wget_cmd
+            } else {
+                &self.c.wget_cmd_limited
+            };
+            (
+                self.c.wget_cmd.first().cloned().unwrap_or_default(),
+                subst(wget, &subs),
+            )
         } else {
-            return false;
+            return (String::new(), Ran::CannotStart);
         };
-        matches!(
-            self.run_in(
-                &argv,
-                &[],
-                None,
-                Duration::from_secs(self.c.download_s + self.c.connect_s)
-            ),
-            Ran::Done(0)
-        )
+        let ran = crate::install::run_limited_capped(
+            &argv,
+            &[],
+            None,
+            Duration::from_secs(self.c.download_s + self.c.connect_s),
+            self.c.kill_grace,
+            self.c.poll,
+            (self.c.max_bytes > 0).then_some(self.c.max_bytes),
+        );
+        (kind, ran)
+    }
+
+    /// Which class a downloader's exit status belongs to: `updater.fetch_exit_offline` lists, per program, the statuses that mean the
+    /// network is unreachable, `updater.fetch_exit_http` the ones that mean the server answered an error status.
+    fn exit_class(&self, kind: &str, code: i32) -> Class {
+        let listed = |key: &str| -> bool {
+            self.s
+                .shipped(key)
+                .and_then(|v| v.get(kind))
+                .and_then(toml::Value::as_array)
+                .is_some_and(|a| a.iter().any(|c| c.as_integer() == Some(i64::from(code))))
+        };
+        if listed("updater.fetch_exit_offline") {
+            Class::Offline
+        } else if listed("updater.fetch_exit_http") {
+            Class::Http
+        } else {
+            Class::Other
+        }
+    }
+
+    /// The downloader got an HTTP error status: ask GitHub's rate-limit endpoint (free, never counted) whether the API limit is used
+    /// up. Unreachable now: offline. No endpoint configured, or an answer that says some budget is left: just an HTTP error.
+    fn http_failure(&self) -> Why {
+        if self.c.rate_limit_url.is_empty() {
+            return Why::Http;
+        }
+        let url = fill(&self.c.rate_limit_url, &[("api", &self.c.api_base)]);
+        let probe = self.tmp.join("rate-limit.out");
+        let (kind, ran) = self.download(&url, &probe);
+        match ran {
+            Ran::Done(0) => {}
+            Ran::Done(code) if matches!(self.exit_class(&kind, code), Class::Offline) => {
+                return Why::Offline;
+            }
+            _ => return Why::Other,
+        }
+        let reading = fs::read_to_string(&probe)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let core = reading.as_ref().and_then(|v| {
+            let path = self.s.text("updater.rate_limit_core_path");
+            path.split('.').try_fold(v, |v, k| v.get(k))
+        });
+        let left = core.and_then(|c| c.get(self.s.text("updater.rate_limit_remaining_field")));
+        if left.and_then(serde_json::Value::as_u64) == Some(0) {
+            let reset = core
+                .and_then(|c| c.get(self.s.text("updater.rate_limit_reset_field")))
+                .and_then(serde_json::Value::as_u64);
+            return Why::RateLimited(reset);
+        }
+        Why::Http
+    }
+
+    /// Fail a run for a download that did not come: a used-up GitHub API limit and an unreachable network say so; anything else
+    /// says the step's own message.
+    fn fail_fetch(&mut self, why: &Why, key: &str, subs: &[(&str, &str)]) -> i32 {
+        match why {
+            Why::Offline => self.fail("msg.updater_offline", &[]),
+            Why::RateLimited(reset) => {
+                let when = reset.map_or_else(String::new, |r| {
+                    let now = epoch_s();
+                    let mins = r.saturating_sub(now).div_ceil(60);
+                    self.m(
+                        "msg.updater_rate_limit_reset",
+                        &[("minutes", &mins.to_string())],
+                    )
+                });
+                self.fail("msg.updater_rate_limited", &[("reset", &when)])
+            }
+            Why::Http | Why::Other => self.fail(key, subs),
+        }
+    }
+
+    /// Fetch the release list into `list`, reading further pages while no release with the tag prefix `prefix` is on the pages read
+    /// and the last page was full (`updater.list_max_pages` at most). The pages are merged into one array in `list`.
+    fn fetch_releases(&self, url: &str, list: &Path, prefix: &str) -> Result<(), Why> {
+        self.fetch_why(url, list)?;
+        let tags = |v: &serde_json::Value| -> bool {
+            v.as_array().into_iter().flatten().any(|r| {
+                r.get("tag_name").and_then(|t| t.as_str()).is_some_and(|t| {
+                    t.starts_with(prefix)
+                        && t.len() > prefix.len()
+                        && t[prefix.len()..]
+                            .chars()
+                            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+                })
+            })
+        };
+        let read = |p: &Path| {
+            fs::read_to_string(p)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        };
+        let Some(mut all) = read(list) else {
+            return Ok(());
+        };
+        let mut page = 1;
+        while page < self.c.max_pages
+            && !self.c.page_param.is_empty()
+            && !tags(&all)
+            && all
+                .as_array()
+                .is_some_and(|a| a.len() as u64 >= self.c.per_page)
+        {
+            page += 1;
+            let more = self.tmp.join(format!("releases-page-{page}.out"));
+            let next = format!(
+                "{url}{}",
+                fill(&self.c.page_param, &[("page", &page.to_string())])
+            );
+            self.fetch_why(&next, &more)?;
+            let Some(serde_json::Value::Array(rest)) = read(&more) else {
+                break;
+            };
+            if rest.is_empty() {
+                break;
+            }
+            if let Some(a) = all.as_array_mut() {
+                a.extend(rest);
+            }
+        }
+        if page > 1 {
+            let _ = fs::write(list, all.to_string());
+        }
+        Ok(())
     }
 
     fn have_downloader(&self) -> bool {
@@ -2868,8 +3067,9 @@ impl U<'_> {
                     ("per_page", &self.c.per_page.to_string()),
                 ],
             );
-            if !self.fetch(&url, &list) {
-                return self.fail(
+            if let Err(why) = self.fetch_releases(&url, &list, &prefix) {
+                return self.fail_fetch(
+                    &why,
                     "msg.updater_cannot_reach",
                     &[
                         ("api", &self.c.api_base.clone()),
@@ -3039,8 +3239,9 @@ impl U<'_> {
                     ],
                 )
             };
-            if !self.fetch(&dl(&self.c.sums_asset), &self.tmp.join("SUMS")) {
-                return self.fail(
+            if let Err(why) = self.fetch_why(&dl(&self.c.sums_asset), &self.tmp.join("SUMS")) {
+                return self.fail_fetch(
+                    &why,
                     "msg.updater_no_sums",
                     &[
                         ("sums", &self.c.sums_asset.clone()),
@@ -3049,8 +3250,9 @@ impl U<'_> {
                     ],
                 );
             }
-            if !self.fetch(&dl(&asset), &asset_path) {
-                return self.fail(
+            if let Err(why) = self.fetch_why(&dl(&asset), &asset_path) {
+                return self.fail_fetch(
+                    &why,
                     "msg.updater_no_asset",
                     &[
                         ("asset", &asset),
@@ -3104,10 +3306,13 @@ impl U<'_> {
                     self.say(&self.m("msg.updater_verified_lock", &[]));
                 }
             }
-            // build attestation
+            // build attestation: the one check that ties the build to this repository's CI. The sha256 above (the release's SHA256SUMS,
+            // then the plugin's lock when it pins this version) is checked either way and is not optional; without gh the attestation
+            // cannot be, and then the run says so out loud (stderr too, and the log) instead of one quiet line.
             let a_asset = asset_path.display().to_string();
             let asub = [("asset", a_asset.as_str()), ("repo", self.c.repo.as_str())];
             let have = crate::install::on_path;
+            let mut unchecked = None;
             if self.test
                 && env_nonempty(&self.s.text("launcher.knob_update_no_attest"))
                     .is_some_and(|v| v == "1")
@@ -3132,7 +3337,7 @@ impl U<'_> {
                     self.run_in(&self.c.attest_auth, &[], None, self.limit),
                     Ran::Done(0)
                 ) {
-                    self.say(&self.m("msg.updater_attest_not_logged_in", &[]));
+                    unchecked = Some("msg.updater_attest_not_logged_in");
                 } else {
                     self.tail_to_stderr(&out, 3);
                     return self.fail(
@@ -3141,7 +3346,18 @@ impl U<'_> {
                     );
                 }
             } else {
-                self.say(&self.m("msg.updater_attest_no_gh", &[]));
+                unchecked = Some("msg.updater_attest_no_gh");
+            }
+            if let Some(key) = unchecked {
+                if self.c.require_attest {
+                    return self.fail(
+                        "msg.updater_attest_required",
+                        &[("asset", &asset), ("repo", &self.c.repo.clone())],
+                    );
+                }
+                let line = self.m(key, &[("asset", &asset)]);
+                self.say(&line);
+                crate::util::say(&line);
             }
             if channel == self.c.ch_dev
                 && self.fetch(&dl(&self.c.commit_asset), &self.tmp.join("COMMIT"))
@@ -3827,14 +4043,20 @@ impl U<'_> {
                 ("per_page", &self.c.per_page.to_string()),
             ],
         );
-        if !self.fetch(&url, &list) {
+        if let Err(why) = self.fetch_releases(&url, &list, &prefix) {
+            let key = match why {
+                Why::Offline => "msg.updater_offline",
+                Why::RateLimited(_) => "msg.updater_rate_limited",
+                Why::Http | Why::Other => "msg.updater_cannot_reach",
+            };
             let what = self.m(
-                "msg.updater_cannot_reach",
+                key,
                 &[
                     ("api", &self.c.api_base.clone()),
                     ("repo", &self.c.repo.clone()),
                     ("channel", &channel),
                     ("unchanged", ""),
+                    ("reset", ""),
                 ],
             );
             out(
