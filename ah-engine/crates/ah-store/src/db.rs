@@ -569,10 +569,9 @@ impl Drop for Db {
 /// queue is empty.
 fn writer_supervised(mut conn: Connection, rx: Receiver<Job>, mem: Arc<Mem>, window: Duration) {
     let mut panics = 0_u64;
-    let mut gate = LogGate::default(); // kept across a restart, so a panic loop cannot reset the limit
+    let mut gate = CommitGates::default(); // kept across a restart, so a panic loop cannot reset the limit
     loop {
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writer(&mut conn, &rx, &mem, window, &mut gate)));
-        if r.is_ok() {
+        if run_writer_guarded(&mem, || writer(&mut conn, &rx, &mem, window, &mut gate)) {
             return;
         }
         panics += 1;
@@ -597,7 +596,17 @@ fn writer_supervised(mut conn: Connection, rx: Receiver<Job>, mem: Arc<Mem>, win
     }
 }
 
-fn writer(conn: &mut Connection, rx: &Receiver<Job>, mem: &Mem, window: Duration, gate: &mut LogGate) {
+/// Run the writer body; true when it ended normally. A panic ends the commit it was in the middle of, so `commit_started` is cleared:
+/// left set, the watchdog would report that commit as overdue for as long as the restarted writer is idle.
+fn run_writer_guarded(mem: &Mem, body: impl FnOnce()) -> bool {
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_ok();
+    if !ended {
+        mem.commit_started.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+    ended
+}
+
+fn writer(conn: &mut Connection, rx: &Receiver<Job>, mem: &Mem, window: Duration, gate: &mut CommitGates) {
     let max = defaults::num("storage.batch_max") as usize;
     while let Ok(first) = rx.recv() {
         let mut batch = vec![first];
@@ -631,6 +640,14 @@ struct LogGate {
     held_back: u64,
 }
 
+/// The two kinds of commit line, each with its own gate: a flood of slow commits must not hold back the line for a failed one (the
+/// failure is the line the crash-loop rule and the owner need), nor the other way round.
+#[derive(Default)]
+struct CommitGates {
+    slow: LogGate,
+    failed: LogGate,
+}
+
 impl LogGate {
     /// `Some(held back since the last line)` when a line may be written now, `None` when it is held back.
     fn admit(&mut self, now: Instant, interval: Duration) -> Option<u64> {
@@ -646,7 +663,7 @@ impl LogGate {
 /// The slow-commit and failed-commit log line (`storage.slow_commit_ms`): the operation kinds and their counts, the batch size, the
 /// phase times and the error codes. Kinds and codes only, never a write's content. At most one line per
 /// `storage.slow_commit_log_interval_ms`; the line says how many it held back.
-fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Result<(), DbError>, ph: &Phases, total: Duration, gate: &mut LogGate) {
+fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Result<(), DbError>, ph: &Phases, total: Duration, gates: &mut CommitGates) {
     let slow = defaults::millis("storage.slow_commit_ms");
     // a write a store rule refuses (a cap, an unknown verb) is a normal answer; only an error of the database itself is a failure
     let broke = |r: &&Result<String, DbError>| r.as_ref().is_err_and(|e| !matches!(e, DbError::Rejected(_)));
@@ -654,6 +671,7 @@ fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Resu
     if (slow.is_zero() || total < slow) && outcome.is_ok() && failed == 0 {
         return;
     }
+    let gate = if outcome.is_err() || failed > 0 { &mut gates.failed } else { &mut gates.slow };
     let Some(held_back) = gate.admit(Instant::now(), defaults::millis("storage.slow_commit_log_interval_ms")) else { return };
     let mut kinds: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for j in batch {
@@ -688,7 +706,7 @@ fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Resu
 }
 
 /// Apply a batch in one transaction, each job in its own savepoint; a failed commit fails every job in it.
-fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem, gate: &mut LogGate) {
+fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem, gate: &mut CommitGates) {
     let started = Instant::now();
     mem.commit_started.store(crate::health::now_ms().max(1), std::sync::atomic::Ordering::SeqCst);
     let mut phases = Phases::default();
@@ -1110,17 +1128,46 @@ mod tests {
         let batch = some_batch();
         let results = vec![Err(DbError::Busy)];
         let outcome = Err(DbError::Busy);
-        let mut gate = LogGate::default();
+        let mut gates = CommitGates::default();
         for _ in 0..1500 {
-            log_commit(&batch, &results, &outcome, &Phases::default(), Duration::from_millis(900), &mut gate);
+            log_commit(&batch, &results, &outcome, &Phases::default(), Duration::from_millis(900), &mut gates);
         }
         let mine: Vec<_> = commit_lines(since).into_iter().filter(|l| l.code == "db_busy").collect();
         assert_eq!(mine.len(), 1, "one line for the whole flood: {mine:?}");
         assert!(crate::health::events().iter().any(|e| e.ts >= since && e.kind == "watchdog" && e.detail.contains("older line")), "the watchdog line survives");
-        assert_eq!(gate.held_back, 1499, "the rest are counted");
+        assert_eq!(gates.failed.held_back, 1499, "the rest are counted");
         // the next line after the interval carries that count
-        let mut g = LogGate { last: gate.last.map(|t| t - Duration::from_secs(3600)), held_back: gate.held_back };
+        let mut g = LogGate { last: gates.failed.last.map(|t| t - Duration::from_secs(3600)), held_back: gates.failed.held_back };
         assert_eq!(g.admit(Instant::now(), defaults::millis("storage.slow_commit_log_interval_ms")), Some(1499));
+    }
+
+    /// A flood of slow commits must not hold back the line for a failed one: each kind has its own gate.
+    #[test]
+    fn a_slow_commit_flood_does_not_hold_back_a_failed_commit_line() {
+        let _d = TempDir::new("gates");
+        let since = start_log();
+        let batch = some_batch();
+        let mut gates = CommitGates::default();
+        for _ in 0..50 {
+            log_commit(&batch, &[Ok(String::new())], &Ok(()), &Phases::default(), Duration::from_secs(60), &mut gates);
+        }
+        log_commit(&batch, &[Err(DbError::Busy)], &Err(DbError::Busy), &Phases::default(), Duration::ZERO, &mut gates);
+        let lines = commit_lines(since);
+        assert!(lines.iter().any(|l| l.code == "db_busy"), "the failed commit is logged after a slow flood: {lines:?}");
+        assert_eq!(gates.slow.held_back, 49, "the slow flood is gated on its own");
+        assert_eq!(gates.failed.held_back, 0);
+    }
+
+    /// A panic in the writer ends the commit it was in: the overdue-commit stamp is cleared, and a normal end leaves it alone.
+    #[test]
+    fn a_writer_panic_clears_the_commit_stamp() {
+        let mem = Mem::new();
+        mem.commit_started.store(5_000, std::sync::atomic::Ordering::SeqCst);
+        assert!(run_writer_guarded(&mem, || {}), "a normal end");
+        assert_eq!(mem.commit_started.load(std::sync::atomic::Ordering::SeqCst), 5_000, "a normal end leaves the stamp");
+        assert!(!run_writer_guarded(&mem, || panic!("writer died")), "a panic");
+        assert_eq!(mem.commit_started.load(std::sync::atomic::Ordering::SeqCst), 0, "the stamp is cleared");
+        assert_eq!(mem.overdue_commit(1_000_000, 10), None, "no commit is reported overdue");
     }
 
     /// The first failed write named in the line is chosen by the rule that counts failures: a refused write is not one.
@@ -1130,8 +1177,8 @@ mod tests {
         let since = start_log();
         let batch = vec![Job { op: Op::Impact(ev("block")), reply: None }, Job { op: Op::Impact(ev("block")), reply: None }];
         let results = vec![Err(DbError::Rejected(StoreError::TooManyKeys)), Err(DbError::Sql("x".into()))];
-        let mut gate = LogGate::default();
-        log_commit(&batch, &results, &Ok(()), &Phases::default(), Duration::ZERO, &mut gate);
+        let mut gates = CommitGates::default();
+        log_commit(&batch, &results, &Ok(()), &Phases::default(), Duration::ZERO, &mut gates);
         let l = commit_lines(since).into_iter().find(|l| l.detail.contains("1 failed")).expect("the line");
         assert!(l.detail.contains("(db_sql, sqlite none)"), "{}", l.detail);
     }

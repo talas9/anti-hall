@@ -17301,6 +17301,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.log_crash_context` | Log detail when a daemon is found dead without a clean exit. Placeholders: {pid}, {summary} (the one-line crash summary; the full report is in last-crash.json). |
 | `msg.log_crashloop_new_binary` | Log detail when a crash-loop cooldown ends because the binary was replaced. Placeholder: {sha}. |
 | `msg.log_crashloop_rollback` | Log detail added when a crash-loop trip also requested a roll-back. |
+| `msg.log_crashloop_stamp_unrepaired` | Log detail when the crash-loop stamp is further out than the cooldown can run and the cut-back value could not be written, so it stays too far out (calls still use the cooldown). Placeholder: {err}. |
 | `msg.log_daemon_killed` | Log detail when the daemon was killed by a signal while starting. |
 | `msg.log_daemon_path` | Detail of the daemon.path_log_kind event at start-up (GH #930): the directories appended to PATH. Placeholders: dirs (the appended directories, joined by the PATH separator), seeded (msg.log_daemon_path_seeded when PATH was unset and daemon.path_unset_default was seeded first, else empty). |
 | `msg.log_daemon_path_seeded` | Suffix of msg.log_daemon_path when the daemon inherited no PATH and seeded daemon.path_unset_default before appending. Placeholder: default. |

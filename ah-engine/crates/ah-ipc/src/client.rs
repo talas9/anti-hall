@@ -2244,6 +2244,24 @@ mod tests {
         assert!(health::crashloop_remaining().is_some_and(|l| l <= cooldown));
     }
 
+    /// A stamp too far out that cannot be cut back (the state directory refuses writes) still gives the bounded cooldown, and the event
+    /// log says the stamp could not be repaired.
+    #[test]
+    fn a_far_future_crash_loop_stamp_that_cannot_be_written_back_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let st = KickState::new("unrepaired");
+        let cooldown = defaults::secs("client.crash_cooldown_s");
+        health::log_event("test", "seed", "creates the log and its lock before the directory is closed");
+        let far = (health::now_ms() + 100 * 86_400_000).to_string();
+        std::fs::write(st.dir.join("crashloop.until"), &far).unwrap();
+        std::fs::set_permissions(&st.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let left = crashloop_left(cooldown);
+        std::fs::set_permissions(&st.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(left, Some(cooldown), "the call is bounded by the cooldown");
+        assert_eq!(std::fs::read_to_string(st.dir.join("crashloop.until")).unwrap(), far, "the stamp could not be written back");
+        assert!(health::events().iter().any(|e| e.code == "crashloop_stamp_unrepaired"), "the unrepaired stamp is logged: {:?}", health::events());
+    }
+
     #[test]
     fn repeated_accepted_asks_are_never_spawn_attempts_so_they_never_trip_the_crash_loop_or_a_rollback() {
         let st = KickState::new("rate");

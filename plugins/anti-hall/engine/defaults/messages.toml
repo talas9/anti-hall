@@ -58,6 +58,10 @@ value = "roll-back to the known-good binary requested"
 doc = "Log detail when a crash-loop cooldown ends because the binary was replaced. Placeholder: {sha}."
 value = "binary replaced ({sha}); respawning allowed again"
 
+[msg.log_crashloop_stamp_unrepaired]
+doc = "Log detail when the crash-loop stamp is further out than the cooldown can run and the cut-back value could not be written, so it stays too far out (calls still use the cooldown). Placeholder: {err}."
+value = "crash-loop stamp is past the cooldown and could not be repaired: {err}"
+
 
 [msg.reason_breaker]
 doc = "Recorded reason when the client breaker opens. Placeholders: {n}, {secs}, {why}."

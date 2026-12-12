@@ -876,10 +876,14 @@ fn halted(key: &str) -> Option<Duration> {
 }
 
 fn halt(key: &str, cooldown: Duration) {
-    if let Err(e) = crate::atomic::write(state_file(key), (now_ms() + cooldown.as_millis() as u64).to_string()) {
+    if let Err(e) = write_halt(key, cooldown) {
         // a cooldown that was not written does not hold: the loop it was meant to stop would go on
         log_event_or_stderr("health", "halt_write_failed", &format!("{key}: {e}"));
     }
+}
+
+fn write_halt(key: &str, cooldown: Duration) -> std::io::Result<()> {
+    crate::atomic::write(state_file(key), (now_ms() + cooldown.as_millis() as u64).to_string())
 }
 
 /// Time left in a crash-loop cooldown, if one is active.
@@ -899,7 +903,16 @@ pub fn crashloop_remaining_within(cooldown: Duration) -> Option<Duration> {
     if left <= cooldown {
         return Some(left);
     }
-    halt("crashloop_until", cooldown);
+    // read the stamp again before writing the cut-back value: a reset, a replaced binary or another client's repair may have ended or
+    // fixed the cooldown since the first read, and the value written from the first read would bring a cleared latch back
+    let left = crashloop_remaining()?;
+    if left <= cooldown {
+        return Some(left);
+    }
+    if let Err(e) = write_halt("crashloop_until", cooldown) {
+        // the caller still uses the cooldown (this call is bounded), but the stamp stays too far out: say so
+        log_event_or_stderr("health", "crashloop_stamp_unrepaired", &defaults::render("msg.log_crashloop_stamp_unrepaired", &[("err", &e)]));
+    }
     Some(cooldown)
 }
 

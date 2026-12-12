@@ -1,6 +1,2432 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+wake_watch.toml	25538	241b18ed3df7d3f1fcbfe3efc96617967f79d3d5007d6c822204fd8c0126d4ce
+# ah-engine shipped defaults for the DevSwarm idle-wake Monitor (`ah-engine devswarm wake-watch [--auto]`, `src/wakew/`), the
+# engine's port of `companion/lib/devswarm-wake-watch.js`. Format: see the header of engine.toml.
+#
+# The event lines (`line_*`) are what the host's Monitor delivers to the session, one per stdout line: they are the Node
+# watcher's own, word for word, because the parity test compares the two watchers' output byte for byte. A `{name}` in a text
+# is filled in at run time. The diagnostics (`diag_*`) go to stderr and end in their own newline.
+
+[wake_watch.verb]
+doc = "The `ah-engine devswarm` verb that runs the idle-wake Monitor."
+value = "wake-watch"
+
+[wake_watch.flag_auto]
+doc = "The option the plugin's monitor entry passes: the harness started the watcher at session start, so the expected refusals (not a DevSwarm session, switched off) print nothing."
+value = "--auto"
+
+# ---- settings ----------------------------------------------------------------------------------------------------------------
+
+[wake_watch.set_enabled]
+doc = "The setting devswarm.wakeWatch: off refuses to arm (the cron wake fallback is unaffected)."
+value = { section = "devswarm", key = "wakeWatch", type = "boolean", option = "devswarm_wake_watch", default = true }
+
+[wake_watch.set_idle_skip]
+doc = "The setting devswarm.wakeWatchIdleSkip: a Primary with no live child workspace need not arm (Node prints its one idle line)."
+value = { section = "devswarm", key = "wakeWatchIdleSkip", type = "boolean", env = "ANTIHALL_DEVSWARM_WAKE_WATCH_IDLE_SKIP", option = "devswarm_wake_watch_idle_skip", default = true }
+
+[wake_watch.set_archived_stop]
+doc = "The setting devswarm.archivedChildStop: an archived child's watcher stays alive but silent."
+value = { section = "devswarm", key = "archivedChildStop", type = "boolean", env = "ANTIHALL_DEVSWARM_ARCHIVED_CHILD_STOP", option = "devswarm_archived_child_stop", default = true }
+
+[wake_watch.set_poll_ms]
+doc = "The setting devswarm.wakeWatchPollMs: the tick of the watcher in milliseconds (lock heartbeat, parent check, stale-build check, reads). A change of a watched file wakes the tick early."
+value = { section = "devswarm", key = "wakeWatchPollMs", type = "number", min = 250, max = 60000, default = 2000, env = "ANTIHALL_DEVSWARM_WAKE_WATCH_POLL_MS" }
+
+[wake_watch.set_coalesce]
+doc = "The setting devswarm.wakeWatchCoalesce (default on; GH #884): one wake per state change, not one per message. While a child workspace has read none of its direct mail since its last wake (its summary row's unread count is at least the count at that wake plus what arrived since), new mesh-direct mail does not print another wake line; the cursor still moves and the held wake is counted (wake_watch_coalesced). Reading anything ends the hold; mail still unread when devswarm.wakeWatchRewakeMs has passed wakes the workspace once more. Off: every new message wakes. Claude and Codex (the watcher is host-neutral)."
+value = { section = "devswarm", key = "wakeWatchCoalesce", type = "boolean", env = "ANTIHALL_DEVSWARM_WAKE_WATCH_COALESCE", default = true }
+
+[wake_watch.set_rewake_ms]
+doc = "The setting devswarm.wakeWatchRewakeMs: how long after a wake held mail waits before a child that still has not drained is woken again, with or without further mail (milliseconds; 0 wakes on every message)."
+value = { section = "devswarm", key = "wakeWatchRewakeMs", type = "number", min = 0, default = 600000, env = "ANTIHALL_DEVSWARM_WAKE_WATCH_REWAKE_MS" }
+
+[wake_watch.set_window_ms]
+doc = "The setting devswarm.wakeWatchWindowMs (GH #845 phase 2): the coalesce window of the wake-watch in milliseconds. The first new-mail edge (direct or broadcast) opens it; nothing prints and no cursor or watermark moves until it closes, then ONE wake line covers every channel that is due. Mail the workspace read inside the window prints nothing. 0 wakes at once, as before. The tick is shortened to the window's end while one is open."
+value = { section = "devswarm", key = "wakeWatchWindowMs", type = "number", min = 0, max = 60000, default = 4000, env = "ANTIHALL_DEVSWARM_WAKE_WATCH_WINDOW_MS" }
+
+[wake_watch.window_roles]
+doc = "The watcher roles the coalesce window applies to (wake_watch.role_primary, wake_watch.role_child). The Primary is not windowed: its summary row carries no unread count, so a line for mail it already read inside the window could not be told from a wake it still needs."
+value = ["child"]
+
+[wake_watch.coalesce_roles]
+doc = "The watcher roles wake coalescing applies to (wake_watch.role_primary, wake_watch.role_child). The Primary's own mail is not coalesced: it is the coordinator."
+value = ["child"]
+
+[wake_watch.field_direct_unread]
+doc = "The member of a workspace's summary row that counts its unread direct mail (wake coalescing: 0 means the workspace drained what it was woken for)."
+value = "directUnread"
+
+[metric.wake_watch_coalesced]
+doc = "New-mail wake lines the wake-watch held back because the workspace had not read the mail of its previous wake yet (GH #884, devswarm.wakeWatchCoalesce), by watcher role. Each is a woken turn not spent."
+value = { kind = "counter", unit = "wakes", labels = ["role"] }
+
+[wake_watch.poll_min_ms]
+doc = "Floor of the tick in milliseconds."
+value = 250
+
+[wake_watch.poll_max_ms]
+doc = "Ceiling of the tick in milliseconds."
+value = 60000
+
+[wake_watch.error_tolerance]
+doc = "Consecutive failed ticks that stay silent; the next one prints an error line."
+value = 3
+
+[wake_watch.error_backoff_ms]
+doc = "Waits between repeated error lines, in milliseconds: the first repeat, the second, then the last one forever."
+value = [60000, 300000, 1800000]
+
+[wake_watch.archived_recheck_ms]
+doc = "How often a child watcher asks again whether its own workspace is archived (it reads the app database), in milliseconds."
+value = 120000
+
+[wake_watch.archived_recheck_floor_ms]
+doc = "Smallest accepted value of the archived re-check override."
+value = 100
+
+[wake_watch.env_archived_recheck]
+doc = "Test knob: overrides the archived re-check interval (milliseconds)."
+value = "ANTIHALL_DEVSWARM_WAKE_WATCH_ARCHIVED_RECHECK_MS"
+
+[wake_watch.env_handoff]
+doc = "Set by a watcher that hands over to a newer build: the version it handed over to, so a chain of handoffs only ever moves forward."
+value = "ANTIHALL_WAKE_WATCH_HANDED_OFF"
+
+[wake_watch.env_source_branch]
+doc = "The variable whose non-blank value marks a DevSwarm child workspace."
+value = "DEVSWARM_SOURCE_BRANCH"
+
+[wake_watch.session_env]
+doc = "The variables that name the session that armed the watcher, in order; the first non-empty one is stamped into the lock."
+value = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIHALL_SESSION_ID"]
+
+# ---- the lock ----------------------------------------------------------------------------------------------------------------
+
+[wake_watch.lock_stale_ms]
+doc = "A watcher lock not re-stamped for this long is taken over, whoever holds it (a healthy watcher re-stamps every tick; a hung one does not), in milliseconds."
+value = 120000
+
+[wake_watch.lock_wait_ms]
+doc = "How long to keep retrying a lock another watcher holds, in milliseconds (0: refuse at once)."
+value = 0
+
+[wake_watch.lock_step_ms]
+doc = "The pause between retries, in milliseconds."
+value = 5
+
+[wake_watch.lock_reclaim_stale_ms]
+doc = "A takeover marker older than this is taken over, in milliseconds."
+value = 5000
+
+[wake_watch.lock_release_tries]
+doc = "How many times a release tries to take the takeover marker."
+value = 5
+
+[wake_watch.lock_release_step_ms]
+doc = "The pause between those tries, in milliseconds."
+value = 10
+
+[wake_watch.lock_boot_slop_s]
+doc = "Two boot times closer than this many seconds are the same boot."
+value = 5
+
+[wake_watch.lock_prefix]
+doc = "Start of the watcher lock's file name (followed by the workspace id)."
+value = "wake-watch-"
+
+[wake_watch.lock_suffix]
+doc = "End of the watcher lock's file name."
+value = ".lock"
+
+[wake_watch.field_version]
+doc = "The lock record field that names the plugin build holding the lock."
+value = "version"
+
+[wake_watch.field_session]
+doc = "The lock record field that names the session that armed the watcher."
+value = "sessionId"
+
+# ---- files -------------------------------------------------------------------------------------------------------------------
+
+[wake_watch.dir_summaries]
+doc = "The directory of the projects' derived summaries, under the DevSwarm state directory."
+value = "summaries"
+
+[wake_watch.dir_wake]
+doc = "The directory of the watchers' private cursors, under the DevSwarm state directory."
+value = "wake"
+
+[wake_watch.dir_inbox]
+doc = "The directory of the children's durable inboxes, under the DevSwarm state directory."
+value = "inbox"
+
+[wake_watch.dir_archive_ignore]
+doc = "The directory of the owner's per-workspace archive-ignore markers, under the DevSwarm state directory."
+value = "archive-ignore"
+
+[wake_watch.inbox_suffix]
+doc = "End of an inbox file's name."
+value = ".ndjson"
+
+[wake_watch.seen_suffix]
+doc = "End of a watcher cursor file's name."
+value = ".seen"
+
+[wake_watch.json_suffix]
+doc = "End of a JSON state file's name."
+value = ".json"
+
+[wake_watch.tmp_suffix]
+doc = "End of the temporary file a cursor is written to before the rename."
+value = ".tmp"
+
+[wake_watch.active_cache_file]
+doc = "The supervisor's cache of the hivecontrol active list, under the DevSwarm state directory (isAppArchived reads it for a worktree under the app's repos root that the app database has no opinion on)."
+value = "hivecontrol-active.json"
+
+[wake_watch.env_active_max_age]
+doc = "The variable that overrides how old the active-list cache may be and still be believed (a positive integer, milliseconds)."
+value = "ANTIHALL_DEVSWARM_ARCHIVED_CACHE_MAX_AGE_MS"
+
+[wake_watch.active_max_age_mult]
+doc = "How many reconcile-sweep intervals old the active-list cache may be and still be believed (one missed sweep is tolerated, two is not)."
+value = 2
+
+[wake_watch.sweep_fallback_ms]
+doc = "The reconcile-sweep interval the cache age bound uses when the setting is no positive number: 15 minutes."
+value = 900000
+
+[wake_watch.set_archived_grace_ms]
+doc = "The setting devswarm.archivedGraceMs: how much newer than a child's descriptor the active-list snapshot must be before the child's absence from it reads as archived (milliseconds)."
+value = { section = "devswarm", key = "archivedGraceMs", type = "number", min = 0, default = 600000, env = "ANTIHALL_DEVSWARM_ARCHIVED_GRACE_MS" }
+
+[wake_watch.manifest_rel]
+doc = "The plugin manifest that names the build the watcher runs, relative to the plugin root."
+value = ".claude-plugin/plugin.json"
+
+[wake_watch.plugins_rel]
+doc = "The harness's plugins directory, relative to the home: its cache, registry and marketplace records."
+value = ".claude/plugins"
+
+[wake_watch.cache_dir]
+doc = "The cache directory under the plugins directory (one directory per marketplace, plugin and version)."
+value = "cache"
+
+[wake_watch.installed_file]
+doc = "The harness registry of installed plugins, under the plugins directory."
+value = "installed_plugins.json"
+
+[wake_watch.registry_plugins_field]
+doc = "The registry member that maps `<plugin>@<marketplace>` to its install records."
+value = "plugins"
+
+[wake_watch.known_marketplaces_file]
+doc = "The harness record of registered marketplaces, under the plugins directory."
+value = "known_marketplaces.json"
+
+[wake_watch.install_location_field]
+doc = "The member of a registered marketplace that names the directory it lives in."
+value = "installLocation"
+
+[wake_watch.marketplace_plugin_rel]
+doc = "Where a marketplace keeps the plugin, relative to the marketplace directory: the manifest of the newest source build is read there."
+value = "plugins/anti-hall"
+
+[wake_watch.manifest_name_field]
+doc = "The manifest member that names the plugin (the first half of the install key)."
+value = "name"
+
+[wake_watch.key_sep]
+doc = "Between plugin and marketplace in an install key (`plugin@marketplace`)."
+value = "@"
+
+[wake_watch.install_key_prefix]
+doc = "The start of every anti-hall install key in the registry and in `enabledPlugins` (`anti-hall@<marketplace>`): the registered installs the enabled one is chosen from."
+value = "anti-hall@"
+
+[wake_watch.install_fallback_key]
+doc = "The install key used when no registered anti-hall install is enabled in the user's settings."
+value = "anti-hall@anti-hall"
+
+[wake_watch.user_settings_rel]
+doc = "The user's harness settings file, relative to the home: it says which installs are enabled."
+value = ".claude/settings.json"
+
+[wake_watch.enabled_plugins_field]
+doc = "The settings member that maps an install key to whether it is enabled."
+value = "enabledPlugins"
+
+[wake_watch.repos_root_re]
+doc = "Regex source: a worktree under the DevSwarm repos root, the only kind the supervisor's active list can call archived."
+value = '[\\/]\.devswarm[\\/]repos[\\/]'
+
+[wake_watch.replacement_escape]
+doc = "The JSON escape a lone surrogate escape is rewritten to before parsing (the strict parser refuses it, JavaScript reads it)."
+value = '�'
+
+[wake_watch.seen_owned_keys]
+doc = "The members of a cursor file this build owns and always rewrites; any other member (a newer build's) is carried through untouched."
+value = ["lastTotal", "lastTotal2", "lastBroadcastUnread", "lastBroadcastWakeSeq", "lastBroadcastWakePending", "seenVersion", "meshTotal", "ndjsonTotal"]
+
+[wake_watch.seen_key_bc_pending]
+doc = "The cursor-file member that keeps the unread broadcast count the last wake announced (GH #1306): a re-armed watcher prints its arm line for pending broadcast mail only when more wake the workspace than this."
+value = "lastBroadcastWakePending"
+
+[wake_watch.field_broadcast]
+doc = "The summary member that counts the unread broadcasts of others (heartbeats and the workspace's own sends excluded): the legacy broadcast channel, read only when the row has no wake_watch.field_broadcast_seq (a writer that predates GH #845)."
+value = "broadcastUnreadFromOthers"
+
+[wake_watch.field_broadcast_seq]
+doc = "The summary member the broadcast channel wakes on (GH #845): the highest seq among the workspace's unread broadcasts that wake it, or null. A line is printed when it passes the saved watermark (lastBroadcastWakeSeq), which never goes down."
+value = "broadcastWakeSeq"
+
+[wake_watch.field_broadcast_pending]
+doc = "The summary member counting the workspace's unread broadcasts that wake it: a watcher with no saved watermark wakes once when it is above 0 instead of seeding it away."
+value = "broadcastWakePending"
+
+[wake_watch.field_broadcast_cursor]
+doc = "The summary member holding the workspace's broadcast cursor: an ack that moves it while wake-eligible broadcasts stay unread wakes the workspace again (re-review N-3)."
+value = "broadcastWakeCursor"
+
+[wake_watch.field_broadcast_head]
+doc = "The summary member holding the newest broadcast seq of the store (GH #845 P2-10): a saved watermark above it means the store was recreated or re-homed, so the watcher drops the watermark and reconciles."
+value = "broadcastWakeHead"
+
+[wake_watch.seen_version]
+doc = "The `seenVersion` this build writes into the cursor file; a file below it has no broadcast watermark yet and is reconciled from field_broadcast_pending."
+value = 2
+min = 1
+max = 1000
+
+# ---- words -------------------------------------------------------------------------------------------------------------------
+
+[wake_watch.role_primary]
+doc = "The role word of a Primary in the lines."
+value = "primary"
+
+[wake_watch.role_child]
+doc = "The role word of a child workspace in the lines."
+value = "child"
+
+[wake_watch.word_unknown]
+doc = "Said where a role, id or version is not known."
+value = "unknown"
+
+[wake_watch.word_unknown_error]
+doc = "Said where a failed read gave no reason."
+value = "unknown read error"
+
+[wake_watch.word_unavailable]
+doc = "Said where the session of a lock holder is not recorded."
+value = "unavailable"
+
+[wake_watch.label_sep]
+doc = "Between a channel label and the word after it."
+value = " "
+
+[wake_watch.label_ndjson]
+doc = "Label of the child's durable-inbox channel when two channels are watched."
+value = "ndjson"
+
+[wake_watch.label_mesh_direct]
+doc = "Label of the child's mesh-direct channel."
+value = "mesh-direct"
+
+[wake_watch.label_broadcast]
+doc = "Label of the broadcast channel."
+value = "broadcast"
+
+[wake_watch.reason_not_devswarm]
+doc = "Refusal reason (closed vocabulary): the session is not a DevSwarm session."
+value = "not-a-devswarm-session"
+
+[wake_watch.reason_identity]
+doc = "Refusal reason (closed vocabulary): no DevSwarm identity could be resolved."
+value = "identity-unresolved"
+
+[wake_watch.reason_lock_held]
+doc = "Refusal reason (closed vocabulary): another watcher holds the lock."
+value = "lock-held"
+
+[wake_watch.reason_disabled]
+doc = "Refusal reason (closed vocabulary): switched off by devswarm.wakeWatch."
+value = "disabled-by-settings"
+
+[wake_watch.err_unresolvable]
+doc = "Read error: the repo identity needed to find the summary could not be resolved."
+value = "unresolvable-repo-identity"
+
+[wake_watch.err_prefix_mesh]
+doc = "Start of a read error of the mesh-direct channel."
+value = "mesh-direct: "
+
+[wake_watch.err_prefix_broadcast]
+doc = "Start of a read error of the broadcast channel when it is the only failing one."
+value = "broadcast: "
+
+[wake_watch.err_sep_broadcast]
+doc = "Between the direct channels' read error and the broadcast channel's, when both failed."
+value = "; broadcast: "
+
+# ---- lines (stdout: one event per line) --------------------------------------------------------------------------------------
+
+[wake_watch.line_arm]
+doc = "Printed once, on the first tick: proof that the watcher is alive, so later silence means nothing new. {role} {id}."
+value = "[wake-watch] armed: watching {role} {id} for new direct mesh mail and new mesh broadcasts (read-only, poll-based)."
+
+[wake_watch.line_refused]
+doc = "Printed when the watcher declines to arm (a model-armed watcher always; an auto-started one only for an anomaly). {reason} is one of the closed reasons."
+value = "[wake-watch] REFUSED TO ARM: {reason}"
+
+[wake_watch.line_wake]
+doc = "New mail. {role} {id} {label} (a channel word and a space, or nothing) {prev} {total} {delta}."
+value = "[wake-watch] new mesh mail for {role} {id}: {label}direct total {prev} -> {total} (+{delta}). Drain your own inbox on your next turn."
+
+[wake_watch.line_dual]
+doc = "New mail on both of a child's channels in the same tick (one line, not two). {role} {id} {prev} {total} {delta} {prev2} {total2} {delta2}."
+value = "[wake-watch] new mesh mail for {role} {id}: ndjson total {prev} -> {total} (+{delta}), mesh-direct total {prev2} -> {total2} (+{delta2}). Drain your own inbox on your next turn."
+
+[wake_watch.line_error]
+doc = "A read has failed more often than the tolerance; repeated on a back-off. {role} {id} {n} {err}."
+value = "[wake-watch] ERROR watching {role} {id}: {n} consecutive read failures ({err}). Watcher still alive; will keep retrying."
+
+[wake_watch.line_stale]
+doc = "A newer build is installed and its watcher script exists, but the watcher may not hand over: the re-arm instruction, then exit. {role} {id} {own} {newest} {script}."
+value = "[wake-watch] STALE BUILD: this watcher for {role} {id} is running anti-hall {own}, but {newest} is registered/cached. Re-arm with `{script}` (Monitor tool with timeout_ms 1800000, plus persistent: true if supported; re-arm on the tool's final/expired event) to pick it up. Exiting now — never running on as a silent stale watcher."
+
+[wake_watch.line_update_registered]
+doc = "A newer version is registered but not yet copied into the cache: say so once and keep running. {role} {id} {own} {newest}."
+value = "[wake-watch] update available: anti-hall {newest} is registered, but no cache directory for it exists on disk yet (this watcher for {role} {id} stays on {own}). Not exiting — nothing to re-arm against yet; this will be re-checked on the next update sync."
+
+[wake_watch.line_update_unregistered]
+doc = "A newer version is only seen in the marketplace clone: it needs the update skill first. {role} {id} {own} {newest}."
+value = "[wake-watch] update available: anti-hall {newest} is newer (seen via the marketplace clone) but is not registered with the harness and has no cache directory yet (this watcher for {role} {id} stays on {own}). Not exiting; run /anti-hall:update to sync the cache and register it with the harness, then /reload-plugins — this will be re-checked on the next update sync."
+
+[wake_watch.line_handoff]
+doc = "The watcher handed over to a newer build's watcher (its output continues on the same stream). {newest}."
+value = "[wake-watch] handed off to {newest}"
+
+[wake_watch.handoff_cached_only]
+doc = "Added to the handoff line when the harness registry still names an older build. {still}."
+value = " (cached only: {still}, so this session's hooks are unchanged until the plugin update is registered and plugins are reloaded)"
+
+[wake_watch.handoff_still_registers]
+doc = "Part of the cached-only note: the registry's version. {version}."
+value = "the harness still registers {version}"
+
+[wake_watch.handoff_not_registered]
+doc = "Part of the cached-only note when the registry names no version."
+value = "the harness has not registered it"
+
+# ---- diagnostics (stderr) ----------------------------------------------------------------------------------------------------
+
+[wake_watch.line_parent_gone]
+doc = "Printed on stderr when the process that started the watcher is gone."
+value = "[wake-watch] parent gone — exiting"
+
+[wake_watch.line_lock_lost]
+doc = "Printed on stderr when another watcher took the lock over. {reason}."
+value = "[wake-watch] LOCK LOST: {reason}"
+
+[wake_watch.diag_not_devswarm]
+doc = "Printed on stderr when the session shows no sign of DevSwarm."
+value = "[wake-watch] not a DevSwarm session; exiting quietly (not arming).\n"
+
+[wake_watch.diag_no_identity]
+doc = "Printed on stderr when DevSwarm is active but no identity resolves. {cwd}."
+value = "[wake-watch] could not resolve a DevSwarm identity for cwd={cwd}; exiting quietly.\n"
+
+[wake_watch.diag_lock_held]
+doc = "Printed on stderr when a live watcher already holds the lock. {role} {id} {pid} {age} {session} {acquired} {version}."
+value = "[wake-watch] another watcher already holds the lock for {role} {id} (holder pid={pid} age={age} session={session} acquired={acquired} version={version}); that watcher is live, this is expected — exiting quietly (not double-arming).\n"
+
+[wake_watch.diag_restamp_transient]
+doc = "Printed once on stderr when the lock could not be re-stamped for a transient reason."
+value = "[wake-watch] lock restamp failed transiently (not lock loss) - retrying next tick\n"
+
+[wake_watch.diag_restamp_stale]
+doc = "Printed on stderr when the lock could not be re-stamped for longer than it stays valid."
+value = "[wake-watch] lock restamp failed transiently for longer than the lock stale threshold - treating the lock as lost\n"
+
+[wake_watch.line_idle_skip]
+doc = "Printed once, then the watcher exits 0, when a Primary has no live child workspace (the idle-skip). One stdout line wakes the session, so it says what to do next."
+value = "[wake-watch] idle-skip: no live child workspaces - not arming. Arm this watcher again after you spawn a workspace; the mailbox tick stays your fallback wake path."
+
+[wake_watch.diag_no_home]
+doc = "Printed (stderr) when no home directory can be found; exit 1, as Node's uncaught `os.homedir()` failure does."
+value = "[wake-watch] no home directory; exiting.\n"
+
+[wake_watch.diag_no_cwd]
+doc = "Printed (stderr) when the working directory is gone; exit 1, as Node's uncaught `process.cwd()` failure does."
+value = "[wake-watch] the working directory is not readable; exiting.\n"
+
+
+[wake_watch.rebin_enabled]
+doc = "1: a watcher whose engine binary on disk was replaced (a deploy or an update) re-executes itself with the same arguments, so a fix takes effect without a manual re-arm. 0: it keeps running the binary it started from."
+value = 1
+
+[wake_watch.rebin_quiet]
+doc = "#968: 1 = a watcher restart caused by a binary replace (wake_watch.rebin_enabled) prints nothing on the Monitor stream: the restart line (wake_watch.line_rebin) and the successor's arm line go to the engine log (kind wake_watch), so a redeploy no longer wakes every idle session with nothing to act on; real events still print. 0 = both lines print, as before."
+value = 1
+
+[metric.wake_watch_rebin]
+doc = "#968: lines a binary-replace restart of the wake-watch sent to the engine log instead of the Monitor stream (wake_watch.rebin_quiet), by line: restart_quiet (the restart notice), arm_quiet (the successor's arm line)."
+value = { kind = "counter", unit = "lines", labels = ["line"] }
+
+[wake_watch.line_rebin]
+doc = "The watcher re-executed itself because its engine binary was replaced (its output continues on the same stream). {path}."
+value = "[wake-watch] engine binary replaced, restarting from {path}"
+
+[wake_watch.diag_rebin_failed]
+doc = "Printed (stderr) when the watcher could not re-execute the replaced binary; it ends (exit 1) and must be re-armed. {path}, {why}."
+value = "[wake-watch] cannot restart from the replaced binary {path}: {why}; re-arm the watcher.\n"
+
+[wake_watch.env_rebin]
+doc = "Environment variable a watcher sets (to the time, seconds since the epoch) on the successor it starts after its engine binary was replaced; the post-update check reads it to tell a watcher that already re-executed from one still on the old image."
+value = "AH_WAKE_WATCH_REBIN"
+|AH-END
+|AH-ENTRY-0
+web.toml	44467	5974c00ed6cf3c51244b88d32e2e6c0233603307a7662e3a345cb7e46f256f89
+# ah-engine shipped defaults for the Command Center web dashboard (`ah-engine web`, binary ah-web; GH #266). Format: see the
+# header of engine.toml. The dashboard is a local page: it binds to the loopback address only, on a random free port, behind a
+# per-session token (web.require_token = false drops the token; the Host and Origin checks stay on), and exits when nobody has used it for web.idle_exit_s. Nothing runs until `ah-engine web` is called.
+# `ah-web` reads this file itself (start-up and whenever the file changes); the engine reads the start-up keys.
+
+[web.enabled]
+doc = "Master switch: when false, `ah-engine web` prints web.msg_disabled and starts nothing."
+value = true
+
+[web.bind_host]
+doc = "The address the dashboard server binds to. Keep it a loopback address: the page can send agent messages."
+value = "127.0.0.1"
+
+[web.port_min]
+doc = "Lowest port tried when picking a random free port."
+value = 20000
+min = 1024
+max = 65535
+
+[web.port_max]
+doc = "Highest port tried when picking a random free port."
+value = 29999
+min = 1024
+max = 65535
+
+[web.bind_attempts]
+doc = "How many random ports are tried before the server gives up."
+value = 40
+min = 1
+
+[web.idle_exit_s]
+doc = "The server exits after this many seconds with no request and no open stream; 0 = never (a dashboard kept running as a service)."
+value = 300
+min = 0
+max = 3600
+
+[web.idle_check_s]
+doc = "How often the server checks whether it has been idle long enough to exit."
+value = 5
+min = 1
+
+[web.token_bytes]
+doc = "Random bytes in the per-session token (shown as twice as many hex digits)."
+value = 16
+min = 8
+
+[web.require_token]
+doc = "Whether the page and its API need the per-session token (the `?t=` address and the session cookie). true = the token is required (shipped default). false = no token is made or asked for, `ah-engine web` prints a plain address, and `/`, `/api/*`, `/static/*` and `/pkg/*` work without a cookie; the Host check (web.check_host) and the Origin check (web.check_origin) still apply. Read once when the server starts: `ah-engine config set web.require_token false` (the owner's override; the engine hands the effective value to the server) and restart it."
+value = true
+
+[web.check_host]
+doc = "Refuse a request whose Host header is not one of web.loopback_names (or web.bind_host) plus the bound port, with 421. This stops DNS rebinding, and applies whatever web.require_token says. Counted as web_request_rejected{reason=host}."
+value = true
+
+[web.check_origin]
+doc = "Refuse a state-changing request (any method but GET, HEAD, OPTIONS) that carries an Origin header, or without one a Referer, that is not this dashboard's own origin, with 403. This stops other web pages from posting to the dashboard, and applies whatever web.require_token says. A request with neither header (a command-line client) passes. Counted as web_request_rejected{reason=origin}."
+value = true
+
+[web.loopback_names]
+doc = "Host names the dashboard answers to, besides web.bind_host: the Host header and the Origin must name one of these plus the bound port."
+value = ["localhost", "[::1]"]
+
+[web.origin_scheme]
+doc = "The scheme of the dashboard's own origin (it is served over plain http on the loopback address)."
+value = "http"
+
+[web.msg_bad_origin]
+doc = "Sent with 403 when the Origin or Referer of a state-changing request is not the dashboard's own origin."
+value = "request refused: it did not come from the dashboard page"
+
+[web.rejected_counter]
+doc = "Counter kind a refused request (bad Host, bad Origin) is counted under in the shared counter journal; the reason is the name. Shows in `status` accounting."
+value = "web_request_rejected"
+
+[web.reject_reason_host]
+doc = "The reason name counted for a request refused by the Host check."
+value = "host"
+
+[web.reject_reason_origin]
+doc = "The reason name counted for a request refused by the Origin / Referer check."
+value = "origin"
+
+[web.counters_file]
+doc = "Name (in the state directory) of the shared counter journal the refusals are appended to. Keep it equal to diagnostics.counters_file."
+value = "obs-counters.log"
+
+[web.counters_lock_suffix]
+doc = "Suffix of the journal's lock file (the engine's paths.lock_suffix): the server takes the shared lock on it while it appends, as the engine's own writers do."
+value = ".lock"
+
+[web.cookie_name]
+doc = "Name of the session cookie the browser receives after it presents the token."
+value = "ah_web_session"
+
+[web.compat_msg]
+doc = "The sentence shown when the engine is older than the lowest version this dashboard works with. Placeholders: {web_version}, {required}, {actual}."
+value = "web {web_version} needs engine >= {required}, installed {actual} -> update the engine"
+
+[web.log_file]
+doc = "File (in the state directory the server was started with) it appends one line to for its start, every signal it receives and its exit with the reason, so a server that disappears says why. Rotated to `<name>.1` at web.log_max_bytes."
+value = "ah-web.log"
+
+[web.log_max_bytes]
+doc = "Size at which the server's log file is rotated (one old copy is kept)."
+value = 262144
+min = 4096
+
+[web.state_file]
+doc = "File (in the engine state directory) the server writes while it runs: pid, port, token and URL. Mode 0600."
+value = "web.json"
+
+[web.config_rel]
+doc = "This file's path relative to the plugin root; the engine hands it to the server, which reads it itself."
+value = "engine/defaults/web.toml"
+
+[web.static_dir]
+doc = "Directory of the page's own files (index, CSS), relative to the plugin root."
+value = "web/static"
+
+[web.pkg_dir]
+doc = "Directory of the compiled page (WASM and its loader), relative to the plugin root."
+value = "web/pkg"
+
+[web.index_file]
+doc = "The page served at /, inside web.static_dir."
+value = "index.html"
+
+[web.port]
+doc = "The port the dashboard listens on. When something else holds it, a random free port from web.port_min..web.port_max is used and printed."
+value = 47821
+min = 1024
+max = 65535
+
+[web.mode]
+doc = "The tier the page starts in: auto (full unless the browser asks for reduced motion), full, or lite (no animation, a lower rate, static styling). The header toggle changes it live and the browser remembers the choice."
+value = "auto"
+
+[web.theme]
+doc = "The colour scheme the page starts in: system (follow the computer's light or dark setting), light or dark. The header switch cycles system, light and dark, and the browser remembers the choice."
+value = "dark"
+
+[web.full_push_ms]
+doc = "Milliseconds between pushes to a tab in the full tier (500 = 2 per second; never below web.push_min_ms)."
+value = 500
+min = 100
+
+[web.lite_push_ms]
+doc = "Milliseconds between pushes to a tab in the lite tier (5000 = one every 5 seconds)."
+value = 5000
+min = 500
+
+[web.push_min_ms]
+doc = "Hard floor of the time between pushes and between asking the engine (500 = at most 2 per second)."
+value = 500
+min = 100
+
+[web.ctl_timeout_ms]
+doc = "A request to the engine's control socket that takes longer than this is abandoned (the last data stays on screen)."
+value = 2000
+min = 100
+
+[web.ctl_max_bytes]
+doc = "Largest engine reply accepted."
+value = 16777216
+min = 65536
+
+[web.delta_ring]
+doc = "Changes kept so a slow tab can be sent everything it missed in one message; a tab further behind gets a full snapshot."
+value = 64
+min = 2
+
+[web.pulse_min_interval_ms]
+doc = "How often the engine's vital signs (CPU, memory, requests, errors) are read and pushed."
+value = 2000
+min = 250
+
+[web.agents_poll_ms]
+doc = "How often the engine is asked whether the agent list changed (a request that finds it unchanged costs one stat)."
+value = 1000
+min = 250
+
+[web.decisions_poll_ms]
+doc = "How often the engine is asked for new check decisions (the activity feed)."
+value = 2000
+min = 250
+
+[web.mesh_poll_ms]
+doc = "How often the mesh store is read for new messages while a tab is connected."
+value = 1000
+min = 250
+
+[web.mesh_db_rel]
+doc = "The mesh store, relative to the home directory."
+value = ".anti-hall/devswarm/store/devswarm.db"
+
+[web.mesh_limit]
+doc = "Most mesh messages read in one round."
+value = 200
+min = 1
+
+[web.feed_max]
+doc = "Activity feed lines kept (server and page)."
+value = 100
+min = 10
+
+[web.feed_decisions_shown]
+doc = "Which check decisions become feed lines (allow is left out: it is the normal case)."
+value = ["block", "advisory", "error"]
+
+[web.feed_text]
+doc = "Feed sentences by kind. Placeholders: {check}, {event}, {rule}, {sender}, {recipient}, {type}."
+value = { block = "{check} blocked a step ({event})", advisory = "{check} gave advice ({event})", error = "{check} failed ({event})", mesh = "{sender} sent a {type} message to {recipient}", unknown = "an agent", everyone = "everyone", engine_up = "The engine is reachable again", engine_down = "The engine does not answer" }
+
+[web.feed_events]
+doc = "Plain names for the host's event names in the feed; an event not listed shows as it is."
+value = { PreToolUse = "before a tool call", PostToolUse = "after a tool call", UserPromptSubmit = "on a prompt", SessionStart = "at session start", Stop = "at turn end", SubagentStart = "at subagent start", SubagentStop = "at subagent end" }
+
+[web.pulse_cpu_warn_permille]
+doc = "Engine CPU (parts per thousand of one core) at which the CPU pill turns amber."
+value = 100
+
+[web.pulse_cpu_bad_permille]
+doc = "Engine CPU (parts per thousand of one core) at which the CPU pill turns red (250 = the engine's hard CPU limit diagnostics.budget_cpu_hard_pct, 25 percent; was 200 until 2026-12-06, measured 24 h CPU n=1431 p50 3.8, p90 10.6, p95 13.3, p99 18.1 percent)."
+value = 250
+
+[web.pulse_mem_warn_mb]
+doc = "Engine memory footprint (MB) at which the MEM pill turns amber (the engine's soft memory limit, mem.global_soft_bytes; 200, was 150 until 2026-12-06: 24 h footprint n=57115 p50 170.6, p95 183.2, p99 187.3 MB)."
+value = 200
+
+[web.pulse_mem_bad_mb]
+doc = "Engine memory footprint (MB) at which the MEM pill turns red (the engine's hard memory limit, mem.global_hard_bytes; 300, was 200 until 2026-12-06)."
+value = 300
+
+[web.pulse_err_warn]
+doc = "Failed engine requests at which the ERR pill turns amber."
+value = 1
+
+[web.pulse_err_bad]
+doc = "Failed engine requests at which the ERR pill turns red."
+value = 25
+
+[web.action_timeout_ms]
+doc = "An action that takes longer than this is reported as failed."
+value = 10000
+min = 500
+
+[web.action_note_max_chars]
+doc = "Longest verb result shown after a successful action."
+value = 160
+min = 20
+
+[web.actions]
+doc = "The agent action menu, in order. name: sent to the server; label: key of the page's text table; confirm: the page asks first; local: no engine call (opens the details); done: the sentence shown on success, with the verb's own numbers in {braces}; args: the engine arguments, {id} is the agent's id. Every engine action is audited by the engine."
+value = [
+  { name = "details", label = "act_details", confirm = false, local = true, done = "", args = [] },
+  { name = "progress", label = "act_progress", confirm = false, local = false, done = "Progress requested. {backlog} waiting for the agent; it sees them at its next prompt.", args = ["agents", "send", "{id}", "--progress-request", "--json"] },
+  { name = "ping", label = "act_ping", confirm = false, local = false, done = "Heartbeat checked. Agent live: {live}, {backlog} waiting.", args = ["agents", "send", "{id}", "--ping", "--json"] },
+  { name = "stop", label = "act_stop", confirm = true, local = false, done = "Stop requested. {backlog} waiting for the agent; it sees them at its next prompt.", args = ["agents", "send", "{id}", "--stop-request", "--json"] },
+]
+
+[web.detail_skip_keys]
+doc = "Tracker fields left out of the details panel."
+value = ["agent", "tasks"]
+
+[web.msg_action_unknown]
+doc = "Said for an action the menu does not list."
+value = "That action is not available."
+
+[web.msg_action_bad_id]
+doc = "Said for an agent id that is not a tracker id."
+value = "That is not an agent id."
+
+[web.msg_action_confirm]
+doc = "Said when an action that asks first arrives without the confirmation."
+value = "This action needs your confirmation first."
+
+[web.msg_action_timeout]
+doc = "Said when the engine did not answer in time."
+value = "The engine did not answer in time."
+
+[web.msg_action_failed]
+doc = "Said when the verb failed without a message."
+value = "The action failed."
+
+[web.coverage]
+doc = "Which dashboard screen shows which engine feature, for `ah-engine describe --coverage` (the header badge counts what no screen covers). Screen to selectors; a selector is `kind:name` with `*` as a wildcard. Kinds: verbs, checks, settings, files, jobs, jev, switches, sources."
+value = { agents = ["verbs:agents", "verbs:mesh", "verbs:proj", "verbs:devswarm", "verbs:handovers", "verbs:gh"], pipeline = ["checks:*", "jobs:*", "verbs:check", "verbs:hook", "verbs:gen-hooks", "verbs:schedule"], health = ["verbs:status", "verbs:doctor", "verbs:diag", "verbs:units", "verbs:proc", "verbs:serve", "verbs:stop", "verbs:reset", "verbs:web", "verbs:statusline", "verbs:capability-scan", "verbs:harvest", "verbs:briefing", "verbs:mcp-reaper", "verbs:codex-limit-status"], telemetry = ["verbs:telemetry", "verbs:metrics", "verbs:defect", "sources:*"], impact = ["verbs:impact", "verbs:dispatch-report", "verbs:finding-dedup", "verbs:coordinator-work-baseline"], manage = ["settings:*", "files:*", "switches:*", "verbs:settings", "verbs:config", "verbs:docs", "verbs:describe", "verbs:query", "verbs:phase", "verbs:auto-handover-config"], jev = ["jev:*", "verbs:jev", "verbs:jev-setup", "verbs:jev_sweep", "verbs:jev-report"], updates = ["verbs:version", "verbs:update", "verbs:engine-update", "verbs:install-codex", "verbs:install-statusline", "verbs:uninstall-statusline", "verbs:migrate", "verbs:refresh", "verbs:maintain", "verbs:backup", "verbs:restore"] }
+
+[web.sse_keepalive_s]
+doc = "Interval of the keep-alive comment on the event stream."
+value = 15
+min = 1
+
+[web.max_streams]
+doc = "Most event streams open at once; more are refused with 503."
+value = 16
+min = 1
+
+[web.start_wait_ms]
+doc = "How long `ah-engine web` waits for a freshly started server to publish its state file."
+value = 8000
+min = 500
+
+[web.start_poll_ms]
+doc = "Poll interval of that wait."
+value = 50
+min = 10
+
+[web.open_browser]
+doc = "Open the page in the default browser after `ah-engine web` (the --no-open flag overrides it)."
+value = true
+
+[web.open_cmd]
+doc = "Command that opens a URL; the URL is appended as the last argument."
+value = ["open"]
+
+[web.proc_name]
+doc = "The name the server is recorded under for `ah-engine proc` (status, stop, restart by pid)."
+value = "ah-web"
+
+[web.proc_kind]
+doc = "The kind it is recorded as."
+value = "web"
+
+[web.bin_name]
+doc = "File name of the server binary, looked up next to the engine binary."
+value = "ah-web"
+
+[web.heartbeat_warn_s]
+doc = "An agent whose last output is older than this many seconds shows its heartbeat in the warning colour."
+value = 60
+min = 1
+
+[web.heartbeat_stale_s]
+doc = "An agent whose last output is older than this many seconds shows its heartbeat in the stale colour."
+value = 600
+min = 1
+
+[web.msg_disabled]
+doc = "Printed when web.enabled is false."
+value = "The Command Center is switched off (web.enabled = false)."
+
+[web.msg_url]
+doc = "Printed with the page address. Placeholder: {url}."
+value = "Command Center: {url}"
+
+[web.msg_start_failed]
+doc = "Printed when the server did not publish its state file in time. Placeholder: {bin}."
+value = "The Command Center did not start ({bin}); see the engine log."
+
+[web.msg_no_bin]
+doc = "Printed when the server binary is missing. Placeholder: {bin}."
+value = "The Command Center server binary was not found: {bin}"
+
+[web.msg_status_stopped]
+doc = "Printed by `ah-engine web status` when no server is running."
+value = "Command Center: not running"
+
+[web.msg_status_running]
+doc = "Printed by `ah-engine web status` when the server runs. Placeholders: {pid}, {url}."
+value = "Command Center: running (pid {pid}) {url}"
+
+[web.msg_usage]
+doc = "Usage line of `ah-engine web`."
+value = "usage: ah-engine web [open|status] [--no-open] [--json]"
+
+[web.csp]
+doc = "Content-Security-Policy header sent with every page and file."
+value = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+[web.mime]
+doc = "Content type by file extension for the files the server serves; any other extension is refused."
+value = { html = "text/html; charset=utf-8", css = "text/css; charset=utf-8", js = "text/javascript; charset=utf-8", mjs = "text/javascript; charset=utf-8", wasm = "application/wasm", json = "application/json", svg = "image/svg+xml", woff2 = "font/woff2", png = "image/png", ico = "image/x-icon" }
+
+[web.boot_marker]
+doc = "The text in the index file that the server replaces with the page's boot data (texts and thresholds as JSON)."
+value = "__AH_BOOT__"
+
+[web.step_max_chars]
+doc = "Longest 'doing now' text sent per agent, in characters."
+value = 240
+min = 20
+
+[web.number_units]
+doc = "How the page writes long numbers (tokens, requests, counts, in the tables, tiles and details): from `from` up a number is divided by `div` and gets `suffix`. Ascending; the last step reached applies; below the first step the number is written whole."
+value = [
+  { suffix = "k", from = 1000, div = 1000 },
+  { suffix = "M", from = 1000000, div = 1000000 },
+  { suffix = "G", from = 1000000000, div = 1000000000 },
+]
+
+[web.number_decimals]
+doc = "Digits after the point in a scaled number (1.1M); a trailing zero part is dropped (12k, not 12.0k)."
+value = 1
+min = 0
+max = 3
+
+[web.number_raw_keys]
+doc = "Tracker fields in the details panel that are identifiers, not quantities, and so are never scaled."
+value = ["pid"]
+
+[web.project_workspace_marker]
+doc = "A path segment that marks a DevSwarm workspace checkout; agents whose directory contains it are workspaces of the project their checkout belongs to, never that project's Primary."
+value = "/.devswarm/repos/"
+
+[web.project_git_entry]
+doc = "Name of the entry that marks a git checkout's top folder (a folder for a clone, a file for a linked worktree or submodule)."
+value = ".git"
+
+[web.project_gitdir_split]
+doc = "In the path a linked worktree or submodule's git file points at, the text after which the shared repository's own folder ends; the project is the folder before it."
+value = "/.git/"
+
+[web.project_primary_role]
+doc = "The tracker role of a project's Primary agent."
+value = "primary"
+
+[web.project_primary_kinds]
+doc = "Agent kinds that can be a project's Primary."
+value = ["main", "workspace"]
+
+[web.project_workspace_kinds]
+doc = "Agent kinds that are a DevSwarm workspace when their directory is a workspace checkout."
+value = ["main", "workspace"]
+
+[web.project_cache_max]
+doc = "How many directory-to-project answers the server keeps; the cache is emptied when it grows past this."
+value = 2000
+min = 10
+
+[web.placeholder_kind]
+doc = "The kind shown for a parent agent that a sub-agent names but the tracker does not list."
+value = "workspace"
+
+[web.project_workspace_file]
+doc = "The file in a DevSwarm workspace set's folder (the first segment after the workspace marker) that names the repository the set belongs to: a checkout that is gone is still grouped under that repository's project."
+value = ".devswarm.code-workspace"
+
+[web.project_workspace_folders]
+doc = "The key of that file's list of folders; the first one is the repository."
+value = "folders"
+
+[web.project_workspace_path]
+doc = "The key of a folder entry's path."
+value = "path"
+
+[web.placeholder_state]
+doc = "The state shown for such a parent."
+value = "waiting"
+
+[web.placeholder_label]
+doc = "The name shown for such a parent (never its raw id). Placeholder: {id} is still accepted and replaced by its first characters."
+value = "Workspace (no longer tracked)"
+
+[web.client_label]
+doc = "How a Health client (a hook session) is named once the tracker knows it. Placeholders: {project}, {name} (its session or agent title)."
+value = "{project} \u00b7 {name}"
+
+[web.placeholder_id_chars]
+doc = "How many characters of the missing parent's id its name carries."
+value = 8
+min = 1
+
+[web.project_home_label]
+doc = "The project name shown for agents working in the home folder."
+value = "Home"
+
+[web.project_none_label]
+doc = "The project name shown for agents that report no folder."
+value = "Other"
+
+[web.kind_order]
+doc = "Order of agent kinds in the tree (first = top)."
+value = ["main", "workspace", "subagent", "teammate", "codex", "heartbeat"]
+
+[web.msg_unauthorized]
+doc = "Body of the refusal sent to a request without the session token."
+value = "Open the Command Center with `ah-engine web`."
+
+[web.msg_busy]
+doc = "Body sent when too many event streams are open."
+value = "Too many open dashboard tabs."
+
+[web.msg_not_found]
+doc = "Body sent for a file that does not exist."
+value = "Not found."
+
+[web.screens]
+doc = "The Command Center's views, in nav order. Each entry: id (which view), label (a web.ui key), icon (a line icon name), enabled (false = hidden from the nav and not rendered; the code stays). Views the page does not know are ignored. Order and visibility are set here, not in the page."
+value = [
+  { id = "agents", label = "nav_agents", icon = "agents", enabled = true },
+  { id = "health", label = "nav_health", icon = "health", enabled = true },
+  { id = "logs", label = "nav_logs", icon = "logs", enabled = true },
+  { id = "settings", label = "nav_settings", icon = "settings", enabled = true },
+  { id = "accounts", label = "nav_accounts", icon = "accounts", enabled = true },
+  { id = "updates", label = "nav_updates", icon = "updates", enabled = true },
+  { id = "reports", label = "nav_reports", icon = "reports", enabled = false },
+  { id = "live", label = "nav_live", icon = "live", enabled = false },
+]
+
+[web.switches]
+doc = "Optional page parts. graph_tab: the Graph tab of the agents view (an empty canvas for now). search: the header search box (not wired yet). compose: the Send box of the selected-agent panel (not wired yet). swap_account: the Switch account card of Accounts (not wired yet). topology_toggle: Health can switch to the Topology drawing. tier_switch: the Auto/Full/Lite choice in the sidebar foot."
+value = { graph_tab = false, search = false, compose = false, swap_account = false, topology_toggle = true, tier_switch = true }
+
+[web.strip_pills]
+doc = "The figures in the top strip, left to right: cpu, mem, req (requests since start), err. req is a lifetime counter without a threshold, so it is off by default."
+value = ["cpu", "mem", "err"]
+
+[web.ribbon_window_s]
+doc = "Seconds the decision ribbon on the agents view covers (it marks the feed's decisions inside this window)."
+value = 3600
+min = 60
+max = 86400
+unit = "s"
+
+[web.ribbon_buckets]
+doc = "How many slots the decision ribbon is divided into."
+value = 60
+min = 10
+max = 240
+
+[web.load_timeout_ms]
+doc = "How long a view shows its loading skeleton before it replaces it with an error line naming the endpoint and a retry action."
+value = 8000
+min = 1000
+max = 120000
+unit = "ms"
+
+[web.stale_after_ms]
+doc = "A view that shows data marks it stale (\"stale since HH:MM\") when its last read failed or no read succeeded for this long."
+value = 20000
+min = 2000
+max = 600000
+unit = "ms"
+
+[web.load_tick_ms]
+doc = "How often a view that is waiting for its first data re-checks whether the load timeout has passed."
+value = 250
+min = 50
+max = 5000
+unit = "ms"
+
+[web.stale_tick_ms]
+doc = "How often a view that shows data re-checks whether the data has gone stale."
+value = 1000
+min = 100
+max = 30000
+unit = "ms"
+
+[web.skeleton_rows]
+doc = "How many grey bars a list, table or tree skeleton draws."
+value = 6
+min = 1
+max = 40
+
+[web.skeleton_stats]
+doc = "How many figure blocks the stats skeleton draws above its chart frame."
+value = 4
+min = 1
+max = 12
+
+# The page's texts. The compiled page carries none of its own: it asks /api/ui for this table.
+[web.ui]
+doc = "Every label the page shows, by key. Edit here; reload the page."
+value = { brand = "anti-hall", product = "Command Center", engine = "Engine", running = "running", stopped = "down", search = "Search agents", search_label = "Search agents", nav_agents = "Agents", nav_health = "Health", nav_logs = "Logs", nav_settings = "Settings", nav_updates = "Updates", nav_label = "Views", title_agents = "Agents", layout_label = "Layout", tab_graph = "Graph", tab_tree = "Tree", live = "live", idle = "idle", projects = "projects", graph_placeholder = "Graph view", graph_hint = "Not available yet", col_name = "Agent", col_kind = "Kind", col_hb = "Heartbeat", col_brief = "Doing now", empty = "No agents tracked", connecting = "Connecting", reconnecting = "Reconnecting", selected_label = "Selected agent", pick_prompt = "Select an agent", heartbeat = "Heartbeat", running_for = "Tokens out", model = "State", doing_now = "Doing now", recent = "Recent activity", send_label = "Send a message", send_placeholder = "Message or command for this agent", send = "Send", nudge = "Nudge", stop = "Stop", controls_note = "Message sending arrives later", placeholder_title = "Coming later", kind_main = "Primary", kind_workspace = "Workspace", kind_subagent = "Subagent", kind_teammate = "Teammate", kind_codex = "Codex", kind_heartbeat = "Heartbeat", kind_other = "Agent", legend_primary = "Primary", legend_workspace = "Workspace", legend_subagent = "Subagent", legend_codex = "Codex", claude = "Claude", codex = "Codex", theme_light = "Light", theme_dark = "Dark", theme_system = "System", theme_label = "Theme", nav_topology = "Topology", mode_label = "Tier", mode_auto = "Auto", mode_full = "Full", mode_lite = "Lite", pill_cpu = "CPU", pill_mem = "Memory", pill_req = "Requests", pill_err = "Errors", feed_title = "Decisions", feed_empty = "No decisions yet", act_menu = "Actions", act_details = "Show details", act_progress = "Request progress", act_ping = "Ping heartbeat", act_stop = "Request stop", act_running = "Working", act_done = "Done", act_failed = "Failed", act_refused = "Refused", act_confirm_title = "Are you sure?", act_confirm_stop = "This asks the agent to stop at its next prompt. It does not kill it.", act_confirm_yes = "Yes, do it", act_confirm_no = "Cancel", details_title = "Details", details_loading = "Loading", details_failed = "Details are not available", just_now = "just now", ago = "ago", nav_live = "Live", title_live = "Live decisions", live_hint = "Every hook decision as it happens. The packet colour is the hook type; the burst at the end is the decision. Click a node for its recent decisions.", live_col_checks = "Checks", live_col_decisions = "Decisions", live_col_agents = "Agents", live_rate = "decisions/s", live_blocks = "blocks (5 min)", live_top = "Busiest checks", live_timeline = "Timeline", live_panel_title = "Recent decisions", live_panel_empty = "Nothing here yet", live_waiting = "Waiting for the first decision", live_allow = "allow", live_advisory = "advice", live_block = "block", live_error = "error", live_defer = "inject", live_attrib_note = "Which agent caused a decision is not recorded by the engine yet", live_fx_off = "Effects are off (reduced motion or Lite)", live_ago = "ago", live_action = "action", live_pause = "Pause", live_resume = "Resume", live_per_s = "/s", live_n_checks = "checks", live_engine = "ah-engine", live_engine_sub = "decides every hook", live_no_config = "The graph settings are missing", live_fx_allow = "Allowed", live_fx_advise = "Advice given", live_fx_inject = "Text injected", live_fx_block = "Blocked", ver_title = "Versions", ver_plugin = "Plugin", ver_engine = "Engine", ver_short = "{version} ({sha})", ver_tip = "Full build {full}. Branch, build time and install source: Updates page.", ver_web = "Dashboard", ver_hook = "Hook client", ver_hook_none = "not reported: no hook call has carried a version since the engine started", ver_engine_plugin = "Plugin the engine loaded", ver_uptime = "Engine uptime", ver_update = "Update", ver_unavailable = "not reported", ver_update_unknown = "not checked here", ver_skew = "The dashboard and the engine loaded different plugin versions", ver_label = "Show versions", logo_alt = "anti-hall logo", task_title = "Tasks", task_none = "No task list for this agent", task_pending = "pending", task_in_progress = "in progress", task_completed = "done", task_blocked = "blocked", task_changed = "changed", task_loading = "Loading", live_col_rules = "Rules", live_mind = "Jev", live_mind_idle = "idle", live_mind_off = "off \u00b7 baseline only", live_mind_shadow_idle = "shadow \u00b7 logging only", live_mind_on_idle = "on \u00b7 waiting", live_legend_title = "Packet colour = hook", live_col_jev = "Jev", live_legend_other = "other hooks", live_mind_sub = "{id} · {conf} · {mode}", live_unavailable = "not recorded", live_jev_title = "Recent judgements", live_jev_none = "No judgements yet", live_conf = "confidence", live_latency = "latency", live_cost = "cost", live_question = "question", live_evidence = "evidence", live_mode_on = "acts", live_mode_shadow = "shadow", live_mode_off = "off", live_rule = "rule", pill_mem_tip = "Footprint {fp} (the budget metric) \u00b7 RSS {rss}", pill_mem_rss_only = "RSS {rss}. This engine does not report its footprint yet.", hl_title = "Engine health", hl_ok = "Engine healthy \u2014 {mem} of {soft} soft memory budget, CPU {cpu}", hl_warn = "Engine needs attention \u2014 {why}", hl_bad = "Engine over budget \u2014 {why}", hl_down = "Engine not answering", hl_why_mem = "memory {mem} of {soft} soft budget", hl_why_cpu = "CPU {cpu} over the {bar} soft bar", hl_why_degraded = "the engine reports itself degraded", hl_why_errors = "{n} failed requests", hl_why_hard = "memory {mem} past the {hard} hard limit", hl_why_cpu_hard = "CPU {cpu} past the {bar} hard bar", h_cpu = "CPU", h_mem = "Memory footprint", h_mem_tip = "Footprint is the budget metric. RSS {rss} (includes shared and reclaimable pages).", h_soft = "soft", h_hard = "hard", h_requests = "Requests", h_errors = "Errors", h_slow = "Slow replies", h_busy = "Busy replies", h_restarts = "Restarts", h_uptime = "Uptime", h_degraded = "Degraded", h_yes = "yes", h_no = "no", h_queue = "Queue", h_holders = "Memory holders", h_holders_note = "Largest holders of the engine's memory ledger", h_clients = "Clients", h_clients_note = "Per session, since the engine started. Latencies are histogram bounds: \u2264 means at most, \u2265 means at least (the slowest bucket).", h_col_client = "Session", h_col_calls = "Calls", h_col_p50 = "p50", h_col_p95 = "p95", h_col_timeouts = "Timeouts", h_col_failopen = "Fail-opens", h_col_last = "Last call", h_system = "System", h_load = "Load per core", h_disk = "Disk free", h_not_reported = "not reported", h_io_off = "The engine's I/O registry is off, so there are no client or store figures.", h_waiting = "Waiting for the engine", h_engine_group = "Engine", h_stores = "Stores", h_col_store = "Store", h_col_reads = "Reads", h_col_writes = "Writes", h_col_errors = "Errors", topo_title = "Topology", topo_hint = "Clients, the engine's parts and the files and databases they use. Lines pulse with the real call rate. Click a node for its figures and actions.", topo_engine = "ah-engine", topo_engine_sub = "decides every hook", topo_other = "Other files", topo_calls = "{rate}/s", topo_idle = "idle", topo_unknown_client = "Engine calls without a session (CLI, health checks)", h_client_ended = "Session no longer tracked", h_lat_atmost = "\u2264 ", h_lat_atleast = "\u2265 ", topo_panel_empty = "Pick a node", topo_out_title = "Output", topo_out_none = "No output yet", topo_kind_client = "Client", topo_kind_engine = "Engine", topo_kind_subsystem = "Part", topo_kind_file = "File", topo_kind_db = "Database", topo_act_details = "Show details", topo_act_logs = "Open logs", topo_act_proc = "Process status", topo_act_view = "Open in viewer", topo_grouping_note = "Parts and their stores are grouped by the settings, not reported by the engine.", topo_ops = "operations", topo_bytes_in = "read", topo_bytes_out = "written", topo_failed_share = "failed share", topo_last = "last call", topo_never = "never", proj_toggle = "Show or hide this project", agent_toggle = "Show or hide what this agent started", placeholder_tip = "Not in the tracker list: named as the parent of a sub-agent", col_state = "State", hb_legend_title = "Heartbeat age", hb_legend_ok = "under {t}", hb_legend_warn = "under {t}", hb_legend_stale = "{t} or more", nav_reports = "Reports", nav_telemetry = "Telemetry", nav_impact = "Impact", tile_tokens = "Tokens out", tile_state = "State", tile_heartbeat = "Heartbeat", tier_foot = "Tier", rep_tel = "Telemetry", rep_impact = "Impact", v_allow = "allow", v_advise = "advise", v_block = "block", v_defer = "defer", v_error = "error", ribbon_title = "Last hour", load_failed = "Could not load", load_retry = "Retry", stale_since = "Stale since {t}", feed_only_block = "Blocks only", ribbon_none = "No decisions in the last hour", ribbon_summary = "{block} block, {advise} other", strip_skew = "Version skew", topo_toggle_health = "Health", topo_toggle_topology = "Topology", live_jev_stat = "Jev calls" }
+
+[web.live_checks_max]
+doc = "Most check nodes the Live screen draws; the least recently fired are dropped first."
+value = 12
+min = 4
+max = 200
+
+[web.live_events_max]
+doc = "Most hook-event nodes the Live screen draws."
+value = 8
+min = 2
+max = 60
+
+[web.live_rate_window_s]
+doc = "Seconds the Live screen averages a rate over (decisions per second, edge rates)."
+value = 10
+min = 1
+max = 300
+unit = "s"
+
+[web.live_block_window_s]
+doc = "Seconds the Live screen's blocks counter looks back."
+value = 300
+min = 10
+max = 86400
+unit = "s"
+
+[web.live_timeline_max]
+doc = "Rows of the Live screen's timeline strip."
+value = 40
+min = 5
+max = 500
+
+[web.live_panel_rows]
+doc = "Recent decisions kept per node for the Live screen's side panel."
+value = 12
+min = 1
+max = 200
+
+[web.live_top_n]
+doc = "Checks listed in the Live screen's top list."
+value = 5
+min = 1
+max = 50
+
+[web.live_tick_ms]
+doc = "Milliseconds between the Live screen's counter and edge-rate updates (500 = twice a second at most)."
+value = 500
+min = 250
+max = 10000
+unit = "ms"
+
+[web.live_block_decisions]
+doc = "Decision names the Live screen counts as a block."
+value = ["block"]
+
+[web.live_action_fx]
+doc = "Effect each action plays on its node: ripple, ring or shake. Keys are the engine's action-log action names; a refused action always shakes."
+value = { send = "ripple", progress = "ripple", ping = "ripple", stop = "ring", restart = "ring", set = "ring", reset = "ring", undo = "ring", poke = "ripple", nudge = "ripple", default = "ripple" }
+
+[web.live_outcome_fx]
+doc = "Effect colour key by action outcome (see web.graph.fx.colors)."
+value = { ok = "action", refused = "refused", failed = "block" }
+
+[web.live_travel_fx]
+doc = "Effect colour key of the first leg of a decision particle (event to check)."
+value = "travel"
+
+[web.live_decision_fx]
+doc = "Effect colour key by decision name (see web.graph.fx.colors): allow green, advisory amber, block red; error plays as a block, defer as an inject."
+value = { allow = "allow", advisory = "advise", block = "block", error = "block", defer = "inject" }
+
+[web.live_inject_decision]
+doc = "A decision with this name that put text into the model's context plays in the inject colour instead."
+value = "allow"
+
+[web.live_inject_fx]
+doc = "Effect colour key of a decision that injected text into the context."
+value = "inject"
+
+[web.live_backfill]
+doc = "Newest decisions a new page receives with its first snapshot, so the Live screen starts with something to show."
+value = 40
+min = 0
+max = 500
+
+[web.live_actions_file]
+doc = "The engine's action log, in the directory of the engine socket; the server follows it for the Live screen's action effects."
+value = "actions.ndjson"
+
+[web.live_actions_max_bytes]
+doc = "Most bytes of the action log read in one round (a larger backlog is skipped to its newest lines)."
+value = 65536
+min = 1024
+max = 4194304
+unit = "bytes"
+
+[web.live_map_ttl_s]
+doc = "Seconds the hook wiring (event to check) is kept before `describe` is asked again."
+value = 300
+min = 5
+max = 86400
+unit = "s"
+
+[web.live_map_timeout_ms]
+doc = "Longest the server waits for `describe` to answer."
+value = 15000
+min = 1000
+max = 120000
+unit = "ms"
+
+[web.live_map_parts]
+doc = "The `describe` parts the Live screen reads (`describe --part`)."
+value = ["bindings"]
+
+[web.manage_file]
+doc = "The Settings screens' config file, next to this one (texts and limits of the Settings, Config, Checks, Jev and History tabs)."
+value = "web_manage.toml"
+
+[web.live_graph_rel]
+doc = "The graph component's config file, relative to the plugin root; the server turns it into the JSON the page reads."
+value = "engine/defaults/web_graph.toml"
+
+[web.live_col_gap]
+doc = "Distance between the Live screen's columns (events, checks, decisions), in graph units."
+value = 330
+min = 100
+max = 2000
+
+[web.live_row_gap]
+doc = "Distance between two rows of the Live screen, in graph units."
+value = 70
+min = 40
+max = 400
+
+[web.plugin_manifest_rel]
+doc = "The plugin manifest, relative to the plugin root; the header's version badge reads the plugin version from it."
+value = ".claude-plugin/plugin.json"
+
+[web.live_jev_log_rel]
+doc = "The Jev decision log, relative to the user's home; the server follows it for the Live screen's AI-mind node."
+value = ".anti-hall/logs/jev-assist.ndjson"
+
+[web.live_rules_max]
+doc = "Most rule nodes the Live screen draws."
+value = 10
+min = 2
+max = 100
+
+[web.live_jev_fx]
+doc = "Effect colour key by Jev mode: on (may change the outcome), shadow (logged only), off."
+value = { on = "allow", shadow = "travel", off = "refused" }
+
+[web.live_scan_gap_ms]
+doc = "Least time between two scan-line sweeps over the Live graph (a sweep follows a real live decision)."
+value = 2500
+min = 100
+max = 60000
+unit = "ms"
+
+[web.health_cache_ms]
+doc = "A Health reading is shared between tabs for this long (ms), so several open tabs ask the engine once."
+value = 1000
+
+[web.footprint_fallback_ms]
+doc = "For an engine whose pulse has no footprint, the header reads it from the engine status at most this often (ms)."
+value = 15000
+
+[web.health_cpu_soft_permille]
+doc = "Engine CPU soft bar, parts per thousand of one core: the engine's own soft budget diagnostics.budget_cpu_pct (15 percent; 10 until 2026-12-06, when 24 h CPU n=1431 gave p50 3.8, p90 10.6, p95 13.3, p99 18.1). It was 2 percent while the engine warned at 5, so the Health screen and the engine disagreed about the same CPU reading."
+value = 150
+
+[web.health_cpu_hard_permille]
+doc = "Engine CPU hard bar, parts per thousand of one core: the engine's own hard limit diagnostics.budget_cpu_hard_pct (25 percent; 20 until 2026-12-06, above the 24 h p99 of 18.1, n=1431), where it starts shedding pure-advice checks. It was 4 percent, so the banner showed DEGRADED at a load the engine treats as normal."
+value = 250
+
+[web.health_holders_max]
+doc = "Most memory holders listed on the Health screen."
+value = 8
+
+[web.health_warn_pct]
+doc = "Memory (percent of the soft limit) at which the Health headline stops saying healthy and warns."
+value = 95
+
+[web.topo_subsystems]
+doc = "How the Topology screen groups the engine's stores into parts, as id/label/stores. This is display grouping chosen here, not something the engine reports; a store listed nowhere hangs off the engine directly."
+value = [
+  { id = "dispatch", label = "Hook dispatch", stores = ["config.toml", "settings.json", "defaults.lkg"] },
+  { id = "tracker", label = "Agent tracker", stores = ["agent-state", "transcripts", "reminders", "wake-feed"] },
+  { id = "telemetry", label = "Telemetry and logs", stores = ["telemetry-inbox", "actions-log", "engine-log", "crash-breadcrumb"] },
+  { id = "mesh", label = "Mesh and processes", stores = ["mesh", "managed-procs", "daemon-files"] },
+  { id = "databases", label = "Databases", stores = ["hot.db", "archive.db"] },
+]
+
+[web.topo_viewers]
+doc = "Stores the Topology screen can open in the viewer: the I/O registry store id and the id `ah-engine diag file` takes."
+value = [
+  { store = "actions-log", file = "state:actions.ndjson" },
+  { store = "engine-log", file = "state:ah-engine.log" },
+  { store = "config.toml", file = "state:config.toml" },
+  { store = "crash-breadcrumb", file = "state:crash-breadcrumb.json" },
+]
+
+[web.topo_databases]
+doc = "Store ids drawn as databases (the others are files)."
+value = ["hot.db", "archive.db"]
+
+[web.topo_actions]
+doc = "The Topology node menus, in order. kind: client, engine, subsystem or store. local: shows the figures the page already has. needs_viewer: only for stores in web.topo_viewers. args: the engine arguments; {pid} is the engine's pid, {viewer} the store's viewer id, {id} the node's id."
+value = [
+  { kind = "client", name = "details", label = "topo_act_details", confirm = false, local = true, needs_viewer = false, args = [] },
+  { kind = "engine", name = "details", label = "topo_act_details", confirm = false, local = true, needs_viewer = false, args = [] },
+  { kind = "engine", name = "logs", label = "topo_act_logs", confirm = false, local = false, needs_viewer = false, args = ["diag", "file", "state:ah-engine.log"] },
+  { kind = "engine", name = "proc", label = "topo_act_proc", confirm = false, local = false, needs_viewer = false, args = ["proc", "status", "{pid}"] },
+  { kind = "subsystem", name = "details", label = "topo_act_details", confirm = false, local = true, needs_viewer = false, args = [] },
+  { kind = "store", name = "details", label = "topo_act_details", confirm = false, local = true, needs_viewer = false, args = [] },
+  { kind = "store", name = "view", label = "topo_act_view", confirm = false, local = false, needs_viewer = true, args = ["diag", "file", "{viewer}"] },
+]
+
+[web.topo_warn_fail_pct]
+doc = "Share of failed calls (percent) at which a client or store turns amber on the Topology screen."
+value = 1
+
+[web.topo_bad_fail_pct]
+doc = "Share of failed calls (percent) at which a client or store turns red."
+value = 10
+
+[web.topo_idle_s]
+doc = "Seconds without a call after which a client or store reads as idle."
+value = 300
+
+[web.topo_clients_max]
+doc = "Most clients drawn on the Topology screen (the busiest are kept)."
+value = 12
+
+[web.topo_poll_full_ms]
+doc = "Milliseconds between two Health readings in Full."
+value = 2000
+
+[web.topo_poll_lite_ms]
+doc = "Milliseconds between two Health readings in Lite."
+value = 5000
+
+[web.topo_action_max_chars]
+doc = "Longest output text of a Topology action that is returned."
+value = 4000
+
+[web.msg_topo_unknown]
+doc = "Answer to a Topology action the settings do not define."
+value = "That action is not available."
+
+[web.msg_topo_no_viewer]
+doc = "Answer to opening a store that has no viewer."
+value = "This store has no viewer."
+
+[web.ops_cfg_rel]
+doc = "The Accounts, Updates and Logs screens config file, relative to the plugin root; the server reads its [web.ops.*] values and merges its texts into the page labels."
+value = "engine/defaults/web_ops.toml"
+
+[web.live_hook_fx]
+doc = "Effect colour key (see web.graph.fx.colors) of the packet that carries each hook event on the Live screen, so the colour tells the hook type. A decision keeps its own colour for the burst at the end."
+value = { PreToolUse = "hook_PreToolUse", PostToolUse = "hook_PostToolUse", PostToolUseFailure = "hook_PostToolUseFailure", UserPromptSubmit = "hook_UserPromptSubmit", Stop = "hook_Stop", SubagentStart = "hook_SubagentStart", SubagentStop = "hook_SubagentStop", SessionStart = "hook_SessionStart", SessionEnd = "hook_SessionEnd", Notification = "hook_Notification", PreCompact = "hook_PreCompact", TaskCreated = "hook_TaskCreated", TaskCompleted = "hook_TaskCompleted" }
+
+[web.live_hook_fx_default]
+doc = "Effect colour key of the packet of a hook event web.live_hook_fx does not name."
+value = "hook_other"
+
+[web.live_hook_legend]
+doc = "The hook events the Live legend lists, in order, each with its colour and live rate."
+value = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SubagentStart", "SubagentStop", "SessionStart", "SessionEnd", "Notification", "PreCompact", "TaskCreated", "TaskCompleted"]
+
+[web.live_jev_glow_ms]
+doc = "How long after a judgement by Jev its node keeps glowing on the Live screen (it glows only while judging; an off or shadow Jev never glows)."
+value = 4000
+min = 500
+max = 60000
+unit = "ms"
+|AH-END
+|AH-ENTRY-0
+web_graph.toml	30737	8ef88e236525d56242716104f59de6e2d1896ba09f32a6f96be3e9519c009506
+# ah-engine shipped defaults for the shared node-graph component of the Command Center (ah-web-graph: agent graph, system
+# topology, rules/hooks editor). Format: see the header of engine.toml. `ah-web` serves these keys to the page as JSON: every
+# dot after `web.graph.` is one level of nesting (web.graph.theme.kinds.agent.color -> theme.kinds.agent.color), and the WASM
+# component compiles in none of them. Colours are OKLCH tokens; the canvas/GPU layers convert them at start-up.
+
+[web.graph.theme.bg]
+doc = "Graph canvas background."
+value = "oklch(0.17 0.03 260)"
+
+[web.graph.theme.grid]
+doc = "Background grid line colour."
+value = "oklch(0.83 0.13 210 / 0.05)"
+
+[web.graph.theme.wire]
+doc = "Wire colour (idle edge)."
+value = "oklch(0.83 0.13 210 / 0.40)"
+
+[web.graph.theme.wire_hot]
+doc = "Wire and particle colour on the highlighted (executing) path."
+value = "oklch(0.92 0.13 200 / 0.95)"
+
+[web.graph.theme.particle]
+doc = "Flow particle colour on a normal edge."
+value = "oklch(0.88 0.12 205 / 0.85)"
+
+[web.graph.theme.star]
+doc = "Colour of the Live screen's background stars (their brightness is web.graph.fx.star_alpha)."
+value = "oklch(0.8786 0.0597 257.79)"
+
+[web.graph.theme.fallback_kind]
+doc = "Kind style used for a node whose kind is not in web.graph.theme.kinds."
+value = "idle"
+
+[web.graph.theme.kinds.primary.color]
+doc = "Colour of 'primary' nodes."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.theme.kinds.primary.shape]
+doc = "Marker shape of 'primary' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.workspace.color]
+doc = "Colour of 'workspace' nodes."
+value = "oklch(0.65 0.18 285)"
+
+[web.graph.theme.kinds.workspace.shape]
+doc = "Marker shape of 'workspace' nodes: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.subagent.color]
+doc = "Colour of 'subagent' nodes."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.kinds.subagent.shape]
+doc = "Marker shape of 'subagent' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.codex.color]
+doc = "Colour of 'codex' nodes."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.codex.shape]
+doc = "Marker shape of 'codex' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.idle.color]
+doc = "Colour of 'idle' nodes."
+value = "oklch(0.58 0.06 260)"
+
+[web.graph.theme.kinds.idle.shape]
+doc = "Marker shape of 'idle' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.client.color]
+doc = "Colour of 'client' nodes."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.theme.kinds.client.shape]
+doc = "Marker shape of 'client' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.engine.color]
+doc = "Colour of 'engine' nodes."
+value = "oklch(0.65 0.18 285)"
+
+[web.graph.theme.kinds.engine.shape]
+doc = "Marker shape of 'engine' nodes: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.store.color]
+doc = "Colour of 'store' nodes."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.store.shape]
+doc = "Marker shape of 'store' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.service.color]
+doc = "Colour of 'service' nodes."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.kinds.service.shape]
+doc = "Marker shape of 'service' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.event.color]
+doc = "Colour of 'event' nodes."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.theme.kinds.event.shape]
+doc = "Marker shape of 'event' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.rule.color]
+doc = "Colour of 'rule' nodes."
+value = "oklch(0.65 0.18 285)"
+
+[web.graph.theme.kinds.rule.shape]
+doc = "Marker shape of 'rule' nodes: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.check.color]
+doc = "Colour of 'check' nodes."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.check.shape]
+doc = "Marker shape of 'check' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.effect.color]
+doc = "Colour of 'effect' nodes."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.kinds.effect.shape]
+doc = "Marker shape of 'effect' nodes: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.jev.color]
+doc = "Colour of 'jev' nodes: the AI violet, never red or green (those are decisions)."
+value = "oklch(0.74 0.17 305)"
+
+[web.graph.theme.kinds.jev.shape]
+doc = "Marker shape of 'jev' nodes: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.status.running]
+doc = "Status dot colour for 'running'."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.status.idle]
+doc = "Status dot colour for 'idle'."
+value = "oklch(0.58 0.06 260)"
+
+[web.graph.theme.status.waiting]
+doc = "Status dot colour for 'waiting'."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.status.failed]
+doc = "Status dot colour for 'failed'."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.theme.status.ok]
+doc = "Status dot colour for 'ok'."
+value = "oklch(0.84 0.14 165)"
+
+[web.graph.theme.status.off]
+doc = "Status dot colour for 'off'."
+value = "oklch(0.45 0.04 260)"
+
+[web.graph.theme.status.shadow]
+doc = "Status dot colour for 'shadow' (Jev logs but does not act)."
+value = "oklch(0.74 0.17 305 / 0.6)"
+
+[web.graph.theme.status.on]
+doc = "Status dot colour for 'on' (Jev acts but is not answering right now)."
+value = "oklch(0.74 0.17 305)"
+
+[web.graph.theme.status.judging]
+doc = "Status dot colour for 'judging' (Jev is answering now)."
+value = "oklch(0.8 0.17 305)"
+
+[web.graph.budget.fps_interact]
+doc = "Frame rate while the user pans, zooms or drags (Full tier)."
+value = 60
+min = 15
+max = 120
+
+[web.graph.budget.fps_ambient]
+doc = "Frame rate for ambient motion (flow particles, executing path) with no input; 0 = no ambient motion."
+value = 10
+min = 0
+max = 30
+
+[web.graph.budget.interact_hold_ms]
+doc = "How long after the last input the interactive frame rate is held."
+value = 400
+min = 50
+max = 5000
+
+[web.graph.budget.particles_max]
+doc = "Hard cap on flow particles drawn per frame."
+value = 400
+min = 0
+max = 5000
+
+[web.graph.budget.particles_per_rate]
+doc = "Particles per edge per unit of edge rate (messages/s)."
+value = 0.6
+min = 0.0
+max = 10.0
+
+[web.graph.budget.particle_speed]
+doc = "Particle speed in wire-lengths per second."
+value = 0.22
+min = 0.01
+max = 2.0
+
+[web.graph.budget.particle_size]
+doc = "Particle radius in px at zoom 1."
+value = 2.4
+min = 0.5
+max = 12.0
+
+[web.graph.budget.wire_width]
+doc = "Wire width in px at zoom 1."
+value = 1.6
+min = 0.5
+max = 8.0
+
+[web.graph.budget.wire_samples]
+doc = "Line segments per wire curve."
+value = 24
+min = 4
+max = 128
+
+[web.graph.budget.highlight_throttle_ms]
+doc = "At most one highlighted-path update per this many ms."
+value = 250
+min = 50
+max = 5000
+
+[web.graph.budget.feedback_clear_ms]
+doc = "How long a done/failed action badge stays on a node."
+value = 4000
+min = 500
+max = 60000
+
+[web.graph.geometry.node_w]
+doc = "Node card width in px."
+value = 190
+min = 80
+max = 400
+
+[web.graph.geometry.node_h]
+doc = "Minimum node card height in px."
+value = 52
+min = 30
+max = 200
+
+[web.graph.geometry.port_r]
+doc = "Port dot radius in px."
+value = 4.5
+min = 2.0
+max = 12.0
+
+[web.graph.geometry.port_pitch]
+doc = "Vertical space per port in px (cards with many ports grow)."
+value = 22
+min = 12
+max = 60
+
+[web.graph.geometry.zoom_min]
+doc = "Smallest zoom factor."
+value = 0.2
+min = 0.05
+max = 1.0
+
+[web.graph.geometry.zoom_max]
+doc = "Largest zoom factor."
+value = 2.5
+min = 1.0
+max = 8.0
+
+[web.graph.geometry.zoom_step]
+doc = "Zoom factor per wheel notch / zoom button."
+value = 1.12
+min = 1.01
+max = 2.0
+
+[web.graph.geometry.fit_pad]
+doc = "Padding in px kept around the graph by 'fit to view'."
+value = 40
+min = 0
+max = 200
+
+[web.graph.geometry.minimap_w]
+doc = "Minimap width in px."
+value = 180
+min = 80
+max = 400
+
+[web.graph.geometry.minimap_h]
+doc = "Minimap height in px."
+value = 120
+min = 60
+max = 300
+
+[web.graph.layout.layer_gap]
+doc = "Extra horizontal gap between layers in the layered (DAG) layout, px."
+value = 90.0
+min = 0.0
+max = 600.0
+
+[web.graph.layout.node_gap]
+doc = "Minimum gap between nodes of one layer in the layered layout, px."
+value = 26.0
+min = 0.0
+max = 300.0
+
+[web.graph.layout.force_scale]
+doc = "Spring length of the force-directed layout (Fruchterman-Reingold scale)."
+value = 45.0
+min = 1.0
+max = 200.0
+
+[web.graph.layout.force_cooloff]
+doc = "Velocity damping per step of the force layout (0..1)."
+value = 0.975
+min = 0.5
+max = 1.0
+
+[web.graph.layout.force_iterations]
+doc = "Steps the force layout runs before showing the graph."
+value = 320
+min = 10
+max = 5000
+
+[web.graph.layout.force_dt]
+doc = "Time step of the force layout."
+value = 0.04
+min = 0.001
+max = 1.0
+
+[web.graph.layout.force_density]
+doc = "Force layout: canvas area per node as a multiple of one card's area (bigger = more spread out)."
+value = 7.0
+min = 1.5
+max = 50.0
+
+[web.graph.layout.force_collide_passes]
+doc = "Passes of the overlap-removal step after the force simulation."
+value = 60
+min = 0
+max = 500
+
+[web.graph.layout.force_collide_pad]
+doc = "Minimum gap kept between cards by the overlap-removal step, px."
+value = 28.0
+min = 0.0
+max = 200.0
+
+[web.graph.layout.component_gap]
+doc = "Vertical gap between disconnected sub-graphs in the layered layout, px."
+value = 60.0
+min = 0.0
+max = 600.0
+
+[web.graph.texts.menu_label]
+doc = "UI text 'menu_label' ({action} and {node} are replaced)."
+value = "Node actions"
+
+[web.graph.texts.menu_button]
+doc = "UI text 'menu_button' ({action} and {node} are replaced)."
+value = "Actions"
+
+[web.graph.texts.running]
+doc = "UI text 'running' ({action} and {node} are replaced)."
+value = "running…"
+
+[web.graph.texts.done]
+doc = "UI text 'done' ({action} and {node} are replaced)."
+value = "done"
+
+[web.graph.texts.failed]
+doc = "UI text 'failed' ({action} and {node} are replaced)."
+value = "failed"
+
+[web.graph.texts.confirm_title]
+doc = "UI text 'confirm_title' ({action} and {node} are replaced)."
+value = "{action}?"
+
+[web.graph.texts.confirm_body]
+doc = "UI text 'confirm_body' ({action} and {node} are replaced)."
+value = "This changes {node}. It is recorded in the audit log and cannot be undone."
+
+[web.graph.texts.confirm_yes]
+doc = "UI text 'confirm_yes' ({action} and {node} are replaced)."
+value = "Confirm"
+
+[web.graph.texts.confirm_no]
+doc = "UI text 'confirm_no' ({action} and {node} are replaced)."
+value = "Cancel"
+
+[web.graph.texts.no_actions]
+doc = "UI text 'no_actions' ({action} and {node} are replaced)."
+value = "No actions available for this node"
+
+[web.graph.texts.fit]
+doc = "UI text 'fit' ({action} and {node} are replaced)."
+value = "Fit to view"
+
+[web.graph.texts.zoom_in]
+doc = "UI text 'zoom_in' ({action} and {node} are replaced)."
+value = "Zoom in"
+
+[web.graph.texts.zoom_out]
+doc = "UI text 'zoom_out' ({action} and {node} are replaced)."
+value = "Zoom out"
+
+[web.graph.texts.minimap]
+doc = "UI text 'minimap' ({action} and {node} are replaced)."
+value = "Minimap"
+
+[web.graph.texts.graph_label]
+doc = "UI text 'graph_label' ({action} and {node} are replaced)."
+value = "Graph"
+
+[web.graph.texts.edge_rate_unit]
+doc = "UI text 'edge_rate_unit' ({action} and {node} are replaced)."
+value = "/s"
+
+[web.graph.texts.tier_lite_note]
+doc = "UI text 'tier_lite_note' ({action} and {node} are replaced)."
+value = "Lite view: static, no animation"
+
+[web.graph.fx.colors.allow]
+doc = "Live effect colour 'allow' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.84 0.14 160)"
+
+[web.graph.fx.colors.advise]
+doc = "Live effect colour 'advise' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.fx.colors.block]
+doc = "Live effect colour 'block' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.fx.colors.inject]
+doc = "Live effect colour 'inject' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.76 0.13 245)"
+
+[web.graph.fx.colors.travel]
+doc = "Live effect colour 'travel' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.90 0.08 215)"
+
+[web.graph.fx.colors.refused]
+doc = "Live effect colour 'refused' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.fx.colors.action]
+doc = "Live effect colour 'action' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.83 0.13 210)"
+
+[web.graph.fx.colors.restart]
+doc = "Live effect colour 'restart' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.80 0.14 300)"
+
+[web.graph.fx.colors.config]
+doc = "Live effect colour 'config' (decisions: allow / advise / block / inject; 'travel' is the first leg of a decision; the rest colour action effects)."
+value = "oklch(0.84 0.14 160)"
+
+[web.graph.fx.particles_max]
+doc = "Most effect particles drawn in one frame."
+value = 360
+min = 0
+max = 5000
+
+[web.graph.fx.queue_max]
+doc = "Effects held while the page is busy; the oldest are dropped beyond it."
+value = 200
+min = 1
+max = 5000
+
+[web.graph.fx.travel_ms]
+doc = "Time a decision particle takes to cross one leg (event to check, check to decision)."
+value = 380.0
+
+[web.graph.fx.travel_trail]
+doc = "Trail particles behind the head of a travelling decision."
+value = 6
+min = 0
+max = 32
+
+[web.graph.fx.travel_trail_gap]
+doc = "Spacing of the trail along the leg, as a fraction of its length."
+value = 0.035
+
+[web.graph.fx.burst_ms]
+doc = "Duration of the burst at a stop."
+value = 650.0
+
+[web.graph.fx.burst_count]
+doc = "Particles in a burst. 0 means no burst ring; the decision node's own glow flash still marks the decision."
+value = 0
+min = 0
+max = 96
+
+[web.graph.fx.burst_radius]
+doc = "Radius a burst spreads to, in graph units."
+value = 95.0
+
+[web.graph.fx.burst_size]
+doc = "Particle size of a burst, as a multiple of the base particle size."
+value = 1.1
+
+[web.graph.fx.ripple_ms]
+doc = "Duration of a ripple (an action that went through)."
+value = 900.0
+
+[web.graph.fx.ripple_count]
+doc = "Particles in a ripple ring."
+value = 30
+min = 6
+max = 120
+
+[web.graph.fx.ripple_radius]
+doc = "Radius a ripple spreads to, in graph units."
+value = 130.0
+
+[web.graph.fx.ring_ms]
+doc = "Duration of one ring of a ring pulse (a restart or a config change)."
+value = 800.0
+
+[web.graph.fx.ring_count]
+doc = "Particles in a ring-pulse ring."
+value = 34
+min = 6
+max = 120
+
+[web.graph.fx.ring_radius]
+doc = "Radius a ring pulse spreads to, in graph units."
+value = 150.0
+
+[web.graph.fx.shake_ms]
+doc = "Duration of the refused-action ring (the card shakes by CSS)."
+value = 500.0
+
+[web.graph.fx.flash_ms]
+doc = "How long a node keeps its highlight after an effect, milliseconds. The whole effect in the Lite tier."
+value = 650
+min = 100
+max = 10000
+unit = "ms"
+
+[web.graph.fx.glow_rate]
+doc = "An edge carrying at least this many messages per second is drawn hot."
+value = 1.5
+
+[web.graph.fx.wire_gain]
+doc = "Extra wire width per message per second."
+value = 0.18
+
+[web.graph.fx.wire_gain_max]
+doc = "Largest wire width, as a multiple of the base width."
+value = 3.0
+
+[web.graph.budget.fps_fx]
+doc = "Frame rate while a live effect is on screen (the page falls back to the ambient rate when none is)."
+value = 30
+min = 1
+max = 120
+unit = "fps"
+
+[web.graph.theme.kinds.allow.color]
+doc = "Colour of the 'allow' decision node on the Live screen."
+value = "oklch(0.84 0.14 160)"
+
+[web.graph.theme.kinds.allow.shape]
+doc = "Marker shape of the 'allow' decision node: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme.kinds.advise.color]
+doc = "Colour of the 'advise' decision node on the Live screen."
+value = "oklch(0.82 0.15 75)"
+
+[web.graph.theme.kinds.advise.shape]
+doc = "Marker shape of the 'advise' decision node: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme.kinds.inject.color]
+doc = "Colour of the 'inject' decision node on the Live screen."
+value = "oklch(0.76 0.13 245)"
+
+[web.graph.theme.kinds.inject.shape]
+doc = "Marker shape of the 'inject' decision node: circle, square or diamond."
+value = "square"
+
+[web.graph.theme.kinds.block.color]
+doc = "Colour of the 'block' decision node on the Live screen."
+value = "oklch(0.69 0.19 12)"
+
+[web.graph.theme.kinds.block.shape]
+doc = "Marker shape of the 'block' decision node: circle, square or diamond."
+value = "diamond"
+
+[web.graph.fx.stars]
+doc = "Background stars behind the Live graph (0 = none). They do not move on their own; panning or zooming shifts them (parallax)."
+value = 90
+min = 0
+max = 1000
+
+[web.graph.fx.star_size]
+doc = "Star size, as a multiple of the base particle size."
+value = 0.45
+
+[web.graph.fx.star_alpha]
+doc = "Star brightness (0..1)."
+value = 0.55
+
+[web.graph.fx.star_depth_near]
+doc = "Share of the camera pan the nearest stars follow."
+value = 0.12
+
+[web.graph.fx.star_depth_far]
+doc = "Share of the camera pan the farthest stars follow."
+value = 0.03
+
+[web.graph.fx.scan_ms]
+doc = "Length of the scan-line sweep that follows live activity."
+value = 900
+min = 100
+max = 5000
+unit = "ms"
+
+[web.graph.fx.colors.hook_PreToolUse]
+doc = "Packet colour of hook event PreToolUse on the Live screen."
+value = "oklch(0.84 0.13 205)"
+
+[web.graph.fx.colors.hook_PostToolUse]
+doc = "Packet colour of hook event PostToolUse on the Live screen."
+value = "oklch(0.86 0.15 115)"
+
+[web.graph.fx.colors.hook_PostToolUseFailure]
+doc = "Packet colour of hook event PostToolUseFailure on the Live screen."
+value = "oklch(0.72 0.17 40)"
+
+[web.graph.fx.colors.hook_UserPromptSubmit]
+doc = "Packet colour of hook event UserPromptSubmit on the Live screen."
+value = "oklch(0.80 0.15 345)"
+
+[web.graph.fx.colors.hook_Stop]
+doc = "Packet colour of hook event Stop on the Live screen."
+value = "oklch(0.93 0.02 260)"
+
+[web.graph.fx.colors.hook_SubagentStart]
+doc = "Packet colour of hook event SubagentStart on the Live screen."
+value = "oklch(0.80 0.11 175)"
+
+[web.graph.fx.colors.hook_SubagentStop]
+doc = "Packet colour of hook event SubagentStop on the Live screen."
+value = "oklch(0.68 0.12 255)"
+
+[web.graph.fx.colors.hook_SessionStart]
+doc = "Packet colour of hook event SessionStart on the Live screen."
+value = "oklch(0.89 0.14 95)"
+
+[web.graph.fx.colors.hook_SessionEnd]
+doc = "Packet colour of hook event SessionEnd on the Live screen."
+value = "oklch(0.64 0.13 270)"
+
+[web.graph.fx.colors.hook_Notification]
+doc = "Packet colour of hook event Notification on the Live screen."
+value = "oklch(0.75 0.16 320)"
+
+[web.graph.fx.colors.hook_PreCompact]
+doc = "Packet colour of hook event PreCompact on the Live screen."
+value = "oklch(0.72 0.09 150)"
+
+[web.graph.fx.colors.hook_TaskCreated]
+doc = "Packet colour of hook event TaskCreated on the Live screen."
+value = "oklch(0.78 0.12 225)"
+
+[web.graph.fx.colors.hook_TaskCompleted]
+doc = "Packet colour of hook event TaskCompleted on the Live screen."
+value = "oklch(0.82 0.12 135)"
+
+[web.graph.fx.colors.hook_other]
+doc = "Packet colour of hook event other on the Live screen."
+value = "oklch(0.80 0.03 250)"
+
+# ---- light page: the same keys as web.graph.theme.* and web.graph.fx.colors.*, used when the page shows its light scheme.
+# Ink on paper: darker, less saturated hues so marks hold 3:1 or more against the light canvas.
+
+[web.graph.theme_light.bg]
+doc = "Graph canvas background on a light page."
+value = "oklch(0.975 0.003 255)"
+
+[web.graph.theme_light.grid]
+doc = "Background grid line colour on a light page."
+value = "oklch(0.30 0.02 255 / 0.06)"
+
+[web.graph.theme_light.wire]
+doc = "Wire colour (idle edge) on a light page."
+value = "oklch(0.45 0.02 255 / 0.40)"
+
+[web.graph.theme_light.wire_hot]
+doc = "Wire and particle colour on the highlighted (executing) path, light page."
+value = "oklch(0.46 0.10 250 / 0.95)"
+
+[web.graph.theme_light.particle]
+doc = "Flow particle colour on a normal edge, light page."
+value = "oklch(0.46 0.09 250 / 0.85)"
+
+[web.graph.theme_light.star]
+doc = "Colour of the Live screen's background stars on a light page."
+value = "oklch(0.45 0.02 255)"
+
+[web.graph.theme_light.fallback_kind]
+doc = "Kind style used on a light page for a node whose kind is not in web.graph.theme_light.kinds."
+value = "idle"
+
+[web.graph.theme_light.kinds.primary.color]
+doc = "Colour of 'primary' nodes on a light page."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.theme_light.kinds.primary.shape]
+doc = "Marker shape of 'primary' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.workspace.color]
+doc = "Colour of 'workspace' nodes on a light page."
+value = "oklch(0.48 0.12 285)"
+
+[web.graph.theme_light.kinds.workspace.shape]
+doc = "Marker shape of 'workspace' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.subagent.color]
+doc = "Colour of 'subagent' nodes on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.kinds.subagent.shape]
+doc = "Marker shape of 'subagent' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.codex.color]
+doc = "Colour of 'codex' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.codex.shape]
+doc = "Marker shape of 'codex' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.idle.color]
+doc = "Colour of 'idle' nodes on a light page."
+value = "oklch(0.60 0.02 260)"
+
+[web.graph.theme_light.kinds.idle.shape]
+doc = "Marker shape of 'idle' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.client.color]
+doc = "Colour of 'client' nodes on a light page."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.theme_light.kinds.client.shape]
+doc = "Marker shape of 'client' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.engine.color]
+doc = "Colour of 'engine' nodes on a light page."
+value = "oklch(0.48 0.12 285)"
+
+[web.graph.theme_light.kinds.engine.shape]
+doc = "Marker shape of 'engine' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.store.color]
+doc = "Colour of 'store' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.store.shape]
+doc = "Marker shape of 'store' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.service.color]
+doc = "Colour of 'service' nodes on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.kinds.service.shape]
+doc = "Marker shape of 'service' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.event.color]
+doc = "Colour of 'event' nodes on a light page."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.theme_light.kinds.event.shape]
+doc = "Marker shape of 'event' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.rule.color]
+doc = "Colour of 'rule' nodes on a light page."
+value = "oklch(0.48 0.12 285)"
+
+[web.graph.theme_light.kinds.rule.shape]
+doc = "Marker shape of 'rule' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.check.color]
+doc = "Colour of 'check' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.check.shape]
+doc = "Marker shape of 'check' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.effect.color]
+doc = "Colour of 'effect' nodes on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.kinds.effect.shape]
+doc = "Marker shape of 'effect' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.jev.color]
+doc = "Colour of 'jev' nodes on a light page."
+value = "oklch(0.50 0.13 305)"
+
+[web.graph.theme_light.kinds.jev.shape]
+doc = "Marker shape of 'jev' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.allow.color]
+doc = "Colour of 'allow' nodes on a light page."
+value = "oklch(0.50 0.10 155)"
+
+[web.graph.theme_light.kinds.allow.shape]
+doc = "Marker shape of 'allow' nodes on a light page: circle, square or diamond."
+value = "circle"
+
+[web.graph.theme_light.kinds.advise.color]
+doc = "Colour of 'advise' nodes on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.kinds.advise.shape]
+doc = "Marker shape of 'advise' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.kinds.inject.color]
+doc = "Colour of 'inject' nodes on a light page."
+value = "oklch(0.50 0.10 245)"
+
+[web.graph.theme_light.kinds.inject.shape]
+doc = "Marker shape of 'inject' nodes on a light page: circle, square or diamond."
+value = "square"
+
+[web.graph.theme_light.kinds.block.color]
+doc = "Colour of 'block' nodes on a light page."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.theme_light.kinds.block.shape]
+doc = "Marker shape of 'block' nodes on a light page: circle, square or diamond."
+value = "diamond"
+
+[web.graph.theme_light.status.running]
+doc = "Status dot colour for 'running' on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.status.idle]
+doc = "Status dot colour for 'idle' on a light page."
+value = "oklch(0.60 0.02 260)"
+
+[web.graph.theme_light.status.waiting]
+doc = "Status dot colour for 'waiting' on a light page."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.theme_light.status.failed]
+doc = "Status dot colour for 'failed' on a light page."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.theme_light.status.ok]
+doc = "Status dot colour for 'ok' on a light page."
+value = "oklch(0.50 0.09 165)"
+
+[web.graph.theme_light.status.off]
+doc = "Status dot colour for 'off' on a light page."
+value = "oklch(0.72 0.01 260)"
+
+[web.graph.theme_light.status.shadow]
+doc = "Status dot colour for 'shadow' on a light page."
+value = "oklch(0.50 0.13 305 / 0.6)"
+
+[web.graph.theme_light.status.on]
+doc = "Status dot colour for 'on' on a light page."
+value = "oklch(0.50 0.13 305)"
+
+[web.graph.theme_light.status.judging]
+doc = "Status dot colour for 'judging' on a light page."
+value = "oklch(0.44 0.15 305)"
+
+[web.graph.fx.colors_light.allow]
+doc = "Live effect colour 'allow' on a light page (same meaning as web.graph.fx.colors.allow)."
+value = "oklch(0.50 0.10 155)"
+
+[web.graph.fx.colors_light.advise]
+doc = "Live effect colour 'advise' on a light page (same meaning as web.graph.fx.colors.advise)."
+value = "oklch(0.56 0.11 70)"
+
+[web.graph.fx.colors_light.block]
+doc = "Live effect colour 'block' on a light page (same meaning as web.graph.fx.colors.block)."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.fx.colors_light.inject]
+doc = "Live effect colour 'inject' on a light page (same meaning as web.graph.fx.colors.inject)."
+value = "oklch(0.50 0.10 245)"
+
+[web.graph.fx.colors_light.travel]
+doc = "Live effect colour 'travel' on a light page (same meaning as web.graph.fx.colors.travel)."
+value = "oklch(0.45 0.06 240)"
+
+[web.graph.fx.colors_light.refused]
+doc = "Live effect colour 'refused' on a light page (same meaning as web.graph.fx.colors.refused)."
+value = "oklch(0.50 0.16 25)"
+
+[web.graph.fx.colors_light.action]
+doc = "Live effect colour 'action' on a light page (same meaning as web.graph.fx.colors.action)."
+value = "oklch(0.50 0.09 230)"
+
+[web.graph.fx.colors_light.restart]
+doc = "Live effect colour 'restart' on a light page (same meaning as web.graph.fx.colors.restart)."
+value = "oklch(0.48 0.12 300)"
+
+[web.graph.fx.colors_light.config]
+doc = "Live effect colour 'config' on a light page (same meaning as web.graph.fx.colors.config)."
+value = "oklch(0.50 0.10 155)"
+
+[web.graph.fx.colors_light.hook_PreToolUse]
+doc = "Live effect colour 'hook_PreToolUse' on a light page (same meaning as web.graph.fx.colors.hook_PreToolUse)."
+value = "oklch(0.50 0.09 205)"
+
+[web.graph.fx.colors_light.hook_PostToolUse]
+doc = "Live effect colour 'hook_PostToolUse' on a light page (same meaning as web.graph.fx.colors.hook_PostToolUse)."
+value = "oklch(0.52 0.10 120)"
+
+[web.graph.fx.colors_light.hook_PostToolUseFailure]
+doc = "Live effect colour 'hook_PostToolUseFailure' on a light page (same meaning as web.graph.fx.colors.hook_PostToolUseFailure)."
+value = "oklch(0.52 0.13 40)"
+
+[web.graph.fx.colors_light.hook_UserPromptSubmit]
+doc = "Live effect colour 'hook_UserPromptSubmit' on a light page (same meaning as web.graph.fx.colors.hook_UserPromptSubmit)."
+value = "oklch(0.50 0.12 345)"
+
+[web.graph.fx.colors_light.hook_Stop]
+doc = "Live effect colour 'hook_Stop' on a light page (same meaning as web.graph.fx.colors.hook_Stop)."
+value = "oklch(0.35 0.02 260)"
+
+[web.graph.fx.colors_light.hook_SubagentStart]
+doc = "Live effect colour 'hook_SubagentStart' on a light page (same meaning as web.graph.fx.colors.hook_SubagentStart)."
+value = "oklch(0.50 0.08 175)"
+
+[web.graph.fx.colors_light.hook_SubagentStop]
+doc = "Live effect colour 'hook_SubagentStop' on a light page (same meaning as web.graph.fx.colors.hook_SubagentStop)."
+value = "oklch(0.48 0.09 255)"
+
+[web.graph.fx.colors_light.hook_SessionStart]
+doc = "Live effect colour 'hook_SessionStart' on a light page (same meaning as web.graph.fx.colors.hook_SessionStart)."
+value = "oklch(0.55 0.10 90)"
+
+[web.graph.fx.colors_light.hook_SessionEnd]
+doc = "Live effect colour 'hook_SessionEnd' on a light page (same meaning as web.graph.fx.colors.hook_SessionEnd)."
+value = "oklch(0.45 0.10 270)"
+
+[web.graph.fx.colors_light.hook_Notification]
+doc = "Live effect colour 'hook_Notification' on a light page (same meaning as web.graph.fx.colors.hook_Notification)."
+value = "oklch(0.50 0.12 320)"
+
+[web.graph.fx.colors_light.hook_PreCompact]
+doc = "Live effect colour 'hook_PreCompact' on a light page (same meaning as web.graph.fx.colors.hook_PreCompact)."
+value = "oklch(0.50 0.07 150)"
+
+[web.graph.fx.colors_light.hook_TaskCreated]
+doc = "Live effect colour 'hook_TaskCreated' on a light page (same meaning as web.graph.fx.colors.hook_TaskCreated)."
+value = "oklch(0.50 0.09 225)"
+
+[web.graph.fx.colors_light.hook_TaskCompleted]
+doc = "Live effect colour 'hook_TaskCompleted' on a light page (same meaning as web.graph.fx.colors.hook_TaskCompleted)."
+value = "oklch(0.52 0.09 135)"
+
+[web.graph.fx.colors_light.hook_other]
+doc = "Live effect colour 'hook_other' on a light page (same meaning as web.graph.fx.colors.hook_other)."
+value = "oklch(0.55 0.02 250)"
+|AH-END
+|AH-ENTRY-0
+web_manage.toml	6380	5138a2a0c10aac09a77d960e3fe1f81e50e419861bb8ff3e3108bcaf87287b8a
+# ah-engine shipped defaults for the Command Center's Settings screens (settings, config files, checks and guards, Jev, history).
+# Format: see the header of engine.toml. `ah-web` reads this file next to web.toml on every request of these screens and sends the
+# page its texts and limits; the WASM page compiles in none of them.
+
+[web.manage.describe_timeout_ms]
+doc = "Longest the server waits for `describe` or `query` to answer."
+value = 15000
+min = 1000
+max = 120000
+unit = "ms"
+
+[web.manage.write_timeout_ms]
+doc = "Longest the server waits for a `config` write to answer."
+value = 20000
+min = 1000
+max = 120000
+unit = "ms"
+
+[web.manage.history_limit]
+doc = "Most history rows the History tab asks for."
+value = 100
+min = 10
+max = 1000
+
+[web.manage.stats_limit]
+doc = "Most per-check rows read for the fire counts of the Checks tab."
+value = 400
+min = 50
+max = 2000
+
+[web.manage.key_max_chars]
+doc = "Longest setting key or history id the server passes to the engine."
+value = 120
+min = 16
+max = 512
+
+[web.manage.value_max_chars]
+doc = "Longest setting value the server passes to the engine."
+value = 4000
+min = 16
+max = 65536
+
+[web.manage.actor]
+doc = "Who the history records for a write made from this page (set as the engine's history actor)."
+value = "web"
+
+[web.manage.actor_env]
+doc = "The environment variable the engine reads the history actor from (`webapi.history_actor_env`)."
+value = "AH_WEB_ACTOR"
+
+[web.manage.rows_max]
+doc = "Most keys of one config file drawn at once (the filter narrows the rest)."
+value = 100
+min = 10
+max = 2000
+
+[web.manage.jev_setting_prefix]
+doc = "The registry key prefix of a Jev integration's mode setting (the integration id follows)."
+value = "jevIntegrations."
+
+[web.manage.jev_modes]
+doc = "The modes a Jev integration can be in, in the order the page shows them."
+value = ["on", "shadow", "off"]
+
+[web.manage.safety_categories]
+doc = "Registry categories whose settings always ask for a confirmation before a change."
+value = ["Safety Guards"]
+
+[web.manage.guard_categories]
+doc = "Registry categories the Checks tab lists as guards (their switch is a safety switch)."
+value = ["Guards", "Safety Guards"]
+
+[web.manage.strip_notes]
+doc = "Notes written for maintainers inside a setting's or check's description, as [opening text, closing text]: everything from the opening text to the closing text is left out of what the page shows."
+value = [["[read by", "]"], ["[verified:", "]"], ["(port of", ")"]]
+
+[web.manage.msg_bad_request]
+doc = "Said when a request to these screens is malformed or names something the engine does not know."
+value = "That request could not be understood."
+
+[web.manage.msg_flag_value]
+doc = "Said when a value would be read by the engine as an option."
+value = "A value cannot start with two dashes."
+
+[web.manage.msg_timeout]
+doc = "Said when the engine did not answer in time."
+value = "The engine did not answer in time."
+
+[web.manage.msg_engine_failed]
+doc = "Said when the engine answered something that is not a result."
+value = "The engine gave no usable answer."
+
+[web.manage.ui]
+doc = "The texts of the Settings screens, by key. {n}, {key}, {old}, {new}, {when} and {who} are filled in by the page."
+value = { title = "Settings", hint = "Every option comes with its description, default and limits from the engine. A change is validated by the engine first, written to your settings and kept in the history, where it can be undone.", tab_settings = "Settings", tab_config = "Config", tab_checks = "Checks and guards", tab_jev = "Jev", tab_history = "History", tabs_label = "Settings sections", loading = "Loading", load_failed = "The engine did not answer. Is it running?", retry = "Try again", filter = "Filter by name or description", filter_label = "Filter", all = "All", categories = "Categories", empty = "Nothing matches", default = "default", current = "now", changed = "changed", safety = "safety", locked = "needs confirmation", range = "range", min = "min", max = "max", values = "values", unit = "unit", env = "env var", restart_only = "takes effect at the next engine start", source = "value from", src_default = "shipped defaults", src_file = "your settings", src_env = "environment", advanced = "advanced", show_advanced = "Show advanced", save = "Save", check = "Check only", reset = "Reset to default", reset_confirm = "Reset {key} to its shipped value?", running = "Working", done = "Done", failed = "Failed", checked_ok = "Valid: would be saved as {new}", checked_bad = "Not valid", saved = "Saved. Was {old}.", reset_done = "Reset to the shipped value", undone = "Restored", on = "on", off = "off", shadow = "shadow", mode_on = "Acts on its decision", mode_shadow = "Decides and records, changes nothing", mode_off = "Not asked", confirm_title = "Confirm this change", confirm_yes = "Yes, change it", confirm_no = "Cancel", confirm_generic = "This is a safety setting", confirm_consequence = "If you change it: {note}", config_files = "Config files", config_keys = "keys", config_changed = "changed", config_pick = "Pick a file to see its keys", config_doc = "What it does", config_pristine = "The shipped copy is never edited. A change is written to your settings and wins over the shipped value.", config_table = "This is a table: edit its file instead", config_locked = "Locked: it always uses the shipped value", config_list_hint = "A JSON list of texts, for example [\"a\",\"b\"]", checks_title = "Checks", checks_guards = "Guards", checks_all = "Other checks", checks_events = "Runs on", checks_fires = "fires", checks_block = "blocked", checks_no_switch = "No switch: always on", checks_switch = "Switch", checks_off_note = "{key} is switched off", checks_p50 = "typical", checks_none = "No checks", checks_fire_none = "no fires recorded", jev_title = "Jev integrations", jev_hint = "Pick what each Jev integration does. Shadow lets it decide and records the result without changing anything.", jev_log = "Log", history_title = "Recent changes", history_empty = "No changes yet", history_who = "who", history_what = "what", history_when = "when", history_undo = "Undo", history_undone = "undone", history_force = "Undo anyway", history_failed = "failed", history_undo_row = "Undo this change", history_none_old = "(shipped value)", history_set = "set", history_reset = "reset", history_undo_verb = "undo", refresh = "Refresh", ago = "ago", just_now = "just now" }
+|AH-END
+|AH-ENTRY-0
 web_ops.toml	14930	6d1510a09260d69c51ce442523fd2a3fc1a41873e696ecf1663bde8680e41bd7
 # ah-engine shipped defaults for the Command Center's Accounts & usage, Updates and Logs screens (ah-web, GH #266). Format: see the
 # header of engine.toml. `ah-web` reads this file itself (named by web.ops_cfg_rel) at start-up and whenever web.toml changes; the
