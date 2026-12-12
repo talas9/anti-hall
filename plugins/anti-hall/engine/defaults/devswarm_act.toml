@@ -505,7 +505,7 @@ value = "still not closed: workspace \"{label}\" ({id}) is done but {why}; idle 
 
 [devswarm_act.nag_stuck_order_text]
 doc = "The order about a stuck done workspace once the advice was ignored for nag_stuck_order_after nags at one HEAD. Placeholders as nag_stuck_edge_text."
-value = "Do now: finish or close workspace \"{label}\" ({id}); it is done but {why}, idle {idle}m. Merge and push its work (or tell the owner why it cannot be), archive it and start a fresh workspace for anything new. Nothing is deleted for you."
+value = "Do now: finish or close workspace \"{label}\" ({id}); it is done but {why}, idle {idle}m. Merge and push its work (or record in your handover why it cannot be), archive it and start a fresh workspace for anything new. Nothing is deleted for you."
 
 [devswarm_act.nag_stuck_order_after]
 doc = "Nags about one stuck done workspace at one HEAD that go as advice before the next one is the order (nag_stuck_order_text)."
@@ -550,6 +550,10 @@ value = "workspace \"{label}\" ({id}) is done (merged: {via}), clean, no unread 
 [devswarm_act.nag_digest_text]
 doc = "Nag text for a workspace that stays done and open. Placeholders as nag_edge_text."
 value = "still open: workspace \"{label}\" ({id}) is done (merged: {via}), idle {idle}m. {hint}"
+
+[devswarm_act.nag_close_order_text]
+doc = "The order about a finished, clean workspace that is still open once the advice was ignored for nag_stuck_order_after nags at one HEAD. It never says to ask the owner. Placeholders as nag_edge_text."
+value = "Do now: close workspace \"{label}\" ({id}); its work is done and merged, it is clean, idle {idle}m, and it is never reused. Run it now, before any other step: {hint}. If that names a condition that fails, fix that condition and run it again."
 
 [devswarm_act.events_file]
 doc = "NDJSON of every automatic archive / nag attempt and every mistake signal: feature, action, target (id, doneHead), the value of each gate, outcome (ok / refused / failed) with reason, latency (state directory)."

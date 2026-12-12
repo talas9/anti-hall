@@ -60,12 +60,53 @@ fn ignored_args() -> Vec<String> {
     defaults::list("harness.retire_git_ignored").into_iter().map(str::to_owned).chain(names.into_iter().map(|n| template.replace("{name}", n))).collect()
 }
 
+/// The first `harness.retire_name_max` lines of a git listing, joined, so a refusal can name what keeps the checkout.
+fn named(list: &str) -> String {
+    let max = defaults::num("harness.retire_name_max") as usize;
+    let lines: Vec<&str> = list.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut out = lines.iter().take(max).copied().collect::<Vec<_>>().join(", ");
+    if lines.len() > max {
+        out.push_str(&defaults::render("harness.retire_name_more", &[("n", &(lines.len() - max).to_string())]));
+    }
+    out
+}
+
+/// Whether an agent of workspace `id` is mid-turn: `Ok(true)` when a row of the agent list is in one of `harness.retire_busy_states`.
+/// A list that cannot be read is an error (the state is unknown, so the removal is refused).
+fn agent_busy(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, op_name: &str, id: &str) -> Result<bool, ()> {
+    let out = op::run_inner(
+        h,
+        table,
+        &Request {
+            op: op_name,
+            args: BTreeMap::from([(defaults::text("harness.retire_agents_arg").into(), id.to_string())]),
+            passthrough: Vec::new(),
+            caller: Caller::Lookup,
+            ..req.clone()
+        },
+        runner,
+        depth + 1,
+    );
+    if !out.ok || out.truncated {
+        return Err(());
+    }
+    let busy = defaults::list("harness.retire_busy_states");
+    let (state_key, wt_key) = (defaults::text("harness.retire_agent_state_field"), defaults::text("harness.retire_agent_worktree_field"));
+    Ok(out
+        .rows
+        .iter()
+        .any(|r| r.get(wt_key).and_then(Value::as_str) == Some(id) && r.get(state_key).and_then(Value::as_str).is_some_and(|s| busy.contains(&s))))
+}
+
 pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire) -> Result<Retirement, String> {
     let refused = || defaults::text("harness.err_retire_eligibility").to_string();
+    // A refusal that names the failed condition and what to do about it (every text is in harness.toml).
+    let no = |key: &str, v: &[(&str, &dyn std::fmt::Display)]| defaults::render(key, v);
     if depth >= h.file.ops.len() || req.caller != Caller::Owner {
         return Err(refused());
     }
     let id = req.args.get(defaults::text("harness.retire_id_arg")).ok_or_else(refused)?;
+    let unread = |what: &str| no("harness.err_retire_unread", &[("id", id), ("what", &what)]);
     let read = op::run_inner(
         h,
         table,
@@ -80,59 +121,93 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
         depth + 1,
     );
     if !read.ok || read.truncated || read.capped {
-        return Err(refused());
+        return Err(unread(defaults::text("harness.retire_what_row")));
     }
-    let doc: Value = serde_json::from_str(&read.raw).map_err(|_| refused())?;
+    let doc: Value = serde_json::from_str(&read.raw).map_err(|_| unread(defaults::text("harness.retire_what_row")))?;
     let rows = parse::at(&doc, &policy.rows);
     let mut only = rows.iter();
     let (Some(row), None) = (only.next(), only.next()) else {
-        return Err(refused());
+        return Err(unread(defaults::text("harness.retire_what_row")));
     };
     let text = |field: &str| parse::first(row, field).and_then(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned));
     // Eligibility never reads the board column: the owner's own request (checked above) on a clean, pushed child checkout.
-    if text(&policy.id_field).as_deref() != Some(id.as_str()) || parse::first(row, &policy.main_field).and_then(|v| v.as_bool()) != Some(false) {
-        return Err(refused());
+    if text(&policy.id_field).as_deref() != Some(id.as_str()) {
+        return Err(unread(defaults::text("harness.retire_what_row")));
     }
-    let path = text(&policy.path_field).filter(|p| Path::new(p).is_absolute()).ok_or_else(refused)?;
-    let identity = text(&policy.identity_field).ok_or_else(refused)?;
-    let root = git(runner, req.env, &path, "harness.retire_git_root").ok_or_else(refused)?;
-    if root.trim() != path || !git(runner, req.env, &path, "harness.retire_git_status").ok_or_else(refused)?.is_empty() {
-        return Err(refused());
+    if parse::first(row, &policy.main_field).and_then(|v| v.as_bool()) != Some(false) {
+        return Err(no("harness.err_retire_main", &[("id", id)]));
     }
-    if !git_args(runner, req.env, &path, ignored_args()).ok_or_else(refused)?.is_empty()
-        || !git(runner, req.env, &path, "harness.retire_git_submodules").ok_or_else(refused)?.is_empty()
-    {
-        return Err(refused());
+    let path = text(&policy.path_field).filter(|p| Path::new(p).is_absolute()).ok_or_else(|| unread(defaults::text("harness.retire_what_path")))?;
+    let identity = text(&policy.identity_field).ok_or_else(|| unread(defaults::text("harness.retire_what_identity")))?;
+    let git_unread = || unread(defaults::text("harness.retire_what_git"));
+    let root = git(runner, req.env, &path, "harness.retire_git_root").ok_or_else(git_unread)?;
+    if root.trim() != path {
+        return Err(git_unread());
     }
-    let upstream = git(runner, req.env, &path, "harness.retire_git_upstream").ok_or_else(refused)?;
-    if !upstream.trim().starts_with(defaults::text("harness.retire_remote_prefix")) {
-        return Err(refused());
+    // Same project: the caller's checkout and the target share one git common directory.
+    if let Some(cwd) = req.cwd.as_deref().filter(|c| Path::new(c).is_absolute()) {
+        let common = |at: &str| git(runner, req.env, at, "harness.retire_git_common").map(|s| s.trim().to_string());
+        match (common(cwd), common(&path)) {
+            (Some(a), Some(b)) if !a.is_empty() && a == b => {}
+            (Some(_), Some(_)) => return Err(no("harness.err_retire_project", &[("id", id)])),
+            _ => return Err(git_unread()),
+        }
     }
-    let head = git(runner, req.env, &path, "harness.retire_git_head").ok_or_else(refused)?;
-    if head.trim().is_empty() || git(runner, req.env, &path, "harness.retire_git_pushed").is_none() {
-        return Err(refused());
+    let status = git(runner, req.env, &path, "harness.retire_git_status").ok_or_else(git_unread)?;
+    if !status.is_empty() {
+        let list = status.lines().map(|l| l.get(3..).unwrap_or(l)).collect::<Vec<_>>().join("\n");
+        return Err(no("harness.err_retire_dirty", &[("id", id), ("files", &named(&list))]));
     }
-    let head_ref = git(runner, req.env, &path, "harness.retire_git_head_ref").ok_or_else(refused)?;
+    let ignored = git_args(runner, req.env, &path, ignored_args()).ok_or_else(git_unread)?;
+    if !ignored.is_empty() {
+        return Err(no("harness.err_retire_ignored", &[("id", id), ("files", &named(&ignored))]));
+    }
+    let sub = git(runner, req.env, &path, "harness.retire_git_submodules").ok_or_else(git_unread)?;
+    if !sub.is_empty() {
+        return Err(no("harness.err_retire_submodule", &[("id", id), ("files", &named(&sub))]));
+    }
+    let unpushed = || no("harness.err_retire_unpushed", &[("id", id)]);
+    let upstream = match git(runner, req.env, &path, "harness.retire_git_upstream") {
+        Some(u) if u.trim().starts_with(defaults::text("harness.retire_remote_prefix")) => u,
+        _ => return Err(unpushed()),
+    };
+    let head = git(runner, req.env, &path, "harness.retire_git_head").ok_or_else(git_unread)?;
+    if head.trim().is_empty() {
+        return Err(git_unread());
+    }
+    if git(runner, req.env, &path, "harness.retire_git_pushed").is_none() {
+        return Err(unpushed());
+    }
+    let head_ref = git(runner, req.env, &path, "harness.retire_git_head_ref").ok_or_else(unpushed)?;
     let dynamic = |key: &str, values: &[(&str, &str)]| {
         let args = defaults::list(key).into_iter().map(|v| values.iter().fold(v.to_string(), |s, (k, v)| s.replace(k, v))).collect();
         git_args(runner, req.env, &path, args)
     };
-    let remote = dynamic("harness.retire_git_remote", &[("{ref}", head_ref.trim())]).ok_or_else(refused)?;
+    let remote = dynamic("harness.retire_git_remote", &[("{ref}", head_ref.trim())]).ok_or_else(unpushed)?;
     let fields: Vec<_> = remote.split_whitespace().collect();
     let mut parts = fields.into_iter();
-    let (Some(remote), Some(remote_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(refused()) };
+    let (Some(remote), Some(remote_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(unpushed()) };
     if remote == defaults::text("harness.retire_local_remote") || !remote_ref.starts_with(defaults::text("harness.retire_branch_prefix")) {
-        return Err(refused());
+        return Err(unpushed());
     }
-    let advertised = dynamic("harness.retire_git_advertised", &[("{remote}", remote), ("{ref}", remote_ref)]).ok_or_else(refused)?;
+    let remote_unread = || unread(defaults::text("harness.retire_what_remote"));
+    let advertised = dynamic("harness.retire_git_advertised", &[("{remote}", remote), ("{ref}", remote_ref)]).ok_or_else(remote_unread)?;
     let advertised: Vec<_> = advertised.split_whitespace().collect();
     let mut parts = advertised.into_iter();
-    let (Some(advertised_oid), Some(advertised_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(refused()) };
-    let cached = git(runner, req.env, &path, "harness.retire_git_cached").ok_or_else(refused)?;
+    let (Some(advertised_oid), Some(advertised_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(remote_unread()) };
+    let cached = git(runner, req.env, &path, "harness.retire_git_cached").ok_or_else(git_unread)?;
     if advertised_ref != remote_ref || advertised_oid != cached.trim() {
-        return Err(refused());
+        return Err(unpushed());
     }
-    let marker_dir = detect::expand(req.env, &policy.marker_dir).ok_or_else(refused)?;
+    // Its agent must not be mid-turn: removing the checkout would cut the work. An unreadable list refuses too.
+    if let Some(agents_op) = policy.agents_op.as_deref() {
+        match agent_busy(h, table, req, runner, depth, agents_op, id) {
+            Ok(false) => {}
+            Ok(true) => return Err(no("harness.err_retire_working", &[("id", id)])),
+            Err(()) => return Err(unread(defaults::text("harness.retire_what_agents"))),
+        }
+    }
+    let marker_dir = detect::expand(req.env, &policy.marker_dir).ok_or_else(|| unread(defaults::text("harness.retire_what_marker")))?;
     let marker = marker_dir.join(format!("{}{}", super::load::sha256_hex(identity.as_bytes()), defaults::text("harness.retire_marker_suffix")));
     Ok(Retirement {
         selector: format!("{}{}", policy.selector_prefix, identity),

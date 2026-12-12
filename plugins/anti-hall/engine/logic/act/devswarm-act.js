@@ -209,6 +209,11 @@ function dsNag(p) {
     out.stuck = true;
     textKey = sent >= s.stuckOrderAfter ? 'devswarm_act.nag_stuck_order_text' : (edge ? 'devswarm_act.nag_stuck_edge_text' : 'devswarm_act.nag_stuck_digest_text');
   }
+  else if (!edge) {
+    // a finished, clean workspace still open: the advice becomes one clear order once it was ignored s.stuckOrderAfter times at this HEAD
+    var seen = n.lastHead === f.head && typeof n.cycles === 'number' ? n.cycles : 0;
+    if (seen >= s.stuckOrderAfter) textKey = 'devswarm_act.nag_close_order_text';
+  }
   out.text = dsFill([ah.cfg(textKey)], vars)[0];
   return out;
 }
