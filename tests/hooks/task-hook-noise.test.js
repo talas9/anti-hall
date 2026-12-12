@@ -180,6 +180,11 @@ test('disk block judges what is executed: text inside notes, mails, greps and he
   assert.equal(heavy('cargo check -p x', '3.0 GB'), true);
   assert.equal(heavy('./gradlew :app:compileDebugKotlin', '640 MB'), true);
   assert.equal(heavy('cargo check && git clone x y'), true);
+  // every small check of the light class reaches the floor (clippy, fmt and metadata were left out of the heavy filter)
+  for (const c of ['cargo clippy -p x --all-targets', 'cargo fmt --check', 'cargo metadata --no-deps']) {
+    assert.equal(heavy(c), false, c);
+    assert.equal(heavy(c, '3.0 GB'), true, c);
+  }
   assert.equal(heavy('ls -la', '1.0 GB'), false);
 });
 
@@ -204,4 +209,39 @@ test('an owner holding the first 8 characters of a live session id names that la
   assert.equal(t.laneAttended('orca-lane-ffffffff'), false);         // another id
   assert.equal(laneCtx(s, [99]).laneAttended('orca-lane-ab12cd34'), false); // dead
   assert.equal(t.laneAttended('orca-lane-ab12cd34', 'ab12cd34-1111-2222-3333-444455556666'), false); // itself
+});
+
+test('the free-space helpers have their own names, and the history of a volume keeps its free space', real, () => {
+  const ctx = libs;
+  vm.runInContext(fs.readFileSync(path.join(root, 'logic/procwatch-advisory.js'), 'utf8').replace("'use strict';", ''), ctx);
+  assert.equal(ctx.pwFreeGb('38.0 GB'), 38);
+  assert.equal(ctx.pwLeastFreeGb([{ free: '12.5 GB' }, { free: '640 MB' }]) < 1, true);
+  const st = { disk: {}, last: {}, dirty: false };
+  const low = free => [{ path: '/', free, level: 'warn' }];
+  assert.equal(ctx.pwDiskDue(st, 's', low('27.4 GB'), 100, 0), true);
+  assert.equal(st.disk['s:/'].free, 27.4, 'the volume history lost its free space');
+  assert.doesNotThrow(() => ctx.pwDiskDue(st, 's', low('20.0 GB'), 200, 0));
+  assert.equal(ctx.pwHeavy('cargo check', low('3.0 GB')), true);
+});
+
+test('a quoted literal > in a search is a plain word and hides no depth option', real, () => {
+  const ctx = libs;
+  vm.runInContext(fs.readFileSync(path.join(root, 'logic/wide-search-guard.js'), 'utf8').replace("'use strict';", ''), ctx);
+  const ok = c => vm.runInContext('decide({cwd:"/Users/me/p",tool_input:{command:' + JSON.stringify(c) + '}})', ctx) === 'allow';
+  assert.equal(ok("rg '>' --max-depth 1 /Users/me"), true);
+  assert.equal(ok('rg ">" --max-depth 1 /Users/me'), true);
+  assert.equal(ok("rg 'x' --max-depth 1 /Users/me"), true);
+  // a real redirection is still skipped, and a deep or missing limit is still blocked
+  assert.equal(ok("rg x --max-depth 1 /Users/me > /dev/null"), true);
+  assert.equal(ok("rg '>' --max-depth 9 /Users/me"), false);
+  assert.equal(ok("rg '>' /Users/me"), false);
+});
+
+test('an in-progress update with no owner that also blocks keeps its owner advice', () => {
+  const ctx = context({ v: 1 });
+  const bool = ctx.ah.settings.bool;
+  ctx.ah.settings.bool = k => k === 'task_window.blocked_setting' || bool(k);
+  ctx.tk.tasksOf = () => ({ tasks: [{ id: '3', content: 'T-3 [P1] t', status: 'pending', owner: '' }] });
+  const r = ctx.twPre(p, 'TaskUpdate', { taskId: '3', status: 'in_progress', addBlockedBy: ['2'] });
+  assert.ok(r && r.notice && !r.what && /no owner/.test(r.notice), JSON.stringify(r));
 });

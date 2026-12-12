@@ -613,7 +613,7 @@ fn a_handover_still_being_written_incomplete_or_a_link_is_never_sent_from() {
     // cut short
     std::fs::write(&h, "# handover\n## Next action\nx").unwrap();
     age(&h, 60_000);
-    f.request(NOW - 1000);
+    f.request_for(&h);
     again(&f, "incomplete");
     // a link to a complete file
     let real = f.dir.join("other.md");

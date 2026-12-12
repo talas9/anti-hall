@@ -312,9 +312,12 @@ esac
 
     /// The handover as it is once its writer has been quiet for a minute (the job sends only from a quiet file), then [`Env::job_now`].
     fn job(&self, brk: Break) -> String {
-        for file in [self.own_handover()] {
-            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&file) {
-                f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        for file in walk(&self.repo.join(".anti-hall")).into_iter().chain(walk(&self.repo.join("sub"))) {
+            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let regular = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
+            let newer = std::fs::symlink_metadata(&file).and_then(|m| m.modified()).is_ok_and(|t| t > std::time::SystemTime::now() - std::time::Duration::from_secs(60));
+            if name.starts_with("HANDOVER") && regular && newer {
+                std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
             }
         }
         self.job_now(brk)
@@ -1954,4 +1957,118 @@ fn a_session_past_its_hard_stop_may_run_the_done_command_alone() {
     }
     assert!(e.pretool("WebSearch", serde_json::json!({"query": "x"})).0 == 2, "the done command opens nothing else");
     e.assert_no_script_error();
+}
+
+// ---- review findings (T-384): what the job and the Stop check must refuse ----
+
+fn age_file(f: &Path, secs: u64) {
+    std::fs::OpenOptions::new().write(true).open(f).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs)).unwrap();
+}
+
+/// A newer complete handover of the session beats the one its done signal recorded earlier.
+#[test]
+fn a_newer_complete_handover_beats_the_one_the_done_signal_recorded() {
+    let e = Env::on("recheck-newer", Surface::ChatPrimary);
+    let h = e.declined_then_saved();
+    age_file(&h, 90);
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    let newer = h.with_file_name("HANDOVER-2.md");
+    std::fs::copy(&h, &newer).unwrap();
+    age_file(&newer, 30);
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("no request")).unwrap();
+    assert_eq!(std::fs::canonicalize(req["handover"].as_str().unwrap()).unwrap(), std::fs::canonicalize(&newer).unwrap(), "{req}");
+}
+
+/// A HANDOVER.md that is a link to another session's complete file is not this session's handover.
+#[test]
+fn a_handover_that_is_a_link_to_another_sessions_file_is_never_used() {
+    let e = Env::on("recheck-link", Surface::ChatPrimary);
+    let h = e.declined_then_saved();
+    let other = h.parent().unwrap().parent().unwrap().join("other-session/HANDOVER.md");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::copy(&h, &other).unwrap();
+    age_file(&other, 90);
+    std::fs::remove_file(&h).unwrap();
+    std::os::unix::fs::symlink(&other, &h).unwrap();
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    assert!(!e.request_path().exists() && e.sends().is_empty(), "a link to another session's handover was cleared from");
+}
+
+/// Past the hard stop only work KNOWN to have followed the handover may pass it; an unreadable transcript leaves that unknown.
+#[test]
+fn an_unreadable_transcript_past_the_hard_stop_waits_in_the_idle_recheck() {
+    let e = Env::on("recheck-unknown", Surface::ChatPrimary);
+    e.declined_then_saved();
+    let mut rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.recheck_path()).unwrap()).unwrap();
+    rec["pastHard"] = true.into();
+    std::fs::write(e.recheck_path(), rec.to_string()).unwrap();
+    std::fs::remove_file(e.dir.join("tr.jsonl")).unwrap();
+    e.job(Break::None);
+    assert!(!e.request_path().exists() && e.sends().is_empty(), "an unknown freshness passed the hard stop");
+}
+
+/// `handovers recheck` is the job's own call: typed by anyone it refuses and writes nothing.
+#[test]
+fn the_recheck_verb_refuses_every_caller_but_the_job() {
+    let e = Env::on("recheck-verb", Surface::ChatPrimary);
+    e.declined_then_saved();
+    e.age_transcript(600_000);
+    let mut c = e.cmd(&["handovers", "recheck", ID], Break::None);
+    c.current_dir(&e.repo);
+    let (code, out, err) = e.run(c, "");
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(!e.request_path().exists(), "the command line wrote a request");
+}
+
+/// A handover that is cut short just before the send is never sent from.
+#[test]
+fn a_handover_cut_short_after_the_request_is_never_sent() {
+    let e = Env::new("cut-short", Break::None);
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    std::fs::write(e.own_handover(), "# handover\n## Next action\nx").unwrap();
+    e.job(Break::None);
+    assert!(e.sends().is_empty(), "{:?}", e.sends());
+}
+
+/// A recheck record with no order time starts no job and no child process.
+#[test]
+fn a_recheck_record_without_the_order_time_is_not_looked_at() {
+    let e = Env::on("recheck-no-order", Surface::ChatPrimary);
+    e.declined_then_saved();
+    let mut rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.recheck_path()).unwrap()).unwrap();
+    rec.as_object_mut().unwrap().remove("orderedAt");
+    std::fs::write(e.recheck_path(), rec.to_string()).unwrap();
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    assert!(!e.request_path().exists(), "a record without orderedAt was acted on");
+}
+
+/// A handover accepted in a nested repository is the one the new context gets, and the marker is used.
+#[test]
+fn a_nested_handover_the_clear_accepted_is_resumed_from() {
+    let e = Env::new("nested-resume", Break::None);
+    let h = e.own_handover();
+    let rel = h.strip_prefix(&e.repo).unwrap().to_path_buf();
+    let nested = e.repo.join("sub/inner").join(&rel);
+    std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    std::fs::rename(&h, &nested).unwrap();
+    e.stop(Break::None);
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1);
+    let marker_path = e.rot_dir().join(format!("marker-{ID}.json"));
+    let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "SessionStart").into_iter().map(|x| x.id).collect();
+    let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
+    let map = e.dir.join("ss-map.json");
+    std::fs::write(&map, serde_json::json!({ "SessionStart": m }).to_string()).unwrap();
+    let p = serde_json::json!({"session_id": "sess-NEW", "hook_event_name": "SessionStart", "source": "clear", "cwd": e.repo}).to_string();
+    let (code, out, err) = e.run(e.cmd(&["hook", "--event", "SessionStart", "--fallback-map", map.to_str().unwrap()], Break::None), &p);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.contains("sub/inner"), "the nested handover is not injected: {out}");
+    let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
+    assert!(after["consumedAt"].is_number(), "the marker stayed unconsumed: {after}");
 }
