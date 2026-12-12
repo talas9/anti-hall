@@ -49,14 +49,32 @@ impl Retirement {
     }
 
     /// Move the submodules out of the checkout, right before the host removes it.
-    pub fn set_aside(&mut self) -> Result<(), String> {
-        if self.found.subs.is_empty() && self.found.modules.is_none() {
+    pub fn set_aside(&mut self, runner: &dyn Runner, env: &EnvMap) -> Result<(), String> {
+        let to = self.folder.join(defaults::text("harness.retire_save_aside"));
+        let failure = |e: &std::io::Error| defaults::render("harness.err_retire_aside", &[("id", &self.id), ("detail", e)]);
+        self.aside = save::Aside::plan(&self.root, &to, &self.found.subs, self.found.modules.as_deref()).map_err(|e| failure(&e))?;
+        let path = self.root.to_str().ok_or_else(|| unread(&self.id, "harness.retire_what_path"))?;
+        let last = probe::local(&Git { runner, env, cwd: path, pre: Vec::new() }, &self.id, path)?;
+        let files = self.folder.join(defaults::text("harness.retire_save_files"));
+        if last != self.found || !save::verified(&self.root, &files, &last.keep).map_err(|e| failure(&e))? {
+            return Err(defaults::render("harness.err_retire_changed", &[("id", &self.id)]));
+        }
+        if last.subs.is_empty() && last.modules.is_none() {
             return Ok(());
         }
-        let to = self.folder.join(defaults::text("harness.retire_save_aside"));
-        self.aside = save::Aside::take(&self.root, &to, &self.found.subs, self.found.modules.as_deref())
-            .map_err(|e| defaults::render("harness.err_retire_aside", &[("id", &self.id), ("detail", &e)]))?;
+        if let Err(e) = self.aside.take(&to, last.modules.is_some()) {
+            return Err(self.abort_move(failure(&e)));
+        }
         Ok(())
+    }
+
+    fn abort_move(&mut self, mut why: String) -> String {
+        if let Err(restore) = self.aside.back() {
+            self.settled = true;
+            why.push('\n');
+            why.push_str(&defaults::render("harness.retire_aside_left", &[("dir", &self.folder.display()), ("detail", &restore)]));
+        }
+        why
     }
 
     /// After the host's call: what the caller is told. `removed`: the host confirmed it. `unknown`: it was stopped and may still be at work,
@@ -64,7 +82,7 @@ impl Retirement {
     pub fn finish(mut self, removed: bool, unknown: bool) -> Vec<String> {
         let dir = self.folder.display().to_string();
         let mut notes = Vec::new();
-        if removed && !self.root.exists() {
+        if removed && matches!(self.root.try_exists(), Ok(false)) {
             self.settled = true;
             match self.aside.drop_moved(self.found.keep_modules) {
                 Ok(Some(kept)) => notes.push(defaults::render("harness.retire_kept_modules", &[("dir", &kept.display())])),
@@ -93,16 +111,19 @@ impl Retirement {
     }
 }
 
-/// The host was not called, or left the checkout whole: the submodules go back and this attempt's copies are deleted (every original is still in the checkout).
+/// Never retry a failed restore or remove a folder that may contain an original.
 impl Drop for Retirement {
     fn drop(&mut self) {
-        if !self.settled && self.aside.back().is_ok() && self.folder.exists() {
+        if !self.settled
+            && self.aside.is_empty()
+            && save::verified(&self.root, &self.folder.join(defaults::text("harness.retire_save_files")), &self.found.keep).unwrap_or(false)
+        {
             crate::discard::harmless(std::fs::remove_dir_all(&self.folder)); // keep: a leftover copy costs only space
         }
     }
 }
 
-fn unread(id: &str, what: &str) -> String {
+pub(super) fn unread(id: &str, what: &str) -> String {
     defaults::render("harness.err_retire_unread", &[("id", &id), ("what", &defaults::text(what))])
 }
 
@@ -132,16 +153,23 @@ fn agent_busy(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner
         runner,
         depth + 1,
     );
-    if !out.ok || out.truncated {
+    if !out.ok || out.truncated || out.capped {
         return Err(());
     }
     let busy = defaults::list("harness.retire_busy_states");
+    let idle = defaults::list("harness.retire_idle_states");
     let (state_key, wt_key) = (defaults::text("harness.retire_agent_state_field"), defaults::text("harness.retire_agent_worktree_field"));
-    for r in out.rows.iter().filter(|r| r.get(wt_key).and_then(Value::as_str).is_none_or(|w| w == id)) {
+    for r in &out.rows {
+        if r.get(wt_key).and_then(Value::as_str) != Some(id) {
+            return Err(());
+        }
         // an agent whose state the host does not say is unknown, never idle
         let state = r.get(state_key).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or(())?;
         if busy.contains(&state) {
             return Ok(true);
+        }
+        if !idle.contains(&state) {
+            return Err(());
         }
     }
     Ok(false)
@@ -269,26 +297,26 @@ fn look(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, dept
 /// Its agent must not be mid-turn: removing the checkout would cut the work. An unreadable list refuses too.
 fn idle(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire, id: &str) -> Result<(), String> {
     match policy.agents_op.as_deref().map(|agents_op| agent_busy(h, table, req, runner, depth, agents_op, id)) {
-        None | Some(Ok(false)) => Ok(()),
+        Some(Ok(false)) => Ok(()),
         Some(Ok(true)) => Err(defaults::render("harness.err_retire_working", &[("id", &id)])),
-        Some(Err(())) => Err(unread(id, "harness.retire_what_agents")),
+        None | Some(Err(())) => Err(unread(id, "harness.retire_what_agents")),
     }
 }
 
 pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire) -> Result<Retirement, String> {
     let Target { id, identity, path, found } = look(h, table, req, runner, depth, policy)?;
     let marker_dir = detect::expand(req.env, &policy.marker_dir).ok_or_else(|| unread(&id, "harness.retire_what_marker"))?;
-    let save_dir = detect::expand(req.env, &policy.save_dir).ok_or_else(|| unread(&id, "harness.retire_what_marker"))?;
+    let save_dir = detect::expand(req.env, &policy.save_dir)
+        .filter(|p| p.is_absolute() && !p.starts_with(&path))
+        .ok_or_else(|| unread(&id, "harness.retire_what_save"))?;
     let key = super::load::sha256_hex(identity.as_bytes());
     let root = PathBuf::from(&path);
     let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let short: String = key.chars().take(defaults::num("harness.retire_save_key_chars") as usize).collect();
     let folder = save_dir.join(defaults::render("harness.retire_save_name", &[("name", &name), ("key", &short), ("at", &crate::health::now_ms())]));
     let failed = |e: &dyn std::fmt::Display| defaults::render("harness.err_retire_save", &[("id", &id), ("detail", e)]);
-    if folder.exists() {
-        return Err(failed(&folder.display()));
-    }
-    // from here on a refusal drops `out`, which deletes this attempt's copies
+    save::claim(&save_dir, &folder).map_err(|e| failed(&e))?;
+    // A refusal may discard copies only while the originals still match.
     let out = Retirement {
         selector: format!("{}{}", policy.selector_prefix, identity),
         marker: marker_dir.join(format!("{key}{}", defaults::text("harness.retire_marker_suffix"))),
@@ -302,10 +330,12 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
         settled: false,
     };
     let files = out.folder.join(defaults::text("harness.retire_save_files"));
-    save::copy_all(&root, &files, &out.found.keep).map_err(|e| failed(&e))?;
-    // the second look: the agent is still idle, and the checkout is the one that was copied
-    idle(h, table, req, runner, depth, policy, &id)?;
+    save::copy_all(&root, &files, &out.found.keep).map_err(|e| {
+        defaults::render("harness.err_retire_copy", &[("id", &id), ("files", &named(&out.found.keep)), ("dir", &out.folder.display()), ("detail", &e)])
+    })?;
+    // Finish the network probes before the final agent and local checks.
     let again = probe::inspect(&Git { runner, env: req.env, cwd: &path, pre: Vec::new() }, &id, &path)?;
+    idle(h, table, req, runner, depth, policy, &id)?;
     if again != out.found || !save::verified(&root, &files, &again.keep).map_err(|e| failed(&e))? {
         return Err(defaults::render("harness.err_retire_changed", &[("id", &id)]));
     }

@@ -38,6 +38,14 @@ value = ".toml"
 doc = "The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin)."
 value = 1
 
+[harness.retire_upgrade]
+doc = "Fields added to an existing retirement policy after the original schema, by harness. Supply only missing fields before validation."
+value = { orca = { save_dir = "~/.anti-hall/orca/saved", agents_op = "agent.list", list_op = "workspace.list", list_rows = "result.worktrees[]", title_field = "displayName", activity_field = "lastActivityAt" } }
+
+[harness.retire_lkg_version]
+doc = "Subdirectory for last-known-good files with the extended retirement schema. The original location remains readable by older engines."
+value = "retire-v2"
+
 [harness.lkg_subdir]
 doc = "The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full."
 value = "harness"
@@ -765,7 +773,7 @@ value = ["rev-parse", "--show-toplevel"]
 
 [harness.retire_git_status]
 doc = "Git arguments that list uncommitted and untracked files of a checkout (or of one of its submodules)."
-value = ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
+value = ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
 
 [harness.retire_git_head]
 doc = "Destructive retirement configuration and audit vocabulary."
@@ -809,6 +817,10 @@ value = "worktree"
 doc = "Agent states that count as working: a workspace with such an agent is not removed."
 value = ["working", "blocked", "waiting"]
 
+[harness.retire_idle_states]
+doc = "Only these host states confirm inactivity. Any other unrecognized state refuses a close."
+value = ["done"]
+
 [harness.retire_agent_state_field]
 doc = "Uniform field of an agent list row that holds its state."
 value = "state"
@@ -841,6 +853,14 @@ value = "the git state of its checkout"
 doc = "What could not be read (retirement refusal): the remote branch."
 value = "the remote branch"
 
+[harness.retire_what_tracker]
+doc = "The local agent tracker is missing, unreadable or too large to confirm inactivity."
+value = "the local background activity"
+
+[harness.retire_what_save]
+doc = "The configured recovery location of a checkout could not be resolved."
+value = "the recovery folder"
+
 [harness.retire_what_agents]
 doc = "What could not be read (retirement refusal): the agent list."
 value = "whether its agent is working"
@@ -860,6 +880,10 @@ value = "blocked: {id} is not finished: its commits are pushed but not merged. D
 [harness.err_retire_sub_unfinished]
 doc = "A retirement was refused: a submodule holds commits that are not merged. Placeholders: {id}, {files}."
 value = "blocked: {id} is not finished: commits in its submodule {files} are pushed but not merged. Do now: get that submodule's pull request merged, then close it again."
+
+[harness.err_retire_sub_new]
+doc = "A branch in submodule {files} of workspace {id} has no proven work in this checkout."
+value = "blocked: the current branch in submodule {files} of {id} has no commit of its own. Do now: leave the checkout open."
 
 [harness.err_retire_new]
 doc = "A retirement was refused: nobody committed in the checkout, so nothing proves its task is done. Placeholder: {id}."
@@ -894,16 +918,24 @@ doc = "Destructive retirement configuration and audit vocabulary."
 value = "retirement marker could not be persisted: {detail}"
 
 [harness.retire_git_ignored]
-doc = "Git arguments that list the ignored files of a checkout, NUL separated; the rebuildable directories are excluded after them."
+doc = "Git arguments that enumerate every ignored file, including files inside build folders, NUL separated."
 value = ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"]
 
 [harness.retire_regenerable_ignored]
-doc = "Ignored directories of build output that can be rebuilt: they are not saved and do not keep a checkout (excluded at any depth by `harness.retire_regenerable_pathspec`). Every other ignored file is saved first."
+doc = "Only ordinary build artifacts under these exact directory names can be skipped. Private files are always saved."
 value = ["target", "node_modules", ".gradle", ".next", "__pycache__", ".pytest_cache", "DerivedData", "build", "dist", ".dart_tool", "Pods", ".venv"]
 
-[harness.retire_regenerable_pathspec]
-doc = "The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name)."
-value = ":(exclude,glob)**/{name}/**"
+[harness.retire_artifact_re]
+doc = "Only these build output names can be regenerated inside the configured build folders. Save unfamiliar files."
+value = '(?i)\.(?:o|obj|rlib|rmeta|class|pyc|js|css|map|wasm)$'
+
+[harness.retire_private_re]
+doc = "Save keys and local settings even when their names also match a build output. Check every path component."
+value = '(?i)(?:^|/)\.|key|sign|secret|credential|token|cert|private|config|settings|local|env|password|auth|keystore|\.pem|\.jks|\.p12|\.pfx|id_rsa|id_ed25519'
+
+[harness.retire_git_branch_name]
+doc = "Read the current branch name for comparison across the remote checks. A detached checkout returns an empty name."
+value = ["branch", "--show-current"]
 
 [harness.retire_git_scrub]
 doc = "Environment variables (by name prefix) removed from the git probes of a retirement, so an exported repository never stands in for the checkout."
@@ -1021,8 +1053,8 @@ doc = "Told after a removal that kept the git data of a submodule, because an ab
 value = "kept the git data of its submodules in {dir}: it holds commits that no branch names"
 
 [harness.retire_aside_left]
-doc = "Told when the host did not finish and the submodules stay out of the checkout. Placeholders: {dir}, {detail}."
-value = "the submodules of the checkout are in {dir}; move them back before using it ({detail})"
+doc = "Told when restoration fails or moved files cannot safely be removed. Placeholders: {dir}, {detail}."
+value = "recovery files kept in {dir} ({detail}). Do now: inspect the saved copies before restoring anything."
 
 [harness.retire_what_cwd]
 doc = "What could not be read (retirement refusal): the folder the command was run in."
@@ -1047,6 +1079,14 @@ value = "blocked: {id} is on no branch and its commit is not on a remote. Do now
 [harness.err_retire_big]
 doc = "A retirement was refused: there is too much ignored data to save. Placeholders: {id}, {files}."
 value = "blocked: {id} holds more git-ignored data than is saved automatically ({files}). Do now: delete what can be rebuilt and move the rest out of the checkout, then close it again."
+
+[harness.err_retire_unsaved]
+doc = "The ignored files of {id} could not be inspected or copied safely. {files} lists the paths."
+value = "blocked: cannot safely save ignored files of {id} ({files}). Do now: check those paths before closing."
+
+[harness.err_retire_copy]
+doc = "A copy failed. Name the ignored paths and the folder that may contain partial copies. Placeholders are {id}, {files}, {dir}, {detail}."
+value = "blocked: could not save ignored files of {id} ({files}) to {dir} ({detail}). Do now: check the files before trying again."
 
 [harness.err_retire_save]
 doc = "A retirement was refused: the ignored files could not be saved, or the copy is not the same. Placeholders: {id}, {detail}."
@@ -1078,7 +1118,15 @@ value = ["symbolic-ref", "--quiet", "HEAD"]
 
 [harness.retire_git_own_commit]
 doc = "Git arguments that print one commit made in this checkout itself (its own HEAD log); nothing for a checkout nobody committed in."
-value = ["rev-list", "--walk-reflogs", "--max-count=1", "--grep-reflog=^commit", "--grep-reflog=^cherry-pick", "--grep-reflog=^rebase", "HEAD"]
+value = ["reflog", "show", "--max-count=1", "--format=%H%x09%gs", "--grep-reflog=^commit", "--grep-reflog=^cherry-pick", "--grep-reflog=^rebase", "HEAD"]
+
+[harness.retire_git_latest_change]
+doc = "Read the latest update of the supplied ref, including its new object and reflog subject. The checkout and its branch must agree."
+value = ["reflog", "show", "--max-count=1", "--format=%H%x09%gs"]
+
+[harness.retire_commit_actions]
+doc = "Reflog actions that record work in this checkout on this branch. A branch creation or a checkout of an existing commit proves nothing."
+value = ["commit:", "commit (", "cherry-pick:", "rebase (finish):"]
 
 [harness.retire_git_in_default]
 doc = "Git arguments that succeed when HEAD is in the default branch of the remote."

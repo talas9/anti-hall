@@ -164,6 +164,26 @@ function wrHead(wt) {
   return null;
 }
 
+// A checkout of a previously merged commit is not work done here. The last branch update
+// must be a commit action recorded in this checkout. A recreated checkout has its own HEAD log.
+function wrOwnCommit(wt, head) {
+  var dir = wrGitDir(wt), branch = wrBranch(wt), max = ah.cfgNum('workspace_reuse.git_read_max');
+  if (dir === null || !branch || branch === wrCfg('git_detached_name') || branch.indexOf('..') >= 0) return false;
+  var cd = ah.fs.readText(dir + '/' + wrCfg('git_commondir_file'), max);
+  var common = cd === null ? dir : ah.path.isAbsolute(cd.trim()) ? cd.trim() : ah.path.join(dir, cd.trim());
+  function entries(base, ref) {
+    var path = base + '/' + wrCfg('git_logs_dir') + '/' + ref, st = ah.fs.lstat(path);
+    if (st === null || st.size > max) return null;
+    var log = ah.fs.readText(path, max);
+    return log === null ? null : log.trimEnd().split('\n');
+  }
+  var updates = entries(common, wrCfg('git_branch_prefix') + branch), here = entries(dir, wrCfg('git_head_file'));
+  var last = updates && updates.pop();
+  if (!last || !here || here.indexOf(last) < 0 || last.split(' ')[1] !== head) return false;
+  var action = last.split('\t')[1];
+  return !!action && ah.cfg('harness.retire_commit_actions').some(function (prefix) { return action.indexOf(prefix) === 0; });
+}
+
 // The summary's row for `target`: { id, row } when a workspace row is named by it (its id, its session id or the last part of its checkout path).
 function wrRow(ws, target) {
   var ids = Object.keys(ws);
@@ -203,6 +223,7 @@ function wrVerdict(sum, target, reply, cwd) {
     var head = wrHead(r.worktreePath);
     if (head === null) { wrUnknown('no_head'); return ''; }
     if (head !== r.doneHead) { wrUnknown('head_moved'); return ''; }
+    if (!wrOwnCommit(r.worktreePath, head)) { wrUnknown('branch_moved'); return ''; }
     reason = 'done_merged';
   }
   return reply || wrAsked(ws, id) ? 'reply' : reason;
@@ -253,7 +274,7 @@ function wrSubsFinished(path, fins) {
     var br = wrBranch(sub);
     if (br === null || br === wrCfg('git_detached_name')) continue;
     var head = wrHead(sub), e = wrEntry(fins, sub);
-    if (head === null || e === null || e.head !== head) return false;
+    if (head === null || e === null || e.head !== head || e.branch !== br || !wrOwnCommit(sub, head)) return false;
   }
   return true;
 }
@@ -288,7 +309,7 @@ function wrOrcaVerdict(home, sum, target, reply, cwd, lk) {
   if (head === null) { wrUnknown('no_head'); return ''; }
   if (head !== fin.head) { wrUnknown('head_moved'); return ''; }
   var br = wrBranch(path);
-  if (br === null || (typeof fin.branch === 'string' && fin.branch !== '' && fin.branch !== br)) { wrUnknown('branch_moved'); return ''; }
+  if (br === null || fin.branch !== br || !wrOwnCommit(path, head)) { wrUnknown('branch_moved'); return ''; }
   if (!wrSubsFinished(path, fins)) { wrUnknown('submodule_open'); return ''; }
   if (wrAsked(wrIsObj(sum.workspaces) ? sum.workspaces : {}, target) || reply) return 'reply';
   if (agents === null) agents = wrList(wrCfg('op_agent_list'), lk);

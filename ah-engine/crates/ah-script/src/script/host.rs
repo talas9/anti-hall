@@ -1493,7 +1493,9 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
         Function::new(c.clone(), |p: String, max: f64| -> Option<String> {
             let cap = defaults::num("script.read_max_bytes");
             let n = if max.is_finite() && max > 0.0 { (max as u64).min(cap) } else { cap };
-            let f = std::fs::File::open(p).ok()?;
+            use std::os::unix::fs::OpenOptionsExt;
+            let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(p).ok()?;
+            f.metadata().ok().filter(std::fs::Metadata::is_file)?;
             let mut buf = Vec::new();
             f.take(n).read_to_end(&mut buf).ok()?;
             Some(crate::checks::guardkit::text::lossy_owned(buf))

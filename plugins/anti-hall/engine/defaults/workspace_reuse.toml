@@ -143,6 +143,10 @@ max = 10000
 doc = "Name of the file or directory in a checkout that holds its git data."
 value = ".git"
 
+[workspace_reuse.git_logs_dir]
+doc = "Git directory containing the checkout and branch reflogs. Both must record the same commit action for a finished checkout."
+value = "logs"
+
 [workspace_reuse.git_head_file]
 doc = "Name of the file in a git directory that names the checked-out commit or branch."
 value = "HEAD"

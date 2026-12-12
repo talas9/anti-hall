@@ -522,3 +522,37 @@ fn a_mesh_send_to_the_primary_or_an_answer_is_never_held() {
     assert!(held(&run(&fx, "orca orchestration send --to W1 --subject 'status?' --body-file -")), "a question subject freed the work on stdin");
     std::fs::remove_dir_all(&fx.h).ok();
 }
+
+#[test]
+fn mesh_completion_does_not_follow_a_new_branch_or_recreated_checkout() {
+    let fx = fixture("mesh-fresh");
+    let ws = format!("{}/ws-1", fx.h);
+    write_summary(&fx, &json!({"workspaces":{"W1":row(&fx, Some(&fx.head), Some(&fx.head))}}));
+    let cmd = "orca orchestration send --to W1 --body work";
+    assert!(held(&run(&fx, cmd)));
+    git(&ws, &["checkout", "-q", "-b", "fresh"]);
+    assert!(!held(&run(&fx, cmd)));
+    git(&fx.repo, &["worktree", "move", &ws, &format!("{}/old", fx.h)]);
+    git(&fx.repo, &["worktree", "add", "-q", &ws, "work"]);
+    assert!(!held(&run(&fx, cmd)));
+}
+
+#[test]
+fn a_fifo_body_is_unreadable_without_waiting_for_a_writer() {
+    let fx = fixture("fifo");
+    write_summary(&fx, &json!({"workspaces":{"W1":row(&fx, Some(&fx.head), Some(&fx.head))}}));
+    let path = format!("{}/body", fx.repo);
+    assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let _ = tx.send(run(&fx, "orca orchestration send --to W1 --body-file body"));
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(5));
+    if result.is_err() {
+        // Unstick a regressed blocking open so the test itself always finishes.
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(path);
+    }
+    assert!(held(&result.unwrap()));
+    reader.join().unwrap();
+}

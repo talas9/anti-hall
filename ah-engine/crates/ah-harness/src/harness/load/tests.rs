@@ -585,3 +585,45 @@ fn a_missing_twin_loads_the_edit_unfilled_and_an_unchanged_shipped_file_needs_no
     assert!(reg.get("devswarm").unwrap().pristine_identical);
     assert!(!reg.notices.iter().any(|n| n.contains("devswarm") && n.contains("no verified pristine twin")), "{:?}", reg.notices);
 }
+
+#[test]
+fn retirement_upgrade_preserves_edits_and_both_last_good_versions() {
+    crate::defaults::init().unwrap();
+    let current = shipped_text("orca");
+    let start = current.find(", save_dir = ").unwrap();
+    let end = start + current[start..].find(" }").unwrap();
+    let old = format!("{}{}", &current[..start], &current[end..]).replace("\nactive = true", "\nactive = false");
+    let old = old.replace("typed_send = [\"agent send\"]", "");
+    let doc: toml::Value = toml::from_str(&old).unwrap();
+    let policy = doc["ops"]["workspace.archive"]["retire"].as_table().unwrap();
+    assert_eq!(policy.len(), 8, "the legacy policy fits the old strict parser");
+    let r = root("retire-upgrade", &[("orca", &old)], &[]);
+    ship(&r, "orca", &current);
+    let base = r.join("lkg");
+    let legacy = lkg_dir(&base, &r).join("orca.toml");
+    let edit = dirs(&r).0.join("orca.toml");
+    let check = |reg: Registry, expected| {
+        let h = reg.get("orca").unwrap();
+        assert_eq!(h.layer, expected);
+        assert!(!h.file.harness.active);
+        let policy = h.file.ops["workspace.archive"].retire.as_ref().unwrap();
+        assert_eq!(policy.agents_op.as_deref(), Some("agent.list"));
+        assert_eq!(policy.save_dir, "~/.anti-hall/orca/saved");
+        assert!(h.fill.contains("retire.save_dir"));
+    };
+    check(load_readonly(&r, Some(&base)), Layer::Edited);
+    assert_eq!(std::fs::read_to_string(&edit).unwrap(), old);
+    std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    std::fs::write(&legacy, &old).unwrap();
+    std::fs::write(&edit, "[").unwrap();
+    check(load_readonly(&r, Some(&base)), Layer::Lkg);
+    let new = current.replace("~/.anti-hall/orca/saved", "~/custom");
+    std::fs::write(&edit, &new).unwrap();
+    assert_eq!(load_from(&r, Some(&base)).get("orca").unwrap().layer, Layer::Edited);
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), old);
+    std::fs::write(&edit, "[").unwrap();
+    let reg = load_readonly(&r, Some(&base));
+    let h = reg.get("orca").unwrap();
+    assert_eq!(h.layer, Layer::Lkg);
+    assert_eq!(h.file.ops["workspace.archive"].retire.as_ref().unwrap().save_dir, "~/custom");
+}

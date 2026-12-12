@@ -3,7 +3,7 @@
 use crate::defaults;
 use std::fs::{self, DirBuilder, File};
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const OWNER_DIR: u32 = 0o700;
@@ -12,6 +12,12 @@ const OWNER_FILE: u32 = 0o600;
 /// Create `dir` and its missing parents for the owner alone.
 pub(super) fn private_dir(dir: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(OWNER_DIR).create(dir)
+}
+
+/// Claim a new folder exclusively. A concurrent close must never own the same cleanup path.
+pub(super) fn claim(dir: &Path, folder: &Path) -> io::Result<()> {
+    private_dir(dir)?;
+    DirBuilder::new().mode(OWNER_DIR).create(folder)
 }
 
 fn entries(dir: &Path) -> io::Result<Vec<std::ffi::OsString>> {
@@ -52,19 +58,24 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     } else if m.is_file() {
         fs::copy(from, to)?;
         fs::set_permissions(to, fs::Permissions::from_mode((m.permissions().mode() & OWNER_DIR) | OWNER_FILE))?;
+    } else {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    // a socket or a pipe holds no data
     Ok(())
 }
 
 fn same(a: &Path, b: &Path) -> io::Result<bool> {
     let (ma, mb) = (fs::symlink_metadata(a)?, fs::symlink_metadata(b));
     if !(ma.is_dir() || ma.is_file() || ma.file_type().is_symlink()) {
-        return Ok(true);
+        return Ok(false);
     }
     let mb = mb?;
     if ma.is_dir() && mb.is_dir() {
-        for n in entries(a)? {
+        let names = entries(a)?;
+        if names != entries(b)? {
+            return Ok(false);
+        }
+        for n in names {
             if !same(&a.join(&n), &b.join(&n))? {
                 return Ok(false);
             }
@@ -114,60 +125,106 @@ pub(super) fn copy_all(root: &Path, to: &Path, rels: &[String]) -> io::Result<()
     Ok(())
 }
 
-/// Submodules moved out of a checkout: `(where it was, where it is)`. A checked-out one leaves an empty folder, as before its first checkout.
-#[derive(Debug, Default)]
-pub(super) struct Aside(Vec<(PathBuf, PathBuf)>);
-
-impl Aside {
-    /// Move the submodules `subs` of `root` and their git data `modules` into `to`. On a failure everything is moved back.
-    pub fn take(root: &Path, to: &Path, subs: &[String], modules: Option<&Path>) -> io::Result<Aside> {
-        let mut aside = Aside::default();
-        let moved = (|| {
-            private_dir(to)?;
-            if let Some(m) = modules {
-                let dest = to.join(defaults::text("harness.retire_modules_dir"));
-                fs::rename(m, &dest)?;
-                aside.0.push((m.to_path_buf(), dest));
+/// Capture a tree before the last local checks. Renaming its root changes that directory's ctime,
+/// but not the identity, contents or change times of its entries (including open files written after the move).
+fn stamp(root: &Path) -> io::Result<ring::digest::Digest> {
+    fn visit(p: &Path, hash: &mut ring::digest::Context) -> io::Result<()> {
+        for name in entries(p)? {
+            let path = p.join(&name);
+            let m = fs::symlink_metadata(&path)?;
+            hash.update(name.as_encoded_bytes());
+            hash.update(&[0]);
+            for n in [m.dev(), m.ino(), m.mode() as u64, m.len(), m.ctime() as u64, m.ctime_nsec() as u64, m.mtime() as u64, m.mtime_nsec() as u64] {
+                hash.update(&n.to_le_bytes());
             }
-            for (n, s) in subs.iter().enumerate() {
-                let (from, dest) = (root.join(s), to.join(n.to_string()));
-                fs::rename(&from, &dest)?;
-                aside.0.push((from.clone(), dest));
-                fs::create_dir(&from)?;
-            }
-            Ok(())
-        })();
-        match moved {
-            Ok(()) => Ok(aside),
-            Err(e) => {
-                aside.back()?;
-                Err(e)
+            if m.is_dir() {
+                visit(&path, hash)?;
             }
         }
+        hash.update(&[0]);
+        Ok(())
+    }
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let m = fs::symlink_metadata(root)?;
+    if !m.is_dir() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    hash.update(&m.dev().to_le_bytes());
+    hash.update(&m.ino().to_le_bytes());
+    visit(root, &mut hash)?;
+    Ok(hash.finish())
+}
+
+/// The journal belongs to the retirement even if a later rename or restore fails.
+#[derive(Debug, Default)]
+pub(super) struct Aside {
+    moves: Vec<(PathBuf, PathBuf, ring::digest::Digest)>,
+    moved: usize,
+}
+
+impl Aside {
+    pub fn plan(root: &Path, to: &Path, subs: &[String], modules: Option<&Path>) -> io::Result<Self> {
+        let mut moves = Vec::new();
+        if let Some(m) = modules {
+            moves.push((m.to_owned(), to.join(defaults::text("harness.retire_modules_dir")), stamp(m)?));
+        }
+        for (n, s) in subs.iter().enumerate() {
+            let from = root.join(s);
+            moves.push((from.clone(), to.join(n.to_string()), stamp(&from)?));
+        }
+        Ok(Self { moves, moved: 0 })
     }
 
-    /// Move everything back to where it was.
+    pub fn take(&mut self, to: &Path, has_modules: bool) -> io::Result<()> {
+        private_dir(to)?;
+        for (from, dest, before) in &self.moves {
+            if stamp(from)?.as_ref() != before.as_ref() || dest.try_exists()? {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            fs::rename(from, dest)?;
+            self.moved += 1;
+            if !has_modules || self.moved > 1 {
+                fs::create_dir(from)?;
+            }
+        }
+        self.unchanged()
+    }
+
+    fn unchanged(&self) -> io::Result<()> {
+        for (_, path, before) in &self.moves[..self.moved] {
+            if stamp(path)?.as_ref() != before.as_ref() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn back(&mut self) -> io::Result<()> {
-        while let Some((was, is)) = self.0.last() {
-            if was.is_dir() {
-                fs::remove_dir(was)?; // only the empty folder left in its place: a folder that holds anything fails here
+        while self.moved > 0 {
+            let (was, is, _) = &self.moves[self.moved - 1];
+            match fs::symlink_metadata(was) {
+                Ok(m) if m.is_dir() => fs::remove_dir(was)?, // only an empty placeholder
+                Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
             }
             fs::rename(is, was)?;
-            self.0.pop();
+            self.moved -= 1;
         }
         Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.moved == 0
     }
 
-    /// The checkout is gone: delete the moved submodules (each was clean, saved and on its remote), but keep the git data when `keep_data`.
+    /// Check the entire group before deleting anything. An edit or unreadable tree keeps the group together.
     pub fn drop_moved(&mut self, keep_data: bool) -> io::Result<Option<PathBuf>> {
+        self.unchanged()?;
         let mut kept = None;
-        for (_, is) in std::mem::take(&mut self.0) {
+        for (_, is, _) in &self.moves[..self.moved] {
             if keep_data && is.file_name().is_some_and(|n| n == defaults::text("harness.retire_modules_dir")) {
-                kept = Some(is);
+                kept = Some(is.clone());
             } else {
                 fs::remove_dir_all(is)?;
             }

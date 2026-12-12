@@ -12,6 +12,7 @@ use crate::checks::git::util::Settings;
 use crate::checks::guardkit::settings::get_bool;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
+use serde_json::Value;
 
 /// What Orca's store says about the prompt being judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,24 +28,24 @@ pub enum Verdict {
 }
 
 /// Judge the prompt this request carries, as of `now_ms` (the daemon's receive time).
-pub fn verdict(env: &RequestEnv, now_ms: u64) -> Verdict {
+pub fn verdict(env: &RequestEnv, payload: &Value, now_ms: u64) -> Verdict {
     let on = get_bool(&Settings::from_env(env), defaults::raw("owner_force.origin_db_sw"));
-    verdict_for(on, env.get(defaults::text("owner_force.origin_db_session_env")), env.get(defaults::text("owner_force.origin_db_dir_env")), now_ms)
+    verdict_for(on, env.get(defaults::text("owner_force.origin_db_session_env")), env.get(defaults::text("owner_force.origin_db_dir_env")), payload, now_ms)
 }
 
 /// [`verdict`] with the switch, the Orca session id and Orca's user-data directory given.
-pub fn verdict_for(on: bool, session: Option<&str>, dir: Option<&str>, now_ms: u64) -> Verdict {
+pub fn verdict_for(on: bool, session: Option<&str>, dir: Option<&str>, payload: &Value, now_ms: u64) -> Verdict {
     let Some(session) = session.filter(|s| on && !s.trim().is_empty()) else {
         return Verdict::NotApplicable;
     };
     let Some(dir) = dir.filter(|s| !s.trim().is_empty()) else {
         return Verdict::Unverified("owner_force.origin_db_why_no_dir");
     };
-    query(&std::path::Path::new(dir).join(defaults::text("owner_force.origin_db_file")), session, now_ms)
+    query(&std::path::Path::new(dir).join(defaults::text("owner_force.origin_db_file")), session, payload, now_ms)
 }
 
-/// Read the store at `db` for `session`: the newest row of `owner_force.origin_db_query` in the window ending at `now_ms`.
-pub fn query(db: &std::path::Path, session: &str, now_ms: u64) -> Verdict {
+/// Read the store at `db` for `session`: the unique matching row of `owner_force.origin_db_query` in the window ending at `now_ms`.
+pub fn query(db: &std::path::Path, session: &str, payload: &Value, now_ms: u64) -> Verdict {
     use rusqlite::{Connection, OpenFlags, OptionalExtension};
     if !db.is_file() {
         return Verdict::Unverified("owner_force.origin_db_why_missing");
@@ -59,7 +60,21 @@ pub fn query(db: &std::path::Path, session: &str, now_ms: u64) -> Verdict {
     }
     let from = now_ms.saturating_sub(defaults::num("owner_force.origin_db_window_ms")) as i64;
     let to = now_ms.saturating_add(defaults::num("owner_force.origin_db_skew_ms")) as i64;
-    let row = conn.query_row(defaults::text("owner_force.origin_db_query"), rusqlite::params![session, from, to], |r| r.get::<_, Option<i64>>(0)).optional();
+    let fields = defaults::raw("owner_force.origin_db_ids");
+    let field = |key| payload.get(fields.str_field(key)).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
+    let (submission, message, provider, prompt, turn) = (field("submission"), field("message"), field("session"), field("prompt"), field("turn"));
+    let id = submission.or(message);
+    if (submission.is_some() && message.is_some() && submission != message)
+        || (id.is_none() && prompt.is_none() && turn.is_none())
+        || (prompt.is_some() && [provider, prompt].into_iter().flatten().any(|v| v.contains(':')))
+    {
+        return Verdict::Unverified("owner_force.origin_db_why_no_row");
+    }
+    let row = conn
+        .query_row(defaults::text("owner_force.origin_db_query"), rusqlite::params![session, from, to, id, provider, prompt, turn], |r| {
+            r.get::<_, Option<i64>>(0)
+        })
+        .optional();
     match row {
         Err(_) => Verdict::Unverified("owner_force.origin_db_why_query"),
         Ok(None) => Verdict::Unverified("owner_force.origin_db_why_no_row"),
@@ -78,8 +93,8 @@ fn num_listed(key: &str, v: i64) -> bool {
 
 /// The daemon's question: is this prompt NOT consent because Orca does not say a person typed it? Counts an unverified answer
 /// (the `owner_force.origin_db_metric` counter (by reason)); the caller counts the refusal.
-pub fn agent_turn(env: &RequestEnv, now_ms: u64) -> bool {
-    counted(verdict(env, now_ms))
+pub fn agent_turn(env: &RequestEnv, payload: &Value, now_ms: u64) -> bool {
+    counted(verdict(env, payload, now_ms))
 }
 
 /// Count an unverified answer; `true` for an agent's message and for one the store cannot vouch for.
@@ -97,6 +112,10 @@ fn counted(v: Verdict) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn submission(at: u64) -> Value {
+        serde_json::json!({"submission_id": at.to_string()})
+    }
 
     const NOW: u64 = 1_796_390_378_004;
     const SESSION: &str = "91d97d5d-0000-0000-0000-000000000000";
@@ -125,16 +144,19 @@ mod tests {
     /// A store with the live 1.4.299 columns the shipped query reads (the real table has many more).
     fn store_by(dir: &std::path::Path, rows: &[(&str, u64, i64, i64, Option<&str>)]) {
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL, admission_body_json TEXT);")
+        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE journal_submission_attempts (session_id TEXT NOT NULL, current INTEGER NOT NULL, submitted_at INTEGER NOT NULL, admitted_personal INTEGER NOT NULL, admission_body_json TEXT, message_id TEXT, provider_item_id TEXT, codex_thread_id TEXT, codex_turn_id TEXT);")
             .unwrap();
         for (s, at, cur, personal, by) in rows {
-            c.execute("INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4, ?5)", rusqlite::params![s, cur, *at as i64, personal, body(*by)])
-                .unwrap();
+            c.execute(
+                "INSERT INTO journal_submission_attempts VALUES (?1, ?2, ?3, ?4, ?5, ?3, NULL, NULL, NULL)",
+                rusqlite::params![s, cur, *at as i64, personal, body(*by)],
+            )
+            .unwrap();
         }
     }
 
     fn at(dir: &std::path::Path, now: u64) -> Verdict {
-        verdict_for(true, Some(SESSION), dir.to_str(), now)
+        verdict_for(true, Some(SESSION), dir.to_str(), &submission(NOW - 30), now)
     }
 
     #[test]
@@ -142,11 +164,29 @@ mod tests {
         crate::defaults::init().unwrap();
         let dir = scratch("verdicts");
         // the live shapes: typed = 1 a few ms before the hook, mail = 0; an older row and another chat's row never decide
-        store(&dir, &[(SESSION, NOW - 31, 1, 0), (SESSION, NOW - 1_742, 1, 1), ("other", NOW - 5, 1, 1), (SESSION, NOW - 20, 0, 1)]);
-        assert_eq!(at(&dir, NOW), Verdict::Agent, "the newest current row of this chat is an agent's");
-        assert!(counted(at(&dir, NOW)));
-        assert_eq!(at(&dir, NOW - 1_000), Verdict::Person, "at the typed prompt's time its own row decides");
-        assert!(!counted(at(&dir, NOW - 1_000)));
+        store(&dir, &[(SESSION, NOW - 31, 1, 0), (SESSION, NOW - 1_742, 1, 1), ("other", NOW - 5, 1, 1), (SESSION, NOW - 20, 0, 1), (SESSION, NOW - 10, 1, 1)]);
+        let judge = |at| verdict_for(true, Some(SESSION), dir.to_str(), &submission(at), NOW);
+        assert_eq!(judge(NOW - 31), Verdict::Agent);
+        assert_eq!(judge(NOW - 1_742), Verdict::Person);
+        assert_eq!(judge(NOW - 20), Verdict::Agent);
+        assert_eq!(judge(NOW - 5), Verdict::Agent);
+        assert_eq!(judge(NOW - 10), Verdict::Person);
+        assert!(counted(verdict_for(true, Some(SESSION), dir.to_str(), &Value::Null, NOW)));
+    }
+
+    #[test]
+    fn promptorigin_ambiguous_submission_never_grants_consent() {
+        crate::defaults::init().unwrap();
+        let dir = scratch("ambiguous");
+        store(&dir, &[(SESSION, NOW - 30, 1, 1), (SESSION, NOW - 30, 1, 0)]);
+        assert_eq!(at(&dir, NOW), Verdict::Agent);
+        // An older agent submission sharing a provider turn must still make that turn ambiguous.
+        let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
+        c.execute("UPDATE journal_submission_attempts SET codex_thread_id = 't', codex_turn_id = 'shared'", []).unwrap();
+        c.execute("UPDATE journal_submission_attempts SET submitted_at = 0, message_id = 'agent' WHERE admitted_personal = 0", []).unwrap();
+        let payload = serde_json::json!({"session_id":"t", "turn_id":"shared"});
+        assert_eq!(verdict_for(true, Some(SESSION), dir.to_str(), &payload, NOW), Verdict::Agent);
+        assert_eq!(at(&dir, NOW), Verdict::Person);
     }
 
     #[test]
@@ -157,7 +197,7 @@ mod tests {
         let dir = scratch("typedby");
         let rows = [("sent", None), ("cli", Some("agent")), ("desk", Some("host")), ("phone", Some("device")), ("new-kind", Some("someone"))];
         store_by(&dir, &rows.map(|(s, by)| (s, NOW - 30, 1, 1, by)));
-        let of = |s: &str| verdict_for(true, Some(s), dir.to_str(), NOW);
+        let of = |s: &str| verdict_for(true, Some(s), dir.to_str(), &submission(NOW - 30), NOW);
         assert_eq!(of("sent"), Verdict::Agent, "`orca agent send`: admitted, no typed-by mark");
         assert_eq!(of("cli"), Verdict::Agent, "marked as the command line's");
         assert_eq!(of("new-kind"), Verdict::Agent, "a mark that is neither host nor device is not the owner's keyboard");
@@ -194,13 +234,16 @@ mod tests {
         // no row in the window (the agent row is older than the window)
         let old = scratch("old");
         store(&old, &[(SESSION, NOW - defaults::num("owner_force.origin_db_window_ms") - 1, 1, 0)]);
-        assert_eq!(at(&old, NOW), Verdict::Agent);
+        assert_eq!(
+            verdict_for(true, Some(SESSION), old.to_str(), &submission(NOW - defaults::num("owner_force.origin_db_window_ms") - 1), NOW),
+            Verdict::Agent
+        );
         // an admitted value that is not a person's
         let odd = scratch("odd");
-        store(&odd, &[(SESSION, NOW - 3, 1, 7)]);
+        store(&odd, &[(SESSION, NOW - 30, 1, 7)]);
         assert_eq!(at(&odd, NOW), Verdict::Agent);
         // an Orca session with no data directory named
-        assert!(counted(verdict_for(true, Some(SESSION), None, NOW)));
+        assert!(counted(verdict_for(true, Some(SESSION), None, &submission(NOW), NOW)));
         assert_eq!(unverified("owner_force.origin_db_why_no_dir"), 1);
         for d in [missing, changed, old, odd] {
             crate::discard::harmless(std::fs::remove_dir_all(d)); // keep: cleanup of a scratch directory
@@ -212,9 +255,13 @@ mod tests {
         crate::defaults::init().unwrap();
         let dir = scratch("null");
         let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT);")
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, message_id TEXT, provider_item_id TEXT, codex_thread_id TEXT, codex_turn_id TEXT);")
             .unwrap();
-        c.execute("INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, NULL, NULL)", rusqlite::params![SESSION, (NOW - 3) as i64]).unwrap();
+        c.execute(
+            "INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, NULL, NULL, ?2, NULL, NULL, NULL)",
+            rusqlite::params![SESSION, (NOW - 30) as i64],
+        )
+        .unwrap();
         drop(c);
         assert_eq!(at(&dir, NOW), Verdict::Agent);
         crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: cleanup of a scratch directory
@@ -225,12 +272,12 @@ mod tests {
         crate::defaults::init().unwrap();
         crate::metrics::reset_this_thread();
         let plain = RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
-        assert_eq!(verdict(&plain, NOW), Verdict::NotApplicable);
-        assert!(!agent_turn(&plain, NOW));
-        assert!(!counted(verdict_for(true, None, Some("/nonexistent-orca"), NOW)), "no Orca session: not an Orca chat");
+        assert_eq!(verdict(&plain, &Value::Null, NOW), Verdict::NotApplicable);
+        assert!(!agent_turn(&plain, &Value::Null, NOW));
+        assert!(!counted(verdict_for(true, None, Some("/nonexistent-orca"), &Value::Null, NOW)), "no Orca session: not an Orca chat");
         let dir = scratch("off");
         store(&dir, &[(SESSION, NOW - 3, 1, 0)]);
-        assert_eq!(verdict_for(false, Some(SESSION), dir.to_str(), NOW), Verdict::NotApplicable, "the switch off reads nothing");
+        assert_eq!(verdict_for(false, Some(SESSION), dir.to_str(), &submission(NOW - 30), NOW), Verdict::NotApplicable, "the switch off reads nothing");
         assert_eq!(at(&dir, NOW), Verdict::Agent);
         crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: cleanup of a scratch directory
         let any = ["no_dir", "missing", "open", "query", "no_row", "value"]

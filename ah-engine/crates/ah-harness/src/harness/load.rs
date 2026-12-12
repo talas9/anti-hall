@@ -136,12 +136,43 @@ pub fn pristine_twin_cached(name: &str) -> Option<Arc<File>> {
     f
 }
 
+/// Upgrade only an existing retirement table, never insert an op or replace an explicit setting.
+fn retirement_fields(name: &str, doc: &mut toml::Value) -> Additions {
+    let mut changed = Vec::new();
+    let Some(fields) = defaults::raw("harness.retire_upgrade").get(name).and_then(defaults::V::as_table) else { return changed };
+    let Some(ops) = doc.get_mut("ops").and_then(toml::Value::as_table_mut) else { return changed };
+    for (op, val) in ops {
+        let Some(retire) = val.get_mut("retire").and_then(toml::Value::as_table_mut) else { continue };
+        for &(key, value) in fields {
+            if !retire.contains_key(key)
+                && let Some(text) = value.as_str()
+            {
+                let v = toml::Value::String(text.into());
+                retire.insert(key.into(), v.clone());
+                changed.push((format!("ops.{op}.retire.{key}"), v));
+            }
+        }
+    }
+    changed
+}
+
+fn decode(name: &str, text: &str) -> Result<(File, Additions), String> {
+    let file_label = format!("{name}{}", defaults::text("harness.file_ext"));
+    let parse_err = |e: toml::de::Error| defaults::render("harness.err_parse", &[("file", &file_label), ("detail", &e.message())]);
+    let (f, additions) = if defaults::raw("harness.retire_upgrade").get(name).is_some() {
+        let mut doc: toml::Value = toml::from_str(text).map_err(parse_err)?;
+        let additions = retirement_fields(name, &mut doc);
+        (doc.try_into().map_err(parse_err)?, additions)
+    } else {
+        (toml::from_str(text).map_err(parse_err)?, Vec::new())
+    };
+    validate::check(&file_label, name, &f, &safety::Table::current())?;
+    Ok((f, additions))
+}
+
 /// Parse and validate one file's text as harness `name`.
 pub fn read_text(name: &str, text: &str) -> Result<File, String> {
-    let file_label = format!("{name}{}", defaults::text("harness.file_ext"));
-    let f: File = toml::from_str(text).map_err(|e| defaults::render("harness.err_parse", &[("file", &file_label), ("detail", &e.message())]))?;
-    validate::check(&file_label, name, &f, &safety::Table::current())?;
-    Ok(f)
+    decode(name, text).map(|(f, _)| f)
 }
 
 /// The pristine twin bytes of the harness file at `rel` (relative to the defaults directory), only while their SHA-256 matches
@@ -244,6 +275,7 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
             if additions.is_empty() {
                 return Ok(None);
             }
+            retirement_fields(name, &mut owner);
             let file: File = owner.try_into().map_err(parse_err)?;
             validate::check(&label, name, &file, &safety::Table::current())?;
             Ok(Some((file, additions)))
@@ -254,11 +286,12 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
         let mut tried = |layer: Layer, bytes: Option<Vec<u8>>| -> Option<(Layer, File, Vec<u8>)> {
             let b = bytes?;
             let text = String::from_utf8_lossy(&b);
-            let result = read_text(name, &text).map(|original| {
+            let result = decode(name, &text).map(|(original, migration)| {
+                filled = migration;
                 let Some(twin) = valid_twin.filter(|_| layer != Layer::Pristine) else { return original };
                 match merge(&text, twin) {
                     Ok(Some((file, additions))) => {
-                        filled = additions;
+                        filled.extend(additions);
                         file
                     }
                     Ok(None) => original,
@@ -277,8 +310,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 }
             }
         };
-        let lkg_bytes = lkg.as_ref().and_then(|d| std::fs::read(d.join(&file)).ok());
-        let picked = tried(Layer::Edited, edited_bytes).or_else(|| tried(Layer::Lkg, lkg_bytes)).or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
+        let legacy = lkg.as_ref().map(|d| d.join(&file));
+        let versioned = lkg
+            .as_ref()
+            .filter(|_| defaults::raw("harness.retire_upgrade").get(name).is_some())
+            .map(|d| d.join(defaults::text("harness.retire_lkg_version")).join(&file));
+        let picked = tried(Layer::Edited, edited_bytes)
+            .or_else(|| tried(Layer::Lkg, versioned.as_ref().and_then(|p| std::fs::read(p).ok())))
+            .or_else(|| tried(Layer::Lkg, legacy.as_ref().and_then(|p| std::fs::read(p).ok())))
+            .or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
         match picked {
             Some((layer, f, bytes)) => {
                 if let Some(e) = &first_err {
@@ -302,13 +342,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 }
                 // the filled values in a canonical form (paths in table order, tables key-sorted), covered by the trust hash
                 let fill = if filled.is_empty() { String::new() } else { serde_json::to_string(&filled).unwrap_or_default() };
-                // the edited copy validated: keep it as the last-known-good one (only when it changed)
+                // Keep raw edited bytes in the current schema's own slot. A rollback can still
+                // read the previous slot without encountering unknown retirement fields.
                 if keep_lkg
                     && layer == Layer::Edited
-                    && let Some(d) = &lkg
-                    && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())
+                    && let Some(path) = versioned.or(legacy)
+                    && std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice())
+                    && let Some(dir) = path.parent()
                 {
-                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| crate::atomic::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
+                    crate::discard::harmless(std::fs::create_dir_all(dir).and_then(|_| crate::atomic::write(&path, &bytes)));
                 }
                 // The manifest vouches for the loaded bytes independently of any surviving overlay twin.
                 let pristine_identical = manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes));

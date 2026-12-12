@@ -90,7 +90,7 @@ fn record_of(h: &super::Harness, env: &EnvMap, selector: &str) -> Result<Value, 
     let args = BTreeMap::from([("id".to_string(), selector.to_string())]);
     let req = Request { op: info, args, passthrough: Vec::new(), caller: Caller::Agent, env, cwd: None, own_bin: false, known_bin_only: false };
     let out = op::run(h, &Table::current(), &req, &System::configured(), &FileSink);
-    match (out.ok, out.rows.as_slice()) {
+    match (out.ok && !out.truncated && !out.capped, out.rows.as_slice()) {
         (true, [row]) => Ok(row.clone()),
         _ => Err(out.detail),
     }
@@ -107,7 +107,21 @@ fn resolve_id(h: &super::Harness, env: &EnvMap, given: String) -> Result<String,
 }
 
 /// What is still at work in a checkout folder, as the engine itself sees it (an agent or a background task the host does not show).
-pub type AtWork<'a> = &'a dyn Fn(&str) -> Option<String>;
+pub type AtWork<'a> = &'a dyn Fn(&str) -> Result<Option<String>, &'static str>;
+
+fn background(id: &str, record: Result<Value, String>, at_work: AtWork<'_>) -> Result<(), String> {
+    let row = record.map_err(|detail| defaults::render("workspace.refuse_lookup", &[("id", &id), ("detail", &detail)]))?;
+    let path = row
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| std::path::Path::new(p).is_absolute() && row["id"] == id)
+        .ok_or_else(|| super::retire::unread(id, "harness.retire_what_path"))?;
+    match at_work(path) {
+        Ok(None) => Ok(()),
+        Ok(Some(who)) => Err(defaults::render("workspace.background", &[("id", &id), ("who", &who)])),
+        Err(what) => Err(super::retire::unread(id, what)),
+    }
+}
 
 /// Run `workspace` with the words after it.
 pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>, at_work: AtWork<'_>) -> i32 {
@@ -150,9 +164,9 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>, at_work: AtWork<
     }
     // the host shows an agent whose turn ended as done; what it left running is only in the engine's own state
     if let (true, Some(id)) = (op_file.is_some_and(|op| op.retire.is_some()), id.as_deref())
-        && let Some(who) = record_of(&h, &env, id).ok().and_then(|row| row.get("path").and_then(Value::as_str).and_then(at_work))
+        && let Err(why) = background(id, record_of(&h, &env, id), at_work)
     {
-        return fail(json_out, &defaults::render("workspace.background", &[("id", &id), ("who", &who)]), failed);
+        return fail(json_out, &why, failed);
     }
     let mut args: BTreeMap<String, String> = BTreeMap::new();
     if let Some(id) = id {
@@ -187,6 +201,17 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>, at_work: AtWork<
 mod tests {
     use super::*;
     use crate::harness::record::Lifecycle;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn unknown_background_activity_refuses_the_close() {
+        crate::defaults::init().unwrap();
+        let row = json!({"id":"w", "path":"/work"});
+        assert!(background("w", Err("unavailable".into()), &|_| Ok(None)).is_err());
+        assert!(background("w", Ok(json!({"id":"w"})), &|_| Ok(None)).is_err());
+        assert!(background("w", Ok(row.clone()), &|_| Err("harness.retire_what_tracker")).is_err());
+        assert!(background("w", Ok(row), &|_| Ok(None)).is_ok());
+    }
 
     fn rec(role: Role) -> WorkspaceRecord {
         WorkspaceRecord {

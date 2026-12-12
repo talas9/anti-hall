@@ -1279,7 +1279,7 @@ fn not_typed(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value
     if crate::dispatch::notice::kind_of(event, p).is_some() {
         return Some("owner_force.reason_notice_turn");
     }
-    if crate::promptorigin::agent_turn(env, now_ms) {
+    if crate::promptorigin::agent_turn(env, p, now_ms) {
         return Some("owner_force.reason_agent_turn");
     }
     None
@@ -1301,9 +1301,17 @@ mod not_typed_tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT);")
-            .unwrap();
-        c.execute("INSERT INTO journal_submission_attempts VALUES ('chat-a', 1, ?1, 1, '{}'), ('chat-b', 1, ?1, 1, '{\"typedBy\":{\"by\":\"host\"}}')", [now as i64 - 30]).unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, message_id TEXT, provider_item_id TEXT, codex_thread_id TEXT, codex_turn_id TEXT);").unwrap();
+        for (chat, first, last) in [("chat-a", "agent", "owner"), ("chat-b", "owner", "agent")] {
+            for (id, delay) in [(first, 30), (last, 10)] {
+                let body = if id == "owner" { json!({"typedBy":{"by":"host"}}) } else { json!({}) };
+                c.execute(
+                    "INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, 1, ?3, ?4, ?5, 'thread', ?4)",
+                    rusqlite::params![chat, now as i64 - delay, body.to_string(), id, format!("claude:thread:{id}")],
+                )
+                .unwrap();
+            }
+        }
         drop(c);
         let env = |chat: &str| {
             crate::reqenv::RequestEnv::from_pairs([
@@ -1312,11 +1320,17 @@ mod not_typed_tests {
                 ("HOME", "/nonexistent-home"),
             ])
         };
-        let typed = json!({"prompt": "please update the engine"});
-        let forwarded = env("chat-a");
-        assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some(), "the request environment forwards the store directory");
-        assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "agent send: admitted, but nobody typed it");
-        assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed on this computer");
+        let typed = json!({"prompt":"please update the engine"});
+        for chat in ["chat-a", "chat-b"] {
+            let forwarded = env(chat);
+            assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some());
+            assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"));
+            for field in ["submission_id", "prompt_id", "turn_id"] {
+                let prompt = |id| json!({"prompt":"identical text", "session_id":"thread", (field): id});
+                assert_eq!(not_typed(ev, &forwarded, &prompt("agent"), now), Some("owner_force.reason_agent_turn"));
+                assert_eq!(not_typed(ev, &forwarded, &prompt("owner"), now), None);
+            }
+        }
         let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
         assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
         for order in ["Continue from the handover at /x/HANDOVER.md", "anti-hall: this session was cleared at its context point. Continue"] {

@@ -274,7 +274,7 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
         }
     }
     if let Some(retirement) = &mut retirement
-        && let Err(why) = retirement.record(defaults::text("harness.retire_pending")).and_then(|()| retirement.set_aside())
+        && let Err(why) = retirement.record(defaults::text("harness.retire_pending")).and_then(|()| retirement.set_aside(runner, req.env))
     {
         return err(ErrorKind::Refused, why);
     }
@@ -346,7 +346,8 @@ pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &
             out.warnings.extend(notes);
         }
         if let Err(why) = recorded {
-            return Outcome { ok: false, kind: Some(ErrorKind::InDoubt), detail: why, ..out };
+            let detail = std::iter::once(why).chain([out.detail]).chain(out.warnings.iter().cloned()).collect::<Vec<_>>().join("\n");
+            return Outcome { ok: false, kind: Some(ErrorKind::InDoubt), detail, ..out };
         }
     }
     Outcome { ok: kind.is_none(), kind, ..out }

@@ -19,6 +19,8 @@ struct Lab {
     /// Runs at the n-th agent list read (1 = before the checks, 2 = after them).
     on_agents: RefCell<Option<Hook>>,
     reads: Cell<usize>,
+    on_merge: RefCell<Option<Hook>>,
+    on_remove: RefCell<Option<Hook>>,
     calls: RefCell<Vec<Vec<String>>>,
     /// The code host does not know the branch as merged.
     unmerged: Cell<bool>,
@@ -74,6 +76,8 @@ impl Lab {
             agents: RefCell::new(json!([{"orcaSessionId":"s1","kind":"chat","state":"done","worktreeId":"w"}])),
             on_agents: RefCell::new(None),
             reads: Cell::new(0),
+            on_merge: RefCell::new(None),
+            on_remove: RefCell::new(None),
             calls: RefCell::new(Vec::new()),
             unmerged: Cell::new(false),
             host_refuses: Cell::new(false),
@@ -173,6 +177,9 @@ impl Runner for Lab {
             return System::configured().run_env(spec, env);
         }
         if spec.bin.as_deref() == Some("gh") {
+            if let Some(hook) = self.on_merge.borrow().as_ref() {
+                hook(self.reads.get());
+            }
             let head = if self.unmerged.get() { String::new() } else { sh(env, Path::new(spec.cwd.as_deref().unwrap()), &["rev-parse", "HEAD"]) };
             return RunResult { ok: true, status: Some(0), stdout: head, ..RunResult::default() };
         }
@@ -191,6 +198,9 @@ impl Runner for Lab {
             }
             ("worktree", "rm") if !self.host_refuses.get() => {
                 assert_eq!(spec.args, ["worktree", "rm", "--worktree", "identity:wt2:one", "--json"]);
+                if let Some(hook) = self.on_remove.borrow().as_ref() {
+                    hook(self.reads.get());
+                }
                 self.git("main", &["worktree", "remove", "../ws"]);
                 json!({"ok":true})
             }
@@ -263,6 +273,10 @@ fn only_the_same_project_an_idle_agent_and_the_owner_close_it() {
         *l.agents.borrow_mut() = json!([{"kind":"chat","state":state,"worktreeId":"w"}]);
         l.refuses(&["working"]);
     }
+    *l.agents.borrow_mut() = json!([{"kind":"chat","state":"done","worktreeId":"other"}]);
+    l.refuses(&["could not read whether its agent is working"]);
+    *l.agents.borrow_mut() = json!([{"kind":"chat","state":"unknown","worktreeId":"w"}]);
+    l.refuses(&["could not read whether its agent is working"]);
     *l.agents.borrow_mut() = json!([{"kind":"chat","worktreeId":"w"}]);
     l.refuses(&["could not read whether its agent is working"]);
     *l.agents.borrow_mut() = json!([]);
@@ -285,7 +299,9 @@ fn a_merged_branch_whose_remote_branch_is_gone_closes() {
     let head = l.git("ws", &["rev-parse", "HEAD"]);
     l.git("remote.git", &["update-ref", "refs/pull/7/head", &head]);
     l.git("remote.git", &["update-ref", "-d", "refs/heads/work"]);
-    assert!(finished(&l.env, &System::configured(), l.at("ws").to_str().unwrap()).is_none(), "not in the default branch, and no host knows its request");
+    l.unmerged.set(true);
+    assert!(finished(&l.env, &l, l.at("ws").to_str().unwrap()).is_none(), "not in the default branch, and no host knows its request");
+    l.unmerged.set(false);
     l.closes();
     assert!(closed_checkouts(&l.home).contains(&l.at("ws")));
     // merged into the default branch by someone else: the mirror here is stale and the branch is pruned
@@ -306,15 +322,19 @@ fn a_merged_branch_whose_remote_branch_is_gone_closes() {
 #[test]
 fn a_fresh_checkout_is_never_finished_and_a_merged_one_is() {
     let l = Lab::new("finished", false);
-    let runner = System::configured();
-    let done = |p: &str| finished(&l.env, &runner, l.at(p).to_str().unwrap());
+    l.unmerged.set(true);
+    let runner = &l;
+    let done = |p: &str| finished(&l.env, runner, l.at(p).to_str().unwrap());
     l.git("main", &["worktree", "add", "-q", "../fresh", "-b", "fresh"]);
     assert_eq!(done("fresh"), None, "at the tip of the default branch, with no commit of its own");
     assert_eq!(done("ws"), None, "pushed, not merged");
     l.git("main", &["merge", "-q", "--ff-only", "work"]);
     l.git("main", &["push", "-q"]);
     assert_eq!(done("ws").map(|d| d.1), Some("default branch"));
-    assert_eq!(project_of(&l.env, &runner, l.at("ws").to_str().unwrap()), project_of(&l.env, &runner, l.at("main").to_str().unwrap()));
+    l.git("ws", &["checkout", "-q", "-b", "new-task"]);
+    assert_eq!(done("ws"), None);
+    l.refuses(&["no commit of its own"]);
+    assert_eq!(project_of(&l.env, runner, l.at("ws").to_str().unwrap()), project_of(&l.env, runner, l.at("main").to_str().unwrap()));
 }
 
 #[test]
@@ -327,6 +347,7 @@ fn clean_pushed_work_that_is_not_merged_or_never_started_stays_open() {
     let sub = "ws/nested/module";
     let recorded = l.git(sub, &["rev-parse", "HEAD"]);
     l.git(sub, &["checkout", "-q", "-b", "side"]);
+    l.refuses(&["no commit of its own", "nested/module"]);
     write(&l.at("ws/nested/module/lib.txt"), "side\n");
     l.git(sub, &["commit", "-qam", "side"]);
     l.git(sub, &["push", "-q", "origin", "side"]);
@@ -465,5 +486,71 @@ fn a_malformed_host_record_or_an_unwritable_audit_marker_removes_nothing() {
             _ => &mut p.main_field,
         } = "absent".into();
         assert!(!l.close().ok && !l.asked_to_remove(), "{field}");
+    }
+}
+
+#[test]
+fn partial_move_and_failed_restore_leave_every_copy_and_name_the_folder() {
+    let l = Lab::new("partial", true);
+    write(&l.at("ws/.env"), "saved");
+    let req = Request {
+        op: "workspace.archive",
+        args: BTreeMap::from([("id".into(), "w".into())]),
+        passthrough: vec![],
+        caller: Caller::Owner,
+        env: &l.env,
+        cwd: Some(l.at("main").display().to_string()),
+        own_bin: false,
+        known_bin_only: true,
+    };
+    let mut r = prepare(&l.h, &Table::current(), &req, &l, 0, l.h.file.ops[req.op].retire.as_ref().unwrap()).unwrap();
+    let to = r.folder.join("submodules");
+    let modules = r.found.modules.clone().unwrap();
+    r.aside = save::Aside::plan(&r.root, &to, &r.found.subs, Some(&modules)).unwrap();
+    write(&to.join("0"), "collision");
+    let err = r.aside.take(&to, true).unwrap_err();
+    write(&modules.join("new"), "concurrent");
+    let why = r.abort_move(err.to_string());
+    assert!(why.contains(r.folder.to_str().unwrap()));
+    drop(r);
+    assert!(to.join("modules/nested/module/HEAD").is_file());
+    assert_eq!(std::fs::read_to_string(to.parent().unwrap().join("files/.env")).unwrap(), "saved");
+    assert_eq!(std::fs::read_to_string(modules.join("new")).unwrap(), "concurrent");
+}
+
+#[test]
+fn edits_during_remote_checks_refuse_and_after_the_move_survive() {
+    let l = Lab::new("late", true);
+    let file = l.at("ws/nested/module/lib.txt");
+    let late = file.clone();
+    let count = Cell::new(0);
+    *l.on_merge.borrow_mut() = Some(Box::new(move |_| {
+        count.set(count.get() + 1);
+        if count.get() == 2 {
+            write(&late, "late");
+        }
+    }));
+    l.refuses(&["uncommitted", "nested/module"]);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "late");
+    let l = Lab::new("open-file", true);
+    let file = std::fs::OpenOptions::new().append(true).open(l.at("ws/nested/module/lib.txt")).unwrap();
+    *l.on_remove.borrow_mut() = Some(Box::new(move |_| (&file).write_all(b"late").unwrap()));
+    let out = l.closes();
+    let folder = &l.folders()[0];
+    assert!(out.warnings.iter().any(|w| w.contains(folder.to_str().unwrap())));
+    assert_eq!(std::fs::read_to_string(folder.join("submodules/0/lib.txt")).unwrap(), "lib\nlate");
+}
+
+#[test]
+fn ignored_keys_and_configuration_in_build_folders_are_saved() {
+    let l = Lab::new("keys", true);
+    l.git("ws/nested/module", &["config", "core.excludesFile", l.at("excludes").to_str().unwrap()]);
+    write(&l.at("excludes"), "build/\n");
+    for name in ["nested/module/build/signing.jks", "build/.env", "build/local.config.js", "build/unknown"] {
+        write(&l.at("ws").join(name), "private");
+    }
+    l.closes();
+    for name in ["nested/module/build/signing.jks", "build/.env", "build/local.config.js", "build/unknown"] {
+        assert_eq!(std::fs::read_to_string(l.folders()[0].join("files").join(name)).unwrap(), "private");
     }
 }

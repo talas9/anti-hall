@@ -19,19 +19,36 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Who is at work in the checkout at `path`, from the engine's own agent state: an agent, a Codex run or a subagent that is in a turn and has
-/// put something out lately. The host shows an agent whose turn ended as done, also while something it started still runs.
-pub fn at_work(path: &str) -> Option<String> {
-    let env = Env::current()?;
-    working_in(&load_state(&env), path, env.now_ms)
+/// A silent running process still owns its checkout. An unreadable tracker cannot establish inactivity.
+pub fn at_work(path: &str) -> Result<Option<String>, &'static str> {
+    let unknown = || "harness.retire_what_tracker";
+    let env = Env::current().ok_or_else(unknown)?;
+    let file = env.dir().join(super::pth("state"));
+    let meta = std::fs::metadata(&file).map_err(|_| unknown())?;
+    if !meta.is_file() || meta.len() > super::lim("state_max_bytes") {
+        return Err(unknown());
+    }
+    let state = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(unknown)?;
+    Ok(working_in(&state, path))
 }
 
-fn working_in(st: &State, path: &str, now_ms: u64) -> Option<String> {
-    let fresh = defaults::raw("agent_tracker.native_wake").get("idle_ms").and_then(defaults::V::as_integer).unwrap_or(0).max(0) as u64;
+fn working_in(st: &State, path: &str) -> Option<String> {
     st.agents
         .values()
-        .find(|a| !a.cwd.is_empty() && Path::new(&a.cwd).starts_with(path) && signals::running(a) && now_ms.saturating_sub(a.last_output_ms) < fresh)
+        .find(|a| !a.cwd.is_empty() && Path::new(&a.cwd).starts_with(path) && signals::running(a))
         .map(|a| format!("{} {}", a.kind, if a.name.is_empty() { &a.id } else { &a.name }))
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn silent_running_agent_protects_checkout_until_finished() {
+    crate::defaults::init().unwrap();
+    let mut st = State::default();
+    let agent = super::Agent { cwd: "/work/sub".into(), kind: "subagent".into(), id: "task".into(), running: true, last_output_ms: 1, ..Default::default() };
+    st.agents.insert(agent.id.clone(), agent);
+    assert_eq!(working_in(&st, "/work").as_deref(), Some("subagent task"));
+    st.agents.values_mut().next().unwrap().finished = true;
+    assert_eq!(working_in(&st, "/work"), None);
 }
 
 /// The hosts of this machine whose close removes a checkout, and how.

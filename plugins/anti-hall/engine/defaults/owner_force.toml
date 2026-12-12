@@ -285,15 +285,22 @@ value = "ORCA_USER_DATA_PATH"
 doc = "Orca's agent session store inside owner_force.origin_db_dir_env (SQLite, opened read only, never created or written)."
 value = "agent-session-domain.db"
 
+[owner_force.origin_db_ids]
+doc = "Hook fields identifying a journal submission, a provider message or a native thread and turn. A missing or ambiguous identity never grants consent."
+value = { submission = "submission_id", message = "message_id", prompt = "prompt_id", turn = "turn_id", session = "session_id" }
+
 [owner_force.origin_db_query]
-doc = "The SQL that answers for one prompt: ?1 = the Orca session id, ?2/?3 = the window in epoch ms (owner_force.origin_db_window_ms before the daemon received the prompt, owner_force.origin_db_skew_ms after). Its first column of the first row is compared with owner_force.origin_db_person and owner_force.origin_db_agent. Live 1.4.299 (#1450): admitted_personal is 1 for a typed turn AND for an agent's `orca agent send` (0 only for mail); a person's message also carries typedBy.by = host (typed on this computer) or device (a paired phone or computer), a command-line send, an automation and the engine's own orders carry none. So 1 = admitted and typed by host or device; everything else is 0, not consent: another mark, no mark, an Orca that writes none, no row in the window. Only owner-force consent reads this: an ordinary message is never held. A queued message is judged by the newest submission, not its own: a person's prompt queued behind a later agent message can be refused once (the owner types again)."
+doc = "Within the session (?1), match a client message ID (?4), provider session and prompt (?5, ?6) or unique thread and turn (?5, ?7). Require exactly one matching submission across the session, then check its time (?2 through ?3), admission and typed origin."
 value = """
-SELECT coalesce((
-  SELECT admitted_personal = 1 AND CASE WHEN json_valid(admission_body_json) THEN json_extract(admission_body_json, '$.typedBy.by') END IN ('host', 'device')
-  FROM journal_submission_attempts
-  WHERE session_id = ?1 AND current = 1 AND submitted_at BETWEEN ?2 AND ?3
-  ORDER BY submitted_at DESC LIMIT 1
-), 0)
+SELECT CASE WHEN count(*) = 1 THEN coalesce(max(
+  submitted_at BETWEEN ?2 AND ?3 AND admitted_personal = 1 AND CASE WHEN json_valid(admission_body_json) THEN json_extract(admission_body_json, '$.typedBy.by') END IN ('host', 'device')
+), 0) ELSE 0 END
+FROM journal_submission_attempts
+WHERE session_id = ?1 AND current = 1
+  AND (?4 IS NOT NULL OR ?6 IS NOT NULL OR ?7 IS NOT NULL)
+  AND (?4 IS NULL OR message_id = ?4)
+  AND (?6 IS NULL OR provider_item_id = 'claude:' || ?5 || ':' || ?6)
+  AND (?7 IS NULL OR (codex_thread_id = ?5 AND codex_turn_id = ?7))
 """
 
 [owner_force.origin_db_window_ms]
