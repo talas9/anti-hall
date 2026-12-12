@@ -1,0 +1,182 @@
+# ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
+# Two parts, one switch (guards.chainOfCommand):
+#  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
+#     the order names that lead and the exact mail command. "Same job" is a plain rule, never a reading of wording: the new matter shares
+#     an issue, task or PR number with the live lane's working_on line, or names its branch, or the new branch is the lane's branch. A
+#     fresh task, or any doubt, goes through; shared files only warn. `--override "<reason>"` is recorded and lets a start through.
+#  2. The Primary does no hands-on edits inside a live lane's checkout: the order is to hand it to that lead. Reading, reviewing, merging
+#     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
+#     (recorded), so the Primary is never locked out.
+# "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
+# workspace-reuse-guard, so the two guards can never refuse the same request. Orca has no done signal: its starts only warn.
+# Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
+
+[chain_of_command.summary]
+doc = "One-line description of the chain-of-command-guard check in the generated reference."
+value = "Refuses a new workspace for a matter that is part of a live lane's unfinished job (naming its lead), and holds the Primary's own edits inside a live lane's checkout; fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through."
+
+[chain_of_command.guard_name]
+doc = "The guard id this check answers to in skip.json and in messages."
+value = "chain-of-command-guard"
+
+[chain_of_command.sw_main]
+doc = "Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it."
+value = { section = "guards", key = "chainOfCommand", env = "ANTIHALL_CHAIN_OF_COMMAND", aliases = [], option = "", default = true }
+
+[chain_of_command.child_env]
+doc = "Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches."
+value = "DEVSWARM_SOURCE_BRANCH"
+
+[chain_of_command.spawn_sets]
+doc = "Word sets that make a Bash command a DevSwarm workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused."
+value = [["mesh", "spawn"], ["devswarm", "create"], ["devswarm", "spawn"]]
+
+[chain_of_command.warn_sets]
+doc = "Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused."
+value = [["orca", "worktree", "create"]]
+
+[chain_of_command.script_ext_re]
+doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the word sets."
+value = '\.js$'
+
+[chain_of_command.prompt_flags]
+doc = "The flags that carry the new workspace's brief (`-p text` or `--prompt=text`)."
+value = ["-p", "--prompt"]
+
+[chain_of_command.override_flag]
+doc = "The flag that lets a start through despite a live lane's job; it needs a non-empty reason after it (`--override \"reason\"`), and the reason is recorded."
+value = "--override"
+
+[chain_of_command.flag_eq]
+doc = "The character that joins a flag and its value in one word."
+value = "="
+
+[chain_of_command.flag_prefix]
+doc = "The character every flag starts with."
+value = "-"
+
+[chain_of_command.max_commands]
+doc = "Most simple commands of one Bash call read for a workspace start; the rest are not read."
+value = 64
+min = 1
+max = 10000
+
+[chain_of_command.text_max]
+doc = "Most characters of a brief or a working_on line read for references; longer text is cut."
+value = 20000
+min = 100
+max = 1000000
+
+[chain_of_command.ref_re]
+doc = "Pattern (flags i) for an issue, task or PR reference in a brief; its first group is the number. A reference shared by the new brief and a live lane's working_on line makes the two the same job."
+value = '(?:#|\bPR[ #]?|\bpull[ #]?|\bissue[ #]?|\bT-)(\d{1,7})\b'
+
+[chain_of_command.path_re]
+doc = "Pattern (flags g) for a file path in a brief (a word holding a slash and a name). A path both the new brief and a live lane's working_on line name only warns."
+value = '[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+'
+
+[chain_of_command.min_ref_len]
+doc = "Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job)."
+value = 3
+min = 1
+max = 7
+
+[chain_of_command.summary_ext]
+doc = "File extension of the Primary's mesh summary."
+value = ".json"
+
+[chain_of_command.git_file]
+doc = "Name of a checkout's git entry (a file in a linked worktree, a directory otherwise)."
+value = ".git"
+
+[chain_of_command.git_gitdir_prefix]
+doc = "Prefix of the line of a linked worktree's git file that names its git directory."
+value = "gitdir:"
+
+[chain_of_command.git_head_file]
+doc = "Name of the file in a git directory that names the checked-out branch."
+value = "HEAD"
+
+[chain_of_command.git_ref_prefix]
+doc = "Prefix of the HEAD line that names a branch."
+value = "ref: refs/heads/"
+
+[chain_of_command.git_read_max]
+doc = "Most bytes read from a git file."
+value = 4096
+min = 64
+max = 1048576
+
+[chain_of_command.edit_tools]
+doc = "Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool)."
+value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+
+[chain_of_command.patch_tool]
+doc = "Tool name of the Codex patch tool; its edited paths are read from the patch text."
+value = "apply_patch"
+
+[chain_of_command.patch_path_re]
+doc = "Pattern (flags g) for a file line of a patch; its first group is the path."
+value = '^\*\*\* (?:Update|Add|Delete) File: (.+)$'
+
+[chain_of_command.lead_silent_ms]
+doc = "A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded."
+value = 900000
+min = 0
+max = 604800000
+
+[chain_of_command.mail_cmd]
+doc = "The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id)."
+value = "~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} \"<the matter, with its issue or PR number>\""
+
+[chain_of_command.log_kind]
+doc = "Kind of the engine log line written for an override or a pass for a silent or dead lead."
+value = "chain_of_command_pass"
+
+[metric.chain_of_command_blocked]
+doc = "Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason)."
+value = { kind = "counter", unit = "calls", labels = ["part"] }
+
+[metric.chain_of_command_passed]
+doc = "Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[metric.chain_of_command_unknown]
+doc = "Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief)."
+value = { kind = "counter", unit = "calls", labels = ["why"] }
+
+[chain_of_command.msg_spawn_what]
+doc = "The refusal of a workspace start that is part of a live lane's job. Placeholders: {lead}, {why}."
+value = "This matter is part of the unfinished job of {lead} ({why})."
+
+[chain_of_command.msg_spawn_instead]
+doc = "The action line of a refusal. Placeholders: {cmd} (the mail command), {flag} (the override flag)."
+value = "Do now: send it to that lead, who hands it to a fresh subagent: {cmd}. If it is really separate work, start again with {flag} \"<reason>\" (the reason is recorded)."
+
+[chain_of_command.msg_noreason_what]
+doc = "The refusal of an override with no reason. Placeholder: {flag}."
+value = "{flag} needs a reason."
+
+[chain_of_command.msg_noreason_instead]
+doc = "The action line of an override with no reason. Placeholder: {flag}."
+value = "Do now: start again with {flag} \"<why this is separate work>\"."
+
+[chain_of_command.msg_warn]
+doc = "The advisory when a start shares files with live lanes but is not their job. Placeholder: {list}."
+value = "Shared files with live lanes ({list}). A fresh task still gets a fresh workspace; keep the claimed paths apart or say so in the brief."
+
+[chain_of_command.msg_edit_what]
+doc = "The hold on a Primary edit inside a live lane's checkout. Placeholders: {path}, {lead}."
+value = "{path} is inside the checkout of {lead}, a live lane: the Primary does no hands-on work in it."
+
+[chain_of_command.msg_edit_instead]
+doc = "The action line of an edit hold. Placeholder: {cmd}."
+value = "Do now: hand the change to that lead: {cmd}. Reading, reviewing, merging and releasing stay yours. If the lead does not answer in time, this hold lifts by itself."
+
+[chain_of_command.why_ref]
+doc = "The {why} when a reference is shared. Placeholder: {ref}."
+value = "both name {ref}"
+
+[chain_of_command.why_branch]
+doc = "The {why} when the branch is shared. Placeholder: {branch}."
+value = "same branch {branch}"
