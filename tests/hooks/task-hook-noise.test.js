@@ -122,3 +122,40 @@ test('a dead, unknown, unreadable-process-table, own or too-short lane stays uno
   assert.equal(laneCtx({ '1.json': 'not json' }, [11]).laneAttended('fix-login'), false);
   assert.equal(laneCtx(s, [11], { 'task_guard.lane_owner': false }).laneAttended('fix-login'), false);
 });
+
+// ---- disk block: small compile/check commands pass above the light floor ----
+function diskCtx() {
+  const toml = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/defaults/disk_watch.toml'), 'utf8');
+  const get = k => {
+    const m = new RegExp('^\\[disk_watch\\.' + k + '\\]\\n(?:doc = .*\\n)?value = (.*)$', 'm').exec(toml);
+    const v = m[1];
+    return v.startsWith("'") ? v.slice(1, -1) : v.startsWith('"') ? JSON.parse(v) : Number(v);
+  };
+  const cfg = k => get(k.replace('disk_watch.', ''));
+  const ctx = { ah: { cfg, cfgNum: cfg, re: {
+    test: (src, flags, t) => new RegExp(src, flags).test(t),
+    find: (src, flags, t) => { const m = new RegExp(src, flags).exec(t); return m ? [m.index, m.index + m[0].length] : null; },
+  } } };
+  vm.createContext(ctx);
+  const src = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/procwatch-advisory.js'), 'utf8');
+  const a = src.indexOf('function pwFreeGb'), b = src.indexOf('function pwDiskInstead');
+  vm.runInContext(src.slice(a, b), ctx);
+  return ctx;
+}
+
+test('a small Gradle or cargo check passes above the light floor, large builds and clones never do', () => {
+  const ctx = diskCtx();
+  const low = free => [{ path: '/', free, level: 'critical' }];
+  assert.equal(ctx.pwHeavy('cd app && gradlew -q :app:compileDebugKotlin', low('27.4 GB')), false);
+  assert.equal(ctx.pwHeavy('cargo check -p x', low('27.4 GB')), false);
+  assert.equal(ctx.pwHeavy('gradlew assembleRelease', low('27.4 GB')), true);
+  assert.equal(ctx.pwHeavy('cargo build --release', low('27.4 GB')), true);
+  assert.equal(ctx.pwHeavy('cargo build', low('27.4 GB')), true);
+  assert.equal(ctx.pwHeavy('git clone x y', low('27.4 GB')), true);
+  assert.equal(ctx.pwHeavy('git worktree add ../w', low('27.4 GB')), true);
+  assert.equal(ctx.pwHeavy('cargo check && git clone x', low('27.4 GB')), true);
+  assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('3.0 GB')), true);   // under the light floor
+  assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('640 MB')), true);
+  assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('weird')), true);    // unreadable: held back
+  assert.equal(ctx.pwHeavy('ls -la', low('1.0 GB')), false);                              // not heavy at all
+});
