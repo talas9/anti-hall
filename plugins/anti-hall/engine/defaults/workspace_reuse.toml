@@ -2,8 +2,7 @@
 # once its task is done: a send that carries new work to a workspace whose task is done and merged (or that is archived) is held, and
 # the order says to close it and start a fresh one. Consolidating related tasks into one workspace BEFORE it is done is allowed, a reply to
 # a question the workspace asked is allowed, and an unknown done state (no summary, no HEAD, a target no row names) is allowed and
-# counted. Format: see the header of engine.toml. Done state is read from files only (the Primary's mesh summary and the checkout's
-# git files); no process is started from the hook.
+# counted. Format: see the header of engine.toml. Done state is read from files (the Primary's mesh summary, the poller's finished-checkout record and the checkout's git files); only a send to an Orca chat or terminal handle starts the two short list lookups.
 
 [workspace_reuse.summary]
 doc = "One-line description of the workspace-reuse-guard check in the generated reference."
@@ -18,8 +17,8 @@ doc = "Switch guards.workspaceNoReuse (default on): hold a send of new work to a
 value = { section = "guards", key = "workspaceNoReuse", env = "ANTIHALL_WORKSPACE_NO_REUSE", aliases = [], option = "", default = true }
 
 [workspace_reuse.send_sets]
-doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held."
-value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
+doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration, agent and terminal send verbs."
+value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"], ["agent", "send"], ["terminal", "send"]]
 
 [workspace_reuse.script_ext_re]
 doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it)."
@@ -27,7 +26,29 @@ value = '\.js$'
 
 [workspace_reuse.target_flags]
 doc = "Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed."
-value = ["--to", "--worktree", "--terminal"]
+value = ["--to", "--worktree", "--terminal", "--id"]
+
+[workspace_reuse.positional_sets]
+doc = "Send verbs that name their target as the first positional word after the last word of the set (`agent send <id> <text>`); the target flags are read as well."
+value = [["agent", "send"]]
+
+[workspace_reuse.value_flags]
+doc = "Flags of those verbs that take a value, so the value is not read as the positional id or text."
+value = ["--environment", "--pairing-code", "--retry-request", "--text", "--id", "--wait-submit", "--subject", "--body", "--body-file", "--to", "--terminal", "--worktree"]
+
+[workspace_reuse.text_flags]
+doc = "Flags whose value is the message text of a send (read for the short-question allowance)."
+value = ["--text", "--body", "--subject"]
+
+[workspace_reuse.question_re]
+doc = "A message that is a progress question to the workspace is allowed through (a finished workspace may answer a question); it must match this and be at most question_max_chars long."
+value = '\?\s*$'
+
+[workspace_reuse.question_max_chars]
+doc = "Longest message (characters) that still counts as a short question."
+value = 300
+min = 1
+max = 100000
 
 [workspace_reuse.flag_eq]
 doc = "The character that joins a flag and its value in one word."
@@ -43,7 +64,38 @@ value = "DEVSWARM_SOURCE_BRANCH"
 
 [workspace_reuse.id_extra_chars]
 doc = "Characters besides ASCII letters and digits that a workspace id or handle may contain; a target with any other character is not looked up."
-value = "._-:"
+value = "._-:/"
+
+[workspace_reuse.worktree_id_sep]
+doc = "Separator in an Orca worktree id between the repository id and the checkout path (`<repo id>::<path>`); the text after it is the checkout."
+value = "::"
+
+[workspace_reuse.chat_id_prefix]
+doc = "Prefix of an Orca chat selector (`orca_session_id:<id>`); dropped before the id is looked up."
+value = "orca_session_id:"
+
+[workspace_reuse.op_agent_list]
+doc = "Harness op that lists the agents (chat id, state, worktree id); read to find the checkout of a chat and the state of its agents."
+value = "agent.list"
+
+[workspace_reuse.op_terminal_list]
+doc = "Harness op that lists the live terminals (handle, worktree id, checkout path); read to find the checkout of a terminal handle."
+value = "terminal.list"
+
+[workspace_reuse.op_timeout_ms]
+doc = "Time one of those two lookups may take; a lookup that does not answer in time leaves the target unknown (the send is allowed)."
+value = 2500
+min = 100
+max = 10000
+unit = "ms"
+
+[workspace_reuse.allow_states]
+doc = "Agent states that mean the agent is waiting for an answer: a send to such a workspace is its answer, never a reuse."
+value = ["waiting", "blocked"]
+
+[workspace_reuse.finished_dir]
+doc = "Directory of the finished-checkout record under the engine state directory; the file name is files.finished of github_rt.files."
+value = "ghrt"
 
 [workspace_reuse.summary_ext]
 doc = "File extension of the Primary's mesh summary."
@@ -103,7 +155,7 @@ doc = "Sends the workspace-reuse-guard held, by reason (done_merged = the task i
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [metric.workspace_reuse_unknown]
-doc = "Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved)."
+doc = "Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved, no_state)."
 value = { kind = "counter", unit = "calls", labels = ["why"] }
 
 [metric.workspace_reuse_reply_allowed]

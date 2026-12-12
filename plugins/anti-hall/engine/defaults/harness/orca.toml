@@ -289,6 +289,12 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
+[ops."terminal.list"]
+argv = ["terminal", "list", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath" } }
+# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath. Read by the workspace-reuse-guard to find the checkout of a terminal handle.
+
 # --- messaging ---
 # LIVE (2026-12-02, stripped env, cwd outside Orca):
 #   no target                         -> no_active_sender_terminal
