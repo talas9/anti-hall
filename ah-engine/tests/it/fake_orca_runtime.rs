@@ -17,9 +17,12 @@ pub struct FakeRuntime {
     pub dir: PathBuf,
 }
 
+/// A step whose failure changes nothing for the test (a scratch folder already gone, a client that hung up).
+fn ignored<T, E>(_result: Result<T, E>) {}
+
 impl Drop for FakeRuntime {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir); // its own scratch folder
+        ignored(std::fs::remove_dir_all(&self.dir)); // its own scratch folder
     }
 }
 
@@ -61,7 +64,7 @@ fn serve(mut stream: std::os::unix::net::UnixStream, calls: &Path, mode: &Path, 
     };
     // what the engine had on record when the clear went out
     let scratch = calls.parent().unwrap();
-    let _ = std::fs::copy(scratch.join("home/.anti-hall/auto-rotate/handled.json"), scratch.join("handled_at_send")); // absent: the test that reads it says so
+    ignored(std::fs::copy(scratch.join("home/.anti-hall/auto-rotate/handled.json"), scratch.join("handled_at_send"))); // absent: the test that reads it says so
     writeln!(std::fs::OpenOptions::new().create(true).append(true).open(calls).unwrap(), "{row}").unwrap();
     let id = &v["id"];
     let reply = match std::fs::read_to_string(mode).unwrap_or_default().trim() {
@@ -76,5 +79,5 @@ fn serve(mut stream: std::os::unix::net::UnixStream, calls: &Path, mode: &Path, 
         "sendgarbled" => "not json at all".to_string(),
         _ => json!({"id": id, "ok": true, "result": {"ok": true, "value": {"state": "completed"}}, "_meta": {"runtimeId": "rt1"}}).to_string(),
     };
-    let _ = stream.write_all(format!("{{\"_keepalive\":true}}\n{reply}\n").as_bytes()); // a client that hung up needs no answer
+    ignored(stream.write_all(format!("{{\"_keepalive\":true}}\n{reply}\n").as_bytes())); // a client that hung up needs no answer
 }

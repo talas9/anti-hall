@@ -45,9 +45,12 @@ fn private(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink() && m.uid() == me && m.mode() & 0o022 == 0)
 }
 
-fn query(dir: &Path, sql: &str, args: &[&str]) -> Result<Option<(Option<String>, Option<i64>)>, String> {
+/// One row of a store query: a text column and a number column, either of which may be absent.
+type Row = (Option<String>, Option<i64>);
+
+fn query(dir: &Path, sql: &str, args: &[&str]) -> Result<Option<Row>, String> {
     use rusqlite::OpenFlags;
-    let run = || -> rusqlite::Result<Option<(Option<String>, Option<i64>)>> {
+    let run = || -> rusqlite::Result<Option<Row>> {
         let c = rusqlite::Connection::open_with_flags(dir.join(cfg("db_file")), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         c.busy_timeout(Duration::from_millis(defaults::num("auto_rotate.native_db_wait_ms")))?;
         let mut st = c.prepare(sql)?;
