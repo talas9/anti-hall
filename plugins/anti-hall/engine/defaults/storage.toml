@@ -89,6 +89,24 @@ env = "AH_ENGINE_ACK_TIMEOUT_MS"
 unit = "ms"
 min = 1
 
+[storage.slow_commit_ms]
+doc = "A writer commit that takes at least this long (or fails) is written to the event log with the operation kinds, the batch size, the lock, apply and commit times and the error codes, so a stalled writer explains itself. 0 turns the line off."
+value = 250
+unit = "ms"
+min = 0
+
+[storage.slow_commit_kind]
+doc = "Event-log kind of the slow-commit line."
+value = "slow_commit"
+
+[storage.wait_label]
+doc = "How the stuck-worker line names a wait on the database writer (followed by the operation kind)."
+value = "db write"
+
+[storage.commit_no_error]
+doc = "What the slow-commit line shows for an error field when there was none."
+value = "none"
+
 # ---- in-memory layer (D20, D22, D25) ---------------------------------------------------------------------
 
 [tier.budget_kb]

@@ -1930,13 +1930,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `storage.batch_max` | `256` |  |  | Most writes committed in one transaction. |
 | `storage.busy_timeout_ms` | `1000` |  | ms | How long a connection waits for another connection's lock before the statement fails. |
 | `storage.cache_kb` | `512` |  | KB | SQLite page cache per connection; capped so the daemon's memory stays flat (D25). |
+| `storage.commit_no_error` | `none` |  |  | What the slow-commit line shows for an error field when there was none. |
 | `storage.fullfsync` | `0` | `AH_ENGINE_FULLFSYNC` |  | 1 makes SQLite use F_FULLFSYNC on macOS, which also survives power loss at a large cost in commit rate (D73: 479 against 43k commits per second measured); 0 keeps the plain fsync. Off until metrics decide. |
 | `storage.group_commit_ms` | `0` | `AH_ENGINE_GROUP_COMMIT_MS` | ms | Group-commit window: after taking a write, the writer waits up to this long for more before committing them together (D23); 0 commits at once with whatever is already queued, which still groups writes that arrive during a commit. |
 | `storage.hot_file` | `hot.db` |  |  | The database for frequent small writes (impact events, project state, metric snapshots), inside the state directory (D21). |
 | `storage.hot_synchronous` | `FULL` |  |  | SQLite synchronous level for hot.db; FULL syncs every commit, so an acknowledged write survives a process crash (D23, D73). |
 | `storage.journal_mode` | `WAL` |  |  | SQLite journal mode for both databases; WAL lets readers run while the writer commits (D73). |
 | `storage.mmap_kb` | `0` |  | KB | SQLite memory-mapped I/O per connection; 0 turns it off so file pages are not counted in the daemon's resident set (D25). |
+| `storage.slow_commit_kind` | `slow_commit` |  |  | Event-log kind of the slow-commit line. |
+| `storage.slow_commit_ms` | `250` |  | ms | A writer commit that takes at least this long (or fails) is written to the event log with the operation kinds, the batch size, the lock, apply and commit times and the error codes, so a stalled writer explains itself. 0 turns the line off. |
 | `storage.sqlite_use_global_allocator` | `1` |  |  | Whether SQLite allocates through the engine's own allocator (jemalloc, which gives freed pages back as they are freed) instead of the C library's, whose zones kept about 8 MB of freed pages after a SQLite burst. Read once at daemon start, before the first database opens; 0 leaves SQLite on the C library. |
+| `storage.wait_label` | `db write` |  |  | How the stuck-worker line names a wait on the database writer (followed by the operation kind). |
 | `storage.wal_autocheckpoint` | `1000` |  | pages | WAL pages after which SQLite checkpoints on its own (between explicit checkpoints by `ah-engine maintain`). |
 | `storage.wal_suffix` | `-wal` |  |  | Suffix SQLite gives a database's write-ahead log file; used to report WAL sizes. |
 | `storage.write_queue` | `1024` | `AH_ENGINE_WRITE_QUEUE` |  | Writes that may wait for the writer thread; beyond this a write is refused as busy (the client retries, then spools). |
@@ -17318,10 +17322,11 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.log_restored` | Event-log detail of a restore. Placeholders: {from}, {kept}. |
 | `msg.log_rollback_request` | Log detail when the crash-loop rule asks for a roll-back. Placeholder: {sha}. |
 | `msg.log_rss` | Log detail when the daemon is over its memory cap. Placeholders: {rss}, {cap}. |
+| `msg.log_slow_commit` | Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code). |
 | `msg.log_sqlite_alloc_failed` | Event-log detail when SQLite could not be routed through the engine's allocator (it had already started); it stays on the C library's allocator. |
 | `msg.log_stall` | Log detail when the accept loop stalled. |
 | `msg.log_start` | Log detail for a daemon start. Placeholders: {version}, {pid}, {rlimit}. |
-| `msg.log_stuck` | Log detail when a worker is stuck. Placeholder: {i}. |
+| `msg.log_stuck` | Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress). |
 | `msg.log_supervised_start` | Detail of a supervised_start event: the service manager started this daemon and it won the singleton lock. |
 | `msg.log_system_restart` | Log detail when a daemon is found gone without a clean exit AND the operating system booted after its last sign of life (a reboot, an OS update, a power loss): the machine stopped it, it did not crash. Placeholders: {pid}, {last_alive_ms}, {boot_ms}. |
 | `msg.metrics_quantile_note` | Printed with a histogram whose percentiles come from its buckets (a byte histogram, or telemetry.hdr_sigfig = 0): how to read them. |
@@ -17354,6 +17359,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.reply_too_large` | ERR body for an oversize request. |
 | `msg.reply_unknown_request` | ERR body for a request the daemon does not understand. |
 | `msg.reply_write_deadline` | Log reason when the client did not read the reply in time. |
+| `msg.request_label` | How the stuck-worker line names the request a worker serves. Placeholders: {kind} (the request kind: V, D, G, P or CTL), {what} (the hook event, or the control verb; never arguments). |
 | `msg.restore_daemon_busy` | A restore could not stop the daemon or take its lock in time. |
 | `msg.restore_damaged` | A snapshot database failed its integrity check. Placeholders: {path}, {check}. |
 | `msg.restore_no_hot` | A snapshot directory has no hot.db. Placeholder: {path}. |
@@ -17393,6 +17399,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.state_stopped` | Status text for a crash-loop stop that is active. Placeholder: {secs}. |
 | `msg.storage_off` | Status value when the daemon runs without storage (unit tests, or before it opened). |
 | `msg.storage_ok` | Status value when the databases are open. |
+| `msg.stuck_wait_none` | What the stuck-worker line shows as the wait when the worker was not inside a known wait. |
 | `msg.tel_err` | A telemetry value was refused. Placeholders: {code} (stable short code) and {field} (the field, when one is named). |
 | `msg.tel_loss_window` | Printed with the telemetry summary: how much a crash can lose. Placeholder: {flush_ms}. |
 | `msg.tel_net_status` | Status shown with the model-routing saving once routing decisions exist. Placeholders: {n} decisions, {days} days. |

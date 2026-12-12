@@ -165,6 +165,8 @@ pub struct Shared {
     /// #969: per worker, the socket peer pid of the request it serves (0 = none known): the heartbeat's per-request progress
     /// (`files.heartbeat_peers`), so a waiting client judges the worker on ITS request, not the longest-silent one
     busy_peer: Vec<Arc<AtomicU64>>,
+    /// Per worker: the request it serves and the wait it is inside, read when the watchdog finds it stuck (verbs and kinds only).
+    busy_doing: Vec<Arc<Mutex<crate::deadline::Doing>>>,
     /// A rules/config reload the accept loop asked for is running on its own thread ([`reload_off_loop`]); the loop asks for no other
     /// until it ends.
     reloading: Arc<AtomicBool>,
@@ -241,6 +243,19 @@ fn request_context(req: &[u8]) -> (String, String) {
     (request, event)
 }
 
+/// The event-log line of a stuck worker: which worker, how long without progress, the request it served and the wait it was in.
+fn stuck_detail(i: usize, doing: &crate::deadline::Doing, silent_ms: u64) -> String {
+    let wait = doing.wait.map_or_else(|| defaults::text("msg.stuck_wait_none").to_string(), |(label, kind)| format!("{label} {kind}"));
+    defaults::render("msg.log_stuck", &[("i", &i), ("request", &doing.request), ("wait", &wait), ("ms", &silent_ms)])
+}
+
+/// The verb of a control request (`CTL <verb> ...`), empty for any other request: the verb only, never its arguments.
+fn control_verb(req: &[u8]) -> String {
+    let text = String::from_utf8_lossy(req);
+    let head = text.split('\n').next().unwrap_or("");
+    head.strip_prefix("CTL ").and_then(|c| c.split_whitespace().next()).unwrap_or("").to_string()
+}
+
 /// Tests (#969): the stand-in for judging a request, see `Shared::test_work`.
 #[cfg(test)]
 type TestWork = fn(&[u8], bool) -> Duration;
@@ -306,6 +321,7 @@ impl Shared {
             loop_ended: AtomicBool::new(false),
             busy_since: (0..workers).map(|_| Arc::new(AtomicU64::new(0))).collect(),
             busy_peer: (0..workers).map(|_| Arc::new(AtomicU64::new(0))).collect(),
+            busy_doing: (0..workers).map(|_| Arc::new(Mutex::new(crate::deadline::Doing::default()))).collect(),
             reloading: Arc::new(AtomicBool::new(false)),
             reload_gate: Mutex::new(()),
             #[cfg(test)]
@@ -1884,6 +1900,11 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         }
     });
     let (request, event) = request_context(&req);
+    let verb = control_verb(&req);
+    crate::deadline::serving(&defaults::render(
+        "msg.request_label",
+        &[("kind", &request), ("what", &if verb.is_empty() { event.clone() } else { verb.clone() })],
+    ));
     let _breadcrumb = crate::crash::enter("request", &request, &event, "", "");
     health::write_crash_breadcrumb(&request, &event, "", sh.started.elapsed().as_secs(), sh.memory());
     telemetry::stage_begin();
@@ -1995,6 +2016,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
             &crate::memdiag::Done {
                 kind,
                 event: event.clone(),
+                verb: control_verb(&req),
                 in_flight,
                 busy: sh.busy_since.iter().filter(|b| b.load(SeqCst) != 0).count() as u64,
                 proc_ms: started.elapsed().as_millis() as u64,
@@ -2096,6 +2118,7 @@ fn worker(sh: Arc<Shared>, idx: usize) {
     crate::script::prewarm_patterns();
     crate::script::prewarm();
     crate::deadline::set_beat(sh.busy_since[idx].clone(), sh.started);
+    crate::deadline::set_doing(sh.busy_doing[idx].clone());
     PEER_SLOT.with(|p| *p.borrow_mut() = Some(sh.busy_peer[idx].clone()));
     loop {
         let Some((item, limited)) = next_request(&sh) else {
@@ -2128,6 +2151,7 @@ fn worker(sh: Arc<Shared>, idx: usize) {
         lk(&sh.queue).finish(item.session.as_deref()); // the session's later requests may go
         sh.cv.notify_all(); // a worker holding back a limited request re-checks the limit
         sh.busy_peer[idx].store(0, SeqCst);
+        crate::deadline::serving("");
         sh.busy_since[idx].store(0, SeqCst);
         crate::script::maintain(false);
         crate::memdiag::worker_tick(idx);
@@ -2365,7 +2389,9 @@ fn watchdog(sh: Arc<Shared>) {
         for (i, b) in sh.busy_since.iter().enumerate() {
             let since = b.load(SeqCst);
             if since != 0 && now.saturating_sub(since - 1) > stuck_ms {
-                let kind = watchdog_exit(load, "stuck", &defaults::render("msg.log_stuck", &[("i", &i)]), defaults::text("msg.failure_stuck"));
+                let doing = sh.busy_doing[i].lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let detail = stuck_detail(i, &doing, now.saturating_sub(since - 1));
+                let kind = watchdog_exit(load, "stuck", &detail, defaults::text("msg.failure_stuck"));
                 sh.telemetry.with_metrics(|m| m.inc("watchdog_exits", &[("kind", kind), ("code", "stuck")]));
                 begin_drain(&sh, "stuck", defaults::text("msg.exit_reason_stuck"), true);
                 break;
@@ -3794,6 +3820,18 @@ mod tests {
         let (reply, after) = call(req, "0.1.0");
         assert!(ok(&reply).contains("deny"), "in-flight request is still served");
         assert_eq!(after, After::Exit);
+    }
+
+    #[test]
+    fn a_stuck_worker_line_names_its_request_and_its_wait_but_no_arguments() {
+        let doing = crate::deadline::Doing { request: "CTL telemetry".into(), wait: Some((defaults::text("storage.wait_label"), "barrier")) };
+        let line = stuck_detail(2, &doing, 8123);
+        assert!(line.contains("worker 2") && line.contains("8123 ms") && line.contains("CTL telemetry") && line.contains("db write barrier"), "{line}");
+        let idle = stuck_detail(0, &crate::deadline::Doing::default(), 9000);
+        assert!(idle.contains(defaults::text("msg.stuck_wait_none")), "{idle}");
+        assert_eq!(control_verb(b"CTL telemetry summary window=7d secret=abc\n"), "telemetry", "the verb only");
+        assert_eq!(control_verb(b"D 1\n{\"hook_event_name\":\"Stop\"}"), "", "only a control request has a verb");
+        assert_eq!(control_verb(b"CTL ping\n"), "ping");
     }
 
     #[test]

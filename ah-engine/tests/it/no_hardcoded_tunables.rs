@@ -465,6 +465,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "static WHERE",
         "a thread-local slot initialised empty (which code path and cause the probe reads of this thread are attributed to): state, not a tunable",
     ),
+    (
+        "src/db.rs",
+        "static READ_SCOPE",
+        "a thread-local slot initialised empty (the database whose one-wait read scope is open on this thread): state, not a tunable",
+    ),
     ("src/deadline.rs", "static REQ", "a thread-local slot initialised empty (the request being served): state, not a tunable"),
     ("src/deadline.rs", "static LOAD", "a thread-local slot initialised empty (#969: the load factor the request carries): state, not a tunable"),
     ("src/deadline.rs", "static EVENT", "a thread-local slot initialised empty (the hook event of the request being served): state, not a tunable"),

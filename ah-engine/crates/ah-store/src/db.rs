@@ -29,21 +29,37 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+impl Op {
+    /// The operation's kind for the slow-commit log line: a word, never the write's content.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Op::Impact(_) => "impact",
+            Op::Block(_) => "block",
+            Op::Barrier => "barrier",
+            Op::Sched(_) => "sched",
+            Op::Metrics { .. } => "metrics",
+            Op::Telemetry(_) => "telemetry",
+            Op::Rt(_) => "rt",
+            Op::Proj { .. } => "proj",
+        }
+    }
+}
+
 thread_local! {
-    /// The database (by address) whose [`ReadScope`] is open on this thread; 0: none.
-    static READ_SCOPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The database (by address) whose [`ReadScope`] is open on this thread; none outside one.
+    static READ_SCOPE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 /// Returned by [`Db::read_scope`]; dropping it ends the scope.
-#[must_use = "the scope ends when the guard is dropped"]
+#[must_use]
 pub struct ReadScope {
-    id: usize,
+    id: Option<usize>,
 }
 
 impl Drop for ReadScope {
     fn drop(&mut self) {
-        if self.id != 0 {
-            READ_SCOPE.with(|s| s.set(0));
+        if self.id.is_some() {
+            READ_SCOPE.with(|s| s.set(None));
         }
     }
 }
@@ -451,6 +467,7 @@ impl Db {
     /// Apply `op` and wait for its commit: `Ok` means it is on disk (D23). A timeout leaves the write queued.
     pub fn write(&self, op: Op) -> Result<String, DbError> {
         let (tx, rx) = mpsc::sync_channel(1);
+        let _wait = crate::deadline::waiting(defaults::text("storage.wait_label"), op.kind());
         let queued = self.enqueue(Job { op, reply: Some(tx) });
         let done = queued.and_then(|()| rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")).unwrap_or(Err(DbError::Timeout)));
         crate::web::io::store_op(defaults::text("io.id_hot_db"), 0, done.is_ok(), true);
@@ -467,7 +484,7 @@ impl Db {
     /// Wait until every write queued before this call has committed. Inside a [`ReadScope`] on this thread the scope's own
     /// barrier already covered it, so this returns at once.
     pub fn barrier(&self) -> Result<(), DbError> {
-        if READ_SCOPE.with(|s| s.get()) == self.scope_id() {
+        if READ_SCOPE.with(|s| s.get()) == Some(self.scope_id()) {
             return Ok(());
         }
         self.mem.barriers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -483,12 +500,12 @@ impl Db {
     /// writer is not hidden: a stalled writer still costs the one wait, and the reads that follow see what was queued at
     /// this call. Scopes do not nest (an inner call joins the outer one).
     pub fn read_scope(&self) -> ReadScope {
-        if READ_SCOPE.with(|s| s.get()) == self.scope_id() {
-            return ReadScope { id: 0 };
+        if READ_SCOPE.with(|s| s.get()) == Some(self.scope_id()) {
+            return ReadScope { id: None };
         }
         crate::discard::logged("db_barrier", self.barrier());
-        READ_SCOPE.with(|s| s.set(self.scope_id()));
-        ReadScope { id: self.scope_id() }
+        READ_SCOPE.with(|s| s.set(Some(self.scope_id())));
+        ReadScope { id: Some(self.scope_id()) }
     }
 
     /// Run `f` on the hot.db read connection.
@@ -577,23 +594,70 @@ fn writer(conn: &mut Connection, rx: &Receiver<Job>, mem: &Mem, window: Duration
     }
 }
 
+/// Where one commit's time went: taking the write lock (`BEGIN IMMEDIATE`, which waits on another writer), running the jobs, and the
+/// commit itself (the sync).
+#[derive(Default)]
+struct Phases {
+    begin: Duration,
+    apply: Duration,
+    commit: Duration,
+}
+
+/// The slow-commit and failed-commit log line (`storage.slow_commit_ms`): the operation kinds and their counts, the batch size, the
+/// phase times and the error codes. Kinds and codes only, never a write's content.
+fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Result<(), DbError>, ph: &Phases, total: Duration) {
+    let slow = defaults::millis("storage.slow_commit_ms");
+    let failed = results.iter().filter(|r| r.is_err()).count();
+    if (slow.is_zero() || total < slow) && outcome.is_ok() && failed == 0 {
+        return;
+    }
+    let mut kinds: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for j in batch {
+        *kinds.entry(j.op.kind()).or_default() += 1;
+    }
+    let kinds = kinds.iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(",");
+    let code = |r: &Result<(), DbError>| r.as_ref().err().map_or_else(|| defaults::text("storage.commit_no_error").to_string(), |e| e.code().to_string());
+    let first_job =
+        results.iter().find_map(|r| r.as_ref().err()).map_or_else(|| defaults::text("storage.commit_no_error").to_string(), |e| e.code().to_string());
+    crate::health::log_event(
+        defaults::text("storage.slow_commit_kind"),
+        &code(outcome),
+        &defaults::render(
+            "msg.log_slow_commit",
+            &[
+                ("ms", &total.as_millis()),
+                ("n", &batch.len()),
+                ("kinds", &kinds),
+                ("begin_ms", &ph.begin.as_millis()),
+                ("apply_ms", &ph.apply.as_millis()),
+                ("commit_ms", &ph.commit.as_millis()),
+                ("failed", &failed),
+                ("job_error", &first_job),
+            ],
+        ),
+    );
+}
+
 /// Apply a batch in one transaction, each job in its own savepoint; a failed commit fails every job in it.
 fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem) {
+    let started = Instant::now();
+    let mut phases = Phases::default();
     let mut results: Vec<Result<String, DbError>> = Vec::with_capacity(batch.len());
     let outcome = if batch.iter().all(|j| matches!(j.op, Op::Barrier)) {
         batch.iter().for_each(|_| results.push(Ok(String::new())));
         Ok(())
     } else {
-        let r = run_tx(conn, &batch, &mut results);
+        let r = run_tx(conn, &batch, &mut results, &mut phases);
         if r.is_ok() {
             mem.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             mem.writes.fetch_add(batch.len() as u64, std::sync::atomic::Ordering::SeqCst);
         }
         r
     };
-    if let Err(e) = outcome {
+    if let Err(e) = &outcome {
         results = batch.iter().map(|_| Err(e.clone())).collect();
     }
+    log_commit(&batch, &results, &outcome, &phases, started.elapsed());
     for (j, r) in batch.iter().zip(&results) {
         if r.is_ok() {
             mem.committed(&j.op);
@@ -606,8 +670,12 @@ fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem) {
     }
 }
 
-fn run_tx(conn: &mut Connection, batch: &[Job], results: &mut Vec<Result<String, DbError>>) -> Result<(), DbError> {
-    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+fn run_tx(conn: &mut Connection, batch: &[Job], results: &mut Vec<Result<String, DbError>>, ph: &mut Phases) -> Result<(), DbError> {
+    let t = Instant::now();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+    ph.begin = t.elapsed();
+    let mut tx = tx?;
+    let t = Instant::now();
     for j in batch {
         let sp = tx.savepoint()?;
         match apply(&sp, &j.op) {
@@ -621,8 +689,11 @@ fn run_tx(conn: &mut Connection, batch: &[Job], results: &mut Vec<Result<String,
             }
         }
     }
-    tx.commit()?;
-    Ok(())
+    ph.apply = t.elapsed();
+    let t = Instant::now();
+    let done = tx.commit();
+    ph.commit = t.elapsed();
+    Ok(done?)
 }
 
 /// One job's statements.
@@ -903,5 +974,86 @@ mod tests {
             });
         });
         assert_eq!(lk(&mem.kv).get(&key, crate::health::now_ms()).as_deref(), Some("new"), "the acknowledged value stays active");
+    }
+
+    /// The event log's directory must exist for a line to be kept; returns the time to read lines from.
+    fn start_log() -> u64 {
+        crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the assertion that reads the log fails with the missing line
+        crate::health::now_ms()
+    }
+
+    fn commit_lines(since: u64) -> Vec<crate::health::Event> {
+        crate::health::events().into_iter().filter(|e| e.ts >= since && e.kind == defaults::text("storage.slow_commit_kind")).collect()
+    }
+
+    /// A commit that waited for the write lock past `storage.slow_commit_ms` says so: kinds, batch size, and where the time went.
+    #[test]
+    fn a_slow_commit_is_logged_with_its_kinds_size_and_phases() {
+        let d = TempDir::new("slow-commit");
+        let db = Db::open(&d.0).unwrap();
+        let since = start_log();
+        let held = Connection::open(d.0.join("hot.db")).unwrap();
+        held.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let hold = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            held.execute_batch("ROLLBACK").unwrap();
+        });
+        db.write(Op::Impact(ev("block"))).unwrap();
+        hold.join().unwrap();
+        // other tests in this process stall their own writers, so pick the line by its lock wait
+        let lock_of = |d: &str| d.split("lock ").nth(1).and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        let lines = commit_lines(since);
+        let line = lines
+            .iter()
+            .find(|l| l.detail.contains("(impact=1)") && (250..2000).contains(&lock_of(&l.detail)))
+            .unwrap_or_else(|| panic!("no slow commit line: {lines:?}"));
+        assert_eq!(line.code, defaults::text("storage.commit_no_error"));
+        assert!(line.detail.contains("1 writes (impact=1)"), "kinds and batch size: {}", line.detail);
+        assert!(line.detail.contains("apply ") && line.detail.contains("sync "), "phases: {}", line.detail);
+        assert!(!line.detail.contains("block"), "kinds only, never the write's content: {}", line.detail);
+    }
+
+    /// A failed commit is logged with its error code even when it is fast.
+    #[test]
+    fn a_failed_commit_is_logged_with_its_error_code() {
+        let d = TempDir::new("failed-commit");
+        let db = Db::open(&d.0).unwrap();
+        let since = start_log();
+        let held = Connection::open(d.0.join("hot.db")).unwrap();
+        held.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let r = db.write(Op::Impact(ev("block")));
+        assert!(r.is_err(), "the write could not take the lock");
+        // the writer gives up on the lock after `storage.busy_timeout_ms`, after the acknowledgement already timed out
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut lines = commit_lines(since);
+        while !lines.iter().any(|l| l.code == "db_sql") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            lines = commit_lines(since);
+        }
+        held.execute_batch("ROLLBACK").unwrap();
+        assert!(lines.iter().any(|l| l.code == "db_sql" && l.detail.contains("(impact=1)")), "the failure names its code and kinds: {lines:?}");
+    }
+
+    /// A worker waiting on the writer publishes the wait, so a stuck-worker exit can name it.
+    #[test]
+    fn a_write_publishes_the_wait_the_worker_is_in() {
+        let d = TempDir::new("wait-label");
+        let db = Db::open(&d.0).unwrap();
+        let slot = Arc::new(Mutex::new(crate::deadline::Doing::default()));
+        let held = Connection::open(d.0.join("hot.db")).unwrap();
+        held.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (s2, db2) = (slot.clone(), db.clone());
+        let t = std::thread::spawn(move || {
+            crate::deadline::set_doing(s2);
+            crate::deadline::serving("CTL telemetry");
+            let _ = db2.write(Op::Impact(ev("block")));
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let seen = lk(&slot).clone();
+        held.execute_batch("ROLLBACK").unwrap();
+        t.join().unwrap();
+        assert_eq!(seen.request, "CTL telemetry");
+        assert_eq!(seen.wait, Some((defaults::text("storage.wait_label"), "impact")), "the wait names the database write and its kind");
+        assert_eq!(lk(&slot).wait, None, "the wait ends with the write");
     }
 }

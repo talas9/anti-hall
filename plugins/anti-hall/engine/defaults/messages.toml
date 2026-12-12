@@ -206,8 +206,20 @@ doc = "Failure reason when the accept loop stalled."
 value = "the ah-engine loop stalled"
 
 [msg.log_stuck]
-doc = "Log detail when a worker is stuck. Placeholder: {i}."
-value = "worker {i} stuck"
+doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress)."
+value = "worker {i} stuck {ms} ms in {request}, waiting on {wait}"
+
+[msg.log_slow_commit]
+doc = "Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code)."
+value = "commit {ms} ms: {n} writes ({kinds}); lock {begin_ms} ms, apply {apply_ms} ms, sync {commit_ms} ms; {failed} failed ({job_error})"
+
+[msg.request_label]
+doc = "How the stuck-worker line names the request a worker serves. Placeholders: {kind} (the request kind: V, D, G, P or CTL), {what} (the hook event, or the control verb; never arguments)."
+value = "{kind} {what}"
+
+[msg.stuck_wait_none]
+doc = "What the stuck-worker line shows as the wait when the worker was not inside a known wait."
+value = "no known wait"
 
 [msg.failure_stuck]
 doc = "Failure reason when a worker is stuck."
