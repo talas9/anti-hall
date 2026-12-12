@@ -1455,7 +1455,7 @@ doc = "Printed when a `.git` file does not name a git directory; {path} is fille
 value = "{path} is not a valid gitdir file."
 |AH-END
 |AH-ENTRY-0
-github_rt.toml	21556	9a468b53d2d2b77d860bb672e805939a33cab82adf1e885df6028235edd66a78
+github_rt.toml	21863	3a89b10d59d57511423cfec9f09cbd4f96506e899038f028329ce86f7275296f
 # ah-engine shipped defaults for GitHub realtime (feature #20, the `ghrt` module, `ah-engine gh`, the scheduled job `gh_poll`).
 # Format: see the header of engine.toml. It is INDEPENDENT of DevSwarm: the repos watched are the git repos of the working
 # directories of the user's live sessions (every hook payload carries `cwd`; the daemon records the directories it sees), with or
@@ -1630,8 +1630,13 @@ value = 200
 min = 5
 
 [github_rt.files]
-doc = "Where GitHub realtime keeps its files, relative to the engine state directory: the recent directories, the state, the edge log, the ledger of ready notices and merges (one line per idempotency key)."
-value = { dir = "ghrt", cwds = "cwds.json", state = "state.json", edges = "edges.json", cursor_dir = "cursor", ledger = "ledger.ndjson" }
+doc = "Where GitHub realtime keeps its files, relative to the engine state directory: the recent directories, the state, the edge log, the ledger of ready notices and merges (one line per idempotency key), the finished checkouts (a branch whose pull request is merged at the checkout's own head commit; read by the workspace-reuse-guard)."
+value = { dir = "ghrt", cwds = "cwds.json", state = "state.json", edges = "edges.json", cursor_dir = "cursor", ledger = "ledger.ndjson", finished = "finished.json" }
+
+[github_rt.finished_max]
+doc = "The most finished checkouts kept in the finished record (the oldest are dropped past this)."
+value = 200
+min = 5
 
 [github_rt.git]
 doc = "The read-only git commands used ({root} is the directory; {gitdir} is added where named). toplevel: the repo root of a directory; branch: the current branch (the word HEAD when detached); sha: the head commit; remote: the origin URL; dirs: the git dir and the common git dir, one per line. timeout_ms bounds each."

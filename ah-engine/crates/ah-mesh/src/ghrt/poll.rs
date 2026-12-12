@@ -392,6 +392,10 @@ impl Ctx<'_> {
         let detached = repo.branch == cfg.txt("github_rt.git", "detached_word") || repo.branch.is_empty();
         if !detached {
             let p = self.path("pulls", repo, &[]);
+            // an answer cached before the pull request summary carried its head commit would come back as a 304 and never get it: ask again unconditionally
+            if st.etags.get(&p).is_some_and(|c| c.val.is_object() && c.val.get("head").is_none()) {
+                st.etags.remove(&p);
+            }
             let Got::Val(pr) = self.fetch(st, repo, &p, false, prev_used, &|b| parse::pulls(b)) else { return false };
             repo.pr = pr;
         } else {
@@ -632,6 +636,7 @@ pub fn tick(cfg: &Cfg, run: &dyn Runner, now: u64, force: bool) -> Report {
                         st.next_seq += 1;
                         new_edges.push(json!({"seq": st.next_seq, "ts": now, "kind": e.kind, "root": repo.root, "slug": repo.slug, "branch": repo.branch, "sha": repo.sha, "number": status["number"], "text": text, "jobs": jobs, "advisory": cfg.strs("github_rt.advisory_kinds").contains(&e.kind) && (!ready_edge || cfg.flag("github_rt.ready_notify"))}));
                     }
+                    super::finished::track(cfg, &repo, now);
                     repo.next_poll_ms = now + ctx.cadence(&st, &status);
                     ready::try_merge(&ctx, &mut st, &mut repo, &status, &mut prev_used); // may bring the next poll forward after a merge
                     repo.last_poll_ms = now;
