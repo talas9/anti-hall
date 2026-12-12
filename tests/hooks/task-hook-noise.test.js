@@ -1,0 +1,79 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const config = {
+  'task_window.setting': true,
+  'task_window.states': { window: 'window', backlog: 'backlog', blocked: 'blocked', done: 'done', dropped: 'dropped' },
+  'task_window.subject_re': '^T-(\\d+) \\[P([0-3])\\] (\\S.*)$',
+  'task_window.backlog_re': '^T-∞ Backlog:',
+  'task_window.title_strip_re': '^\\s*(?:(?:T-\\S+|#\\d+)\\s*)?(?:\\[[^\\]]*\\]\\s*)*',
+  'task_window.title_max': 50, 'task_window.suggest_title_max': 200,
+  'task_window.subject_form': 'T-{n} [P{p}] {title}', 'task_window.p_unknown': '<0-3>',
+  'task_window.what_format': 'bad "{subject}"', 'task_window.instead_create': 'TaskCreate subject="{subject}"',
+  'task_window.instead_rename': 'TaskUpdate {id} "{subject}"',
+  'task_window.what_owner': 'task {id} no owner.', 'task_window.instead_owner': 'owner={owner}', 'task_window.owner_hint': 'main',
+  'task_window.hint_rel': '.h/{sid}.hint', 'task_window.hint_ttl_ms': 600000,
+  'task_window.lock_rel': '.h/{sid}.lock', 'task_window.lock_group': 'g', 'task_window.lock_wait_ms': 1,
+  'task_window.store_dir': ['.s'], 'task_window.store_format': 1,
+  'task_guard.priority_slot_re': '\\[(P?\\d)\\]', 'task_guard.priority_ok_re': '^P[0-3]$', 'task_guard.priority_default_rank': 1,
+  'taskkit.session_id_unsafe': '[^A-Za-z0-9_-]',
+  'taskstate.done_statuses': ['completed'], 'taskstate.in_progress_statuses': ['in_progress'], 'taskstate.open_statuses': ['pending', 'in_progress'],
+  'tasklist_hygiene.create_tool': 'TaskCreate', 'tasklist_hygiene.delete_trigger': ['deleted'],
+};
+
+function context(now) {
+  const files = {};
+  const ctx = {
+    ah: {
+      cfg: k => config[k], cfgNum: k => config[k], home: () => '/h', clock: { now: () => now.v }, metric() {}, commit() {},
+      settings: { bool: k => k === 'task_window.setting' || k === 'task_window.owner_setting', num: () => 1 },
+      project: { repoRoot: () => null },
+      state: { readText: r => (r in files ? files[r] : null), writeAtomic: (r, s) => { files[r] = s; return true; }, flock: () => ({}), unlock() {} },
+    },
+    text: { render: (t, a) => t.replace(/\{(\w+)\}/g, (_, k) => String(a[k])) },
+    ahHost: { tasksStoreSession: () => null },
+    jx: { isObj: x => x !== null && typeof x === 'object' && !Array.isArray(x), re: (k, f) => new RegExp(config[k], f) },
+    tk: { oneLine: (s, m) => s.slice(0, m), tasksOf: () => ({ tasks: [] }), statusLc: t => t.status, isDone: t => t.status === 'completed' },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/tasklist-hygiene.js'), 'utf8'), ctx);
+  return ctx;
+}
+
+const p = { session_id: 's1', transcript_path: '/t', cwd: 'rel' };
+
+test('creates refused in one batch are each told a different number and the whole subject', () => {
+  const now = { v: 1000 };
+  const ctx = context(now);
+  const long = 'x'.repeat(120);
+  const told = ['one', 'two', 'three', long].map(t => ctx.twPre(p, 'TaskCreate', { subject: t }).instead);
+  const nums = told.map(i => /T-(\d+) \[P1\]/.exec(i)[1]);
+  assert.deepEqual(nums, ['1', '2', '3', '4']);
+  assert.ok(told[3].includes(long), 'the title is not cut');
+});
+
+test('a hint older than its ttl no longer holds a number', () => {
+  const now = { v: 1000 };
+  const ctx = context(now);
+  ctx.twPre(p, 'TaskCreate', { subject: 'a' });
+  now.v += 700000;
+  assert.match(ctx.twPre(p, 'TaskCreate', { subject: 'b' }).instead, /T-1 /);
+});
+
+test('a priority the subject already names is kept', () => {
+  const ctx = context({ v: 1 });
+  assert.match(ctx.twPre(p, 'TaskCreate', { subject: '[P0] fix' }).instead, /T-1 \[P0\] fix/);
+});
+
+test('an in-progress update with no owner is advice, not a refusal', () => {
+  const ctx = context({ v: 1 });
+  const r = ctx.twPre(p, 'TaskUpdate', { taskId: '3', status: 'in_progress' });
+  assert.equal(r, null); // target not in the (empty) live list: nothing to say
+  ctx.tk.tasksOf = () => ({ tasks: [{ id: '3', content: 'T-3 [P1] t', status: 'pending', owner: '' }] });
+  const r2 = ctx.twPre(p, 'TaskUpdate', { taskId: '3', status: 'in_progress' });
+  assert.ok(r2.notice && !r2.what, 'a notice, no block');
+});

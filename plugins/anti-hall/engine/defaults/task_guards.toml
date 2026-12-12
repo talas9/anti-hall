@@ -1604,6 +1604,11 @@ value = { kind = "counter", unit = "events", labels = ["event"], advisory_kind =
 doc = "Separator between the completion order and the budget tip in one PostToolUse line."
 value = "\n"
 
+[tasklist_hygiene.subject_slack]
+doc = "With handover.taskListEnforce = block: a task subject over handover.taskSubjectMax by this many characters or fewer is advice (the one-line tip), not a refusal. A longer one is still refused."
+value = 20
+min = 0
+
 [tasklist_hygiene.msg_subject]
 doc = "The subject breach; {n} is the subject length and {max} handover.taskSubjectMax."
 value = "task subject is {n} chars (max {max})."
@@ -2130,6 +2135,20 @@ value = '^\s*(?:(?:T-\S+|#\d+)\s*)?(?:\[[^\]]*\]\s*)*'
 doc = "Longest title the guard quotes in an expected form (UTF-16 units); longer ones are cut with taskkit.ellipsis."
 value = 50
 min = 8
+
+[task_window.suggest_title_max]
+doc = "Longest title (UTF-16 units) kept in the ready-to-paste subject a refused TaskCreate or rename is told to use; the whole title is kept up to this, so the subject can be pasted as it is."
+value = 200
+min = 8
+
+[task_window.hint_rel]
+doc = "The file (relative to the home, under paths.base_dir) holding the last task number a refused create was told to use; `{sid}` is the session key. Creates refused in one message read it, so each is told a different free number."
+value = ".anti-hall/task-window/{sid}.hint"
+
+[task_window.hint_ttl_ms]
+doc = "How long (ms) a number told to a refused create stays taken for the next refusal. An older hint is ignored."
+value = 600000
+min = 1000
 
 [task_window.reconcile_skill]
 doc = "How the guard names the reconcile skill in its orders."
