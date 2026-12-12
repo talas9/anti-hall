@@ -141,9 +141,7 @@ pub fn update(home: &Path, rec: &Record) -> std::io::Result<()> {
 
 /// Unix milliseconds of the last proof of life of the worker's mesh heartbeat, when it wrote one.
 pub fn heartbeat_ms(home: &Path, id: &str) -> Option<u64> {
-    let p = idlock::devswarm_root(home)
-        .join(defaults::text("mesh_write.dir_heartbeats"))
-        .join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
+    let p = idlock::devswarm_root(home).join(defaults::text("mesh_write.dir_heartbeats")).join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
     let t = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }

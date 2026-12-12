@@ -50,9 +50,7 @@ impl Ctx {
 
     /// The Orca harness file, or why this call is not served by Orca.
     fn orca(&self) -> Result<Harness, Failed> {
-        crate::meshw::hivecontrol::harness_for(&self.map)
-            .filter(|h| h.name == defaults::text("cm.adapter"))
-            .ok_or_else(|| refuse("cm.msg_not_in_orca", &[]))
+        crate::meshw::hivecontrol::harness_for(&self.map).filter(|h| h.name == defaults::text("cm.adapter")).ok_or_else(|| refuse("cm.msg_not_in_orca", &[]))
     }
 
     /// One Orca op. `lookup` asks an identity question (never served from the session cache).
@@ -190,7 +188,13 @@ impl crate::checks::verdict::Check for CmWorkerRole {
         Some(crate::checks::verdict::Verdict::Allow)
     }
 
-    fn run_env(&self, s: &crate::rules::Subject<'_>, payload: &Value, _opts: &Value, request: &crate::reqenv::RequestEnv) -> Option<crate::checks::verdict::Verdict> {
+    fn run_env(
+        &self,
+        s: &crate::rules::Subject<'_>,
+        payload: &Value,
+        _opts: &Value,
+        request: &crate::reqenv::RequestEnv,
+    ) -> Option<crate::checks::verdict::Verdict> {
         use crate::checks::verdict::Verdict;
         let env = request.to_map();
         let home = env.get(defaults::text("env.home")).filter(|h| h.starts_with('/')).map(PathBuf::from);
@@ -319,7 +323,9 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     rec.handle = Some(handle.clone());
     save(ctx, &rec)?;
     let out = start(ctx, &mut rec, &handle, ask.task.as_deref())?;
-    Ok(json!({"id": rec.id, "name": name, "path": path, "handle": handle, "session": rec.session_uuid, "permission_mode": mode, "state": rec.state, "acknowledged": out.0, "detail": out.1, "task_seq": out.2}))
+    Ok(
+        json!({"id": rec.id, "name": name, "path": path, "handle": handle, "session": rec.session_uuid, "permission_mode": mode, "state": rec.state, "acknowledged": out.0, "detail": out.1, "task_seq": out.2}),
+    )
 }
 
 /// Wait for the started terminal, check Code Mode, give the worker its instructions and wait for its first heartbeat.
@@ -419,9 +425,8 @@ fn session_pids(session_uuid: &str) -> Vec<i64> {
 /// `agents stop <id>`: explicit only. The owner's run closes the terminal and confirms the process is gone; an agent's run
 /// asks the worker to finish, because closing a terminal is the owner's action (the safety table decides that, not this).
 fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
-    let mut rec = cm::read(ctx.home(), id)
-        .filter(|r| r.state != defaults::text("cm.state_closed"))
-        .ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
+    let mut rec =
+        cm::read(ctx.home(), id).filter(|r| r.state != defaults::text("cm.state_closed")).ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
     let owner = crate::bootstrap::owner_call();
     rec.state = defaults::text("cm.state_stopping").to_string();
     save(ctx, &rec)?;
@@ -441,11 +446,15 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
                 left = session_pids(&rec.session_uuid);
             }
             if !left.is_empty() {
-                return Ok(json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": left, "detail": defaults::text("cm.msg_still_running")}));
+                return Ok(
+                    json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": left, "detail": defaults::text("cm.msg_still_running")}),
+                );
             }
             rec.state = defaults::text("cm.state_closed").to_string();
             save(ctx, &rec)?;
-            Ok(json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": [], "detail": defaults::render("cm.msg_stopped", &[("path", &rec.cwd)])}))
+            Ok(
+                json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": [], "detail": defaults::render("cm.msg_stopped", &[("path", &rec.cwd)])}),
+            )
         }
         // not the owner: the worker is asked to finish, and the caller is told what only the owner can do
         Err((_, why)) => {
@@ -454,7 +463,9 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
                 Ok((seq, _)) => (Some(seq), defaults::render("cm.msg_needs_owner", &[("id", &id), ("why", &why)])),
                 Err((_, e)) => (None, defaults::render("cm.msg_needs_owner", &[("id", &id), ("why", &format!("{why}; {e}"))])),
             };
-            Ok(json!({"id": id, "state": rec.state, "terminal_closed": false, "still_running": session_pids(&rec.session_uuid), "stop_request_seq": seq, "detail": detail}))
+            Ok(
+                json!({"id": id, "state": rec.state, "terminal_closed": false, "still_running": session_pids(&rec.session_uuid), "stop_request_seq": seq, "detail": detail}),
+            )
         }
     }
 }

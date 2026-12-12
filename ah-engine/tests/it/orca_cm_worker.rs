@@ -156,7 +156,9 @@ fn spawn_starts_records_and_acknowledges_a_child_worker() {
     assert_eq!((rec["state"].as_str(), rec["handle"].as_str()), (Some("spawned"), Some("term_w")));
     let calls = w.calls();
     let session = rec["session_uuid"].as_str().unwrap();
-    for part in ["worktree create --name cm-", "--setup skip", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1", &format!("--session-id {session}"), "--permission-mode auto"] {
+    for part in
+        ["worktree create --name cm-", "--setup skip", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1", &format!("--session-id {session}"), "--permission-mode auto"]
+    {
         assert!(calls.contains(part), "{part} missing in:\n{calls}");
     }
     assert!(!calls.contains("--activate") && !calls.contains("terminal close"), "{calls}");
