@@ -29,6 +29,25 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+thread_local! {
+    /// The database (by address) whose [`ReadScope`] is open on this thread; 0: none.
+    static READ_SCOPE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Returned by [`Db::read_scope`]; dropping it ends the scope.
+#[must_use = "the scope ends when the guard is dropped"]
+pub struct ReadScope {
+    id: usize,
+}
+
+impl Drop for ReadScope {
+    fn drop(&mut self) {
+        if self.id != 0 {
+            READ_SCOPE.with(|s| s.set(0));
+        }
+    }
+}
+
 /// One write the writer thread applies.
 #[derive(Debug, Clone)]
 pub enum Op {
@@ -203,6 +222,8 @@ pub struct Mem {
     pub commits: std::sync::atomic::AtomicU64,
     /// Writes those transactions carried.
     pub writes: std::sync::atomic::AtomicU64,
+    /// Write barriers a caller actually sent to the writer (a barrier answered by a [`ReadScope`] is not counted).
+    pub barriers: std::sync::atomic::AtomicU64,
 }
 
 impl Mem {
@@ -214,6 +235,7 @@ impl Mem {
             seq: std::sync::atomic::AtomicU64::new(0),
             commits: std::sync::atomic::AtomicU64::new(0),
             writes: std::sync::atomic::AtomicU64::new(0),
+            barriers: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -442,9 +464,31 @@ impl Db {
         r
     }
 
-    /// Wait until every write queued before this call has committed.
+    /// Wait until every write queued before this call has committed. Inside a [`ReadScope`] on this thread the scope's own
+    /// barrier already covered it, so this returns at once.
     pub fn barrier(&self) -> Result<(), DbError> {
+        if READ_SCOPE.with(|s| s.get()) == self.scope_id() {
+            return Ok(());
+        }
+        self.mem.barriers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.write(Op::Barrier).map(|_| ())
+    }
+
+    fn scope_id(&self) -> usize {
+        self as *const Db as usize
+    }
+
+    /// Open a read scope for a report that makes several reads: wait for the writer once now (one ack timeout at most,
+    /// never one per read), then let every [`Db::barrier`] on this thread return at once until the guard is dropped. The
+    /// writer is not hidden: a stalled writer still costs the one wait, and the reads that follow see what was queued at
+    /// this call. Scopes do not nest (an inner call joins the outer one).
+    pub fn read_scope(&self) -> ReadScope {
+        if READ_SCOPE.with(|s| s.get()) == self.scope_id() {
+            return ReadScope { id: 0 };
+        }
+        crate::discard::logged("db_barrier", self.barrier());
+        READ_SCOPE.with(|s| s.set(self.scope_id()));
+        ReadScope { id: self.scope_id() }
     }
 
     /// Run `f` on the hot.db read connection.
