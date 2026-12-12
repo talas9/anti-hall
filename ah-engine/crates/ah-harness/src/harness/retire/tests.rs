@@ -63,7 +63,8 @@ impl Lab {
         let mut file = crate::harness::load::read_text("orca", &std::fs::read_to_string(root).unwrap()).unwrap();
         file.harness.bin.known_locations = vec!["/bin/ls".into()];
         file.harness.bin.name = "ls".into();
-        let h = Harness { name: "orca".into(), file, layer: Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None };
+        let h =
+            Harness { name: "orca".into(), file, layer: Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None };
         let l = Lab {
             home,
             env,
@@ -171,7 +172,9 @@ impl Runner for Lab {
         self.calls.borrow_mut().push(spec.args.clone());
         let word = |i: usize| spec.args.get(i).map(String::as_str).unwrap_or_default();
         let answer = match (word(0), word(1)) {
-            ("worktree", "show") => json!({"ok":true,"result":{"worktree":{"id":"w","path":self.at("ws"),"isMainWorktree":false,"identity":{"key":"wt2:one"}}}}),
+            ("worktree", "show") => {
+                json!({"ok":true,"result":{"worktree":{"id":"w","path":self.at("ws"),"isMainWorktree":false,"identity":{"key":"wt2:one"}}}})
+            }
             ("agent", "list") => {
                 self.reads.set(self.reads.get() + 1);
                 if let Some(hook) = self.on_agents.borrow().as_ref() {

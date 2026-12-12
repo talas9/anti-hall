@@ -1192,13 +1192,7 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     let (verb, a) = ("devswarm", &["archive", "--id", "w"][..]);
     assert!(roles::allowed_via_owner_allowlist_proven(verb, &args(a), &h, true, &|| true), "{verb} {a:?}: lifted by the allowlist");
     assert!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: the hook's twin (under a proof the command line proves)");
-    for (verb, a) in [
-        ("status", &[][..]),
-        ("mesh", &["read", "--id", "x"]),
-        ("devswarm", &["prune"]),
-        ("mesh", &["dump"]),
-        ("workspace", &["unarchive"]),
-    ] {
+    for (verb, a) in [("status", &[][..]), ("mesh", &["read", "--id", "x"]), ("devswarm", &["prune"]), ("mesh", &["dump"]), ("workspace", &["unarchive"])] {
         assert!(!roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: plainly allowed or locked, not lifted");
     }
     assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &h, false), "a human is never locked: nothing lifted");
