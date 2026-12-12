@@ -6378,7 +6378,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `workspace_reuse.allow_states` | `waiting, blocked` |  |  | Agent states that mean the agent is waiting for an answer: a send to such a workspace is its answer, never a reuse. |
+| `workspace_reuse.chat_id_prefix` | `orca_session_id:` |  |  | Prefix of an Orca chat selector (`orca_session_id:<id>`); dropped before the id is looked up. |
 | `workspace_reuse.child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which never sends work to a workspace. |
+| `workspace_reuse.finished_dir` | `ghrt` |  |  | Directory of the finished-checkout record under the engine state directory; the file name is files.finished of github_rt.files. |
 | `workspace_reuse.flag_eq` | `=` |  |  | The character that joins a flag and its value in one word. |
 | `workspace_reuse.flag_prefix` | `-` |  |  | The character every flag starts with; a word that starts with it is never taken for a flag's value. |
 | `workspace_reuse.git_commondir_file` | `commondir` |  |  | Name of the file in a linked checkout's git directory that points to the shared git directory (relative to it). |
@@ -6390,20 +6393,29 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workspace_reuse.git_ref_prefix` | `ref:` |  |  | Start of the HEAD line that names a branch ref instead of a commit. |
 | `workspace_reuse.git_sha_re` | `^[0-9a-f]{40}([0-9a-f]{24})?$` |  |  | A full commit id (hex, 40 or 64 characters). |
 | `workspace_reuse.guard_name` | `workspace-reuse-guard` |  |  | The guard id this check answers to in skip.json and in messages. |
-| `workspace_reuse.id_extra_chars` | `._-:` |  |  | Characters besides ASCII letters and digits that a workspace id or handle may contain; a target with any other character is not looked up. |
+| `workspace_reuse.id_extra_chars` | `._-:/` |  |  | Characters besides ASCII letters and digits that a workspace id or handle may contain; a target with any other character is not looked up. |
 | `workspace_reuse.max_commands` | `64` |  |  | Most simple commands of one Bash call read for a send; the rest are not read (and the call is allowed). |
 | `workspace_reuse.metric_archived_reason` | `archived` |  |  | Label value of the blocked-send metric for an archived workspace. |
 | `workspace_reuse.metric_blocked_reason` | `done_merged` |  |  | Label value of the blocked-send metric for a done and merged workspace. |
 | `workspace_reuse.msg_block_instead` | `close it (archive it; it is clean and pushed), then start a fresh workspace f...` |  |  | The action line of a hold: the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after. |
 | `workspace_reuse.msg_block_what` | `{target} is a finished workspace ({why}): its task is done, so it is not reus...` |  |  | The hold on a send of new work to a done workspace. Placeholders: {target}, {why}. |
+| `workspace_reuse.op_agent_list` | `agent.list` |  |  | Harness op that lists the agents (chat id, state, worktree id); read to find the checkout of a chat and the state of its agents. |
+| `workspace_reuse.op_terminal_list` | `terminal.list` |  |  | Harness op that lists the live terminals (handle, worktree id, checkout path); read to find the checkout of a terminal handle. |
+| `workspace_reuse.op_timeout_ms` | `2500` |  | ms | Time one of those two lookups may take; a lookup that does not answer in time leaves the target unknown (the send is allowed). |
+| `workspace_reuse.positional_sets` | `agent, send` |  |  | Send verbs that name their target as the first positional word after the last word of the set (`agent send <id> <text>`); the target flags are read as well. |
+| `workspace_reuse.question_max_chars` | `300` |  |  | Longest message (characters) that still counts as a short question. |
+| `workspace_reuse.question_re` | `\?\s*$` |  |  | A message that is a progress question to the workspace is allowed through (a finished workspace may answer a question); it must match this and be at most question_max_chars long. |
 | `workspace_reuse.script_ext_re` | `\.js$` |  |  | Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it). |
-| `workspace_reuse.send_sets` | `mesh, send, devswarm, send, orchestration, send, orchestration, dispatch` |  |  | Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held. |
+| `workspace_reuse.send_sets` | `mesh, send, devswarm, send, orchestration, send, orchestration, dispatch, age...` |  |  | Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration, agent and terminal send verbs. |
 | `workspace_reuse.summary` | `Holds a send that carries new work to a workspace whose task is done and merg...` |  |  | One-line description of the workspace-reuse-guard check in the generated reference. |
 | `workspace_reuse.summary_ext` | `.json` |  |  | File extension of the Primary's mesh summary. |
 | `workspace_reuse.sw_main` | `6 entries` |  |  | Switch guards.workspaceNoReuse (default on): hold a send of new work to a workspace whose task is done and merged, or that is archived. The owner's skip.json entry for guard_name also lifts it. |
-| `workspace_reuse.target_flags` | `--to, --worktree, --terminal` |  |  | Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed. |
+| `workspace_reuse.target_flags` | `--to, --worktree, --terminal, --id` |  |  | Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed. |
+| `workspace_reuse.text_flags` | `--text, --body, --subject` |  |  | Flags whose value is the message text of a send (read for the short-question allowance). |
+| `workspace_reuse.value_flags` | `12 items` |  |  | Flags of those verbs that take a value, so the value is not read as the positional id or text. |
 | `workspace_reuse.why_archived` | `archived` |  |  | The {why} of a hold on an archived workspace. |
 | `workspace_reuse.why_done_merged` | `done and merged at its current HEAD` |  |  | The {why} of a hold on a done and merged workspace. |
+| `workspace_reuse.worktree_id_sep` | `::` |  |  | Separator in an Orca worktree id between the repository id and the checkout path (`<repo id>::<path>`); the text after it is the checkout. |
 
 ### advisory.toml / advisory
 
@@ -14106,7 +14118,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `github_rt.endpoints` | `8 entries` |  |  | The API paths, per call ({owner} {repo} {branch} {sha} {number} {base}). pulls: the pull requests whose head is the branch; pull: one pull request (mergeability); reviews: its reviews; checks: the check runs of the head commit; runs: the workflow runs of the head commit; rules: the branch rules of the base branch (the required checks); merge_info: the pull request again, read after a merge for its merge commit; commits: the newest commits of the base branch ({base}), read to see whether a merge was reverted. |
 | `github_rt.error_chars` | `200` |  |  | The most characters of gh's error text kept as the last error. |
 | `github_rt.etag_cap` | `400` |  |  | ETags kept (the oldest used are dropped past this). |
-| `github_rt.files` | `6 entries` |  |  | Where GitHub realtime keeps its files, relative to the engine state directory: the recent directories, the state, the edge log, the ledger of ready notices and merges (one line per idempotency key). |
+| `github_rt.files` | `7 entries` |  |  | Where GitHub realtime keeps its files, relative to the engine state directory: the recent directories, the state, the edge log, the ledger of ready notices and merges (one line per idempotency key), the finished checkouts (a branch whose pull request is merged at the checkout's own head commit; read by the workspace-reuse-guard). |
+| `github_rt.finished_max` | `200` |  |  | The most finished checkouts kept in the finished record (the oldest are dropped past this). |
 | `github_rt.gh` | `3 entries` |  |  | The GitHub CLI call: argv is the command and its fixed arguments (the endpoint is appended after the api -i arguments), etag_header is the request header that carries the ETag ({etag}), accept the Accept header. Replace argv[0] to point at another gh. |
 | `github_rt.git` | `7 entries` |  |  | The read-only git commands used ({root} is the directory; {gitdir} is added where named). toplevel: the repo root of a directory; branch: the current branch (the word HEAD when detached); sha: the head commit; remote: the origin URL; dirs: the git dir and the common git dir, one per line. timeout_ms bounds each. |
 | `github_rt.headers` | `7 entries` |  |  | The response headers read (lower case): the rate limit (limit, remaining, used, reset in epoch seconds), retry_after (seconds), poll_interval (seconds, a floor on the cadence), etag. |
@@ -17116,7 +17129,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `28 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `29 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ### cm_workers.toml / cm
 
@@ -17989,7 +18002,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `push_cadence_warned` | counter | calls | rule | Warnings the push-cadence check gave, by rule (per_pr, gap, branch_rate, pr_size). |
 | `workspace_reuse_blocked` | counter | calls | reason | Sends the workspace-reuse-guard held, by reason (done_merged = the task is done and merged at the checkout's HEAD, archived = the workspace is archived). |
 | `workspace_reuse_reply_allowed` | counter | calls |  | Sends to a done workspace that were let through because they answer a question it asked. |
-| `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved). |
+| `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved, no_state). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |
