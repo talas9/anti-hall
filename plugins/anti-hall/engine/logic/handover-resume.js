@@ -121,13 +121,17 @@ function hrOwnFresh(p, found, want, rot, cwd) {
 // the auto_rotate job wrote before it sent the /clear (Orca chat id -> handover path) names THE handover instead. The chat id is the session's
 // own (env, harness identity); the marker must be fresh, not failed and not used. Returns {rel, marker, cand} or null.
 function hrRotation(root, source, now) {
-  if (source !== 'clear' || ah.harness.name() !== hrC('auto_rotate.harness')) return null;
+  var from = hrC('auto_rotate.resume_sources');
+  if ((source !== from.clear && source !== from.startup) || ah.harness.name() !== hrC('auto_rotate.harness')) return null;
   var id = ah.harness.envIdentity(hrC('auto_rotate.identity_field'));
   if (id === null || !ah.re.test(hrC('auto_rotate.id_re'), '', id)) return null;
   var rel = hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.marker_prefix') + id + hrC('auto_rotate.file_ext'), m = null;
   try { m = JSON.parse(ah.state.readText(rel)); } catch (e) { m = null; }
   if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === hrC('auto_rotate.statuses').failed || m.consumedAt !== undefined || m.unverifiedAt !== undefined) return null;
-  if (typeof m.writtenAt !== 'number' || now - m.writtenAt > Math.min(ah.cfgNum('auto_rotate.marker_max_age_ms'), ah.settings.num('auto_rotate.set_verify_timeout_ms')) || typeof m.handoverPath !== 'string') return null;
+  // Orca's own clear ends the process: the next message starts a fresh one (startup), and only a clear Orca completed counts there
+  if (source === from.startup && typeof m.clearedAt !== 'number') return null;
+  var since = typeof m.clearedAt === 'number' ? m.clearedAt : m.writtenAt, age = ah.cfgNum('auto_rotate.marker_max_age_ms');
+  if (typeof since !== 'number' || now - since > (since === m.clearedAt ? age : Math.min(age, ah.settings.num('auto_rotate.set_verify_timeout_ms'))) || typeof m.handoverPath !== 'string') return null;
   var cand = hrNamed(root, m.handoverPath);
   return cand ? { rel: rel, marker: m, cand: cand, id: id } : null;
 }
@@ -139,9 +143,10 @@ function hrNamed(root, path) {
 
 // A /clear the owner typed at this directory (GH #1442): the file the Stop check wrote names the handover. Same shape as hrRotation, no chat id.
 function hrOwnerClear(p, root, source, now) {
-  var dir = cb.cwdOf(p);
-  if (source !== 'clear' || dir === null) return null;
-  var rel = cb.ownerClearRel(dir), m = cb.readObj(rel);
+  var dir = cb.cwdOf(p), from = hrC('auto_rotate.resume_sources');
+  if (dir === null || (source !== from.clear && !(source === from.startup && cb.orcaChat(p)))) return null;
+  var rel = cb.ownerClearRel(dir, p), m = cb.readObj(rel);
+  if (m && m.sessionId === String(p.session_id || '')) return null; // the same session started again: nothing was cleared
   if (!m || m.consumedAt !== undefined || typeof m.writtenAt !== 'number' || now - m.writtenAt > ah.cfgNum('auto_rotate.owner_max_age_ms')) return null;
   var cand = hrNamed(root, m.handoverPath);
   return cand ? { rel: rel, marker: m, cand: cand, id: null } : null;
@@ -151,7 +156,7 @@ function hrOwnerClear(p, root, source, now) {
 // the clear the job sent has arrived as a SessionStart(source clear).
 function hrConsumeRotation(p, rot, now) {
   // the note for the owner's own clear names the same handover: used with it, so a later /clear does not resume from it again
-  var dir = cb.cwdOf(p), rel = dir === null ? null : cb.ownerClearRel(dir), own = rel === null ? null : cb.readObj(rel);
+  var dir = cb.cwdOf(p), rel = dir === null ? null : cb.ownerClearRel(dir, p), own = rel === null ? null : cb.readObj(rel);
   if (own && own.consumedAt === undefined) cb.atomic(rel, Object.assign({}, own, { consumedAt: now }));
   if (rot.id === null) return;
   try {

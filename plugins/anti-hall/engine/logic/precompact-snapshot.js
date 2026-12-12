@@ -166,7 +166,7 @@ function decide(p) {
     var snap = psSnapshot(p, end ? 0 : ah.cfgNum('codex_handover.precompact_min_gap_ms'));
     var id = end && cb.canClear(p) ? cb.ownChat() : null, tag = cb.sessionTag(p), saved = tag ? cb.savedHandover(p, cb.readLatch(tag)) : null, file = saved !== null ? saved.filePath : snap;
     if (end && file) cb.noteOwnerClear(p, file);
-    if (id !== null && file) cb.askClear(p, id, file, result, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), []);
+    if (id !== null && saved !== null) cb.askClear(p, id, saved.filePath, result, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), []);
   }
   var reason = ah.cfg(agent ? 'codex_handover.refuse_agent' : codex ? 'codex_handover.refuse_codex' : 'codex_handover.refuse_claude');
   return codex ? { exact: { code: 0, out: JSON.stringify({ 'continue': false, stopReason: reason }) + '\n', err: '' } } : { exact: { code: 2, out: '', err: reason + '\n' } };

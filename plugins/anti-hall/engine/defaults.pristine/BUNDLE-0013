@@ -182,7 +182,7 @@ doc = "Ladder state failures (the ladder takes no action on that call), by op: r
 value = { kind = "counter", unit = "failures", labels = ["op"] }
 |AH-END
 |AH-ENTRY-0
-omc_coexist.toml	26172	593862bb073dfde49dbd9e7b7e1939cfaea74fa904467a5a842c878101f06be6
+omc_coexist.toml	26161	d119f3a622ff175c6ecb3c7171b02397c3b5169399b40d3ce7500ce0d934100f
 # ---- Coexistence with OMC / OMX text and plugins (GH #981) ----
 # Instruction text of another orchestration layer (OMC for Claude, OMX for Codex) can stay in a user's global instructions after its
 # plugin is switched off, and keeps steering models: handovers written to its folder, blocking questions, its usage cache, its loops.
@@ -276,7 +276,7 @@ value = 2000
 unit = "chars"
 
 [ctxbudget.handover_hint_msg]
-doc = "The handover hint line. Placeholders: {skill} (how to load the skill on this host), {path} (the repository-relative path of this session's next handover)."
+doc = "The handover hint line. Placeholders: {skill} (how to load the skill on this host), {path} (the absolute path of this session's next handover)."
 value = "Handover asked: load {skill} and write the handover yourself at {path} (never under .omc/, .omx/ or another plugin's folder; resume reads only .anti-hall/handovers/)."
 
 [ctxbudget.handover_hint_skill_claude]

@@ -642,23 +642,25 @@ function cgGate(p, root, l) {
     ctx.err += text.render(ah.cfg('devswarm_gates.cg_err_mismatch'), { sid: JSON.stringify(ctx.sid), row: JSON.stringify(diag.mismatch.row), own: JSON.stringify(diag.mismatch.own) });
     cgWriteState(ctx, state);
   }
+  // past a saved handover only the DONE report is still owed: the unread mail is for the workspace that goes on (GH #1442)
+  var noMail = cb.handoverTurn(p) === 'saved';
   if (reported || drop) {
-    if (!cgDurable(ctx).unknown && cgHasUnread(ctx) === false) {
+    if (noMail || !cgDurable(ctx).unknown && cgHasUnread(ctx) === false) {
       cgClear(ctx, null);
       cgWriteState(ctx, state);
       return ctx;
     }
   }
   if (cgTickFresh(ctx)) {
-    if (!cgDurable(ctx).unknown && cgHasUnread(ctx) === false) {
+    if (noMail || !cgDurable(ctx).unknown && cgHasUnread(ctx) === false) {
       cgClear(ctx, null);
       cgWriteState(ctx, state);
       return ctx;
     }
   }
 
-  var pending = cgHasUnread(ctx);
-  var durableUnknown = cgDurable(ctx).unknown === true;
+  var pending = noMail ? false : cgHasUnread(ctx);
+  var durableUnknown = !noMail && cgDurable(ctx).unknown === true;
   var tickFresh = cgTickFresh(ctx);
   var heartbeatSatisfied = !!(reported || tickFresh);
   var outboundSatisfied = !!(reported || drop || tickFresh);
@@ -720,7 +722,9 @@ function decide(p, opts, event) {
   }
   if (dgInertForChild('devswarm_gates.child_gate_setting', ah.cfg('devswarm_gates.child_gate_guard_name'))) return 'allow';
   if (event !== 'Stop') return 'allow'; // this gate answers Stop only
-  if (cb.clearing(p)) return 'allow'; // a lead the engine clears goes on in the next context (GH #1442)
+  // the handover's own turn is never held for mail or a report (GH #1442); a child that finishes still owes its DONE once it is saved
+  var turn = cb.handoverTurn(p);
+  if (turn !== null && !(turn === 'saved' && cb.finishes(p))) return 'allow';
   var root = jx.isObj(opts) && typeof opts.plugin_root === 'string' ? opts.plugin_root : ah.env.get(ah.cfg('env.plugin_root'));
   var l = dwLaunchersNative(root, true);
   if (l === null) { ah.unable('devswarm-child-gate:no_launchers', 'abandoned'); return 'allow'; } // no usable home or plugin root: no launcher can be named

@@ -12,6 +12,9 @@ use std::process::{Command, Stdio};
 const ID: &str = "chat-aaaa1111";
 const SID: &str = "sess-old";
 const WINDOW: &str = "200000";
+/// The usual session: past its context point (73% of the window: 146000), under its hard stop (151250: half way to the latest rotation,
+/// 156500, which is 10000 under the compaction of that window, 166500).
+const USED: u64 = 149_000;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
@@ -68,8 +71,8 @@ struct Env {
     dir: PathBuf,
     repo: PathBuf,
     surface: Surface,
-    /// Whether the engine may send `/clear` (off as shipped: an_orca_chat_is_never_cleared).
-    clear: bool,
+    /// The fake Orca runtime that answers the clear.
+    runtime: crate::fake_orca_runtime::FakeRuntime,
     /// The plugin root the engine reads (a scratch copy whose Orca CLI is the fake, for the Orca surfaces of the freshness table).
     root: PathBuf,
 }
@@ -91,11 +94,12 @@ impl Env {
         let enabled = brk != Break::SwitchOff;
         std::fs::write(
             home.join(".anti-hall/settings.json"),
-            serde_json::json!({"autoRotate": {"enabled": enabled}, "autoHandover": {"pct": 85}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+            serde_json::json!({"autoRotate": {"enabled": enabled}, "autoHandover": {"pct": 73}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
         )
         .unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let e = Env { dir, repo, surface: Surface::ChatPrimary, clear: true, root };
+        let runtime = crate::fake_orca_runtime::FakeRuntime::start(ID, SID, &dir.join("calls"), &dir.join("mode"));
+        let e = Env { dir, repo, surface: Surface::ChatPrimary, root, runtime };
         e.fake_orca(None);
         e.session(brk);
         e
@@ -170,13 +174,18 @@ esac
     }
 
     fn sends(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("calls")).unwrap_or_default().lines().filter(|l| l.starts_with("clear ")).map(str::to_string).collect()
+    }
+
+    /// The prompts sent to the chat.
+    fn prompts(&self) -> Vec<String> {
         std::fs::read_to_string(self.dir.join("calls")).unwrap_or_default().lines().filter(|l| l.starts_with("agent send")).map(str::to_string).collect()
     }
 
     /// The session at 97% of its window with a fired latch, a handover written after it, and the state `brk` asks for.
     fn session(&self, brk: Break) {
         let now = now_ms();
-        let usage = serde_json::json!({"input_tokens": 10, "cache_creation_input_tokens": 194_000, "cache_read_input_tokens": 0});
+        let usage = serde_json::json!({"input_tokens": 10, "cache_creation_input_tokens": USED, "cache_read_input_tokens": 0});
         let mut lines = vec![serde_json::json!({"type": "assistant", "message": {"usage": usage, "content": [{"type": "text", "text": "x"}]}}).to_string()];
         if brk == Break::AgentOutsideWindow {
             // an agent launched before the widest window the scan reads, then enough ordinary lines to push it out, then the usage line
@@ -216,14 +225,14 @@ esac
         let day = String::from_utf8_lossy(&Command::new("date").arg("+%F").output().unwrap().stdout).trim().to_string();
         let h = self.repo.join(format!(".anti-hall/handovers/{day}/{SID}/HANDOVER.md"));
         std::fs::create_dir_all(h.parent().unwrap()).unwrap();
-        std::fs::write(&h, "# handover\n").unwrap();
+        std::fs::write(&h, format!("# handover\n{}\n## Next action\ngo on with the next step\n", "what was done and what is open\n".repeat(10))).unwrap();
         std::fs::create_dir_all(self.rot_dir()).unwrap();
         if brk == Break::CapReached {
             let row = serde_json::json!({"ts": now - 60_000, "outcome": "sent", "chatId": ID, "requestedAt": 0, "detail": ""}).to_string();
             std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n").repeat(6)).unwrap();
         }
         if brk == Break::CapByFailures {
-            let row = serde_json::json!({"ts": now - 60_000, "outcome": "send_failed", "chatId": ID, "requestedAt": 0, "detail": "x"}).to_string();
+            let row = serde_json::json!({"ts": now - 60_000, "outcome": "in_doubt", "chatId": ID, "requestedAt": 0, "detail": "x"}).to_string();
             std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n").repeat(6)).unwrap();
         }
         if brk == Break::Skipped {
@@ -244,7 +253,7 @@ esac
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
-            .env("AH_ENGINE_AUTO_ROTATE_CLEAR_CHAT", if self.clear { "1" } else { "0" })
+            .env("ORCA_USER_DATA_PATH", &self.runtime.dir)
             .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
@@ -314,36 +323,14 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
     e.stop(Break::None);
     assert!(e.request_path().is_file(), "the Stop check wrote no request");
     let out = e.job(Break::None);
-    assert_eq!(e.sends(), [format!("agent send orca_session_id:{ID} /clear --json")], "{out}");
+    assert!(e.sends().len() == 1 && e.sends()[0].starts_with(&format!("clear {ID} 4 ")), "{out} {:?}", e.sends());
+    assert!(e.prompts().len() == 1 && e.prompts()[0].contains("Continue from the handover at /") && !e.prompts()[0].contains("/clear"), "{:?}", e.prompts());
     // a second Stop and a second job never send again (the request is handled, the marker is unconfirmed)
     e.stop(Break::None);
     e.job(Break::None);
     assert_eq!(e.sends().len(), 1);
     let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.rot_dir().join(format!("marker-{ID}.json"))).unwrap()).unwrap();
     assert_eq!((marker["chatId"].as_str(), marker["status"].as_str()), (Some(ID), Some("sent")));
-}
-
-/// As shipped no `/clear` ever reaches a live Orca chat (it freezes there), whatever the owner's switch says: no request, a request of an
-/// older version is dropped, and the owner is told to open a new chat.
-#[test]
-fn an_orca_chat_is_never_cleared() {
-    let mut e = Env::on("never-clear", Surface::ChatPrimary);
-    e.clear = false;
-    e.stop(Break::None);
-    assert!(!e.request_path().exists(), "a request was written");
-    let said = e.prompt();
-    assert!(said.contains("Open a new chat in this workspace") && !said.contains("/clear"), "{said}");
-    e.unfire();
-    let fire = e.prompt();
-    assert!(fire.contains("Open a new chat in this workspace") && !fire.contains("/clear"), "{fire}");
-    e.session(Break::None);
-    e.clear = true; // what an older version left behind
-    e.stop(Break::None);
-    assert!(e.request_path().is_file());
-    e.clear = false;
-    let out = e.job(Break::None);
-    assert!(out.contains("clear_off"), "{out}");
-    assert!(e.sends().is_empty(), "{:?}", e.sends());
 }
 
 #[test]
@@ -380,7 +367,7 @@ fn a_running_agent_delays_the_clear_and_an_open_task_does_not() {
     let e = Env::new("agent-wait", Break::RunningAgent);
     e.stop(Break::None);
     let (ms, running) = wait(&e);
-    assert!(ms == 1_800_000 && running.as_array().is_some_and(|a| a.len() == 1), "{ms} {running}");
+    assert!(ms == 120_000 && running.as_array().is_some_and(|a| a.len() == 1), "{ms} {running}");
     let o = Env::new("agent-unsure", Break::AgentOutsideWindow);
     o.stop(Break::None);
     assert_eq!(wait(&o).0, 120_000);
@@ -502,7 +489,10 @@ fn a_marker_already_reported_unverified_is_never_consumed() {
 #[test]
 fn a_marker_older_than_the_verify_timeout_is_never_consumed() {
     // the default verify timeout is 120 s; the marker is 5 minutes old (inside marker_max_age_ms, past the timeout)
-    assert!(!clear_start_consumes("resume-old", |m| m["writtenAt"] = (now_ms() - 300_000).into()));
+    assert!(!clear_start_consumes("resume-old", |m| {
+        m.as_object_mut().unwrap().remove("clearedAt"); // a clear nothing confirmed
+        m["writtenAt"] = (now_ms() - 300_000).into();
+    }));
 }
 
 /// Rewrites the entrypoint field of the first transcript line (None removes it).
@@ -612,7 +602,7 @@ fn the_default_config_enables_auto_rotate() {
     let e = Env::new("default-on", Break::None);
     std::fs::write(
         e.home().join(".anti-hall/settings.json"),
-        serde_json::json!({"autoHandover": {"pct": 85}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+        serde_json::json!({"autoHandover": {"pct": 73}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
     )
     .unwrap();
     e.stop(Break::None);
@@ -658,13 +648,74 @@ impl Env {
 fn the_clear_follows_the_one_point() {
     for (name, max, extra, clears) in [
         ("under-the-setting", 285_000, vec![], false),
-        ("over-the-setting", 150_000, vec![], true),
-        ("host-compacts-first", 285_000, vec![("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000")], true),
+        ("over-the-setting", 130_000, vec![], true),
+        ("host-compacts-first", 285_000, vec![("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "160000")], true),
     ] {
         let e = token_only_env(name, max);
+        e.at(140_000);
         e.stop_env(&extra);
         assert_eq!(e.request_path().is_file(), clears, "{name}");
     }
+}
+
+/// The timeline of a 450000 compaction window on a 1M model (compaction seen from 415000): order at 371500, hard stop at 389000 (only the
+/// handover is left), latest rotation at 406500 (reading is refused too), every step before the compaction.
+#[test]
+fn every_step_comes_before_the_real_compaction() {
+    let host = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "450000"), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "1000000")];
+    let e = Env::on("timeline", Surface::ChatPrimary);
+    std::fs::write(e.home().join(".anti-hall/settings.json"), "{}").unwrap(); // as shipped
+    let call = |tokens: u64, tool: &str, input: serde_json::Value| {
+        std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.pretool-at"))).ok();
+        let p = e.home().join(format!(".anti-hall/context-pct/{SID}.json"));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, serde_json::json!({"pct": tokens as f64 / 10_000.0, "usedTokens": tokens, "maxTokens": 1_000_000, "ts": now_ms()}).to_string()).unwrap();
+        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "PreToolUse", "cwd": e.repo, "transcript_path": e.dir.join("tr.jsonl"), "tool_name": tool, "tool_input": input});
+        let mut c = e.cmd(&["hook", "--event", "PreToolUse"], Break::None);
+        c.envs(host);
+        ah_engine::discard::harmless(std::fs::remove_dir_all(e.home().join(".anti-hall/block-details")));
+        let (code, out, err) = e.run(c, &payload.to_string());
+        (code, out + &err + &walk(&e.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>())
+    };
+    let web = || serde_json::json!({"query": "x"});
+    let read = || serde_json::json!({"file_path": e.repo.join("a.js")});
+    e.unfire();
+    assert!(!call(371_000, "WebSearch", web()).1.contains("auto handover"));
+    let (_, order) = call(372_000, "WebSearch", web());
+    let dir = e.repo.join(".anti-hall/handovers");
+    assert!(order.contains("write the ah handover and pause all actions") && order.contains(&format!("exactly {}/", dir.display())), "{order}");
+    assert!(!call(388_000, "WebSearch", web()).1.contains("is refused"), "between the order and the hard stop");
+    let (code, out) = call(389_500, "WebSearch", web());
+    assert!(code == 2 && out.contains("389K hard stop"), "{code} {out}");
+    assert!(!call(389_500, "Read", read()).1.contains("is refused"), "reading for the handover");
+    assert_eq!(call(407_000, "Read", read()).0, 2, "past the latest rotation");
+    let own = serde_json::json!({"file_path": dir.join(format!("2026-12-12/{SID}/HANDOVER.md")), "content": "x"});
+    assert!(!call(407_000, "Write", own).1.contains("is refused"), "its handover can always be written");
+    e.assert_no_script_error();
+}
+
+/// Between two Stops the request is renewed, the agents' hold counts from the first one, a monitor never holds, and past the hard stop a
+/// saved handover with work after it is good enough.
+#[test]
+fn a_later_stop_renews_the_request_and_the_hold_is_counted_once() {
+    let req = |e: &Env| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("a request")).unwrap() };
+    let e = Env::new("renew", Break::RunningAgent);
+    e.stop(Break::None);
+    let mut first = req(&e);
+    first["askedAt"] = (now_ms() - 110_000).into();
+    first["requestedAt"] = (now_ms() - 110_000).into();
+    std::fs::write(e.request_path(), first.to_string()).unwrap();
+    e.stop(Break::None);
+    let second = req(&e);
+    assert!(second["requestedAt"].as_u64() > first["requestedAt"].as_u64() && second["askedAt"] == first["askedAt"], "{second}");
+    assert!(second["notBefore"].as_u64().unwrap() <= now_ms() + 15_000, "the hold started over: {second}");
+    let stale = Env::new("stale-past-hard", Break::StaleHandover);
+    stale.stop(Break::None);
+    assert!(!stale.request_path().exists(), "under the hard stop it is refreshed first");
+    let tr = stale.dir.join("tr.jsonl");
+    std::fs::write(&tr, std::fs::read_to_string(&tr).unwrap().replace(&USED.to_string(), "152000")).unwrap();
+    stale.stop(Break::None);
+    assert!(stale.request_path().is_file(), "past it there is no room for that");
 }
 
 /// A Stop whose stored context reading is under the rotation threshold is decided without the transcript: the session's transcript here
@@ -789,7 +840,7 @@ impl Env {
     /// Rewrites the transcript's usage to `tokens` of the 200k window (every other line kept).
     fn at(&self, tokens: u64) {
         let t = std::fs::read_to_string(self.dir.join("tr.jsonl")).unwrap();
-        std::fs::write(self.dir.join("tr.jsonl"), t.replace("\"cache_creation_input_tokens\":194000", &format!("\"cache_creation_input_tokens\":{tokens}")))
+        std::fs::write(self.dir.join("tr.jsonl"), t.replace("\"cache_creation_input_tokens\":149000", &format!("\"cache_creation_input_tokens\":{tokens}")))
             .unwrap();
     }
 
@@ -852,7 +903,7 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
         // the first crossing (UserPromptSubmit): every surface fires; a child gets the finish order, never compact advice
         e.unfire();
         let fire = e.prompt();
-        assert!(fire.contains("at the 170K point of this session (set by autoHandover.pct)"), "{surface:?}: no fire at the shared point: {fire}");
+        assert!(fire.contains("at the 146K point of this session (set by autoHandover.pct)"), "{surface:?}: no fire at the shared point: {fire}");
         assert!(fire.contains("handover"), "{surface:?}: the fire does not order the handover first: {fire}");
         let is_finish = fire.contains("report DONE to the Primary") && fire.contains(" mesh done --summary");
         assert_eq!(is_finish, finish, "{surface:?} ({why}): {fire}");
@@ -878,12 +929,12 @@ fn every_surface_gets_its_order_even_when_afk_or_busy() {
         e.unfire();
         std::fs::write(e.home().join(".anti-hall/afk.json"), serde_json::json!({"on": true, "how": "manual", "since": now_ms()}).to_string()).unwrap();
         let fire = e.prompt();
-        assert!(fire.contains("write the handover now") && fire.contains("report DONE to the Primary") == child, "{surface:?}: {fire}");
+        assert!(fire.contains("write the ah handover and pause all actions") && fire.contains("report DONE to the Primary") == child, "{surface:?}: {fire}");
         let e = Env::on(&format!("busy-stop-{surface:?}"), surface);
         e.unfire();
         e.busy();
         let out = e.stop_out();
-        assert!(out.contains("write the handover now") && out.contains("report DONE to the Primary") == child, "{surface:?}: {out}");
+        assert!(out.contains("write the ah handover and pause all actions") && out.contains("report DONE to the Primary") == child, "{surface:?}: {out}");
     }
 }
 
@@ -898,18 +949,18 @@ fn a_childs_pause_nag_names_the_finish_not_the_user() {
     assert!(out.contains("report DONE to the Primary") && !out.contains("tell the user"), "{out}");
 }
 
-/// The crossing point is ONE: just under autoHandover.pct (85 in this Env) no surface fires; just over it every surface does, on the
+/// The crossing point is ONE: just under autoHandover.pct (73 in this Env) no surface fires; just over it every surface does, on the
 /// prompt side (auto-handover) and on the Stop side (auto-handover-pause-nag) alike.
 #[test]
 fn every_surface_and_both_hook_sides_cross_at_the_same_point() {
     for surface in [Surface::ChatPrimary, Surface::OrcaChild, Surface::DevswarmChild, Surface::TerminalPrimary, Surface::CodexPrimary] {
-        for (tokens, over) in [(168_000u64, false), (172_000u64, true)] {
-            // 84% and 86% of the 200k window; the child-only workspace ceiling is off here (it is the one documented child-only
+        for (tokens, over) in [(145_000u64, false), (147_000u64, true)] {
+            // either side of 73% of the 200k window; the child-only workspace ceiling is off here (it is the one documented child-only
             // number, a lower ceiling that ends a child earlier)
             let e = Env::on(&format!("cross-{surface:?}-{tokens}"), surface);
             std::fs::write(
                 e.home().join(".anti-hall/settings.json"),
-                serde_json::json!({"autoRotate": {"enabled": true}, "autoHandover": {"pct": 85, "workspaceMaxTokens": 0}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
+                serde_json::json!({"autoRotate": {"enabled": true}, "autoHandover": {"pct": 73, "workspaceMaxTokens": 0}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
             )
             .unwrap();
             e.at(tokens);
@@ -1032,7 +1083,7 @@ fn the_mid_turn_check_gives_each_surface_the_same_order_once() {
         e.prompt();
         e.stop_out();
         assert_eq!(e.latch()["firedVia"].as_str().unwrap_or_default(), via, "{surface:?}: fired twice: {}", e.latch());
-        // at 97% every surface is past its hard stop (105% of the 170K point)
+        // at 97% every surface is past its hard stop (151250 tokens)
         let (code, again) = call();
         assert!(code == 2 && again.contains(HARD), "{surface:?}: {again}");
         e.assert_no_script_error();
@@ -1105,13 +1156,13 @@ fn the_mid_turn_check_reads_only_the_context_file_and_is_rate_limited() {
     f.assert_no_script_error();
 }
 
-/// Past the hard stop (autoHandover.preToolBlockPct, 105% of the 170K point) a child whose order fired may only read, write its handover and
+/// Past the hard stop (autoHandover.preToolBlockPct, 151250 tokens) a child whose order fired may only read, write its handover and
 /// run its done command alone; the refusal names exactly that. A main session is held the same way, and the owner's key turns it off.
 #[test]
 fn a_child_past_its_hard_ceiling_may_only_finish() {
     let e = Env::on("pre-block", Surface::DevswarmChild);
     e.unfire();
-    e.ctx(190_000);
+    e.ctx(153_000);
     let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(code == 0 && out.contains("report DONE to the Primary"), "the order comes first, never a block: {out}");
     let ho = e.repo.join(format!(".anti-hall/handovers/2026-01-01/{SID}/HANDOVER.md"));
@@ -1265,11 +1316,11 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
         assert!(b, "{tool} {input} passed: {out}");
     }
     e.assert_no_script_error();
-    // under the hard ceiling (85% of the window): the order stands, nothing is refused
-    e.ctx(170_000);
+    // under the hard ceiling (148K): the order stands, nothing is refused
+    e.ctx(148_000);
     assert!(!blocked("WebSearch", serde_json::json!({"query": "x"})).0);
     // the owner's key
-    e.ctx(190_000);
+    e.ctx(153_000);
     std::fs::write(
         e.home().join(".anti-hall/settings.json"),
         serde_json::json!({"autoRotate": {"enabled": true}, "autoHandover": {"pct": 85, "preToolBlock": false}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string(),
@@ -1279,7 +1330,7 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
     // a main session is held the same way (GH #1442), and may still write the handover
     let m = Env::on("pre-block-main", Surface::ChatPrimary);
     m.unfire();
-    m.ctx(190_000);
+    m.ctx(153_000);
     m.pretool("WebSearch", serde_json::json!({"query": "x"}));
     let (code, out) = m.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(code == 2 && out.contains(HARD) && out.contains("end your turn"), "{out}");
@@ -1384,14 +1435,19 @@ fn an_auto_compact_is_refused_and_the_end_of_the_window_asks_for_the_clear() {
     let (code, out) = e.hook("PreCompact", serde_json::json!({"trigger": "auto", "agent_id": "a1", "agent_type": "general-purpose"}));
     assert!(code == 2 && out.contains("hands back"), "{code} {out}");
     assert_eq!(e.hook("PreCompact", serde_json::json!({"trigger": "manual"})).0, 0, "the user's own /compact was refused");
-    // the window's end, with no handover written: the snapshot stands in
+    // the window's end: the saved handover is asked to take over; without one nothing is cleared (a snapshot is no handover)
     let f = Env::new("refuse-end", Break::None);
-    f.unfire();
+    f.at(195_000);
     f.hook("PreCompact", serde_json::json!({"trigger": "auto"}));
     let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.request_path()).expect("a request")).unwrap();
-    assert!(req["handover"].as_str().unwrap().contains("PRECOMPACT-"), "{req}");
+    assert!(req["handover"].as_str().unwrap().ends_with("HANDOVER.md"), "{req}");
     f.job(Break::None);
     assert_eq!(f.sends().len(), 1);
+    let g = Env::new("refuse-end-none", Break::None);
+    g.at(195_000);
+    g.unfire();
+    g.hook("PreCompact", serde_json::json!({"trigger": "auto"}));
+    assert!(!g.request_path().exists());
     e.assert_no_script_error();
     f.assert_no_script_error();
     // the owner's switch
@@ -1471,14 +1527,14 @@ fn a_subagent_hands_back_before_the_point() {
         e.hook("PreToolUse", serde_json::json!({"agent_id": "a1", "agent_type": "worker", "tool_name": tool, "tool_input": input}))
     };
     let web = || serde_json::json!({"query": "x"});
-    assert!(!call(150_000, "WebSearch", web()).1.contains("hand back"), "under 90% of the 170K point");
-    let (code, out) = call(155_000, "WebSearch", web());
+    assert!(!call(130_000, "WebSearch", web()).1.contains("hand back"), "under 90% of the 146K point");
+    let (code, out) = call(135_000, "WebSearch", web());
     assert!(code == 0 && out.contains("hand back now") && out.contains("HANDED BACK"), "{code} {out}");
-    assert_eq!(call(160_000, "WebSearch", web()).0, 0, "told once, then free until the point");
-    let (code, out) = call(171_000, "WebSearch", web());
-    assert!(code == 2 && out.contains("at the 170K limit of a subagent"), "{code} {out}");
-    assert!(!call(171_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
-    assert_ne!(call(171_000, "SendMessage", serde_json::json!({"to": "main", "message": "x"})).0, 2, "its report still goes out");
+    assert_eq!(call(140_000, "WebSearch", web()).0, 0, "told once, then free until the point");
+    let (code, out) = call(147_000, "WebSearch", web());
+    assert!(code == 2 && out.contains("at the 146K limit of a subagent"), "{code} {out}");
+    assert!(!call(147_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
+    assert_ne!(call(147_000, "SendMessage", serde_json::json!({"to": "main", "message": "x"})).0, 2, "its report still goes out");
     e.assert_no_script_error();
 }
 
@@ -1505,19 +1561,26 @@ fn clear_start(e: &Env, cmd: Command) -> String {
     e.run(cmd, &payload.to_string()).1
 }
 
-/// After the clear arrived the job starts the new context with one prompt to the same chat, once.
+/// The whole way on an Orca chat: order, handover, clear, one prompt, and the new process (SessionStart source startup, a new session id)
+/// is pointed at the handover once. No `/clear` is ever sent as text.
 #[test]
 fn the_new_context_is_started_once() {
     let e = Env::new("resume", Break::None);
+    let start = |sid: &str, source: &str| {
+        let p = serde_json::json!({"session_id": sid, "hook_event_name": "SessionStart", "source": source, "cwd": e.repo, "transcript_path": e.dir.join("new.jsonl")});
+        e.run(e.cmd(&["hook", "--event", "SessionStart"], Break::None), &p.to_string()).1
+    };
     e.stop(Break::None);
+    // a /clear the owner types in the chat box: the note the Stop left for this chat names the handover
+    assert!(start("sess-other", "startup").contains("rebuild the task list from it"));
     e.job(Break::None);
-    assert_eq!(e.sends().len(), 1, "no prompt before the clear arrived");
-    let out = clear_start(&e, e.cmd(&["hook", "--event", "SessionStart"], Break::None));
-    assert!(out.contains("rebuild the task list from it"), "{out}");
+    assert!(start("sess-new", "startup").contains("rebuild the task list from it"));
+    assert!(!start("sess-new", "startup").contains("rebuild the task list from it"), "used once");
     e.job(Break::None);
     e.job(Break::None);
-    let sends = e.sends();
-    assert!(sends.len() == 2 && sends[1].contains("Continue the work from the handover") && sends[1].contains("HANDOVER.md"), "{sends:?}");
+    assert_eq!((e.sends().len(), e.prompts().len()), (1, 1));
+    assert!(e.prompts()[0].contains("HANDOVER.md") && !e.prompts()[0].contains("/clear"), "{:?}", e.prompts());
+    assert!(!std::fs::read_to_string(e.rot_dir().join("ledger.ndjson")).unwrap().contains("\"resumed\""), "resumed with no reply");
 }
 
 /// Where only the owner can clear, the /clear they type resumes from the saved handover, though the session id is new; a second one does not.

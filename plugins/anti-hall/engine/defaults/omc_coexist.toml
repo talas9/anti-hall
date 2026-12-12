@@ -91,7 +91,7 @@ value = 2000
 unit = "chars"
 
 [ctxbudget.handover_hint_msg]
-doc = "The handover hint line. Placeholders: {skill} (how to load the skill on this host), {path} (the repository-relative path of this session's next handover)."
+doc = "The handover hint line. Placeholders: {skill} (how to load the skill on this host), {path} (the absolute path of this session's next handover)."
 value = "Handover asked: load {skill} and write the handover yourself at {path} (never under .omc/, .omx/ or another plugin's folder; resume reads only .anti-hall/handovers/)."
 
 [ctxbudget.handover_hint_skill_claude]
