@@ -1,11 +1,13 @@
-// check = "auto-rotate" (Stop). The decision half of auto-rotate (T-321): a main Claude session on the Orca chat surface that is at or past
-// autoRotate.pct (never below autoHandover.pct, so the handover is written first) or the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), whose own handover is newer than its last file-changing
-// work, with no agent running and no task open, gets a REQUEST file under auto_rotate.dir. A Stop hook cannot send anything and must never
-// clear mid-turn, so the `auto_rotate` scheduler job (ah-engine auto-rotate) sends `/clear` to the session's own chat after
-// autoRotate.delayMs, once it re-reads the chat as idle; handover-resume then resumes from the handover on the SessionStart(clear).
-// On by default (autoRotate.enabled; owner-approved 2026-12-09). Terminal surfaces, Codex and every other harness keep the auto-handover
-// advice (nothing can clear them); a child workspace (DevSwarm or Orca) is never rotated in place: it got the finish order (GH #1356, cb.freshness). Writes nothing and answers nothing otherwise. Reuses the auto-handover latch, handover and freshness readers
-// (lib/73-state.js cb.*). Keys and texts: auto_rotate.toml (auto_rotate.*).
+// check = "auto-rotate" (Stop, Claude and Codex). The decision half of the clear that replaces compaction (T-321, GH #1442): a session at
+// or past its one context point (cb.fit) whose own handover is saved and current is cleared and goes on from that handover in a new
+// context. A Stop hook cannot send anything and must never clear mid-turn, so it only writes a REQUEST file under auto_rotate.dir; the
+// `auto_rotate` scheduler job sends `/clear` to the session's own chat after autoRotate.delayMs, once it re-reads the chat as idle;
+// handover-resume then resumes from the handover on the SessionStart(clear) and the job starts the next turn.
+// Open tasks never hold the clear: they are in the handover. Agents still running hold it for auto_rotate.agent_wait_ms at most (their
+// result starts a turn, and that turn's Stop asks again); past it they are named to the new context. A session the engine cannot clear
+// (a terminal, Codex, auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
+// can clear got the finish order (cb.freshness). Every decline of a session at its point is counted and kept for `doctor` (cb.declined).
+// Keys and texts: auto_rotate.toml (auto_rotate.*).
 'use strict';
 
 function arC(k) { return ah.cfg(k); }
@@ -30,20 +32,6 @@ function arObject(rel) {
   try { var o = JSON.parse(raw); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; }
 }
 
-// The attempts (auto_rotate.cap_outcomes: sends, failed and in-doubt sends) the ledger records in the cap window (the executor appends one line per outcome).
-function arSentInWindow(now) {
-  var lines = ah.fs.tailLines(ah.home() + '/' + arDir() + '/' + arC('auto_rotate.ledger_file'), ah.cfgNum('auto_rotate.ledger_tail_bytes'), false);
-  if (!lines) return 0;
-  var win = ah.cfgNum('auto_rotate.cap_window_ms'), words = arC('auto_rotate.outcomes'), counted = arC('auto_rotate.cap_outcomes').map(function (k) { return words[k]; }), n = 0;
-  for (var i = 0; i < lines.length; i++) {
-    if (!lines[i]) continue;
-    var r = jx.parse(lines[i]);
-    if (r.unsure || r.invalid || !jx.isObj(r.v)) continue;
-    if (counted.indexOf(r.v.outcome) >= 0 && typeof r.v.ts === 'number' && now - r.v.ts < win) n++;
-  }
-  return n;
-}
-
 // True while a request of this chat is written, not yet handled by the job and not yet expired, or its send awaits confirmation (no second request is written).
 function arPending(id, now) {
   // a send still waiting for its SessionStart(clear) holds the next request too: a second /clear must never reach a session that has
@@ -52,20 +40,9 @@ function arPending(id, now) {
   if (mk !== null && mk.status === arC('auto_rotate.statuses').sent && mk.consumedAt === undefined && mk.unverifiedAt === undefined && typeof mk.sentAt === 'number' && now - mk.sentAt < ah.settings.num('auto_rotate.set_verify_timeout_ms')) return true;
   var req = arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'));
   if (req === null || typeof req.requestedAt !== 'number') return false;
-  if (now - req.requestedAt > ah.cfgNum('auto_rotate.request_ttl_ms') || typeof req.cancelledAt === 'number') return false;
+  if (now - Math.max(req.requestedAt, typeof req.notBefore === 'number' ? req.notBefore : 0) > ah.cfgNum('auto_rotate.request_ttl_ms') || typeof req.cancelledAt === 'number') return false;
   var handled = arObject(arDir() + '/' + arC('auto_rotate.handled_file'));
   return !(handled !== null && typeof handled[id] === 'number' && handled[id] >= req.requestedAt);
-}
-
-// Whether a task of the session is open: its task store when readable, else the transcript tail (as cb.quiet reads it, minus AFK/no-stop,
-// which do not forbid a rotation after a handover).
-function arOpenTasks(p, lines) {
-  var home = ah.home(), sid = p && p.session_id ? String(p.session_id) : '';
-  if (home && sid !== '') {
-    var gaps = { n: 0, strict: true }, st = tk.storeTasks(home, sid, gaps);
-    if (st !== null && gaps.n === 0) return tk.withStore([], st).some(tk.isOpen);
-  }
-  return cb.hasOpenTasks(lines) === true;
 }
 
 // A Stop that declines is a turn after any request still waiting for the job: mark that request cancelled (the file stays; the job
@@ -95,13 +72,13 @@ function arUnderThreshold(p, out) {
   if (p.stop_hook_active === true) return false;
   var cfg = cb.resolveEffective(), reading = cfg.enabled ? cb.cheapReading(p.session_id) : null;
   if (reading === null || !isFinite(reading.pct)) return false;
-  var rotate = cb.c('ctxbudget.fresh_stages').rotate, none = cb.c('ctxbudget.fresh_actions').none;
-  if (cb.freshness(p, reading, cfg, rotate).action !== none) return false;
+  var none = cb.c('ctxbudget.fresh_actions').none;
+  if (cb.freshness(p, reading, cfg).action !== none) return false;
   var own = cb.codexPayload(p) ? null : cb.ownChat();
   if (own !== null && arWaiting(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
   var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
   // a reading in the near-miss band may be one turn old and that turn may have crossed: counted, and the full path decides
-  if (cb.freshness(p, near, cfg, rotate).action !== none) { ah.metric(arC('auto_rotate.near_miss_metric'), []); if (out) out.fromTranscript = true; return false; }
+  if (cb.freshness(p, near, cfg).action !== none) { ah.metric(arC('auto_rotate.near_miss_metric'), []); if (out) out.fromTranscript = true; return false; }
   // a reading older than the transcript (by more than the slack the statusline needs to follow a write) predates the turn: the full path
   if (cb.readingPredates(p, reading.ts)) { if (out) out.fromTranscript = true; return false; }
   return true;
@@ -154,33 +131,44 @@ function arChildFinish(tag) {
 
 // True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop.
 function arRequest(p, tp, lines) {
-  // a Stop another hook already continues is not a rotation point, but it is a turn
-  if (p.stop_hook_active === true) return false;
   var cfg = cb.resolveEffective();
-  if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no rotation
+  if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no clear
   var tag = cb.sessionTag(p);
   if (!tag) return false;
   var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w, { fromTranscript: p.ar_from_transcript === true });
   if (!result || !isFinite(result.pct)) return false;
-  // the one freshness decision (GH #1356): the same thresholds on every surface, the action by what the surface can do
-  var f = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').rotate), acts = cb.c('ctxbudget.fresh_actions');
+  var f = cb.freshness(p, result, cfg), acts = cb.c('ctxbudget.fresh_actions'); // the one point (GH #1442), the action by what the surface can do
   if (f.action === acts.none) return false;
-  if (f.action === acts.finish) { arChildFinish(tag); return false; } // a child is never rotated in place: its fire ordered handover + DONE
-  if (f.action !== acts.rotate) { arMetric('skipped_surface'); return false; } // terminal, Codex or another harness: the advisory stands
-  var id = cb.ownChat();
-  if (id === null) { arMetric('skipped_surface'); return false; }
-  var latch = cb.readLatch(tag), now = ah.clock.now();
-  var h = latch.fired === true ? cb.sessionHandover(p) : null;
-  var dir = cb.cwdOf(p), fresh = null;
-  if (h !== null && h.mtimeMs >= (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms')) fresh = cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir);
-  if (fresh !== true) { arMetric('skipped_stale'); return false; }
-  if (arOpenTasks(p, lines) || cb.recentSpawn(tag, now)) { arMetric('skipped_open_tasks'); return false; }
-  var running = ah.transcript.agents(tp);
-  if (!running || running.unsure || running.truncated === true || (running.rows && running.rows.length > 0)) { arMetric('skipped_agents'); return false; } // unknown counts as running; a count from a tail of a longer transcript proves no absence
-  if (arSentInWindow(now) >= Math.floor(ah.settings.num('auto_rotate.set_max_per_hour'))) { arMetric('skipped_cap'); return false; }
-  if (arPending(id, now)) return false;
-  var req = { chatId: id, sessionId: String(p.session_id || ''), handover: h.filePath, cwd: dir, transcript: tp, pct: Math.round(result.pct), requestedAt: now, notBefore: now + Math.floor(ah.settings.num('auto_rotate.set_delay_ms')) };
-  try { ah.state.writeAtomic(arDir() + '/' + arC('auto_rotate.request_prefix') + id + arC('auto_rotate.file_ext'), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
-  arMetric('requested');
-  return true;
+  if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
+  var latch = cb.readLatch(tag), now = ah.clock.now(), dir = cb.cwdOf(p), file = null, h = cb.savedHandover(p, latch);
+  if (h !== null && cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir) === true) file = h.filePath;
+  // ordered again at this very turn end and still none: the newest snapshot of this session since the order stands in
+  else if (p.stop_hook_active === true && latch.fired === true) file = arSnapshot(p, latch);
+  if (file === null) { cb.declined('skipped_stale'); return false; }
+  cb.noteOwnerClear(p, file);
+  var id = f.action === acts.rotate ? cb.ownChat() : null;
+  if (id === null) { cb.declined('skipped_surface'); return false; }
+  if (arPending(id, now)) return null; // asked already: that request stands
+  var running = ah.transcript.agents(tp), rows = running && running.rows ? running.rows : [], wait = Math.floor(ah.settings.num('auto_rotate.set_delay_ms'));
+  // an agent whose result is still to come holds the clear, for a bounded time; a count that proves no absence, or a spawn of the last
+  // minutes, holds it only as long as a spawn counts as activity
+  if (rows.length > 0) { wait = Math.max(wait, ah.cfgNum('auto_rotate.agent_wait_ms')); cb.declined('waiting_agents'); }
+  else if (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now)) wait = Math.max(wait, cb.n('ctxbudget.ah_spawn_activity_ms'));
+  return cb.askClear(p, id, file, result, wait, rows.map(arAgent));
+}
+
+// One running agent as the new context is told it: its id and what it was started for.
+function arAgent(r) {
+  var keys = arC('auto_rotate.agent_keys'), parts = [];
+  for (var i = 0; i < keys.length; i++) if (r && typeof r[keys[i]] === 'string' && r[keys[i]] !== '' && parts.indexOf(r[keys[i]]) < 0) parts.push(r[keys[i]].slice(0, ah.cfgNum('auto_rotate.agent_text_max')));
+  return parts.join(' ');
+}
+
+// The newest PreCompact snapshot of this session written since the order, or null.
+function arSnapshot(p, latch) {
+  var dir = cb.cwdOf(p);
+  if (dir === null) return null;
+  var c = ho.collect(ah.path.join(cb.repoRoot(dir), cb.c('ctxbudget.ah_handover_dir_rel')), ho.precompactRe, ho.sanitize(p.session_id));
+  c.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
+  return c.length > 0 && c[0].mtimeMs >= (typeof latch.firedAt === 'number' ? latch.firedAt : 0) ? c[0].filePath : null;
 }

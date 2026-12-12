@@ -400,18 +400,19 @@ var cb = {
   inferredRel: function (tag) { return cb.rel(cb.c('ctxbudget.pct_dir'), tag + cb.c('ctxbudget.inferred_suffix')); },
   readInferred: function (tag) { var o = cb.readObj(cb.inferredRel(tag)); return !!(o && o.inferred === true); },
   writeInferred: function (tag) { cb.atomic(cb.inferredRel(tag), { inferred: true, ts: ah.clock.now() }); },
-  lastUsage: function (lines) {
+  // `side`: the transcript is a subagent's own, whose rows are all sidechain rows.
+  lastUsage: function (lines, side) {
     for (var i = lines.length - 1; i >= 0; i--) {
       var line = lines[i];
       if (!line || line.indexOf(cb.c('ctxbudget.usage_marker')) === -1) continue;
       var e;
       try { e = JSON.parse(line); } catch (x) { continue; }
-      if (!e || typeof e !== 'object' || e.type !== 'assistant' || e.isSidechain === true) continue;
+      if (!e || typeof e !== 'object' || e.type !== 'assistant' || (e.isSidechain === true && side !== true)) continue;
       var u = e.message && e.message.usage;
       if (!u || typeof u !== 'object') continue;
       var input = typeof u.input_tokens === 'number' ? u.input_tokens : 0, cc = typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0, cr = typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0;
       if (input === 0 && cc === 0 && cr === 0) continue;
-      return cb.contextOf(u) || { input: input, cacheCreate: cc, cacheRead: cr };
+      return Object.assign(cb.contextOf(u) || { input: input, cacheCreate: cc, cacheRead: cr }, { model: typeof e.message.model === 'string' ? e.message.model : '' });
     }
     return null;
   },
@@ -429,6 +430,14 @@ var cb = {
       var r = { input: num(it.input_tokens), cacheCreate: num(it.cache_creation_input_tokens), cacheRead: num(it.cache_read_input_tokens) };
       if (r.input + r.cacheCreate + r.cacheRead > 0) return r;
     }
+    return null;
+  },
+  // The window a model id states (ctxbudget.model_windows, first match wins; GH #1442): the real window without a statusline. null when no
+  // row names it. A session held at the smaller window by the host (ctxbudget.window_hold) takes that one.
+  modelWindow: function (model) {
+    if (typeof model !== 'string' || model === '') return null;
+    var rows = cb.c('ctxbudget.model_windows'), hold = cb.c('ctxbudget.window_hold');
+    for (var i = 0; i < rows.length; i++) if (ah.re.test(rows[i].re, 'i', model)) return ah.env.get(hold.env) === hold.on ? Math.min(rows[i].tokens, hold.tokens) : rows[i].tokens;
     return null;
   },
   lastCodex: function (lines) {
@@ -469,7 +478,7 @@ var cb = {
   },
   // The transcript-based estimate of getContextPct (also what the hook writer stores, #1310): {pct, used, max, source, estimated, windowKnown,
   // windowLabel} or null. `writes.inferred` is set when the inferred window must be recorded.
-  estimate: function (tp, tag, writes) {
+  estimate: function (tp, tag, writes, side) {
     if (typeof tp !== 'string' || !tp) return null;
     var size = ah.fs.size(tp);
     if (size === null || size <= 0) return null;
@@ -478,14 +487,16 @@ var cb = {
     if (lines === null) return null;
     var codex = cb.lastCodex(lines);
     if (codex) return { pct: Math.max(0, Math.min(100, (codex.used / codex.max) * 100)), used: codex.used, max: codex.max, source: 'codex-transcript', estimated: false, windowKnown: true, windowLabel: null };
-    var usage = cb.lastUsage(lines);
+    var usage = cb.lastUsage(lines, side);
     if (!usage) return null;
     var used = usage.input + usage.cacheCreate + usage.cacheRead, max, label, known = true;
     var envMaxRaw = ah.env.get(cb.c('ctxbudget.context_window_env')), envMax = envMaxRaw === null ? NaN : parseInt(envMaxRaw, 10);
     if (isFinite(envMax) && envMax > 0) { max = envMax; label = 'env'; }
     else {
       var sticky = tag ? cb.readSticky(tag) : null, already = tag ? cb.readInferred(tag) : false, over = used > cb.n('ctxbudget.default_window');
+      var byModel = cb.modelWindow(usage.model);
       if (sticky && isFinite(sticky.maxTokens) && sticky.maxTokens > 0) { max = sticky.maxTokens; label = 'sticky'; }
+      else if (!over && byModel !== null) { max = byModel; label = 'model'; }
       else if (over || already) { max = cb.n('ctxbudget.inferred_window'); label = 'inferred-1m'; if (over && tag && writes) writes.inferred = tag; }
       else { max = cb.n('ctxbudget.default_window'); label = 'default'; known = false; }
     }
@@ -528,38 +539,43 @@ var cb = {
     if (isFinite(ovr) && ovr > 0 && ovr <= 100) { var byPct = Math.floor((base * ovr) / 100); if (!hasWin || byPct < point) point = byPct; }
     return point > 0 && point < result.max ? point : null;
   },
-  // `fit(cfg, result, p)`: the settings with the budgets sized against the compaction point when it is known. gateBudgetPct and
-  // nagStepPct are percents of the MODEL window; on a 1M model that compacts at 300000 they are re-based onto the compact window
-  // (the same count of points of THAT window), and the backstop is capped a margin before the compaction. The token trigger follows
-  // the point too: it is (point - ctxbudget.handover_gap_tokens), 0 means exactly that, and a setting above it is cut to it
-  // (clampedFrom names the saved value; the file is never edited). Unknown: cfg unchanged.
+  // Codex's own compaction limit when its config states one (ctxbudget.codex_limit), else null.
+  codexLimit: function () {
+    var c = cb.c('ctxbudget.codex_limit'), t = ah.home() ? ah.fs.readText(ah.home() + '/' + c.file, c.max_bytes) : null;
+    var m = t === null ? null : new RegExp(c.re, 'm').exec(t), n = m ? parseInt(m[1], 10) : NaN;
+    return isFinite(n) && n > 0 ? n : null;
+  },
+  // Whether this session's auto-compact is refused by the PreCompact check (GH #1442): only while the handover that replaces it is on.
+  refuses: function () { return ah.settings.bool('ctxbudget.set_refuse_compact') && ah.settings.bool('ctxbudget.set_ah_enabled'); },
+  // The tokens a reading stands at, or null.
+  usedOf: function (result) {
+    if (!result) return null;
+    if (typeof result.used === 'number' && isFinite(result.used)) return result.used;
+    return result.windowKnown !== false && typeof result.pct === 'number' && isFinite(result.pct) && result.max > 0 && isFinite(result.max) ? (result.pct * result.max) / 100 : null;
+  },
+  // `fit(cfg, result, p)`: the settings with THE point of this session (GH #1442): the lowest of autoHandover.maxTokens, autoHandover.pct
+  // percent of the session's real window and, in a child workspace, autoHandover.workspaceMaxTokens when set. Where the host compacts by
+  // itself and nothing refuses it (Codex; Claude with autoHandover.refuseAutoCompact off), the point also stays a gap under that
+  // compaction. The handover order, the hard stop (hardTokens) and the clear all derive from pointTokens; pointVia names what set it.
   fit: function (cfg, result, p) {
     if (!cfg || !cfg.enabled) return cfg;
-    var point = cb.compactPoint(result, p);
-    if (point === null) return cfg;
-    var scale = point / result.max, margin = cb.n('ctxbudget.compact_margin_pct');
-    // a gap at or above a small point would drop the trigger to nothing: it never goes below ctxbudget.handover_min_point_pct of the point
-    var ceil = Math.max(point - cb.n('ctxbudget.handover_gap_tokens'), Math.ceil((point * cb.n('ctxbudget.handover_min_point_pct')) / 100)), tokens = cfg.maxTokens, from = null;
-    // the shipped default (the manifest's value) is not the owner's choice: it is cut to the point without a notice
-    var shipped = Math.floor(Number((cb.c('ctxbudget.set_ah_max_tokens') || {}).manifest_default));
-    if (!(tokens > 0)) tokens = ceil;
-    else if (tokens > ceil) { from = tokens === shipped ? null : tokens; tokens = ceil; }
-    return Object.assign({}, cfg, {
-      compactTokens: point, nagStepPct: cfg.nagStepPct * scale, budgetEffPct: cfg.gateBudgetPct * scale,
-      backstopCapPct: ((point * (100 - margin)) / 100 / result.max) * 100,
-      maxTokens: tokens, clampTokens: ceil, clampedFrom: from,
-    });
+    var max = result && result.windowKnown !== false && result.max > 0 && isFinite(result.max) ? result.max : null, at = [];
+    var host = cb.codexPayload(p) ? cb.codexLimit() : cb.refuses() ? null : cb.compactPoint(result, p);
+    if (cfg.workspaceMaxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_workspace'), n: cfg.workspaceMaxTokens });
+    if (max !== null) at.push({ via: cb.c('ctxbudget.ah_via_pct'), n: Math.floor((max * cfg.pct) / 100) });
+    if (cfg.maxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_tokens'), n: cfg.maxTokens });
+    if (host !== null) at.push({ via: cb.c('ctxbudget.ah_via_tokens'), n: Math.max(host - cb.n('ctxbudget.handover_gap_tokens'), Math.ceil((host * cb.n('ctxbudget.handover_min_point_pct')) / 100)) });
+    if (at.length === 0) return cfg;
+    var low = at.reduce(function (a, b) { return b.n < a.n ? b : a; });
+    var hard = Math.max(low.n, Math.floor((low.n * ah.settings.num('ctxbudget.set_ah_pretool_block_pct')) / 100));
+    return Object.assign({}, cfg, { pointTokens: low.n, pointVia: low.via, hardTokens: hard });
   },
   overThreshold: function (result, cfg) {
     if (!result || !cfg || !cfg.enabled) return null;
-    var used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
-    var byPct = isFinite(result.pct) && result.pct >= cfg.pct, byTokens = cfg.maxTokens > 0 && used !== null && used >= cfg.maxTokens;
-    // the workspace ceiling first: in a workspace its order (a fresh session per PR) is the one that fits
-    if (cfg.workspaceMaxTokens > 0 && used !== null && used >= cfg.workspaceMaxTokens) return cb.c('ctxbudget.ah_via_workspace');
-    if (byPct && result.windowKnown !== false) return cb.c('ctxbudget.ah_via_pct');
-    if (byTokens) return cb.c('ctxbudget.ah_via_tokens');
-    if (byPct) return 'pct-unknown-window';
-    return null;
+    var used = cb.usedOf(result), byPct = typeof result.pct === 'number' && isFinite(result.pct) && result.pct >= cfg.pct;
+    if (used !== null && cfg.pointTokens > 0 && used >= cfg.pointTokens) return cfg.pointVia;
+    if (byPct && result.windowKnown === false) return 'pct-unknown-window';
+    return byPct && used === null ? cb.c('ctxbudget.ah_via_pct') : null;
   },
   // ---- workspace freshness (GH #1356): ONE decision for every surface ----
   // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
@@ -572,35 +588,61 @@ var cb = {
     var id = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
     return id !== null && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? id : null;
   },
-  // The session's surface (ctxbudget.fresh_surfaces): a child workspace (any harness, Claude or Codex), a Claude main session on the Orca
-  // chat surface (auto-rotate can clear it), or any other main session (a terminal or Codex: nothing can clear it).
+  // Whether the engine can clear this session itself: a Claude chat of the Orca surface with auto-rotate on.
+  canClear: function (p) { return !cb.codexPayload(p) && cb.ownChat() !== null && ah.settings.bool('auto_rotate.set_enabled'); },
+  // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
+  // `child` for a child workspace nothing can clear (it finishes and a fresh one continues), `other` for any other main session (a
+  // terminal, Codex, auto-rotate off: its owner types the one command).
   surface: function (p) {
     var s = cb.c('ctxbudget.fresh_surfaces');
-    if (cb.childWorkspace()) return s.child;
-    return !cb.codexPayload(p) && cb.ownChat() !== null ? s.chat : s.other;
+    return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : s.other;
   },
-  // The rotation threshold: autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens 0 following autoHandover.maxTokens (a
-  // positive value is a ceiling of at least that), so the handover is always written first. True when `result` crosses it.
-  rotateOver: function (result, cfg) {
-    if (!result || !isFinite(result.pct) || !cfg || !cfg.enabled) return false;
-    var pct = Math.max(ah.settings.num('auto_rotate.set_pct'), cfg.pct);
-    var tokens = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
-    if (typeof cfg.clampTokens === 'number' && tokens > cfg.clampTokens) tokens = cfg.clampTokens; // never above the compaction point (cb.fit)
-    var follow = cfg.maxTokens > 0 ? cfg.maxTokens : 0, maxTokens = tokens > 0 ? Math.max(tokens, follow) : follow;
-    return (result.pct >= pct && result.windowKnown !== false) || (maxTokens > 0 && used !== null && used >= maxTokens);
+  finishes: function (p) { return cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child; },
+  // `freshness(p, result, cfg)`: the one decision every surface adapter calls: {surface, action, via, cfg}. Under the point the action is
+  // none; from it on every surface gets the same sequence (handover first, then the context ends; never a compaction) and the action
+  // differs only by what the surface can do: rotate (the engine clears), finish (a child reports DONE), advise (the owner clears).
+  freshness: function (p, result, cfg) {
+    var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
+    var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
+    return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat ? a.rotate : a.advise, via: via, cfg: fit };
   },
-  // `freshness(p, result, cfg, stage)`: the one decision every surface adapter calls. `stage` is ctxbudget.fresh_stages.handover (the
-  // auto-handover threshold, cb.overThreshold) or .rotate (cb.rotateOver). {surface, action}: action none under the threshold; over it the
-  // same thresholds give every surface the same sequence (handover first, then the session ends; never a compaction, never reuse), and
-  // the action differs only by what the surface can do: a child finishes (reports DONE, a fresh workspace replaces it), the chat Primary
-  // is rotated (/clear by the auto_rotate job), any other main session is advised (nothing can clear it).
-  freshness: function (p, result, cfg, stage) {
-    var a = cb.c('ctxbudget.fresh_actions'), st = cb.c('ctxbudget.fresh_stages'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
-    // the one crossing point: the settings sized against the compaction point (cb.fit), then the handover or the rotation threshold
-    var fit = result && isFinite(result.pct) ? cb.fit(cfg, result, p) : cfg;
-    var via = stage === st.rotate ? (cb.rotateOver(result, fit) || null) : cb.overThreshold(result, fit);
-    var action = !via ? a.none : surface === s.child ? a.finish : surface === s.chat ? a.rotate : a.advise;
-    return { surface: surface, action: action, via: via, cfg: fit };
+  // This session's handover written since the order (`latch`), or null.
+  savedHandover: function (p, latch) {
+    if (!latch || latch.fired !== true) return null;
+    var h = cb.sessionHandover(p);
+    return h !== null && h.mtimeMs >= (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms') ? h : null;
+  },
+  // ---- the clear (GH #1442): what auto-rotate (Stop) and precompact-snapshot (PreCompact) write for the auto_rotate job ----
+  rotFile: function (prefixKey, id) { return cb.c('auto_rotate.dir') + '/' + cb.c(prefixKey) + id + cb.c('auto_rotate.file_ext'); },
+  // Ask the job to clear this chat and resume it from `file`. `wait` ms before the send, `running` the agents still at work. False when
+  // the request could not be written.
+  askClear: function (p, id, file, result, wait, running) {
+    var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
+    var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, notBefore: now + wait };
+    try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
+    ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
+    return true;
+  },
+  // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per working directory
+  // names it (handover-resume reads it on SessionStart(clear) and marks it used).
+  ownerClearRel: function (dir) { return cb.rotFile('auto_rotate.owner_prefix', ah.sha1(dir).slice(0, 16)); },
+  noteOwnerClear: function (p, file) {
+    var dir = cb.cwdOf(p);
+    if (dir === null) return;
+    try { ah.state.writeAtomic(cb.ownerClearRel(dir), JSON.stringify({ handoverPath: file, sessionId: String(p.session_id || ''), writtenAt: ah.clock.now() })); } catch (e) { ah.unable('auto-rotate:owner_marker'); }
+  },
+  // Why a session at its point was not cleared: counted, and kept for the doctor line.
+  declined: function (key) {
+    var word = cb.c('auto_rotate.outcomes')[key];
+    ah.metric(cb.c('auto_rotate.metric'), ['outcome', word]);
+    cb.atomic(cb.c('auto_rotate.dir') + '/' + cb.c('auto_rotate.declined_file'), { ts: ah.clock.now(), outcome: word });
+  },
+  // True once the ordered handover is written and the turn only has to end for the clear (GH #1442): the Stop checks that hold a turn for
+  // open tasks step aside, because the tasks go on in the next context. Never for a child that finishes: its own gate wants the DONE report.
+  clearing: function (p) {
+    if (!p || typeof p !== 'object' || ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return false;
+    var tag = cb.sessionTag(p);
+    return !!tag && ah.settings.bool('ctxbudget.set_ah_enabled') && cb.savedHandover(p, cb.readLatch(tag)) !== null && !cb.finishes(p);
   },
   // A shell word: bare when it holds only characters sh never treats specially, else in single quotes (nothing inside expands).
   shWord: function (w) { return /^[A-Za-z0-9_\-.\/:@%+=,]+$/.test(w) ? w : "'" + w.split("'").join("'\\''") + "'"; },
@@ -642,15 +684,6 @@ var cb = {
     var tp = p && typeof p.transcript_path === 'string' && p.transcript_path ? hookProc.open(p, p.transcript_path) : null, mt = tp ? ah.fs.mtimeMs(tp) : null;
     return mt === null || mt - ts > ah.cfgNum('auto_rotate.reading_slack_ms');
   },
-  // The percent of the compaction point a reading stands at (the compact window when the session states one, else the model window);
-  // null when the window is unknown. The hard ceiling (autoHandover.preToolBlockPct) is compared against it.
-  pointPct: function (result, fit) {
-    if (!result || result.windowKnown === false || !isFinite(result.max) || result.max <= 0) return null;
-    var used = typeof result.used === 'number' && isFinite(result.used) ? result.used : (isFinite(result.pct) ? (result.pct * result.max) / 100 : null);
-    if (used === null) return null;
-    var base = fit && typeof fit.compactTokens === 'number' && fit.compactTokens > 0 ? fit.compactTokens : result.max;
-    return (used / base) * 100;
-  },
   // ---- platform, handover paths ----
   codexPayload: function (p) {
     if (!p || typeof p !== 'object') return false;
@@ -661,7 +694,7 @@ var cb = {
   // A child workspace is never compacted or cleared (GH #1356): its reset words name the finish (report DONE, a fresh workspace replaces it).
   words: function (p) {
     var codex = cb.codexPayload(p), w = codex ? { skill: cb.c('ctxbudget.ah_skill_codex'), reset: cb.c('ctxbudget.ah_reset_codex') } : { skill: cb.c('ctxbudget.ah_skill_claude'), reset: cb.c('ctxbudget.ah_reset_claude') };
-    if (cb.childWorkspace()) w.reset = cb.c('ctxbudget.ah_reset_child');
+    if (cb.finishes(p)) w.reset = cb.c('ctxbudget.ah_reset_child');
     return w;
   },
   nextHandoverName: function (sessionDir) {
@@ -719,9 +752,7 @@ var cb = {
   backstopDue: function (cfg, latch, pct) {
     if (!cb.isArmed(cfg, latch) || !isFinite(pct)) return false;
     if (typeof latch.gateBackstopAt === 'number' && isFinite(latch.gateBackstopAt)) return false;
-    var eff = typeof cfg.budgetEffPct === 'number' ? cfg.budgetEffPct : cfg.gateBudgetPct, at = latch.handoverPct + eff;
-    if (typeof cfg.backstopCapPct === 'number') at = Math.min(at, Math.max(cfg.backstopCapPct, latch.handoverPct));
-    return pct > at;
+    return pct > latch.handoverPct + cfg.gateBudgetPct;
   },
   // `noteHandover`: the latch with the newest handover recorded, null when none is new.
   noteHandover: function (latch, p, pct, now) {
@@ -769,45 +800,31 @@ var cb = {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.refresh_what', { pct: Math.round(pct) }), instead: instead });
   },
   // ---- texts ----
-  compactCommand: function (hp, codex) { return codex ? cb.c('ctxbudget.ah_compact_codex') : cb.r('ctxbudget.ah_compact_claude', { path: hp || cb.c('ctxbudget.ah_compact_no_path') }); },
-  fire: function (result, via, p, maxTokens, hp, cfg) {
-    var codex = cb.codexPayload(p), w = cb.words(p), what;
-    if (via === cb.c('ctxbudget.ah_via_workspace')) {
-      // the workspace ceiling is a child's own (cfg.workspaceMaxTokens is 0 elsewhere): the child finish order (GH #1356)
-      var wsK = cfg && isFinite(cfg.workspaceMaxTokens) ? Math.round(cfg.workspaceMaxTokens / 1000) : 0;
-      return cb.childFire(cb.r('ctxbudget.ah_what_workspace', { usedK: Math.round((result.used || 0) / 1000), k: wsK }), p, hp);
-    }
-    if (via === cb.c('ctxbudget.ah_via_tokens')) {
-      var ceilingK = isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens / 1000) : null;
-      // a trigger derived from the compaction point (cb.fit) is not "your ceiling": its own text names the point
-      var derived = cfg && typeof cfg.clampTokens === 'number' && cfg.maxTokens === cfg.clampTokens;
-      if (derived) what = cb.r('ctxbudget.ah_what_tokens_point', { usedK: Math.round((result.used || 0) / 1000), k: ceilingK, point: Math.round(cfg.compactTokens / 1000), gap: Math.round(cb.n('ctxbudget.handover_gap_tokens') / 1000) });
-      else what = cb.r('ctxbudget.ah_what_tokens', { usedK: Math.round((result.used || 0) / 1000), ceiling: ceilingK != null ? cb.r('ctxbudget.ah_ceiling', { k: ceilingK }) : '' });
-    } else {
-      var label = '';
-      if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
-      what = cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
-    }
-    // GH #1356: a child workspace at the same threshold gets the finish order (handover, DONE, a fresh workspace), never compact advice
-    if (cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child) return cb.childFire(what, p, hp);
-    var step3 = codex ? cb.c('ctxbudget.ah_fire_step3_codex') : cb.r('ctxbudget.ah_fire_step3_claude', { cmd: cb.compactCommand(hp, codex) });
-    return text.message('warn', cb.c('ctxbudget.ah_guard'), {
-      what: what, why: cb.c('ctxbudget.ah_fire_why'),
-      instead: cb.r('ctxbudget.ah_fire_step1', { skill: w.skill }) + (hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '') + cb.c('ctxbudget.ah_fire_step2') + step3 + cb.r('ctxbudget.ah_fire_tail', { bloat: cb.c('ctxbudget.ah_bloat') }),
-    });
+  fire: function (result, via, p, cfg, hp) {
+    var codex = cb.codexPayload(p), w = cb.words(p), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p), used = cb.usedOf(result);
+    var k = function (n) { return Math.round((n || 0) / 1000); }, label = '';
+    if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
+    // the key that set the point is named, so a session (or its Primary) sees where to change it (GH #1427)
+    var what = cfg && cfg.pointTokens > 0 && used !== null
+      ? cb.r('ctxbudget.ah_what_point', { usedK: k(used), k: k(cfg.pointTokens), key: cb.c('ctxbudget.ah_point_keys')[via] || '', label: label })
+      : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
+    if (surface === s.child) return cb.childFire(what, p, hp);
+    var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
+    var end = surface === s.chat ? cb.c('ctxbudget.ah_fire_end_chat') : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: cb.r('ctxbudget.ah_fire_step1', { skill: w.skill, file: file }) + end });
   },
+  // The one line the owner gets where nothing can send the clear: the handover and the command to type.
+  clearLine: function (p, hp) { return cb.r('ctxbudget.ah_clear_line', { path: hp || cb.c('ctxbudget.ah_suffix_no_path'), clear: cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude') }); },
   milestone: function (pct, p) {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_nag_what', { pct: Math.round(pct) }), instead: cb.r('ctxbudget.ah_nag_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset }) });
   },
   soft: function (pct) {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_soft_what', { pct: Math.round(pct) }), why: cb.c('ctxbudget.ah_soft_why'), instead: cb.r('ctxbudget.ah_soft_instead', { bloat: cb.c('ctxbudget.ah_bloat') }) });
   },
-  // The window the budget is a percent of, and its token size: the compact window when the hook knows it, else the model window.
+  // The budget in percent of the model window and its token size.
   budgetLabel: function (cfg, max) {
-    var b = cfg.gateBudgetPct, base = typeof cfg.compactTokens === 'number' ? cfg.compactTokens : max;
-    var tokK = isFinite(base) && base > 0 ? Math.round((base * b) / 100 / 1000) : null;
-    var win = typeof cfg.compactTokens === 'number' ? cb.r('ctxbudget.ah_window_compact', { k: Math.round(cfg.compactTokens / 1000) }) : cb.c('ctxbudget.ah_window_model');
-    return cb.r('ctxbudget.ah_budget', { b: b, win: win, tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
+    var b = cfg.gateBudgetPct, tokK = isFinite(max) && max > 0 ? Math.round((max * b) / 100 / 1000) : null;
+    return cb.r('ctxbudget.ah_budget', { b: b, win: cb.c('ctxbudget.ah_window_model'), tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
   },
   gateDirective: function (result, latch, cfg, p) {
     var codex = cb.codexPayload(p), w = cb.words(p);
@@ -833,7 +850,7 @@ var cb = {
   // ---- the pause nag and the decisive prompt (hooks/auto-handover-pause-nag.js, hooks/lib/handover-freshness.js) ----
   pause: function (pct, p) {
     // a child workspace has no user to tell: its pause is the finish (GH #1356)
-    var instead = cb.childWorkspace() ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
+    var instead = cb.finishes(p) ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: instead });
   },
   // `relativeHandoverPath(payload, filePath)`: the path relative to the working directory when it lies under it.
@@ -843,13 +860,9 @@ var cb = {
     var rel = ah.path.relative(cwd, file);
     return rel && rel.indexOf('..') !== 0 ? rel : file;
   },
-  // `buildDecisiveSuffix(payload, handoverPath, freshness, taskComplete)`.
-  decisiveSuffix: function (p, path, fresh, complete) {
-    var clear = cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude'), shown = path || cb.c('ctxbudget.ah_suffix_no_path');
-    var line = function () { return cb.r(complete ? 'ctxbudget.ah_line_complete' : 'ctxbudget.ah_line_continue', { clear: clear, path: shown }); };
-    if (fresh === false) return cb.r('ctxbudget.ah_suffix_stale', { line: line() });
-    if (fresh === null) return cb.r('ctxbudget.ah_suffix_unknown', { path: shown });
-    return cb.r('ctxbudget.ah_suffix_fresh', { line: line() });
+  // The line the reply must end with when a handover file exists: fresh, stale (refresh first) or unknown.
+  decisiveSuffix: function (p, path, fresh) {
+    return cb.r(fresh === false ? 'ctxbudget.ah_suffix_stale' : 'ctxbudget.ah_suffix_fresh', { line: cb.clearLine(p, path) });
   },
   // The tool uses inside an entry (`collectToolUses`).
   toolUses: function (node, out) {
@@ -906,18 +919,6 @@ var cb = {
     if (!m) return null;
     var rest = t.slice(m.index + m[0].length), next = rest.search(new RegExp('^' + cb.c('ctxbudget.ah_heading_mark') + '\\s+', 'm'));
     return (next === -1 ? rest : rest.slice(0, next)).trim();
-  },
-  wholeWords: function (key) { return new RegExp('^(?:' + cb.c(key).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&'); }).join('|') + ')\\.?$', 'i'); },
-  // `isTaskCompleteFromFile(filePath)`: false on any read problem; a file over the read cap (a capped read shows another file) is not
-  // complete (counted).
-  taskComplete: function (file) {
-    var f = jx.read(file);
-    if (f.big) { cb.unsure('handover_big'); return false; }
-    if (f.absent || !f.text) return false;
-    var open = cb.extractSection(f.text, cb.c('ctxbudget.ah_heading_open'));
-    if (open !== null && cb.wholeWords('ctxbudget.ah_open_empty_words').test(open)) return true;
-    var next = cb.extractSection(f.text, cb.c('ctxbudget.ah_heading_next'));
-    return next !== null && cb.wholeWords('ctxbudget.ah_next_done_words').test(next);
   },
   // `hasOpenTasks(lines)`: true, false, or null when no task tool appeared in the tail.
   hasOpenTasks: function (lines) {
@@ -984,14 +985,13 @@ var cb = {
   },
   // `decisiveSuffixFor(payload, settings, lines)`: '' when off or without a handover file.
   decisiveSuffixFor: function (p, cfg, lines) {
-    // its /clear line never reaches a child workspace, which finishes instead (GH #1356)
-    if (!cfg.decisivePrompt || cb.childWorkspace()) return '';
+    // its /clear line is for the owner of a session nothing else can clear (GH #1356, #1442)
+    if (!cfg.decisivePrompt || cb.surface(p) !== cb.c('ctxbudget.fresh_surfaces').other) return '';
     var h = cb.sessionHandover(p);
     if (!h) return '';
     // Node's process.cwd() is the physical directory (getcwd resolves links, e.g. /tmp to /private/tmp)
     var dir = cb.cwdOf(p), fresh = cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir);
-    var complete = fresh === true ? cb.taskComplete(h.filePath) : false;
-    return cb.decisiveSuffix(p, cb.relativeHandoverPath(p, h.filePath), fresh, complete);
+    return cb.decisiveSuffix(p, cb.relativeHandoverPath(p, h.filePath), fresh);
   },
 };
 

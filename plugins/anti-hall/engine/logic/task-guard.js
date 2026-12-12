@@ -694,6 +694,7 @@ function tgEnforce(p, out) {
 }
 
 function decide(p) {
+  if (cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
   var r = tgDecideCore(p);
   if (r !== 'allow' && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1' || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return r;

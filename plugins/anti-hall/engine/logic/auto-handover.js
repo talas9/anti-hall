@@ -13,9 +13,9 @@ function ahOut(t) { return t === '' ? ahEmpty() : { exact: { code: 0, out: text.
 
 function ahConsultJev(p, cfg, result) {
   if (typeof p.prompt !== 'string' || !p.prompt.trim()) return;
-  var base = typeof cfg.compactTokens === 'number' ? cfg.compactTokens : result.max;
+  var base = result.max;
   var tokK = isFinite(base) && base > 0 ? text.render(ah.cfg('ctxbudget.ah_jev_tokens'), { k: Math.round((base * cfg.gateBudgetPct) / 100 / 1000) }) : '';
-  var win = typeof cfg.compactTokens === 'number' ? text.render(ah.cfg('ctxbudget.ah_window_compact'), { k: Math.round(cfg.compactTokens / 1000) }) : ah.cfg('ctxbudget.ah_window_model');
+  var win = ah.cfg('ctxbudget.ah_window_model');
   var spec = {
     id: ah.cfg('ctxbudget.ah_jev_id'),
     question: { type: 'noul', instructions: text.render(ah.cfg('ctxbudget.ah_jev_instructions'), { b: cfg.gateBudgetPct, win: win, tok: tokK }), criteria: [['true', ah.cfg('ctxbudget.ah_jev_true')], ['false', ah.cfg('ctxbudget.ah_jev_false')]] },
@@ -64,34 +64,38 @@ function decide(p) {
   if (!tag) return ahOut(hint);
   var latch = cb.readLatch(tag), fired = latch.fired === true, w = { latch: null, inferred: null }, out = '', jev = null;
   if (!cfg.enabled) {
-    if (fired) cb.writeLatch(tag, Object.assign({ fired: false }, latch.clampNotified === true ? { clampNotified: true } : {}));
+    if (fired) cb.writeLatch(tag, { fired: false });
     return ahOut(hint);
   }
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
   if (tp && hookProc.openKnown(p, tp) === null) ah.unable('auto-handover:relative_transcript');
   var result = cb.getContextPct(tp ? hookProc.open(p, tp) : tp, p.session_id, w);
   if (result && isFinite(result.pct)) {
-    // the one freshness decision (GH #1356): budgets and nag step sized against the compaction point, then the shared crossing
-    var fr = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover);
+    // the one freshness decision (GH #1356, #1442): the point of this session and its crossing
+    var fr = cb.freshness(p, result, cfg);
     cfg = fr.cfg;
     var now = ah.clock.now(), over = fr.via;
     if (!over) {
       if (fired || latch.softFired) w.latch = { fired: false, softFired: false };
-    } else if (fr.surface !== cb.c('ctxbudget.fresh_surfaces').child && cb.quiet(p)) {
-      // GH #958 (b): no stopping-point, /compact or /clear advice while the session must keep working; only the handover refresh.
-      // A child workspace is never quiet here (GH #1356): its finish order keeps the work going in a fresh workspace, where silence
-      // would let it run into the auto-compact.
-      var rf = cb.refreshNudge(p, latch, result.pct, now);
-      if (rf !== null) { out = rf; w.latch = Object.assign({}, latch, { lastRefreshAt: now }); }
     } else if (!fired) {
       if (over === 'pct-unknown-window') {
         if (latch.softFired !== true) { out = cb.soft(result.pct); w.latch = Object.assign({}, latch, { softFired: true, lastNagAt: now }); }
       } else {
         var hp = cb.expectedHandoverPath(p);
-        out = cb.fire(result, over, p, cfg.maxTokens, hp, cfg);
+        // open tasks and AFK never hold the order back (GH #1442): they go on in the next context
+        out = cb.fire(result, over, p, cfg, hp);
         ah.metric('auto_handover_fired', ['via', over]);
         w.latch = { fired: true, firedAt: now, firedPct: result.pct, firedVia: over, lastNagPct: result.pct, lastNagAt: now, softFired: false };
       }
+    } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
+      // ordered already: again until the handover is saved, then only what to do with this prompt (the clear follows the turn's end)
+      var saved = cb.savedHandover(p, latch), mark = cb.readObj(cb.rotFile('auto_rotate.marker_prefix', cb.ownChat()));
+      if (saved === null) out = cb.fire(result, over, p, cfg, cb.expectedHandoverPath(p));
+      else out = mark && mark.gaveUpAt !== undefined && mark.gaveUpAt >= latch.firedAt ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.c('ctxbudget.ah_chat_saved');
+    } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').other && cb.quiet(p)) {
+      // GH #958 (b): while the session must keep working, no repeated reminder after the order; only the handover refresh
+      var rf = cb.refreshNudge(p, latch, result.pct, now);
+      if (rf !== null) { out = rf; w.latch = Object.assign({}, latch, { lastRefreshAt: now }); }
     } else {
       var cur = latch, dirty = false, parts = [], backstop = false, housekeeping = cb.isHousekeeping(p.prompt, cfg.gateHousekeepingMarkers);
       if (cfg.gateNewWork && !housekeeping) {
@@ -124,15 +128,6 @@ function decide(p) {
       out = parts.join(cb.c('ctxbudget.ah_parts_sep'));
     }
   }
-  // a token setting cut to the handover point (cb.fit) is told once per session; the saved settings are never edited
-  var rotSet = Math.floor(ah.settings.num('auto_rotate.set_max_tokens')), cut = [];
-  if (cfg.clampedFrom) cut.push({ name: ah.cfg('ctxbudget.ah_clamp_name'), set: cfg.clampedFrom });
-  if (typeof cfg.clampTokens === 'number' && rotSet > cfg.clampTokens) cut.push({ name: ah.cfg('ctxbudget.ah_clamp_name_rotate'), set: rotSet });
-  if (cut.length > 0 && latch.clampNotified !== true) {
-    var notice = cut.map(function (c) { return cb.r('ctxbudget.ah_clamp_notice', { name: c.name, set: Math.round(c.set / 1000), eff: Math.round(cfg.clampTokens / 1000), point: Math.round(cfg.compactTokens / 1000), gap: Math.round(ah.cfgNum('ctxbudget.handover_gap_tokens') / 1000) }); }).join(cb.c('ctxbudget.ah_parts_sep'));
-    out = out === '' ? notice : out + cb.c('ctxbudget.ah_parts_sep') + notice;
-    w.latch = Object.assign({}, w.latch || latch, { clampNotified: true });
-  } else if (w.latch && latch.clampNotified === true && w.latch.clampNotified === undefined) w.latch = Object.assign({}, w.latch, { clampNotified: true });
   if (w.inferred) cb.writeInferred(w.inferred);
   if (w.latch) cb.writeLatch(tag, w.latch);
   if (jev) ahConsultJev(p, cfg, jev.result);

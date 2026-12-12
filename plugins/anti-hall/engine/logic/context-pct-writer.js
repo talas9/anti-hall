@@ -14,6 +14,11 @@
 
 function decide(p) {
   if (p === null || typeof p !== 'object') return 'allow';
+  // an auto-compact that ran is a defect (GH #1442): counted for main sessions and subagents, and kept for the doctor line
+  if (p.hook_event_name === ah.cfg('ctxbudget.pct_reset_event') && p.trigger === ah.cfg('codex_handover.trigger_auto')) {
+    ah.metric('auto_compact_total', ['outcome', 'ran']);
+    try { ah.state.appendFile(ah.cfg('auto_rotate.dir') + '/' + ah.cfg('auto_rotate.compacts_file'), JSON.stringify({ ts: ah.clock.now() }) + '\n'); } catch (e) { ah.unable('context-pct-writer:compacts_file'); }
+  }
   if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on')) return 'allow';
   if (ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; })) return 'allow'; // a subagent's turn: the main session's figure is not its own
   if (!ah.settings.bool('ctxbudget.set_ah_pct_hooks')) return 'allow';

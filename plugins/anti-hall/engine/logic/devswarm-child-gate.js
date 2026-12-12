@@ -720,6 +720,7 @@ function decide(p, opts, event) {
   }
   if (dgInertForChild('devswarm_gates.child_gate_setting', ah.cfg('devswarm_gates.child_gate_guard_name'))) return 'allow';
   if (event !== 'Stop') return 'allow'; // this gate answers Stop only
+  if (cb.clearing(p)) return 'allow'; // a lead the engine clears goes on in the next context (GH #1442)
   var root = jx.isObj(opts) && typeof opts.plugin_root === 'string' ? opts.plugin_root : ah.env.get(ah.cfg('env.plugin_root'));
   var l = dwLaunchersNative(root, true);
   if (l === null) { ah.unable('devswarm-child-gate:no_launchers', 'abandoned'); return 'allow'; } // no usable home or plugin root: no launcher can be named
