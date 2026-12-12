@@ -266,3 +266,54 @@ fn the_engine_advertises_the_routine_feature_words() {
     let features: Vec<&str> = v["features"].as_array().unwrap().iter().filter_map(|f| f.as_str()).collect();
     assert!(features.contains(&"routine_handoff") && features.contains(&"routine_allow_downgrade"), "{features:?}");
 }
+
+/// The legacy shell updater (`ah-update.sh`) takes `<state>/update.lock` and makes `<state>/update.tmp.<its pid>` under it, then runs the
+/// routine as its child: that scratch directory (and only one made under the lock) is its proof of holding the lock (#1423, #1428).
+/// `legacy` is the shell steps before the engine call; `$1` is the state directory, `$2` the engine, `$3` an empty build dir.
+fn legacy_updater(lab: &Path, steps: &str) -> (i32, String) {
+    let state = lab.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let from = lab.join("empty-build");
+    std::fs::create_dir_all(&from).unwrap();
+    let home = lab.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    // the engine is a CHILD of the shell, as the script's bounded runner makes it: its parent pid is the one the scratch name carries
+    let script = format!("{steps}\n\"$2\" update --from-local \"$3\" --yes\necho \"rc=$?\"");
+    let out = crate::common::engine_command("sh")
+        .args(["-c", &script, "legacy-updater"])
+        .arg(&state)
+        .arg(BIN)
+        .arg(&from)
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("AH_ENGINE_DIR", &state)
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .env("AH_DEPLOY_ROOTS", lab.join("no-roots"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let rc = all.lines().find_map(|l| l.strip_prefix("rc=")).and_then(|c| c.trim().parse().ok()).unwrap_or(-1);
+    (rc, all)
+}
+
+#[test]
+fn a_legacy_shell_updater_holds_the_lock_only_with_a_scratch_directory_made_under_it() {
+    let lock = setting("engine.toml", "updater.file_lock");
+    let tmp = setting("engine.toml", "updater.tmp_prefix");
+    // the lock first, then the scratch directory: the script's own order
+    let lab = ah_engine::testkit::TempDir::new("legacy-lock-ok");
+    let (rc, out) = legacy_updater(&lab.0, &format!("mkdir \"$1/{lock}\" && sleep 0.05 && mkdir \"$1/{tmp}$$\""));
+    assert_ne!(rc, 3, "a scratch directory made under the lock is its proof: {out}");
+    assert!(!out.contains("another update is running"), "{out}");
+    // a second updater took the first one's lock as stale: the first one's scratch directory predates the new lock, and its late
+    // writes into it move the directory's modification time past the lock's, which is no proof
+    let lab = ah_engine::testkit::TempDir::new("legacy-lock-taken-over");
+    let steps = format!("mkdir -p \"$1\" && mkdir \"$1/{tmp}$$\" && sleep 0.1 && mkdir \"$1/{lock}\" && sleep 0.1 && echo late > \"$1/{tmp}$$/late.out\"");
+    let (rc, out) = legacy_updater(&lab.0, &steps);
+    let born = std::fs::metadata(lab.0.join("state")).and_then(|m| m.created()).is_ok();
+    if born {
+        assert_eq!(rc, 3, "a scratch directory made before the lock proves nothing: {out}");
+        assert!(out.contains("another update is running"), "{out}");
+    }
+}
