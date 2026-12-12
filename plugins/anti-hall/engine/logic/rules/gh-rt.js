@@ -21,7 +21,7 @@ function ghPulls(a) {
   if (at < 0) return null;
   var pick = list[at], obj = pick !== null && typeof pick === 'object';
   var state = ghStr(pick, 'merged_at') !== '' ? 'merged' : (ghStr(pick, 'state') === 'open' ? 'open' : 'closed');
-  return { number: ghCount(pick, 'number'), state: state, base: obj && pick.base !== null && typeof pick.base === 'object' ? ghStr(pick.base, 'ref') : '', title: ghStr(pick, 'title'), draft: obj && pick.draft === true, url: ghStr(pick, 'html_url') };
+  return { number: ghCount(pick, 'number'), state: state, base: obj && pick.base !== null && typeof pick.base === 'object' ? ghStr(pick.base, 'ref') : '', title: ghStr(pick, 'title'), draft: obj && pick.draft === true, url: ghStr(pick, 'html_url'), head: obj && pick.head !== null && typeof pick.head === 'object' ? ghStr(pick.head, 'sha') : '' };
 }
 
 // One pull request: the mergeability.

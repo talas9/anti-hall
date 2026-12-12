@@ -6,6 +6,7 @@
 //! red or green, the pull request merged, changes requested). Every setting is in `github_rt.toml`.
 pub mod api;
 pub mod cfg;
+pub mod finished;
 pub mod parse;
 pub mod poll;
 pub mod ready;

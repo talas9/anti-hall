@@ -177,3 +177,106 @@ fn the_switch_turns_the_block_off() {
     assert!(!held(&v), "guards.workspaceNoReuse off still held: {v}");
     std::fs::remove_dir_all(&fx.h).ok();
 }
+
+// ---- Orca sends (Point 4 of the T-386 review): no mesh row; the poller's finished-checkout record and two list lookups decide ----
+
+/// The poller's record: the checkout `ws-1` finished at `head` (`<home>/.anti-hall/ah-engine/ghrt/finished.json`).
+fn write_finished(fx: &Fx, head: &str) {
+    let dir = format!("{}/.anti-hall/ah-engine/ghrt", fx.h);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ws = format!("{}/ws-1", fx.h);
+    std::fs::write(format!("{dir}/finished.json"), json!({ws: {"branch": "b", "head": head, "number": 7, "ts": 1}}).to_string()).unwrap();
+}
+
+/// A fake `orca` answering `agent list` (one chat of the checkout, in `state`) and `terminal list` (one handle of the checkout).
+fn fake_orca(fx: &Fx, state: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = format!("{}/ws-1", fx.h);
+    let wid = format!("repo-1::{ws}");
+    let agents = json!({"ok": true, "result": {"agents": [{"orcaSessionId": "chat-1", "kind": "chat", "state": state, "worktreeId": wid}]}});
+    let terms = json!({"ok": true, "result": {"terminals": [{"handle": "term_1", "worktreeId": wid, "worktreePath": ws}]}});
+    let p = format!("{}/orca", fx.h);
+    let body = format!("#!/bin/sh\ncase \"$1\" in\n  agent) cat <<'EOF1'\n{agents}\nEOF1\n;;\n  terminal) cat <<'EOF2'\n{terms}\nEOF2\n;;\n  *) exit 1;;\nesac\n");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+fn run_orca(fx: &Fx, cmd: &str, state: &str) -> String {
+    let bin = fake_orca(fx, state);
+    run_env(fx, cmd, &[("ORCA_CLI_COMMAND", bin.as_str()), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_AGENT_SESSION_ID", "primary-chat")])
+}
+
+fn wid(fx: &Fx) -> String {
+    format!("repo-1::{}/ws-1", fx.h)
+}
+
+#[test]
+fn an_orca_send_to_a_finished_workspace_is_held_by_chat_id_terminal_handle_and_worktree_id() {
+    let fx = fixture("orca-held");
+    write_finished(&fx, &fx.head);
+    let w = wid(&fx);
+    for cmd in [
+        "orca agent send orca_session_id:chat-1 \"do the next task\" --json".to_string(),
+        "orca agent send chat-1 \"do the next task\"".to_string(),
+        "orca agent send --id chat-1 --text 'do the next task'".to_string(),
+        "orca terminal send --terminal term_1 --text 'run the next task' --enter".to_string(),
+        "orca orchestration send --to term_1 --subject next --body-file -".to_string(),
+        format!("orca orchestration dispatch --to '{w}' --task t2"),
+        format!("orca terminal send --terminal '{w}' --text 'more work' --enter"),
+    ] {
+        let v = run_orca(&fx, &cmd, "done");
+        assert!(held(&v), "an Orca send to a finished workspace was not held ({cmd}): {v}");
+    }
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn every_allowed_orca_send_goes_through() {
+    let fx = fixture("orca-allow");
+    let w = wid(&fx);
+    let cmd = format!("orca orchestration send --to '{w}' --subject next --body-file -");
+    // nothing recorded: the poller has not seen the merge
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "a workspace with no finished record was held");
+    // finished at another commit than the checkout's: it moved on (review fixes)
+    write_finished(&fx, "0000000000000000000000000000000000000001");
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "a workspace whose HEAD moved was held");
+    // finished, agent waiting or blocked: the send is its answer
+    write_finished(&fx, &fx.head);
+    assert!(held(&run_orca(&fx, &cmd, "done")), "control: finished and done is held");
+    for state in ["waiting", "blocked"] {
+        assert!(!held(&run_orca(&fx, &cmd, state)), "a {state} agent's workspace was held");
+        assert!(!held(&run_orca(&fx, "orca agent send chat-1 'yes, go ahead'", state)), "an answer to a {state} agent was held");
+    }
+    // finished, a pending question from it: the send answers it
+    let mut primary = json!({"id": "primary-x", "worktreePath": fx.repo, "gates": {}, "pendingQuestions": [{"from": w, "ts": 1}]});
+    primary["sessionId"] = json!(null);
+    write_summary(&fx, &json!({"workspaces": {"primary-x": primary}}));
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "an answer to a pending question was held");
+    std::fs::remove_dir_all(format!("{}/.anti-hall/devswarm", fx.h)).ok();
+    // a short progress question
+    assert!(!held(&run_orca(&fx, "orca agent send chat-1 'are you done with the cleanup?'", "done")), "a short question was held");
+    assert!(held(&run_orca(&fx, "orca agent send chat-1 'now start the cleanup.'", "done")), "a statement was taken for a question");
+    // anything unknown: no such chat or handle, no Orca at all, a missing checkout
+    assert!(!held(&run_orca(&fx, "orca agent send chat-9 'new work'", "done")), "an unknown chat was held");
+    assert!(!held(&run_orca(&fx, "orca terminal send --terminal term_9 --text x --enter", "done")), "an unknown handle was held");
+    assert!(!held(&run(&fx, "orca agent send chat-1 'new work'")), "a send with no Orca to ask was held");
+    std::fs::remove_dir_all(format!("{}/ws-1", fx.h)).unwrap();
+    assert!(!held(&run_orca(&fx, &cmd, "done")), "a missing checkout was held");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+#[test]
+fn the_orca_hold_reads_the_same_on_both_hosts() {
+    use ah_engine::dispatch::table as t;
+    for host in ["claude", "codex"] {
+        assert!(t::entries(host, "PreToolUse").iter().any(|e| e.id == "workspace-reuse-guard"), "{host}: the guard is wired");
+    }
+    // the check answers one payload shape for both hosts (a Bash tool call with a `command`), so one run covers each
+    let fx = fixture("orca-hosts");
+    write_finished(&fx, &fx.head);
+    let w = wid(&fx);
+    let v = run_orca(&fx, &format!("orca orchestration send --to '{w}' --subject s"), "done");
+    assert!(held(&v) && v.contains("close it"), "{v}");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
