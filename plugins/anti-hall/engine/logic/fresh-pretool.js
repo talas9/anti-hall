@@ -178,7 +178,7 @@ function fpBlock(p, cfg, tag, latch) {
   if (!result) return 'allow';
   var fit = cb.fit(cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
-  var child = cb.finishes(p), chat = cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').chat, wt = cb.c('ctxbudget.fresh_block_write_tools');
+  var child = cb.finishes(p), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.expectedHandoverPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);

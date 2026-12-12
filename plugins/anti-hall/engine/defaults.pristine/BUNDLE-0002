@@ -516,7 +516,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	71643	9d8e23b1f941247654657459bee85ffd24cbc225e00029fdef838f8e75722eea
+ctxbudget.toml	72675	bccfb12f30c6f0a5254fbb1b823607a527cee584ca2ee0a57c5208392fbc238f
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -876,6 +876,10 @@ value = "the /anti-hall:handover skill"
 doc = "How the owner of a Claude session ends its context."
 value = "type /clear (the work goes on from the handover)"
 
+[ctxbudget.ah_reset_orca]
+doc = "How the owner of an Orca chat ends its context (never /clear: ctxbudget.ah_new_chat_line)."
+value = "open a new chat in this workspace with the prompt \"Continue from the handover\" and close this one"
+
 [ctxbudget.ah_skill_codex]
 doc = "How the Codex texts name the handover skill."
 value = "the anti-hall-handover skill (pick it with /skills if it is not already loaded)"
@@ -1027,9 +1031,17 @@ value = "📝 Handover saved: {path}. Type {clear} now: the work goes on from it
 doc = "Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears."
 value = "💡 anti-hall · auto-handover: the handover is saved and this session is cleared when the turn ends. Do now: add this request to the handover (its next action), say so in one line and end your turn; the next context does it."
 
+[ctxbudget.ah_chat_owner]
+doc = "Added to a prompt that arrives after the handover of an Orca chat only its owner can move on. Placeholder: {line} (ctxbudget.ah_new_chat_line)."
+value = "💡 anti-hall · auto-handover: the handover is saved and this chat has no room left. Do now: add this request to the handover (its next action), then end your reply with exactly this line: {line}"
+
 [ctxbudget.ah_chat_gave_up]
 doc = "Added to a prompt on a session whose clear failed for good. Placeholder: {line} (ctxbudget.ah_clear_line)."
 value = "⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this request to the handover, then end your reply with exactly this line: {line}"
+
+[ctxbudget.ah_new_chat_line]
+doc = "The one line the owner of an Orca chat gets: `/clear` freezes a chat in Orca (seen on 1.4.308: the chat stays busy and later messages stay queued), so the work goes on in a new chat. Placeholder: {path} (the handover)."
+value = "📝 Handover saved: {path}. Open a new chat in this workspace with the prompt \"Continue from the handover at {path}\", then close this one."
 
 [ctxbudget.ah_fire_main_file]
 doc = "The clause naming the expected main handover file ({path})."

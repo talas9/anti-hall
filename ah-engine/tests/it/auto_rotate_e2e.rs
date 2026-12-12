@@ -68,6 +68,8 @@ struct Env {
     dir: PathBuf,
     repo: PathBuf,
     surface: Surface,
+    /// Whether the engine may send `/clear` (off as shipped: an_orca_chat_is_never_cleared).
+    clear: bool,
     /// The plugin root the engine reads (a scratch copy whose Orca CLI is the fake, for the Orca surfaces of the freshness table).
     root: PathBuf,
 }
@@ -93,7 +95,7 @@ impl Env {
         )
         .unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let e = Env { dir, repo, surface: Surface::ChatPrimary, root };
+        let e = Env { dir, repo, surface: Surface::ChatPrimary, clear: true, root };
         e.fake_orca(None);
         e.session(brk);
         e
@@ -242,6 +244,7 @@ esac
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
+            .env("AH_ENGINE_AUTO_ROTATE_CLEAR_CHAT", if self.clear { "1" } else { "0" })
             .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
@@ -318,6 +321,29 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
     assert_eq!(e.sends().len(), 1);
     let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.rot_dir().join(format!("marker-{ID}.json"))).unwrap()).unwrap();
     assert_eq!((marker["chatId"].as_str(), marker["status"].as_str()), (Some(ID), Some("sent")));
+}
+
+/// As shipped no `/clear` ever reaches a live Orca chat (it freezes there), whatever the owner's switch says: no request, a request of an
+/// older version is dropped, and the owner is told to open a new chat.
+#[test]
+fn an_orca_chat_is_never_cleared() {
+    let mut e = Env::on("never-clear", Surface::ChatPrimary);
+    e.clear = false;
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a request was written");
+    let said = e.prompt();
+    assert!(said.contains("Open a new chat in this workspace") && !said.contains("/clear"), "{said}");
+    e.unfire();
+    let fire = e.prompt();
+    assert!(fire.contains("Open a new chat in this workspace") && !fire.contains("/clear"), "{fire}");
+    e.session(Break::None);
+    e.clear = true; // what an older version left behind
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    e.clear = false;
+    let out = e.job(Break::None);
+    assert!(out.contains("clear_off"), "{out}");
+    assert!(e.sends().is_empty(), "{:?}", e.sends());
 }
 
 #[test]

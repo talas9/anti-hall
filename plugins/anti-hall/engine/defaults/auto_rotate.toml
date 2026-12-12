@@ -34,6 +34,13 @@ min = 0
 doc = "The autoRotate.enabled setting: once a session at its context point has saved its handover and ended its turn, clear it and let it go on from the handover. Default ON. Acts on a Claude chat of the Orca surface, main session or workspace lead; every other session gets the one command for its owner."
 value = { section = "autoRotate", key = "enabled", kind = "bool", env = "ANTIHALL_AUTO_ROTATE", aliases = [], option = "", manifest_default = "true", default = true }
 
+[auto_rotate.clear_chat]
+doc = "Whether (1) or not (0) a method that types `/clear` (auto_rotate.methods, typed = 1) may be used on a live Orca chat. Keep it 0: `agent send` delivers it as plain text and the chat freezes in Orca (seen on 1.4.308, stablyai/orca#62332: it stays busy and later messages stay queued). At 0 no request is written, one already written is dropped (outcome clear_off), and the owner is told to open a new chat instead. Not a user setting on purpose."
+value = 0
+env = "AH_ENGINE_AUTO_ROTATE_CLEAR_CHAT"
+min = 0
+max = 1
+
 [auto_rotate.set_delay_ms]
 doc = "The autoRotate.delayMs setting: how long after the Stop hook the clear may be sent, so it never lands inside a turn."
 value = { section = "autoRotate", key = "delayMs", kind = "num", env = "", aliases = [], option = "", manifest_default = "15000", default = 15000, min = 1000 }
@@ -88,13 +95,13 @@ value = { session = "ORCA_AGENT_SESSION_ID", structured = "ORCA_STRUCTURED_SESSI
 doc = "The harness op that lists agents (read)."
 value = "agent.list"
 
-[auto_rotate.op_clear]
-doc = "The harness op that clears a chat (soft write; argv in harness/orca.toml)."
-value = "session.clear"
+[auto_rotate.method]
+doc = "How the job ends the old context: one row name of auto_rotate.methods. `owner`: the engine only tells the owner what to do."
+value = "typed_clear"
 
-[auto_rotate.auto_kind]
-doc = "The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml)."
-value = "rotate"
+[auto_rotate.methods]
+doc = "The ways a session's context can be ended, by name. op: the harness op the job runs on the chat (argv in harness/orca.toml; empty: none, the owner does it); kind: its automatic-caller kind (the `auto` word on the op's row of harness_ops.toml); typed: 1 when the op types `/clear` into the chat as a message, which auto_rotate.clear_chat blocks. A clear command of Orca's own (stablyai/orca#62332) is plugged in here: one op, one row with typed = 0, and auto_rotate.method."
+value = { owner = { op = "", kind = "", typed = 0 }, typed_clear = { op = "session.clear", kind = "rotate", typed = 1 } }
 
 [auto_rotate.op_id_arg]
 doc = "The placeholder of the harness ops that takes the session id."
@@ -293,7 +300,7 @@ value = "auto_rotate_total"
 
 [auto_rotate.outcomes]
 doc = "The outcome words of the ledger, the metric label and the event log."
-value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resumed = "resumed", resume_failed = "resume_failed", gave_up = "gave_up", child_finish = "child_finish" }
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resumed = "resumed", resume_failed = "resume_failed", gave_up = "gave_up", child_finish = "child_finish" }
 
 [auto_rotate.near_miss_metric]
 doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
@@ -369,7 +376,7 @@ value = "auto-rotate"
 
 [auto_rotate.doctor_off]
 doc = "Doctor text when the switch is off."
-value = "off (autoRotate.enabled is false: a session at its context point waits for its owner to type /clear)"
+value = "off (autoRotate.enabled is false: a session at its context point waits for its owner to start the next context)"
 
 [auto_rotate.doctor_on]
 doc = "Doctor text when the switch is on. Placeholders: {pct} and {tokens} (the settings the context point comes from), {last}, {declined}."
@@ -393,7 +400,7 @@ value = "{n} auto-compact(s) ran in the last day; none should (autoHandover.refu
 
 [auto_rotate.doctor_gave_up]
 doc = "Doctor warning when the newest clear was given up."
-value = "the last automatic clear failed for good: type /clear in that chat, the work goes on from its handover"
+value = "the last automatic clear failed for good: open a new chat there with the prompt \"Continue from the handover\""
 
 # ---- the acting-feature log (actions.toml) ------------------------------------------------------------------------------
 

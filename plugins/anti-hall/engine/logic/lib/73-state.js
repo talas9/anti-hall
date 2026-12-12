@@ -588,14 +588,19 @@ var cb = {
     var id = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
     return id !== null && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? id : null;
   },
-  // Whether the engine can clear this session itself: a Claude chat of the Orca surface with auto-rotate on.
-  canClear: function (p) { return !cb.codexPayload(p) && cb.ownChat() !== null && ah.settings.bool('auto_rotate.set_enabled'); },
+  // Whether this is a Claude chat of the Orca surface. It is never sent `/clear`, by the engine or by its owner: the chat freezes in Orca.
+  orcaChat: function (p) { return !cb.codexPayload(p) && cb.ownChat() !== null; },
+  // Whether the selected method (auto_rotate.method) ends a chat's context without its owner: it has an op, and one that types `/clear`
+  // is let through (auto_rotate.clear_chat).
+  rotates: function () { var m = cb.c('auto_rotate.methods')[cb.c('auto_rotate.method')]; return !!m && m.op !== '' && (m.typed !== 1 || cb.n('auto_rotate.clear_chat') === 1); },
+  // Whether the engine can end this session's context itself: such a chat, with auto-rotate on and a way to do it (cb.rotates).
+  canClear: function (p) { return cb.orcaChat(p) && ah.settings.bool('auto_rotate.set_enabled') && cb.rotates(); },
   // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
-  // `child` for a child workspace nothing can clear (it finishes and a fresh one continues), `other` for any other main session (a
-  // terminal, Codex, auto-rotate off: its owner types the one command).
+  // or an Orca chat only its owner can move on; `child` for a child workspace nothing can clear (it finishes and a fresh one continues),
+  // `other` for any other main session (a terminal, Codex: its owner types the one command).
   surface: function (p) {
     var s = cb.c('ctxbudget.fresh_surfaces');
-    return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : s.other;
+    return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : cb.orcaChat(p) ? s.chat : s.other;
   },
   finishes: function (p) { return cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').child; },
   // `freshness(p, result, cfg)`: the one decision every surface adapter calls: {surface, action, via, cfg}. Under the point the action is
@@ -604,7 +609,7 @@ var cb = {
   freshness: function (p, result, cfg) {
     var a = cb.c('ctxbudget.fresh_actions'), s = cb.c('ctxbudget.fresh_surfaces'), surface = cb.surface(p);
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
-    return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat ? a.rotate : a.advise, via: via, cfg: fit };
+    return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
   },
   // This session's handover written since the order (`latch`), or null.
   savedHandover: function (p, latch) {
@@ -695,6 +700,7 @@ var cb = {
   words: function (p) {
     var codex = cb.codexPayload(p), w = codex ? { skill: cb.c('ctxbudget.ah_skill_codex'), reset: cb.c('ctxbudget.ah_reset_codex') } : { skill: cb.c('ctxbudget.ah_skill_claude'), reset: cb.c('ctxbudget.ah_reset_claude') };
     if (cb.finishes(p)) w.reset = cb.c('ctxbudget.ah_reset_child');
+    else if (cb.orcaChat(p)) w.reset = cb.c('ctxbudget.ah_reset_orca');
     return w;
   },
   nextHandoverName: function (sessionDir) {
@@ -810,11 +816,12 @@ var cb = {
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
     var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat ? cb.c('ctxbudget.ah_fire_end_chat') : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var end = surface === s.chat && cb.canClear(p) ? cb.c('ctxbudget.ah_fire_end_chat') : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: cb.r('ctxbudget.ah_fire_step1', { skill: w.skill, file: file }) + end });
   },
   // The one line the owner gets where nothing can send the clear: the handover and the command to type.
-  clearLine: function (p, hp) { return cb.r('ctxbudget.ah_clear_line', { path: hp || cb.c('ctxbudget.ah_suffix_no_path'), clear: cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude') }); },
+  // An Orca chat is told to go on in a new chat, never to type /clear.
+  clearLine: function (p, hp) { return cb.r(cb.orcaChat(p) ? 'ctxbudget.ah_new_chat_line' : 'ctxbudget.ah_clear_line', { path: hp || cb.c('ctxbudget.ah_suffix_no_path'), clear: cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude') }); },
   milestone: function (pct, p) {
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_nag_what', { pct: Math.round(pct) }), instead: cb.r('ctxbudget.ah_nag_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset }) });
   },
