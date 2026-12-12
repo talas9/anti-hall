@@ -72,7 +72,8 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
     let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
-    let Some(out) = run(&home, env.now_ms, enabled, verify_ms, max_per_hour, &base) else {
+    let clear = can_clear();
+    let Some(out) = run(&home, env.now_ms, enabled, clear, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
             println!("{}", json!({"busy": true, "detail": busy}));
@@ -92,9 +93,19 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     0
 }
 
+/// The row of `auto_rotate.methods` that `auto_rotate.method` names: how the job ends a context.
+fn method() -> Option<&'static defaults::V> {
+    defaults::raw("auto_rotate.methods").get(defaults::text("auto_rotate.method"))
+}
+
+/// Whether that method may run on a live chat: it has an op, and one that types `/clear` is let through (`auto_rotate.clear_chat`).
+fn can_clear() -> bool {
+    method().is_some_and(|m| !m.str_field("op").is_empty() && (m.get("typed").and_then(defaults::V::as_integer) != Some(1) || defaults::num("auto_rotate.clear_chat") == 1))
+}
+
 /// Handle every due request and every unconfirmed send once, under the run lock. `None` when another run holds the lock.
-/// `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
-pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
+/// `clear`: whether the selected method may run on a live chat ([`can_clear`]). `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
+pub fn run(home: &Path, now_ms: u64, enabled: bool, clear: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
     let dir = dir_of(home);
     crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: the lock and record writes below fail and say so
     let held = nodelock::acquire(&dir.join(defaults::text("auto_rotate.lock_file")).to_string_lossy(), lock_params())?;
@@ -111,7 +122,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour
         if (now_ms as f64) < due {
             continue;
         }
-        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
+        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, clear, max_per_hour, base_env, &mut handled, &handled_path);
         // a full hour waits for its turn and costs no attempt: the request stands
         if done.outcome == outcome("skipped_cap") {
             if reschedule(&path, at, now_ms, false) {
@@ -135,7 +146,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour
             out.extend(again(&dir, &id, &path, at, now_ms, &mut handled));
         }
     }
-    if enabled {
+    if enabled && clear {
         out.extend(resume(&dir, now_ms, base_env));
     }
     crate::discard::harmless(write_file(&handled_path, &Value::Object(handled).to_string())); // keep: an unwritten record only repeats a skipped request
@@ -288,6 +299,7 @@ fn handle(
     at: f64,
     now_ms: u64,
     enabled: bool,
+    clear: bool,
     max_per_hour: u64,
     base_env: &HashMap<String, String>,
     handled: &mut Map<String, Value>,
@@ -296,6 +308,10 @@ fn handle(
     let done = |key: &str, detail: String| Done { id: id.to_string(), outcome: outcome(key), detail };
     if !enabled {
         return done("off", String::new());
+    }
+    // `/clear` freezes a live Orca chat: nothing is sent, whatever the request or the owner's switch says
+    if !clear {
+        return done("clear_off", String::new());
     }
     // counted from when it was due: a request may wait for a running agent or for its next attempt
     let due = req.get("notBefore").and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(at, |d| d.max(at));
@@ -370,12 +386,13 @@ fn handle(
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("cancelled", String::new());
     }
+    let Some(way) = method() else { return done("clear_off", String::new()) };
     let sent = op_full(
-        defaults::text("auto_rotate.op_clear"),
+        way.str_field("op"),
         &[(defaults::text("auto_rotate.op_id_arg"), chat_target(id).as_str())],
         &env,
         None,
-        Caller::Automatic(defaults::text("auto_rotate.auto_kind").to_string()),
+        Caller::Automatic(way.str_field("kind").to_string()),
     );
     let doubt = in_doubt(&sent);
     if sent.call.ok || doubt {

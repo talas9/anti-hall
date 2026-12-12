@@ -215,6 +215,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_ACK_TIMEOUT_MS` | `storage.ack_timeout_ms` | How long a request waits for its write to commit before it is answered with an error (the client then retries or spools; the write id makes a late commit harmless); kept below client.ctl_timeout_ms so the client hears the error. |
 | `AH_ENGINE_AGENT_TICK_MS` | `schedule.agent_tick_ms` | Interval of the agent_tick job; 0 turns the tracker's ticks off. |
 | `AH_ENGINE_ALLOCATOR` |  | Selects the daemon's allocator: jemalloc (default) or system. The client sets it from `diagnostics.allocator` on the daemon it spawns, unless it is already set; the daemon reads it before its first allocation. Environment variable the client sets on the daemon it spawns to select the allocator (the daemon reads it before its first allocation). An existing value in the client's own environment wins. |
+| `AH_ENGINE_AUTO_ROTATE_CLEAR_CHAT` | `auto_rotate.clear_chat` | Whether (1) or not (0) a method that types `/clear` (auto_rotate.methods, typed = 1) may be used on a live Orca chat. Keep it 0: `agent send` delivers it as plain text and the chat freezes in Orca (seen on 1.4.308, stablyai/orca#62332: it stays busy and later messages stay queued). At 0 no request is written, one already written is dropped (outcome clear_off), and the owner is told to open a new chat instead. Not a user setting on purpose. |
 | `AH_ENGINE_AUTO_ROTATE_MS` | `auto_rotate.tick_ms` | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `AH_ENGINE_AUTO_UPDATE` |  | Read by `ah-hook update --auto`: off, stable or dev overrides the `engine.autoUpdate` setting for one run. |
 | `AH_ENGINE_BACKUP_MS` | `schedule.backup_ms` | Interval of the backup job (D27); 0 (the default) turns it off. |
@@ -3896,7 +3897,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_backstop_instead` | `refresh the handover with {skill}.` |  |  | The backstop's instructions; {skill} the handover skill, {reset} the reset commands. |
 | `ctxbudget.ah_backstop_what` | `context is ~{pct}%, past the post-handover budget.` |  |  | The backstop's first line; {pct} context percent, {b} budget, {hp} handover percent. |
 | `ctxbudget.ah_bloat` | `The larger the context, the less efficient and the more error-prone the model.` |  |  | Why a large context is ended. |
-| `ctxbudget.ah_block_instead` | `allowed now: reading ({reads}); {free}; writing the handover {file} and the s...` |  |  | What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {next}. |
+| `ctxbudget.ah_block_instead` | `allowed now: reading ({reads}); {free}; writing the handover {file} and the s...` |  |  | What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {report} (ctxbudget.fresh_block_report_text), {next}. |
 | `ctxbudget.ah_block_next_chat` | `end your turn: the session is cleared and goes on from the handover by itself.` |  |  | The last step where the engine clears the session. |
 | `ctxbudget.ah_block_next_child` | `run the done command `{done}` and stop.` |  |  | The last step of a child workspace nothing can clear. Placeholder: {done}. |
 | `ctxbudget.ah_block_next_owner` | `end your reply with exactly this line: {line}` |  |  | The last step where only the owner can clear. Placeholder: {line} (ctxbudget.ah_clear_line). |
@@ -3906,6 +3907,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_budget` | `~{b}% of the {win}{tok}` |  |  | The budget label of the gate; {b} is the budget percent, {win} the window it is a percent of, {tok} the token clause. |
 | `ctxbudget.ah_budget_tokens` | ` (~{k}K tokens)` |  |  | The token clause of the budget label; {k} is the budget in thousands of tokens. |
 | `ctxbudget.ah_chat_gave_up` | `⚠️ anti-hall · auto-handover: the automatic clear failed. Do now: add this re...` |  |  | Added to a prompt on a session whose clear failed for good. Placeholder: {line} (ctxbudget.ah_clear_line). |
+| `ctxbudget.ah_chat_owner` | `💡 anti-hall · auto-handover: the handover is saved and this chat has no room ...` |  |  | Added to a prompt that arrives after the handover of an Orca chat only its owner can move on. Placeholder: {line} (ctxbudget.ah_new_chat_line). |
 | `ctxbudget.ah_chat_saved` | `💡 anti-hall · auto-handover: the handover is saved and this session is cleare...` |  |  | Added to a prompt that arrives between the saved handover and the clear, on a session the engine clears. |
 | `ctxbudget.ah_child_done_cmd` | `{bin} {verb} done --summary "handover: <path>"` |  |  | GH #1356: the command a child runs to report DONE (the engine's done verb: sets its done gate and messages the Primary); {bin} is the shell-quoted engine binary (devswarm_role.engine_bin), {verb} the mesh verb (devswarm_role.engine_verb). |
 | `ctxbudget.ah_child_done_prefix` | `{bin} {verb} done` |  |  | GH #1356 slice 2: the start of the done command a child past its hard ceiling may still run (ctxbudget.ah_child_done_cmd without its summary); {bin} is the shell-quoted engine binary, {verb} the mesh verb. The command must be it alone or it followed by arguments, and hold nothing of ctxbudget.fresh_block_chain_re outside quotes. |
@@ -3947,6 +3949,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_mtime_slack_ms` | `2000` |  | ms | How much older than the fire a handover file may be and still count as this arm's handover. |
 | `ctxbudget.ah_nag_instead` | `remind the user to {reset}.` |  |  | The milestone nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
 | `ctxbudget.ah_nag_what` | `context is now ~{pct}% (handover already saved earlier this session).` |  |  | The milestone nag's first line; {pct} is the rounded percent. |
+| `ctxbudget.ah_new_chat_line` | `📝 Handover saved: {path}. Open a new chat in this workspace with the prompt "...` |  |  | The one line the owner of an Orca chat gets: `/clear` freezes a chat in Orca (seen on 1.4.308: the chat stays busy and later messages stay queued), so the work goes on in a new chat. Placeholder: {path} (the handover). |
 | `ctxbudget.ah_open_statuses` | `pending, in_progress` |  |  | The task statuses that count as open work and hold back the pause nag. |
 | `ctxbudget.ah_parts_sep` | `\n\n` |  |  | What joins the parts of one auto-handover context (backstop, gate, nag). |
 | `ctxbudget.ah_pause_instead` | `tell the user to {reset}.` |  |  | The pause nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
@@ -3956,6 +3959,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_reset_child` | `write the handover, report DONE to the Primary and end this workspace (a fres...` |  |  | GH #1356: how the texts of a child workspace name the reset (its milestone nag, gate and backstop): the finish, never a compaction or clear. |
 | `ctxbudget.ah_reset_claude` | `type /clear (the work goes on from the handover)` |  |  | How the owner of a Claude session ends its context. |
 | `ctxbudget.ah_reset_codex` | `type /clear (the work goes on from the handover)` |  |  | How the owner of a Codex session ends its context. |
+| `ctxbudget.ah_reset_orca` | `open a new chat in this workspace with the prompt "Continue from the handover...` |  |  | How the owner of an Orca chat ends its context (never /clear: ctxbudget.ah_new_chat_line). |
 | `ctxbudget.ah_skill_claude` | `the /anti-hall:handover skill` |  |  | How the Claude texts name the handover skill. |
 | `ctxbudget.ah_skill_codex` | `the anti-hall-handover skill (pick it with /skills if it is not already loaded)` |  |  | How the Codex texts name the handover skill. |
 | `ctxbudget.ah_soft_instead` | `offer to save a handover.` |  |  | The soft advisory's instructions; {bloat} the bloat sentence. |
@@ -4007,11 +4011,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_actions` | `4 entries` |  |  | GH #1356: the action words of the shared freshness decision. none: under the threshold. Over it every surface writes its handover first; then finish: a child reports DONE and ends (a fresh workspace replaces it, never compacted or reused); rotate: the chat Primary is cleared by the auto_rotate job; advise: the handover advice stands (the surface has no actor that can clear it). |
 | `ctxbudget.fresh_block_abbrev` | `2 entries` |  |  | GH #1356 slice 2: git and GNU tools take a long option by any unambiguous start of it, so past the hard ceiling a long option word (up to its =) with at least min letters after -- that starts a denied option of ctxbudget.fresh_block_shell_deny is that option (git push --forc, git commit --amen); exact lists whole options that merely start a denied one (git diff --text, not --textconv). |
 | `ctxbudget.fresh_block_chain_re` | `[;&\|`<>()\n]\|\$\{` |  |  | GH #1356 slice 2: what makes a shell command more than one command (a chain, a pipe, a background job, a substitution, a redirection, a subshell, a second line; the Bash tool runs the user's shell, zsh on macOS, so also zsh's =(...) and glob qualifiers such as *(e:...:), both refused with every unquoted parenthesis, and ${...} parameter flags), tested with its quoted text taken out (a double-quoted $( ${ or ` is kept): such a command is refused past the hard ceiling. |
+| `ctxbudget.fresh_block_dir_flag` | `2 entries` |  |  | GH #1442: the option that names the folder a command works in (`git -C <folder> commit`): past the hard stop it is read as if it were not there, because a subagent cannot change its folder. |
 | `ctxbudget.fresh_block_free_tools` | `9 items` |  |  | GH #1356 slice 2: the other tools a session past its hard stop may still call: its skills (the handover skill), the task list, and looking at or stopping its own background work. |
 | `ctxbudget.fresh_block_path_bad_re` | `(^\|/)\.\.(/\|$)` |  |  | GH #1356 slice 2: a path that is refused even inside the handovers folder: one with a parent-directory step (it could leave the folder). |
 | `ctxbudget.fresh_block_path_re` | `(^\|/)\.anti-hall/(handovers/([^/]+/{sid}/\|INDEX\.md$)\|(progress\|history)/)` |  |  | GH #1356 slice 2: a path a session past its hard stop may still write: its own handovers folder (any date; {sid} is the sanitized session id), the handover index, and the session's progress and history notes. |
 | `ctxbudget.fresh_block_read_tools` | `Read, Grep, Glob` |  |  | GH #1356 slice 2: the read-only tools a child past its hard ceiling may still call (Claude names; Codex reads through its shell: ctxbudget.fresh_block_shell_allow). |
 | `ctxbudget.fresh_block_refspec` | `2 entries` |  |  | GH #1356 slice 2: the push refspecs refused past the hard ceiling: after cmd (a word of ctxbudget.fresh_block_shell_allow), a word that starts with one of prefixes (+ forces the branch it names, a leading : deletes it). No remote name starts with either, so every word after cmd is checked. |
+| `ctxbudget.fresh_block_report_ext` | `.reports` |  |  | GH #1442: file name end of the small count of reports sent past the hard stop, beside the latch: {at, n}. |
+| `ctxbudget.fresh_block_report_max` | `3` |  |  | GH #1442: how many reports one crossing allows: one is meant, the others are for a send that failed. |
+| `ctxbudget.fresh_block_report_shell` | `{bin} mesh send, ~/.anti-hall/ah-engine/bin/ah-engine mesh send, $HOME/.anti-...` |  |  | GH #1442: the shell commands that report to the parent past the hard stop: the command's first words must be one of these, unchained (ctxbudget.fresh_block_chain_re). {bin} is the engine binary. |
+| `ctxbudget.fresh_block_report_text` | `one report to your parent (SendMessage, `orca orchestration send` or `reply`,...` |  |  | GH #1442: how the hard stop names the report it allows. |
+| `ctxbudget.fresh_block_report_tools` | `SendMessage` |  |  | GH #1442: the message tools a session past its hard stop (and a subagent at the point) may still use to report to its parent, ctxbudget.fresh_block_report_max times. |
 | `ctxbudget.fresh_block_sed` | `5 entries` |  |  | GH #1356 slice 2: sed past the hard ceiling fails closed (sed can write a file or run a program in too many forms to deny one by one): cmd the program; it runs only with options of allow_opts (every one of require_opts present) followed by exactly one script word matching allow_script_re (a read-only print of a line or line range), then file words; any other option, an option after the script, or an expansion anywhere in the command outside single quotes (expand_re, on the command with its quoted text taken out) is refused. |
 | `ctxbudget.fresh_block_shell_allow` | `15 items` |  |  | GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows. |
 | `ctxbudget.fresh_block_shell_deny` | `3 entries` |  |  | GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, (a one-letter option) a cluster of short options holding its letter, or (a long option) its abbreviation (ctxbudget.fresh_block_abbrev). |
@@ -4076,8 +4086,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.pct_reset_event` | `PostCompact` |  |  | The hook event after which the hook writer drops its stored context figure (a marker with no percent): right after a compaction the transcript's newest usage row is still the pre-compact one. |
 | `ctxbudget.pct_source_hook` | `hook` |  |  | The value of ctxbudget.pct_source_key on a reading the hook writer made. |
 | `ctxbudget.pct_source_key` | `source` |  |  | Field of a context reading that names who wrote it. The statusline writer leaves it out (an exact reading); the hook writer (context-pct-writer, GH #1310) sets it to ctxbudget.pct_source_hook (an estimate from the transcript). |
-| `ctxbudget.refresh_instead` | `update the handover with what changed since it was saved {min} min ago; keep ...` |  |  | The refresh nudge's action (an order, "Do now:"); {min} is how many minutes ago the handover was saved. |
-| `ctxbudget.refresh_instead_none` | `write the handover with the work so far; keep working, compaction runs on its...` |  |  | The refresh nudge's action when the session has no saved handover yet. |
+| `ctxbudget.refresh_instead` | `update the handover with what changed since it was saved {min} min ago: the n...` |  |  | The refresh nudge's action (an order, "Do now:"); {min} is how many minutes ago the handover was saved. |
+| `ctxbudget.refresh_instead_none` | `write the handover with the work so far: the next context goes on from it (a ...` |  |  | The refresh nudge's action when the session has no saved handover yet. |
 | `ctxbudget.refresh_interval_ms` | `900000` |  | ms | Least time between two refresh nudges of one session (the nudge is an order, so it is not repeated while the model is on it). |
 | `ctxbudget.refresh_stale_ms` | `300000` |  | ms | How much older than the session's last task-store or progress-file change the saved handover must be before the refresh nudge is sent (a handover with no newer change is current). 0 = any newer change. |
 | `ctxbudget.refresh_what` | `context is ~{pct}% and the saved handover is behind the work.` |  |  | The refresh nudge's first line; {pct} is the rounded context percent. |
@@ -5469,7 +5479,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.recovery_tail_bytes` | `1048576` |  | bytes | Maximum tail bytes inspected for the newest Codex rate-limit observation. |
 | `codex_handover.recovery_windows` | `primary, secondary` |  |  | Codex rate-limit windows checked for headroom. Every reported window must have headroom. |
 | `codex_handover.refuse_agent` | `anti-hall: auto-compact refused: a subagent hands back to its parent instead.` |  |  | The reason of a refused auto-compact of a subagent. |
-| `codex_handover.refuse_claude` | `anti-hall: auto-compact refused: the handover and a clear replace it.` |  |  | The reason of a refused auto-compact of a Claude session. |
+| `codex_handover.refuse_claude` | `anti-hall: auto-compact refused: the handover and a fresh context replace it.` |  |  | The reason of a refused auto-compact of a Claude session. |
 | `codex_handover.refuse_codex` | `anti-hall: this session is never compacted. Write the handover if there is no...` |  |  | What Codex shows when the check stops it before an auto-compact. |
 | `codex_handover.rescue_re` | `^codex[:/-]?(?:codex-)?rescue$` |  |  | JavaScript source (flag i) of the agent type of the Codex rescue seat. |
 | `codex_handover.resume_event` | `SessionStart` |  |  | The hook event name in the resume advisory when the payload names none. |
@@ -14685,12 +14695,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.agent_keys` | `id, description` |  |  | The fields of a running agent's row (ah.transcript.agents) the new context is told. |
 | `auto_rotate.agent_text_max` | `120` |  |  | The most characters of one such field. |
 | `auto_rotate.agent_wait_ms` | `1800000` |  | ms | How long agents that still run may hold the clear after the handover was saved. Their result starts a turn, and that turn's Stop asks again at once; only an agent that never reports lets this pass, and the new context is then told its id (auto_rotate.resume_running). |
-| `auto_rotate.auto_kind` | `rotate` |  |  | The automatic-caller kind of the clear (the `auto` word on the session.clear row of harness_ops.toml). |
 | `auto_rotate.cancel_slack_ms` | `10000` |  | ms | A request is abandoned (outcome cancelled) when the chat row's updatedAt or the transcript's modification time is newer than the request's requestedAt by more than this: a turn ran after the request, so the session moved on. The slack covers the chat row flipping to done right after the Stop that wrote the request. |
 | `auto_rotate.cap_outcomes` | `sent, send_failed, in_doubt` |  |  | The outcome keys (auto_rotate.outcomes) that count toward autoRotate.maxPerHour of a chat: every attempt that may have reached it, a failed or in-doubt send included, so a failing send cannot repeat without bound. |
 | `auto_rotate.cap_window_ms` | `3600000` |  | ms | The window the per-hour cap counts sends in. |
 | `auto_rotate.chat_entrypoint` | `2 entries` |  |  | The transcript field that names the entrypoint a session was started through, and the one value the Orca chat surface writes there. A transcript that names any other entrypoint (a `claude -p` child that inherited the chat's environment, the SDK, a terminal CLI) is not the chat's own session: its Stop is ignored, and never cancels the parent's pending request. A transcript with no such field is not judged by this check. |
 | `auto_rotate.chat_kind` | `chat` |  |  | The agent kind (`agent list`, harness field `kind`) the clear may target. |
+| `auto_rotate.clear_chat` | `0` | `AH_ENGINE_AUTO_ROTATE_CLEAR_CHAT` |  | Whether (1) or not (0) a method that types `/clear` (auto_rotate.methods, typed = 1) may be used on a live Orca chat. Keep it 0: `agent send` delivers it as plain text and the chat freezes in Orca (seen on 1.4.308, stablyai/orca#62332: it stays busy and later messages stay queued). At 0 no request is written, one already written is dropped (outcome clear_off), and the owner is told to open a new chat instead. Not a user setting on purpose. |
 | `auto_rotate.compacts_file` | `auto-compacts.ndjson` |  |  | One line per auto-compact that ran (`{ts}`), for the doctor line. Never deleted. |
 | `auto_rotate.compacts_window_ms` | `86400000` |  | ms | How far back the doctor counts them. |
 | `auto_rotate.declined_file` | `declined.json` |  |  | Why the newest session at its point was not cleared (`{ts, outcome}`), for the doctor line. |
@@ -14698,7 +14708,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.dir` | `.anti-hall/auto-rotate` |  |  | Where the check writes requests and the executor writes markers, the ledger and its record, relative to the home directory. |
 | `auto_rotate.doctor_compacts` | `{n} auto-compact(s) ran in the last day; none should (autoHandover.refuseAuto...` |  |  | Doctor warning for auto-compacts that ran. Placeholder: {n}. |
 | `auto_rotate.doctor_declined` | `{why} at {iso}` |  |  | Doctor text of the last decline. Placeholders: {why} (an outcome word), {iso}. |
-| `auto_rotate.doctor_gave_up` | `the last automatic clear failed for good: type /clear in that chat, the work ...` |  |  | Doctor warning when the newest clear was given up. |
+| `auto_rotate.doctor_gave_up` | `the last automatic clear failed for good: open a new chat there with the prom...` |  |  | Doctor warning when the newest clear was given up. |
 | `auto_rotate.doctor_label` | `auto-rotate` |  |  | Doctor line label of the auto-rotate state. |
 | `auto_rotate.doctor_last` | `{outcome} for chat {id} at {iso}` |  |  | Doctor text of the last clear. Placeholders: {outcome}, {id}, {iso}. |
 | `auto_rotate.doctor_never` | `none` |  |  | Doctor text of the last clear or decline when there is none. |
@@ -14725,6 +14735,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.marker_max_age_ms` | `900000` |  | ms | handover-resume uses a rotation marker only within this age of the send, so an old marker never hijacks a manual /clear. |
 | `auto_rotate.marker_prefix` | `marker-` |  |  | File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path. |
 | `auto_rotate.max_attempts` | `3` |  |  | How many times a clear, or the prompt that starts the new context, is tried in all before it is given up and shown to the owner. |
+| `auto_rotate.method` | `typed_clear` |  |  | How the job ends the old context: one row name of auto_rotate.methods. `owner`: the engine only tells the owner what to do. |
+| `auto_rotate.methods` | `2 entries` |  |  | The ways a session's context can be ended, by name. op: the harness op the job runs on the chat (argv in harness/orca.toml; empty: none, the owner does it); kind: its automatic-caller kind (the `auto` word on the op's row of harness_ops.toml); typed: 1 when the op types `/clear` into the chat as a message, which auto_rotate.clear_chat blocks. A clear command of Orca's own (stablyai/orca#62332) is plugged in here: one op, one row with typed = 0, and auto_rotate.method. |
 | `auto_rotate.metric` | `auto_rotate_total` |  |  | The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, cancelled, off, marker_failed, verified, unverified. |
 | `auto_rotate.msg_action` | `auto-rotate {id}: {outcome} {detail}` |  |  | The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}. |
 | `auto_rotate.msg_busy` | `auto-rotate: another run is in progress` |  |  | Printed when another run holds the run lock. |
@@ -14735,12 +14747,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.msg_unverified` | `no SessionStart(clear) within {ms} ms of the send` |  |  | The detail of a send that no SessionStart(source clear) confirmed in time. {ms}: the verify timeout. |
 | `auto_rotate.near_miss_metric` | `auto_rotate_near_miss` |  |  | The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written). |
 | `auto_rotate.near_miss_pct` | `5` |  | percent | How close to the rotation threshold, in percent of it, a cheap context reading counts as a near miss. |
-| `auto_rotate.op_clear` | `session.clear` |  |  | The harness op that clears a chat (soft write; argv in harness/orca.toml). |
 | `auto_rotate.op_id_arg` | `id` |  |  | The placeholder of the harness ops that takes the session id. |
 | `auto_rotate.op_list` | `agent.list` |  |  | The harness op that lists agents (read). |
 | `auto_rotate.op_prompt_arg` | `prompt` |  |  | The placeholder of that op that takes the prompt. |
 | `auto_rotate.op_resume` | `session.poke` |  |  | The harness op that starts the new context after a confirmed clear (a queued prompt to the session's own chat). |
-| `auto_rotate.outcomes` | `23 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
+| `auto_rotate.outcomes` | `24 entries` |  |  | The outcome words of the ledger, the metric label and the event log. |
 | `auto_rotate.owner_max_age_ms` | `86400000` |  | ms | handover-resume uses such a note only within this age. |
 | `auto_rotate.owner_prefix` | `owner-clear-` |  |  | File name start of the note for a clear the owner types (`<prefix><hash of the working directory><ext>`): the handover it resumes from. |
 | `auto_rotate.read_max_bytes` | `65536` |  | bytes | The most bytes of a request, marker or record file read (a larger file is read as absent). |
@@ -17154,12 +17165,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
-
-### roles.toml / roles
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
 
 ## Messages
 

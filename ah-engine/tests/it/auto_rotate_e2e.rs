@@ -68,6 +68,8 @@ struct Env {
     dir: PathBuf,
     repo: PathBuf,
     surface: Surface,
+    /// Whether the engine may send `/clear` (off as shipped: an_orca_chat_is_never_cleared).
+    clear: bool,
     /// The plugin root the engine reads (a scratch copy whose Orca CLI is the fake, for the Orca surfaces of the freshness table).
     root: PathBuf,
 }
@@ -93,7 +95,7 @@ impl Env {
         )
         .unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let e = Env { dir, repo, surface: Surface::ChatPrimary, root };
+        let e = Env { dir, repo, surface: Surface::ChatPrimary, clear: true, root };
         e.fake_orca(None);
         e.session(brk);
         e
@@ -242,6 +244,7 @@ esac
             .env("CLAUDE_PLUGIN_ROOT", &self.dir)
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
+            .env("AH_ENGINE_AUTO_ROTATE_CLEAR_CHAT", if self.clear { "1" } else { "0" })
             .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
@@ -318,6 +321,29 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
     assert_eq!(e.sends().len(), 1);
     let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.rot_dir().join(format!("marker-{ID}.json"))).unwrap()).unwrap();
     assert_eq!((marker["chatId"].as_str(), marker["status"].as_str()), (Some(ID), Some("sent")));
+}
+
+/// As shipped no `/clear` ever reaches a live Orca chat (it freezes there), whatever the owner's switch says: no request, a request of an
+/// older version is dropped, and the owner is told to open a new chat.
+#[test]
+fn an_orca_chat_is_never_cleared() {
+    let mut e = Env::on("never-clear", Surface::ChatPrimary);
+    e.clear = false;
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a request was written");
+    let said = e.prompt();
+    assert!(said.contains("Open a new chat in this workspace") && !said.contains("/clear"), "{said}");
+    e.unfire();
+    let fire = e.prompt();
+    assert!(fire.contains("Open a new chat in this workspace") && !fire.contains("/clear"), "{fire}");
+    e.session(Break::None);
+    e.clear = true; // what an older version left behind
+    e.stop(Break::None);
+    assert!(e.request_path().is_file());
+    e.clear = false;
+    let out = e.job(Break::None);
+    assert!(out.contains("clear_off"), "{out}");
+    assert!(e.sends().is_empty(), "{:?}", e.sends());
 }
 
 #[test]
@@ -1384,6 +1410,49 @@ fn codex_is_stopped_before_its_auto_compact() {
     assert!(code == 0 && out.contains(r#""continue":false"#) && out.contains("type /clear"), "{code} {out}");
 }
 
+/// Past the hard stop a session can still tell its parent: by message tool or by one send command, a few times per crossing (a failed send
+/// can be repeated), and never as a way to run something else.
+#[test]
+fn a_session_past_its_hard_stop_may_still_report_to_its_parent() {
+    let past = |name: &str| {
+        let e = Env::on(name, Surface::DevswarmChild);
+        e.unfire();
+        e.ctx(190_000);
+        e.pretool("WebSearch", serde_json::json!({"query": "x"})); // the order fires first
+        e
+    };
+    let sh = |c: &str| ("Bash", serde_json::json!({ "command": c }));
+    let refused = |e: &Env, (tool, input): (&str, serde_json::Value)| {
+        let (code, out) = e.pretool(tool, input);
+        code == 2 && out.contains(HARD)
+    };
+    for (i, call) in [
+        ("SendMessage", serde_json::json!({"to": "main", "message": "handover written"})),
+        sh("orca orchestration send --to run:1 --subject 'handover' --body \"done: a; b & c\""),
+        sh("orca orchestration reply --id m1 --body 'x'"),
+        sh("~/.anti-hall/ah-engine/bin/ah-engine mesh send --to-primary 'handover written'"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = past(&format!("report-{i}"));
+        assert!(!refused(&e, call.clone()), "{call:?}");
+        assert!(refused(&e, ("WebSearch", serde_json::json!({"query": "x"}))), "a report opens nothing else");
+    }
+    let e = past("report-max");
+    for c in ["orca orchestration send --body x; rm a", "orca orchestration send --body \"$(rm a)\"", "orca orchestration worker-start --task x", "ah-engine mesh sync-ui"] {
+        assert!(refused(&e, sh(c)), "{c}");
+    }
+    let send = || ("SendMessage", serde_json::json!({"to": "main", "message": "x"}));
+    let max = ah_engine::defaults::num("ctxbudget.fresh_block_report_max") as usize;
+    let sent = (0..max + 2).filter(|_| !refused(&e, send())).count();
+    assert_eq!(sent, max, "refused calls use nothing up; then the cap holds");
+    // a subagent cannot change its folder, so it names it
+    assert!(!refused(&e, sh("git -C /tmp/x commit -m 'y'")));
+    assert!(refused(&e, sh("git -C /tmp/x push --force")) && refused(&e, sh("git -C /tmp/x reset --hard")));
+    e.assert_no_script_error();
+}
+
 /// A subagent is measured on its own transcript: told to hand back at 90% of the point, refused at the point, its commit still allowed.
 #[test]
 fn a_subagent_hands_back_before_the_point() {
@@ -1409,6 +1478,7 @@ fn a_subagent_hands_back_before_the_point() {
     let (code, out) = call(171_000, "WebSearch", web());
     assert!(code == 2 && out.contains("at the 170K limit of a subagent"), "{code} {out}");
     assert!(!call(171_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
+    assert_ne!(call(171_000, "SendMessage", serde_json::json!({"to": "main", "message": "x"})).0, 2, "its report still goes out");
     e.assert_no_script_error();
 }
 

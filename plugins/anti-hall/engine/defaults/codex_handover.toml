@@ -401,7 +401,7 @@ value = "PreCompact: refuses every auto-compact (autoHandover.refuseAutoCompact;
 
 [codex_handover.refuse_claude]
 doc = "The reason of a refused auto-compact of a Claude session."
-value = "anti-hall: auto-compact refused: the handover and a clear replace it."
+value = "anti-hall: auto-compact refused: the handover and a fresh context replace it."
 
 [codex_handover.refuse_agent]
 doc = "The reason of a refused auto-compact of a subagent."
