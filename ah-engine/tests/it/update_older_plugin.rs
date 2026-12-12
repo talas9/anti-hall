@@ -68,8 +68,9 @@ fn record(r: &Rig) -> Vec<u8> {
 /// `update --from-local <empty> --tree <tree> --engine-bin <this build> --check --json` under `env`, with no plugin root named.
 fn update(r: &Rig, tree: &Path, extra: &[&str], env: &[(&str, &str)]) -> (i32, String, String) {
     let l = &r.installed;
-    let out = std::process::Command::new(BIN)
-        .env_clear()
+    let out = crate::common::engine_command(BIN)
+        // the point of this file: no plugin root is named, so the engine must fall back to the installed plugin
+        .env_remove("AH_ENGINE_PLUGIN_ROOT")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", l.top.join("home"))
         .env("AH_ENGINE_DIR", &l.state)
@@ -105,8 +106,9 @@ fn a_release_that_adds_a_settings_key_deploys_from_an_installed_plugin_that_lack
 #[test]
 fn another_command_still_refuses_an_installed_plugin_that_lacks_a_key() {
     let r = rig("older-strict");
-    let out = std::process::Command::new(BIN)
-        .env_clear()
+    let out = crate::common::engine_command(BIN)
+        // the point of this file: no plugin root is named, so the engine must fall back to the installed plugin
+        .env_remove("AH_ENGINE_PLUGIN_ROOT")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", r.installed.top.join("home"))
         .env("AH_ENGINE_DIR", &r.installed.state)
