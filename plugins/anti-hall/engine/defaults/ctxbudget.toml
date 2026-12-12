@@ -329,7 +329,7 @@ value = { section = "autoHandover", key = "refuseAutoCompact", kind = "bool", en
 doc = "The context window of a model id, first match wins (case ignored): the real window of a session whose statusline states none. A reading above the row's window means a larger one (ctxbudget.inferred_window). Source: the model configuration page of the Claude Code docs, checked 2026-12-12."
 value = [
   { re = '\[1m\]', tokens = 1000000 },
-  { re = 'claude-3|haiku-4|sonnet-4|opus-4-(?:[0-6](?:-|$)|20)', tokens = 200000 },
+  { re = '-3(?:-[0-9])?-(?:haiku|sonnet|opus)|haiku-4|sonnet-4|opus-4-(?:[0-6](?:-|$)|20)', tokens = 200000 },
   { re = 'claude-(?:fable|mythos|opus|sonnet|haiku)-', tokens = 1000000 },
 ]
 
@@ -1035,7 +1035,7 @@ value = "end your reply with exactly this line: {line}"
 doc = "The hand-back order of a subagent (GH #1442). Placeholders: {usedK}, {k} (the point, thousands of tokens)."
 value = "your context is ~{usedK}K tokens, close to the {k}K limit of a subagent: hand back now."
 
-[ctxbudget.ah_agent_block_what]
+[ctxbudget.ah_agent_refusal]
 doc = "The refusal of a subagent at the point. Placeholders: {usedK}, {k}, {tool}."
 value = "your context is ~{usedK}K tokens, at the {k}K limit of a subagent: {tool} is refused."
 

@@ -153,7 +153,7 @@ fn a_request_with_no_handover_file_sends_nothing() {
 }
 
 #[test]
-fn a_failed_send_is_recorded_and_never_retried() {
+fn a_failed_send_is_recorded_and_not_repeated_at_once() {
     let f = Fixture::new("sendfail", "sendfail");
     f.request(NOW - 1000);
     assert_eq!(f.run(NOW, true)[0].outcome, outcome("send_failed"));
@@ -162,8 +162,41 @@ fn a_failed_send_is_recorded_and_never_retried() {
     assert_eq!(f.sends().len(), 1);
 }
 
+/// GH #1442: a chat whose clear fails is idle, so no Stop asks again: the job does, then tells its owner.
 #[test]
-fn a_send_no_clear_followed_is_unverified_once_and_is_not_retried() {
+fn a_clear_that_keeps_failing_is_retried_then_given_up_in_sight_of_the_owner() {
+    let f = Fixture::new("retry", "sendfail");
+    f.request(NOW - 1000);
+    let step = defaults::num("auto_rotate.retry_ms");
+    let mut seen = vec![];
+    for i in 0..5 {
+        seen.extend(f.run_cap(NOW + i * step, true, 9).into_iter().map(|d| d.outcome));
+    }
+    assert_eq!(seen, [outcome("send_failed"), outcome("send_failed"), outcome("send_failed"), outcome("gave_up")]);
+    assert_eq!(f.sends().len(), 3);
+    assert!(f.marker().unwrap().contains_key("gaveUpAt"));
+    // a chat that works again on the second attempt is cleared
+    let g = Fixture::new("retry-works", "sendfail");
+    g.request(NOW - 1000);
+    g.run_cap(NOW, true, 9);
+    std::fs::write(g.dir.join("mode"), "done").unwrap();
+    assert_eq!(g.run_cap(NOW + step, true, 9)[0].outcome, outcome("sent"));
+}
+
+/// A request over the hourly limit waits and is sent once the hour has room, at no cost in attempts.
+#[test]
+fn a_request_over_the_hourly_limit_waits_for_room() {
+    let f = Fixture::new("cap-waits", "done");
+    f.ledger("sent", 2, 60_000);
+    f.request(NOW - 1000);
+    assert_eq!(f.run_cap(NOW, true, 2)[0].outcome, outcome("skipped_cap"));
+    let step = defaults::num("auto_rotate.retry_ms");
+    let sent = (1..70).find(|i| f.run_cap(NOW + i * step, true, 2).first().is_some_and(|d| d.outcome == outcome("sent")));
+    assert!(sent.is_some_and(|i| i >= 59), "{sent:?}");
+}
+
+#[test]
+fn a_send_no_clear_followed_is_unverified_once() {
     let f = Fixture::new("unverified", "done");
     f.request(NOW - 1000);
     assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
@@ -172,10 +205,12 @@ fn a_send_no_clear_followed_is_unverified_once_and_is_not_retried() {
     let out = f.run(later, true);
     assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome("unverified")], "{out:?}");
     assert!(f.marker().unwrap().contains_key("unverifiedAt"));
-    // reported once, and no second send
+    assert_eq!(last_rotation(&f.home).map(|r| r.0), Some(outcome("unverified")));
+    // reported once; asked again only after the pause, because the chat is still idle and no turn ran
     assert!(f.run(later + 1, true).is_empty());
     assert_eq!(f.sends().len(), 1);
-    assert_eq!(last_rotation(&f.home).map(|r| r.0), Some(outcome("unverified")));
+    assert_eq!(f.run(later + defaults::num("auto_rotate.retry_ms"), true)[0].outcome, outcome("sent"));
+    assert_eq!(f.sends().len(), 2);
 }
 
 #[test]

@@ -156,7 +156,7 @@ function fpBlock(p, cfg, tag, latch) {
     why: cb.c('ctxbudget.ah_block_why'),
     instead: cb.r('ctxbudget.ah_block_instead', {
       reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
-      writes: wt.claude.concat([wt.patch]).join(', '), file: hp || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c('ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+      writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c('ctxbudget.fresh_block_shell_allow').join(', '), next: next,
     }),
     override: cb.c('ctxbudget.ah_block_override'),
   });
@@ -196,7 +196,7 @@ function fpAgent(p, cfg, event) {
   if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
-  return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_block_what', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
+  return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_refusal', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
 }
 
 // The fire claim of one evaluation: every call of a batch read the same stamp, so they name the same claim (the last evaluation time,
