@@ -2252,7 +2252,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153286	9f153584b82c00db8f5d6de81de7662388e79a06eb04f775dae41303b28f4b4f
+small_guards.toml	153249	415974674dfa73d22f3aaf965e706563e46f4c24b9a517f62910e61645922df8
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -3193,7 +3193,7 @@ value = "routine execution was assigned to a flagship model."
 
 [model_routing.msg_row1_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models."
-value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator (why), -verifier (check), -shipper (PR), -deployer (deploy); Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
+value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator, -verifier, -shipper, -deployer; Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
 
 [model_routing.msg_codex_roles_what]
 doc = "Codex-only role-agent note (shown to a Codex session, which has no model-routing check): the codex/agents mirrors exist and the engine role-steer rows are Claude-only."
@@ -3907,7 +3907,7 @@ value = "this step was stopped after repeated main-thread shell steps that chang
 
 [coordinator_work.block_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block_setting} shell steps that change files or repo state (git, gh, Bash writes), hand the rest to a subagent."
+value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block_setting} file- or repo-changing shell steps (git, gh, Bash writes), hand the rest to a subagent."
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."

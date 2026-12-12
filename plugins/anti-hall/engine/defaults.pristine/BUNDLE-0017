@@ -301,7 +301,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	39978	5d56497df5d92c99ad887f6b95c4e1fc83e80df124e3e837772b475c693e18f4
+spawn_guards.toml	39966	de0d9ac48b7e9f682d886a9a4fd0f10b750a71db0fa000c214bca086e2be54ae
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -1032,7 +1032,7 @@ value = "new agents can't start: the {limit} usage limit is at {pct}% (stop at {
 
 [spawn_usage.msg_block_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "At the usage-limit cap start no agents: finish running work or wait for reset."
+value = "At the usage cap start no agents: finish running work or wait for reset."
 
 [spawn_usage.msg_block_why]
 doc = "Why the hard block applies."
@@ -1074,7 +1074,7 @@ value = "this agent is a worker and can't start agents of its own."
 
 [nested_spawn.msg_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Subagents never spawn agents: do the task yourself and report back."
+value = "Subagents never spawn agents: do it yourself and report back."
 
 [nested_spawn.msg_why]
 doc = "Why nested spawns are blocked."
@@ -1558,7 +1558,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	147406	c73552f637fec920f6435260ea0e7046de57e670c30c45fcb44bbb4c09b58649
+task_guards.toml	147351	aa9bfce5d91ca4b4f276b93694fd175036aafa7a75d6064ac2ce97a3fa3954dc
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2277,7 +2277,7 @@ value = "{n} open tasks have no agent working on them."
 
 [task_guard.idle_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Never stop with open tasks idle: assign each to an agent or report why."
+value = "Never stop with tasks idle: assign each to an agent or say why."
 
 [task_guard.idle_why]
 doc = "The why line of the idle-neglect block."
@@ -2795,7 +2795,7 @@ value = "{n} files changed but no tasks tracked."
 
 [tasklist_guard.digest_no_tasks]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop."
+value = "Track work in the task list and a fresh progress file, or the stop is blocked."
 
 [tasklist_guard.why_no_tasks]
 doc = "Block reason when no task was tracked."
