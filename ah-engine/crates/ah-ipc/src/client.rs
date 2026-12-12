@@ -700,6 +700,16 @@ fn crashloop_hold_left(cooldown: Duration, left: Duration) -> Duration {
     left.saturating_sub(cooldown.saturating_sub(defaults::millis("client.crashloop_hold_max_ms")))
 }
 
+/// The cooldown time left, read once and never more than the cooldown itself ([`health::crashloop_remaining_within`]).
+fn crashloop_left(cooldown: Duration) -> Option<Duration> {
+    health::crashloop_remaining_within(cooldown)
+}
+
+/// Tell the next hold on this thread that the latch, not load, is the cause: how long until the engine resumes and until the hold lifts.
+fn note_crashloop_hold(cooldown: Duration, left: Duration) {
+    crate::capcore::set_crashloop_hold(Some((left, crashloop_hold_left(cooldown, left))));
+}
+
 /// R0 (#969 hardening review): whether a crash-loop cooldown of `cooldown` with `left` remaining still holds risky calls: the trip is
 /// younger than `client.crashloop_hold_max_ms` (0 = never hold).
 fn crashloop_holds(cooldown: Duration, left: Duration) -> bool {
@@ -1164,12 +1174,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     // guard outage. For its first client.crashloop_hold_max_ms it is treated as load: a guard call in a dispatch.capacity_hold
     // class (a push, merge, delete, deploy) is held and anything else passes; past that backstop it passes everything, so a broken
     // install never blocks every push for the whole cooldown.
-    let crashloop_hold = !breaker_load && health::crashloop_remaining().is_some_and(|left| crashloop_holds(cfg.crash_cooldown, left));
-    if crashloop_hold {
+    let latch_left = if breaker_load { None } else { crashloop_left(cfg.crash_cooldown) };
+    if let Some(left) = latch_left.filter(|left| crashloop_holds(cfg.crash_cooldown, *left)) {
         note_unavailable();
         LAST_SLOW.set(true);
         // a hold made now is the latch's, not load's: its text says the engine is paused and when it resumes
-        crate::capcore::set_crashloop_hold(health::crashloop_remaining().map(|left| (left, crashloop_hold_left(cfg.crash_cooldown, left))));
+        note_crashloop_hold(cfg.crash_cooldown, left);
         health::log_event("client_skip", "daemon", defaults::text("msg.client_skip_crashloop_hold"));
         crate::obs::counters::handback_why(
             crate::obs::counters::Handback::Abandoned,
@@ -1224,7 +1234,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             wait_marker(false);
             note_unavailable();
             // the spawn lock is taken only when no daemon holds the singleton lock: no daemon process is there, provably gone
-            let spawn = if health::crashloop_tripped(cfg) { None } else { spawn_lock_if_absent(&sock) };
+            let tripped = health::crashloop_tripped(cfg);
+            let spawn = if tripped { None } else { spawn_lock_if_absent(&sock) };
+            // the call that trips the latch is held as the later ones are: its text names the pause, not load
+            if tripped && let Some(left) = crashloop_left(cfg.crash_cooldown) {
+                note_crashloop_hold(cfg.crash_cooldown, left);
+            }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
                 && start_daemon(false, &why).is_none()
@@ -2203,6 +2218,19 @@ mod tests {
         assert!(crashloop_holds(cooldown, cooldown - max + Duration::from_millis(1)), "just inside the backstop holds");
         assert!(!crashloop_holds(cooldown, cooldown - max), "at the backstop it passes");
         assert!(!crashloop_holds(cooldown, Duration::from_secs(1)), "late in the cooldown it passes");
+    }
+
+    /// A stamp further out than a cooldown can run is cut back to the cooldown (and written back), so it cannot hold risky calls longer.
+    #[test]
+    fn a_far_future_crash_loop_stamp_is_cut_back_to_the_cooldown() {
+        let st = KickState::new("clamp");
+        let cooldown = defaults::secs("client.crash_cooldown_s");
+        std::fs::write(st.dir.join("crashloop.until"), (health::now_ms() + 100 * 86_400_000).to_string()).unwrap();
+        let left = crashloop_left(cooldown).expect("a stamp in the future is a latch");
+        assert!(left <= cooldown, "{left:?}");
+        let stamped: u64 = std::fs::read_to_string(st.dir.join("crashloop.until")).unwrap().trim().parse().unwrap();
+        assert!(stamped <= health::now_ms() + cooldown.as_millis() as u64, "written back: {stamped}");
+        assert!(health::crashloop_remaining().is_some_and(|l| l <= cooldown));
     }
 
     #[test]

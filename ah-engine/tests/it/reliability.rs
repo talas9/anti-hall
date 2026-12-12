@@ -2621,6 +2621,37 @@ fn an_old_hold_run_after_an_idle_gap_never_lets_a_force_push_through() {
     assert!(since > old, "a new hold run starts after the idle gap: {run:?}");
 }
 
+/// The call whose failed exchange trips the crash-loop latch is held with the paused text, as the calls after it are, not with the text
+/// that blames load.
+#[test]
+fn the_call_that_trips_the_crash_loop_latch_is_held_with_the_paused_text() {
+    use std::os::fd::AsRawFd;
+    let _timing = wrapper_timing_lock();
+    let e = Env::new("tripcall", &[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_SLOW_DOWN_N", "9"), ("AH_ENGINE_CRASH_N", "3")]);
+    let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+    std::fs::create_dir_all(e.eng()).unwrap();
+    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(e.eng().join("e.sock.lock")).unwrap();
+    // SAFETY: `lock` is an open file owned by this scope; `flock` takes only its descriptor and a flag.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+    std::fs::write(e.eng().join("e.sock.lock"), stand_in.id().to_string()).unwrap();
+    fake_server(&e, || Some(b"{\"decision\":\"allow\"}".to_vec())); // a reply that is no frame: a failed exchange
+    let now = ah_engine::health::now_ms();
+    let crashes: String = (0..3).map(|i| format!("{}\tcrash\tseeded\tdeath {i}\n", now - 1000 + i)).collect();
+    std::fs::write(e.eng().join("ah-engine.log"), crashes).unwrap(); // three deaths inside the window: this call trips the latch
+    assert!(!e.eng().join("crashloop.until").exists(), "not tripped before the call");
+    let mut ch = e.wrapper_cmd_for("PreToolUse").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
+    let o = ch.wait_with_output().unwrap();
+    ah_engine::discard::harmless(stand_in.kill());
+    ah_engine::discard::harmless(stand_in.wait());
+    drop(lock);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(e.eng().join("crashloop.until").exists(), "this call tripped the latch: {}", e.health_log());
+    assert_eq!(o.status.code(), Some(2), "a force push is held: {err}");
+    assert!(err.contains("paused after repeated restarts"), "the tripping call names the pause: {err}");
+    assert!(!err.contains("too busy"), "and does not blame load: {err}");
+}
+
 /// #910: the slow-streak hold has the same continuous-run cap as the failed-exchange hold. A daemon that stays slow (never replies) holds a
 /// force push while the run is young; once the run is older than client.load_hold_max_ms with no OK reply the streak marks it down
 /// (counted hold_expired) and the force push passes, so a daemon that stays slow cannot hold risky calls forever.

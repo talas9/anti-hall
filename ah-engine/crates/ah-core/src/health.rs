@@ -892,6 +892,17 @@ pub fn crashloop_remaining() -> Option<Duration> {
     Some(left)
 }
 
+/// [`crashloop_remaining`], never more than `cooldown`: a stamp further out than a cooldown can run (a clock that jumped, a bad edit)
+/// is cut back to now plus the cooldown and written back, so it cannot hold calls for as long as it says.
+pub fn crashloop_remaining_within(cooldown: Duration) -> Option<Duration> {
+    let left = crashloop_remaining()?;
+    if left <= cooldown {
+        return Some(left);
+    }
+    halt("crashloop_until", cooldown);
+    Some(cooldown)
+}
+
 /// End the crash-loop cooldown (the binary was replaced, or the operator reset it): the stamp files go, the event log stays.
 fn clear_crashloop() {
     for key in ["crashloop_until", "crashloop_bin", "rollback_request"] {
