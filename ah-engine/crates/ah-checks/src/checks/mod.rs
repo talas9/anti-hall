@@ -151,7 +151,7 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::DEVSWARM_PARENT_INBOX,
         &scripted::DEVSWARM_CHILD_TURN,
         &scripted::DEVSWARM_CHILD_ROLE,
-        &crate::agents::cmw::CmWorkerRole,
+        &scripted::CM_WORKER_ROLE,
         &scripted::DEVSWARM_PARENT_GATE,
         &scripted::DEVSWARM_CHILD_GATE,
         &scripted::DEVSWARM_PARENT_REPLY_TRACKER,

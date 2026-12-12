@@ -75,6 +75,9 @@ pub static DEVSWARM_PARENT_INBOX: Scripted = Scripted::new("devswarm-parent-inbo
 /// `devswarm-child-turn` (UserPromptSubmit).
 pub static DEVSWARM_CHILD_TURN: Scripted = Scripted::new("devswarm-child-turn", "devswarm_prompt.child_summary");
 
+/// `cm-worker-role` (SessionStart of a Code Mode worker: its instructions, again after every compaction).
+pub static CM_WORKER_ROLE: Scripted = Scripted::new("cm-worker-role", "cm.check_summary");
+
 /// `swarm-guard` (PreToolUse on Agent and Task; the anti fork bomb).
 pub static SWARM_GUARD: Scripted = Scripted::new("swarm-guard", "swarm_guard.summary");
 

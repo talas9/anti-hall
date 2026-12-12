@@ -176,44 +176,6 @@ pub fn role_at(env: &ident::Env, cwd: &str, home: &Path) -> Option<String> {
     cm::read(home, &id).map(|r| role_text(&r))
 }
 
-/// `SessionStart` of a Code Mode worker: its instructions, again after every compaction.
-pub struct CmWorkerRole;
-
-impl crate::checks::verdict::Check for CmWorkerRole {
-    fn name(&self) -> &'static str {
-        "cm-worker-role"
-    }
-
-    fn summary(&self) -> &'static str {
-        defaults::text("cm.check_summary")
-    }
-
-    fn run(&self, _s: &crate::rules::Subject<'_>, _opts: &Value) -> Option<crate::checks::verdict::Verdict> {
-        Some(crate::checks::verdict::Verdict::Allow)
-    }
-
-    fn run_env(
-        &self,
-        s: &crate::rules::Subject<'_>,
-        payload: &Value,
-        _opts: &Value,
-        request: &crate::reqenv::RequestEnv,
-    ) -> Option<crate::checks::verdict::Verdict> {
-        use crate::checks::verdict::Verdict;
-        let env = request.to_map();
-        let home = env.get(defaults::text("env.home")).filter(|h| h.starts_with('/')).map(PathBuf::from);
-        let cwd = payload.get("cwd").and_then(Value::as_str).or(s.cwd);
-        let text = match (home, cwd) {
-            (Some(home), Some(cwd)) => role_at(&env, cwd, &home),
-            _ => None,
-        };
-        Some(match text {
-            Some(t) => Verdict::Advisory(crate::checks::guardkit::msg::advisory_json(s.event, &t)),
-            None => Verdict::Allow,
-        })
-    }
-}
-
 /// What `spawn` was asked for.
 struct Ask {
     name: Option<String>,

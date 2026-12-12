@@ -261,6 +261,7 @@
   "engine/logic/claim-evidence-guard.js",
   "engine/logic/claim-ledger.js",
   "engine/logic/claude-cli-version.js",
+  "engine/logic/cm-worker-role.js",
   "engine/logic/codex-availability.js",
   "engine/logic/codex-nudge.js",
   "engine/logic/codex-quota-detect.js",
