@@ -88,5 +88,6 @@ What the guards check and how to read a block.
 - `guards.subagentProtocolOnChange` = true: Suppress unchanged subagent advisory text; off restores the source behavior
 - `guards.usageAdvisoryOnChange` = true: Suppress unchanged usage advisory text; off restores the source behavior
 - `guards.usageAdvisoryBucketPct` = 5: Usage percentage bucket width (guards.usageAdvisoryBucketPct); changing the fullest limit,...
+- `cm.permissionMode` = "auto": SAFETY (confirm to change)
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._

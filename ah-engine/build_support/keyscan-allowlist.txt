@@ -1,2 +1,3 @@
 /ah-core/src/bootstrap.rs install.json
 /ah-ops/src/operator/routine.rs update.lock
+/ah-agents/src/agents/cmw.rs workspace.create

@@ -1018,7 +1018,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	26592	196b87bb0305a435fb5071903ac17d66dd65b8ea37b6ec4e30c08e3ac1e2ad9b
+harness/orca.toml	28328	b146a4997caa96cd3b40f4b3fe4184a8e27a93e19cb4d2253b11a6f8481365d7
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1029,7 +1029,7 @@ harness/orca.toml	26592	196b87bb0305a435fb5071903ac17d66dd65b8ea37b6ec4e30c08e3a
 #   - no priority field;
 #   - no safety class, automatic reach or deny-list here (those live in engine harness_ops.toml, §2.2);
 #   - target = "{id}" is required on targeted ops;
-#   - msg.ack and terminal.* are deferred;
+#   - msg.ack is deferred; terminal.* serves Code Mode workers only (T-325, engine/defaults/cm_workers.toml);
 #   - held = an ok outcome plus a parse warning.
 
 mailbox_identity = ["terminal_handle", "session_id"]
@@ -1221,6 +1221,43 @@ argv = ["status", "--json"]
 timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.app" }
 
+# --- Code Mode workers (T-325). Verbs and flags from `orca agent-context --json` 1.4.299, proven live 2026-12-12. ---
+[ops."host.status"]
+argv = ["status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result" }
+
+[ops."terminal.create"]
+target = "{id}"
+argv = ["terminal", "create", "--worktree", "{id}", "--title", "{title}", "--command", "{command}", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
+
+[ops."terminal.send"]
+target = "{id}"
+argv = ["terminal", "send", "--terminal", "{id}", "--text", "{text}", "--enter", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.send" }
+
+[ops."terminal.wait"]
+target = "{id}"
+argv = ["terminal", "wait", "--terminal", "{id}", "--for", "tui-idle", "--timeout-ms", "{timeout_ms}", "--json"]
+wait = { arg = "timeout_ms", unit_ms = 1 }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.wait" }
+
+[ops."terminal.read"]
+target = "{id}"
+argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
+timeout_ms = 10000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
+
+# owner_destructive (harness_ops.toml): the host guard says closing a terminal needs the owner.
+[ops."terminal.close"]
+target = "{id}"
+argv = ["terminal", "close", "--terminal", "{id}", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
+
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
@@ -1400,7 +1437,7 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3669	3eef1260043f1ddd756bcc7a46fdbe97470c6c56afa14c0e15ba7c70e3e69ec3
+harness_ops.toml	4011	d827e6aabef706a98cb5901fb51b68fbdbc5b74979dd36ef6130f69468debed2
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
@@ -1408,7 +1445,7 @@ harness_ops.toml	3669	3eef1260043f1ddd756bcc7a46fdbe97470c6c56afa14c0e15ba7c70e3
 
 [harness_ops.ops]
 doc = "Per uniform op (`by_harness` overrides the class for the named host): `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
-value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "proof.root" = { class = "read", target = true }, "proof.daemon" = { class = "read" }, "proof.app" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", by_harness = { orca = "owner_destructive" }, auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.clear" = { class = "soft_write", auto = ["rotate"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
+value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "proof.root" = { class = "read", target = true }, "proof.daemon" = { class = "read" }, "proof.app" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", by_harness = { orca = "owner_destructive" }, auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.poke" = { class = "soft_write", auto = ["poke"], target = true }, "session.clear" = { class = "soft_write", auto = ["rotate"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" }, "host.status" = { class = "read" }, "terminal.create" = { class = "soft_write", target = true }, "terminal.send" = { class = "soft_write", target = true }, "terminal.wait" = { class = "read", target = true, wait = true }, "terminal.read" = { class = "read", target = true }, "terminal.close" = { class = "owner_destructive", target = true } }
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."

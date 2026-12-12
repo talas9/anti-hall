@@ -576,6 +576,12 @@
             "type": "command",
             "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" ] && AH_CLIENT=\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" SessionStart || exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" SessionStart",
             "timeout": 10,
+            "id": "cm-worker-role"
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" ] && AH_CLIENT=\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" exec sh \"${CLAUDE_PLUGIN_ROOT}/hooks/install.sh\" SessionStart || exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" SessionStart",
+            "timeout": 10,
             "id": "version-alert"
           },
           {

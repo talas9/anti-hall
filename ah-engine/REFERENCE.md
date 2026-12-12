@@ -3281,7 +3281,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.context_cap` | `2 entries` |  |  | Per host, the characters of one hook's additionalContext the host delivers inline (Claude: 10000, documented at code.claude.com/docs/en/hooks; over it the host spills the whole value to a file and leaves a ~2000 character preview). The dispatcher joins several hooks' contexts into one value, so a join over the cap is logged as dispatch_context_over_cap; the host then spills it the way it spills any over-cap hook output, and nothing is cut by the engine. Codex documents its cap in tokens; the same count is a conservative proxy. |
 | `dispatch.context_joiner` | `\n\n` |  |  | Text placed between the additionalContext values of several hooks when they are joined into one. |
 | `dispatch.context_pin_priority` | `80` |  |  | A hook entry at or above this priority is pinned: it is placed first and is meant to stay inline. A pinned context that still had to spill (the pinned ones alone are over the cap) is counted in `status` delivery.pinned_spills and logged, so the cap or the priorities can be tuned. |
-| `dispatch.context_priority` | `28 entries` |  |  | Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled. |
+| `dispatch.context_priority` | `29 entries` |  |  | Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled. |
 | `dispatch.context_priority_default` | `50` |  |  | The priority of a hook entry that has no row in dispatch.context_priority. |
 | `dispatch.decision_precedence` | `deny, defer, ask, allow` |  |  | PreToolUse permissionDecision values, strongest first: the combined decision is the strongest any hook returned (Claude docs: deny > defer > ask > allow). |
 | `dispatch.default_host` | `claude` |  |  | The host whose table is used when `--host` is not given. |
@@ -3302,7 +3302,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreToolUse` | `39 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
-| `dispatch.hooks_claude_SessionStart` | `21 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
+| `dispatch.hooks_claude_SessionStart` | `22 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SubagentStart` | `4 entries, 4 entries` |  |  | The claude SubagentStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SubagentStop` | `4 entries` |  |  | The claude SubagentStop hook entries, in dispatch order. |
@@ -3313,7 +3313,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_PostToolUse` | `7 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreToolUse` | `23 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
-| `dispatch.hooks_codex_SessionStart` | `21 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
+| `dispatch.hooks_codex_SessionStart` | `22 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `14 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_UserPromptSubmit` | `15 items` |  |  | The codex UserPromptSubmit hook entries, in dispatch order. |
@@ -10146,9 +10146,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `516 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `517 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
-| `settings_cli.sections` | `25 items` |  |  | The settings sections in display order: key, label, description. |
+| `settings_cli.sections` | `26 items` |  |  | The settings sections in display order: key, label, description. |
 
 ### webapi.toml / webapi
 
@@ -17105,15 +17105,96 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `28 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `34 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ### cm_workers.toml / cm
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `cm.ack_timeout_ms` | `180000` |  |  | How long a spawn waits for the worker's first heartbeat (milliseconds). |
+| `cm.adapter` | `orca` |  |  | The harness that serves Code Mode workers. |
+| `cm.banner` | `Code Mode (experimental) is on` |  |  | Text Claude Code shows when Code Mode is on. |
+| `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
+| `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
+| `cm.command` | `env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {mo...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
+| `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
+| `cm.create_skew_ms` | `5000` |  |  | Clock slack when checking that a checkout was made by the spawn that records it (milliseconds). |
+| `cm.default_model` | `sonnet` |  |  | The model of a worker when --model is not given: the alias that always means the latest. |
 | `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
+| `cm.error_chars` | `600` |  |  | The most characters of a failure text repeated to the caller. |
+| `cm.flag_base` | `--base` |  |  | Flag naming the git ref the worker's checkout starts from. |
+| `cm.flag_code_mode` | `--code-mode` |  |  | Required flag of `agents spawn`. |
+| `cm.flag_json` | `--json` |  |  | The output flag, already handled by the command line. |
+| `cm.flag_model` | `--model` |  |  | Flag choosing the worker's model. |
+| `cm.flag_name` | `--name` |  |  | Flag naming the worker. |
+| `cm.flag_task_file` | `--task-file` |  |  | Flag naming a file holding the first task. |
+| `cm.from_primary` | `primary` |  |  | The sender word of a message from the Primary. |
+| `cm.gate_agent_type` | `code-mode-worker` |  |  | The agent type in the gate payload. |
+| `cm.gate_argv` | `check, swarm-guard` |  |  | The command that runs the Agent spawn gates (memory, usage, rate) on a payload from stdin. |
+| `cm.gate_tool` | `Agent` |  |  | The tool name in the gate payload. |
+| `cm.git_entry` | `.git` |  |  | The entry at a checkout root whose modification time dates the checkout. |
+| `cm.host` | `claude` |  |  | The CLI a worker runs. |
+| `cm.identity_fields` | `identity.key, instanceId` |  |  | Fields of the host's workspace record that identify one checkout instance, first match wins (the mesh id is its sha256). |
+| `cm.max_workers` | `3` |  |  | The most Code Mode workers with a live record at once. |
+| `cm.mesh_send_argv` | `mesh, send, --to, {id}, --message-stdin` |  |  | The command that records a message to a worker on the message store, body on stdin. {id} is the worker. |
+| `cm.message_file` | `msg-{seq}.txt` |  |  | The file of a long message, under the worker's directory. {seq}. |
+| `cm.message_max_chars` | `2000` |  |  | A longer message is typed as a short head and the path of a file holding all of it. |
+| `cm.msg_bad_word` | `{what} {value} has characters that may not go into a worker's command line` |  |  | A --name or --model value that may not be used. {what}, {value}. |
+| `cm.msg_busy` | `another worker spawn is running; retry when it ends` |  |  | Refusal while another spawn holds the lock. |
+| `cm.msg_cap` | `{n} Code Mode workers are already live (cm.max_workers {max}); stop one first` |  |  | Refusal at the worker cap. {n}, {max}. |
+| `cm.msg_gate` | `refused by the spawn gates: {why}` |  |  | Refusal by the Agent spawn gates. {why}. |
+| `cm.msg_header` | `[anti-hall msg #{seq} from {from}] {body}` |  |  | A message as typed into the worker. {seq}, {from}, {body}. |
+| `cm.msg_io` | `failed: {error}` |  |  | A file or process error. {error}. |
+| `cm.msg_left_behind` | `the worker did not start: {error}. Its checkout is left at {path}; nothing wa...` |  |  | A failure after the checkout was created. {path}, {error}. |
+| `cm.msg_long` | `{head} ... [{chars} characters; read the whole message in {path}]` |  |  | The typed form of a long message. {head}, {chars}, {path}. |
+| `cm.msg_mesh` | `the message was not recorded, so it was not typed: {error}` |  |  | The message store refused the message. {error}. |
+| `cm.msg_needs_owner` | `worker {id} was asked to finish. Closing its tab needs the owner: run `ah-eng...` |  |  | A stop that could not close the terminal. {id}, {why}. |
+| `cm.msg_no_ack` | `started and instructed, but no heartbeat from the worker yet; check the worke...` |  |  | No heartbeat from the worker in time. |
+| `cm.msg_no_banner` | `started, but the Code Mode banner was not seen; check the worker's tab before...` |  |  | No Code Mode banner on the worker's screen. |
+| `cm.msg_no_field` | `orca {op} answered without {field}` |  |  | An Orca answer lacking a field. {op}, {field}. |
+| `cm.msg_no_nesting` | `a Code Mode worker may not spawn workers` |  |  | Refusal of a spawn from inside a worker. |
+| `cm.msg_no_terminal` | `worker {id} has no terminal recorded` |  |  | A worker record with no terminal. {id}. |
+| `cm.msg_not_a_worker` | `{id} is not a Code Mode worker this engine recorded` |  |  | An id that is not a live worker of this engine. {id}. |
+| `cm.msg_not_in_orca` | `Code Mode workers need Orca: run this from a session inside Orca (the built-i...` |  |  | Refusal when the caller is not served by Orca. |
+| `cm.msg_not_ready` | `started, but the terminal was not idle in time ({reason}); check the worker's...` |  |  | The terminal did not become idle in time. {reason}. |
+| `cm.msg_orca` | `orca {op} failed: {error}` |  |  | A failed Orca call. {op}, {error}. |
+| `cm.msg_orca_down` | `Orca is not running or its runtime cannot be reached; start Orca and retry` |  |  | Refusal when Orca does not answer as running. |
+| `cm.msg_record_claimed` | `{path} already belongs to another live worker` |  |  | Refusal of the record writer. {id}, {path}. |
+| `cm.msg_record_exists` | `worker {id} already has a record` |  |  | Refusal of the record writer. {id}, {path}. |
+| `cm.msg_record_missing` | `worker {id} has no record for {path}` |  |  | Refusal of the record writer. {id}, {path}. |
+| `cm.msg_record_not_created` | `{path} is not a checkout this spawn created; no worker record was written` |  |  | Refusal of the record writer. {id}, {path}. |
+| `cm.msg_record_not_root` | `{path} is not the root of a checkout; no worker record was written` |  |  | Refusal of the record writer. {id}, {path}. |
+| `cm.msg_record_primary` | `{path} is a Primary checkout; a worker record there would turn the Primary in...` |  |  | Refusal of the record writer. {id}, {path}. |
+| `cm.msg_role` | `You are Code Mode worker {id}, started by anti-hall, working only in this che...` |  |  | The worker's instructions, typed at start and repeated at every session start. {id}, {reply}. |
+| `cm.msg_spawn_usage` | `usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF]...` |  |  | Usage of `agents spawn`. |
+| `cm.msg_started` | `started and acknowledged` |  |  | A worker that acknowledged. |
+| `cm.msg_still_running` | `the terminal is closed but the worker's process is still running; nothing was...` |  |  | The terminal closed and the process remained. |
+| `cm.msg_stop_request` | `Stop request: finish your current step, commit your work, answer with what yo...` |  |  | The message that asks a worker to finish. |
+| `cm.msg_stop_usage` | `usage: ah-engine agents stop <worker id>` |  |  | Usage of `agents stop`. |
+| `cm.msg_stopped` | `the worker's terminal is closed and its process is gone; its checkout stays a...` |  |  | A stopped worker. {path}. |
+| `cm.msg_unknown_flag` | `unknown flag {flag}; see: ah-engine agents spawn --code-mode` |  |  | A flag `agents spawn` does not know. {flag}. |
+| `cm.msg_waiting_trust` | `waiting for trust: the owner must accept the folder-trust prompt in the worke...` |  |  | The worker waits at the folder-trust prompt. {handle}. |
+| `cm.name_prefix` | `cm-` |  |  | Prefix of a generated worker name. |
+| `cm.path_selector` | `path:` |  |  | The host's selector prefix for a checkout path. |
+| `cm.permission_mode_setting` | `7 entries` |  |  | cm.permissionMode: the --permission-mode new Code Mode workers start with. Read from settings only: no flag of the command and no environment variable, so an agent cannot choose it. |
+| `cm.poll_ms` | `500` |  |  | Pause between two checks while waiting (milliseconds). |
+| `cm.record_ttl_ms` | `604800000` |  |  | A worker record with no heartbeat for this long no longer claims its checkout on the mesh (milliseconds). |
+| `cm.reply_to_id` | `ah-engine mesh send --to {parent} --message '<reply>'` |  |  | The reply command of a worker another workspace spawned. {parent}. |
+| `cm.reply_to_primary` | `ah-engine mesh send --to-primary --message '<reply>'` |  |  | The reply command of a worker the Primary spawned. |
+| `cm.spawn_lock` | `cm-spawn` |  |  | The id lock taken while the workers are counted and one is added. |
+| `cm.start_timeout_ms` | `90000` |  |  | How long a spawn waits for the worker's terminal to become idle (milliseconds). |
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
+| `cm.state_running` | `spawned` |  |  | Worker state: started in Code Mode. |
+| `cm.state_spawning` | `spawning` |  |  | Worker state: the record is written, the terminal is not yet started. |
+| `cm.state_stopping` | `stopping` |  |  | Worker state: asked to finish; its terminal is still open. |
+| `cm.state_waiting_trust` | `waiting-trust` |  |  | Worker state: Claude Code waits at its folder-trust prompt for the owner. |
+| `cm.status_true_fields` | `app.running, runtime.reachable` |  |  | Fields of the host status that must be true before a spawn. |
+| `cm.stop_confirm_ms` | `15000` |  |  | How long a stop waits for the worker's process to end after its terminal closed (milliseconds). |
+| `cm.summary_chars` | `300` |  |  | How much of a long message is typed. |
+| `cm.verb_spawn` | `spawn` |  |  | The `agents` subcommand that starts a worker. |
+| `cm.verb_stop` | `stop` |  |  | The `agents` subcommand that stops a worker. |
+| `cm.word_re` | `^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$` |  |  | The shape of a --name or --model value put into the worker's command line (no flag, no shell text). |
 
 ## Messages
 

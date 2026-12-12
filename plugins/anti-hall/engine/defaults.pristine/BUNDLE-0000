@@ -2532,7 +2532,7 @@ doc = "Answers the verb recorded but the engine did not apply, because the child
 value = { kind = "counter", unit = "answers", labels = [] }
 |AH-END
 |AH-ENTRY-0
-agent_tracker.toml	88476	139b06dd8481b2804c5101af05c393be196aa42150304c40abf0f96eedd0b0dd
+agent_tracker.toml	88521	9e8be32553d8cb03ed700a660697e1caba196036b8b06c2d5f6f2cda6f034676
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -3009,7 +3009,7 @@ value = "unavailable, transcripts used"
 
 [msg.agent_usage]
 doc = "Usage line of `ah-engine agents`."
-value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | nudge <child> stop|msg|snooze|other ..."
+value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | spawn --code-mode [...] | stop <worker id> | nudge <child> stop|msg|snooze|other ..."
 
 [msg.agent_disabled]
 doc = "What a tick prints when the tracker switch is off."

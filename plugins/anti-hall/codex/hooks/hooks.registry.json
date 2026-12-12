@@ -297,6 +297,12 @@
             "type": "command",
             "command": "[ -f \"${PLUGIN_ROOT}/hooks/install.sh\" ] && AH_CLIENT=\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" SessionStart --host codex || exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" SessionStart --host codex",
             "timeout": 10,
+            "id": "cm-worker-role"
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"${PLUGIN_ROOT}/hooks/install.sh\" ] && AH_CLIENT=\"$HOME/.anti-hall/ah-engine/bin/ah-hook\" exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" SessionStart --host codex || exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" SessionStart --host codex",
+            "timeout": 10,
             "id": "version-alert"
           },
           {
