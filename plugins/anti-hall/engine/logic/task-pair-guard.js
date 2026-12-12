@@ -108,6 +108,7 @@ function prgScope(p, home, event) {
   if (coordinator.isCodexPayload(p)) return 'codex';
   if (typeof p.permission_mode === 'string' && p.permission_mode.toLowerCase() === ah.cfg('tasklist_guard.plan_mode_value')) return 'plan_mode';
   if (event === ah.cfg('pair_rule.event_stop') && p.stop_hook_active === true) return 'stop_hook_active';
+  if (event === ah.cfg('pair_rule.event_stop') && cb.clearing(p)) return 'clearing';
   if (home && prgOmcActive(home, typeof p.cwd === 'string' ? p.cwd : null, p.session_id ? String(p.session_id) : null, ah.clock.now())) return 'omc';
   return null;
 }

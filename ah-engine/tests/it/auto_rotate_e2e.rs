@@ -218,11 +218,11 @@ esac
         std::fs::create_dir_all(self.rot_dir()).unwrap();
         if brk == Break::CapReached {
             let row = serde_json::json!({"ts": now - 60_000, "outcome": "sent", "chatId": ID, "requestedAt": 0, "detail": ""}).to_string();
-            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
+            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n").repeat(6)).unwrap();
         }
         if brk == Break::CapByFailures {
             let row = serde_json::json!({"ts": now - 60_000, "outcome": "send_failed", "chatId": ID, "requestedAt": 0, "detail": "x"}).to_string();
-            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n{row}\n")).unwrap();
+            std::fs::write(self.rot_dir().join("ledger.ndjson"), format!("{row}\n").repeat(6)).unwrap();
         }
         if brk == Break::Skipped {
             std::fs::write(self.home().join(".anti-hall/skip.json"), serde_json::json!({"auto-rotate": now + 3_600_000}).to_string()).unwrap();
@@ -324,9 +324,7 @@ fn all_conditions_met_leads_to_exactly_one_clear_to_the_sessions_own_chat() {
 fn each_failing_condition_sends_nothing() {
     for brk in [
         Break::SwitchOff,
-        Break::RunningAgent,
         Break::HeadlessChild,
-        Break::AgentOutsideWindow,
         Break::StaleHandover,
         Break::TerminalSurface,
         Break::CapReached,
@@ -338,11 +336,32 @@ fn each_failing_condition_sends_nothing() {
         let out = e.job(brk);
         assert!(e.sends().is_empty(), "{brk:?}: a send was made: {out}");
         assert!(!e.rot_dir().join(format!("marker-{ID}.json")).exists(), "{brk:?}: a marker was written");
-        // the guards that sit on the Stop side write no request at all
-        if brk != Break::Skipped {
+        // the guards that sit on the Stop side write no request at all; a skip and a full hour hold the job
+        if !matches!(brk, Break::Skipped | Break::CapReached | Break::CapByFailures) {
             assert!(!e.request_path().exists(), "{brk:?}: a request was written");
         }
     }
+}
+
+/// A running agent holds the clear for auto_rotate.agent_wait_ms and is named to the next context; one that cannot be ruled out holds it
+/// only as long as a spawn counts as activity. An open task holds nothing (GH #1442).
+#[test]
+fn a_running_agent_delays_the_clear_and_an_open_task_does_not() {
+    let wait = |e: &Env| {
+        let r: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("a request")).unwrap();
+        (r["notBefore"].as_u64().unwrap() - r["requestedAt"].as_u64().unwrap(), r["running"].clone())
+    };
+    let e = Env::new("agent-wait", Break::RunningAgent);
+    e.stop(Break::None);
+    let (ms, running) = wait(&e);
+    assert!(ms == 1_800_000 && running.as_array().is_some_and(|a| a.len() == 1), "{ms} {running}");
+    let o = Env::new("agent-unsure", Break::AgentOutsideWindow);
+    o.stop(Break::None);
+    assert_eq!(wait(&o).0, 120_000);
+    let t = Env::new("open-task", Break::None);
+    t.busy();
+    t.stop(Break::None);
+    assert_eq!(wait(&t).0, 15_000);
 }
 
 #[test]
@@ -412,11 +431,14 @@ fn a_turn_after_the_request_means_the_job_sends_nothing() {
 
 #[test]
 fn a_stop_that_declines_cancels_the_pending_request() {
-    // a Stop another hook continues (stop_hook_active) is a turn after the request
+    // work after the handover: the saved one no longer carries it all
     let e = Env::new("decline-cancels", Break::None);
     e.stop(Break::None);
     assert!(e.request_path().is_file());
-    e.stop_with(Break::None, true);
+    let request = std::fs::read_to_string(e.request_path()).unwrap();
+    e.session(Break::StaleHandover);
+    std::fs::write(e.request_path(), request).unwrap();
+    e.stop(Break::None);
     let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
     assert!(req["cancelledAt"].is_number(), "{req}");
     e.job(Break::None);
@@ -573,45 +595,20 @@ fn the_default_config_enables_auto_rotate() {
     assert_eq!(e.sends().len(), 1, "{out}");
 }
 
-/// The session sits at 194k tokens on a 200k window (97%); both percent triggers are pushed to 99 so only the token trigger can fire.
-fn token_only_env(name: &str, rotate_max: u64, handover_max: u64) -> Env {
+/// The session sits at 194k tokens on a 200k window (97%); the percent of the window is pushed to 99 so only the token setting can set the point.
+fn token_only_env(name: &str, handover_max: u64) -> Env {
     let e = Env::new(name, Break::None);
     std::fs::write(
         e.home().join(".anti-hall/settings.json"),
         serde_json::json!({
-            "autoRotate": {"enabled": true, "pct": 99, "maxTokens": rotate_max},
-            "autoHandover": {"pct": 99, "maxTokens": handover_max},
+            "autoRotate": {"enabled": true},
+            "autoHandover": {"pct": 99, "maxTokens": handover_max, "refuseAutoCompact": false},
             "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}
         })
         .to_string(),
     )
     .unwrap();
     e
-}
-
-#[test]
-fn a_zero_rotate_token_threshold_follows_the_handover_threshold() {
-    // autoRotate.maxTokens 0 = follow autoHandover.maxTokens (150k): the 194k session is over it, so the Stop writes the request
-    let e = token_only_env("follow", 0, 150_000);
-    e.stop(Break::None);
-    assert!(e.request_path().is_file(), "a 0 autoRotate.maxTokens did not follow autoHandover.maxTokens");
-    let out = e.job(Break::None);
-    assert_eq!(e.sends().len(), 1, "{out}");
-}
-
-#[test]
-fn no_token_trigger_when_both_token_thresholds_are_zero() {
-    let e = token_only_env("both-zero", 0, 0);
-    e.stop(Break::None);
-    assert!(!e.request_path().exists(), "a request was written with no token trigger and both percent triggers out of reach");
-}
-
-#[test]
-fn a_positive_rotate_token_threshold_is_never_below_the_handovers() {
-    // 100k would be crossed by the 194k session, but the effective value is max(100k, 250k) = 250k: no request
-    let e = token_only_env("ceiling", 100_000, 250_000);
-    e.stop(Break::None);
-    assert!(!e.request_path().exists(), "autoRotate.maxTokens went below autoHandover.maxTokens");
 }
 
 /// A Stop with extra environment (the host's compaction variables).
@@ -629,17 +626,19 @@ impl Env {
     }
 }
 
-/// The rotation's token setting is cut to the compaction point minus the gap: a 285K setting on a window that compacts at 167.5K (a 200K
-/// model with CLAUDE_CODE_AUTO_COMPACT_WINDOW set: window minus the 32.5K reserve) rotates the 194K session at 122.5K. Before the fix the
-/// point was unknown or too high and the 285K setting sat above the compaction: no request.
+/// The point follows autoHandover.maxTokens, and with autoHandover.refuseAutoCompact off it stays a gap under the host's own compaction: a
+/// 285K setting on a window that compacts at 167.5K clears the 194K session (point 122.5K).
 #[test]
-fn an_absolute_rotate_setting_above_the_compaction_point_is_clamped() {
-    let e = token_only_env("clamp", 285_000, 285_000);
-    e.stop_env(&[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000")]);
-    assert!(e.request_path().is_file(), "a 285K rotate setting stayed above the compaction point");
-    let f = token_only_env("clamp-off", 285_000, 285_000);
-    f.stop_env(&[]);
-    assert!(!f.request_path().exists(), "without a known compaction point the setting is as saved");
+fn the_clear_follows_the_one_point() {
+    for (name, max, extra, clears) in [
+        ("under-the-setting", 285_000, vec![], false),
+        ("over-the-setting", 150_000, vec![], true),
+        ("host-compacts-first", 285_000, vec![("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000")], true),
+    ] {
+        let e = token_only_env(name, max);
+        e.stop_env(&extra);
+        assert_eq!(e.request_path().is_file(), clears, "{name}");
+    }
 }
 
 /// A Stop whose stored context reading is under the rotation threshold is decided without the transcript: the session's transcript here
@@ -666,12 +665,13 @@ fn a_stop_under_the_threshold_is_decided_from_the_stored_reading() {
 #[test]
 fn a_small_window_keeps_the_trigger_at_a_fraction_of_the_point() {
     let small = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "60000")];
-    let under = token_only_env("small-under", 0, 0);
+    let under = token_only_env("small-under", 0);
     under.ctx(5_000);
     under.stop_env(&small);
     assert!(!under.request_path().exists(), "a 5K session fired on a 27.5K compaction point (the trigger fell to 1)");
-    let over = token_only_env("small-over", 0, 0);
+    let over = token_only_env("small-over", 0);
     over.ctx(15_000);
+    over.at(15_000);
     over.stop_env(&small);
     assert!(over.request_path().is_file(), "a 15K session is over the 13.75K trigger and must rotate");
 }
@@ -812,8 +812,8 @@ fn walk(d: &Path) -> Vec<PathBuf> {
 /// what the surface can do: (surface, fire is a finish order, Stop writes a rotation request, why it differs).
 const TABLE: [(Surface, bool, bool, &str); 6] = [
     (Surface::ChatPrimary, false, true, "the Orca chat surface has an actor (the auto_rotate job) that clears it after the handover"),
-    (Surface::OrcaChild, true, false, "a child is never rotated in place: it reports DONE and a fresh workspace replaces it"),
-    (Surface::DevswarmChild, true, false, "a child is never rotated in place: it reports DONE and a fresh workspace replaces it"),
+    (Surface::OrcaChild, false, true, "a workspace lead on the Orca chat surface is cleared like the Primary and goes on (GH #1442)"),
+    (Surface::DevswarmChild, true, false, "nothing can clear a DevSwarm child: it reports DONE and a fresh workspace replaces it"),
     (Surface::CodexDevswarmChild, true, false, "a child on Codex finishes exactly as on Claude"),
     (Surface::TerminalPrimary, false, false, "a terminal main session has no actor that can clear it: the handover advice stands"),
     (Surface::CodexPrimary, false, false, "a Codex main session has no actor that can clear it: the handover advice stands"),
@@ -826,17 +826,13 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
         // the first crossing (UserPromptSubmit): every surface fires; a child gets the finish order, never compact advice
         e.unfire();
         let fire = e.prompt();
-        // the shared threshold (97% is over autoHandover.pct); a child crosses its own lower workspace ceiling first (GH #884,
-        // autoHandover.workspaceMaxTokens: the one child-only number, kept because a child must end well before the compaction)
-        let crossed = if finish { fire.contains("over its 150K ceiling") } else { fire.contains("97%") };
-        assert!(crossed, "{surface:?}: no fire at the shared threshold: {fire}");
+        assert!(fire.contains("at the 170K point of this session (set by autoHandover.pct)"), "{surface:?}: no fire at the shared point: {fire}");
         assert!(fire.contains("handover"), "{surface:?}: the fire does not order the handover first: {fire}");
         let is_finish = fire.contains("report DONE to the Primary") && fire.contains(" mesh done --summary");
         assert_eq!(is_finish, finish, "{surface:?} ({why}): {fire}");
-        if finish {
-            assert!(!fire.contains("/compact") && !fire.contains("urge them to compact"), "{surface:?}: a child was told to compact: {fire}");
-        }
-        // the Stop after the handover: only the chat Primary is rotated; a child is recorded as finishing, never cleared in place
+        assert!(!fire.contains("/compact"), "{surface:?}: told to compact: {fire}");
+        assert_eq!(fire.contains("Type /clear now"), !finish && !rotate, "{surface:?}: only an owner who must type it sees the command: {fire}");
+        // the Stop after the handover: only a chat is cleared; a child that finishes is recorded as finishing, never cleared in place
         e.session(Break::None);
         e.stop(Break::None);
         assert_eq!(e.request_path().is_file(), rotate, "{surface:?} ({why})");
@@ -848,30 +844,20 @@ fn every_surface_gets_the_same_freshness_decision_differing_only_where_it_cannot
 }
 
 #[test]
-fn a_child_gets_its_finish_order_even_when_afk_or_busy() {
-    // AFK (or an open task) keeps a main session quiet; a child's finish order is how its work goes on, so it is never withheld
+fn every_surface_gets_its_order_even_when_afk_or_busy() {
+    // GH #1442: the order withheld while a task was open or the owner away is why nothing was ever cleared
     for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {
+        let child = surface == Surface::DevswarmChild;
         let e = Env::on(&format!("afk-{surface:?}"), surface);
         e.unfire();
         std::fs::write(e.home().join(".anti-hall/afk.json"), serde_json::json!({"on": true, "how": "manual", "since": now_ms()}).to_string()).unwrap();
         let fire = e.prompt();
-        let child = surface == Surface::DevswarmChild;
-        assert_eq!(fire.contains("report DONE to the Primary"), child, "{surface:?}: {fire}");
-        if !child {
-            assert!(!fire.contains("urge them to compact"), "AFK main session got stop advice: {fire}");
-        }
-    }
-    // the Stop side (auto-handover-pause-nag's fire) with a task open, in a long autonomous turn: the same exemption
-    for surface in [Surface::DevswarmChild, Surface::ChatPrimary] {
+        assert!(fire.contains("write the handover now") && fire.contains("report DONE to the Primary") == child, "{surface:?}: {fire}");
         let e = Env::on(&format!("busy-stop-{surface:?}"), surface);
         e.unfire();
         e.busy();
         let out = e.stop_out();
-        let child = surface == Surface::DevswarmChild;
-        assert_eq!(out.contains("report DONE to the Primary"), child, "{surface:?}: {out}");
-        if child {
-            assert!(!out.contains("/compact") && !out.contains("/clear"), "a child was told to compact or clear: {out}");
-        }
+        assert!(out.contains("write the handover now") && out.contains("report DONE to the Primary") == child, "{surface:?}: {out}");
     }
 }
 
@@ -989,58 +975,40 @@ impl Env {
     }
 }
 
-const HARD: &str = "hard ceiling";
+const HARD: &str = "hard stop";
 
-/// The surface table, mid-turn: the same context state on every surface, read from the context file alone. The surfaces whose next
-/// step needs the turn to end (a child's finish, the chat Primary's rotation) get the SAME fire as the prompt and Stop sides, once; the
-/// other main sessions are left to their next prompt or Stop (why: no actor acts on their turn end). The latch fired here is the shared
-/// one, so the prompt and Stop sides never send it again.
+/// The surface table, mid-turn: the same context state on every surface, read from the context file alone. Every surface gets the SAME fire
+/// as the prompt and Stop sides, once, and past the hard stop a refusal. The latch fired here is the shared one, so the prompt and Stop
+/// sides never send it again.
 #[test]
 fn the_mid_turn_check_gives_each_surface_the_same_order_once() {
-    // (surface, fires mid-turn, its fire is the finish order)
+    // (surface, ordered mid-turn (Codex delivering PreToolUse context is unproven: its first word is the refusal), a child's finish)
     let rows = [
         (Surface::ChatPrimary, true, false),
-        (Surface::OrcaChild, true, true),
+        (Surface::OrcaChild, true, false),
         (Surface::DevswarmChild, true, true),
-        // Codex delivering PreToolUse context is unproven (ctxbudget.fresh_pretool_codex_context): no mid-turn order and no armed
-        // latch, so its prompt and Stop sides still deliver the order
-        (Surface::CodexDevswarmChild, false, false),
-        (Surface::TerminalPrimary, false, false),
+        (Surface::CodexDevswarmChild, false, true),
+        (Surface::TerminalPrimary, true, false),
         (Surface::CodexPrimary, false, false),
     ];
-    for (surface, fires, finish) in rows {
+    for (surface, ordered, finish) in rows {
         let e = Env::on(&format!("pre-{surface:?}"), surface);
         e.unfire();
         e.ctx(194_010);
-        let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
-        assert_eq!(code, 0, "{surface:?}: a fire never blocks: {out}");
-        assert_eq!(out.contains("auto handover"), fires, "{surface:?}: {out}");
-        assert_eq!(out.contains("report DONE to the Primary") && out.contains(" mesh done --summary"), finish, "{surface:?}: {out}");
-        if finish {
-            assert!(out.contains("over its 150K ceiling") && !out.contains("/compact"), "{surface:?}: not the child's finish order: {out}");
-        } else if fires {
-            assert!(out.contains("97%"), "{surface:?}: not the shared crossing: {out}");
-        }
-        e.assert_no_script_error();
-        if !fires {
-            assert_ne!(e.latch()["fired"], true, "{surface:?}: a silent call armed the latch: {}", e.latch());
-            if surface == Surface::CodexDevswarmChild {
-                // the prompt side still gives the Codex child its finish order
-                let ups = e.prompt();
-                assert!(ups.contains("report DONE to the Primary"), "{surface:?}: the prompt side lost the order: {ups}");
-            }
-            continue;
-        }
+        let call = || e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+        let (code, out) = call();
+        assert_eq!(code, if ordered { 0 } else { 2 }, "{surface:?}: {out}");
+        assert!(out.contains("auto handover") && !out.contains("/compact"), "{surface:?}: {out}");
+        assert_eq!(out.contains(" mesh done --summary"), finish, "{surface:?}: {out}");
         let via = e.latch()["firedVia"].as_str().unwrap_or_default().to_string();
         assert!(via.starts_with("pretool-"), "{surface:?}: the shared latch is not armed: {}", e.latch());
-        // the prompt and Stop sides see the armed latch: neither re-fires (a re-fire rewrites firedVia)
+        // the prompt and Stop sides see the armed latch: neither re-arms it
         e.prompt();
         e.stop_out();
         assert_eq!(e.latch()["firedVia"].as_str().unwrap_or_default(), via, "{surface:?}: fired twice: {}", e.latch());
-        // a later call never repeats the order; a child at 97% is past its hard ceiling (90%), so it gets the block instead
-        let (_, again) = e.pretool("WebSearch", serde_json::json!({"query": "x"}));
-        assert!(!again.contains("over its 150K ceiling") && !again.contains("context is at ~97%"), "{surface:?}: the mid-turn order repeated: {again}");
-        assert_eq!(again.contains(HARD), finish, "{surface:?}: {again}");
+        // at 97% every surface is past its hard stop (105% of the 170K point)
+        let (code, again) = call();
+        assert!(code == 2 && again.contains(HARD), "{surface:?}: {again}");
         e.assert_no_script_error();
     }
 }
@@ -1073,7 +1041,7 @@ fn parallel_calls_of_one_batch_give_the_order_once() {
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     // the inline order line (the spilled details file is shared by the parallel calls, so it is not counted)
-    assert_eq!(outs.iter().filter(|o| o.contains("Do now: auto handover: finish this workspace")).count(), 1, "{outs:?}");
+    assert_eq!(outs.iter().filter(|o| o.contains("Do now: auto handover: context is")).count(), 1, "{outs:?}");
     f.assert_no_script_error();
 }
 
@@ -1111,9 +1079,8 @@ fn the_mid_turn_check_reads_only_the_context_file_and_is_rate_limited() {
     f.assert_no_script_error();
 }
 
-/// Past the hard ceiling (autoHandover.preToolBlockPct, 90% of the compaction point) a child whose order fired may only read, write
-/// under .anti-hall/handovers/ and run its done command alone; the refusal names exactly that. A main session is never blocked, and the
-/// owner's key turns the block off.
+/// Past the hard stop (autoHandover.preToolBlockPct, 105% of the 170K point) a child whose order fired may only read, write its handover and
+/// run its done command alone; the refusal names exactly that. A main session is held the same way, and the owner's key turns it off.
 #[test]
 fn a_child_past_its_hard_ceiling_may_only_finish() {
     let e = Env::on("pre-block", Surface::DevswarmChild);
@@ -1131,7 +1098,8 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
     assert!(
         out.contains("Read, Grep, Glob")
             && out.contains("Skill")
-            && out.contains(&format!(".anti-hall/handovers/<date>/{SID}/"))
+            && out.contains("running agents and watchers")
+            && out.contains(&format!("/{SID}/HANDOVER"))
             && out.contains("git commit")
             && out.contains(" mesh done"),
         "the refusal must say exactly what is allowed: {out}"
@@ -1282,13 +1250,15 @@ fn a_child_past_its_hard_ceiling_may_only_finish() {
     )
     .unwrap();
     assert!(!blocked("WebSearch", serde_json::json!({"query": "x"})).0, "preToolBlock false still blocks");
-    // a main session is never blocked
+    // a main session is held the same way (GH #1442), and may still write the handover
     let m = Env::on("pre-block-main", Surface::ChatPrimary);
     m.unfire();
     m.ctx(190_000);
     m.pretool("WebSearch", serde_json::json!({"query": "x"}));
     let (code, out) = m.pretool("WebSearch", serde_json::json!({"query": "x"}));
-    assert!(code == 0 && !out.contains(HARD), "a main session was blocked: {out}");
+    assert!(code == 2 && out.contains(HARD) && out.contains("end your turn"), "{out}");
+    let (_, out) = m.pretool("Write", serde_json::json!({"file_path": ho, "content": "x"}));
+    assert!(!out.contains(HARD), "{out}");
     e.assert_no_script_error();
     m.assert_no_script_error();
 }
@@ -1299,7 +1269,7 @@ fn a_codex_child_past_its_hard_ceiling_may_only_patch_its_handover() {
     let e = Env::on("pre-block-codex", Surface::CodexDevswarmChild);
     e.unfire();
     e.ctx(190_000);
-    // no mid-turn order on Codex (its PreToolUse context is unproven): the prompt side gives the order and arms the latch
+    // no mid-turn order on Codex (its PreToolUse context is unproven) while the call is one the hard stop allows: the prompt side gives it
     let (code, out) = e.pretool("Bash", serde_json::json!({"command": "ls"}));
     assert!(code == 0 && !out.contains("auto handover"), "{out}");
     let ups = e.prompt();
@@ -1351,4 +1321,142 @@ fn a_long_running_child_workspace_is_told_to_wrap_up_then_finish_once_each() {
     m.ctx(1_000);
     m.pretool("WebSearch", serde_json::json!({"query": "x"}));
     assert!(!m.home().join(format!(".anti-hall/auto-handover/{SID}.started")).exists(), "a main session was stamped");
+}
+
+// ---- GH #1442: no auto-compact, for anyone ----
+
+impl Env {
+    /// One hook call of `event` with `fields` added to the session's payload: (exit code, stdout + stderr + any spilled details).
+    fn hook(&self, event: &str, fields: serde_json::Value) -> (i32, String) {
+        let mut payload = serde_json::json!({"session_id": SID, "hook_event_name": event, "cwd": self.repo, "transcript_path": self.dir.join("tr.jsonl")});
+        for (k, v) in fields.as_object().unwrap() {
+            payload[k] = v.clone();
+        }
+        ah_engine::discard::harmless(std::fs::remove_dir_all(self.home().join(".anti-hall/block-details"))); // keep: absent is the same state
+        let map = self.dir.join(format!("{event}-nc.json"));
+        std::fs::write(&map, serde_json::json!({ event: {} }).to_string()).unwrap();
+        let (code, out, err) = self.run(self.cmd(&["hook", "--event", event, "--fallback-map", map.to_str().unwrap()], Break::None), &payload.to_string());
+        (code, out + &err + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>())
+    }
+
+    fn snapshots(&self) -> usize {
+        walk(&self.repo.join(".anti-hall/handovers")).iter().filter(|p| p.to_string_lossy().contains("PRECOMPACT-")).count()
+    }
+}
+
+/// Every auto-compact is refused, a subagent's too; a /compact the user types is not. At the end of the window the refusal itself asks for the
+/// clear, because no Stop follows a failed request.
+#[test]
+fn an_auto_compact_is_refused_and_the_end_of_the_window_asks_for_the_clear() {
+    let e = Env::new("refuse", Break::None);
+    e.at(100_000); // half the window: refused, nothing else to do
+    let (code, out) = e.hook("PreCompact", serde_json::json!({"trigger": "auto"}));
+    assert!(code == 2 && out.contains("auto-compact refused"), "{code} {out}");
+    assert!(!e.request_path().exists(), "half a window is no reason to clear");
+    e.hook("PreCompact", serde_json::json!({"trigger": "auto"}));
+    assert_eq!(e.snapshots(), 1, "a refusal repeated before every request writes one snapshot per interval");
+    let (code, out) = e.hook("PreCompact", serde_json::json!({"trigger": "auto", "agent_id": "a1", "agent_type": "general-purpose"}));
+    assert!(code == 2 && out.contains("hands back"), "{code} {out}");
+    assert_eq!(e.hook("PreCompact", serde_json::json!({"trigger": "manual"})).0, 0, "the user's own /compact was refused");
+    // the window's end, with no handover written: the snapshot stands in
+    let f = Env::new("refuse-end", Break::None);
+    f.unfire();
+    f.hook("PreCompact", serde_json::json!({"trigger": "auto"}));
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.request_path()).expect("a request")).unwrap();
+    assert!(req["handover"].as_str().unwrap().contains("PRECOMPACT-"), "{req}");
+    f.job(Break::None);
+    assert_eq!(f.sends().len(), 1);
+    e.assert_no_script_error();
+    f.assert_no_script_error();
+    // the owner's switch
+    std::fs::write(e.home().join(".anti-hall/settings.json"), r#"{"autoHandover": {"refuseAutoCompact": false}}"#).unwrap();
+    assert_eq!(e.hook("PreCompact", serde_json::json!({"trigger": "auto"})).0, 0);
+    // one that ran is kept for the doctor
+    e.hook("PostCompact", serde_json::json!({"trigger": "auto"}));
+    assert_eq!(std::fs::read_to_string(e.rot_dir().join("auto-compacts.ndjson")).unwrap().lines().count(), 1);
+}
+
+/// Codex is stopped before its auto-compact (`continue: false`).
+#[test]
+fn codex_is_stopped_before_its_auto_compact() {
+    let e = Env::on("refuse-codex", Surface::CodexPrimary);
+    let (code, out) = e.hook("PreCompact", serde_json::json!({"trigger": "auto", "turn_id": "t1"}));
+    assert!(code == 0 && out.contains(r#""continue":false"#) && out.contains("type /clear"), "{code} {out}");
+}
+
+/// A subagent is measured on its own transcript: told to hand back at 90% of the point, refused at the point, its commit still allowed.
+#[test]
+fn a_subagent_hands_back_before_the_point() {
+    let e = Env::new("agent-limit", Break::None);
+    let dir = e.dir.join("tr/subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let call = |tokens: u64, tool: &str, input: serde_json::Value| {
+        let row = serde_json::json!({"isSidechain": true, "agentId": "a1", "type": "assistant", "message": {"usage": {"input_tokens": tokens}, "content": []}});
+        std::fs::write(dir.join("agent-a1.jsonl"), format!("{row}\n")).unwrap();
+        let state = e.home().join(".anti-hall/auto-handover/a1.agent");
+        if let Ok(t) = std::fs::read_to_string(&state) {
+            let mut v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            v["at"] = 0.into(); // the interval has passed
+            std::fs::write(&state, v.to_string()).unwrap();
+        }
+        e.hook("PreToolUse", serde_json::json!({"agent_id": "a1", "agent_type": "worker", "tool_name": tool, "tool_input": input}))
+    };
+    let web = || serde_json::json!({"query": "x"});
+    assert!(!call(150_000, "WebSearch", web()).1.contains("hand back"), "under 90% of the 170K point");
+    let (code, out) = call(155_000, "WebSearch", web());
+    assert!(code == 0 && out.contains("hand back now") && out.contains("HANDED BACK"), "{code} {out}");
+    assert_eq!(call(160_000, "WebSearch", web()).0, 0, "told once, then free until the point");
+    let (code, out) = call(171_000, "WebSearch", web());
+    assert!(code == 2 && out.contains("at the 170K limit of a subagent"), "{code} {out}");
+    assert!(!call(171_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
+    e.assert_no_script_error();
+}
+
+/// The shipped settings on the windows models really have, read from the model id: 400K on a 1M model, 140K on a 200K one.
+#[test]
+fn the_point_comes_from_the_models_real_window() {
+    for (model, tokens, fires) in [("claude-opus-5-5", 395_000u64, false), ("claude-opus-5-5", 401_000, true), ("claude-haiku-4-5", 138_000, false), ("claude-haiku-4-5", 141_000, true)] {
+        let e = Env::new(&format!("window-{model}-{tokens}"), Break::None);
+        std::fs::write(e.home().join(".anti-hall/settings.json"), "{}").unwrap();
+        e.unfire();
+        let row = serde_json::json!({"type": "assistant", "message": {"model": model, "usage": {"input_tokens": tokens}, "content": []}});
+        std::fs::write(e.dir.join("tr.jsonl"), format!("{row}\n")).unwrap();
+        let mut c = e.cmd(&["hook", "--event", "UserPromptSubmit"], Break::None);
+        c.env_remove("ANTIHALL_CONTEXT_WINDOW_TOKENS");
+        let payload = serde_json::json!({"session_id": SID, "hook_event_name": "UserPromptSubmit", "prompt": "x", "cwd": e.repo, "transcript_path": e.dir.join("tr.jsonl")});
+        let (_, out, err) = e.run(c, &payload.to_string());
+        assert_eq!(out.contains("auto handover"), fires, "{model} at {tokens}: {out} {err}");
+        e.assert_no_script_error();
+    }
+}
+
+fn clear_start(e: &Env, cmd: Command) -> String {
+    let payload = serde_json::json!({"session_id": "sess-new", "hook_event_name": "SessionStart", "source": "clear", "cwd": e.repo, "transcript_path": e.dir.join("new.jsonl")});
+    e.run(cmd, &payload.to_string()).1
+}
+
+/// After the clear arrived the job starts the new context with one prompt to the same chat, once.
+#[test]
+fn the_new_context_is_started_once() {
+    let e = Env::new("resume", Break::None);
+    e.stop(Break::None);
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "no prompt before the clear arrived");
+    let out = clear_start(&e, e.cmd(&["hook", "--event", "SessionStart"], Break::None));
+    assert!(out.contains("rebuild the task list from it"), "{out}");
+    e.job(Break::None);
+    e.job(Break::None);
+    let sends = e.sends();
+    assert!(sends.len() == 2 && sends[1].contains("Continue the work from the handover") && sends[1].contains("HANDOVER.md"), "{sends:?}");
+}
+
+/// Where only the owner can clear, the /clear they type resumes from the saved handover, though the session id is new; a second one does not.
+#[test]
+fn a_clear_the_owner_types_resumes_from_the_handover_once() {
+    let e = Env::on("owner-clear", Surface::TerminalPrimary);
+    e.stop(Break::None);
+    let start = || clear_start(&e, e.cmd(&["hook", "--event", "SessionStart"], Break::None));
+    let first = start();
+    assert!(first.contains("rebuild the task list from it"), "{first}");
+    assert!(!start().contains("rebuild the task list from it"));
 }

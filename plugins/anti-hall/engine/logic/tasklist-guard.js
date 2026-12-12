@@ -708,6 +708,7 @@ function decide(p, opts) {
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1') return 'allow';
   if (!ah.settings.bool('tasklist_guard.setting') || ah.settings.skipped(tlT('guard_name'))) return 'allow';
   if (p === null || typeof p !== 'object') p = {};
+  if (p.hook_event_name === 'Stop' && cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
   if (typeof p.permission_mode === 'string' && p.permission_mode.toLowerCase() === tlT('plan_mode_value')) {
     var planSession = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
     return { exact: { code: 0, out: '', err: adv.gate(ah.cfg('advisory.kind_tasklist_plan_mode'), planSession) ? tlT('plan_mode_text') : '' } };

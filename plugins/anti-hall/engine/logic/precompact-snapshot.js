@@ -1,6 +1,10 @@
-// check = "precompact-snapshot" (PreCompact). Right before a compaction, write a mechanical snapshot of the session's continuation
+// check = "precompact-snapshot" (PreCompact, Claude and Codex). An auto-compact never runs (GH #1442): with autoHandover.refuseAutoCompact on it is
+// refused, for a main session, a workspace lead and a subagent alike, and counted. Claude then goes on uncompacted; at the end of its
+// window the request fails instead, so a chat the engine can clear is asked to be cleared right here (the last resort), from its saved
+// handover or else the snapshot. Codex is told to stop before compacting. A /compact the user types is never refused. A failure of this script allows.
+// Either way it writes a mechanical snapshot of the session's continuation
 // state to <repo>/.anti-hall/handovers/<date>/<session>/PRECOMPACT-<n>.md: git state, the task list read back from the transcript, the
-// last user messages verbatim, and the newest handover. It never blocks the compaction and prints nothing; on any error it just
+// last user messages verbatim, and the newest handover. On any error it just
 // writes no snapshot. The home is Node's os.homedir() (hookProc.nodeHome: HOME unset adopts the passwd home); a relative transcript
 // path is opened from the absolute payload cwd. What the engine cannot reproduce exactly writes no
 // snapshot (counted, native_unable): no home, the real home under a test marker, no local date, a sequence number too long to be exact;
@@ -140,21 +144,49 @@ function psAdopt(p) {
   return true;
 }
 
+// Whether this is an auto-compact to refuse.
+function psRefuses(p) {
+  return psIsObj(p) && p.trigger === ah.cfg('codex_handover.trigger_auto') && cb.refuses() && !ah.settings.skipped(ah.cfg('codex_handover.precompact_guard'));
+}
+
+// Whether the session stands at the end of its window, where a refused compaction means a failed request.
+function psAtEnd(result) {
+  var used = cb.usedOf(result);
+  return used !== null && result.windowKnown !== false && result.max > 0 && used >= result.max - ah.cfgNum('ctxbudget.compact_reserve_tokens');
+}
+
 function decide(p) {
   if (!psAdopt(p)) return 'allow';
-  if (!ah.settings.bool('codex_handover.setting_precompact')) return 'allow';
-  if (!psIsObj(p)) return 'allow';
+  if (!psRefuses(p)) { psSnapshot(p); return 'allow'; }
+  var agent = ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; }), codex = cb.codexPayload(p);
+  ah.metric('auto_compact_total', ['outcome', agent ? 'refused_agent' : 'refused']);
+  if (!agent) {
+    var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null, result = tp ? cb.estimate(tp, cb.sessionTag(p), {}) : null, end = result !== null && psAtEnd(result);
+    // refused before every request once the host's threshold is passed: one snapshot per interval is enough, except at the end
+    var snap = psSnapshot(p, end ? 0 : ah.cfgNum('codex_handover.precompact_min_gap_ms'));
+    var id = end && cb.canClear(p) ? cb.ownChat() : null, tag = cb.sessionTag(p), saved = tag ? cb.savedHandover(p, cb.readLatch(tag)) : null, file = saved !== null ? saved.filePath : snap;
+    if (end && file) cb.noteOwnerClear(p, file);
+    if (id !== null && file) cb.askClear(p, id, file, result, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), []);
+  }
+  var reason = ah.cfg(agent ? 'codex_handover.refuse_agent' : codex ? 'codex_handover.refuse_codex' : 'codex_handover.refuse_claude');
+  return codex ? { exact: { code: 0, out: JSON.stringify({ 'continue': false, stopReason: reason }) + '\n', err: '' } } : { exact: { code: 2, out: '', err: reason + '\n' } };
+}
+
+// Write the snapshot: its path, or null when none was written. Within `gap` ms of this session's last one it returns that one instead.
+function psSnapshot(p, gap) {
+  if (!ah.settings.bool('codex_handover.setting_precompact')) return null;
+  if (!psIsObj(p)) return null;
   var present = function (k) { return p[k] !== undefined && p[k] !== null; };
-  if (present('agent_id') || present('agent_type') || ah.settings.skipped(ah.cfg('codex_handover.precompact_guard'))) return 'allow';
+  if (present('agent_id') || present('agent_type') || ah.settings.skipped(ah.cfg('codex_handover.precompact_guard'))) return null;
   var cwd = typeof p.cwd === 'string' && p.cwd ? p.cwd : null;
-  if (cwd === null) return 'allow';
+  if (cwd === null) return null;
   if (!ah.path.isAbsolute(cwd)) { ah.unable('precompact-snapshot:relative_cwd'); cwd = hookProc.cwd(p); } // resolved against the stand-in directory
   var sessionId = ho.sanitize(p.session_id === undefined || p.session_id === null ? '' : p.session_id);
   // handover-find repoRoot(cwd) against the call's home (ah.home(): HOME, or the passwd home adopted above), as Node's realHome()
   var ctx = ho.context(cwd), h = ah.home(), rh = ah.fs.realpath(h) || h;
   if (ctx.unsure) { ah.unable('precompact-snapshot:repo_root'); ctx = { unsure: false, toplevel: null, root: null }; } // a checkout the host cannot classify is read as the directory itself
   var repoRoot = ctx.toplevel && ctx.toplevel !== rh ? ctx.toplevel : cwd, today = ho.localDate();
-  if (today === null) { ah.unable('precompact-snapshot:local_date', 'abandoned'); return 'allow'; } // no local date, no snapshot path
+  if (today === null) { ah.unable('precompact-snapshot:local_date', 'abandoned'); return null; } // no local date, no snapshot path
   var root = ah.path.join(repoRoot, ah.cfg('codex_handover.handovers_dir'));
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : null;
   if (tp) tp = hookProc.open(p, tp);
@@ -167,9 +199,13 @@ function decide(p) {
   for (var i = 0; i < names.length; i++) {
     var m = ho.precompactRe.exec(names[i]);
     if (m) {
-      if (m[1].length > ah.cfgNum('codex_handover.seq_max_digits')) { ah.unable('precompact-snapshot:seq_digits', 'abandoned'); return 'allow'; } // parseInt past 20 digits is implementation-defined: no new snapshot name
+      if (m[1].length > ah.cfgNum('codex_handover.seq_max_digits')) { ah.unable('precompact-snapshot:seq_digits', 'abandoned'); return null; } // parseInt past 20 digits is implementation-defined: no new snapshot name
       n = Math.max(n, parseInt(m[1], 10) + 1);
     }
+  }
+  if (gap > 0) {
+    var last = ho.collect(root, ho.precompactRe, sessionId).sort(function (a, b) { return b.mtimeMs - a.mtimeMs; })[0];
+    if (last && ah.clock.now() - last.mtimeMs < gap) return last.filePath;
   }
   var triggers = ah.cfg('codex_handover.triggers');
   var body = psBuild({
@@ -180,8 +216,7 @@ function decide(p) {
   });
   // a cut through a surrogate pair leaves half of it; Node's file write turns a lone half into U+FFFD, and so does this
   body = body.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
-  try {
-    ah.state.op(repoRoot, 'write', ah.cfg('codex_handover.handovers_dir') + '/' + today + '/' + sessionId + '/' + ah.cfg('codex_handover.precompact_prefix') + n + ah.cfg('codex_handover.md_suffix'), body);
-  } catch (e) { /* never block the compaction */ }
-  return 'allow';
+  var name = today + '/' + sessionId + '/' + ah.cfg('codex_handover.precompact_prefix') + n + ah.cfg('codex_handover.md_suffix');
+  try { ah.state.op(repoRoot, 'write', ah.cfg('codex_handover.handovers_dir') + '/' + name, body); } catch (e) { return null; }
+  return root + '/' + name;
 }
