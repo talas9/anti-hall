@@ -291,6 +291,7 @@ pub fn agent_section(events: Vec<super::event::Event>) -> Value {
 
 /// The `telemetry summary` report for the last `days` days.
 pub fn summary_json(tel: Option<&TelDb>, rec: Option<&Recorder>, days: u64, now_ms: u64) -> Value {
+    let _one_wait = tel.map(|t| t.read_scope());
     let rows = window_rows(tel, rec, days, now_ms);
     let bounds = super::persist::defaults_bounds();
     let (mut by_outcome, mut by_kind) = (Map::new(), Map::new());
@@ -347,6 +348,7 @@ pub fn summary_json(tel: Option<&TelDb>, rec: Option<&Recorder>, days: u64, now_
 /// The `telemetry events` report: the newest events of `kind` (empty: any) in the last `days` days, flushed and not yet
 /// flushed, at most `limit`, oldest first.
 pub fn events_json(tel: Option<&TelDb>, rec: Option<&Recorder>, kind: &str, days: u64, limit: usize, now_ms: u64) -> Value {
+    let _one_wait = tel.map(|t| t.read_scope());
     let since = now_ms.saturating_sub(days * DAY_MS);
     let mut ev = tel.map(|t| t.events(kind, since, limit)).unwrap_or_default();
     if let Some(r) = rec {
@@ -389,6 +391,7 @@ pub fn avoided_waste_json(tel: Option<&TelDb>, rec: Option<&Recorder>, days: u64
 
 /// The NET section of `impact` for the last `days` days: routing saved and spent up in both directions, minus the spenders.
 pub fn net_json(tel: Option<&TelDb>, rec: Option<&Recorder>, days: u64, now_ms: u64) -> Value {
+    let _one_wait = tel.map(|t| t.read_scope());
     let since = now_ms.saturating_sub(days * DAY_MS);
     let mut events = tel.map(|t| t.impact_events(since)).unwrap_or_default();
     if let Some(r) = rec {

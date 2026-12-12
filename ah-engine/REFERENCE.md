@@ -229,7 +229,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_CONFIG` |  | Overrides the path of the engine's own user config file (default: config.toml in the state directory). |
 | `AH_ENGINE_CONFIG_DEBOUNCE_MS` | `config.debounce_ms` | A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once. |
 | `AH_ENGINE_CONFIG_WATCH_MS` | `config.watch_ms` | How often the daemon checks the config files for a change. |
-| `AH_ENGINE_CRASHLOOP_HOLD_MAX_MS` | `client.crashloop_hold_max_ms` | R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Past it the rest of the cooldown (client.crash_cooldown_s) passes everything, so a broken install never blocks every push for the whole cooldown. 0 = never hold (the cooldown passes everything). |
+| `AH_ENGINE_CRASHLOOP_HOLD_MAX_MS` | `client.crashloop_hold_max_ms` | R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Any non-zero value holds for the WHOLE pause (client.crash_cooldown_s, however it is set; the number itself no longer matters), so no risky call passes unchecked while the engine is off. The hold applies whatever dispatch.failure_mode says for `capacity`. The pause still ends early when the engine binary is replaced or the operator resets the engine, and reads, local commands, status, doctor and reset pass throughout. 0 = never hold (the cooldown passes everything). |
 | `AH_ENGINE_CRASH_COOLDOWN_S` | `client.crash_cooldown_s` | How long respawning stays stopped after a crash loop. |
 | `AH_ENGINE_CRASH_N` | `client.crash_n` | Daemon deaths within the window that stop respawning. |
 | `AH_ENGINE_CRASH_WINDOW_S` | `client.crash_window_s` | Window in which daemon deaths are counted. |
@@ -490,7 +490,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `client.crash_cooldown_s` | `1800` | `AH_ENGINE_CRASH_COOLDOWN_S` | s | How long respawning stays stopped after a crash loop. |
 | `client.crash_n` | `4` | `AH_ENGINE_CRASH_N` |  | Daemon deaths within the window that stop respawning. |
 | `client.crash_window_s` | `600` | `AH_ENGINE_CRASH_WINDOW_S` | s | Window in which daemon deaths are counted. |
-| `client.crashloop_hold_max_ms` | `600000` | `AH_ENGINE_CRASHLOOP_HOLD_MAX_MS` | ms | R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Past it the rest of the cooldown (client.crash_cooldown_s) passes everything, so a broken install never blocks every push for the whole cooldown. 0 = never hold (the cooldown passes everything). |
+| `client.crashloop_hold_max_ms` | `1800000` | `AH_ENGINE_CRASHLOOP_HOLD_MAX_MS` | ms | R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Any non-zero value holds for the WHOLE pause (client.crash_cooldown_s, however it is set; the number itself no longer matters), so no risky call passes unchecked while the engine is off. The hold applies whatever dispatch.failure_mode says for `capacity`. The pause still ends early when the engine binary is replaced or the operator resets the engine, and reads, local commands, status, doctor and reset pass throughout. 0 = never hold (the cooldown passes everything). |
 | `client.ctl_timeout_ms` | `1500` |  | ms | Deadline for a control exchange (ping, status, reload, stop, project ops). |
 | `client.deadline_ms` | `300` | `AH_ENGINE_DEADLINE_MS` | ms | Overall hook-client deadline for one engine exchange (connect, write, read); a hard watchdog thread enforces it so a hung daemon fails open quickly. |
 | `client.deadline_slack_ms` | `10` |  | ms | Extra wait for the exchange thread to report after the deadline before the client declares a timeout. |
@@ -1183,6 +1183,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.excerpt_chars` | `400` |  |  | How many characters of a failed command's output a log line quotes. |
 | `updater.failure_restored_msgs` | `msg.updater_verification_failed, msg.updater_live_golive, msg.updater_rb_live...` |  |  | Failure messages said after the update was undone: the failed-update record's state is restored (other failures: unchanged). |
 | `updater.failure_retry_cmd` | `{hook} update --channel {channel}` |  |  | The command the failed-update session notice gives to retry by hand. Placeholders: {hook} (the ah-hook path), {channel}. |
+| `updater.fetch_exit_http` | `2 entries` |  |  | Per download program, the exit status that means the server answered an error status (curl -f: 22, wget: 8). The updater then asks updater.rate_limit_url whether the API limit is used up. |
+| `updater.fetch_exit_offline` | `2 entries` |  |  | Per download program (the first word of the download command), the exit statuses that mean the network is unreachable: it could not resolve the host, connect, finish the handshake or keep the connection. The updater then says it is offline, not that GitHub refused. curl's 28 (timeout) is not listed: it also means a slow download on a working network, so it is reported as a plain failure. |
+| `updater.fetch_exit_usage` | `1 entries` |  |  | Per download program, the exit statuses that mean the program rejected its command line (wget: 1 or 2: wget itself exits 2 on a usage error, BusyBox wget exits 1 on an unknown option). For wget the updater then runs the download again with updater.wget_cmd, which has no option an older wget could lack. A plugin that lacks this key never retries. |
 | `updater.file_checked` | `update.checked` |  |  | Time of the last automatic check (epoch seconds), inside the state directory. |
 | `updater.file_installed` | `update.installed` |  |  | Record of the last update (epoch, source, sha256), inside the state directory. |
 | `updater.file_lock` | `update.lock` |  |  | Directory (state directory) that keeps two updates from running at once. |
@@ -1216,6 +1219,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.kit_shell` | `sh` |  |  | The shell that runs the kit's script. |
 | `updater.kit_state_file` | `state/live.json` |  |  | File whose presence (with the script) marks a machine switched over to the live kit. |
 | `updater.launcher_selftest_timeout_s` | `20` |  | s | Hard limit for the launcher self-test of a candidate engine. |
+| `updater.list_max_pages` | `5` |  |  | How many pages of updater.list_per_page releases the channel lookup reads at most while the newest release of the wanted channel is not yet on the pages read (a stable engine release can be buried under a run of dev pre-releases). 1: the first page only. |
 | `updater.list_per_page` | `30` |  |  | How many recent releases the channel lookup reads. |
 | `updater.live_deploy_prefix` | `launcher-deploy.` |  |  | Prefix for an exclusive native deployment journal established before the live transaction starts. |
 | `updater.live_install_cmd` | `13 items` |  |  | Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy, auto (`--auto` for an automatic run, which never moves the install record's plugin root, #1272; an owner's run drops it). JSON reports installed.deploy for exact rollback. |
@@ -1236,11 +1240,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.previous_cleanup_warning` | `previous cache cleanup failed: {why}` |  |  | Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why. |
 | `updater.pristine_path` | `engine/defaults.pristine` |  |  | The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent. |
 | `updater.provenance_file` | `PROVENANCE.txt` |  |  | Name of the provenance note written into a staged bundle. |
+| `updater.rate_limit_core_path` | `resources.core` |  |  | Where the API's own limit is in the answer of updater.rate_limit_url, as dotted JSON keys. |
+| `updater.rate_limit_remaining_field` | `remaining` |  |  | The field of that object that holds the requests still left (0 = the limit is used up). |
+| `updater.rate_limit_reset_field` | `reset` |  |  | The field of that object that holds the epoch second the limit resets at. |
+| `updater.rate_limit_url` | `{api}/rate_limit` |  |  | GitHub's rate-limit endpoint (free: it is not counted against the limit). When a download of the release list fails with an HTTP error status, the updater reads it to tell a used-up API limit apart from any other error. Placeholder: {api}. Empty: a failed download is not probed. A plugin that lacks this key keeps the one generic message. |
 | `updater.record_heal_origin` | `heal` |  |  | The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin. |
 | `updater.record_hold_field` | `hold` |  |  | Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked. |
 | `updater.record_state_restore_failed` | `restore_failed` |  |  | The failed-update record's state after an undo that failed; the heal skips the backoff for it once per record (updater.heal_bypass_file) and clears it once a loading engine is in place. Empty: no such exception. |
+| `updater.releases_page_param` | `&page={page}` |  |  | Appended to the release-list URL for the second and later pages. Placeholder: {page}. |
 | `updater.releases_url` | `{api}/repos/{repo}/releases?per_page={per_page}` |  |  | The release list URL. Placeholders: {api}, {repo}, {per_page}. |
 | `updater.repo` | `talas9/anti-hall` |  |  | The GitHub repository the releases come from. |
+| `updater.require_attestation` | `false` |  |  | Refuse a build whose GitHub build attestation could not be checked (gh missing or not logged in). Read from the plugin's SHIPPED defaults file only: a value in your settings file or an override does not change it (the updater runs before any of those are trusted), so change it by editing the shipped file. Off (default): the build is accepted on its sha256 (the release's SHA256SUMS, and the plugin's lock when it pins that version) and the update says plainly, on stderr and in its log, that the attestation was not checked. Set it on when every machine has gh. |
 | `updater.restart_pause_ms` | `1000` |  | ms | Pause between stopping the old daemon, starting the new one and each status probe. |
 | `updater.retired_label` | `plugin-update` |  |  | Label for files moved out of release-owned plugin trees by bootstrap updaters. |
 | `updater.rollback_native_skipped` | `event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_...` |  |  | Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once. |
@@ -1267,6 +1277,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.tar_unpack_cmd` | `tar, -xf, {archive}, -C, {dest}` |  |  | Unpacks a tar archive. Placeholders: {archive}, {dest}. |
 | `updater.tmp_prefix` | `update.tmp.` |  |  | Prefix of the updater's scratch directory inside the state directory; <prefix><pid>. |
 | `updater.wget_cmd` | `7 items` |  |  | The download command when curl is not installed. |
+| `updater.wget_cmd_limited` | `9 items` |  |  | The download command when curl is not installed, with the limits curl's form has where wget has them: no retry and its own connect timeout. `--https-only` is there as a guard, but wget documents it for recursive downloads only, so it does not by itself stop a redirect to plain http (curl's `--proto =https` does). The file-size limit (updater.max_download_bytes) is applied to the download program itself, so wget is held to it too. A wget that rejects one of these options (an older or BusyBox build: a usage error, updater.fetch_exit_usage) is run again with updater.wget_cmd. --timeout is listed before --connect-timeout, because wget applies the later one last and --timeout would otherwise overwrite the connect timeout. Placeholders as updater.curl_cmd. A plugin that lacks this key uses updater.wget_cmd. |
 | `updater.words_on` | `true, on, yes, 1` |  |  | Values of engine.autoUpdate that mean on with the default channel. |
 
 ### git.toml / git
@@ -1931,13 +1942,20 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `storage.batch_max` | `256` |  |  | Most writes committed in one transaction. |
 | `storage.busy_timeout_ms` | `1000` |  | ms | How long a connection waits for another connection's lock before the statement fails. |
 | `storage.cache_kb` | `512` |  | KB | SQLite page cache per connection; capped so the daemon's memory stays flat (D25). |
+| `storage.commit_no_error` | `none` |  |  | What the slow-commit line shows for an error field when there was none. |
+| `storage.commit_overdue_kind` | `commit_overdue` |  |  | Event-log kind of the overdue-commit line. |
+| `storage.commit_overdue_ms` | `5000` |  | ms | The watchdog writes one line (never exits) when a single writer commit has been running at least this long and has not returned, once per stalled commit. A commit that never returns writes no slow-commit line of its own. 0 turns the line off. |
 | `storage.fullfsync` | `0` | `AH_ENGINE_FULLFSYNC` |  | 1 makes SQLite use F_FULLFSYNC on macOS, which also survives power loss at a large cost in commit rate (D73: 479 against 43k commits per second measured); 0 keeps the plain fsync. Off until metrics decide. |
 | `storage.group_commit_ms` | `0` | `AH_ENGINE_GROUP_COMMIT_MS` | ms | Group-commit window: after taking a write, the writer waits up to this long for more before committing them together (D23); 0 commits at once with whatever is already queued, which still groups writes that arrive during a commit. |
 | `storage.hot_file` | `hot.db` |  |  | The database for frequent small writes (impact events, project state, metric snapshots), inside the state directory (D21). |
 | `storage.hot_synchronous` | `FULL` |  |  | SQLite synchronous level for hot.db; FULL syncs every commit, so an acknowledged write survives a process crash (D23, D73). |
 | `storage.journal_mode` | `WAL` |  |  | SQLite journal mode for both databases; WAL lets readers run while the writer commits (D73). |
 | `storage.mmap_kb` | `0` |  | KB | SQLite memory-mapped I/O per connection; 0 turns it off so file pages are not counted in the daemon's resident set (D25). |
+| `storage.slow_commit_kind` | `slow_commit` |  |  | Event-log kind of the slow-commit line. |
+| `storage.slow_commit_log_interval_ms` | `5000` |  | ms | At most one slow-or-failed-commit line is written per this long; the line says how many it held back. A failing disk would otherwise write one line per batch and push the watchdog and crash lines the crash-loop rule counts out of the trimmed event log. |
+| `storage.slow_commit_ms` | `250` |  | ms | A writer commit that takes at least this long (or fails) is written to the event log with the operation kinds, the batch size, the lock, apply and commit times and the error codes, so a stalled writer explains itself. 0 turns the line off. |
 | `storage.sqlite_use_global_allocator` | `1` |  |  | Whether SQLite allocates through the engine's own allocator (jemalloc, which gives freed pages back as they are freed) instead of the C library's, whose zones kept about 8 MB of freed pages after a SQLite burst. Read once at daemon start, before the first database opens; 0 leaves SQLite on the C library. |
+| `storage.wait_label` | `db write` |  |  | How the stuck-worker line names a wait on the database writer (followed by the operation kind). |
 | `storage.wal_autocheckpoint` | `1000` |  | pages | WAL pages after which SQLite checkpoints on its own (between explicit checkpoints by `ah-engine maintain`). |
 | `storage.wal_suffix` | `-wal` |  |  | Suffix SQLite gives a database's write-ahead log file; used to report WAL sizes. |
 | `storage.write_queue` | `1024` | `AH_ENGINE_WRITE_QUEUE` |  | Writes that may wait for the writer thread; beyond this a write is refused as busy (the client retries, then spools). |
@@ -3284,6 +3302,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.context_pin_priority` | `80` |  |  | A hook entry at or above this priority is pinned: it is placed first and is meant to stay inline. A pinned context that still had to spill (the pinned ones alone are over the cap) is counted in `status` delivery.pinned_spills and logged, so the cap or the priorities can be tuned. |
 | `dispatch.context_priority` | `29 entries` |  |  | Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled. |
 | `dispatch.context_priority_default` | `50` |  |  | The priority of a hook entry that has no row in dispatch.context_priority. |
+| `dispatch.crashloop_minute_secs` | `60` |  |  | Seconds in the minute the crash-loop hold text counts its resume time in (the time left is rounded up to whole minutes, at least one). |
 | `dispatch.decision_precedence` | `deny, defer, ask, allow` |  |  | PreToolUse permissionDecision values, strongest first: the combined decision is the strongest any hook returned (Claude docs: deny > defer > ask > allow). |
 | `dispatch.default_host` | `claude` |  |  | The host whose table is used when `--host` is not given. |
 | `dispatch.default_timeout_s` | `600` |  | s | The timeout of a Node hook whose hooks.json entry has none (0 in the table): the host's own default for a command hook (600 s on Claude per docs/KB-claude-code-hooks.md; Codex's default is not verified here, so the same bound is used). Never zero: a zero timeout would kill the hook at its first poll. |
@@ -3336,6 +3355,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.msg_capacity_hash_match` | `trusted` |  |  | State word of `capacity-hashes`: the file's hash is the entry's. |
 | `dispatch.msg_capacity_hash_missing` | `missing` |  |  | State word of `capacity-hashes`: the entry's file is not found (or is a glob, read from the repo root of the current directory). |
 | `dispatch.msg_capacity_hold` | `anti-hall: the engine was too busy to check this {tool} call, and it is too r...` |  |  | Stderr of a guard call held because no check could decide it for lack of capacity and it falls in a hold class (dispatch.capacity_hold). Placeholders: {tool}, {rule}. |
+| `dispatch.msg_capacity_hold_crashloop` | `anti-hall: the engine is paused after repeated restarts, so this {tool} call ...` |  |  | Stderr of a guard call held while the engine is paused by the crash-loop latch (it restarted too often): the same hold classes as dispatch.msg_capacity_hold, but the cause is the pause, not load. Claude and Codex calls alike. Placeholders: {tool}, {rule}, {minutes} (about how long until the pause ends and the engine is tried again), {lifts} (how long this hold lasts: the same as the pause). |
+| `dispatch.msg_capacity_hold_crashloop_engine` | `anti-hall: the engine is paused after repeated restarts, so this {tool} call ...` |  |  | Stderr of an engine call (an ah-engine command that may write settings or stop agents) held while the engine is paused by the crash-loop latch: dispatch.msg_capacity_hold_engine with the pause cause and the same retry advice as dispatch.msg_capacity_hold_crashloop. Placeholders: {tool}, {rule}, {minutes}, {lifts}. |
 | `dispatch.msg_capacity_hold_engine` | `anti-hall: the engine was too busy to check this {tool} call, and it is an en...` |  |  | #969: stderr of an engine call held because no check could decide it for lack of capacity and its verb is not one of the local, reversible ones (dispatch.capacity_hold parsed.verbs). Placeholders: {tool}, {rule}. |
 | `dispatch.msg_conflict` | `hooks {ids} returned outputs that cannot be combined into one: {why}` |  |  | Reason logged when several hooks returned output one hook output cannot combine. |
 | `dispatch.msg_conflict_exit` | `hook {id} exited with status {code}` |  |  | Why a combine conflicted: a hook exited with a non-zero (or no) status. |
@@ -17230,7 +17251,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.client_no_verdict` | Event-log detail and stderr reason when the engine answered a hook call with no verdict (BUSY, ERR or a damaged reply) on a guard event: the event's configured failure mode (dispatch.failure_mode, path infra) answers. |
 | `msg.client_skip` | Log detail for a hook call that skipped the daemon because a down marker, the breaker or the crash-loop cooldown was active. |
 | `msg.client_skip_breaker_load` | Log detail for a hook call that skipped the daemon because the client breaker (files.breaker_until) was open while a daemon process was still there (#905, client.down_requires_gone): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes. |
-| `msg.client_skip_crashloop_hold` | R0 (#969 hardening review): log detail for a hook call that skipped the daemon during the first client.crashloop_hold_max_ms of a crash-loop cooldown: load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes. |
+| `msg.client_skip_crashloop_hold` | R0 (#969 hardening review): log detail for a hook call that skipped the daemon during a crash-loop cooldown (held for client.crashloop_hold_max_ms, which covers all of it): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes. |
 | `msg.client_skip_slow` | Log detail for a hook call that skipped the daemon because the slow marker (files.daemon_slow_marker: a loaded daemon, not a down one) was active; a guard call in a dispatch.capacity_hold class is then held, anything else passes. |
 | `msg.client_timeout` | Exchange failure when the hard deadline passed. |
 | `msg.client_unavailable` | Printed on stderr when stdin cannot safely be sent to the engine (undecodable or oversized). Guard events exit 2; non-guard events exit 0 with this note. |
@@ -17371,10 +17392,12 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.log_budget_soft` | Log detail when a request used more thread CPU than its SOFT budget (a warning; nothing was cut). |
 | `msg.log_check_cut` | Log detail (kind check_cut) when ONE check ran to its cap (what the request had left less the time reserved for the cut-eligible checks after it: daemon.check_reserve_ms) and was cut there (#763), so the checks after it keep their time. {ran_ms} is how long it ran. Its answer is recorded as a drop (diagnostics.drop_reason_check_cut), not an allow. |
 | `msg.log_client_panic` | Log detail when the hook client hit an internal error (a panic) and failed open. |
+| `msg.log_commit_overdue` | Event-log detail of a writer commit that has not returned within storage.commit_overdue_ms. Placeholders: {ms} (how long it has run). |
 | `msg.log_cpu_sustained` | Event-log detail when the daemon CPU self-check observes sustained CPU and backs off scheduled jobs. Placeholders: {pct}, {ms}, {backoff_ms}. |
 | `msg.log_crash_context` | Log detail when a daemon is found dead without a clean exit. Placeholders: {pid}, {summary} (the one-line crash summary; the full report is in last-crash.json). |
 | `msg.log_crashloop_new_binary` | Log detail when a crash-loop cooldown ends because the binary was replaced. Placeholder: {sha}. |
 | `msg.log_crashloop_rollback` | Log detail added when a crash-loop trip also requested a roll-back. |
+| `msg.log_crashloop_stamp_unrepaired` | Log detail when the crash-loop stamp is further out than the cooldown can run and the cut-back value could not be written, so it stays too far out (calls still use the cooldown). Placeholder: {err}. |
 | `msg.log_daemon_killed` | Log detail when the daemon was killed by a signal while starting. |
 | `msg.log_daemon_path` | Detail of the daemon.path_log_kind event at start-up (GH #930): the directories appended to PATH. Placeholders: dirs (the appended directories, joined by the PATH separator), seeded (msg.log_daemon_path_seeded when PATH was unset and daemon.path_unset_default was seeded first, else empty). |
 | `msg.log_daemon_path_seeded` | Suffix of msg.log_daemon_path when the daemon inherited no PATH and seeded daemon.path_unset_default before appending. Placeholder: default. |
@@ -17403,10 +17426,11 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.log_restored` | Event-log detail of a restore. Placeholders: {from}, {kept}. |
 | `msg.log_rollback_request` | Log detail when the crash-loop rule asks for a roll-back. Placeholder: {sha}. |
 | `msg.log_rss` | Log detail when the daemon is over its memory cap. Placeholders: {rss}, {cap}. |
+| `msg.log_slow_commit` | Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code), {sqlite} (SQLite's result code of that failure, or none), {held_back} (lines of this kind held back since the last one, see storage.slow_commit_log_interval_ms). |
 | `msg.log_sqlite_alloc_failed` | Event-log detail when SQLite could not be routed through the engine's allocator (it had already started); it stays on the C library's allocator. |
 | `msg.log_stall` | Log detail when the accept loop stalled. |
 | `msg.log_start` | Log detail for a daemon start. Placeholders: {version}, {pid}, {rlimit}. |
-| `msg.log_stuck` | Log detail when a worker is stuck. Placeholder: {i}. |
+| `msg.log_stuck` | Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress). |
 | `msg.log_supervised_start` | Detail of a supervised_start event: the service manager started this daemon and it won the singleton lock. |
 | `msg.log_system_restart` | Log detail when a daemon is found gone without a clean exit AND the operating system booted after its last sign of life (a reboot, an OS update, a power loss): the machine stopped it, it did not crash. Placeholders: {pid}, {last_alive_ms}, {boot_ms}. |
 | `msg.metrics_quantile_note` | Printed with a histogram whose percentiles come from its buckets (a byte histogram, or telemetry.hdr_sigfig = 0): how to read them. |
@@ -17439,9 +17463,11 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.reply_too_large` | ERR body for an oversize request. |
 | `msg.reply_unknown_request` | ERR body for a request the daemon does not understand. |
 | `msg.reply_write_deadline` | Log reason when the client did not read the reply in time. |
+| `msg.request_label` | How the stuck-worker line names the request a worker serves. Placeholders: {kind} (the request kind: V, D, G, P or CTL), {what} (the hook event, or the control verb; never arguments). |
 | `msg.restore_daemon_busy` | A restore could not stop the daemon or take its lock in time. |
 | `msg.restore_damaged` | A snapshot database failed its integrity check. Placeholders: {path}, {check}. |
 | `msg.restore_no_hot` | A snapshot directory has no hot.db. Placeholder: {path}. |
+| `msg.role_gate_installed_unreadable` | Refusal of the command line's role gate when the installed plugin lacks a setting this engine reads and could not be read as an older release either: the call is judged on no other plugin's files, so it is refused. An update run from the owner's own terminal repairs it. |
 | `msg.run_engine_missing` | Printed on stderr by the thin client (`ah-hook <verb>`) when no engine can run the command, which exits launcher.cli_no_engine_exit: nothing else runs in its place. Placeholder: {what} (the verb). |
 | `msg.schedule_agent_planned` | Result of an agent-targeted job until mailbox delivery exists (D45). |
 | `msg.schedule_daemon_gone` | An in-process job found the daemon gone (it was exiting). |
@@ -17478,6 +17504,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.state_stopped` | Status text for a crash-loop stop that is active. Placeholder: {secs}. |
 | `msg.storage_off` | Status value when the daemon runs without storage (unit tests, or before it opened). |
 | `msg.storage_ok` | Status value when the databases are open. |
+| `msg.stuck_wait_none` | What the stuck-worker line shows as the wait when the worker was not inside a known wait. |
 | `msg.tel_err` | A telemetry value was refused. Placeholders: {code} (stable short code) and {field} (the field, when one is named). |
 | `msg.tel_loss_window` | Printed with the telemetry summary: how much a crash can lose. Placeholder: {flush_ms}. |
 | `msg.tel_net_status` | Status shown with the model-routing saving once routing decisions exist. Placeholders: {n} decisions, {days} days. |
@@ -17493,7 +17520,10 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_attest_failed` | Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_attest_no_gh` | gh is not installed. |
 | `msg.updater_attest_not_logged_in` | gh is not logged in. |
+| `msg.updater_attest_required` | updater.require_attestation is on and the attestation could not be checked. Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_attest_test` | Test mode. |
+| `msg.updater_attest_unchecked_no_gh` | gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_no_gh instead. |
+| `msg.updater_attest_unchecked_not_logged_in` | gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_not_logged_in instead. |
 | `msg.updater_auto_not_newer` | Logged by an automatic update that skipped a release because the running build is a local or hand-installed build and the release is not strictly newer. {running}, {release}. |
 | `msg.updater_cannot_copy_new` | Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_cannot_create_bin` | Printed when the binary directory cannot be created (three lines). Placeholder: {path}. |
@@ -17560,6 +17590,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_no_plugin_tag` | A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}. |
 | `msg.updater_no_sums` | Placeholders: {sums}, {tag}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_no_tar` | tar missing. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_offline` | A download failed because the network is unreachable (the downloader could not resolve, connect or keep a connection). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_plugin_fetched` | Placeholders: {commit}, {path}. |
 | `msg.updater_plugin_incomplete` | Placeholders: {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_plugin_not_synced` | Dev channel without a live kit. |
@@ -17567,6 +17598,8 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_prev_note` | Placeholder: {bin}. |
 | `msg.updater_proof_pre_contract` | Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}. |
 | `msg.updater_provenance` | The note written into a staged bundle. Placeholders: {label}, {commit_note}, {version}, {sha}, {when}. |
+| `msg.updater_rate_limit_reset` | The reset time of a used-up GitHub API limit, appended to msg.updater_rate_limited. Placeholder: {minutes}. |
+| `msg.updater_rate_limited` | GitHub's API rate limit is used up (the rate-limit endpoint says no requests are left). Placeholder: {reset} (msg.updater_rate_limit_reset, or empty when the reset time is unknown). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_cannot_copy` | Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_cannot_move` | Placeholders: {prev}, {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_live_cannot_aside` | Placeholders: {bundle}, {kit}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |

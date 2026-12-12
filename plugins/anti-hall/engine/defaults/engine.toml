@@ -888,8 +888,8 @@ min = 0
 max = 1
 
 [client.crashloop_hold_max_ms]
-doc = "R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Past it the rest of the cooldown (client.crash_cooldown_s) passes everything, so a broken install never blocks every push for the whole cooldown. 0 = never hold (the cooldown passes everything)."
-value = 600000
+doc = "R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Any non-zero value holds for the WHOLE pause (client.crash_cooldown_s, however it is set; the number itself no longer matters), so no risky call passes unchecked while the engine is off. The hold applies whatever dispatch.failure_mode says for `capacity`. The pause still ends early when the engine binary is replaced or the operator resets the engine, and reads, local commands, status, doctor and reset pass throughout. 0 = never hold (the cooldown passes everything)."
+value = 1800000
 min = 0
 env = "AH_ENGINE_CRASHLOOP_HOLD_MAX_MS"
 unit = "ms"
@@ -1979,6 +1979,51 @@ value = "COMMIT"
 doc = "How many recent releases the channel lookup reads."
 value = 30
 min = 1
+
+[updater.rate_limit_url]
+doc = "GitHub's rate-limit endpoint (free: it is not counted against the limit). When a download of the release list fails with an HTTP error status, the updater reads it to tell a used-up API limit apart from any other error. Placeholder: {api}. Empty: a failed download is not probed. A plugin that lacks this key keeps the one generic message."
+value = "{api}/rate_limit"
+
+[updater.rate_limit_core_path]
+doc = "Where the API's own limit is in the answer of updater.rate_limit_url, as dotted JSON keys."
+value = "resources.core"
+
+[updater.rate_limit_remaining_field]
+doc = "The field of that object that holds the requests still left (0 = the limit is used up)."
+value = "remaining"
+
+[updater.rate_limit_reset_field]
+doc = "The field of that object that holds the epoch second the limit resets at."
+value = "reset"
+
+[updater.fetch_exit_offline]
+doc = "Per download program (the first word of the download command), the exit statuses that mean the network is unreachable: it could not resolve the host, connect, finish the handshake or keep the connection. The updater then says it is offline, not that GitHub refused. curl's 28 (timeout) is not listed: it also means a slow download on a working network, so it is reported as a plain failure."
+value = { curl = [6, 7, 35, 52, 55, 56], wget = [4] }
+
+[updater.fetch_exit_http]
+doc = "Per download program, the exit status that means the server answered an error status (curl -f: 22, wget: 8). The updater then asks updater.rate_limit_url whether the API limit is used up."
+value = { curl = [22], wget = [8] }
+
+[updater.list_max_pages]
+doc = "How many pages of updater.list_per_page releases the channel lookup reads at most while the newest release of the wanted channel is not yet on the pages read (a stable engine release can be buried under a run of dev pre-releases). 1: the first page only."
+value = 5
+min = 1
+
+[updater.releases_page_param]
+doc = "Appended to the release-list URL for the second and later pages. Placeholder: {page}."
+value = "&page={page}"
+
+[updater.wget_cmd_limited]
+doc = "The download command when curl is not installed, with the limits curl's form has where wget has them: no retry and its own connect timeout. `--https-only` is there as a guard, but wget documents it for recursive downloads only, so it does not by itself stop a redirect to plain http (curl's `--proto =https` does). The file-size limit (updater.max_download_bytes) is applied to the download program itself, so wget is held to it too. A wget that rejects one of these options (an older or BusyBox build: a usage error, updater.fetch_exit_usage) is run again with updater.wget_cmd. --timeout is listed before --connect-timeout, because wget applies the later one last and --timeout would otherwise overwrite the connect timeout. Placeholders as updater.curl_cmd. A plugin that lacks this key uses updater.wget_cmd."
+value = ["wget", "-q", "--https-only", "--tries=1", "--timeout={max_time}", "--connect-timeout={connect}", "-O", "{out}", "{url}"]
+
+[updater.fetch_exit_usage]
+doc = "Per download program, the exit statuses that mean the program rejected its command line (wget: 1 or 2: wget itself exits 2 on a usage error, BusyBox wget exits 1 on an unknown option). For wget the updater then runs the download again with updater.wget_cmd, which has no option an older wget could lack. A plugin that lacks this key never retries."
+value = { wget = [1, 2] }
+
+[updater.require_attestation]
+doc = "Refuse a build whose GitHub build attestation could not be checked (gh missing or not logged in). Read from the plugin's SHIPPED defaults file only: a value in your settings file or an override does not change it (the updater runs before any of those are trusted), so change it by editing the shipped file. Off (default): the build is accepted on its sha256 (the release's SHA256SUMS, and the plugin's lock when it pins that version) and the update says plainly, on stderr and in its log, that the attestation was not checked. Set it on when every machine has gh."
+value = false
 
 [updater.connect_timeout_s]
 doc = "Connect timeout of a download."

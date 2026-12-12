@@ -58,6 +58,10 @@ value = "roll-back to the known-good binary requested"
 doc = "Log detail when a crash-loop cooldown ends because the binary was replaced. Placeholder: {sha}."
 value = "binary replaced ({sha}); respawning allowed again"
 
+[msg.log_crashloop_stamp_unrepaired]
+doc = "Log detail when the crash-loop stamp is further out than the cooldown can run and the cut-back value could not be written, so it stays too far out (calls still use the cooldown). Placeholder: {err}."
+value = "crash-loop stamp is past the cooldown and could not be repaired: {err}"
+
 
 [msg.reason_breaker]
 doc = "Recorded reason when the client breaker opens. Placeholders: {n}, {secs}, {why}."
@@ -206,8 +210,24 @@ doc = "Failure reason when the accept loop stalled."
 value = "the ah-engine loop stalled"
 
 [msg.log_stuck]
-doc = "Log detail when a worker is stuck. Placeholder: {i}."
-value = "worker {i} stuck"
+doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the request kind and verb or hook event it served, never arguments), {wait} (what it was waiting on, or none), {ms} (how long it made no progress)."
+value = "worker {i} stuck {ms} ms in {request}, waiting on {wait}"
+
+[msg.log_slow_commit]
+doc = "Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code), {sqlite} (SQLite's result code of that failure, or none), {held_back} (lines of this kind held back since the last one, see storage.slow_commit_log_interval_ms)."
+value = "commit {ms} ms: {n} writes ({kinds}); lock {begin_ms} ms, apply {apply_ms} ms, sync {commit_ms} ms; {failed} failed ({job_error}, sqlite {sqlite}); {held_back} similar lines held back"
+
+[msg.log_commit_overdue]
+doc = "Event-log detail of a writer commit that has not returned within storage.commit_overdue_ms. Placeholders: {ms} (how long it has run)."
+value = "commit still running after {ms} ms"
+
+[msg.request_label]
+doc = "How the stuck-worker line names the request a worker serves. Placeholders: {kind} (the request kind: V, D, G, P or CTL), {what} (the hook event, or the control verb; never arguments)."
+value = "{kind} {what}"
+
+[msg.stuck_wait_none]
+doc = "What the stuck-worker line shows as the wait when the worker was not inside a known wait."
+value = "no known wait"
 
 [msg.failure_stuck]
 doc = "Failure reason when a worker is stuck."
@@ -426,7 +446,7 @@ doc = "Log detail for a hook call that skipped the daemon because a down marker,
 value = "skipped"
 
 [msg.client_skip_crashloop_hold]
-doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during the first client.crashloop_hold_max_ms of a crash-loop cooldown: load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
+doc = "R0 (#969 hardening review): log detail for a hook call that skipped the daemon during a crash-loop cooldown (held for client.crashloop_hold_max_ms, which covers all of it): load, not down, so a guard call in a dispatch.capacity_hold class is held and anything else passes."
 value = "skipped_crashloop_hold"
 
 [msg.client_skip_breaker_load]
@@ -1125,6 +1145,34 @@ value = "attestation: skipped, gh is not installed (install gh to verify the Git
 [msg.updater_attest_not_logged_in]
 doc = "gh is not logged in."
 value = "attestation: skipped, gh is not logged in (gh auth login enables it)"
+
+[msg.updater_attest_unchecked_no_gh]
+doc = "gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_no_gh instead."
+value = "WARNING attestation NOT checked for {asset}: gh is not installed. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Install gh and run `gh auth login` to check it."
+
+[msg.updater_attest_unchecked_not_logged_in]
+doc = "gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_not_logged_in instead."
+value = "WARNING attestation NOT checked for {asset}: gh is not logged in. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Run `gh auth login` to check it."
+
+[msg.role_gate_installed_unreadable]
+doc = "Refusal of the command line's role gate when the installed plugin lacks a setting this engine reads and could not be read as an older release either: the call is judged on no other plugin's files, so it is refused. An update run from the owner's own terminal repairs it."
+value = "anti-hall engine: the installed plugin could not be read, so this call is refused instead of being judged on another plugin's files. Run the update from the owner's own terminal."
+
+[msg.updater_attest_required]
+doc = "updater.require_attestation is on and the attestation could not be checked. Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "the GitHub build attestation of {asset} (repo {repo}) could not be checked and updater.require_attestation is on\n{unchanged}; the download was discarded\ninstall gh and run `gh auth login`, then run this again (or turn updater.require_attestation off to accept the sha256 alone)"
+
+[msg.updater_offline]
+doc = "A download failed because the network is unreachable (the downloader could not resolve, connect or keep a connection). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "this machine looks offline: the download could not reach GitHub (no connection, DNS or proxy problem), so no update was looked up\n{unchanged}\nconnect to the network and run this again; GitHub itself is not refusing you"
+
+[msg.updater_rate_limited]
+doc = "GitHub's API rate limit is used up (the rate-limit endpoint says no requests are left). Placeholder: {reset} (msg.updater_rate_limit_reset, or empty when the reset time is unknown). Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
+value = "GitHub's API rate limit for this network is used up{reset}: the network is fine, GitHub refuses more release lookups for now\n{unchanged}\nwait for the limit to reset and run this again (nothing is wrong on this machine)"
+
+[msg.updater_rate_limit_reset]
+doc = "The reset time of a used-up GitHub API limit, appended to msg.updater_rate_limited. Placeholder: {minutes}."
+value = " (it resets in about {minutes} min)"
 
 [msg.updater_attest_test]
 doc = "Test mode."

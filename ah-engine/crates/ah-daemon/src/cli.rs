@@ -226,7 +226,13 @@ pub fn run(args: &[String]) -> i32 {
     if hook {
         defaults::leave_after_load_to_daemon();
     }
-    if let Err(e) = defaults::init() {
+    let loaded = match defaults::init() {
+        // a new engine deploying a release that adds settings meets the installed plugin's older files first: the call starts on them
+        // (the role gate reads nothing else) and the install switches to the tree it installs, so it is not stopped here
+        Err(e) if e.code == "missing_key" && ah_ops::operator::routine::installs_a_local_tree(&p) => defaults::init_older().or(Err(e)),
+        other => other,
+    };
+    if let Err(e) = loaded {
         if p.command == "doctor" {
             // the doctor must still diagnose a plugin whose defaults cannot load; it writes nothing and hands over to the shell doctor
             return crate::doctor::degraded(&p, &e.to_string());

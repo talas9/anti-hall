@@ -1,6 +1,1189 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+spawn_context.toml	15386	73f7e5fdfcba441e34b97f41078f69b2825e1a6386f9192cedc6b7880fe2916b
+# ah-engine shipped defaults for the spawn/path context checks ported from Node: inbox-read-guard, phase-tracker,
+# orch-on-spawn and verify-first-orch (port batch 3). Every name, path, switch, message and limit of those checks lives
+# here; the Node hooks stay the reference. Format: see the header of engine.toml.
+
+# ---- shared (checks::spawnctx) ----------------------------------------------------------------------------
+
+[spawn_ctx.state_root]
+doc = "Directory under the home directory that holds every state file these hooks read or write."
+value = ".anti-hall"
+
+[spawn_ctx.judge_child_env]
+doc = "Environment variable that marks a judge child process; a hook that sees it set to the judge value does nothing."
+value = "ANTIHALL_JUDGE_CHILD"
+
+[spawn_ctx.judge_child_value]
+doc = "The value of the judge-child variable that turns a hook into a no-op."
+value = "1"
+
+[spawn_ctx.test_markers]
+doc = "Environment variables that mark a test run; under one of them a state path inside the real user home is refused."
+value = ["NODE_TEST_CONTEXT", "ANTIHALL_TEST", "ANTIHALL_TEST_ISOLATION"]
+
+[spawn_ctx.real_home_optout_env]
+doc = "Environment variable that lets a test run use the real home anyway."
+value = "ANTIHALL_ALLOW_REAL_HOME_TEST"
+
+[spawn_ctx.unknown_session]
+doc = "Session id used in a state file name when the real one sanitizes to nothing."
+value = "unknown-session"
+
+[spawn_ctx.devswarm_kill_env]
+doc = "Environment variable that, set to the kill value, turns DevSwarm detection off entirely."
+value = "DISABLE_ANTIHALL_DEVSWARM"
+
+[spawn_ctx.devswarm_kill_value]
+doc = "The value of the DevSwarm kill variable that disables detection."
+value = "1"
+
+[spawn_ctx.devswarm_repo_env]
+doc = "Environment variable DevSwarm sets in the processes it spawns; a non-blank value means the session runs under DevSwarm."
+value = "DEVSWARM_REPO_ID"
+
+[spawn_ctx.supervisor_setting]
+doc = "Where the DevSwarm supervisor mode (auto, on, off) is read from (devswarm.supervisorMode)."
+value = { section = "devswarm", key = "supervisorMode", env = "ANTIHALL_DEVSWARM_SUPERVISOR", aliases = [], option = "devswarm_supervisor_mode", default = "auto", values = ["auto", "on", "off"] }
+
+# ---- inbox-read-guard -----------------------
+
+[inbox_read.summary]
+doc = "One-line description of the inbox-read-guard check in the generated reference."
+value = "Require bounded DevSwarm inbox reads. Blocks a Read of the raw DevSwarm inbox; a Read of the raw store defers to Node, which probes the wrapper; dormant unless DevSwarm is active."
+
+[inbox_read.setting]
+doc = "Where the on/off switch is read from (devswarm.inboxReadGuard, default on; it has no environment variable)."
+value = { section = "devswarm", key = "inboxReadGuard", env = "", aliases = [], option = "devswarm_inbox_read_guard", default = true }
+
+[inbox_read.skip_name]
+doc = "Name of the skip-file entry that disables the guard (a broad skip of everything does not cover it)."
+value = "devswarm-read-guard"
+
+[inbox_read.tool]
+doc = "The only tool the guard looks at."
+value = "Read"
+
+[inbox_read.devswarm_root]
+doc = "Path of the DevSwarm state root under the home directory."
+value = ".anti-hall/devswarm"
+
+[inbox_read.inbox_segment]
+doc = "First path segment under the DevSwarm root whose files are the raw inbox."
+value = "inbox"
+
+[inbox_read.store_segment]
+doc = "First path segment under the DevSwarm root whose files are the raw store."
+value = "store"
+
+[inbox_read.store_patterns]
+doc = "Store-relative paths that are the raw store (JavaScript regex sources): the database and its sidecars and the journal files, per project key and in the old flat layout."
+value = [
+  '^[a-z0-9-]{1,40}-[0-9a-f]{6}/devswarm\.db$',
+  '^[a-z0-9-]{1,40}-[0-9a-f]{6}/devswarm\.db-(wal|shm|journal)$',
+  '^[a-z0-9-]{1,40}-[0-9a-f]{6}/journal/[^/]+\.ndjson$',
+  '^[0-9a-fA-F]{8}/devswarm\.db$',
+  '^[0-9a-fA-F]{8}/devswarm\.db-(wal|shm|journal)$',
+  '^[0-9a-fA-F]{8}/journal/[^/]+\.ndjson$',
+  '^devswarm\.db$',
+  '^devswarm\.db-(wal|shm|journal)$',
+  '^journal/[^/]+\.ndjson$',
+]
+
+[inbox_read.guard_inbox]
+doc = "Guard name in the message that blocks a raw inbox read."
+value = "devswarm-inbox-read"
+
+[inbox_read.msg_inbox_what]
+doc = "What the inbox block says was blocked."
+value = "reading the raw DevSwarm inbox file directly is blocked."
+
+[inbox_read.msg_inbox_why]
+doc = "Why the inbox block applies."
+value = "It bypasses the durable cursor, so messages get re-processed or skipped."
+
+[inbox_read.msg_inbox_instead]
+doc = "What to do instead of reading the inbox."
+value = "read through the mesh inbox CLI."
+
+[inbox_read.msg_override]
+doc = "How to disable the guard entirely."
+value = "set DISABLE_ANTIHALL_DEVSWARM=1 to disable this guard entirely"
+
+# ---- phase-tracker ---------------------------------------------------------------
+
+[phase_tracker.summary]
+doc = "One-line description of the phase-tracker check in the generated reference."
+value = "Records each Agent or Task spawn in ~/.anti-hall (the statusline's live swarm bar and the running-agents heartbeat); never blocks."
+
+[phase_tracker.log_file]
+doc = "The spawn log, relative to the state root."
+value = "agent-spawns.log"
+
+[phase_tracker.keep_ms]
+doc = "How long a spawn timestamp stays in the log."
+value = 300000
+unit = "ms"
+min = 1000
+max = 86400000
+
+[phase_tracker.agents_dir]
+doc = "Directory of the running-agents heartbeats, relative to the state root."
+value = "agents"
+
+[phase_tracker.heartbeat_file]
+doc = "The rolling heartbeat file written on every spawn, inside the agents directory."
+value = "recent-spawn.json"
+
+[phase_tracker.tag_max]
+doc = "Longest session tag written next to a spawn timestamp."
+value = 64
+min = 1
+max = 1024
+
+[phase_tracker.unknown_tag]
+doc = "The session tag when the payload names neither a session nor a directory."
+value = "unknown"
+
+[phase_tracker.cwd_tag_prefix]
+doc = "Prefix of the session tag derived from the working directory."
+value = "cwd-"
+
+[phase_tracker.cwd_hash_len]
+doc = "How many hex characters of the working directory's SHA-1 the derived tag keeps."
+value = 12
+min = 1
+max = 40
+
+# ---- orchestration state and delivery ----
+
+[orch_state.dir]
+doc = "Directory of the orchestration markers and claims, relative to the state root."
+value = "orch-full"
+
+[orch_state.prefix]
+doc = "File-name prefix of every marker, claim and temporary file."
+value = "orch-full"
+
+[orch_state.decisions]
+doc = "The decisions a marker may hold: the first is the one meaning the full text is still owed to the first spawn."
+value = ["pending", "none"]
+
+[orch_state.setting]
+doc = "Orchestration rules switch. Where the orchestration on/off switch is read from (context.verifyFirstOrchestration, default on; it has no environment variable)."
+value = { section = "context", key = "verifyFirstOrchestration", env = "", aliases = [], option = "context_verify_first_orchestration", default = true }
+
+[orch_state.protocol_setting]
+doc = "Where the protocol level (compact or full) is read from (context.protocolLevel)."
+value = { section = "context", key = "protocolLevel", env = "ANTIHALL_PROTOCOL_LEVEL", aliases = [], option = "", default = "compact", values = ["compact", "full"] }
+
+[orch_state.orch_full_on_setting]
+doc = "Where the delivery mode of the full orchestration rules is read from (context.orchFullOn)."
+value = { section = "context", key = "orchFullOn", env = "ANTIHALL_ORCH_FULL_ON", aliases = [], option = "", default = "auto", values = ["auto", "spawn", "session", "off"] }
+
+[orch_state.auto_mode]
+doc = "What context.orchFullOn = auto means: `session` (the default) sends the short orchestration rules (header plus 3 lines) once at SessionStart, again only on a fresh context (start, resume, compaction); `spawn` sends a one-line pointer at the start and the rules once on the coordinator's first spawn per context epoch. A session that cannot be proven to run under Claude Code (no spawn marker possible) always gets `session`."
+value = "session"
+
+[orch_state.codex_orch_full_on_setting]
+doc = "Codex delivery mode of the full rules. Where the Codex delivery mode of the full orchestration rules is read from (context.codexOrchFullOn)."
+value = { section = "context", key = "codexOrchFullOn", env = "ANTIHALL_CODEX_ORCH_FULL_ON", aliases = [], option = "", default = "session", values = ["session", "spawn"] }
+
+[orch_state.skip_name]
+doc = "Name of the skip-file entry that turns the spawn-time delivery off."
+value = "orch-on-spawn"
+
+[orch_state.full_level]
+doc = "The protocol level that sends today's full text everywhere."
+value = "full"
+
+# ---- orch-on-spawn ---------------------------------------------------------------
+
+[orch_on_spawn.summary]
+doc = "One-line description of the orch-on-spawn check in the generated reference."
+value = "Silent unless a spawn-time delivery is pending: answers every case where Node would print nothing; a pending marker takes the claim (a file created only when absent) and sends the full rules; only the retry slot after the claim lease, which needs the transcript scan, defers to Node."
+
+[orch_on_spawn.spawn_tools]
+doc = "Tool names that are a spawn: a call to any other named tool is ignored."
+value = ["Agent", "Task", "Workflow", "spawn_agent", "collaborationspawn_agent"]
+
+[orch_on_spawn.agent_markers]
+doc = "Payload fields whose mere presence (not null) marks a subagent's own call."
+value = ["agent_id", "agent_type"]
+
+# ---- verify-first-orch ----------------------------
+
+[verify_first_orch.summary]
+doc = "One-line description of the verify-first-orch check in the generated reference."
+value = "SessionStart orchestration text for the Claude entry: composes the full or compact text (with the workspace-tier rule for a DevSwarm Primary) and keeps the delivery marker (port of verify-first-orch.js --host=claude)."
+
+[verify_first_orch.summary_codex]
+doc = "One-line description of the verify-first-orch-codex check in the generated reference."
+value = "SessionStart orchestration text for the Codex entry (the same hook without --host=claude, so never Claude-confident): composes the full or compact text (with the workspace-tier rule for a DevSwarm Primary) and keeps the delivery marker."
+
+[verify_first_orch.event]
+doc = "The only event the hook answers."
+value = "SessionStart"
+
+[verify_first_orch.projects_dir]
+doc = "Directory of the host's transcripts, relative to the host's config directory."
+value = "projects"
+
+[verify_first_orch.config_dir_env]
+doc = "Environment variable that moves the host's config directory."
+value = "CLAUDE_CONFIG_DIR"
+
+[verify_first_orch.config_dir_default]
+doc = "The host's config directory under the home directory when the variable is not set."
+value = ".claude"
+
+[verify_first_orch.root_placeholder]
+doc = "Placeholder in the compact text that is replaced by the plugin root."
+value = "<abs>"
+
+[verify_first_orch.delivery_placeholder]
+doc = "Placeholder in the compact first line that is replaced by the spawn-delivery phrase, or by nothing."
+value = "<delivery>"
+
+[verify_first_orch.compact_first]
+doc = "The one-line orchestration text sent after a compaction or resume that already got the rules, when orchFullOn is off, or before the rules in spawn mode."
+value = "ORCHESTRATION: you are the coordinator. Delegate heavy work, keep the task list, verify delegated claims; rules: <abs>/PROTOCOL.md#orchestration<delivery>"
+
+[verify_first_orch.delivery_dir]
+doc = "Directory of the per-session orchestration delivery records, under script.write_root. A record says the full orchestration text was served to the session, so a later compaction or resume gets the short form."
+value = "orch-delivery"
+
+[verify_first_orch.delivery_prefix]
+doc = "File-name prefix of an orchestration delivery record."
+value = "orch"
+
+[verify_first_orch.repeat_line]
+doc = "The one line sent when the session was already served the orchestration rules and this start is neither fresh nor a compaction or resume; <abs> is replaced by the plugin root."
+value = "ORCHESTRATION: rules already delivered earlier this session. Coordinator, not worker: delegate heavy work, keep the task list, verify delegated claims; full rules: <abs>/PROTOCOL.md#orchestration"
+
+[verify_first_orch.primary_rule_short]
+doc = "The DevSwarm Primary workspace-tier rule (W) in short form, appended to the compact text sent after a compaction or resume."
+value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent; never reuse a workspace after its task is done (close it, start a fresh one); full rule W in the orchestration section of the protocol."
+
+[verify_first_orch.resend_max_bytes]
+doc = "Byte budget of the orchestration text sent after a compaction or resume or on a repeated start (cut at a line break; 0 = no cap)."
+value = 2500
+min = 0
+unit = "bytes"
+
+[verify_first_orch.compact_delivery]
+doc = "The phrase added to the compact first line when the full text follows on the first spawn."
+value = "; sent in full on your first spawn"
+
+[verify_first_orch.primary_rule]
+doc = "The DevSwarm Primary workspace-tier rule (W), inserted after the header line of the full orchestration text when the session is a Primary."
+value = "  W. DEVSWARM PRIMARY: a workspace-scale feature/fix/deploy is a CHILD WORKSPACE, not a subagent: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"`; bounded work inside your own branch is a subagent. NEVER REUSE a workspace once its task is done: close it (archive; it is clean and pushed) and start a fresh one; fold related tasks into one workspace BEFORE it is done, never after."
+
+[verify_first_orch.full_lines]
+doc = "Lines of the full orchestration text for a Claude session (header plus 3 rules), joined with a newline."
+value = [
+  "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
+  "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Run independent tasks as parallel background agents (cap ~min(16, cores-2)).",
+  "  B. Capture every request as a priority-sorted task and dispatch each unblocked one without being asked. A subagent's \"done\" is a claim: re-run the check or use a separate verifier; never paste raw subagent output.",
+  "  C. Workers do not re-delegate; read-only research -> Explore; 3+ parallel spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus.",
+]
+
+[verify_first_orch.full_lines_codex]
+doc = "Lines of the full orchestration text for a Codex session (header plus 3 rules), joined with a newline."
+value = [
+  "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
+  "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Run independent tasks as parallel sub-agents (spawn_agent) (cap ~min(16, cores-2)).",
+  "  B. Capture every request as a priority-sorted task and dispatch each unblocked one without being asked. A subagent's \"done\" is a claim: re-run the check or use a separate verifier; never paste raw subagent output.",
+  "  C. Workers do not re-delegate; read-only research -> a read-only sub-agent; 3+ parallel spawns -> one flat spawn_agent fan-out. Set the model per seat (planning/review: frontier tier, build: workhorse tier, mechanical: fast tier); never all-frontier.",
+]
+
+|AH-END
+|AH-ENTRY-0
+spawn_guards.toml	39976	f1efea67eaeaba23f2c8dec9b8f5bad3b3229ffef6944775c2de6f6e1b6258f8
+# ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
+# devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
+# JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
+
+# ---- devswarm-comms-guard ----------------------------------------------------------------------------------
+
+[devswarm_comms.summary]
+doc = "One-line description of the devswarm-comms-guard check in the generated reference."
+value = "Blocks SendMessage to a peer session whose cwd is a DevSwarm workspace while DevSwarm is active, and labels other known targets."
+
+[devswarm_comms.guard_name]
+doc = "Guard name in the block message and the skip file."
+value = "devswarm-comms-guard"
+
+[devswarm_comms.label_name]
+doc = "Guard name in the advisory labels."
+value = "devswarm-comms"
+
+[devswarm_comms.setting]
+doc = "The switch devswarm.commsGuard (on by default); off makes the guard a no-op."
+value = { section = "devswarm", key = "commsGuard", type = "boolean", env = "", option = "devswarm_comms_guard", default = true }
+
+[devswarm_comms.supervisor_setting]
+doc = "The setting devswarm.supervisorMode (auto, on or off): whether DevSwarm counts as active for this session."
+value = { section = "devswarm", key = "supervisorMode", type = "enum", values = ["auto", "on", "off"], env = "ANTIHALL_DEVSWARM_SUPERVISOR", option = "devswarm_supervisor_mode", default = "auto" }
+
+[devswarm_comms.disable_env]
+doc = "Environment variable that, set to its off value, switches the DevSwarm integration off."
+value = "DISABLE_ANTIHALL_DEVSWARM"
+
+[devswarm_comms.disable_value]
+doc = "The value of the disable variable that switches the DevSwarm integration off."
+value = "1"
+
+[devswarm_comms.repo_id_env]
+doc = "Environment variable DevSwarm sets in a session it runs; in auto mode its presence means DevSwarm is active."
+value = "DEVSWARM_REPO_ID"
+
+[devswarm_comms.tool]
+doc = "The only tool this guard decides on."
+value = "SendMessage"
+
+[devswarm_comms.coordinator_target]
+doc = "The SendMessage target that is the session's own coordinator address, not a peer."
+value = "main"
+
+[devswarm_comms.sessions_dir]
+doc = "Where the host keeps one JSON file per session, relative to the home directory."
+value = ".claude/sessions"
+
+[devswarm_comms.repos_root]
+doc = "The DevSwarm workspace registry root, relative to the home directory."
+value = ".devswarm/repos"
+
+[devswarm_comms.session_file_suffix]
+doc = "Suffix of a session index file."
+value = ".json"
+
+[devswarm_comms.agent_id_re]
+doc = "A background agent's raw id: a, then hex digits, optionally dash-separated groups (JavaScript regex, case-insensitive)."
+value = '^a[0-9a-f]{4,}(?:-[0-9a-f-]+)?$'
+
+[devswarm_comms.ref_re]
+doc = "A target with a trailing bracketed reference such as `name [3fa9c1]`; group 1 is the bare name (JavaScript regex, case-insensitive)."
+value = '^(.*?)\s*\[[0-9a-f]{4,16}\]\s*$'
+
+[devswarm_comms.msg_main_what]
+doc = "What the label says for the coordinator address."
+value = "target \"main\" points back to this session."
+
+[devswarm_comms.msg_block_what]
+doc = "What the block says; {to} is the target and {cwd} the peer session's directory."
+value = "target \"{to}\" belongs to a DevSwarm workspace."
+
+[devswarm_comms.msg_block_why]
+doc = "Why the block applies."
+value = "Direct Claude remote-agent messaging between a DevSwarm Primary/child and a workspace is prohibited."
+
+[devswarm_comms.msg_block_instead]
+doc = "What to do instead of the blocked send."
+value = "send through the DevSwarm mesh."
+
+[devswarm_comms.msg_ok_what]
+doc = "What the label says for a live peer session that is not a workspace; {to} is the target and {cwd} the session's directory."
+value = "target \"{to}\" is a live session; messaging is allowed."
+
+[devswarm_comms.label_kind]
+doc = "Icon kind (guardkit.icons) of the coordinator and live-peer labels (#972 wave 2: the tip icon is banned in hook text)."
+value = "warn"
+
+[devswarm_comms.label_state_dir]
+doc = "Directory of the per-session label state, relative to the home directory: a label is shown once per session and target."
+value = ".anti-hall"
+
+[devswarm_comms.label_state_prefix]
+doc = "Start of the per-session label state file name (and its prune stamp key)."
+value = "devswarm-comms-labels"
+
+[devswarm_comms.label_state_max]
+doc = "Most targets remembered per session; past it the oldest is dropped (and may be labelled once more)."
+value = 64
+
+# ---- swarm-guard -------------------------------------------------------------------------------------------
+
+[swarm_guard.summary]
+doc = "One-line description of the swarm-guard check in the generated reference."
+value = "Blocks an agent spawn past the spawn-rate cap or under critical memory pressure, and adds the shared-tree advisory to an allowed write-capable spawn that shares a working tree with a running write-capable agent."
+
+[swarm_guard.guard_name]
+doc = "Guard name in the block message and the skip file."
+value = "swarm-guard"
+
+[swarm_guard.setting]
+doc = "The switch safety.swarmGuard (on by default); off makes the guard a no-op."
+value = { section = "safety", key = "swarmGuard", type = "boolean", env = "ANTIHALL_SWARM_GUARD", option = "safety_swarm_guard", default = true }
+
+[swarm_guard.shared_tree_setting]
+doc = "Shared-tree spawn advisory switch. The switch guards.sharedTreeAgentNote (on by default): the advisory for a write-capable spawn that shares a working tree with a running write-capable agent."
+value = { section = "guards", key = "sharedTreeAgentNote", type = "boolean", env = "ANTIHALL_SHARED_TREE_AGENT_NOTE", option = "", default = true }
+
+[swarm_guard.spawn_cap]
+doc = "How many agent spawns are allowed inside the window before the next one is blocked."
+value = 20
+min = 1
+max = 100000
+
+[swarm_guard.window_ms]
+doc = "The rolling window the spawn cap counts in."
+value = 60000
+unit = "ms"
+min = 1000
+max = 3600000
+
+[swarm_guard.mem_floor_percent]
+doc = "A spawn is blocked when available memory is below this percent of total memory."
+value = 4
+min = 1
+max = 50
+
+[swarm_guard.lock_stale_ms]
+doc = "A spawn-log lock older than this is taken over, whatever its holder."
+value = 5000
+unit = "ms"
+min = 100
+max = 600000
+
+[swarm_guard.lock_wait_ms]
+doc = "How long a spawn waits for the spawn-log lock before it is allowed unrecorded (the guard never deadlocks a spawn)."
+value = 50
+unit = "ms"
+min = 1
+max = 10000
+
+[swarm_guard.lock_step_ms]
+doc = "The pause between attempts to take the spawn-log lock."
+value = 5
+unit = "ms"
+min = 1
+max = 1000
+
+[swarm_guard.lock_reclaim_stale_ms]
+doc = "A lock-takeover marker older than this belongs to a reclaimer that died and may be taken over."
+value = 5000
+unit = "ms"
+min = 100
+max = 600000
+
+[swarm_guard.lock_release_tries]
+doc = "How many times releasing the lock tries to take the takeover marker before it removes its own lock unguarded."
+value = 5
+min = 1
+max = 100
+
+[swarm_guard.lock_release_step_ms]
+doc = "The pause between those tries."
+value = 10
+unit = "ms"
+min = 1
+max = 1000
+
+[swarm_guard.lock_boot_slop_s]
+doc = "Two boot times closer than this many seconds are the same boot (the uptime clock has whole-second resolution)."
+value = 5
+unit = "s"
+min = 0
+max = 3600
+
+[swarm_guard.state_dir]
+doc = "The directory of the spawn log, lock and trip log, relative to the home directory."
+value = ".anti-hall"
+
+[swarm_guard.log_file]
+doc = "The spawn log: one millisecond timestamp per allowed spawn."
+value = "swarm-spawns.log"
+
+[swarm_guard.lock_file]
+doc = "The lock that serializes the read-count-append of the spawn log."
+value = "swarm-spawns.lock"
+
+[swarm_guard.trip_file]
+doc = "The trip log: one line per blocked spawn, never read by the rate decision."
+value = "swarm-trips.log"
+
+[swarm_guard.vm_stat_path]
+doc = "The macOS tool that reports memory pages (an absolute path, so a changed PATH cannot shadow it)."
+value = "/usr/bin/vm_stat"
+
+[swarm_guard.vm_stat_timeout_ms]
+doc = "How long the memory tool may run before the memory gate is skipped."
+value = 1500
+unit = "ms"
+min = 50
+max = 60000
+
+[swarm_guard.meminfo_path]
+doc = "The Linux memory report."
+value = "/proc/meminfo"
+
+[swarm_guard.vm_page_size_re]
+doc = "The page size line of the memory tool's output (JavaScript regex)."
+value = 'page size of (\d+) bytes'
+
+[swarm_guard.vm_pages_re]
+doc = "A pages line of the memory tool's output, with {label} replaced by free, inactive or speculative (JavaScript regex)."
+value = 'Pages {label}:\s+(\d+)'
+
+[swarm_guard.vm_labels]
+doc = "The page kinds that count as available memory (reclaimable on demand)."
+value = ["free", "inactive", "speculative"]
+
+[swarm_guard.vm_default_page_size]
+doc = "The page size assumed when the memory tool does not print one."
+value = 4096
+
+[swarm_guard.meminfo_available_re]
+doc = "The available-memory line of the Linux memory report, in kB (JavaScript regex)."
+value = 'MemAvailable:\s+(\d+)\s+kB'
+
+[swarm_guard.meminfo_total_key]
+doc = "The total-memory line prefix of the Linux memory report, in kB."
+value = "MemTotal:"
+
+[swarm_guard.read_only_types]
+doc = "Agent types that cannot edit files (their definitions exclude the editing tools), lower-case."
+value = [
+  "explore", "plan", "claude-code-guide", "web-fetch",
+  "oh-my-claudecode:explore", "oh-my-claudecode:analyst", "oh-my-claudecode:architect",
+  "oh-my-claudecode:code-reviewer", "oh-my-claudecode:critic", "oh-my-claudecode:document-specialist",
+  "oh-my-claudecode:scientist", "oh-my-claudecode:security-reviewer", "oh-my-claudecode:verifier",
+  "anti-hall:ah-reviewer", "anti-hall:ah-critic", "anti-hall:ah-auditor", "anti-hall:ah-investigator", "anti-hall:ah-verifier",
+]
+
+[swarm_guard.write_tools]
+doc = "Tools that make an agent write-capable, lower-case."
+value = ["edit", "write", "multiedit", "notebookedit"]
+
+[swarm_guard.write_tools_every]
+doc = "The write tools a disallowed list must all contain for the agent to count as read-only."
+value = ["edit", "write", "multiedit"]
+
+[swarm_guard.isolation_values]
+doc = "Values of the spawn's isolation field that give the agent its own working tree, lower-case."
+value = ["worktree", "remote"]
+
+[swarm_guard.unknown_label]
+doc = "The spawn label in the trip log when the payload names no tool."
+value = "unknown"
+
+[swarm_guard.msg_mem]
+doc = "The block reason for critical memory pressure; {avail} and {total} are megabytes."
+value = "anti-hall swarm-guard: memory pressure critical ({avail} MB available of {total} MB total, < 4%). Blocking new agent spawn to protect OS stability. Let running agents finish and free memory before spawning more."
+
+[swarm_guard.msg_rate_what]
+doc = "What the rate block says; {count} is the spawns in the window and {cap} the cap."
+value = "spawn limit reached ({count} in 60s, cap {cap})."
+
+[swarm_guard.msg_rate_why]
+doc = "Why the rate block applies."
+value = "A runaway swarm can make the OS unusable."
+
+[swarm_guard.msg_rate_instead]
+doc = "What to do instead of spawning past the cap."
+value = "wait for running agents to finish before spawning more."
+
+[swarm_guard.sysctl_boottime]
+doc = "The macOS sysctl name that holds the boot time (the lock records it to tell machines apart)."
+value = "kern.boottime"
+
+[swarm_guard.sysctl_memsize]
+doc = "The macOS sysctl name that holds the total physical memory in bytes."
+value = "hw.memsize"
+
+[swarm_guard.proc_uptime]
+doc = "The Linux file that holds the uptime in seconds."
+value = "/proc/uptime"
+
+[swarm_guard.proc_pidns]
+doc = "The Linux link that names this process's pid namespace."
+value = "/proc/self/ns/pid"
+
+[swarm_guard.lock_hb_infix]
+doc = "The text between a lock file's name and the temporary file a heartbeat (refresh) of that lock is written through (lock.js: `<lock>.hb.<pid>-<rand>`)."
+value = ".hb."
+
+[swarm_guard.vm_stat_poll_ms]
+doc = "How often the wait for the memory tool checks whether it has finished."
+value = 2
+unit = "ms"
+min = 1
+max = 100
+
+[swarm_guard.allow_fields]
+doc = "Spawn input fields that list the tools an agent may use, first non-empty one wins."
+value = ["tools", "allowed_tools", "allowedTools"]
+
+[swarm_guard.deny_fields]
+doc = "Spawn input fields that list the tools an agent may not use, first non-empty one wins."
+value = ["disallowedTools", "disallowed_tools"]
+
+[swarm_guard.agent_type_fields]
+doc = "Spawn input fields that name the agent type, first non-empty one wins (the trip log label)."
+value = ["subagent_type", "agentType", "agent_type"]
+
+[swarm_guard.exact_int_limit]
+doc = "The largest integer a JavaScript number prints exactly in decimal (2 to the 53rd); a spawn log holding a larger entry is left to the Node hook."
+value = 9007199254740992
+
+# ---- swarm-guard: the shared-tree advisory -----------------------------------------
+
+[swarm_guard.shared_tree_label]
+doc = "Guard name in the shared-tree advisory."
+value = "shared-tree"
+
+[swarm_guard.scratch_path]
+doc = "JavaScript regex source for a scratch location in a spawn prompt (a /tmp, /private/tmp, /var/folders or scratchpad path); {path} in the scratch alternatives is replaced by it."
+value = '''[\x60'"]?(?:\/private\/tmp\/|\/tmp\/|\/var\/folders\/|[^\s\x60'"]*scratchpad\b)'''
+
+[swarm_guard.scratch_alternatives]
+doc = "JavaScript regex sources, joined with | and matched case-insensitively against the spawn's prompt and description: the statements that establish a scratch working location outside the session's git tree."
+value = [
+  '''\bwork(?:ing)?\s+(?:in|inside)\s+(?:a|an|the|your)?\s*scratch\s+(?:clone|dir(?:ectory)?|copy)\b''',
+  '''\b(?:cwd\s+is|cwd|work(?:ing)?\s+(?:in|inside)|working\s+dir(?:ectory)?|cd(?:\s+into)?)\s*[:=]?\s*{path}''',
+  '''\bscratch\s+(?:clone|dir(?:ectory)?|copy)\s+(?:under|at|in)\s+{path}''',
+  '''\bclone\s+(?:\S+\s+)?into\s+{path}[^\s]*\s+and\s+(?:work|edit|make|fix)\b''',
+  '''\bgit\s+(?:-C\s+\S+\s+)?worktree\s+add\s+(?:-\S+\s+)*[\x60'"]?(?:~\/|\/|\$HOME\/)''',
+  '''\b(?:its|your|their)\s+own\s+(?:git\s+)?worktrees?\b''',
+]
+
+[swarm_guard.re_named_tree]
+doc = "JavaScript regex source (case-insensitive): a statement that names the spawn's own working tree (\"a|your|its|scratch… clone\", worktree, checkout, cd, cwd or work-in target; a bare \"git clone <src>\" names a source, not a tree) followed by an absolute, ~ or $HOME path. When that path lies outside the session's git tree (and outside its cwd), the spawn works in another checkout and shares no tree; the scratch negation and in-place statements still cancel it."
+value = '''\b(?:(?:a|an|the|your|its|their|own|scratch|separate|fresh|lane)\s+(?:clone|worktree|checkout)|worktree|cwd(?:\s+is)?|cd(?:\s+into)?|work(?:ing)?\s+(?:in|inside|from)|working\s+dir(?:ectory)?)\s*(?:(?:at|in|under|into|is|to)\s+)?[:=]?\s*[\x60'"]?(?:~|\$HOME)?\/[^\s\x60'",;)]+'''
+
+[swarm_guard.re_named_tree_path]
+doc = "JavaScript regex source: the path inside a re_named_tree match (the first absolute, ~ or $HOME path)."
+value = '''(?:~|\$HOME)?\/[^\s\x60'",;)]+'''
+
+[swarm_guard.re_named_tree_trim]
+doc = "JavaScript regex source: trailing sentence punctuation cut from a named-tree path."
+value = '''[.:]+$'''
+
+[swarm_guard.re_named_tree_home]
+doc = "JavaScript regex source: the home prefix of a named-tree path (~ or $HOME), replaced by the user's home directory."
+value = '''^(?:~|\$HOME)'''
+
+[swarm_guard.named_tree_bare_setting]
+doc = "Bare fresh-clone statements name a tree. Where the switch is read from that makes a brief such as \"clone ~/x and build\" or \"use ~/x as the working copy\" count as naming its own tree (guards.sharedTreeBareClone, default off)."
+value = { section = "guards", key = "sharedTreeBareClone", type = "boolean", env = "ANTIHALL_SHARED_TREE_BARE_CLONE", option = "", default = false }
+
+[swarm_guard.re_named_tree_bare]
+doc = "Rust regex source (case-insensitive): a bare fresh-clone statement with no determiner (\"clone ~/x\", \"Clone fresh into ~/x\", \"use ~/x as the working copy\"), read after re_named_tree only when the sharedTreeBareClone switch is on. The leading start-or-punctuation anchor keeps \"git clone ~/src ~/dst\" (a source path) from matching."
+value = '''(?:^|[,;:.\n]\s*)(?:fresh(?:ly)?\s+)?clone\s+(?:fresh(?:ly)?\s+)?(?:(?:into|to|at|in)\s+)?[`'"]?(?:~|\$HOME)?/[^\s`'",;)]+|\buse\s+[`'"]?(?:~|\$HOME)?/[^\s`'",;)]+\s+as\s+(?:the\s+|your\s+|its\s+)?(?:working\s+)?(?:clone|copy|tree|checkout|dir(?:ectory)?)'''
+
+[swarm_guard.re_named_tree_bare_negation]
+doc = "Rust regex source (read with the r flag; (?i) inside), tested on the whole clause holding a bare fresh-clone match, any words between: a negation token (not, no, never, without, avoid, except, rather than, instead of, any n't contraction whatever its apostrophe) keeps the shared-tree note. Read only when sharedTreeBareClone is on."
+value = '''(?i)\b(?:not|no|never|nor|neither|none|nothing|nobody|nowhere|cannot|without|avoid\w*|except\w*|unless|exclud\w*|ban(?:s|ned|ning)?|refus\w*|den(?:y|ies|ied)|reject\w*|sans|barring|w/o|forbid\w*|prohibit\w*|disallow\w*|refrain\w*|rather\s+than|instead\s+of|dont|doesnt|didnt|wont|cant|shouldnt|mustnt|couldnt|wouldnt|isnt|arent|wasnt|werent|havent|hasnt|hadnt|neednt)\b|\b\w*n(?:[^\s\p{L}\p{N}]|[\p{Lm}\p{Sk}])t\b'''
+
+[swarm_guard.re_named_tree_bare_clause_break]
+doc = "Rust regex source (read with the r flag, case-sensitive), read on the text with brackets, quotes, dashes, emphasis, abbreviations and ellipses masked: where one sentence ends for the bare fresh-clone negation test, and the only sentence ends that count: a full stop, ! or ? before white space and a capital letter. A semicolon, a blank line, a list, a newline, a comma or a colon is no break; whatever is uncertain keeps the text one sentence, so a negation earlier in it keeps the shared-tree note."
+value = '''[.!?]\s+\p{Lu}'''
+
+[swarm_guard.re_named_tree_bare_mask]
+doc = "Rust regex source (read with the r flag; (?i) inside): text whose full stops are no clause break (abbreviations such as e.g. or U.S., titles, a lone letter or digit word before a stop (a path ending in one letter is no abbreviation), an ellipsis, also one with spaces between its dots); masked before the clause break is read."
+value = '''(?i)\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|viz|resp|nr|fig|inc|ltd|mr|mrs|ms|dr|st|no|prof|sr|jr|gen|mt|rev|sen|gov|col|capt|lt|sgt|hon|co|dept|est|ca|al|eq|sec|ch|pp|vol|ibid|corp|bros|ft|ave|blvd|rd|esq|ex|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\.|(?:\b[a-z]{1,3}\.){2,}|(?:^|\s)[a-z0-9]\.(?:\s|$)|\.{2,}|\.(?:[ \t\u00A0]+\.){2,}|\u2026'''
+
+[swarm_guard.bare_nest_open]
+doc = "Characters that open a nested span in a brief (brackets, angle brackets, CJK brackets, curly and low quotes): a sentence break inside one is masked; an unclosed one masks the rest."
+value = "([{<\u201C\u00AB\u2039\u201E\u3010\u300C\u300E\u300A\u3008\uFF08\uFF3B\uFF5B\uFF62"
+
+[swarm_guard.bare_nest_close]
+doc = "Characters that close a nested span opened by bare_nest_open, in the same order."
+value = ")]}>\u201D\u00BB\u203A\u201C\u3011\u300D\u300F\u300B\u3009\uFF09\uFF3D\uFF5D\uFF63"
+
+[swarm_guard.bare_nest_toggle]
+doc = "Characters that open a nested span when closed and close it when open (straight quote, code tick, em, en, figure and horizontal-bar dash)."
+value = "\"`\u2014\u2013\u2012\u2015"
+
+[swarm_guard.bare_nest_toggle_pairs]
+doc = "Space separated two-character marks that open a nested span when closed and close it when open (markdown strikethrough); a single such character, as in a ~/ path, is no mark."
+value = "~~"
+
+[swarm_guard.bare_mark_groups]
+doc = "Space separated groups of marks that open or close a nested span only by their place in the text: single quotes (an apostrophe is none), markdown emphasis. A mark opens after white space, an opener or the start and before a non-space; it closes after a non-space and before a non-word character, and only a mark of its own group. A span left open masks the rest."
+value = "'\u2018\u2019\u201A * _"
+
+[swarm_guard.bare_mark_word]
+doc = "JavaScript regex source (u flag): one word character; a mark between two of them is an apostrophe or an underscore inside a word, and closes nothing."
+value = '''[\p{L}\p{N}]'''
+
+[swarm_guard.bare_mark_before]
+doc = "JavaScript regex source (u flag): the one character before a mark that may open a span (empty at the start of the text): white space, an opener, another mark, a dash, a colon, a comma, a semicolon, = or |. A mark after a letter, a digit or a path character opens nothing."
+value = '''^(?:[\s(\[{<"'`\u2018\u2019\u201A\u201C\u201E\u00AB\u2039*_\u2014\u2013:;,>=|-]|)$'''
+
+[swarm_guard.re_named_tree_bare_dash]
+doc = "Rust regex source: a dash written with one or two hyphens between spaces after a word (not a list bullet, which follows a line break); each toggles a nested span like an em dash, so a sentence break between a pair is masked."
+value = '''[^\s][ \t\u00A0]-{1,2}[ \t\u00A0]'''
+
+[swarm_guard.re_named_tree_bare_lead]
+doc = "Rust regex source: the punctuation anchor a re_named_tree_bare match may start with; the clause test starts after it."
+value = '''^[,;:.\n]\s*'''
+
+[swarm_guard.re_named_tree_bare_invisible]
+doc = "JavaScript regex source: invisible format characters (soft hyphen, zero-width, bidi marks), removed from the clause before the negation test so ne<ZWSP>ver is still never."
+value = '''[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]'''
+
+[swarm_guard.re_named_tree_bare_pathtok]
+doc = "JavaScript regex source: a path word (it starts with ~/, $HOME/, /, ./ or ../ and runs over path characters only), blanked before the negation test so ~/no-tree is no negation while not/never and ~/x(not stay."
+value = '''(^|[\s(\[{"'`\u201C\u2018])(?:~|\$HOME|\$\{HOME\}|\.{1,2})?\/[\w.~\/$@+\-]*'''
+
+[swarm_guard.re_scratch_negated]
+doc = "JavaScript regex source (case-insensitive): a negated scratch statement, which cancels the scratch reading."
+value = '''\b(?:not|no|without|instead\s+of)\s+(?:in\s+|a\s+|the\s+|any\s+)?scratch\b'''
+
+[swarm_guard.quiet_no_worktrees_setting]
+doc = "Quiets the shared-tree note when worktrees are forbidden. Where the switch is read from that silences the shared-tree advisory when a CLAUDE.md, AGENTS.md or memory rule forbids worktrees (guards.sharedTreeQuietNoWorktrees, default on)."
+value = { section = "guards", key = "sharedTreeQuietNoWorktrees", env = "ANTIHALL_SHARED_TREE_QUIET_NO_WORKTREES", aliases = [], option = "", default = true }
+
+[swarm_guard.memory_sources]
+doc = "Folders under the home directory whose .md files are read for the no-worktrees rule; {slug} is the working directory with every re of memory_slug_re replaced by a dash (the host's project folder name)."
+value = [".claude/projects/{slug}/memory"]
+
+[swarm_guard.memory_slug_re]
+doc = "JavaScript regex source of the characters of a working directory path that the host's project folder name replaces with a dash."
+value = '[^A-Za-z0-9-]'
+
+[swarm_guard.memory_files_max]
+doc = "The most memory files read in one folder."
+value = 200
+min = 1
+
+[swarm_guard.scratch_only_setting]
+doc = "Report-only agents share no tree. Where the switch is read from that treats an agent whose brief only writes a report or results under the scratch location as sharing no tree (guards.sharedTreeScratchOnly, default on)."
+value = { section = "guards", key = "sharedTreeScratchOnly", env = "ANTIHALL_SHARED_TREE_SCRATCH_ONLY", aliases = [], option = "", default = true }
+
+[swarm_guard.re_scratch_only]
+doc = "JavaScript regex source (case-insensitive; {path} is the scratch path): a brief that writes, saves or puts a report, findings, results or output under the scratch location."
+value = '''\b(?:writ(?:e|es|ing)|sav(?:e|es|ing)|put|puts|output|outputs)\b[^\n]{0,80}?\b(?:to|into|under|in|at)\s+{path}'''
+
+[swarm_guard.re_repo_write]
+doc = "JavaScript regex source (case-insensitive): a brief that also edits, commits or pushes repo files, which cancels the scratch-only reading."
+value = '''\b(?:edit|modify|patch|refactor|fix|implement|commit|push)\b|\bwrit(?:e|es|ing)\s+(?:code|tests?|source)\b'''
+
+[swarm_guard.re_api_only]
+doc = "JavaScript regex source (case-insensitive): a statement that the spawn only calls the GitHub API or gh CLI and edits no checkout (gh-API-only, only calls the GitHub API, no checkout, do not touch the working tree). Such a spawn shares no working tree, so the shared-tree advisory does not apply; an in-place statement still cancels it."
+value = '''\b(?:gh|github)[- ](?:api|cli)[- ]only\b|\bonly\s+(?:calls?|uses?|runs?|via)\s+(?:the\s+)?(?:github\s+api|gh\s+(?:api|cli|commands?))\b|\b(?:via|through|using)\s+the\s+github\s+api\s+only\b|\bno\s+(?:local\s+)?(?:checkout|file\s+(?:edits|writes|changes)|working[- ]tree)\b|\b(?:does\s+not|doesn'?t|do\s+not|don'?t|never)\s+(?:touch|write\s+to|edit|modify)\s+(?:the\s+|any\s+|a\s+)?(?:local\s+)?(?:checkout|working\s+tree|repo\s+files?)\b'''
+
+[swarm_guard.re_in_place]
+doc = "JavaScript regex source (case-insensitive): a statement that the spawn works in place in the session repo, which cancels the scratch reading."
+value = '''\bin\s+place\b|\bin\s+(?:the\s+)?(?:session\s+)?repo\b|\brepo\s+files\b|\b(?:session|main)\s+(?:checkout|working\s+tree)\b|\bin\s+the\s+(?:working\s+tree|checkout)\b|\bworking\s+copy\b|\bchecked[- ]out\s+(?:files?|tree|copy|branch)\b|\bon\s+main\b|\bmain\s+branch\b'''
+
+[swarm_guard.re_negated_in_place]
+doc = "Negated write/location spans removed before affirmative in-place detection; {place} expands to re_in_place. Other affirmative clauses remain effective."
+value = '''\b(?:(?:do|does|did|must|will|should|can)\s+not|don'?t|doesn'?t|didn'?t|won'?t|shouldn'?t|can'?t|never|without|no|not)\s+(?:(?:touch(?:ing)?|edit(?:s|ing)?|modify|modifying|write|writing|writes|change(?:s)?|changing|work(?:ing)?)(?:\s+(?:to|on|in|with))?\s+)?(?:(?:the|any|a|local)\s+)*(?:{place})(?:\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)(?:(?:the|any|a|local)\s+)*(?:{place}))*'''
+
+[swarm_guard.re_no_worktrees]
+doc = "JavaScript regex source (case-insensitive) matched against the CLAUDE.md / AGENTS.md files of the repo: a rule that forbids worktrees, which drops the isolation hint from the advisory."
+value = '''\bno\s+(?:git\s+)?worktrees?\b'''
+
+[swarm_guard.repo_docs]
+doc = "The files read at each directory level when looking for the no-worktrees rule."
+value = ["CLAUDE.md", "AGENTS.md"]
+
+[swarm_guard.repo_docs_levels]
+doc = "How many directory levels up from the spawn's working directory the rule search climbs at most."
+value = 8
+min = 1
+max = 64
+
+[swarm_guard.msg_shared_what]
+doc = "What the shared-tree advisory says."
+value = "another agent is already writing in this working tree."
+
+[swarm_guard.msg_shared_why]
+doc = "Why the shared-tree advisory applies."
+value = "Two such agents can stage and commit each other's uncommitted changes."
+
+[swarm_guard.msg_shared_instead]
+doc = "What to do instead, when the repo does not forbid worktrees."
+value = "give the new agent its own worktree."
+
+[swarm_guard.msg_shared_instead_no_worktrees]
+doc = "What to do instead, when the repo forbids worktrees."
+value = "serialize them or give each its own scratch clone."
+
+# ---- spawn-ceiling: the fan-out safety ceiling (GH #270) ---------------------------------------------------------
+# Parallelism is fine; this is a generous safety net, not a throttle. It counts the agents the session transcript shows as running
+# and blocks a spawn past the ceiling, naming them. The ceiling shrinks in steps as the 5-hour or weekly limit nears.
+
+[spawn_ceiling.setting]
+doc = "Limit simultaneous agent fan-out. On by default; off makes the fan-out ceiling a no-op."
+value = { section = "guards", key = "spawnCeiling", type = "boolean", env = "ANTIHALL_SPAWN_CEILING", option = "", default = true }
+
+[spawn_ceiling.guard_name]
+doc = "Guard name in the block message and the skip file (a per-session owner override goes through ~/.anti-hall/skip.json)."
+value = "spawn-ceiling"
+
+[spawn_ceiling.ignore_unknown_liveness]
+doc = "Do not count a transcript row toward the spawn ceiling unless the agent tracker proves it live; missing, unreadable or stale evidence fails open. False retains the legacy count for unknown rows."
+value = true
+
+[spawn_ceiling.excluded_task_types]
+doc = "Background task types that do not consume an agent spawn slot; their owners can still cover task-guard work."
+value = ["local_bash"]
+
+[spawn_ceiling.max_concurrent_setting]
+doc = "Cap on agents running at once (default 6, 0 = no cap). A spawn over it is denied. Unlike the usage-scaled ceiling below, an agent of unknown liveness counts as running until the session proves it ended (GH #484)."
+value = { section = "guards", key = "maxConcurrentAgents", kind = "num", env = "ANTIHALL_MAX_CONCURRENT_AGENTS", aliases = [], option = "", manifest_default = "6", default = 6, min = 0 }
+
+[spawn_ceiling.msg_cap_what]
+doc = "What the concurrency-cap block says; {n} running, {cap} the owner's cap, {names} the listed agents, {more} the remainder clause."
+value = "{n} agents are running (limit {cap}, your guards.maxConcurrentAgents cap): {names}{more}."
+
+[spawn_ceiling.msg_cap_instead]
+doc = "What to do instead of spawning past the owner's cap."
+value = "wait for one to finish or stop one you no longer need, then spawn. 0 turns the cap off; to lift it now, tell the agent \"skip spawn-ceiling\"."
+
+[spawn_ceiling.reservation_file]
+doc = "The open spawn reservations of the concurrent-agent cap (GH #494), under swarm_guard.state_dir: one row per allowed spawn whose launch is not yet in the transcript, {id (the tool call id), session, at}."
+value = "spawn-reservations.json"
+
+[spawn_ceiling.reservation_lock]
+doc = "The lock that makes the cap's count and its reservation one step, under swarm_guard.state_dir (timings: the swarm_guard lock group)."
+value = "spawn-reservations.lock"
+
+[spawn_ceiling.reservation_lock_group]
+doc = "The lock timings group of the reservation lock (<group>.lock_*): its wait, its stale timeout and whether a dead holder is taken over at once."
+value = "spawn_reservation"
+
+[spawn_reservation.lock_wait_ms]
+doc = "How long a spawn check waits for the reservation lock (at most script.lock_wait_max_ms); still busy: the same count, read unlocked, decides and nothing is reserved."
+value = 2000
+
+[spawn_reservation.lock_stale_ms]
+doc = "A reservation lock older than this is taken over whatever its holder (a hung check), so a check cut or killed while holding it never wedges the next spawn (GH #494)."
+value = 5000
+
+[spawn_reservation.lock_steal_dead]
+doc = "Take over a reservation lock whose holder process is dead at once, whatever its age (a check that crashed holding it)."
+value = true
+
+[spawn_reservation.lock_step_ms]
+doc = "The pause between attempts to take the reservation lock."
+value = 5
+
+[spawn_reservation.lock_reclaim_stale_ms]
+doc = "A reservation-lock takeover marker older than this belongs to a reclaimer that died and may be taken over."
+value = 5000
+
+[spawn_reservation.lock_release_tries]
+doc = "How many times releasing the reservation lock tries to take the takeover marker before it removes its own lock unguarded."
+value = 5
+
+[spawn_reservation.lock_release_step_ms]
+doc = "The pause between those tries."
+value = 10
+
+[spawn_reservation.lock_boot_slop_s]
+doc = "Two boot times closer than this many seconds are the same boot (the uptime clock has whole-second resolution)."
+value = 5
+
+[guards.cap_excluded_agent_types]
+doc = "Agent types outside the owner's concurrent-agent cap (guards.maxConcurrentAgents): neither counted as running nor reserved nor capped (the Codex reviewers, on their own quota)."
+value = ["codex:codex-rescue"]
+
+[spawn_ceiling.cap_excluded_tracked_kinds]
+doc = "Agent-tracker child kinds that are not agents of the concurrent-agent cap (background shell jobs, agent_tracker.guard_job_kind)."
+value = ["shell"]
+
+[spawn_ceiling.background_field]
+doc = "The spawn input field that says the call runs in the background; only a background call reserves a cap slot (a foreground call returns before the next one)."
+value = "run_in_background"
+
+[spawn_ceiling.reserve_unflagged]
+doc = "Whether a call without spawn_ceiling.background_field reserves a slot (the host may background it); its reservation ends with its tool result."
+value = true
+
+[spawn_ceiling.answered_window_bytes]
+doc = "The transcript tail searched for the tool results that end this session's open reservations (an async launch or a foreground answer)."
+value = 2097152
+
+[spawn_ceiling.answered_line_max_bytes]
+doc = "Transcript lines longer than this are not read for those tool results (a long foreground answer then holds its slot until the TTL)."
+value = 8388608
+
+[spawn_ceiling.reservation_ttl_ms]
+doc = "How long a reservation holds its slot when its launch never shows in the transcript (a crashed or denied call)."
+value = 30000
+
+[metric.spawn_reservations]
+doc = "Concurrent-cap reservation outcomes of allowed spawns (GH #494): reserved, foreground (allowed, no slot held), excluded_type (guards.cap_excluded_agent_types), write_failed (allowed unreserved), lock_busy (the unlocked count decided)."
+value = { kind = "counter", unit = "spawns", labels = ["outcome"] }
+
+[metric.spawns_denied_over_cap]
+doc = "Agent spawns denied because the owner's concurrent-agent cap (guards.maxConcurrentAgents) was reached."
+value = { kind = "counter", unit = "spawns", labels = [] }
+
+[metric.named_tree_bare]
+doc = "Spawns the shared-tree note exempted only because of a bare fresh-clone statement (guards.sharedTreeBareClone): the false-positive count of the old, narrower matcher."
+value = { kind = "counter", unit = "spawns", labels = [] }
+
+[spawn_ceiling.base]
+doc = "The ceiling at full usage headroom: a spawn is blocked when this many agents already run."
+value = 12
+min = 1
+max = 1000
+
+[spawn_ceiling.step_pct]
+doc = "Usage percents (the fuller of the 5-hour and weekly buckets) at which the ceiling is reduced, ascending; parallel to step_reduce."
+value = [70, 85, 92]
+min = 1
+
+[spawn_ceiling.step_reduce]
+doc = "How much the base ceiling shrinks once the matching step_pct is reached (the highest reached step applies)."
+value = [3, 6, 9]
+
+[spawn_ceiling.floor]
+doc = "The ceiling never drops below this, whatever the usage."
+value = 2
+min = 1
+max = 1000
+
+[spawn_ceiling.list_max]
+doc = "How many running agents the block message names."
+value = 8
+min = 1
+max = 100
+
+[spawn_ceiling.desc_max]
+doc = "How many characters of an agent description the message keeps."
+value = 60
+min = 10
+max = 500
+
+[spawn_ceiling.unnamed]
+doc = "The name of a running agent with no description."
+value = "(unnamed)"
+
+[spawn_ceiling.control_re]
+doc = "JavaScript regex source (global): control characters cut from an agent description before it is shown."
+value = '[\x00-\x1f\x7f]+'
+
+[spawn_ceiling.join]
+doc = "The separator between the listed agent names."
+value = "; "
+
+[spawn_ceiling.msg_what]
+doc = "What the ceiling block says; {n} running, {ceiling} the ceiling now, {names} the listed agents, {more} the remainder clause."
+value = "{n} agents are running (limit {ceiling})."
+
+[spawn_ceiling.msg_more]
+doc = "The remainder clause when more agents run than are listed; {n} is how many are not listed."
+value = " and {n} more"
+
+[spawn_ceiling.msg_why]
+doc = "Why the ceiling block applies."
+value = "More agents rarely add results, and each one costs tokens whether or not it finishes."
+
+[spawn_ceiling.msg_instead]
+doc = "What to do instead of spawning past the ceiling."
+value = "wait for a running agent to finish."
+
+# ---- spawn-usage: usage-aware dispatch (GH #270) -----------------------------------------------------------------
+# Reads the usage cache the limit-conserve check reads. Soft: allow, plus advice to use cheaper models and fewer agents (counted).
+# Hard (block_pct): block the spawn, naming the limit near and its reset.
+
+[spawn_usage.setting]
+doc = "Use usage-aware dispatch. On by default; off makes usage-aware dispatch a no-op."
+value = { section = "guards", key = "usageAwareDispatch", type = "boolean", env = "ANTIHALL_USAGE_AWARE_DISPATCH", option = "", default = true }
+
+[spawn_usage.guard_name]
+doc = "Guard name in the messages and the skip file."
+value = "spawn-usage"
+
+[spawn_usage.soft_pct]
+doc = "Soft threshold: at or above this usage percent a spawn is allowed with advice to use cheaper models and fewer agents."
+value = 75
+min = 1
+max = 100
+
+[spawn_usage.block_pct]
+doc = "Hard threshold (spawn_block_pct): at or above this usage percent (the fullest of the 5-hour and weekly buckets) new agent spawns are blocked until the limit resets."
+value = 90
+min = 1
+max = 100
+
+[spawn_usage.bucket_pct]
+doc = "The usage-cache fields holding each bucket percent (the 5-hour and weekly limits; there is no separate Sonnet pool)."
+value = ["fiveHourPercent", "weeklyPercent"]
+
+[spawn_usage.bucket_resets]
+doc = "The usage-cache fields holding each bucket reset time, parallel to bucket_pct."
+value = ["fiveHourResetsAt", "weeklyResetsAt"]
+
+[spawn_usage.bucket_names]
+doc = "The name each bucket has in the messages, parallel to bucket_pct."
+value = ["5-hour", "weekly"]
+
+[spawn_usage.msg_resets_at]
+doc = "The reset clause when the reset time is known; {at} is an ISO time to the minute (UTC)."
+value = "resets at {at}"
+
+[spawn_usage.msg_resets_unknown]
+doc = "The reset clause when the reset time is not in the usage cache."
+value = "reset time unknown"
+
+[spawn_usage.msg_block_what]
+doc = "What the hard block says; {limit} the bucket, {pct} its usage, {cap} the hard threshold, {resets} the reset clause."
+value = "new agents can't start: the {limit} usage limit is at {pct}% (stop at {cap}%, {resets})."
+
+[spawn_usage.msg_block_digest]
+doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
+value = "At the usage-limit cap start no agents: finish running work or wait for reset."
+
+[spawn_usage.msg_block_why]
+doc = "Why the hard block applies."
+value = "Another spawn could use up the limit and stop all work, running agents included."
+
+[spawn_usage.msg_block_instead]
+doc = "What to do instead of the blocked spawn."
+value = "wait for the usage limit to reset."
+
+[spawn_usage.msg_soft_what]
+doc = "What the soft advice says; {limit}, {pct} and {resets} as in msg_block_what."
+value = "the {limit} usage limit is at {pct}% ({resets})."
+
+[spawn_usage.msg_soft_why]
+doc = "Why the soft advice applies."
+value = "Headroom is getting short; avoid spending tokens that produce no commit, finished step or passing check."
+
+[spawn_usage.msg_soft_instead]
+doc = "What to do instead, in the soft advice."
+value = "use cheaper models for routine work."
+
+# ---- nested spawns (a subagent or teammate starting agents of its own) ----------------------------------------
+
+[nested_spawn.setting]
+doc = "On lets subagents and teammates start agents."
+value = { section = "guards", key = "allowNestedSpawns", type = "boolean", env = "ANTIHALL_ALLOW_NESTED_SPAWNS", option = "", default = false }
+
+[nested_spawn.guard_name]
+doc = "Guard name in the block message and the skip file."
+value = "nested-spawn-guard"
+
+[nested_spawn.summary]
+doc = "One-line description of the nested-spawn check in the generated reference."
+value = "Runs inside swarm-guard on Agent and Task (Claude) and spawn_agent (Codex): blocks a spawn whose caller is a subagent or teammate unless guards.allowNestedSpawns is on. The spawn rate and budget gates of swarm-guard stay Claude-only."
+
+[nested_spawn.msg_what]
+doc = "What the block says."
+value = "this agent is a worker and can't start agents of its own."
+
+[nested_spawn.msg_digest]
+doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
+value = "Workers never spawn agents: do the task yourself and report back."
+
+[nested_spawn.msg_why]
+doc = "Why nested spawns are blocked."
+value = "Nested agents hide their cost from the coordinator."
+
+[nested_spawn.msg_instead]
+doc = "What to do instead of a nested spawn."
+value = "report back to the coordinator if more agents are needed."
+|AH-END
+|AH-ENTRY-0
+stop_channel.toml	9618	eebf2a4ca08214528d3b323da498dad1896b66d5f96e965e1545db833a11a834
+# ah-engine shipped defaults for the Stop channel (src/dispatch/stopchan.rs, GH #540, plan v2 C1). A Stop note sent as
+# `systemMessage` is a warning for the user; the model does not act on it (lab: 0/10 followed, the same as silence). The same note
+# as Stop `additionalContext` continues the turn and is followed 10/10 (a soft block). Switching the channel on moves a check's
+# model-facing Stop note there, under stateless bounds (no state file: every bound is read from the Stop payload and the
+# transcript). OFF by default: with the switch off the Stop answer is byte for byte what the checks printed.
+# Format: see the header of engine.toml.
+
+# ---- settings (the `context` section of settings.json) ----
+
+[stop_channel.sw_main]
+doc = "Switch (context.stopAdditionalContext, default off): a check's model-facing Stop note is sent as Stop additionalContext (a soft block that continues the turn) instead of systemMessage. Per-check rows: stop_channel.check_on and stop_channel.check_off beat this switch."
+value = { section = "context", key = "stopAdditionalContext", env = "ANTIHALL_STOP_ADDITIONAL_CONTEXT", option = "", default = false }
+
+[stop_channel.num_k]
+doc = "Most continuations THIS channel may cause in one chain (context.stopContinuationLimit, default 3): the Stop additionalContext attachments in the transcript AFTER the last human-typed prompt, or since the start of the transcript when it holds no human prompt (an unattended run of notification turns is bounded the same way). At or past it a note stays on its old channel (counter over_k). A hard block's `Stop hook feedback:` entry is a different, older mechanism and does not count toward it (it counts toward stop_channel.num_total). It counts the transcript, never stores a count, and does not depend on the host's stop_hook_active flag. A whole number from 0 to 8 (the host's own cap on consecutive Stop continuations); a string, a float, a negative or a non-number is ignored and the default stands; a larger whole number is lowered to 8 and counted (limit_clamped). 0 = no soft block is ever sent. Under the host's write lag (a continuation not yet in the transcript) a chain can run one past this limit, because the count is stateless and cannot see an unwritten line; the host's own cap of 8 consecutive Stop continuations is the last stop. A stored string is ignored (only a JSON whole number counts); `settings set` rejects a fraction."
+value = { section = "context", key = "stopContinuationLimit", env = "ANTIHALL_STOP_CONTINUATION_LIMIT", option = "", default = 3, min = 0, max = 8, integer = true, reject_below_min = true }
+
+[stop_channel.num_total]
+doc = "Most continuations of BOTH shapes together (this channel's attachments and hard-block `Stop hook feedback:` entries) in one chain since the last human-typed prompt (context.stopTotalContinuationLimit, default 8, the host's own cap on consecutive Stop continuations). At or past it a note stays on its old channel (counter over_total): a safety guard on the whole chain, whatever caused it. Same rules as stop_channel.num_k: a whole number from 0 to 8; a string, a float, a negative or a non-number is ignored and the default stands; a larger whole number is lowered to 8 and counted (limit_clamped). 0 = no soft block is ever sent. The same write-lag overshoot of one applies; the host cap of 8 is the last stop."
+value = { section = "context", key = "stopTotalContinuationLimit", env = "ANTIHALL_STOP_TOTAL_CONTINUATION_LIMIT", option = "", default = 8, min = 0, max = 8, integer = true, reject_below_min = true }
+
+# ---- what moves ----
+
+[stop_channel.events]
+doc = "Hook events whose notes the Stop channel moves (SubagentStop is not listed: its additionalContext behaviour is not verified)."
+value = ["Stop"]
+
+[stop_channel.hosts]
+doc = "Hosts whose Stop hook honours additionalContext as a soft block (verified on Claude by the plan v2 lab). Codex is never listed: its Stop output schema (openai/codex rust-v0.163.0, stop.command.output.schema.json) allows only continue, decision (block), reason, stopReason, suppressOutput and systemMessage, with additionalProperties false and no hookSpecificOutput, so it has no additionalContext; it stays on systemMessage (parity issue #559)."
+value = ["claude"]
+
+[stop_channel.check_on]
+doc = "Check ids whose Stop note moves even while stop_channel.sw_main is off (a per-check switch-on). Variant ids (afk-mode:stop, swarm-guard#2) match their base check."
+value = []
+
+[stop_channel.check_off]
+doc = "Check ids whose Stop note never moves, whatever stop_channel.sw_main says (a per-check switch-off; it beats check_on)."
+value = []
+
+[stop_channel.user_only]
+doc = "Check ids whose Stop systemMessage is meant for the user only (a banner), so it stays there. A check whose text has no model/user split is model-facing and is not listed."
+value = []
+
+[stop_channel.stderr_checks]
+doc = "Check ids whose exit-0 stderr at Stop is an instruction the model can act on (the invisible-channel ratchet's Stop stderr offenders, channel_ratchet.offenders). With the Stop channel on, that text is also sent as additionalContext; stderr itself is left as it is, so the user still sees it. Only tasklist-guard is listed: its plan-mode note asks for the work to be tracked as tasks, which the model can do. task-guard's stderr says it deferred its own Stop block because live agents are active, and devswarm-child-gate's says its gate stopped blocking; a soft block on either would undo what the check decided, so they stay on stderr. Other checks' stderr is diagnostics and never moves."
+value = ["tasklist-guard"]
+
+[stop_channel.health_check]
+doc = "The check id the engine-health advisory counts and is switched under (stop_channel.check_on / check_off) when it is merged into a Stop answer."
+value = "health-advisory"
+
+# ---- the pending-work guard (the Stop payload's own field) ----
+
+[stop_channel.pending_field]
+doc = "The Stop payload field holding the session's running background tasks (an array). Absent or not an array = unknown = the note stays on its old channel (counter no_background_field); a non-empty array = work pending (counter background_pending): a continuation would only make the turn poll. No tracker is read."
+value = "background_tasks"
+
+# ---- the length bound ----
+
+[stop_channel.context_max_chars]
+doc = "Most characters the COMBINED Stop additionalContext of one answer may take (every context already in the answer, the moved notes and the joiners). The host keeps only about 2000 characters of a context inline. Over it nothing is moved: the notes stay on their old channel (counter over_length). A note is never cut."
+value = 1900
+min = 200
+max = 20000
+unit = "chars"
+
+# ---- the stateless chain bound (the transcript) ----
+
+[stop_channel.feedback_prefix]
+doc = "What the text of a Stop-hook continuation entry (a transcript line of type user) begins with: the host writes a hard block's reason (and any other Stop feedback) this way."
+value = "Stop hook feedback:"
+
+[stop_channel.attachment_type]
+doc = "The transcript attachment type the host writes for a hook's additionalContext (a line of type attachment whose attachment.hookEvent is the event): this is how a Stop additionalContext continuation is recorded. An attachment of this type without a hookEvent is not counted. Also the marker for the host's write lag: a newest transcript line that cannot be parsed (half written) but contains this text counts as one continuation of this channel."
+value = "hook_additional_context"
+
+[stop_channel.human_origin_kinds]
+doc = "Values of a user transcript line's origin.kind that mark a prompt the human typed (a notification turn is task-notification, a peer message peer). The chain count restarts at the last such line."
+value = ["human"]
+
+[stop_channel.human_prompt_sources]
+doc = "Values of a user transcript line's promptSource that mark a prompt the human typed (notification turns are system). Either this or stop_channel.human_origin_kinds marks a human prompt."
+value = ["typed"]
+
+[stop_channel.tail_max_bytes]
+doc = "Most bytes of the end of the transcript read for the chain count. A chain whose last human prompt is further back than this is unknown (counter transcript_unreadable): the note stays on its old channel."
+value = 33554432
+min = 4096
+max = 536870912
+unit = "bytes"
+
+# ---- counters ----
+
+[stop_channel.counters]
+doc = "The outcomes of the metric stop_channel, in the order the telemetry summary lists them (detail.stop_channel); one count per moved note. emitted: the note was sent as Stop additionalContext. over_k: the chain already took stop_channel.num_k of this channel's own continuations since the last human prompt. over_total: the chain's continuations of both shapes together reached stop_channel.num_total. limit_clamped: a configured limit was above its maximum and was lowered to it (counted besides the note's own outcome). no_background_field: the payload has no background-tasks array, so pending work is unknown. background_pending: background tasks are running. transcript_unreadable: the transcript is absent, unreadable, not UTF-8 JSON lines of a known shape, or the last human prompt is further back than stop_channel.tail_max_bytes. over_length: the combined context would pass stop_channel.context_max_chars. blocked_kept: the answer is a hard block; the notes stay where they are and the block is untouched. Every outcome but emitted leaves the answer exactly as it is without the Stop channel."
+value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
+|AH-END
+|AH-ENTRY-0
 stopmemo.toml	2789	f2be8606181516cc00500ec2b9ab340044690d72570dbec0f53cc88ff071471d
 # #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
 # remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
@@ -60,7 +1243,7 @@ doc = "Stop memo outcomes (#857 R5/R6, defaults/stopmemo.toml), by event and out
 value = { kind = "counter", unit = "calls", labels = ["event", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-storage.toml	10360	c4d932688ea42693031494ff76f5a9faf52eb6339b4e6efc92940893e52e9d47
+storage.toml	11784	def44b7593b693a60a9652b0c83d27c11f3738b0a65c48dcbd237e9704d7faae
 # ah-engine shipped storage defaults (D19-D27, D73): file names, SQLite durability settings, the writer queue, the
 # in-memory tier, the spool, retention and backups. Format: see the header of engine.toml.
 #
@@ -151,6 +1334,40 @@ value = 1000
 env = "AH_ENGINE_ACK_TIMEOUT_MS"
 unit = "ms"
 min = 1
+
+[storage.slow_commit_ms]
+doc = "A writer commit that takes at least this long (or fails) is written to the event log with the operation kinds, the batch size, the lock, apply and commit times and the error codes, so a stalled writer explains itself. 0 turns the line off."
+value = 250
+unit = "ms"
+min = 0
+
+[storage.slow_commit_log_interval_ms]
+doc = "At most one slow-or-failed-commit line is written per this long; the line says how many it held back. A failing disk would otherwise write one line per batch and push the watchdog and crash lines the crash-loop rule counts out of the trimmed event log."
+value = 5000
+unit = "ms"
+min = 0
+
+[storage.commit_overdue_ms]
+doc = "The watchdog writes one line (never exits) when a single writer commit has been running at least this long and has not returned, once per stalled commit. A commit that never returns writes no slow-commit line of its own. 0 turns the line off."
+value = 5000
+unit = "ms"
+min = 0
+
+[storage.commit_overdue_kind]
+doc = "Event-log kind of the overdue-commit line."
+value = "commit_overdue"
+
+[storage.slow_commit_kind]
+doc = "Event-log kind of the slow-commit line."
+value = "slow_commit"
+
+[storage.wait_label]
+doc = "How the stuck-worker line names a wait on the database writer (followed by the operation kind)."
+value = "db write"
+
+[storage.commit_no_error]
+doc = "What the slow-commit line shows for an error field when there was none."
+value = "none"
 
 # ---- in-memory layer (D20, D22, D25) ---------------------------------------------------------------------
 
@@ -2840,1439 +4057,4 @@ archive_bound = "native restore archive exceeds bound"
 index_missing = "missing native backlog index"
 index_metadata = "native backlog metadata is not an object"
 home_differs = "native task home differs"
-|AH-END
-|AH-ENTRY-0
-task_tracker.toml	24834	66f49d4107fd6bcc2171f21f99aa76a42e9387811c5f9fcb04c737f100bbc344
-# ah-engine shipped defaults for the `task-tracker` check: the UserPromptSubmit task-list discipline
-# reminder. Format: see the header of engine.toml.
-#
-# The hook injects the full directive on the first prompt of a session and again when its window elapses or the transcript has
-# grown by the growth threshold, a short reminder in between (rationed by the injection keepalive), plus a one-line note about the
-# open tasks. It also asks Jev (integration newRequest) to label each prompt, and scores the previous turn's dispatch demand.
-# What the engine leaves to Node is stated in the summary below.
-
-[task_tracker.summary]
-doc = "One-line description of the task-tracker check in the generated reference."
-value = "UserPromptSubmit task-list discipline: the full directive (once per context epoch) or the short reminder (only on evidence: a substantive prompt while no task is open), the open-tasks line and the per-turn DISPATCH NOW line with its Jev tier annotations (both off unless context.taskTrackerLines) (the running-agent cover and count proof, the cached verdict, the request for a task with none, the recorded recommendations and their outcomes), the newRequest Jev label of each prompt and the previous turn's demand score; a payload, state file or transcript timestamp in a shape only V8 reads exactly defers to Node."
-
-[task_tracker.setting]
-doc = "Where the check's on/off switch is read from (context.taskTracker, default on)."
-value = { section = "context", key = "taskTracker", env = "", aliases = [], option = "context_task_tracker", default = true }
-
-[task_tracker.dd_setting]
-doc = "Where the per-turn dispatch demand switch is read from (guards.dispatchDemand, default on): while it is on, a session with a task the demand line would name is left to Node."
-value = { section = "guards", key = "dispatchDemand", env = "ANTIHALL_DISPATCH_DEMAND", aliases = [], option = "", default = true }
-
-[task_tracker.guard_name]
-doc = "The guard name in the message header and in the skip file."
-value = "task-tracker"
-
-[task_tracker.what_full]
-doc = "The first line of the full directive."
-value = "requests need tracking before work starts."
-
-[task_tracker.instead_head]
-doc = "The start of the full directive's 'Do instead' line."
-value = "track each request as a priority-sorted task."
-
-[task_tracker.non_blocking]
-doc = "The clause the compact protocol level leaves out of the directive (the session core already carries it)."
-value = "keep the MAIN thread non-blocking by delegating heavy/long work to background subagents; "
-
-[task_tracker.instead_tail]
-doc = "The end of the full directive's 'Do instead' line."
-value = ""
-
-[task_tracker.what_short]
-doc = "The short per-turn reminder."
-value = "capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing."
-
-[task_tracker.codex_from]
-doc = "The words of the directive that name the Claude-only task tool; the Codex text swaps the first occurrence."
-value = "as a task (TaskCreate) "
-
-[task_tracker.codex_to]
-doc = "What the Codex text says in their place."
-value = "as an item in your task/plan list "
-
-[task_tracker.full_level]
-doc = "The protocol level at which the directive keeps the non-blocking clause (any other level drops it)."
-value = "full"
-
-[task_tracker.prune_line]
-doc = "The note injected (once per change of the done-count) when the list holds many completed tasks; `{n}` is how many and `{limit}` the limit (guards.pruneCompletedTasksAfter). Delivered on UserPromptSubmit because a Stop hook's exit-0 stderr never reaches the model. It leads the tracker's text on a line of its own and its first line stays under digest_line_chars, because the prompt digest shows only the first line of an advisory inline. It says plainly that these entries are not user data and names the ledger path (the relative form: the tracker has no cheap bounded way to render the absolute one) so a session that follows a never-delete rule still acts."
-value = "[task-guard] REQUIRED NOW, before other work: delete your {n} completed tasks (limit {limit}) with TaskUpdate status=deleted. Not optional.\nThey are not user data; log them first in .anti-hall/history/<date>/<session>.md. It is your owner's setting (guards.pruneCompletedTasksAfter): do not ignore it, and do not postpone it. Only this session's own task entries may be deleted; nothing else is exempt from the never-delete rule."
-
-[task_tracker.event]
-doc = "The hook event name in the output."
-value = "UserPromptSubmit"
-
-[task_tracker.dedupe_key]
-doc = "The emit-dedupe key of the directive and the combined text."
-value = "task-tracker"
-
-[task_tracker.dedupe_short_key]
-doc = "The emit-dedupe key of the short reminder, kept apart so the keepalive can ration it."
-value = "task-tracker-short"
-
-[task_tracker.segment_joiner]
-doc = "What joins the short reminder and the open-tasks line in the output (a separate segment, so the dedupe store sees it consumed)."
-value = "\n\n"
-
-[task_tracker.note_joiner]
-doc = "What joins the directive or the reminder and the open-tasks line inside one text."
-value = " "
-
-[task_tracker.state_prefix]
-doc = "Prefix of the per-session state file that remembers when the full directive was last injected."
-value = "task-tracker-"
-
-[task_tracker.state_suffix]
-doc = "Suffix of the per-session state file."
-value = ".json"
-
-[task_tracker.prune_prefix]
-doc = "The prefix the sweep of stale per-session state files is stamped under."
-value = "task-tracker"
-
-[task_tracker.session_hash_len]
-doc = "How many hexadecimal digits of the working directory's hash name a session that has no id."
-value = 16
-
-[task_tracker.future_tolerance_ms]
-doc = "How far ahead of now a stored timestamp may be (clock skew) before it counts as corrupt and the window is treated as expired."
-value = 300000
-unit = "ms"
-
-[task_tracker.open_zero]
-doc = "The open-tasks line when no countable task is open; `{blocked}` is the blocked-tasks tail."
-value = "open tasks: 0{blocked}."
-
-[task_tracker.open_some]
-doc = "The open-tasks line when tasks are open; `{n}` the count, `{blocked}` the blocked-tasks tail, `{tail}` the oldest in-progress subject."
-value = "open tasks: {n}{blocked}{tail} — update or close them."
-
-[task_tracker.blocked_tail]
-doc = "The tail naming tasks that wait on someone else; `{n}` is how many and `{why}` who."
-value = " (+{n} blocked: {why})"
-
-[task_tracker.subject_tail]
-doc = "The tail naming the oldest in-progress task; `{subject}` is its quoted subject."
-value = " (oldest in_progress subject: {subject})"
-
-[task_tracker.subject_unknown]
-doc = "What stands for a subject that was never learned."
-value = "(subject unknown)"
-
-[task_tracker.owner_word]
-doc = "Who a blocked task waits on when it names nobody."
-value = "owner"
-
-[task_tracker.why_joiner]
-doc = "What joins the distinct reasons tasks are blocked."
-value = "/"
-
-[task_tracker.subject_max]
-doc = "The longest subject the open-tasks line quotes, in UTF-16 units."
-value = 50
-
-[task_tracker.ellipsis]
-doc = "What ends a subject that was cut."
-value = "…"
-
-[task_tracker.control_re]
-doc = "JavaScript regex source (case-sensitive) of the control characters a quoted subject replaces with a space."
-value = '[\x00-\x1F\x7F-\x9F]'
-
-[task_tracker.in_progress_re]
-doc = "JavaScript regex source (case-insensitive) of a status that means in progress."
-value = 'in[-_]?progress'
-
-[task_tracker.pending_status]
-doc = "The status (lowercase) of a task nobody has started."
-value = "pending"
-
-[task_tracker.main_owner_re]
-doc = "JavaScript regex source (case-insensitive) of an owner that still counts as unowned (the coordinator itself)."
-value = '^(main|orchestrator|coordinator)$'
-
-[task_tracker.done_statuses]
-doc = "Statuses (lowercase) that mean a task no longer blocks the ones waiting on it."
-value = ["completed", "done", "cancelled", "canceled"]
-
-[task_tracker.unknown_tag]
-doc = "The tag the unknown-state note is throttled under."
-value = "tracker"
-
-[task_tracker.jev_id]
-doc = "The Jev integration that labels each prompt."
-value = "newRequest"
-
-[task_tracker.jev_instructions]
-doc = "The instruction Jev gets with the prompt."
-value = "Classify the user's message below."
-
-[task_tracker.jev_labels]
-doc = "The labels Jev may answer with, in order."
-value = ["new-request", "follow-up", "correction", "question"]
-
-[task_tracker.jev_label_texts]
-doc = "What each label means, in the order of the labels."
-value = [
-  "a new, previously-unstated request or task",
-  "continuing or elaborating on work already in progress",
-  "correcting or redirecting prior work",
-  "a question seeking information, not asking for new work",
-]
-
-[task_tracker.jev_state_limit]
-doc = "How much of the prompt Jev sees, in UTF-16 units."
-value = 4000
-
-[task_tracker.metrics_file]
-doc = "The file that counts the dispatch demands shown, followed and ignored."
-value = "dispatch-demand-metrics.json"
-
-[task_tracker.metrics_counters]
-doc = "The counters of the metrics file, in the order a fresh file lists them."
-value = ["demandsShown", "demandsFollowed", "demandsIgnored", "idleNeglectBlocks"]
-
-[task_tracker.metrics_followed]
-doc = "The counter of demands a spawn followed."
-value = "demandsFollowed"
-
-[task_tracker.metrics_ignored]
-doc = "The counter of demands no spawn followed."
-value = "demandsIgnored"
-
-[task_tracker.metrics_pending]
-doc = "The key of the metrics file that holds the demands still to be scored, per session."
-value = "pending"
-
-[task_tracker.metrics_pending_ttl_ms]
-doc = "How long a demand waits to be scored before it is dropped."
-value = 86400000
-unit = "ms"
-
-[task_tracker.session_key_max]
-doc = "How many characters of a session id name its metrics entry."
-value = 80
-
-[task_tracker.unknown_session]
-doc = "The session name used when a request has none."
-value = "unknown"
-
-[task_tracker.spawn_marker]
-doc = "The text a transcript line must hold to be looked at as a possible spawn."
-value = '"tool_use"'
-
-[task_tracker.spawn_name_re]
-doc = "JavaScript regex source (case-sensitive) of the tool name field of a spawn line."
-value = '"name":\s*"(Agent|Task|Workflow)"'
-
-[task_tracker.spawn_names]
-doc = "The tools that spawn an agent."
-value = ["Agent", "Task", "Workflow"]
-
-[task_tracker.primary_what]
-doc = "The 'what' line of the DevSwarm Primary dispatch-tier block."
-value = "workspace-sized work needs a child workspace."
-
-[task_tracker.primary_instead]
-doc = "The 'instead' line of the DevSwarm Primary dispatch-tier block."
-value = "assign the feature, fix or deploy to a child workspace."
-
-[task_tracker.primary_key]
-doc = "The emit-dedupe key of the Primary block, rationed apart from the reminder."
-value = "task-tracker-primary"
-
-[task_tracker.peer_prompt_re]
-doc = "Regex source (case-insensitive) of a prompt that is another Claude session's message, not a person typing: the tracker stays silent for it (task-tracker.js, the cross-session test). Matched against the first peer_prompt_chars characters."
-value = '^\s*<cross-session-message\b|Another Claude session sent a message'
-
-[task_tracker.peer_prompt_chars]
-doc = "How many characters at the start of a prompt are tested against peer_prompt_re."
-value = 400
-unit = "chars"
-min = 40
-max = 5000
-
-# ---- the per-turn DISPATCH NOW line and the running-agent proof -----------------------------
-
-[task_tracker.demand_line]
-doc = "The per-turn demand line; `{running}` the running agents, `{cap}` the parallel cap, `{shown}` the labelled tasks, `{more}` the tail for tasks past the shown ones."
-value = "DISPATCH NOW in parallel \u2014 one background agent EACH, this turn ({running} running, cap {cap}): {shown}{more}. Pending, unblocked, unowned, and no in-flight agent names them. Hold one only if it truly needs the user (then mark it metadata.blockedOn:'owner'). If a running agent already covers a task, set the task's owner to it (TaskUpdate owner) and it counts as attended."
-
-[task_tracker.demand_more]
-doc = "The tail of the demand line when more tasks are dispatchable than are shown; `{n}` is how many more."
-value = ", +{n} more"
-
-[task_tracker.demand_show_max]
-doc = "How many dispatchable tasks the demand line names."
-value = 12
-min = 1
-
-[task_tracker.demand_joiner]
-doc = "What joins the labelled tasks of the demand line."
-value = ", "
-
-[task_tracker.annotation_joiner]
-doc = "What stands between a task label and its tier annotation."
-value = " "
-
-[task_tracker.footer_joiner]
-doc = "What stands between the demand line and the Jev footer."
-value = " "
-
-[task_tracker.freshness_joiner]
-doc = "What stands between the demand block and the open-tasks line."
-value = " "
-
-[task_tracker.unknown_head]
-doc = "The start of the note that the running-agent count is unknown."
-value = "Background-agent running-agent count unknown ("
-
-[task_tracker.unknown_saw]
-doc = "Part of that note when launches were seen; `{n}` how many, `{ids}` the first of them."
-value = "saw {n} launched, all finished: {ids}; "
-
-[task_tracker.unknown_none]
-doc = "Part of that note when no launch was seen."
-value = "none seen; "
-
-[task_tracker.unknown_older]
-doc = "Part of that note when launches older than the scanned window cannot be checked; `{mb}` the window in whole megabytes."
-value = "launches older than the last {mb}MB of transcript cannot be checked"
-
-[task_tracker.unknown_unreadable]
-doc = "Part of that note when the transcript could not be read."
-value = "transcript unreadable"
-
-[task_tracker.unknown_tail]
-doc = "The end of the note that the running-agent count is unknown."
-value = "): check before dispatching more. "
-
-[task_tracker.unknown_ids_max]
-doc = "How many seen launches the unknown-count note names."
-value = 3
-min = 1
-
-[task_tracker.unknown_ids_more]
-doc = "What follows the named launches when more were seen; `{n}` is how many more."
-value = " +{n} more"
-
-[task_tracker.unknown_ids_joiner]
-doc = "What joins the launch ids in the unknown-count note."
-value = ", "
-
-[task_tracker.bytes_per_mb]
-doc = "Bytes in one megabyte, for the window named in the unknown-count note."
-value = 1048576
-min = 1
-
-[task_tracker.metrics_shown]
-doc = "The counter of per-turn demand lines shown."
-value = "demandsShown"
-
-# ---- the dispatchTier annotation and outcome tracking  --------------
-
-[task_tracker.tier_names]
-doc = "The tiers a cached Jev verdict may name, in the order of the question."
-value = ["workspace", "workflow", "subagent"]
-
-[task_tracker.tier_default]
-doc = "The tier a low-confidence or repo-overridden verdict is shown as (the cheapest)."
-value = "subagent"
-
-[task_tracker.tier_workspace]
-doc = "The tier a repository that forbids workspaces never gets recommended."
-value = "workspace"
-
-[task_tracker.tier_workflow]
-doc = "The tier of breadth-first work."
-value = "workflow"
-
-[task_tracker.tier_conf_floor]
-doc = "A workspace or workflow verdict below this confidence (a decimal, written as text) is shown as the default tier."
-value = "0.6"
-
-[task_tracker.tier_arrow]
-doc = "What starts a tier annotation."
-value = "\u2192 "
-
-[task_tracker.tier_conf]
-doc = "The confidence part of a tier annotation; `{conf}` is the confidence rounded to two decimals."
-value = " ({conf})"
-
-[task_tracker.tier_footer]
-doc = "The footer of a demand line that carried tier annotations."
-value = "Jev recommendation \u2014 final call is yours."
-
-[task_tracker.tier_text_joiner]
-doc = "What joins a task's subject and description in the text Jev classifies."
-value = "\n"
-
-[task_tracker.tier_done_re]
-doc = "JavaScript regex source (case-insensitive) of a task status that counts as done for outcome tracking."
-value = '^(completed|done)$'
-
-[task_tracker.tier_spawn_agent_tools]
-doc = "The tool names whose description naming `#<id>` is an agent dispatch."
-value = ["Agent", "Task"]
-
-[task_tracker.tier_spawn_workflow_tool]
-doc = "The tool name whose input naming `#<id>` is a workflow dispatch."
-value = "Workflow"
-
-[task_tracker.tier_spawn_shell_tool]
-doc = "The tool name whose command naming `#<id>` is a workspace dispatch when it matches the spawn pattern."
-value = "Bash"
-
-[task_tracker.tier_spawn_shell_re]
-doc = "JavaScript regex source of a shell command that spawns a workspace."
-value = 'devswarm(\.js)?\s+spawn\b'
-
-[task_tracker.tier_use_marker]
-doc = "The text a transcript line must hold to be looked at as a tool call for outcome tracking."
-value = '"tool_use"'
-
-[task_tracker.tier_id_ok_re]
-doc = "JavaScript regex source of a task id the evidence search can use as a pattern; any other id is left to Node."
-value = '^[A-Za-z0-9_-]+$'
-
-[task_tracker.tier_id_after]
-doc = "JavaScript regex source that must not follow `#<id>` for the id to be named (so #1 does not match #12)."
-value = '(?!\d)'
-
-[task_tracker.tier_words]
-doc = "The words of the outcome records. dispatched: prefix of the dispatch outcome; followed, overridden: the recommendation against the dispatch; repo_override, low_conf: why a verdict was shown as the default tier; one_lane, escalated, fanned_out, no_fanout, not_applicable: the result of a dispatch; verdict: prefix of the verdict counters; the *_counter names count the results."
-value = { dispatched = "dispatched-", followed = "followed", overridden = "overridden", repo_override = "repo-override-subagent", low_conf = "low-confidence-subagent", one_lane = "one-lane", escalated = "escalated", fanned_out = "fanned-out", no_fanout = "no-fanout", not_applicable = "n/a", verdict = "verdict.", one_lane_counter = "subagentOneLane", escalated_counter = "subagentEscalated", fanned_out_counter = "workflowFannedOut", no_fanout_counter = "workflowNoFanout", metrics_key = "tier" }
-
-[task_tracker.tier_min_workflow_agents]
-doc = "Agents dispatched for one workflow-tier task at which the dispatch counts as a fan-out."
-value = 3
-min = 1
-
-# ---- prompt-noise cut (#338): what the demand line leaves out, and when the short reminder speaks ----------------
-
-[task_tracker.held_setting]
-doc = "Skips held tasks in DISPATCH NOW. Where the switch is read from that keeps held tasks out of the DISPATCH NOW line (guards.dispatchSkipHeld, default on): a task with any metadata.blockedOn value, or a status that says it waits, is never named."
-value = { section = "guards", key = "dispatchSkipHeld", env = "ANTIHALL_DISPATCH_SKIP_HELD", aliases = [], option = "", default = true }
-
-[task_tracker.held_status_re]
-doc = "JavaScript regex source (case-insensitive) of a task status that means the task waits (on the owner or anything else) and is not dispatchable."
-value = 'blocked|waiting|on[-_ ]?hold|deferred|parked'
-
-[task_tracker.conflict_setting]
-doc = "Skips tasks whose file a running agent holds. Where the switch is read from that keeps a task out of the DISPATCH NOW line when a running agent already works on a file it names (guards.dispatchSkipFileConflict, default on)."
-value = { section = "guards", key = "dispatchSkipFileConflict", env = "ANTIHALL_DISPATCH_SKIP_FILE_CONFLICT", aliases = [], option = "", default = true }
-
-[task_tracker.file_token_re]
-doc = "JavaScript regex source (global) of the words of a task that name a file: a path with a directory, or a name with a known extension."
-value = '(?:[\w.-]+/)+[\w.-]+\.\w+|[\w-]+\.(?:rs|js|ts|tsx|toml|md|json|py|sh|yml|yaml|go|java|kt|swift|dart|css|html)\b'
-
-[task_tracker.stop_setting]
-doc = "Quiets DISPATCH NOW during the spawn stop. Where the switch is read from that silences the DISPATCH NOW line while the weekly-usage spawn stop is active (guards.dispatchQuietSpawnStop, default on)."
-value = { section = "guards", key = "dispatchQuietSpawnStop", env = "ANTIHALL_DISPATCH_QUIET_SPAWN_STOP", aliases = [], option = "", default = true }
-
-[task_tracker.change_setting]
-doc = "Short reminder speaks only on evidence. Where the switch is read from that makes the short reminder speak only when the prompt holds a request no task can cover: a substantive prompt (untracked_min_chars) while no task is open, repeated after untracked_prompts such prompts (context.taskTrackerChangeOnly, default on). Off restores the reminder on every prompt (rationed by the dedupe store). The full directive is sent once per context epoch either way."
-value = { section = "context", key = "taskTrackerChangeOnly", env = "ANTIHALL_TASK_TRACKER_CHANGE_ONLY", aliases = [], option = "", default = true }
-
-[task_tracker.lines_setting]
-doc = "Where the switch is read from that lets the tracker say the open-tasks line and the per-turn DISPATCH NOW line (context.taskTrackerLines, default off). Off, both stay silent: whether the list is kept and tasks are dispatched is judged on the engine tick from evidence, not announced on every list change."
-value = { section = "context", key = "taskTrackerLines", env = "ANTIHALL_TASK_TRACKER_LINES", aliases = [], option = "", default = false }
-
-[task_tracker.terse_setting]
-doc = "Where the switch is read from that gives the tracker its factual wording (context.taskTrackerTerse, default on): while it is on, a text key still holding its stock value (stock_texts) is worded as terse_texts says; a key the owner edited is used as written, switch on or off."
-value = { section = "context", key = "taskTrackerTerse", env = "ANTIHALL_TASK_TRACKER_TERSE", aliases = [], option = "", default = true }
-
-[task_tracker.stock_texts]
-doc = "The stock value of each text that context.taskTrackerTerse can reword, by key (the shipped value of that key). A key whose current value equals its entry here is unedited, so the switch may swap in terse_texts; any other value is the owner's own and stays."
-value = { what_full = "requests need tracking before work starts.", instead_head = "track each request as a priority-sorted task.", non_blocking = "keep the MAIN thread non-blocking by delegating heavy/long work to background subagents; ", what_short = "capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.", open_some = "open tasks: {n}{blocked}{tail} — update or close them.", subject_tail = " (oldest in_progress subject: {subject})" }
-
-[task_tracker.terse_texts]
-doc = "The factual wording used for an unedited text (see stock_texts) while context.taskTrackerTerse is on, by key. Same placeholders as the stock text of that key."
-value = { what_full = "each user request is tracked as a priority-sorted task before work starts, so none is lost.", instead_head = "create the task before the work and keep its status current.", non_blocking = " delegate heavy or long work to background subagents, so the main thread stays free.", what_short = "this prompt may hold a request that is not in the task list yet; add it as a task, so none is dropped.", open_some = "open tasks: {n}{blocked}{tail}; close the finished ones, so the list stays accurate.", subject_tail = " (oldest in progress: {subject})" }
-
-[task_tracker.event_full]
-doc = "Counter event: the full directive was sent."
-value = "full_emitted"
-
-[task_tracker.event_short]
-doc = "Counter event: the short reminder was sent."
-value = "short_emitted"
-
-[task_tracker.event_short_same]
-doc = "Counter event: the short reminder was withheld because the task list is in the state the agent was already told (unchanged list, or the dedupe store holds the text)."
-value = "short_suppressed_same_state"
-
-[task_tracker.untracked_prompts]
-doc = "Prompts before the short reminder repeats. Prompts holding a request no task covers (see change_setting) after which the short reminder speaks again (context.taskTrackerUntrackedPrompts)."
-value = { section = "context", key = "taskTrackerUntrackedPrompts", env = "ANTIHALL_TASK_TRACKER_UNTRACKED_PROMPTS", aliases = [], option = "", default = 8, min = 1 }
-
-[task_tracker.untracked_min_chars]
-doc = "The fewest characters a prompt needs to count as a request that may need a task (a shorter one is a follow-up, a yes or a command)."
-value = 40
-min = 1
-unit = "chars"
-
-[metric.task_tracker_emitted]
-doc = "Task tracker messages, by form (full_emitted: the full directive was sent; short_emitted: the short reminder was sent; short_suppressed_same_state: the short reminder was withheld because the agent was already told this state)."
-value = { kind = "counter", unit = "messages", labels = ["form"] }
-
-[task_tracker.sw_skip_scheduled]
-doc = "Switch context.taskTrackerSkipScheduled (default on): on a turn the host scheduler delivered (a cron tick: the newest user turn of the transcript is a scheduled one with the prompt now submitted) the tracker says nothing while the open-task list is unchanged since its last note, and does not ask Jev to label the prompt. A changed list, or any prompt a person typed, still gets the note. Off restores the note on every scheduled turn."
-value = { section = "context", key = "taskTrackerSkipScheduled", env = "ANTIHALL_TASK_TRACKER_SKIP_SCHEDULED", aliases = [], option = "", default = true }
-
-[task_tracker.skip_scheduled_source]
-doc = "The `source` label of the waste counters when the tracker is skipped on an unchanged scheduled turn."
-value = "tracker_scheduled"
-|AH-END
-|AH-ENTRY-0
-tool_advisory.toml	6673	8cc9c86e17fa114e8fa30f127fa205c8fa8eed4574e3b3f68e3339e43e5b90f4
-# State fingerprints for tool-hook advisory text only (#709). Blocks never enter this store.
-# New file keeps SHA-pinned pristine defaults unchanged.
-
-[tool_advisory.profiles]
-doc = "Per-source fingerprint switches and reminder settings. Each source stores its last observed state, including silent recovery; an A to B to A transition emits again. Subagent protocol is scoped to the receiving child, orchestration to the session."
-value = { usage = { setting = "tool_advisory.sw_usage", repeat = "tool_advisory.repeat_usage" }, pair = { setting = "tool_advisory.sw_pair", repeat = "tool_advisory.repeat_pair" }, disk = { setting = "tool_advisory.sw_disk", repeat = "tool_advisory.repeat_disk" }, subagent = { setting = "tool_advisory.sw_subagent", repeat = "tool_advisory.repeat_subagent", session_only = true }, orchestration = { setting = "tool_advisory.sw_orchestration", repeat = "tool_advisory.repeat_orchestration", session_only = true }, handover_gate = { setting = "tool_advisory.sw_handover_gate", repeat = "tool_advisory.repeat_handover_gate" } }
-
-[tool_advisory.sw_usage]
-doc = "Emit usage advisories on change. Switch guards.usageAdvisoryOnChange: suppress unchanged usage advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "usageAdvisoryOnChange", env = "ANTIHALL_USAGE_ADVISORY_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_usage]
-doc = "Unchanged usage reminder interval, seconds. Reminder cooldown in seconds for unchanged usage advisory text (guards.usageAdvisoryOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "usageAdvisoryOnChangeRepeatS", env = "ANTIHALL_USAGE_ADVISORY_ON_CHANGE_REPEAT_S", default = 7200, min = 0 }
-
-[tool_advisory.sw_pair]
-doc = "Emit pair advisories on change. Switch guards.pairAdvisoryOnChange: suppress unchanged pair advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "pairAdvisoryOnChange", env = "ANTIHALL_PAIR_ADVISORY_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_pair]
-doc = "Unchanged pair reminder interval, seconds. Reminder cooldown in seconds for unchanged pair advisory text (guards.pairAdvisoryOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "pairAdvisoryOnChangeRepeatS", env = "ANTIHALL_PAIR_ADVISORY_ON_CHANGE_REPEAT_S", default = 7200, min = 0 }
-
-[tool_advisory.sw_disk]
-doc = "Emit disk advisories on change. Switch guards.diskToolAdvisoryOnChange: suppress unchanged disk advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "diskToolAdvisoryOnChange", env = "ANTIHALL_DISK_TOOL_ADVISORY_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_disk]
-doc = "Unchanged disk reminder interval, seconds. Reminder cooldown in seconds for unchanged disk advisory text (guards.diskToolAdvisoryOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "diskToolAdvisoryOnChangeRepeatS", env = "ANTIHALL_DISK_TOOL_ADVISORY_ON_CHANGE_REPEAT_S", default = 21600, min = 0 }
-
-[tool_advisory.sw_subagent]
-doc = "Emit subagent protocol on change. Switch guards.subagentProtocolOnChange: suppress unchanged subagent advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "subagentProtocolOnChange", env = "ANTIHALL_SUBAGENT_PROTOCOL_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_subagent]
-doc = "Unchanged subagent reminder interval, seconds. Reminder cooldown in seconds for unchanged subagent advisory text (guards.subagentProtocolOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "subagentProtocolOnChangeRepeatS", env = "ANTIHALL_SUBAGENT_PROTOCOL_ON_CHANGE_REPEAT_S", default = 0, min = 0 }
-
-[tool_advisory.sw_orchestration]
-doc = "Emit orchestration rules on context change. Switch guards.orchestrationOncePerSession: suppress unchanged orchestration advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "orchestrationOncePerSession", env = "ANTIHALL_ORCHESTRATION_ONCE_PER_SESSION", default = true }
-
-[tool_advisory.repeat_orchestration]
-doc = "Unchanged orchestration reminder interval, seconds. Reminder cooldown in seconds for unchanged orchestration advisory text (guards.orchestrationOncePerSessionRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "orchestrationOncePerSessionRepeatS", env = "ANTIHALL_ORCHESTRATION_ONCE_PER_SESSION_REPEAT_S", default = 0, min = 0 }
-
-[tool_advisory.sw_handover_gate]
-doc = "Send the post-handover gate on change. Switch guards.handoverGateOnChange (default on; GH #894): auto-handover's post-handover new-work gate is sent when its state changes (the handover point, or the context band of autoHandover.nagStepPct points) and again only after the repeat interval, instead of on every prompt; suppressed repeats are counted (emit-dedupe suppressed, waste repeated_advisory). The backstop, the fire directive and the milestone nag always speak. Off restores a gate on every prompt. Claude and Codex."
-value = { section = "guards", key = "handoverGateOnChange", env = "ANTIHALL_HANDOVER_GATE_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_handover_gate]
-doc = "Unchanged post-handover gate reminder interval, seconds. Reminder cooldown in seconds for an unchanged post-handover gate (guards.handoverGateOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "handoverGateOnChangeRepeatS", env = "ANTIHALL_HANDOVER_GATE_ON_CHANGE_REPEAT_S", default = 1800, min = 0 }
-
-[tool_advisory.key_prefix]
-doc = "Namespace of tool-hook fingerprints in the existing per-session emit-dedupe store."
-value = "tool-advisory:"
-
-[tool_advisory.usage_bucket_pct]
-doc = "Usage percentage bucket width. Usage percentage bucket width (guards.usageAdvisoryBucketPct); changing the fullest limit, bucket or reset time speaks immediately."
-value = { section = "guards", key = "usageAdvisoryBucketPct", env = "ANTIHALL_USAGE_ADVISORY_BUCKET_PCT", default = 5, min = 1 }
-
-[tool_advisory.pair_authoritative_store]
-doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuthoritativeTasks: PostToolUse owner checks read the named task list first, as spawn-by-task-id does; avoids warning from a stale transcript after its owner was set."
-value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
-|AH-END
-|AH-ENTRY-0
-transcript.toml	21328	058ba9e031807e816f8c1003d3f11984e0ad1bfd858e56ab42e1dd214dead366
-# ah-engine transcript index defaults (X1, D22). Format: see the header of engine.toml.
-#
-# The index reads a session transcript (JSONL) incrementally and keeps a bounded set of facts the hooks ask for.
-# Every cap here bounds memory per indexed transcript; a hook never sees a line, only facts.
-
-[transcript.initial_window_bytes]
-doc = "Bytes read from the end of a transcript the first time it is indexed (a long transcript is never read from the start)."
-value = 1572864
-min = 4096
-unit = "bytes"
-
-[transcript.max_update_bytes]
-doc = "Most appended bytes one refresh reads; when more than this was appended since the last refresh the index skips ahead to the newest bytes and counts a gap instead of stalling the hook."
-value = 8388608
-min = 4096
-unit = "bytes"
-
-[transcript.fingerprint_bytes]
-doc = "Leading bytes of the file hashed to notice a rewritten or rotated transcript."
-value = 256
-min = 16
-max = 4096
-unit = "bytes"
-
-[transcript.recent_tool_uses]
-doc = "How many of the newest tool uses of any tool the index keeps."
-value = 64
-min = 1
-
-[transcript.tool_input_max_bytes]
-doc = "Largest serialized tool input kept as is for a recent tool use; a larger input is replaced by null and flagged."
-value = 4096
-unit = "bytes"
-
-[transcript.task_tools]
-doc = "Names of the task tools whose uses and string results are kept in order, so a task list can be rebuilt from the index."
-value = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
-
-[transcript.task_events]
-doc = "How many of the newest task-tool uses and results the index keeps."
-value = 4096
-min = 1
-
-[transcript.task_input_max_bytes]
-doc = "Largest serialized task-tool input kept as is; a larger input is replaced by null and flagged."
-value = 65536
-unit = "bytes"
-
-[transcript.task_result_max_bytes]
-doc = "Longest task-tool result text kept; the rest is cut at a character boundary and flagged."
-value = 1024
-unit = "bytes"
-
-[transcript.notifications_kept]
-doc = "How many of the newest task-notification blocks the index keeps."
-value = 2048
-min = 1
-
-[transcript.task_statuses_kept]
-doc = "How many of the newest task_status attachments (agents re-injected by a compaction) the index keeps."
-value = 256
-min = 1
-
-[transcript.assistant_text_max_bytes]
-doc = "Longest last-assistant text kept; the rest is cut at a character boundary and flagged."
-value = 1048576
-unit = "bytes"
-
-[transcript.prompt_max_bytes]
-doc = "Longest last typed prompt kept; the rest is cut at a character boundary and flagged."
-value = 65536
-unit = "bytes"
-
-[transcript.max_kinds]
-doc = "Most distinct record kinds counted separately; further kinds are counted under the overflow kind."
-value = 64
-min = 4
-
-[transcript.overflow_kind]
-doc = "Kind name that collects records whose type is missing or not a string, and kinds beyond the limit."
-value = "other"
-
-[transcript.malformed_kind]
-doc = "Kind name that counts non-empty lines that are not a JSON object."
-value = "malformed"
-
-[transcript.max_indexes]
-doc = "Most transcripts the registry indexes at once; the least recently used one is dropped beyond this."
-value = 32
-min = 1
-
-[transcript.idle_ttl_ms]
-doc = "How long the registry keeps an index nobody asked for; a dropped index is rebuilt from the file on the next request."
-value = 21600000
-unit = "ms"
-
-[transcript.terminal_statuses]
-doc = "Task-notification statuses that mean an agent has ended, case-insensitive."
-value = "completed failed stopped killed cancelled canceled"
-
-[transcript.final_statuses]
-doc = "Task-notification statuses the DevSwarm idle gate treats as final, case-insensitive."
-value = "completed failed stopped"
-
-[transcript.non_prompt_prefixes]
-doc = "Text starts that mark a user entry as injected, not typed."
-value = ["<task-notification", "<command-", "<local-command", "<system-reminder"]
-
-[transcript.msg_io]
-doc = "Printed when a transcript cannot be read; {path} and {err} are filled in."
-value = "Cannot read the transcript {path}: {err}."
-
-# ---- the text evidence of a transcript (`ah.transcript.evidence`, D88 batch 7) --------------------------------------------
-
-[transcript.evidence_max_bytes]
-doc = "Largest window `ah.transcript.evidence` reads from the end of a transcript, whatever the script asks for."
-value = 8388608
-min = 65536
-unit = "bytes"
-
-[transcript.evidence_max_chars]
-doc = "Most characters of text `ah.transcript.evidence` returns in all; a transcript whose evidence is larger is reported as unsure."
-value = 16777216
-min = 65536
-
-[transcript.evidence_cache_max_paths]
-doc = "How many transcripts' evidence `ah.transcript.evidence` keeps between calls, so a Stop reads only the bytes appended since the last one (0 turns the cache off and every call reads its whole window). The least recently used is dropped first, so more concurrently stopping sessions than this each read their whole window every time."
-value = 8
-min = 0
-unit = "count"
-
-[transcript.evidence_cache_idle_ms]
-doc = "How long a kept transcript evidence may sit unused before it is dropped."
-value = 600000
-min = 0
-unit = "ms"
-
-[transcript.evidence_cache_entry_max_bytes]
-doc = "Largest estimated size of one kept transcript evidence; a larger one is not kept (the next call reads its window afresh)."
-value = 6291456
-min = 65536
-unit = "bytes"
-
-[transcript.evidence_walk_max_entries]
-doc = "How many evidence walks (`ah.transcript.evidenceWalk`, the claim ledger's) are kept at once: one per script run in flight, released when that run ends. The least recently used is dropped first, and a question about a dropped walk makes the check fail open."
-value = 16
-min = 1
-unit = "count"
-
-[transcript.evidence_walk_idle_ms]
-doc = "How long a kept evidence walk may sit unused before it is dropped (it is only asked about within the script run that made it)."
-value = 30000
-min = 0
-unit = "ms"
-
-[transcript.msg_walk_lost]
-doc = "Thrown by `ah.transcript.walkHas` / `walkNumbers` when the thread has no kept evidence walk (it was never made, or the memory registry dropped it)."
-value = "No evidence walk is kept for this check run."
-
-[transcript.msg_walk_which]
-doc = "Thrown by `ah.transcript.walkHas` / `walkNumbers` for a text other than `evidence` or `withLast`; {which} is the name given."
-value = "Unknown evidence walk text {which}; expected evidence or withLast."
-
-[transcript.view_max_paths]
-doc = "How many (transcript, window, predicate) views the shared incremental transcript view keeps between calls, so a reader of a window's matching lines (`ah.fs.tailLines` with needles, `ah.transcript.grep`, the idle-teammate scan) reads only the bytes appended since the last call (0 turns the keeping off: every call reads its whole window afresh through the same code). The least recently used is dropped first."
-value = 32
-min = 0
-unit = "count"
-
-[transcript.view_idle_ms]
-doc = "How long a kept transcript view may sit unused before it is dropped."
-value = 600000
-min = 0
-unit = "ms"
-
-[transcript.view_entry_max_bytes]
-doc = "Largest estimated size of the kept matching lines of one view; a larger one is not kept (the next call reads its window afresh)."
-value = 4194304
-min = 65536
-unit = "bytes"
-
-[transcript.tasks_cache_max_paths]
-doc = "How many transcript windows' task lines `ah.transcript.tasks` keeps between calls, so a Stop reads only the bytes appended since the last one (0 turns the cache off and every call reads and parses its whole window). Each window size of a transcript is one entry. The least recently used is dropped first."
-value = 24
-min = 0
-unit = "count"
-
-[transcript.tasks_cache_idle_ms]
-doc = "How long kept task lines may sit unused before they are dropped."
-value = 600000
-min = 0
-unit = "ms"
-
-[transcript.tasks_cache_probe_bytes]
-doc = "Bytes the first look for the newline that ends the cut first line of a window reads (a line is usually shorter); each further look reads twice as much, up to transcript.evidence_read_chunk_bytes."
-value = 4096
-min = 1
-unit = "bytes"
-
-[transcript.tasks_cache_entry_max_bytes]
-doc = "Largest estimated size of the kept task lines of one window; a larger one is not kept (the next call reads its window afresh)."
-value = 4194304
-min = 65536
-unit = "bytes"
-
-[transcript.evidence_fingerprint_bytes]
-doc = "Bytes hashed at each end of the kept lines to notice that a transcript was rewritten in place."
-value = 4096
-min = 1
-unit = "bytes"
-
-[transcript.view_verify_bytes]
-doc = "The most consumed transcript bytes the shared incremental view re-hashes on one call to prove they were not rewritten. Each call hashes the sealed record nearest the read position (it counts within this budget; its size is at most transcript.read_block_bytes), then the other records in rotation until the budget is spent, and always at least one of them, so the rotation advances on every call whatever this value is (a value below two blocks therefore reads about two blocks). Cost: every warm call reads about this many bytes besides the appended ones. Staleness: the session transcript is append-only and a replacement (new inode), a shrink, a changed first or last fingerprint (transcript.evidence_fingerprint_bytes at each end of the consumed part) and a change in the record nearest the read position are all met on the first call; only a same-length rewrite deep inside the consumed part, that leaves those untouched, can be served stale, for at most ceil(consumed bytes / max(one block, this value minus one block)) calls, then it is met and the view is rebuilt. With the default (1 MiB, 256 KiB blocks) and a 16 MiB window that is at most 22 calls; at 4 MiB it would be 5, at the minimum 64. A consumed part within this size is proved whole on every call."
-value = 1048576
-min = 262144
-unit = "bytes"
-
-[transcript.evidence_read_chunk_bytes]
-doc = "Bytes read at a time while looking for the newline that ends the cut first line of a window."
-value = 65536
-min = 1
-unit = "bytes"
-
-[transcript.ev_type_text]
-doc = "The content block type of a text block."
-value = "text"
-
-[transcript.ev_type_tool_use]
-doc = "The content block type of a tool call."
-value = "tool_use"
-
-[transcript.ev_type_tool_result]
-doc = "The content block type of a tool result."
-value = "tool_result"
-
-[transcript.ev_role_user]
-doc = "The role of a user transcript entry."
-value = "user"
-
-[transcript.ev_role_assistant]
-doc = "The role of an assistant transcript entry."
-value = "assistant"
-
-[transcript.ev_role_attachment]
-doc = "The role of a hook attachment transcript entry."
-value = "attachment"
-
-# ---- the per-session transcript store (D) ---------------------------------------------------------------------------------
-
-[transcript.read_buf_bytes]
-doc = "Size of the one fixed buffer the transcript store reads a file with. A reader never holds a window: it reads this much at a time and parses each byte once."
-value = 65536
-min = 4096
-unit = "bytes"
-
-[transcript.max_line_bytes]
-doc = "Longest transcript line the store parses; a longer line is skipped (counted in transcript_store_oversize_lines) and a query whose window covers it answers unsure."
-value = 4194304
-min = 4096
-unit = "bytes"
-
-[transcript.oversize_head_bytes]
-doc = "Leading bytes of a skipped oversize line that are kept (enough to classify its kind); the rest is read past and dropped."
-value = 256
-min = 16
-unit = "bytes"
-
-[transcript.horizon_bytes]
-doc = "How far behind the end of a transcript the store keeps facts (the widest window any consumer asks for). A cold build reads this much at most; older facts are dropped, except the keyed task and agent maps."
-value = 67108864
-min = 65536
-unit = "bytes"
-
-[transcript.session_budget_bytes]
-doc = "Bytes of facts and keyed maps one session may hold. Over it the oldest facts are evicted and `covered_from` rises; a query whose window starts before it answers unsure (counted in transcript_store_partial)."
-value = 2097152
-min = 65536
-unit = "bytes"
-
-[transcript.global_budget_bytes]
-doc = "Bytes all session stores may hold together; over it the least recently used sessions are evicted (their snapshot is written first)."
-value = 25165824
-min = 65536
-unit = "bytes"
-
-[transcript.wait_ms]
-doc = "How long a request waits for another request's refresh of the same session, or for a cold-build permit, before it answers unsure instead of reading the file itself."
-value = 2000
-min = 1
-unit = "ms"
-
-[transcript.cold_build_permits]
-doc = "Cold builds (a first touch with no usable snapshot, or a rebuild after a rewrite) that may run at once in the whole process, so sessions that start together share one read buffer and never hold N windows."
-value = 1
-min = 1
-unit = "count"
-
-[transcript.fact_fixed_bytes]
-doc = "Bytes charged to the budgets for every fact on top of its strings and JSON values (the record itself)."
-value = 96
-min = 0
-unit = "bytes"
-
-[transcript.fact_text_max_bytes]
-doc = "Longest assistant text a stored fact keeps; the rest is cut at a character boundary and flagged. A reader that needs a whole long reply streams the file instead."
-value = 32768
-min = 256
-unit = "bytes"
-
-[transcript.task_map_max]
-doc = "Most tasks the keyed task map holds (subject, status, owner, blocked-by). It outlives the horizon, which is what lets the store replace a long backward walk for task subjects; the oldest-inserted task goes first."
-value = 1024
-min = 1
-unit = "count"
-
-[transcript.agent_map_max]
-doc = "Most agents the keyed agent map holds (launch offset, terminal or not). It outlives the horizon; the oldest-inserted agent goes first."
-value = 256
-min = 1
-unit = "count"
-
-[transcript.task_ids_max]
-doc = "Most task-tool use ids remembered, so a tool result can be recognised as a task tool's result."
-value = 2048
-min = 1
-unit = "count"
-
-[transcript.oversize_kept]
-doc = "Most skipped-line offsets remembered per session; past it the oldest is forgotten and `covered_from` rises past it."
-value = 64
-min = 1
-unit = "count"
-
-[transcript.tail_probe_bytes]
-doc = "Bytes hashed just before a session's offset to notice an in-place rewrite that keeps the start of the file."
-value = 64
-min = 8
-max = 4096
-unit = "bytes"
-
-[transcript.agent_tools]
-doc = "Names of the tools that launch an agent; a use of one is recorded in the keyed agent map under its tool-use id."
-value = ["Agent", "Task"]
-
-[transcript.task_create_tool]
-doc = "Name of the tool that creates a task; its result carries the new task's id."
-value = "TaskCreate"
-
-[transcript.task_created_re]
-doc = "Regular expression whose first group is the task id in a create result."
-value = "Task #(\\d+) created"
-
-[transcript.snapshot_dir]
-doc = "Directory under the state directory that holds the restart snapshots of the session stores."
-value = "tstore"
-
-[transcript.snapshot_ext]
-doc = "File extension of a session store snapshot."
-value = ".json"
-
-[transcript.snapshot_max_bytes]
-doc = "Largest snapshot written or loaded; a session over it is not saved and costs one cold build after a restart."
-value = 4194304
-min = 4096
-unit = "bytes"
-
-[transcript.snapshot_ttl_ms]
-doc = "Age after which a restart snapshot is removed by the sweep that writes the snapshots; a transcript untouched that long costs one cold build if it comes back."
-value = 604800000
-min = 60000
-unit = "ms"
-
-[transcript.snapshot_max_files]
-doc = "Most snapshot files kept in the snapshot directory; the sweep removes the oldest beyond it."
-value = 200
-min = 1
-
-[transcript.snapshot_sync]
-doc = "1: a transcript snapshot is fsynced before its atomic rename (survives a power cut, costs several milliseconds per eviction on macOS); 0: it is not (a reader never sees a half-written file, and a torn snapshot is rejected and the index is rebuilt from the transcript)."
-value = 0
-min = 0
-max = 1
-
-[transcript.snapshot_version]
-doc = "Version of the snapshot format; a snapshot of another version is ignored."
-value = 1
-min = 1
-
-[transcript.unsure_busy]
-doc = "Short word for a question left unsure because another request held the session or a cold build was running."
-value = "busy"
-
-[transcript.unsure_missing]
-doc = "Short word for a question left unsure because the transcript is missing or empty."
-value = "missing"
-
-[transcript.unsure_io]
-doc = "Short word for a question left unsure because the transcript could not be read."
-value = "io"
-
-[transcript.unsure_partial]
-doc = "Short word for a question left unsure because the window starts before what the store still holds or covers a skipped line."
-value = "partial"
-
-[transcript.msg_unsure]
-doc = "Printed when a transcript question is left unsure; {why} is one of the transcript.unsure_* words."
-value = "The transcript store cannot answer ({why}); the caller defers."
-
-[transcript.stamp_prefix]
-doc = "Prefix of the settings whose values stamp a restart snapshot: a snapshot is used only when none of them changed since it was written."
-value = "transcript."
-# ---- bounded transcript reads (transcript::scan, T-3 spike fix) ----
-
-[transcript.scan_peak_budget_bytes]
-doc = "The most the daemon's heap may rise above where it stood when four requests (two Stop, two UserPromptSubmit) read one 100 MB and one 300 MB transcript at once, the per-session state that stays (the walk of the agent scan, the evidence and task lines) included. An end-to-end guard (tests/it/transcript_scan_peak.rs), not a runtime limit; measured 2026-11 at 15-18 MB (release, macOS and CI ubuntu alike): about 19 MB of that is per-session state that stays (the walk of the agent scan 10 MB, the evidence lines and walk 8 MB), the same at 100 MB and 300 MB, so it does not grow with the transcript. The kept state is removed by the L4 store lane (#637); until it lands this guard fails at 16 MiB by design. The per-reader gate that fails on the old whole-window reads is transcript.reader_peak_budget_bytes."
-value = 16777216
-min = 1048576
-unit = "bytes"
-
-[transcript.reader_peak_budget_bytes]
-doc = "The most one transcript reader may hold at once while it reads a window of 16 MiB or more: a block (transcript.read_block_bytes) plus the line being assembled, not the window. A test gate (tests/transcript_scan_blocks.rs), not a runtime limit."
-value = 2097152
-min = 262144
-unit = "bytes"
-
-[transcript.read_block_bytes]
-doc = "Bytes a transcript reader holds at once (transcript::scan). A window of the transcript, of any size, is read in blocks of this size and folded into a small state line by line, so the heap a read raises is one block plus the one line being assembled, never the window. Measured 2026-11: readers that held a whole 12-64 MiB window raised the heap 40-90 MB for half a second when a few requests read one 300 MB transcript, enough to pass the RSS cap."
-value = 262144
-min = 4096
-unit = "bytes"
-
-[transcript.max_concurrent_scans]
-doc = "Most transcript windows being read in the daemon at once. The turn bounds concurrency only and never changes an answer: a request that gets no turn before its own deadline or transcript.scan_wait_max_ms reads anyway, without one, and is counted in transcript_scan_turn_bypassed; one that waited is counted in transcript_scan_waits. 0 turns the bound off."
-value = 1
-min = 0
-unit = "scans"
-
-[transcript.scan_wait_max_ms]
-doc = "Longest a request waits for its turn at reading a transcript window (also cut at the request's own deadline)."
-value = 1500
-min = 0
-unit = "ms"
-
-[transcript.result_parse_max_bytes]
-doc = "Longest tool-result text a parsed transcript line keeps for the fact readers (the head: a task id or a notice sits at its start). A result can be megabytes; the rest is cut at a character boundary before it is copied."
-value = 65536
-min = 1024
-unit = "bytes"
-
-# ---- the agent scan on the store (checks/agent_scan/lines.rs) -----------------------------------------------------------
-[transcript.agent_horizon_bytes]
-doc = "How far behind the end of a transcript the store keeps the agent-scan digests (what each line contributes to the agent walk). It covers the widest agent-scan window the checks ask for (silent_nudge.scan_bytes and stale_note.scan_bytes, 64 MiB, plus the agent_scan.window_quantum_pct rounding of 10%); a cold build reads this far back when it is beyond transcript.horizon_bytes. A scan of a window that starts earlier is read afresh."
-value = 75497472
-min = 0
-unit = "bytes"
-
-[transcript.agent_budget_bytes]
-doc = "Bytes of agent-scan digests one session may hold. Over it the oldest digests are dropped and the agent coverage mark rises (a window starting before it is read afresh). Counted in the session's bytes and in transcript.global_budget_bytes."
-value = 3145728
-min = 0
-unit = "bytes"
-
-[transcript.agent_open_calls_max]
-doc = "Most unanswered tool calls a session remembers for matching their results. Over it the oldest is forgotten and the agent coverage mark rises past it, so no window is answered as if that call were unseen."
-value = 4096
-min = 1
-unit = "count"
-
-[transcript.agent_answered_calls_max]
-doc = "Most answered tool calls a session remembers, for a further result of the same call (the oldest is forgotten first)."
-value = 1024
-min = 1
-unit = "count"
-
-[transcript.agent_call_bytes]
-doc = "Bytes charged for one remembered call besides its id, name and kept input (the record and its slot in the order queue)."
-value = 160
-min = 0
-unit = "bytes"
-
-[transcript.agent_stamp_prefix]
-doc = "Settings prefix whose values the agent-scan digests depend on: a change of any of them rebuilds the digests (and a snapshot made under other values starts them again at its offset)."
-value = "agent_scan."
-|AH-END
-|AH-ENTRY-0
-transcript_protect.toml	22371	826d0cc7c6b78554b4ab5833055b6c02c11ac4f9e8db2491e68493f30c9ffa37
-# ---- Transcript protection (GH #802): no agent writes a session transcript ----
-# Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
-# human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
-# `sed -i`, an Edit/Write of the .jsonl) fools all of them, including the owner-approval pass (guards.ownerApprovalPass). The harness is
-# the only writer of a transcript. command-guard blocks a Bash write to a protected path, in or out of the session project, for every
-# agent and even when the command is otherwise allowed; edit-guard blocks Edit/Write/MultiEdit/NotebookEdit/apply_patch to one. Reading
-# stays allowed (cat, grep, jq, anti-hall's own verbs). Memory notes (`~/.claude/projects/*/memory/*.md`) are not transcripts: not matched.
-
-[transcript_protect.sw]
-doc = "Transcript protection. Switch guards.transcriptProtect (default ON: it only stops agent writes to session transcripts; nothing legitimate writes them from a tool call). On: command-guard and edit-guard block a write to a path of transcript_protect.globs (or the payload's own transcript_path), for every agent. Off: every answer is unchanged and nothing is counted."
-value = { section = "guards", key = "transcriptProtect", type = "boolean", env = "ANTIHALL_TRANSCRIPT_PROTECT", option = "", default = true, locked = true, safety = "off", safety_note = "agent writes to session transcripts will no longer be stopped" }
-
-[transcript_protect.globs]
-doc = "Protected paths (`~` is the home directory; `*` is one path part, `**` any depth). Session transcripts and the tool results saved beside them. The payload's own transcript_path is always protected too. A memory note (`.md`) is not matched."
-value = ["~/.claude/projects/**/*.jsonl", "~/.claude/projects/**/tool-results/**", "~/.codex/sessions/**"]
-
-[transcript_protect.case_insensitive]
-doc = "Match protected paths without regard to case (macOS and Windows volumes ignore it, so `.Claude/Projects` is the same folder)."
-value = true
-
-[transcript_protect.anchors]
-doc = "Text that marks a protected folder in a command. A Bash write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`, a `$(...)` path) is blocked when a word of its command part holds one of these and that word is, or holds, a protected path, or cannot be resolved (a glob, an unknown variable); a part whose every such word is a plain non-protected path (a memory note) is allowed. In inline code a path-like word that does not expand to an absolute path (`{home}/.claude/projects/...`, `$ENV{HOME}/...`, `homedir()+'/.claude/projects/...'`) is tested from this fragment on, under the home. Plain text, not a pattern."
-value = [".claude/projects", ".codex/sessions"]
-
-[transcript_protect.hints]
-doc = "Text (case-insensitive) a Bash command must hold for the write parse to run: anything that can name a protected path holds one of these (a home-folder spelling, a transcript file name, the word `transcript`). A command with none is not parsed, so a long commit message or script costs nothing. A command that builds the path from pieces (a glob like `.cl*`, a concatenation) is not caught: this guard stops the plain forms, it is not a sandbox."
-value = [".claude", ".codex", ".jsonl", "transcript"]
-
-[transcript_protect.destructive_re]
-doc = "Pattern (case-insensitive) for a command part that removes or moves what it names; for such a part a target that is a PARENT of a protected folder (`rm -r ~/.claude/projects`) is blocked too, since it takes the transcripts with it."
-value = '(?:^|[\s;&|(])(?:rm|mv|unlink|rmdir|trash)(?:\s|$)'
-
-[transcript_protect.link_re]
-doc = "Pattern (case-insensitive) for a command part that makes a link (`ln`): a link whose source is a protected path is blocked, because a later write through the link would reach the transcript (the link does not exist yet when the command is judged)."
-value = '(?:^|[\s;&|(])ln(?:\s|$)'
-
-[transcript_protect.token_re]
-doc = "Pattern that cuts code into path-like words, for the inline-code check (a path literal in a write call's target, in a `python -c` or heredoc script)."
-value = '''[^\s'"`;|&()<>=,]+'''
-
-[transcript_protect.anchor_glued_re]
-doc = "Pattern for the one character before an anchor (transcript_protect.anchors) that makes it no folder mention: glued to a name (`my.claude/projects`), escaped (`\\.claude`) or a pattern delimiter (`s|.claude/projects|`, in a `perl -pi -e` or `sed` script)."
-value = '''[\w.\\|-]'''
-
-[transcript_protect.home_expr_re]
-doc = "Pattern (matched at the end of an expression) for code that names the home folder: `~`, `$HOME`, `$ENV{HOME}`, `homedir()`, `os.path.expanduser('~')`, `Path.home()`, `process.env.HOME`, `os.environ['HOME']`, `getenv('HOME')`, `Dir.home`. A path whose folder is such an expression (`homedir()+'/.claude/projects/...'`) is under the home; one whose folder is read at run time from anything else is not a literal and is never blocked."
-value = '''~|\$HOME|\$\{HOME\}|\$ENV\{\s*['"]?HOME['"]?\s*\}|homedir\(\s*\)|expanduser\(\s*['"]~/?['"]\s*\)|Path\.home\(\s*\)|process\.env\.HOME|process\.env\[\s*['"]HOME['"]\s*\]|environ\[\s*['"]HOME['"]\s*\]|environ\.get\(\s*['"]HOME['"][^)]*\)|getenv\(\s*['"]HOME['"]\s*\)|Dir\.home(?:\(\s*\))?|ENV\[\s*['"]HOME['"]\s*\]'''
-
-[transcript_protect.path_join_re]
-doc = "Pattern (matched at the end of the code before a string that opens with an anchor fragment) for the operator that joins it to a folder expression: `<expr> + '/.claude/...'`, `<expr> / '.claude/...'` (pathlib), `join(<expr>, '.claude/...')`. Without one the string is a path of its own (relative to the cwd)."
-value = '''(?:\+|/|,)\s*[fFrRbB]?['"`]$'''
-
-[transcript_protect.record_value_re]
-doc = "Pattern for a value a variable is assigned that builds a record, not a path: a dict, list or object literal, or a call over one (`p = json!({\"transcript_path\": ...})`, `row = {'path': ...}`). A write call whose target is such a variable is not tied to a path the record holds."
-value = '''^\s*(?:[\[{]|[\w.:]+!?\s*\(\s*[\[{])|['"]\s*:'''
-
-[transcript_protect.path_calls]
-doc = "Calls that pass a path on (or open a file on one): a variable assigned a value whose every call is one of these is that path (`p = os.path.expanduser('~/.claude/projects/..')`, `f = open(T, 'r+')`). A value that calls anything else (`df = pd.read_json(T)`, `q = T.replace('.jsonl', '.md')`) is data read from the path, or another path, and a write through it (`df.rename(columns=..)`) is not tied to the transcript."
-value = ["Path", "PurePath", "PosixPath", "expanduser", "expandvars", "abspath", "realpath", "normpath", "join", "joinpath", "resolve", "expand_path", "absolute", "home", "homedir", "getenv", "get", "require", "str", "String", "fspath", "open", "fopen", "openSync", "createWriteStream"]
-
-[transcript_protect.argv_refs]
-doc = "How inline code reads its command-line arguments: `re` (group 1 is the index) and `offset` (the index of the first word after the inline script: python `sys.argv[1]`, node -e `process.argv[1]`, perl `$ARGV[0]`, ruby `ARGV[0]`). A write call whose target is such an argument is tested against the word the command passes there (`python3 -c \"open(sys.argv[1],'a')\" <transcript>`)."
-value = [
-  { re = '\bsys\.argv\s*\[\s*(\d+)\s*\]', offset = 1 },
-  { re = '\bprocess\.argv\s*\[\s*(\d+)\s*\]', offset = 1 },
-  { re = '\$ARGV\s*\[\s*(\d+)\s*\]', offset = 0 },
-  { re = '(?:^|[^$\w])ARGV\s*\[\s*(\d+)\s*\]', offset = 0 },
-]
-
-[transcript_protect.inline_write_res]
-doc = "Patterns (case-insensitive) for a write call in inline code (python, node, perl, ruby, php, a heredoc fed to an interpreter, awk), found in the code an interpreter runs (a heredoc written to a file is not run here and is not scanned). Each capture group is the write call's OWN target argument(s): the first argument of a write-mode open or writeFile, the destination of shutil.copy or copyFileSync, every argument of a rename/remove/move, the string an awk `>`/`>>` names, the path of perl's `open my $f, '>>', <path>` and `open F, '>><path>'`. The command is blocked only when a captured target holds a protected path LITERAL, spelled out or in the value a variable it names is assigned (`T='<transcript>'; open(T,'a')`). A command-line argument (`sys.argv[1]`) is tested against the word the command passes there (transcript_protect.argv_refs). A target read at run time from anything else (`process.env.X`, a loop variable, a file) is never blocked: no static rule can stop arbitrary code from writing a file. A plain read (`open(p).read()`, `sys.stdout.write`) matches none."
-value = [
-  '''\bopen\s*\(\s*([^,)]+?)\s*,\s*(?:mode\s*=\s*)?['"][^'"]*[wax+]''',
-  '\b(?:writeFile|appendFile|writeFileSync|appendFileSync|createWriteStream|truncateSync|unlinkSync|rmSync)\s*\(\s*([^,)]+)',
-  '\b(?:fs|fsp|promises|fsPromises)\.(?:rm|unlink|truncate)\s*\(\s*([^,)]+)',
-  '\b(?:renameSync|rename)\s*\(\s*([^)]*)',
-  '\b(?:copyFileSync|copyFile|cpSync)\s*\(\s*[^,)]+,\s*([^,)]+)',
-  '\bos\.(?:replace|remove|unlink|truncate|system)\s*\(\s*([^)]*)',
-  '\bshutil\.copy\w*\s*\(\s*[^,)]+,\s*([^,)]+)',
-  '\bshutil\.(?:move|rmtree)\s*\(\s*([^)]*)',
-  '''\bPath\(\s*([^)]*)\)\s*\.\s*(?:write_text|write_bytes|unlink|rename|replace|touch|open\([^)]*['"][wax+])''',
-  '\bFile\.(?:write|binwrite|delete|rename|unlink)\s*\(\s*([^)]*)',
-  '''\bFile\.open\s*\(\s*([^,)]+)\s*,\s*['"][wax+]''',
-  '\bfile_put_contents\s*\(\s*([^,)]+)',
-  '''\bfopen\s*\(\s*([^,)]+)\s*,\s*['"][wax+]''',
-  '\bFileUtils\.\w+\s*\(\s*([^)]*)',
-  '''\bg?awk\b[^|]*?>>?\s*\(?\s*"([^"]*)"''',
-  '\bg?awk\b[^\n;|]*\s-i\s*inplace\b([^\n;|]*)',
-  '''\bopen\s+(?:(?:my|our|local)\s+)?[$*]?\w+\s*,\s*['"]\s*\+?(?:>{1,2}|\+<)\s*['"]\s*,\s*([^;\n]+)''',
-  '''\bopen\s*\(?\s*(?:(?:my|our|local)\s+)?[$*]?\w+\s*,\s*(['"]\s*\+?>{1,2}[^'"]+['"])''',
-]
-
-[transcript_protect.shell_res]
-doc = "Pattern (case-insensitive) for a shell command word (`bash`, `sh`, `zsh`, ...): a heredoc fed to one (`bash <<'EOF'`) is commands, and the Bash write parse reads its body; a quoted-delimiter heredoc fed to anything else (`cat > gen.py <<'EOF'`) is text and is not parsed."
-value = '''(?:^|[\s;&|(/])(?:ba|z|da|k|fi)?sh(?:\s|$)'''
-
-[transcript_protect.inline_interp_res]
-doc = "Patterns (case-insensitive): an inline interpreter command word (`python3 -c`, `node -e`, `perl -e`, `ruby -e`, ...). The call (transcript_protect.inline_calls) and receiver (inline_receiver_re) checks run only for a command that holds one, and a heredoc body is code only when the heredoc feeds one (`python3 - <<EOF`)."
-value = ['(?:^|[\s;&|(/])(?:python[\d.]*|pypy[\d.]*|node|nodejs|deno|bun|ruby|perl[\d.]*|php|lua|osascript|pwsh|powershell|Rscript|julia|tclsh|groovy|jshell)(?:\s|$)']
-
-[transcript_protect.inline_receiver_re]
-doc = "Pattern (case-insensitive): a write whose target is the RECEIVER, not an argument (`Path(..).write_text(..)`, `Path(..).expanduser().open('a')`, `p.unlink()`). The receiver chain before the call (a variable resolves to the value it is assigned) is blocked when it holds a protected path literal. An `.open` with a read-only mode (`'r'`, `'rb'`, `'rt'`) is no write."
-value = '''\.\s*(?:write_text|write_bytes|touch|unlink|rename|symlink_to|hardlink_to|truncate|chmod)\s*\(|\.\s*open\s*\(\s*(?:mode\s*=\s*)?['"][rbtU]*[wxa+][rwxabt+U]*['"]'''
-
-[transcript_protect.inline_readonly_mode_re]
-doc = "Pattern (case-insensitive) for an open call's mode (or flags) argument that only READS (`'r'`, `'rb'`, perl `'<'`, `os.O_RDONLY`). Any other mode, or one the script computes, is a write."
-value = '''^(?:['"]\s*(?:r[bt]?|[bt]r|U|<[^'"+>]*)\s*['"]|(?:[\w.]+\.)?O_RDONLY)$'''
-
-[transcript_protect.inline_handle_re]
-doc = "Pattern for the mode argument of perl's 3-argument open (`open(my $f, '>>', $path)`), where the first argument is a file handle and the path is the third."
-value = '''^\s*['"]\s*\+?[<>]{1,2}'''
-
-[transcript_protect.inline_calls]
-doc = "Write calls the inline check examines (found in the code an interpreter runs, argument list read with matched parentheses). `args` says which arguments are the call's targets; the call is blocked when one holds a protected path literal (transcript_protect.inline_write_res): open = the first argument of an open call whose mode is not read-only (no mode reads; perl 3-argument form: the third); first = the first argument; last = the last (the destination of a copy or link); two = the first two (a rename or move); shell = a command string run by a shell: its string literals, judged as a Bash command when they hold a protected path. A call whose argument is not a literal (`df.rename(columns=...)`, `os.unlink(tmp)`) is never blocked."
-value = [
-  { args = "open", re = '\b(?:open|openSync|sysopen|fopen)\s*\(' },
-  { args = "first", re = '\b(?:writeFile|appendFile|writeFileSync|appendFileSync|createWriteStream|truncate|truncateSync|unlink|unlinkSync|rmSync|rmdirSync|writeTextFile|writeTextFileSync|outputFile|file_put_contents)\s*\(|\b(?:fs|fsp|promises|fsPromises)\.(?:rm|rmdir)\s*\(|\bos\.(?:remove|rmdir|removedirs)\s*\(|\bshutil\.rmtree\s*\(|\bBun\.write\s*\(|\bFile\.(?:write|binwrite|delete|unlink)\s*\(|\bFileUtils\.(?:rm\w*|remove\w*)\s*\(' },
-  { args = "last", re = '\b(?:copyFile|copyFileSync|cpSync)\s*\(|\b(?:shutil|fs|fsp|promises|fsPromises|os|FileUtils|File)\.(?:copy\w*|cp\w*|symlink\w*|link\w*|ln\w*|install)\s*\(' },
-  { args = "two", re = '\b(?:rename|renameSync)\s*\(|\bos\.(?:rename|renames|replace)\s*\(|\bshutil\.move\s*\(|\bFile\.rename\s*\(|\bFileUtils\.(?:mv|move)\s*\(' },
-  { args = "shell", re = '\b(?:os\.(?:system|popen)|popen|system|execSync|execFileSync|spawnSync|spawn|subprocess\.\w+|child_process\.\w+|Popen|check_output|check_call)\s*\(' },
-]
-
-[transcript_protect.walk_max_entries]
-doc = "Most directory entries the folder check reads, in total for one command (shared by every folder it names), when it asks whether a folder holds a protected file at any depth (a remove or move of a project folder takes its transcripts along). Past it the walk FAILS OPEN: the folder counts as holding none. A protected folder named directly (`rm -rf ~/.claude/projects`, a folder that holds a transcript among its own files, which are always read) is still blocked."
-value = 5000
-
-[transcript_protect.walk_budget_ms]
-doc = "Most time (milliseconds, wall clock: the script host has no CPU clock) the folder walk of one command may take, shared by every folder it names. Past it the walk FAILS OPEN like transcript_protect.walk_max_entries; a protected path or folder named directly is still blocked."
-value = 50
-
-[transcript_protect.walk_max_depth]
-doc = "Deepest folder level the folder walk descends; a deeper folder is not read (it counts as holding no protected file)."
-value = 6
-
-[transcript_protect.copy_verbs]
-doc = "Commands that copy or move their sources INTO the last argument: when that is a directory (a trailing `/`, `.`, or an existing folder) each source lands there under its own name, so `cp /tmp/s1.jsonl <project folder>/` writes a transcript. The write is tested as `<folder>/<source name>`; a recursive copy (a recursive option, or a source that is a folder's contents: `dir/`, `dir/.`) is blocked when a file could land there as the transcript_protect.probe_name. Being inside a protected folder alone never blocks (a memory `.md` copy stays allowed)."
-value = ["cp", "mv", "rsync", "ditto", "install"]
-
-[transcript_protect.recursive_opt_res]
-doc = "Patterns for an option word that makes a copy recursive (`-r`, `-R`, `-a`, `-avz`, `--recursive`, `--archive`)."
-value = ['^-[A-Za-z]*[rRa][A-Za-z]*$', '^--(?:recursive|archive)$']
-
-[transcript_protect.extract_res]
-doc = "Patterns (case-sensitive) on a command word plus its arguments that EXTRACT an archive into a folder named by the command (`tar -x -C <dir>`, `tar xzf a.tgz -C <dir>`, `unzip -d <dir>`): the contents are unknown, so the write is blocked when a file could land in the folder as the transcript_protect.probe_name."
-value = ['^tar\b.*(?:\s-[A-Za-z]*x|\s--(?:extract|get)\b)', '^tar\s+[A-Za-z]*x', '^unzip\b']
-
-[transcript_protect.probe_name]
-doc = "File name used to ask whether an unknown file could land in a folder as a protected path (`<folder>/<this>` against transcript_protect.globs): a recursive copy or an extraction into a protected folder."
-value = "probe.jsonl"
-
-[transcript_protect.kinds]
-doc = "Counter label `kind` values: bash_write (a named Bash write target), bash_remove (a remove/move of a parent folder), bash_unnamed (a write whose target the parser cannot name, in a part that names a protected folder), bash_inline (inline code that writes a named protected path), edit (an Edit/Write/MultiEdit/NotebookEdit/apply_patch target)."
-value = { write = "bash_write", remove = "bash_remove", unnamed = "bash_unnamed", inline = "bash_inline", edit = "edit" }
-
-[transcript_protect.msg_what]
-doc = "The one-line block text, for a Bash command and for an edit."
-value = "that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent."
-
-[transcript_protect.msg_why]
-doc = "Why a write to a session transcript is stopped."
-value = "An agent write corrupts it."
-
-[transcript_protect.msg_instead]
-doc = "What to do instead of writing to a session transcript."
-value = "keep notes in the session's progress file, not in the transcript."
-
-[metric.transcript_write_blocked]
-doc = "Writes to a protected transcript path stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
-value = { kind = "counter", unit = "blocks", labels = ["kind"] }
-
-# ---- The engine's install record (#1282): no agent writes, moves or deletes it ----
-# The command line's role gate and the daemon's Primary proof read their harness files from the plugin root this record names, so an
-# agent that rewrites it (or deletes it, so the gate falls back) picks the files that judge its own owner verbs. Only an owner-run
-# engine command writes it (`ah-engine update`, `install-codex --global`: a consumed owner-force grant or a human at a terminal, #1272),
-# from its own process, never through a tool call, so those are untouched; the thin client and the hooks never write it. The same parser as the transcript check runs a second time on the lists below (the `record_` twins of
-# globs, hints, anchors and probe_name; every other key is shared); `{state_file}` in them is the record's file name, routine.state_file.
-# Switch guards.transcriptProtect covers both.
-
-[transcript_protect.record_globs]
-doc = "Protected install-record paths (`~` is the home directory, `{state_file}` the record's file name from routine.state_file; glob syntax as transcript_protect.globs). The account's own record only: the role gate never reads a record in a state directory an override names. Also the two host files the record's root is checked against (the live hook root, `bootstrap::LIVE_HOOKS`): the Codex global hook file and the Claude plugin registry, so an agent cannot point the live root at a plugin of its own (#1282 R7). The Claude settings file (`.claude/settings.json`, whose enabledPlugins only switches the registry entry on or off) is left out: switching it off resolves nothing, which fails closed, and agents edit that file for other settings."
-value = ["~/.anti-hall/ah-engine/{state_file}", "~/.codex/hooks.json", "~/.claude/plugins/installed_plugins.json"]
-
-[transcript_protect.record_hints]
-doc = "Text (case-insensitive) a Bash command must hold for the install-record write parse to run (`{state_file}` is the record's file name, `{base_dir}` and `{state_dir}` its parent folders from paths.base_dir and paths.state_dir, so a move or removal of a parent is parsed too; a read of them stays allowed, the parse only refuses a write). A command that builds the name from pieces is not caught: this stops the plain forms, it is not a sandbox. Interpreter code (`python -c`, `node -e`) is not parsed: it is refused when a word of it names the record's folder (record_anchors), so a path the code builds at run time is the same known limit."
-value = ["{state_file}", "{base_dir}/{state_dir}", "{base_dir}", ".codex", ".claude/plugins"]
-
-[transcript_protect.record_anchors]
-doc = "Text that marks the install record's folder in a command, for a write whose target the parser cannot name (`truncate`, `perl -i`, `find -delete`); see transcript_protect.anchors. `.codex/hooks.json` is also a project's own hook file, so a relative word holding it is resolved against the directory the command part runs in (transcript_protect.cwd_relative_anchors): only the home's file is refused."
-value = [".anti-hall/ah-engine", ".codex/hooks.json", ".claude/plugins/installed_plugins.json"]
-
-[transcript_protect.cwd_relative_anchors]
-doc = "Anchor fragments (see record_anchors) that name a file a project may also own: a relative word holding one is resolved against the directory its command part runs in (the payload cwd, after any `cd` of the command) and refused only when that path is protected. With no known directory the word is refused. Any other relative anchor word is refused."
-value = [".codex/hooks.json"]
-
-[transcript_protect.record_probe_name]
-doc = "File name used to ask whether a recursive copy or an extraction into the record's folder could land on the record (`{state_file}` is the record's file name); see transcript_protect.probe_name."
-value = "{state_file}"
-
-[transcript_protect.record_msg_what]
-doc = "The one-line block text for a write, move or delete of the engine's install record, for a Bash command and for an edit."
-value = "that write to the install record or a host hook file was stopped: only installers write them."
-
-[transcript_protect.record_msg_why]
-doc = "Why a write to the install record is stopped."
-value = "They name the plugin that judges owner verbs."
-
-[transcript_protect.record_msg_instead]
-doc = "What to do instead of writing to the install record."
-value = "run `ah-engine update` to change the installed plugin."
-
-[metric.install_record_write_blocked]
-doc = "Writes to the engine's install record stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
-value = { kind = "counter", unit = "blocks", labels = ["kind"] }
-|AH-END
-|AH-ENTRY-0
-uncommitted_guard.toml	8797	435daa48896bd5f781585ac4845c46ee51edd2e862d52fe773cac29e8acc44ac
-# Uncommitted-work guard (GH #270): a subagent's worktree may hold only so many uncommitted lines. Past the soft line the agent is warned
-# (at most once per git.soft_warn_every_ms); past the hard line git.max_uncommitted_lines its Edit, Write, MultiEdit and apply_patch calls
-# are blocked with "commit first" (commits stay allowed: only edits are matched). The decision logic is engine/logic/uncommitted-guard.js;
-# every number, argument, pattern and text is here (D88). GH #1297: a subagent that marks a task completed (PostToolUse TaskUpdate)
-# while files it edited hold uncommitted lines is told once per task to commit (uncommitted.sw_task_done); that path never blocks.
-
-[uncommitted.sw]
-doc = "Warn about uncommitted subagent work. Off lets a subagent leave work uncommitted (default on)."
-value = { section = "guards", key = "uncommittedWork", env = "ANTIHALL_UNCOMMITTED_GUARD", option = "", default = true }
-
-[uncommitted.guard_name]
-doc = "The guard id the uncommitted-guard check answers to in skip.json and in its messages."
-value = "uncommitted-guard"
-
-[uncommitted.summary]
-doc = "One-line description of the uncommitted-guard check in the generated reference."
-value = "Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first). PostToolUse on TaskUpdate: one commit nudge per completed task while edited files hold uncommitted lines (GH #1297)."
-
-[git.max_uncommitted_lines]
-doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line. GH #1297: 700 (300 blocked too early; the per-task commit nudge carries the routine reminder)."
-value = 700
-
-[git.soft_uncommitted_lines]
-doc = "Soft line: uncommitted lines at which the subagent is warned to commit. 0 = no soft line. GH #1297: 500."
-value = 500
-
-[uncommitted.agent_field]
-doc = "Hook payload field that names a subagent; a call without it is the main session and is never judged."
-value = "agent_id"
-
-[uncommitted.agent_type_field]
-doc = "Hook payload field that names a subagent's type."
-value = "agent_type"
-
-[uncommitted.warn_only_agent_types]
-doc = "Subagent types (lower case) that are only warned, never blocked, however many lines they hold: their brief may forbid committing."
-value = ["anti-hall:ah-mechanic", "ah-mechanic"]
-
-[uncommitted.path_keys]
-doc = "Keys of an edit call's tool_input that name the file it edits, first string wins; the files an agent edited are the ones its count is taken over."
-value = ["file_path", "notebook_path", "path"]
-
-[uncommitted.max_paths]
-doc = "Most edited files remembered per agent and directory (the newest are kept)."
-value = 200
-
-[uncommitted.cache_ttl_ms]
-doc = "How long a count under the soft line is trusted per directory. A count at or over a line is always re-read before it blocks, so a commit lifts the block at once."
-value = 15000
-
-[uncommitted.soft_warn_every_ms]
-doc = "Least time between two soft warnings for one directory."
-value = 120000
-
-[uncommitted.state_dir]
-doc = "Where the per-directory counts are cached, relative to the user home."
-value = ".anti-hall/uncommitted"
-
-[uncommitted.state_ext]
-doc = "Extension of a cache file."
-value = ".json"
-
-[uncommitted.event]
-doc = "The hook event name the soft warning is attached to when the payload names none."
-value = "PreToolUse"
-
-[uncommitted.git_timeout_ms]
-doc = "Bound of one git call."
-value = 4000
-
-[uncommitted.argv_diff]
-doc = "Git arguments ({dir} is the directory, {paths} expands to the files this agent edited) that print the summary of the tracked changes against HEAD for those files only."
-value = ["-C", "{dir}", "diff", "HEAD", "--shortstat", "--", "{paths}"]
-
-[uncommitted.argv_untracked]
-doc = "Git arguments ({dir} is the directory, {paths} expands to the files this agent edited) that list the untracked files among them that are not ignored, one per line."
-value = ["-C", "{dir}", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", "--", "{paths}"]
-
-[uncommitted.insertions_re]
-doc = "The insertions count in the summary line. Regular expression (JavaScript and Rust syntax); group 1 is the number."
-value = '(\d+) insertions?\(\+\)'
-
-[uncommitted.deletions_re]
-doc = "The deletions count in the summary line. Regular expression (JavaScript and Rust syntax); group 1 is the number."
-value = '(\d+) deletions?\(-\)'
-
-[uncommitted.max_untracked_files]
-doc = "Most untracked files whose lines are counted (the rest count as uncommitted_lines_per_unread_file lines each)."
-value = 40
-
-[uncommitted.untracked_read_max]
-doc = "Largest untracked file read to count its lines; a larger one counts as uncommitted_lines_per_unread_file lines."
-value = 200000
-
-[uncommitted.lines_per_unread_file]
-doc = "Lines counted for an untracked file that was not read (too many files, too large, unreadable)."
-value = 50
-
-[uncommitted.msg_what]
-doc = "Heading of the block. Placeholders: {lines} uncommitted lines now, {max} the hard line."
-value = "this edit is paused: {lines} lines are uncommitted (limit {max})."
-
-[uncommitted.msg_why]
-doc = "Why the guard blocks."
-value = "Big unsaved changes are hard to review."
-
-[uncommitted.msg_instead]
-doc = "What to do instead."
-value = "Commit YOUR changes (git add <the files you edited>, then git commit), then continue editing."
-
-[uncommitted.msg_override]
-doc = "How the user can lift the block (shown on the last line)."
-value = "tell the agent \"skip uncommitted-guard\""
-
-[uncommitted.msg_soft]
-doc = "Soft warning added to the agent's context. Placeholders: {lines} uncommitted lines now, {soft} the soft line, {max} the hard line."
-value = "{lines} lines are uncommitted (warning at {soft}; edits pause at {max}). Commit YOUR changes (git add <the files you edited>)."
-
-[uncommitted.state_prefix]
-doc = "Start of every state file name, so the retention sweep can tell them from other files."
-value = "ug-"
-
-[uncommitted.state_ttl_ms]
-doc = "A state file nobody wrote for this long (the agent ended) is removed the next time one is written. 7 days."
-value = 604800000
-
-[uncommitted.state_sweep_max]
-doc = "Most state files removed by one sweep."
-value = 50
-
-[uncommitted.bash_tool]
-doc = "The tool name of a shell call: it only records the files the command writes by name (never warned or blocked, so a commit stays possible)."
-value = "Bash"
-
-[uncommitted.argv_toplevel]
-doc = "Git arguments ({dir} is the directory) that print the repository top level; edited files outside it are not counted."
-value = ["-C", "{dir}", "rev-parse", "--show-toplevel"]
-
-# ---- GH #1297: commit nudge at task completion -----------------------------------------------------------
-
-[uncommitted.sw_task_done]
-doc = "Where the switch of the task-completion commit nudge is read from (guards.uncommittedTaskNudge, default on). A subagent that marks a task completed (PostToolUse on uncommitted.task_tool) while the files it edited hold at least uncommitted.task_done_min_lines uncommitted lines is told once per task to commit. It never blocks. Off: no nudge."
-value = { section = "guards", key = "uncommittedTaskNudge", env = "ANTIHALL_UNCOMMITTED_TASK_NUDGE", option = "", default = true }
-
-[uncommitted.task_tool]
-doc = "The tool name of a task update: its PostToolUse call is where the task-completion commit nudge is judged."
-value = "TaskUpdate"
-
-[uncommitted.task_id_key]
-doc = "The task update's tool_input key that names the task."
-value = "taskId"
-
-[uncommitted.task_status_key]
-doc = "The task update's tool_input key that holds the new status."
-value = "status"
-
-[uncommitted.task_done_statuses]
-doc = "Statuses (lower case) of a task update that count as completing the task for the commit nudge."
-value = ["completed"]
-
-[uncommitted.task_done_min_lines]
-doc = "Least uncommitted lines (in the files this subagent edited) for the task-completion commit nudge."
-value = 1
-min = 1
-
-[uncommitted.task_nudged_max]
-doc = "Most task ids remembered per agent and directory as already nudged (the newest are kept), so each task is nudged once."
-value = 100
-min = 1
-
-[uncommitted.msg_task_done]
-doc = "The task-completion commit nudge. Placeholders: {task} the task id, {lines} uncommitted lines in the files this subagent edited."
-value = "⚠️ Do now: task {task} is completed but {lines} lines you edited are uncommitted. Commit YOUR changes locally (git add <the files you edited>, then git commit) before the next item; push only to open or update the PR, for CI or review fixes, or under a handover/respawn order."
 |AH-END
