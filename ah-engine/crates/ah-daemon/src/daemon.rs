@@ -2395,6 +2395,12 @@ fn watchdog(sh: Arc<Shared>) {
                 break;
             }
         }
+        // a writer commit that never returns writes no line of its own: say so once per stall, and never act on it
+        if let Some(db) = &sh.db
+            && let Some(ms) = db.mem.overdue_commit(health::now_ms(), defaults::num("storage.commit_overdue_ms"))
+        {
+            health::log_event(defaults::text("storage.commit_overdue_kind"), "writer", &defaults::render("msg.log_commit_overdue", &[("ms", &ms)]));
+        }
         if draining {
             continue;
         }

@@ -95,6 +95,22 @@ value = 250
 unit = "ms"
 min = 0
 
+[storage.slow_commit_log_interval_ms]
+doc = "At most one slow-or-failed-commit line is written per this long; the line says how many it held back. A failing disk would otherwise write one line per batch and push the watchdog and crash lines the crash-loop rule counts out of the trimmed event log."
+value = 5000
+unit = "ms"
+min = 0
+
+[storage.commit_overdue_ms]
+doc = "The watchdog writes one line (never exits) when a single writer commit has been running at least this long and has not returned, once per stalled commit. A commit that never returns writes no slow-commit line of its own. 0 turns the line off."
+value = 5000
+unit = "ms"
+min = 0
+
+[storage.commit_overdue_kind]
+doc = "Event-log kind of the overdue-commit line."
+value = "commit_overdue"
+
 [storage.slow_commit_kind]
 doc = "Event-log kind of the slow-commit line."
 value = "slow_commit"

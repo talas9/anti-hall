@@ -210,8 +210,12 @@ doc = "Log detail when a worker is stuck. Placeholders: {i}, {request} (the requ
 value = "worker {i} stuck {ms} ms in {request}, waiting on {wait}"
 
 [msg.log_slow_commit]
-doc = "Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code)."
-value = "commit {ms} ms: {n} writes ({kinds}); lock {begin_ms} ms, apply {apply_ms} ms, sync {commit_ms} ms; {failed} failed ({job_error})"
+doc = "Event-log detail of a slow or failed writer commit. Placeholders: {ms} (whole commit), {n} (writes in the batch), {kinds} (operation kinds and counts), {begin_ms} (taking the write lock), {apply_ms} (running the writes), {commit_ms} (the commit sync), {failed} (writes that failed), {job_error} (first failed write's error code), {sqlite} (SQLite's result code of that failure, or none), {held_back} (lines of this kind held back since the last one, see storage.slow_commit_log_interval_ms)."
+value = "commit {ms} ms: {n} writes ({kinds}); lock {begin_ms} ms, apply {apply_ms} ms, sync {commit_ms} ms; {failed} failed ({job_error}, sqlite {sqlite}); {held_back} similar lines held back"
+
+[msg.log_commit_overdue]
+doc = "Event-log detail of a writer commit that has not returned within storage.commit_overdue_ms. Placeholders: {ms} (how long it has run)."
+value = "commit still running after {ms} ms"
 
 [msg.request_label]
 doc = "How the stuck-worker line names the request a worker serves. Placeholders: {kind} (the request kind: V, D, G, P or CTL), {what} (the hook event, or the control verb; never arguments)."
