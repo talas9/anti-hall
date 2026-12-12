@@ -42,10 +42,10 @@ function wrIsSend(words) {
 // verbs, workspace_reuse.positional_sets, the first positional word; a selector prefix, workspace_reuse.target_prefixes, is dropped; safe ids
 // only), whether it may carry no new work (`exempt`: an exempt flag, or a send of an empty_ok verb with no message at all) and whether it
 // is a reply (`reply`: judged on the BODY first; the subject only when the send has no body and no body file).
-function wrScan(words) {
-  var flags = wrCfg('target_flags'), eq = wrCfg('flag_eq'), dash = wrCfg('flag_prefix'), extra = wrCfg('id_extra_chars'), out = [], body = [], subj = [];
+function wrScan(words, cwd) {
+  var flags = wrCfg('target_flags'), eq = wrCfg('flag_eq'), dash = wrCfg('flag_prefix'), extra = wrCfg('id_extra_chars'), out = [], body = [], subj = [], fileTexts = [];
   var vflags = wrCfg('value_flags'), bflags = wrCfg('body_flags'), sflags = wrCfg('subject_flags'), fflags = wrCfg('work_flags'), xflags = wrCfg('exempt_flags');
-  var pre = wrCfg('target_prefixes'), notTarget = wrCfg('non_target_values'), hasFile = false, exempt = false;
+  var pre = wrCfg('target_prefixes'), notTarget = wrCfg('non_target_values'), pflags = wrCfg('path_flags'), hasFile = false, exempt = false;
   var safe = function (v) {
     return typeof v === 'string' && v !== '' && v.indexOf('..') < 0 && v.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; });
   };
@@ -58,10 +58,14 @@ function wrScan(words) {
     var w = words[i], at = w.indexOf(eq), name = at > 0 ? w.slice(0, at) : w;
     var v = at > 0 ? w.slice(at + eq.length) : (i + 1 < words.length ? words[i + 1] : '');
     if (xflags.indexOf(name) >= 0) exempt = true;
+    if (fflags.indexOf(name) >= 0) {
+      hasFile = true; // whatever its value: `-` is stdin
+      var txt = pflags.indexOf(name) >= 0 && v !== '' && v.charAt(0) !== dash ? ah.fs.readText(ah.path.isAbsolute(v) ? v : ah.path.join(cwd, v), ah.cfgNum('workspace_reuse.git_read_max')) : null;
+      fileTexts.push(txt); // null: not readable, so never a reply
+    }
     if (v.charAt(0) !== dash) {
       if (bflags.indexOf(name) >= 0) body.push(v);
       if (sflags.indexOf(name) >= 0) subj.push(v);
-      if (fflags.indexOf(name) >= 0) hasFile = true;
       if (flags.indexOf(name) >= 0) add(v);
     }
   }
@@ -78,7 +82,7 @@ function wrScan(words) {
   });
   var empty = body.length === 0 && subj.length === 0 && !hasFile;
   if (empty && wrCfg('empty_ok_sets').some(function (set) { return set.every(function (x) { return have.indexOf(String(x).toLowerCase()) >= 0; }); })) exempt = true;
-  var texts = body.length > 0 ? body : (hasFile ? [] : subj);
+  var texts = body.length > 0 || hasFile ? body.concat(fileTexts) : subj;
   return { ids: out, exempt: exempt, reply: texts.length > 0 && texts.every(wrAnswers) };
 }
 
@@ -182,7 +186,7 @@ function wrAsked(ws, id) {
 
 // The reason a target is finished ('archived', 'done_merged'), 'reply' when it is finished but asked a question, '' when it is not
 // provably finished (the unknowns are counted here), null when the summary has no row for it.
-function wrVerdict(sum, target) {
+function wrVerdict(sum, target, reply, cwd) {
   var ws = wrIsObj(sum.workspaces) ? sum.workspaces : {};
   var found = wrRow(ws, target);
   var archived = Array.isArray(sum.archivedRegistryRows) && sum.archivedRegistryRows.some(function (a) { return wrIsObj(a) && (a.id === target || a.sessionId === target); });
@@ -190,7 +194,10 @@ function wrVerdict(sum, target) {
   var id = found === null ? target : found.id, reason = '';
   if (archived) reason = 'archived';
   else {
-    var r = found.row, g = wrIsObj(r.gates) ? r.gates : {};
+    var r = found.row;
+    // the Primary's own (main) checkout and the sender's own are never finished: a report to them always goes through
+    if (wrIsMain(r.worktreePath) || (typeof r.worktreePath === 'string' && r.worktreePath !== '' && wrWithin(cwd, r.worktreePath))) { wrUnknown('main_checkout'); return ''; }
+    var g = wrIsObj(r.gates) ? r.gates : {};
     if (g.done !== true || typeof r.doneHead !== 'string' || r.doneHead === '') return ''; // not done: a live workspace, consolidation is allowed
     if (r.mergedVerified !== true || r.mergedVerifiedHead !== r.doneHead) { wrUnknown('not_merged'); return ''; }
     var head = wrHead(r.worktreePath);
@@ -198,7 +205,7 @@ function wrVerdict(sum, target) {
     if (head !== r.doneHead) { wrUnknown('head_moved'); return ''; }
     reason = 'done_merged';
   }
-  return wrAsked(ws, id) ? 'reply' : reason;
+  return reply || wrAsked(ws, id) ? 'reply' : reason;
 }
 
 // The rows of a harness list op, or null when it did not answer (not served, failed, cut short, a harness that has no such op). `lk` is
@@ -306,7 +313,7 @@ function decide(p) {
     for (var ci = 0; ci < cmds.length && seen < max; ci++, seen++) {
       var w = cmds[ci].words;
       if (w.length === 0 || !wrIsSend(w)) continue;
-      var sc = wrScan(w);
+      var sc = wrScan(w, cwd);
       if (sc.exempt) continue;
       sc.ids.forEach(function (t) {
         if (targets.indexOf(t) < 0) targets.push(t);
@@ -319,7 +326,7 @@ function decide(p) {
   if (key) sum = wrJson(home + '/' + ah.cfg('devswarm_role.pg_devswarm_dir') + '/' + ah.cfg('devswarm_role.pg_dir_summaries') + '/' + key + wrCfg('summary_ext'));
   if (!wrIsObj(sum)) { wrUnknown('no_summary'); sum = {}; }
   for (var ti2 = 0; ti2 < targets.length; ti2++) {
-    var v = wrVerdict(sum, targets[ti2]);
+    var v = wrVerdict(sum, targets[ti2], carries[targets[ti2]] !== true, cwd);
     if (v === null) v = wrOrcaVerdict(home, sum, targets[ti2], carries[targets[ti2]] !== true, cwd, lk);
     if (v === 'reply') { ah.metric('workspace_reuse_reply_allowed', []); continue; }
     if (v === '') continue;

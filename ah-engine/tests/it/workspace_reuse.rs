@@ -470,3 +470,27 @@ fn an_interrupt_and_a_send_with_no_text_are_never_held() {
     assert!(!held(&run_orca(&fx, "orca terminal send --terminal term_1 --enter", "done")), "a bare Enter was held");
     std::fs::remove_dir_all(&fx.h).ok();
 }
+
+#[test]
+fn a_mesh_send_to_the_primary_or_an_answer_is_never_held() {
+    let fx = fixture("mesh-way-through");
+    let main_head = git(&fx.repo, &["rev-parse", "HEAD"]);
+    let mut primary = row(&fx, Some(&main_head), Some(&main_head));
+    primary["id"] = json!("P1");
+    primary["sessionId"] = json!("sess-p1");
+    primary["worktreePath"] = json!(fx.repo);
+    write_summary(&fx, &json!({"workspaces": {"P1": primary, "W1": row(&fx, Some(&fx.head), Some(&fx.head))}}));
+    let ws = format!("{}/ws-1", fx.h);
+    assert!(!held(&run_in(&fx, &ws, "ah-engine mesh send --to P1 --message 'the work is done.'", &[])), "a report to the Primary was held");
+    assert!(!held(&run_in(&fx, &ws, "ah-engine mesh send --to W1 --message 'a note.'", &[])), "a send to the sender's own checkout was held");
+    // the way through the hold names works on this path too, on the command line and in a file
+    assert!(held(&run(&fx, "ah-engine mesh send --to W1 --message 'start the next task.'")), "control");
+    assert!(!held(&run(&fx, "ah-engine mesh send --to W1 --message 'Answer: use the second option.'")), "an answer was held");
+    std::fs::write(format!("{}/a.md", fx.repo), "Answer: use the second option.\n").unwrap();
+    std::fs::write(format!("{}/t.md", fx.repo), "Start the next task.\n").unwrap();
+    assert!(!held(&run(&fx, "ah-engine mesh send --to W1 --message-file a.md")), "an answer in a file was held");
+    assert!(held(&run(&fx, "ah-engine mesh send --to W1 --message-file t.md")), "work in a file went through");
+    // work from stdin is not freed by a question in the subject
+    assert!(held(&run(&fx, "orca orchestration send --to W1 --subject 'status?' --body-file -")), "a question subject freed the work on stdin");
+    std::fs::remove_dir_all(&fx.h).ok();
+}

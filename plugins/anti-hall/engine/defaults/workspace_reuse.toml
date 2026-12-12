@@ -45,8 +45,12 @@ doc = "Flags whose value is only the subject line of a send; judged for a reply 
 value = ["--subject"]
 
 [workspace_reuse.work_flags]
-doc = "Flags that carry the message or the work from a file, stdin or a task (its text is not read): a send with one of them has a body that is never taken for a question."
+doc = "Flags that carry the message or the work from a file, stdin or a task: a send with one of them has a body, so its subject alone never makes it a question."
 value = ["--body-file", "--message-file", "--message-stdin", "--spec-file", "--task"]
+
+[workspace_reuse.path_flags]
+doc = "Those of the work flags whose value is a file: it is read (relative to the session's folder) so an answer or a short question in a file is let through like one on the command line. Stdin or an unreadable file is never taken for one."
+value = ["--body-file", "--message-file", "--spec-file"]
 
 [workspace_reuse.exempt_flags]
 doc = "Flags that make a send no new work (an interrupt of the running command): never held."
