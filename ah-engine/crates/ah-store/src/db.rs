@@ -607,7 +607,9 @@ struct Phases {
 /// phase times and the error codes. Kinds and codes only, never a write's content.
 fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Result<(), DbError>, ph: &Phases, total: Duration) {
     let slow = defaults::millis("storage.slow_commit_ms");
-    let failed = results.iter().filter(|r| r.is_err()).count();
+    // a write a store rule refuses (a cap, an unknown verb) is a normal answer; only an error of the database itself is a failure
+    let broke = |r: &&Result<String, DbError>| r.as_ref().is_err_and(|e| !matches!(e, DbError::Rejected(_)));
+    let failed = results.iter().filter(broke).count();
     if (slow.is_zero() || total < slow) && outcome.is_ok() && failed == 0 {
         return;
     }
@@ -1045,14 +1047,14 @@ mod tests {
         let (s2, db2) = (slot.clone(), db.clone());
         let t = std::thread::spawn(move || {
             crate::deadline::set_doing(s2);
-            crate::deadline::serving("CTL telemetry");
-            let _ = db2.write(Op::Impact(ev("block")));
+            crate::deadline::serving("CTL", "telemetry");
+            crate::discard::harmless(db2.write(Op::Impact(ev("block")))); // keep: the test reads the wait, not the result
         });
         std::thread::sleep(Duration::from_millis(300));
         let seen = lk(&slot).clone();
         held.execute_batch("ROLLBACK").unwrap();
         t.join().unwrap();
-        assert_eq!(seen.request, "CTL telemetry");
+        assert_eq!((seen.kind.as_str(), seen.what.as_str()), ("CTL", "telemetry"));
         assert_eq!(seen.wait, Some((defaults::text("storage.wait_label"), "impact")), "the wait names the database write and its kind");
         assert_eq!(lk(&slot).wait, None, "the wait ends with the write");
     }

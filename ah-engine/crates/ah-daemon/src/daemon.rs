@@ -246,7 +246,8 @@ fn request_context(req: &[u8]) -> (String, String) {
 /// The event-log line of a stuck worker: which worker, how long without progress, the request it served and the wait it was in.
 fn stuck_detail(i: usize, doing: &crate::deadline::Doing, silent_ms: u64) -> String {
     let wait = doing.wait.map_or_else(|| defaults::text("msg.stuck_wait_none").to_string(), |(label, kind)| format!("{label} {kind}"));
-    defaults::render("msg.log_stuck", &[("i", &i), ("request", &doing.request), ("wait", &wait), ("ms", &silent_ms)])
+    let request = defaults::render("msg.request_label", &[("kind", &doing.kind), ("what", &doing.what)]);
+    defaults::render("msg.log_stuck", &[("i", &i), ("request", &request), ("wait", &wait), ("ms", &silent_ms)])
 }
 
 /// The verb of a control request (`CTL <verb> ...`), empty for any other request: the verb only, never its arguments.
@@ -1901,10 +1902,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     });
     let (request, event) = request_context(&req);
     let verb = control_verb(&req);
-    crate::deadline::serving(&defaults::render(
-        "msg.request_label",
-        &[("kind", &request), ("what", &if verb.is_empty() { event.clone() } else { verb.clone() })],
-    ));
+    crate::deadline::serving(&request, if verb.is_empty() { &event } else { &verb });
     let _breadcrumb = crate::crash::enter("request", &request, &event, "", "");
     health::write_crash_breadcrumb(&request, &event, "", sh.started.elapsed().as_secs(), sh.memory());
     telemetry::stage_begin();
@@ -2151,7 +2149,7 @@ fn worker(sh: Arc<Shared>, idx: usize) {
         lk(&sh.queue).finish(item.session.as_deref()); // the session's later requests may go
         sh.cv.notify_all(); // a worker holding back a limited request re-checks the limit
         sh.busy_peer[idx].store(0, SeqCst);
-        crate::deadline::serving("");
+        crate::deadline::serving("", "");
         sh.busy_since[idx].store(0, SeqCst);
         crate::script::maintain(false);
         crate::memdiag::worker_tick(idx);
@@ -3824,9 +3822,11 @@ mod tests {
 
     #[test]
     fn a_stuck_worker_line_names_its_request_and_its_wait_but_no_arguments() {
-        let doing = crate::deadline::Doing { request: "CTL telemetry".into(), wait: Some((defaults::text("storage.wait_label"), "barrier")) };
+        let doing = crate::deadline::Doing { kind: "CTL".into(), what: "telemetry".into(), wait: Some((defaults::text("storage.wait_label"), "barrier")) };
         let line = stuck_detail(2, &doing, 8123);
         assert!(line.contains("worker 2") && line.contains("8123 ms") && line.contains("CTL telemetry") && line.contains("db write barrier"), "{line}");
+        let dispatch = crate::deadline::Doing { kind: "D".into(), what: "PreToolUse".into(), wait: None };
+        assert!(stuck_detail(1, &dispatch, 9000).contains("D PreToolUse"), "a dispatch names its hook event");
         let idle = stuck_detail(0, &crate::deadline::Doing::default(), 9000);
         assert!(idle.contains(defaults::text("msg.stuck_wait_none")), "{idle}");
         assert_eq!(control_verb(b"CTL telemetry summary window=7d secret=abc\n"), "telemetry", "the verb only");

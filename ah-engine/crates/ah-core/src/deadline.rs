@@ -128,8 +128,10 @@ pub fn set_beat(slot: Arc<AtomicU64>, base: Instant) {
 /// arguments) and the wait it is inside (a label and a kind, for example a database write and its operation kind).
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Doing {
-    /// The request being served; empty when idle.
-    pub request: String,
+    /// The request kind being served (`V`, `D`, `G`, `P`, `CTL`); empty when idle.
+    pub kind: String,
+    /// The hook event or control verb of the request (never arguments); empty until known.
+    pub what: String,
     /// The wait the worker is inside, `(label, kind)`; `None` outside a known wait.
     pub wait: Option<(&'static str, &'static str)>,
 }
@@ -152,11 +154,11 @@ fn with_doing(f: impl FnOnce(&mut Doing)) {
     });
 }
 
-/// The request this thread now serves (empty: none). Clears the wait.
-pub fn serving(request: &str) {
+/// The request this thread now serves: its kind and its hook event or control verb (both empty: none). Clears the wait.
+pub fn serving(kind: &str, what: &str) {
     with_doing(|d| {
-        d.request.clear();
-        d.request.push_str(request);
+        d.kind = kind.to_string();
+        d.what = what.to_string();
         d.wait = None;
     });
 }
@@ -439,6 +441,7 @@ pub fn end() {
 /// The request being served on this thread is a dispatch of hook event `event`.
 pub fn set_event(event: &str) {
     EVENT.with(|e| *e.borrow_mut() = Some(event.to_string()));
+    with_doing(|d| d.what = event.to_string()); // a dispatch names its event only once its payload is read
     if load_factor(event) > 1000 {
         crate::metrics::bump("deadline_load_scaled", &[("event", event)]);
     }

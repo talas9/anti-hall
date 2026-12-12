@@ -825,7 +825,7 @@ mod tests {
             let (flag, feed) = (stop.clone(), db.clone());
             let feeder = std::thread::spawn(move || {
                 while !flag.load(std::sync::atomic::Ordering::SeqCst) {
-                    let _ = feed.submit(crate::db::Op::Metrics { ts_ms: 1, body: "{}".into() });
+                    crate::discard::harmless(feed.submit(crate::db::Op::Metrics { ts_ms: 1, body: "{}".into() })); // keep: a refused write still stalls nothing more
                     std::thread::sleep(Duration::from_millis(50));
                 }
             });
@@ -838,9 +838,9 @@ mod tests {
         fn drop(&mut self) {
             self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(f) = self.feeder.take() {
-                let _ = f.join();
+                crate::discard::harmless(f.join()); // keep: the feeder only sleeps and submits
             }
-            let _ = self.held.execute_batch("ROLLBACK");
+            crate::discard::harmless(self.held.execute_batch("ROLLBACK")); // keep: the lock ends with the connection anyway
         }
     }
 
@@ -854,7 +854,7 @@ mod tests {
         let _stalled = StalledWriter::new(&d, &db);
         let ack = defaults::millis("storage.ack_timeout_ms");
         let slack = Duration::from_millis(1500);
-        let mut run = |name: &str, f: &dyn Fn()| {
+        let run = |name: &str, f: &dyn Fn()| {
             let before = db.mem.barriers.load(SeqCst);
             let t0 = Instant::now();
             f();
