@@ -223,7 +223,7 @@ function pwJudged(cmd) {
 function pwHeavy(cmd, low) {
   if (typeof cmd !== 'string') return false;
   var cs = pwJudged(cmd), light = false;
-  if (cs === null) return ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cmd);
+  if (cs === null) return true;
   for (var i = 0; i < cs.length; i++) {
     if (!ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cs[i])) continue;
     if (ah.re.test(ah.cfg('disk_watch.large_command_re'), 'i', cs[i]) || !ah.re.test(ah.cfg('disk_watch.light_command_re'), 'i', cs[i])) return true;
