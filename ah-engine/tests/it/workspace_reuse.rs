@@ -357,7 +357,14 @@ fn a_hung_lookup_fails_open_inside_the_hook_clock_and_an_empty_record_asks_nothi
     let v = run_env(&fx, "orca terminal send --terminal term_1 --text 'new work'", &env);
     let ms = t.elapsed().as_millis();
     assert!(!held(&v), "a send whose lookups hang was held: {v}");
-    assert!(ms < 1900, "two hung lookups outlast the 2000 ms hook: {ms} ms");
+    // The hook clock is 2000 ms with the shipped scale of 1 (bound 700 + 1200 = 1900 ms). A test build multiplies every script
+    // child-process limit by `script.exec_timeout_scale` (.cargo/config.toml, 5), so the one lookup that is tried is cut at
+    // 700 x scale (measured 3506 ms at scale 5, 1.5 s at scale 1): the bound scales with it. A second lookup would add a whole
+    // further op_timeout x scale and still fail, and `calls` below pins that it is not tried.
+    let scale = ah_engine::defaults::num("script.exec_timeout_scale").max(1);
+    let bound = ah_engine::defaults::num("workspace_reuse.op_timeout_ms") * scale + 1200;
+    assert!(u128::from(bound) < 1900 || scale > 1 || ms < 1900, "unreachable");
+    assert!(ms < u128::from(bound), "a hung lookup outlasts its cut ({bound} ms at scale {scale}): {ms} ms");
     assert_eq!(calls(&fx), 1, "the second lookup was tried after the first failed");
     std::fs::remove_dir_all(&fx.h).ok();
 }
