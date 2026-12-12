@@ -84,8 +84,33 @@ fn guard(h: &super::Harness, reg: &load::Registry, env: &EnvMap, id: &str, deriv
     verdict(rec.as_ref(), me.owns_workspace(&h.file, id), id).map(|key| defaults::render(key, &[("id", &id)]))
 }
 
+/// The host's own record of workspace `selector`, uniform fields; `Err` holds what the host said.
+fn record_of(h: &super::Harness, env: &EnvMap, selector: &str) -> Result<Value, String> {
+    let info = defaults::text("workspace.guard_op");
+    let args = BTreeMap::from([("id".to_string(), selector.to_string())]);
+    let req = Request { op: info, args, passthrough: Vec::new(), caller: Caller::Agent, env, cwd: None, own_bin: false, known_bin_only: false };
+    let out = op::run(h, &Table::current(), &req, &System::configured(), &FileSink);
+    match (out.ok, out.rows.as_slice()) {
+        (true, [row]) => Ok(row.clone()),
+        _ => Err(out.detail),
+    }
+}
+
+/// The id behind a host selector (`workspace.selector_prefixes`, such as `path:<folder>`), as the host names it. A plain id is kept.
+fn resolve_id(h: &super::Harness, env: &EnvMap, given: String) -> Result<String, String> {
+    if !defaults::list("workspace.selector_prefixes").iter().any(|p| given.starts_with(p)) {
+        return Ok(given);
+    }
+    let found = record_of(h, env, &given);
+    let id = found.as_ref().ok().and_then(|row| row.get("id")).and_then(Value::as_str).filter(|i| !i.is_empty()).map(str::to_owned);
+    id.ok_or_else(|| defaults::render("workspace.refuse_lookup", &[("id", &given), ("detail", &found.err().unwrap_or_default())]))
+}
+
+/// What is still at work in a checkout folder, as the engine itself sees it (an agent or a background task the host does not show).
+pub type AtWork<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// Run `workspace` with the words after it.
-pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
+pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>, at_work: AtWork<'_>) -> i32 {
     let usage = defaults::num("harness.usage_exit") as i32;
     let failed = defaults::num("harness.fail_exit") as i32;
     let verb = rest.first().map(String::as_str).unwrap_or_default();
@@ -108,11 +133,26 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
         Resolution::Tie(_, notice) => return fail(json_out, &notice, failed),
         Resolution::None => return fail(json_out, &none(), failed),
     };
+    let op_file = h.file.ops.get(op_name);
+    if let (Some(route), Some(id)) = (op_file.and_then(|op| op.route.as_ref()), id.as_deref()) {
+        let cmd = route.replace("{id}", id);
+        return fail(json_out, &defaults::render("workspace.err_route", &[("verb", &verb), ("harness", &h.name), ("cmd", &cmd)]), failed);
+    }
+    let id = match id.map(|id| if op_file.is_some_and(|op| !op.unavailable) { resolve_id(&h, &env, id) } else { Ok(id) }).transpose() {
+        Ok(id) => id,
+        Err(why) => return fail(json_out, &why, failed),
+    };
     // the Primary guard: an owner write on a named workspace is checked before its op is rendered
     if let Some(why) =
         id.as_deref().filter(|_| owner && h.file.ops.get(op_name).is_some_and(|op| !op.unavailable)).and_then(|id| guard(&h, &reg, &env, id, derive))
     {
         return fail(json_out, &why, failed);
+    }
+    // the host shows an agent whose turn ended as done; what it left running is only in the engine's own state
+    if let (true, Some(id)) = (op_file.is_some_and(|op| op.retire.is_some()), id.as_deref())
+        && let Some(who) = record_of(&h, &env, id).ok().and_then(|row| row.get("path").and_then(Value::as_str).and_then(at_work))
+    {
+        return fail(json_out, &defaults::render("workspace.background", &[("id", &id), ("who", &who)]), failed);
     }
     let mut args: BTreeMap<String, String> = BTreeMap::new();
     if let Some(id) = id {
@@ -136,6 +176,9 @@ pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
     } else {
         out.rows.iter().map(row_line).collect::<Vec<_>>().join("\n")
     };
+    // what a close saved, and where, is part of its answer
+    let notes = out.warnings.iter().filter(|_| op_file.is_some_and(|op| op.retire.is_some())).cloned();
+    let text = std::iter::once(text).chain(notes).collect::<Vec<_>>().join("\n");
     emit(json_out, &text, &json!({"ok": true, "harness": h.name, "op": op_name, "rows": out.rows, "warnings": out.warnings, "truncated": out.truncated}));
     0
 }

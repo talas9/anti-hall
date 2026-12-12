@@ -1,0 +1,186 @@
+//! The close of a finished workspace, on a host whose close removes the checkout (its `workspace.archive` op has a `retire` policy): what is
+//! still at work in a checkout ([`at_work`]), and the order to the Primary to close a finished one ([`run_cmd`], the job `workspace_orders`).
+//! The order is the DevSwarm "done but open" nag (`dsact::nag`: one decision script, one cadence, one hourly cap, advice and then an order)
+//! over this host's facts, one state folder per project. A workspace is ordered closed only when every check the close itself makes passes
+//! now, so the ordered command works.
+use super::sinks::{Reminder, SessionQueue, Sink, WakeFeed, wake_armed};
+use super::{Env, State, kind_name, load_state, signals};
+use crate::defaults;
+use crate::dsact::exec::Act;
+use crate::dsact::live::LiveState;
+use crate::dsact::nag::Notifier;
+use crate::harness::detect::{self, EnvMap};
+use crate::harness::runner::System;
+use crate::harness::safety::{Caller, Table};
+use crate::harness::schema::Retire;
+use crate::harness::tele::FileSink;
+use crate::harness::{Harness, load, op, parse, retire};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Who is at work in the checkout at `path`, from the engine's own agent state: an agent, a Codex run or a subagent that is in a turn and has
+/// put something out lately. The host shows an agent whose turn ended as done, also while something it started still runs.
+pub fn at_work(path: &str) -> Option<String> {
+    let env = Env::current()?;
+    working_in(&load_state(&env), path, env.now_ms)
+}
+
+fn working_in(st: &State, path: &str, now_ms: u64) -> Option<String> {
+    let fresh = defaults::raw("agent_tracker.native_wake").get("idle_ms").and_then(defaults::V::as_integer).unwrap_or(0).max(0) as u64;
+    st.agents
+        .values()
+        .find(|a| !a.cwd.is_empty() && Path::new(&a.cwd).starts_with(path) && signals::running(a) && now_ms.saturating_sub(a.last_output_ms) < fresh)
+        .map(|a| format!("{} {}", a.kind, if a.name.is_empty() { &a.id } else { &a.name }))
+}
+
+/// The hosts of this machine whose close removes a checkout, and how.
+fn hosts(env: &EnvMap) -> Vec<(Harness, Retire)> {
+    let reg = load::current_readonly();
+    let op_name = defaults::text("workspace.orders_op");
+    reg.harnesses
+        .iter()
+        .filter(|h| h.file.harness.active && detect::resolve_known_bin(&h.file.harness.bin, env).is_some())
+        .filter_map(|h| Some((h.clone(), h.file.ops.get(op_name)?.retire.clone()?)))
+        .collect()
+}
+
+/// Whether the job has anything to look at.
+pub fn has_work() -> bool {
+    !hosts(&ah_core::envsnap::process_vars().collect()).is_empty()
+}
+
+/// One project on one host: its main checkout and its other workspaces (raw host rows).
+struct Project<'a> {
+    h: &'a Harness,
+    policy: &'a Retire,
+    env: &'a EnvMap,
+    main: String,
+    rows: BTreeMap<String, Value>,
+    now_ms: i64,
+}
+
+fn text(row: &Value, field: &str) -> Option<String> {
+    parse::first(row, field).and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
+}
+
+impl LiveState for Project<'_> {
+    fn present(&self) -> bool {
+        true
+    }
+    fn now_ms(&self) -> i64 {
+        self.now_ms
+    }
+    fn candidates(&self) -> Vec<String> {
+        self.rows.keys().cloned().collect()
+    }
+    fn stale(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn facts(&self, _kind: &str, id: &str) -> Option<Value> {
+        let row = self.rows.get(id)?;
+        let path = text(row, &self.policy.path_field)?;
+        let runner = System::configured();
+        let (head, via) = retire::finished(self.env, &runner, &path)?;
+        let refused = retire::closable(self.h, defaults::text("workspace.orders_op"), id, &self.main, self.env, &runner).err();
+        Some(json!({
+            "id": id, "label": text(row, &self.policy.title_field), "lifecycle": "active", "isPrimary": false, "head": head,
+            "merged": {"merged": true, "via": via}, "clean": refused.is_none(),
+            "cleanReason": refused.map(|_| defaults::text("workspace.orders_unclosable")),
+            "unread": {"toChild": 0, "fromChild": 0}, "idle": {"ts": parse::first(row, &self.policy.activity_field)?.as_i64()?}, "removesCheckout": true,
+        }))
+    }
+    fn archived(&self, _id: &str) -> Option<bool> {
+        None
+    }
+    fn prune_rows(&self, _days: u64) -> Vec<Value> {
+        Vec::new()
+    }
+}
+
+/// Puts the order in front of the project's Primary: the running main session in the main checkout that was active last.
+struct ToPrimary<'a> {
+    env: &'a Env,
+    main: &'a str,
+}
+
+impl Notifier for ToPrimary<'_> {
+    fn notify(&self, order: &str) -> Result<(), String> {
+        let st = load_state(self.env);
+        let primary = st
+            .agents
+            .values()
+            .filter(|a| a.kind == kind_name("main") && a.cwd == self.main && super::sources::proc_live(a) && !a.dead)
+            .max_by_key(|a| a.last_output_ms)
+            .ok_or_else(|| defaults::text("workspace.orders_no_primary").to_string())?;
+        let r = Reminder {
+            id: format!("{}-{}", defaults::text("workspace.orders_signal"), self.env.now_ms),
+            ts: self.env.now_ms,
+            signal: defaults::text("workspace.orders_signal").into(),
+            agent: primary.id.clone(),
+            text: order.to_string(),
+        };
+        SessionQueue.deliver(self.env, &primary.id, &r)?;
+        if wake_armed(self.env, &primary.id) { WakeFeed.deliver(self.env, &primary.id, &r) } else { Ok(()) }
+    }
+}
+
+/// One pass over every project of `h`.
+fn orders(env: &Env, vars: &EnvMap, h: &Harness, policy: &Retire) -> Vec<Value> {
+    let req = op::Request {
+        op: &policy.list_op,
+        args: BTreeMap::new(),
+        passthrough: Vec::new(),
+        caller: Caller::Lookup,
+        env: vars,
+        cwd: None,
+        own_bin: false,
+        known_bin_only: true,
+    };
+    let runner = System::configured();
+    let out = op::run(h, &Table::current(), &req, &runner, &FileSink);
+    if !out.ok || out.truncated || out.capped {
+        return vec![json!({"harness": h.name, "error": out.detail})];
+    }
+    let doc: Value = serde_json::from_str(&out.raw).unwrap_or(Value::Null); // keep: op::run parsed it already
+    let mut projects: BTreeMap<String, (Option<String>, BTreeMap<String, Value>)> = BTreeMap::new();
+    for row in parse::at(&doc, &policy.list_rows) {
+        let (Some(id), Some(path)) = (text(&row, &policy.id_field), text(&row, &policy.path_field)) else { continue };
+        let Some(project) = retire::project_of(vars, &runner, &path) else { continue };
+        let entry = projects.entry(project).or_default();
+        match parse::first(&row, &policy.main_field).and_then(|v| v.as_bool()) {
+            Some(true) => entry.0 = Some(path),
+            Some(false) => drop(entry.1.insert(id, row)),
+            None => {}
+        }
+    }
+    let Some(state) = crate::bootstrap::state_dir() else { return Vec::new() };
+    let mut done = Vec::new();
+    for (project, (main, rows)) in projects {
+        let Some(main) = main else { continue };
+        let key: String = load::sha256_hex(project.as_bytes()).chars().take(defaults::num("workspace.orders_state_key_chars") as usize).collect();
+        let dir = state.join(h.file.harness.state_subdir.as_deref().unwrap_or(&h.name)).join(key);
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let live = Project { h, policy, env: vars, main: main.clone(), rows, now_ms: env.now_ms as i64 };
+        let act = Act::new(&env.home, &dir, crate::reqenv::RequestEnv::capture(), &live, &runner);
+        let mut r = act.nag_tick(&ToPrimary { env, main: &main });
+        r["workspaces"] = json!(live.rows.len());
+        done.push(r);
+    }
+    done
+}
+
+/// `ah-engine workspace orders [--json]`.
+pub fn run_cmd(json_out: bool) -> i32 {
+    let Some(env) = Env::current() else { return 1 };
+    let vars: EnvMap = ah_core::envsnap::process_vars().collect();
+    let done: Vec<Value> = hosts(&vars).iter().flat_map(|(h, policy)| orders(&env, &vars, h, policy)).collect();
+    if json_out {
+        println!("{}", json!({"ok": true, "projects": done}));
+    } else {
+        done.iter().for_each(|r| println!("{r}"));
+    }
+    0
+}

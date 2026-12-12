@@ -18,7 +18,7 @@ doc = "Switch guards.workspaceNoReuse (default on): hold a send of new work to a
 value = { section = "guards", key = "workspaceNoReuse", env = "ANTIHALL_WORKSPACE_NO_REUSE", aliases = [], option = "", default = true }
 
 [workspace_reuse.send_sets]
-doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held."
+doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs and the Orca orchestration send and dispatch verbs; a target that no summary row names (an Orca terminal handle or chat session with no row) is not provably finished and is allowed."
 value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"]]
 
 [workspace_reuse.script_ext_re]

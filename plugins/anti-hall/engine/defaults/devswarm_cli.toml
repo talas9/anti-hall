@@ -4975,6 +4975,10 @@ value = "{n} unpushed commit(s)"
 doc = "The unsaved-work part of an archive refusal: git could not say whether commits are unpushed."
 value = "an unpushed-commit count git could not read"
 
+[devswarm_cli.act_unsafe_hidden]
+doc = "The unsaved-work part of an archive refusal: tracked files flagged skip-worktree or assume-unchanged, whose edits `git status` does not show. Placeholder: {files}."
+value = "files whose edits git hides ({files}; clear the flag with `git update-index --no-skip-worktree --no-assume-unchanged <file>`, then commit and push any edit)"
+
 [devswarm_cli.act_unsafe_after_park]
 doc = "The unsaved-work part of a respawn's archive refusal: the workspace committed after its work was parked, and no park branch holds that commit."
 value = "a commit made after the park (no park branch holds it)"

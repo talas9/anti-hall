@@ -1,21 +1,37 @@
-//! Destructive retirement has independent positive eligibility checks and an append-only ah marker.
+//! Destructive retirement has independent positive eligibility checks and an append-only ah marker. A checkout is looked at twice, with
+//! its agent idle before and after; what cannot be rebuilt is copied and compared in between ([`save`]); what would be lost refuses ([`probe`]).
+//! `--force` is never used: the submodules, each proven clean and on its remote, are moved out of the checkout for the host's call, so git
+//! and the host still make their own last check of the checkout itself.
 use super::detect::{self, EnvMap};
 use super::load::Harness;
 use super::op::{self, Request};
 use super::parse;
-use super::runner::{RunSpec, Runner};
+use super::runner::Runner;
 use super::safety::{Caller, Table};
 use super::schema::Retire;
 use crate::defaults;
+use probe::Git;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+mod probe;
+mod save;
+
 pub(super) struct Retirement {
     pub selector: String,
     marker: PathBuf,
     evidence: Value,
+    id: String,
+    root: PathBuf,
+    /// This close's own save folder, and how many files were copied into it.
+    folder: PathBuf,
+    saved: usize,
+    found: probe::Found,
+    aside: save::Aside,
+    /// The host answered or may still be at work: the save folder stays.
+    settled: bool,
 }
 
 impl Retirement {
@@ -31,41 +47,174 @@ impl Retirement {
         };
         write().map_err(|e| defaults::render("harness.err_retire_marker", &[("detail", &e)]))
     }
+
+    /// Move the submodules out of the checkout, right before the host removes it.
+    pub fn set_aside(&mut self) -> Result<(), String> {
+        if self.found.subs.is_empty() && self.found.modules.is_none() {
+            return Ok(());
+        }
+        let to = self.folder.join(defaults::text("harness.retire_save_aside"));
+        self.aside = save::Aside::take(&self.root, &to, &self.found.subs, self.found.modules.as_deref())
+            .map_err(|e| defaults::render("harness.err_retire_aside", &[("id", &self.id), ("detail", &e)]))?;
+        Ok(())
+    }
+
+    /// After the host's call: what the caller is told. `removed`: the host confirmed it. `unknown`: it was stopped and may still be at work,
+    /// so nothing is moved back under it.
+    pub fn finish(mut self, removed: bool, unknown: bool) -> Vec<String> {
+        let dir = self.folder.display().to_string();
+        let mut notes = Vec::new();
+        if removed && !self.root.exists() {
+            self.settled = true;
+            match self.aside.drop_moved(self.found.keep_modules) {
+                Ok(Some(kept)) => notes.push(defaults::render("harness.retire_kept_modules", &[("dir", &kept.display())])),
+                Ok(None) => {}
+                Err(e) => notes.push(defaults::render("harness.retire_aside_left", &[("dir", &dir), ("detail", &e)])),
+            }
+            crate::discard::harmless(std::fs::remove_dir(self.folder.join(defaults::text("harness.retire_save_aside")))); // keep: it holds kept git data
+            crate::discard::harmless(std::fs::remove_dir(&self.folder)); // keep: it holds the saved files
+        } else if unknown {
+            self.settled = true;
+            if !self.aside.is_empty() {
+                notes.push(defaults::render("harness.retire_aside_left", &[("dir", &dir), ("detail", &defaults::text("harness.retire_in_doubt"))]));
+            }
+        } else if let Err(e) = self.aside.back() {
+            self.settled = true;
+            notes.push(defaults::render("harness.retire_aside_left", &[("dir", &dir), ("detail", &e)]));
+        } else {
+            // the host said no, or said nothing readable: the copies stay unless every original is still there
+            let files = self.folder.join(defaults::text("harness.retire_save_files"));
+            self.settled = !save::verified(&self.root, &files, &self.found.keep).unwrap_or(false);
+        }
+        if self.settled && self.saved > 0 {
+            notes.push(defaults::render("harness.retire_saved", &[("n", &self.saved), ("dir", &dir)]));
+        }
+        notes
+    }
 }
 
-fn git(runner: &dyn Runner, env: &EnvMap, path: &str, key: &str) -> Option<String> {
-    git_args(runner, env, path, defaults::list(key).into_iter().map(str::to_owned).collect())
+/// The host was not called, or left the checkout whole: the submodules go back and this attempt's copies are deleted (every original is still in the checkout).
+impl Drop for Retirement {
+    fn drop(&mut self) {
+        if !self.settled && self.aside.back().is_ok() && self.folder.exists() {
+            crate::discard::harmless(std::fs::remove_dir_all(&self.folder)); // keep: a leftover copy costs only space
+        }
+    }
 }
 
-fn git_args(runner: &dyn Runner, env: &EnvMap, path: &str, args: Vec<String>) -> Option<String> {
-    let out = runner.run_env(
-        &RunSpec {
-            bin: Some(defaults::text("harness.retire_git_bin").into()),
-            args,
-            cwd: Some(path.into()),
-            timeout_ms: defaults::num("harness.retire_git_timeout_ms"),
-            cap_bytes: defaults::num("harness.retire_git_cap_bytes"),
-            ..RunSpec::default()
+fn unread(id: &str, what: &str) -> String {
+    defaults::render("harness.err_retire_unread", &[("id", &id), ("what", &defaults::text(what))])
+}
+
+/// The first `harness.retire_name_max` names, joined, so a refusal can name what keeps the checkout.
+fn named(list: &[String]) -> String {
+    let max = defaults::num("harness.retire_name_max") as usize;
+    let mut out = list.iter().take(max).cloned().collect::<Vec<_>>().join(", ");
+    if list.len() > max {
+        out.push_str(&defaults::render("harness.retire_name_more", &[("n", &(list.len() - max).to_string())]));
+    }
+    out
+}
+
+/// Whether an agent of workspace `id` is mid-turn: `Ok(true)` when a row of the agent list is in one of `harness.retire_busy_states`.
+/// A list that cannot be read is an error (the state is unknown, so the removal is refused).
+fn agent_busy(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, op_name: &str, id: &str) -> Result<bool, ()> {
+    let out = op::run_inner(
+        h,
+        table,
+        &Request {
+            op: op_name,
+            args: BTreeMap::from([(defaults::text("harness.retire_agents_arg").into(), id.to_string())]),
+            passthrough: Vec::new(),
+            caller: Caller::Lookup,
+            ..req.clone()
         },
-        env,
+        runner,
+        depth + 1,
     );
-    (out.ok && out.status == Some(0) && !out.timed_out && !out.truncated && !out.stderr_truncated).then_some(out.stdout)
+    if !out.ok || out.truncated {
+        return Err(());
+    }
+    let busy = defaults::list("harness.retire_busy_states");
+    let (state_key, wt_key) = (defaults::text("harness.retire_agent_state_field"), defaults::text("harness.retire_agent_worktree_field"));
+    for r in out.rows.iter().filter(|r| r.get(wt_key).and_then(Value::as_str).is_none_or(|w| w == id)) {
+        // an agent whose state the host does not say is unknown, never idle
+        let state = r.get(state_key).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or(())?;
+        if busy.contains(&state) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-/// The ignored-files probe with every regenerable build directory (`harness.retire_regenerable_ignored`, at any depth) excluded
-/// by pathspec (`harness.retire_regenerable_pathspec`): what it still lists keeps the checkout.
-fn ignored_args() -> Vec<String> {
-    let template = defaults::text("harness.retire_regenerable_pathspec");
-    let names = defaults::list("harness.retire_regenerable_ignored");
-    defaults::list("harness.retire_git_ignored").into_iter().map(str::to_owned).chain(names.into_iter().map(|n| template.replace("{name}", n))).collect()
+/// Whether workspace `id` could be closed now: every check of [`prepare`], nothing copied or moved. `cwd` is a checkout of its project.
+pub fn closable(h: &Harness, op_name: &str, id: &str, cwd: &str, env: &EnvMap, runner: &dyn Runner) -> Result<(), String> {
+    let Some(policy) = h.file.ops.get(op_name).and_then(|o| o.retire.as_ref()) else { return Err(defaults::text("harness.err_retire_eligibility").into()) };
+    let args = BTreeMap::from([(defaults::text("harness.retire_id_arg").to_string(), id.to_string())]);
+    let req =
+        Request { op: op_name, args, passthrough: Vec::new(), caller: Caller::Owner, env, cwd: Some(cwd.to_string()), own_bin: false, known_bin_only: true };
+    look(h, &Table::current(), &req, runner, 0, policy).map(|_| ())
 }
 
-pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire) -> Result<Retirement, String> {
+/// The shared git directory of the checkout at `path`: equal for every checkout of one project.
+pub fn project_of(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<String> {
+    let git = Git { runner, env, cwd: path, pre: Vec::new() };
+    git.ask("harness.retire_git_common").map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Whether the work of the checkout at `path` is finished: a commit was made in it, and its HEAD is in the default branch of the remote or is
+/// the head of a merged pull request. `(HEAD, how it was proven)`; a checkout nobody committed in is new, never finished.
+pub fn finished(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<(String, &'static str)> {
+    match (Git { runner, env, cwd: path, pre: Vec::new() }).work()? {
+        probe::Work::Merged(head, via) => Some((head, via)),
+        probe::Work::New | probe::Work::Open => None,
+    }
+}
+
+/// The tracked files of the checkout at `path` and of its submodules whose edits git hides; `None` when git cannot say.
+pub fn hidden_edits(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<Vec<String>> {
+    let git = Git { runner, env, cwd: path, pre: Vec::new() };
+    let mut out = Vec::new();
+    for rel in std::iter::once(String::new()).chain(git.submodules()?) {
+        let dir = Path::new(path).join(&rel);
+        let cwd = dir.to_string_lossy().into_owned();
+        let files = Git { cwd: &cwd, pre: Vec::new(), ..git }.hidden()?;
+        out.extend(files.into_iter().map(|f| if rel.is_empty() { f } else { format!("{rel}/{f}") }));
+    }
+    Some(out)
+}
+
+/// The checkouts a close of this home removed (its audit markers), whether or not a newer checkout uses the same folder now.
+pub fn closed_checkouts(home: &Path) -> Vec<PathBuf> {
+    let env = EnvMap::from([(crate::bootstrap::HOME_ENV.to_string(), home.display().to_string())]);
+    let reg = super::load::current_readonly();
+    let dirs = reg.harnesses.iter().flat_map(|h| h.file.ops.values()).filter_map(|o| o.retire.as_ref()).filter_map(|r| detect::expand(&env, &r.marker_dir));
+    dirs.filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten())
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|t| serde_json::from_str::<Value>(t.lines().last()?).ok())
+        .filter_map(|v| v["evidence"]["path"].as_str().map(PathBuf::from))
+        .collect()
+}
+
+/// A checkout that passed every check once.
+struct Target {
+    id: String,
+    identity: String,
+    path: String,
+    found: probe::Found,
+}
+
+/// Everything checked before anything is written.
+fn look(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire) -> Result<Target, String> {
     let refused = || defaults::text("harness.err_retire_eligibility").to_string();
+    // A refusal that names the failed condition and what to do about it (every text is in harness.toml).
+    let no = |key: &str, v: &[(&str, &dyn std::fmt::Display)]| defaults::render(key, v);
     if depth >= h.file.ops.len() || req.caller != Caller::Owner {
         return Err(refused());
     }
     let id = req.args.get(defaults::text("harness.retire_id_arg")).ok_or_else(refused)?;
+    let unread = |what: &str| unread(id, what);
     let read = op::run_inner(
         h,
         table,
@@ -80,125 +229,89 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
         depth + 1,
     );
     if !read.ok || read.truncated || read.capped {
-        return Err(refused());
+        return Err(unread("harness.retire_what_row"));
     }
-    let doc: Value = serde_json::from_str(&read.raw).map_err(|_| refused())?;
+    let doc: Value = serde_json::from_str(&read.raw).map_err(|_| unread("harness.retire_what_row"))?;
     let rows = parse::at(&doc, &policy.rows);
     let mut only = rows.iter();
     let (Some(row), None) = (only.next(), only.next()) else {
-        return Err(refused());
+        return Err(unread("harness.retire_what_row"));
     };
     let text = |field: &str| parse::first(row, field).and_then(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned));
     // Eligibility never reads the board column: the owner's own request (checked above) on a clean, pushed child checkout.
-    if text(&policy.id_field).as_deref() != Some(id.as_str()) || parse::first(row, &policy.main_field).and_then(|v| v.as_bool()) != Some(false) {
-        return Err(refused());
+    if text(&policy.id_field).as_deref() != Some(id.as_str()) {
+        return Err(unread("harness.retire_what_row"));
     }
-    let path = text(&policy.path_field).filter(|p| Path::new(p).is_absolute()).ok_or_else(refused)?;
-    let identity = text(&policy.identity_field).ok_or_else(refused)?;
-    let root = git(runner, req.env, &path, "harness.retire_git_root").ok_or_else(refused)?;
-    if root.trim() != path || !git(runner, req.env, &path, "harness.retire_git_status").ok_or_else(refused)?.is_empty() {
-        return Err(refused());
+    if parse::first(row, &policy.main_field).and_then(|v| v.as_bool()) != Some(false) {
+        return Err(no("harness.err_retire_main", &[("id", id)]));
     }
-    if !git_args(runner, req.env, &path, ignored_args()).ok_or_else(refused)?.is_empty()
-        || !git(runner, req.env, &path, "harness.retire_git_submodules").ok_or_else(refused)?.is_empty()
-    {
-        return Err(refused());
+    let path = text(&policy.path_field).filter(|p| Path::new(p).is_absolute()).ok_or_else(|| unread("harness.retire_what_path"))?;
+    let identity = text(&policy.identity_field).ok_or_else(|| unread("harness.retire_what_identity"))?;
+    let git_unread = || unread("harness.retire_what_git");
+    let git = Git { runner, env: req.env, cwd: &path, pre: Vec::new() };
+    let root = git.ask("harness.retire_git_root").ok_or_else(git_unread)?;
+    if root.trim() != path {
+        return Err(git_unread());
     }
-    let upstream = git(runner, req.env, &path, "harness.retire_git_upstream").ok_or_else(refused)?;
-    if !upstream.trim().starts_with(defaults::text("harness.retire_remote_prefix")) {
-        return Err(refused());
+    // Same project: the caller's checkout and the target share one git common directory. A caller with no folder to read proves nothing.
+    let cwd = req.cwd.as_deref().filter(|c| Path::new(c).is_absolute()).ok_or_else(|| unread("harness.retire_what_cwd"))?;
+    let common = |at: &Git<'_>| at.ask("harness.retire_git_common").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let mine = common(&Git { runner, env: req.env, cwd, pre: Vec::new() }).ok_or_else(|| unread("harness.retire_what_cwd"))?;
+    let theirs = common(&git).ok_or_else(git_unread)?;
+    if mine != theirs {
+        return Err(no("harness.err_retire_project", &[("id", id)]));
     }
-    let head = git(runner, req.env, &path, "harness.retire_git_head").ok_or_else(refused)?;
-    if head.trim().is_empty() || git(runner, req.env, &path, "harness.retire_git_pushed").is_none() {
-        return Err(refused());
+    idle(h, table, req, runner, depth, policy, id)?;
+    let found = probe::inspect(&git, id, &path)?;
+    Ok(Target { id: id.clone(), identity, path, found })
+}
+
+/// Its agent must not be mid-turn: removing the checkout would cut the work. An unreadable list refuses too.
+fn idle(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire, id: &str) -> Result<(), String> {
+    match policy.agents_op.as_deref().map(|agents_op| agent_busy(h, table, req, runner, depth, agents_op, id)) {
+        None | Some(Ok(false)) => Ok(()),
+        Some(Ok(true)) => Err(defaults::render("harness.err_retire_working", &[("id", &id)])),
+        Some(Err(())) => Err(unread(id, "harness.retire_what_agents")),
     }
-    let head_ref = git(runner, req.env, &path, "harness.retire_git_head_ref").ok_or_else(refused)?;
-    let dynamic = |key: &str, values: &[(&str, &str)]| {
-        let args = defaults::list(key).into_iter().map(|v| values.iter().fold(v.to_string(), |s, (k, v)| s.replace(k, v))).collect();
-        git_args(runner, req.env, &path, args)
-    };
-    let remote = dynamic("harness.retire_git_remote", &[("{ref}", head_ref.trim())]).ok_or_else(refused)?;
-    let fields: Vec<_> = remote.split_whitespace().collect();
-    let mut parts = fields.into_iter();
-    let (Some(remote), Some(remote_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(refused()) };
-    if remote == defaults::text("harness.retire_local_remote") || !remote_ref.starts_with(defaults::text("harness.retire_branch_prefix")) {
-        return Err(refused());
+}
+
+pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire) -> Result<Retirement, String> {
+    let Target { id, identity, path, found } = look(h, table, req, runner, depth, policy)?;
+    let marker_dir = detect::expand(req.env, &policy.marker_dir).ok_or_else(|| unread(&id, "harness.retire_what_marker"))?;
+    let save_dir = detect::expand(req.env, &policy.save_dir).ok_or_else(|| unread(&id, "harness.retire_what_marker"))?;
+    let key = super::load::sha256_hex(identity.as_bytes());
+    let root = PathBuf::from(&path);
+    let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let short: String = key.chars().take(defaults::num("harness.retire_save_key_chars") as usize).collect();
+    let folder = save_dir.join(defaults::render("harness.retire_save_name", &[("name", &name), ("key", &short), ("at", &crate::health::now_ms())]));
+    let failed = |e: &dyn std::fmt::Display| defaults::render("harness.err_retire_save", &[("id", &id), ("detail", e)]);
+    if folder.exists() {
+        return Err(failed(&folder.display()));
     }
-    let advertised = dynamic("harness.retire_git_advertised", &[("{remote}", remote), ("{ref}", remote_ref)]).ok_or_else(refused)?;
-    let advertised: Vec<_> = advertised.split_whitespace().collect();
-    let mut parts = advertised.into_iter();
-    let (Some(advertised_oid), Some(advertised_ref), None) = (parts.next(), parts.next(), parts.next()) else { return Err(refused()) };
-    let cached = git(runner, req.env, &path, "harness.retire_git_cached").ok_or_else(refused)?;
-    if advertised_ref != remote_ref || advertised_oid != cached.trim() {
-        return Err(refused());
-    }
-    let marker_dir = detect::expand(req.env, &policy.marker_dir).ok_or_else(refused)?;
-    let marker = marker_dir.join(format!("{}{}", super::load::sha256_hex(identity.as_bytes()), defaults::text("harness.retire_marker_suffix")));
-    Ok(Retirement {
+    // from here on a refusal drops `out`, which deletes this attempt's copies
+    let out = Retirement {
         selector: format!("{}{}", policy.selector_prefix, identity),
-        marker,
-        evidence: json!({"id":id,"identity":identity,"path":path,"head":head.trim(),"upstream":upstream.trim()}),
-    })
-}
-
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retirement_git_probes_protect_ignored_files_and_recursive_submodule_contents() {
-        crate::defaults::init().unwrap();
-        let home = crate::testtmp::path(format!("retire-git-{}", std::process::id()));
-        let repo = home.join("repo");
-        let seed = home.join("seed");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(&seed).unwrap();
-        let env = EnvMap::from([
-            ("HOME".into(), home.display().to_string()),
-            ("PATH".into(), "/usr/bin:/bin:/usr/local/bin".into()),
-            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-            ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
-        ]);
-        let command = |cwd: &Path, args: &[&str]| {
-            let out = std::process::Command::new("git").current_dir(cwd).env_clear().envs(&env).args(args).output().unwrap();
-            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        };
-        for dir in [&repo, &seed] {
-            command(dir, &["init", "-q"]);
-            command(dir, &["config", "user.name", "Fixture"]);
-            command(dir, &["config", "user.email", "fixture@example.invalid"]);
-            std::fs::write(dir.join(".gitignore"), "*.local\n").unwrap();
-            command(dir, &["add", ".gitignore"]);
-            command(dir, &["commit", "-qm", "fixture"]);
-        }
-        command(&repo, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", seed.to_str().unwrap(), "nested/module"]);
-        command(&repo, &["commit", "-qam", "submodule"]);
-        let runner = super::super::runner::System::configured();
-        let path = repo.to_str().unwrap();
-        let ignored = || git_args(&runner, &env, path, ignored_args()).unwrap();
-        assert_eq!(ignored(), "");
-        assert_eq!(git(&runner, &env, path, "harness.retire_git_submodules").unwrap(), "");
-        std::fs::create_dir_all(repo.join("nested/ignored.local")).unwrap();
-        std::fs::write(repo.join("nested/ignored.local/content"), "preserve me").unwrap();
-        assert!(!ignored().is_empty());
-        std::fs::remove_dir_all(repo.join("nested/ignored.local")).unwrap();
-        std::fs::write(repo.join(".gitignore"), "*.local\ntarget/\nnode_modules/\n").unwrap();
-        command(&repo, &["commit", "-qam", "ignore build output"]);
-        for dir in ["target/debug/deps", "web/node_modules/pkg"] {
-            std::fs::create_dir_all(repo.join(dir)).unwrap();
-            std::fs::write(repo.join(dir).join("artifact"), "regenerable").unwrap();
-        }
-        assert_eq!(ignored(), "", "regenerable build output alone never keeps a checkout");
-        std::fs::write(repo.join("web/keep.local"), "preserve me").unwrap();
-        assert_eq!(ignored(), "web/keep.local\n");
-        std::fs::remove_file(repo.join("web/keep.local")).unwrap();
-        std::fs::create_dir_all(repo.join("nested/ignored.local")).unwrap();
-        std::fs::write(repo.join("nested/ignored.local/content"), "preserve me").unwrap();
-        assert!(!ignored().is_empty());
-        std::fs::write(repo.join("nested/module/ignored.local"), "preserve ignored submodule content").unwrap();
-        assert!(!git(&runner, &env, path, "harness.retire_git_submodules").unwrap().is_empty());
-        std::fs::write(repo.join("nested/module/.gitignore"), "changed tracked submodule file\n").unwrap();
-        assert!(!git(&runner, &env, path, "harness.retire_git_status").unwrap().is_empty());
+        marker: marker_dir.join(format!("{key}{}", defaults::text("harness.retire_marker_suffix"))),
+        evidence: json!({"id":id,"identity":identity,"path":path,"head":found.head,"folder":folder,"saved":found.keep.len()}),
+        id: id.clone(),
+        root: root.clone(),
+        saved: found.keep.len(),
+        folder,
+        found,
+        aside: save::Aside::default(),
+        settled: false,
+    };
+    let files = out.folder.join(defaults::text("harness.retire_save_files"));
+    save::copy_all(&root, &files, &out.found.keep).map_err(|e| failed(&e))?;
+    // the second look: the agent is still idle, and the checkout is the one that was copied
+    idle(h, table, req, runner, depth, policy, &id)?;
+    let again = probe::inspect(&Git { runner, env: req.env, cwd: &path, pre: Vec::new() }, &id, &path)?;
+    if again != out.found || !save::verified(&root, &files, &again.keep).map_err(|e| failed(&e))? {
+        return Err(defaults::render("harness.err_retire_changed", &[("id", &id)]));
     }
+    Ok(out)
 }
+
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[cfg(test)]
+mod tests;

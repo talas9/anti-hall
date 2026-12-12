@@ -452,6 +452,20 @@ mod tests {
         assert_eq!(other[0]["kind"], "consuming_read");
         // #1260: no agent role may interrupt, the Primary included (command.hostcmd_interrupt_roles ships empty until #1141/#1173 land: a child that
         // cd's into the main checkout resolves as Primary). terminal send --interrupt is a full destructive block; the other two are the gated kind.
+        // #1444: the raw removal carries its workspace, in the form the close takes, so the block's command can be run as it is written
+        let removals = [
+            ("orca worktree rm --worktree W1", "W1"),
+            ("orca worktree rm --worktree=id:r-1::/w/a --force", "path:/w/a"),
+            ("orca worktree rm --worktree 'r-1::/w/a b'", "'path:/w/a b'"),
+            ("orca worktree rm --worktree path:/w/a", "path:/w/a"),
+            ("orca worktree rm --worktree $W", ""),
+            ("orca worktree rm", ""),
+        ];
+        let cmds: Vec<&str> = removals.iter().map(|(c, _)| *c).collect();
+        let named = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards, "name": serving.name})).expect("answered");
+        for (i, (cmd, arg)) in removals.iter().enumerate() {
+            assert_eq!(named[i]["arg"], *arg, "{cmd}");
+        }
         let interrupts = [
             ("orca terminal send --terminal term_2 --text hi --interrupt", "destructive"),
             ("orca orchestration send --to dispatch:d1 --subject s --interrupt", "interrupt"),

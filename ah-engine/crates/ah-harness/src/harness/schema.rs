@@ -585,6 +585,9 @@ pub struct Op {
     /// Retire a clean, fully pushed child checkout at the owner's request and keep a separate audit marker.
     #[serde(default)]
     pub retire: Option<Retire>,
+    /// The guarded engine command a `workspace` verb must be run through instead of this op (`{id}`). None = the verb runs the op.
+    #[serde(default)]
+    pub route: Option<String>,
 }
 
 /// Configured host fields and state path for destructive retirement.
@@ -607,6 +610,20 @@ pub struct Retire {
     pub main_field: String,
     /// ah-owned directory of append-only instance audit markers.
     pub marker_dir: String,
+    /// ah-owned directory of the save folders: one per close, readable by the owner alone.
+    pub save_dir: String,
+    /// Read op listing every workspace of the host, its raw rows, and the fields the close order reads: the title, the branch and the time
+    /// of the last activity (epoch ms).
+    pub list_op: String,
+    /// Raw JSON path of those rows.
+    pub list_rows: String,
+    /// Title field.
+    pub title_field: String,
+    /// Last activity field.
+    pub activity_field: String,
+    /// Read op listing the agents of a workspace; a busy one (`harness.retire_busy_states`) refuses the removal. None = not checked.
+    #[serde(default)]
+    pub agents_op: Option<String>,
 }
 
 /// A read-only lookup supplying a write argument. Missing or ambiguous answers refuse the write.
