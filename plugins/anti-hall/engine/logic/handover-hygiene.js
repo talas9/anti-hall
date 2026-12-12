@@ -962,7 +962,7 @@ function opRecheck(payload) {
   var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = ah.cfgNum('auto_rotate.agent_wait_ms');
   var kinds = ah.cfg(host !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), scan = host !== null ? null : ah.transcript.agents(rec.transcript);
   var rows = (host !== null ? host : scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
-  var hold = rows.length > 0 ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
+  var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
   if (rec.pastClear !== true && hold > 0 && now - (typeof rec.writtenAt === 'number' ? rec.writtenAt : now) < hold) return out('wait', 'agents');
   var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
   if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role)) return out('wait', 'unwritten');

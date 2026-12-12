@@ -2055,11 +2055,15 @@ fn a_nested_handover_the_clear_accepted_is_resumed_from() {
     let h = e.own_handover();
     let rel = h.strip_prefix(&e.repo).unwrap().to_path_buf();
     let nested = e.repo.join("sub/inner").join(&rel);
-    std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
-    std::fs::rename(&h, &nested).unwrap();
+    let root = e.repo.join(".anti-hall/handovers");
+    let sub = e.repo.join("sub/inner/.anti-hall");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::rename(&root, sub.join("handovers")).unwrap();
+    assert!(nested.is_file());
     e.stop(Break::None);
     e.job(Break::None);
     assert_eq!(e.sends().len(), 1);
+    assert!(!root.exists());
     let marker_path = e.rot_dir().join(format!("marker-{ID}.json"));
     let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "SessionStart").into_iter().map(|x| x.id).collect();
     let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
@@ -2071,4 +2075,22 @@ fn a_nested_handover_the_clear_accepted_is_resumed_from() {
     assert!(out.contains("sub/inner"), "the nested handover is not injected: {out}");
     let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&marker_path).unwrap()).unwrap();
     assert!(after["consumedAt"].is_number(), "the marker stayed unconsumed: {after}");
+}
+
+#[test]
+fn monitors_before_an_agent_do_not_hide_it_from_the_idle_recheck() {
+    let e = Env::on("recheck-monitors", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let saved = e.dir.join("saved.md");
+    std::fs::rename(&h, &saved).unwrap();
+    let max = ah_engine::defaults::num("auto_rotate.recheck_tasks_max");
+    let mut tasks: Vec<_> = (0..max).map(|i| serde_json::json!({"id": format!("watch{i}"), "type": "monitor"})).collect();
+    tasks.push(serde_json::json!({"id": "worker", "type": "subagent"}));
+    e.stop_tasks(Break::None, false, Some(tasks.into()));
+    let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.recheck_path()).unwrap()).unwrap();
+    assert_eq!(rec["tasks"][0]["id"], "worker");
+    std::fs::rename(saved, h).unwrap();
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    assert!(!e.request_path().exists());
 }

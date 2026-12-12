@@ -188,7 +188,6 @@ function decide(p) {
   var rr = ho.repoRoot(cwd);
   if (rr === null) { ah.unable('handover-resume:repo_unsure'); rr = cwd; } // a checkout the host cannot classify is read as the directory itself
   var root = ah.path.join(rr, hrC('codex_handover.handovers_dir'));
-  if (!ah.fs.isDir(root)) return compactOrClear ? hrNegative(event) : 'allow';
   var rawSid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
   var want = rawSid ? ho.sanitize(rawSid) : '';
   var now = ah.clock.now(), maxAge = ah.cfgNum('codex_handover.resume_max_age_ms');

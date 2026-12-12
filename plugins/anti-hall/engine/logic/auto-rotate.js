@@ -157,10 +157,13 @@ function arStopOrder(sid, tag, latch, tasks, late) {
 }
 
 // The host's list of background work as the recheck record keeps it (null: the host did not say): per row only what the hold and the new
-// context's note need, at most auto_rotate.recheck_tasks_max rows (the rest only count: a later row of the same kind holds just as long).
-function arTaskEvidence(tasks) {
+// context's note need, at most auto_rotate.recheck_tasks_max rows after excluding watches.
+function arTaskEvidence(rec, tasks) {
   if (tasks === null) return null;
+  var kinds = arC('auto_rotate.task_watch_types');
+  tasks = tasks.filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var keep = ['id', 'type', 'taskType', 'shellKind'].concat(arC('auto_rotate.agent_keys')), max = ah.cfgNum('auto_rotate.recheck_tasks_max'), cap = ah.cfgNum('auto_rotate.agent_text_max');
+  rec.tasksTruncated = tasks.length > max;
   return tasks.slice(0, max).map(function (r) {
     var o = {};
     keep.forEach(function (k) { if (typeof r[k] === 'string') o[k] = r[k].slice(0, cap); });
@@ -177,7 +180,8 @@ function arRecheck(p, id, latch, tp, why, result, cfg, tasks) {
   if (id === null || !ah.settings.bool('auto_rotate.set_recheck')) return;
   // a record needs the time of the order too (the job only looks at records that hold both times): a Stop whose order never fired leaves none
   if (typeof latch.firedAt !== 'number' || !isFinite(latch.firedAt)) return;
-  var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null, tasks: arTaskEvidence(tasks) };
+  var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null };
+  rec.tasks = arTaskEvidence(rec, tasks);
   try { ah.state.writeAtomic(cb.rotFile('auto_rotate.recheck_prefix', id), JSON.stringify(rec)); } catch (e) { ah.unable('auto-rotate:recheck_write'); }
 }
 

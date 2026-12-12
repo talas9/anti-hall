@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	43911	b2cb1382de47812238013d7a79bb9ffaa0d8add98cadbba94a495b32bbefa9fa
+auto_rotate.toml	44180	db85ebb290fa448ffbd71c93e358520f42bdcc284e4d05c58043cdc5ab8bed09
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -208,8 +208,12 @@ doc = "File name start of a chat's recheck record (`<prefix><chat id><ext>` unde
 value = "recheck-"
 
 [auto_rotate.recheck_state_file]
-doc = "The job's own notes on the recheck records (under auto_rotate.dir): per chat, when it was last looked at and which record (by its write time) ended and why. The records themselves are never edited by the job."
+doc = "Legacy shared notes on the recheck records (under auto_rotate.dir): per chat, when it was last looked at and which record (by its write time) ended and why. The records themselves are never edited by the job."
 value = "recheck-state.json"
+
+[auto_rotate.recheck_note_prefix]
+doc = "File name prefix for one chat's idle recheck note. Each new note supersedes the chat's entry in the shared notes file."
+value = "note-"
 
 [auto_rotate.recheck_interval_ms]
 doc = "How often the idle recheck looks at one chat's record."
@@ -242,7 +246,7 @@ doc = "The refusal of `handovers recheck` when it is not called by the scheduler
 value = "handovers recheck is run by the scheduler job alone; the job looks at idle chats by itself."
 
 [auto_rotate.recheck_tasks_max]
-doc = "The most rows of the host's list of background work a recheck record keeps (each cut to auto_rotate.agent_text_max characters per field): the recheck holds on them as the Stop check does."
+doc = "The most rows a recheck record keeps after excluding watches and monitors (each cut to auto_rotate.agent_text_max characters per field): a truncated list holds the clear for the agent wait."
 value = 20
 min = 1
 
@@ -293,7 +297,7 @@ doc = "The reason words a recheck record carries (why the Stop check did or did 
 value = { stale = "stale", in_flight = "in_flight", asked = "asked" }
 
 [auto_rotate.recheck_ends]
-doc = "The reason words of an ended recheck record (kept in auto_rotate.recheck_state_file): cleared (the chat was cleared for this order), turn (the session ran a turn since, whose Stop decides again), moved (the chat row changed since), aged (auto_rotate.recheck_max_age_ms), given_up (the clear was given up for this order), gone (no such chat), invalid (the record could not be used)."
+doc = "The reason words of an ended recheck record (kept in the chat's recheck note): cleared (the chat was cleared for this order), turn (the session ran a turn since, whose Stop decides again), moved (the chat row changed since), aged (auto_rotate.recheck_max_age_ms), given_up (the clear was given up for this order), gone (no such chat), invalid (the record could not be used)."
 value = { cleared = "cleared", turn = "turn", moved = "moved", aged = "aged", given_up = "given_up", gone = "gone", invalid = "invalid" }
 
 [auto_rotate.ended_marks]
@@ -590,7 +594,7 @@ unit = "bytes"
 min = 1024
 
 [auto_rotate.request_ttl_ms]
-doc = "A request not handled this long after it was due is never sent (it is recorded as expired), so a late job never clears a session that moved on."
+doc = "A request not handled this long after it was due is never sent (it is recorded as expired), so a late job never clears a session that moved on. For an unsettled handover the same limit runs from the original request, regardless of retries."
 value = 300000
 unit = "ms"
 min = 1000

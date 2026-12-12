@@ -125,7 +125,11 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck: Recheck, verify_ms:
         if (now_ms as f64) < due {
             continue;
         }
-        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
+        let mut done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
+        // Retry delays move notBefore, but cannot renew an incomplete handover indefinitely.
+        if done.outcome == outcome("unsettled") && (now_ms as f64) - at >= defaults::num("auto_rotate.request_ttl_ms") as f64 {
+            done.outcome = outcome("expired");
+        }
         // a full hour, or a handover still being written, waits for its turn and costs no attempt: the request stands
         if (done.outcome == outcome("skipped_cap") || done.outcome == outcome("unsettled")) && reschedule(&path, at, now_ms, false) {
             out.push(done);
@@ -312,7 +316,8 @@ fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<D
         let Some(m) = read_object(&path).filter(|m| reply_due(Some(m), now_ms)) else { continue };
         let poked = m.get("pokedAt").and_then(Value::as_u64).unwrap_or(0);
         let list = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(&id, base_env), None, Caller::Agent);
-        if !list.call.ok {
+        let row = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id.as_str()));
+        if !list.call.ok || (list.truncated && row.is_none()) {
             // the chat's state is unknown: no verdict either way. The next look waits `auto_rotate.reply_list_backoff_ms`, and a list that
             // still fails `auto_rotate.reply_unknown_after_ms` after the prompt ends the watch as unknown: no notice, no second prompt
             let mut marker = Value::Object(m);
@@ -322,10 +327,6 @@ fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<D
             continue;
         }
         let aged = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms");
-        let row = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id.as_str()));
-        if row.is_none() && list.truncated {
-            continue; // a list the host cut short proves no absence
-        }
         let (key, mark) = match row {
             Some(r) => {
                 let idle = defaults::list("auto_rotate.idle_states").contains(&r.get("state").and_then(Value::as_str).unwrap_or_default());
@@ -436,7 +437,7 @@ fn handle(
     if req.get("cancelledAt").and_then(Value::as_f64).is_some_and(|c| c.is_finite()) {
         return done("cancelled", String::new());
     }
-    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
+    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_none_or(|m| m > at + slack) {
         return done("cancelled", String::new());
     }
     // the per-hour cap again, at send time (a failed attempt counts too): the Stop check's count may be stale by now
@@ -503,7 +504,7 @@ fn handle(
         return done("marker_failed", defaults::text("auto_rotate.msg_handled_unwritten").to_string());
     }
     // the transcript again, just before the send: a turn that began since the first check abandons the request (nothing is sent)
-    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + slack) {
+    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_none_or(|m| m > at + slack) {
         set(&mut marker, "status", json!(status("failed")));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("cancelled", String::new());

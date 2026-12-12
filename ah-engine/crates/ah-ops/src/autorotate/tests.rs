@@ -49,6 +49,7 @@ case "$1 $2" in
       cut) echo '{{"ok":true,"result":{{"agents":[],"truncated":true}}}}';;
       terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
       working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
+      vanish) mv "$d/quiet.jsonl" "$d/moved.jsonl"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
       touch) touch "$(cat "$d/transcript")"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
       replied) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","lastAssistantMessage":"on it","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       moved) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
@@ -84,15 +85,17 @@ esac
         // complete by the Stop check's rule and quiet for a minute: the job sends only from such a file
         std::fs::write(&handover, format!("# handover\n{}\n## Next action\ngo on with the next step\n", "what was done and what is open\n".repeat(10))).unwrap();
         age(&handover, 60_000);
+        let transcript = self.dir.join("quiet.jsonl");
+        std::fs::File::create(&transcript).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(requested_at)).unwrap();
         let req =
-            json!({"chatId": ID, "sessionId": "s1", "handover": handover, "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
+            json!({"chatId": ID, "sessionId": "s1", "handover": handover, "transcript": self.dir.join("quiet.jsonl"), "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
         std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
     }
 
     /// The request again (a new one, as a later Stop writes it) for the handover at `handover`.
     fn request_for(&self, handover: &Path) {
         let dir = dir_of(&self.home);
-        let req = json!({"chatId": ID, "sessionId": "s1", "handover": handover, "cwd": self.dir, "pct": 96, "requestedAt": NOW - 1000, "notBefore": NOW - 1000});
+        let req = json!({"chatId": ID, "sessionId": "s1", "handover": handover, "transcript": self.dir.join("quiet.jsonl"), "cwd": self.dir, "pct": 96, "requestedAt": NOW - 1000, "notBefore": NOW - 1000});
         std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
         std::fs::remove_file(dir.join(defaults::text("auto_rotate.handled_file"))).ok();
     }
@@ -319,6 +322,20 @@ fn request_with_transcript(f: &Fixture, requested_at: u64, transcript: &Path) {
     let mut req: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     req["transcript"] = json!(transcript);
     std::fs::write(path, req.to_string()).unwrap();
+}
+
+#[test]
+fn a_missing_transcript_cancels_at_either_check() {
+    for mode in ["done", "vanish"] {
+        let f = Fixture::new(&format!("missing-{mode}"), mode);
+        f.request(NOW - 1000);
+        if mode == "done" {
+            std::fs::rename(f.dir.join("quiet.jsonl"), f.dir.join("moved.jsonl")).unwrap();
+        }
+        assert_eq!(f.run(NOW, true)[0].outcome, outcome("cancelled"));
+        assert!(f.sends().is_empty());
+        assert_eq!(list_calls(&f), usize::from(mode == "vanish"));
+    }
 }
 
 #[test]
@@ -550,8 +567,17 @@ fn list_calls(f: &Fixture) -> usize {
 /// A chat list that keeps failing after the resume prompt is looked at once per backoff, then ends as unknown: no notice, no second prompt.
 #[test]
 fn a_chat_list_that_keeps_failing_backs_off_then_ends_as_unknown() {
-    let f = resumed_prompt("resume-listfail-forever");
-    std::fs::write(f.dir.join("mode"), "listfail").unwrap();
+    check_reply_backoff("listfail");
+}
+
+#[test]
+fn a_truncated_reply_list_backs_off_then_ends_as_unknown() {
+    check_reply_backoff("cut");
+}
+
+fn check_reply_backoff(mode: &str) {
+    let f = resumed_prompt(&format!("resume-{mode}-forever"));
+    std::fs::write(f.dir.join("mode"), mode).unwrap();
     let before = list_calls(&f);
     let backoff = defaults::num("auto_rotate.reply_list_backoff_ms");
     assert!(f.run(LATE, true).is_empty());
@@ -657,4 +683,41 @@ fn recheck_records_need_both_times_and_the_notes_stay_bounded() {
     let _ = recheck::recheck(&dir, NOW, &f.base_env(), &Map::new(), true);
     let kept = read_object(&path).expect("the notes file must stay readable");
     assert!(kept.keys().all(|k| !k.starts_with("chat-gone")), "{:?}", kept.keys().take(3).collect::<Vec<_>>());
+}
+
+#[test]
+fn many_live_ended_records_stay_ended() {
+    let f = Fixture::new("many-ended", "done");
+    let dir = dir_of(&f.home);
+    std::fs::create_dir_all(&dir).unwrap();
+    let tr = f.dir.join("changed.jsonl");
+    std::fs::write(&tr, "{}").unwrap();
+    let rec = json!({"writtenAt": NOW, "orderedAt": NOW - 1000, "transcript": tr}).to_string();
+    for i in 0..1000 {
+        std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", &format!("chat-ended-{i}"))), &rec).unwrap();
+    }
+    assert!(recheck::due(&dir, NOW));
+    recheck::recheck(&dir, NOW, &f.base_env(), &Map::new(), true);
+    assert!(!recheck::due(&dir, NOW + defaults::num("auto_rotate.recheck_interval_ms")));
+}
+
+#[test]
+fn an_incomplete_handover_stops_blocking_recheck() {
+    let f = Fixture::new("incomplete-timeout", "done");
+    f.request(NOW);
+    let h = f.dir.join("HANDOVER.md");
+    std::fs::write(&h, "# unfinished").unwrap();
+    age(&h, 60_000);
+    let step = defaults::num("auto_rotate.retry_ms");
+    let limit = defaults::num("auto_rotate.request_ttl_ms");
+    for i in 0..limit.div_ceil(step) {
+        assert_eq!(f.run(NOW + i * step, true)[0].outcome, outcome("unsettled"));
+    }
+    let end = NOW + limit.div_ceil(step) * step;
+    assert_eq!(f.run(end, true)[0].outcome, outcome("expired"));
+    assert!(f.run(end + step, true).is_empty());
+    assert!(f.sends().is_empty() && f.marker().is_none());
+    let dir = dir_of(&f.home);
+    let handled = read_object(&dir.join(defaults::text("auto_rotate.handled_file"))).unwrap();
+    assert_eq!(handled[ID], json!(NOW as f64));
 }
