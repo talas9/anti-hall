@@ -4,8 +4,9 @@
 // `auto_rotate` scheduler job clears the session's own chat after autoRotate.delayMs, once it re-reads the chat as idle, then sends the
 // prompt that starts the new context, and handover-resume points that at the handover.
 // Open tasks never hold the clear: they are in the handover. Agents still running hold it for auto_rotate.agent_wait_ms at most (their
-// result starts a turn, and that turn's Stop asks again); past it they are named to the new context. A session the engine cannot clear
-// (a terminal, Codex, auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
+// result starts a turn, and that turn's Stop asks again); past it they are named to the new context. Orca refuses to clear a chat with any
+// background work, so a Stop that finds some orders the session to stop it, by name, a bounded number of times (arStopOrder).
+// A session the engine cannot clear (a terminal, Codex, auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
 // can clear got the finish order (cb.freshness). Every decline of a session at its point is counted and kept for `doctor` (cb.declined).
 // Keys and texts: auto_rotate.toml (auto_rotate.*).
 'use strict';
@@ -97,8 +98,9 @@ function decide(p) {
   if (arHeadless(lines)) return 'allow';
   // the gate distrusted the stored reading (near-miss band or older than the transcript): arRequest measures from the transcript
   var wrote = arRequest(gate.fromTranscript === true ? Object.assign({}, p, { ar_from_transcript: true }) : p, tp, lines);
-  if (wrote === false) { var own = cb.codexPayload(p) ? null : cb.ownChat(); if (own !== null) arCancel(own, ah.clock.now()); }
-  return 'allow';
+  var order = wrote !== null && typeof wrote === 'object';
+  if (wrote === false || order) { var own = cb.codexPayload(p) ? null : cb.ownChat(); if (own !== null) arCancel(own, ah.clock.now()); }
+  return order ? wrote : 'allow';
 }
 
 // Whether a transcript tail names an entrypoint other than the chat surface's own (auto_rotate.chat_entrypoint): a headless child, the SDK
@@ -125,7 +127,37 @@ function arChildFinish(tag) {
   cb.writeLatch(tag, Object.assign({}, latch, { childFinishAt: ah.clock.now() }));
 }
 
-// True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop.
+// The session's running background work as the host lists it (the Stop payload's own field), or null where it does not say.
+function arTasks(p) {
+  var rows = p[arC('stop_channel.pending_field')];
+  return Array.isArray(rows) ? rows.filter(function (r) { return r && typeof r === 'object' && typeof r.id === 'string' && r.id !== ''; }) : null;
+}
+
+// The order to stop that work before the clear, or null. Once for each piece of work, once more for agents that outlast their hold
+// (`late`), and auto_rotate.stop_orders_max times in all per handover order; the latch keeps the count, and an order whose count could not
+// be kept is never sent.
+function arStopOrder(sid, tag, latch, tasks, late) {
+  if (tasks === null || tasks.length === 0) return null;
+  var was = latch.stopOrders && typeof latch.stopOrders === 'object' && Array.isArray(latch.stopOrders.ids) ? latch.stopOrders : { n: 0, ids: [], late: false };
+  var ids = tasks.map(function (r) { return r.id; }), fresh = ids.some(function (id) { return was.ids.indexOf(id) < 0; });
+  if (!(was.n < ah.cfgNum('auto_rotate.stop_orders_max')) || (!fresh && !(late && was.late !== true))) return null;
+  var next = { n: was.n + 1, ids: was.ids.concat(ids.filter(function (id) { return was.ids.indexOf(id) < 0; })), late: late || was.late === true };
+  cb.writeLatch(tag, Object.assign({}, latch, { stopOrders: next }));
+  var kept = cb.readLatch(tag).stopOrders;
+  if (!kept || kept.n !== next.n) return null;
+  cb.declined('stop_ordered');
+  var max = ah.cfgNum('auto_rotate.stop_order_list_max'), names = tasks.slice(0, max).map(function (r) { return text.clean(arAgent(r)); });
+  if (tasks.length > max) names.push(text.render(arC('auto_rotate.stop_order_more'), { n: tasks.length - max }));
+  var what = text.render(arC('auto_rotate.stop_order_what'), { tasks: names.join(arC('auto_rotate.stop_order_sep')) });
+  var reason = text.message('order', cb.c('ctxbudget.ah_guard'), {
+    what: what, why: arC('auto_rotate.stop_order_why'), instead: text.render(arC(late ? 'auto_rotate.stop_order_late' : 'auto_rotate.stop_order_instead'), { min: cb.waitMin() }),
+    details: what.length > ah.cfgNum('auto_rotate.stop_order_what_max'), // a list too long to show is in the session's details file
+  }, sid);
+  return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } };
+}
+
+// True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop, a verdict
+// when the session must first stop its own background work.
 function arRequest(p, tp, lines) {
   var cfg = cb.resolveEffective();
   if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no clear
@@ -148,16 +180,19 @@ function arRequest(p, tp, lines) {
   // given up for this order: its owner was told what to type, and asking again would only repeat that
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
   if (mark !== null && mark.gaveUpAt >= latch.firedAt) { cb.declined('gave_up'); return false; }
-  var kinds = arC('auto_rotate.watch_kinds'), running = ah.transcript.agents(tp), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
+  // the host's own list of background work decides where it is given; else the transcript is scanned for running agents
+  var tasks = arTasks(p), running = tasks !== null ? null : ah.transcript.agents(tp), kinds = arC(tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
   // a watch or a monitor never holds the clear: only agents whose result is still to come do
-  var rows = (running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
-  // they hold it for a short time counted from the first time it was asked for, as does a count that proves no absence or a spawn of the
-  // last minutes; at the latest rotation point nothing holds it
+  var rows = (tasks !== null ? tasks : running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
+  var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
+  var order = arStopOrder(p.session_id, tag, latch, tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
+  if (order !== null) return order;
+  // they hold it for a short time counted from the first time it was asked for, as does (only where the host gives no list) a count that
+  // proves no absence or a spawn of the last minutes; at the latest rotation point nothing holds it
   if (!cb.past(result, f.cfg, 'clearTokens')) {
     if (rows.length > 0) { hold = ah.cfgNum('auto_rotate.agent_wait_ms'); cb.declined('waiting_agents'); }
-    else if (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now)) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), ah.cfgNum('auto_rotate.agent_wait_ms'));
+    else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), ah.cfgNum('auto_rotate.agent_wait_ms'));
   }
-  var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
   return cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since);
 }
 

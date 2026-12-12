@@ -237,12 +237,22 @@ fn a_clear_that_keeps_failing_is_retried_then_given_up_in_sight_of_the_owner() {
     assert_eq!(f.sends().len() as u64, tries);
     assert!(f.prompts().len() == 1 && f.prompts()[0].contains("Type /clear in this chat's box"), "{:?}", f.prompts());
     assert!(f.marker().unwrap().contains_key("gaveUpAt"));
-    // a chat that works again on the second attempt is cleared
-    let g = Fixture::new("retry-works", "sendfail");
-    g.request(NOW - 1000);
-    g.run_cap(NOW, true, 9);
-    std::fs::write(g.dir.join("mode"), "done").unwrap();
-    assert_eq!(g.run_cap(NOW + step, true, 9)[0].outcome, outcome("sent"));
+    // a chat that works again on the second attempt is cleared, and so is one that was busy
+    for mode in ["sendfail", "working"] {
+        let g = Fixture::new(&format!("retry-works-{mode}"), mode);
+        g.request(NOW - 1000);
+        g.run_cap(NOW, true, 9);
+        std::fs::write(g.dir.join("mode"), "done").unwrap();
+        assert_eq!(g.run_cap(NOW + step, true, 9)[0].outcome, outcome("sent"), "{mode}");
+    }
+    // one that stays busy is given up the same way, and nothing was ever sent to clear it
+    let b = Fixture::new("retry-busy", "working");
+    b.request(NOW - 1000);
+    let seen: Vec<String> = (0..tries + 2).flat_map(|i| b.run_cap(NOW + i * step, true, 9)).map(|d| d.outcome).collect();
+    let mut want = vec![outcome("busy"); tries as usize];
+    want.push(outcome("gave_up"));
+    assert_eq!(seen, want);
+    assert!(b.sends().is_empty() && b.prompts().len() == 1 && b.marker().unwrap().contains_key("gaveUpAt"), "{:?}", b.prompts());
 }
 
 /// A request over the hourly limit waits and is sent once the hour has room, at no cost in attempts.

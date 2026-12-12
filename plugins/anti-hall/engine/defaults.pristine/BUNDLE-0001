@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	25963	1180ace158f46f98763b99a03775b54e570895cece4982eefd1df18414a9e938
+auto_rotate.toml	28160	b50627b4a8b32bd802c32ea807c2c2a0c80f4d8622524a011943547c4074204e
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -413,6 +413,49 @@ min = 1000
 doc = "The kinds of a running row (its taskType or shellKind, ah.transcript.agents) that are a watch, a monitor or a background command, not an agent: they never hold the clear and are not named to the new context."
 value = ["local_bash", "bash", "monitor"]
 
+[auto_rotate.task_watch_types]
+doc = "The same for the types of the host's own list of running background work (the Stop payload field stop_channel.pending_field); every other type there (subagent, workflow, teammate) is an agent."
+value = ["shell", "monitor"]
+
+[auto_rotate.stop_orders_max]
+doc = "How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast auto_rotate.agent_wait_ms. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes)."
+value = 2
+min = 0
+
+[auto_rotate.stop_order_list_max]
+doc = "How many pieces of work that order names."
+value = 8
+min = 1
+
+[auto_rotate.stop_order_sep]
+doc = "What joins them."
+value = "; "
+
+[auto_rotate.stop_order_more]
+doc = "The end of the list when there are more. Placeholder: {n}."
+value = "{n} more"
+
+[auto_rotate.stop_order_what]
+doc = "What that order says is wrong. Placeholder: {tasks} (id and description of each)."
+value = "still running, so the chat cannot be cleared: {tasks}."
+
+[auto_rotate.stop_order_what_max]
+doc = "A longer claim is cut in the visible message, so the whole of it is saved in the details file the message then names."
+value = 100
+min = 20
+
+[auto_rotate.stop_order_why]
+doc = "Why, in the details file."
+value = "The handover is saved, and Orca refuses to clear a chat while its background work runs."
+
+[auto_rotate.stop_order_instead]
+doc = "What the session does, at most 115 characters (a longer action is shown only in the details file). Placeholder: {min} (auto_rotate.agent_wait_ms in minutes)."
+value = "TaskStop them, list each in the handover (what, how to restart), end your turn; an agent may finish within {min} min."
+
+[auto_rotate.stop_order_late]
+doc = "The same once the agents have had their time."
+value = "TaskStop them all, agents too, list each in the handover (what, how to restart), then end your turn."
+
 [auto_rotate.agent_keys]
 doc = "The fields of a running agent's row (ah.transcript.agents) the new context is told."
 value = ["id", "description"]
@@ -424,7 +467,7 @@ min = 20
 
 [auto_rotate.retry_outcomes]
 doc = "The outcome keys after which the clear is asked again (an unconfirmed send always is), unless a turn ran since."
-value = ["send_failed", "list_failed", "marker_failed"]
+value = ["send_failed", "list_failed", "marker_failed", "busy"]
 
 [auto_rotate.max_attempts]
 doc = "How many times a clear, or the prompt that starts the new context, is tried in all before it is given up and shown to the owner. Orca refuses a clear while the chat or its child work runs, so this is also how long that may take (times auto_rotate.retry_ms)."
@@ -497,7 +540,7 @@ value = "auto_rotate_total"
 
 [auto_rotate.outcomes]
 doc = "The outcome words of the ledger, the metric label and the event log."
-value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resume_sent = "resume_sent", resumed = "resumed", resume_failed = "resume_failed", gave_up = "gave_up", child_finish = "child_finish" }
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resume_sent = "resume_sent", resumed = "resumed", resume_failed = "resume_failed", gave_up = "gave_up", child_finish = "child_finish", stop_ordered = "stop_ordered" }
 
 [auto_rotate.near_miss_metric]
 doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
@@ -565,7 +608,7 @@ min = 20
 
 [auto_rotate.summary]
 doc = "One-line description of the auto-rotate check in the generated reference."
-value = "Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a clear of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); a session the engine cannot clear gets its handover noted for the owner's own /clear. Blocks nothing."
+value = "Stop: when a session is at its context point and its own handover is saved and current, writes the request that the auto_rotate job turns into a clear of the session's own Orca chat (open tasks never hold it, running agents hold it for a bounded time); while the session still has background work of its own, orders it, a bounded number of times, to stop that first; a session the engine cannot clear gets its handover noted for the owner's own /clear."
 
 [auto_rotate.doctor_label]
 doc = "Doctor line label of the auto-rotate state."
@@ -630,7 +673,7 @@ doc = "Stops under the auto-rotate threshold but within auto_rotate.near_miss_pc
 value = { kind = "counter", unit = "stops", labels = [] }
 
 [metric.auto_rotate_total]
-doc = "Auto-rotate steps (T-321, GH #1442), by outcome: requested (the Stop check wrote a request), skipped_stale (no current handover), skipped_surface (the engine cannot clear this session), waiting_agents, skipped_cap (over the hourly limit, waits), sent, send_failed, busy, gone, not_chat, expired, in_doubt, verified, unverified, gave_up (no attempt left), resume_sent (the prompt that starts the new context went out), resumed (the new context replied), resume_failed (the prompt was refused, or no reply came), child_finish."
+doc = "Auto-rotate steps (T-321, GH #1442), by outcome: requested (the Stop check wrote a request), skipped_stale (no current handover), skipped_surface (the engine cannot clear this session), waiting_agents, stop_ordered (the session was told to stop its own background work first), skipped_cap (over the hourly limit, waits), sent, send_failed, busy, gone, not_chat, expired, in_doubt, verified, unverified, gave_up (no attempt left), resume_sent (the prompt that starts the new context went out), resumed (the new context replied), resume_failed (the prompt was refused, or no reply came), child_finish."
 value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 
 |AH-END

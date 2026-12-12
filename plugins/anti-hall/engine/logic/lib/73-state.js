@@ -839,9 +839,14 @@ var cb = {
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
     var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat && cb.canClear(p) ? cb.c('ctxbudget.ah_fire_end_chat') : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: cb.r('ctxbudget.ah_fire_step1', { skill: w.skill, file: file }) + end });
+    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn() }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var full = cb.r('ctxbudget.ah_fire_step1', { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
+    // the details file is the session's own: it names its handover path
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: chat ? cb.c('ctxbudget.ah_brief_chat') : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
+  // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
+  stopOwn: function () { return cb.r('ctxbudget.ah_stop_own', { min: cb.waitMin() }); },
+  waitMin: function () { return Math.round(cb.n('auto_rotate.agent_wait_ms') / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
   // The one line the owner gets where nothing can send the clear: the handover and the command to type.
   // In an Orca chat nothing runs after it until the next message, so its line says what to send.
   clearLine: function (p, hp) { return cb.r(cb.orcaChat(p) ? 'ctxbudget.ah_new_chat_line' : 'ctxbudget.ah_clear_line', { path: hp || cb.c('ctxbudget.ah_suffix_no_path'), clear: cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude') }); },

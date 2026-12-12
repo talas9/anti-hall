@@ -283,6 +283,11 @@ esac
     }
 
     fn stop_with(&self, brk: Break, hook_active: bool) {
+        self.stop_tasks(brk, hook_active, None);
+    }
+
+    /// The same with the host's own list of running background work; the answer's stdout.
+    fn stop_tasks(&self, brk: Break, hook_active: bool, tasks: Option<serde_json::Value>) -> String {
         let ids: Vec<String> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| x.id).collect();
         let m: serde_json::Map<String, serde_json::Value> = ids.iter().map(|id| (id.clone(), "true".into())).collect();
         let map = self.dir.join("stop-map.json");
@@ -291,10 +296,14 @@ esac
         if self.codex() {
             payload["turn_id"] = "turn-1".into();
         }
+        if let Some(t) = tasks {
+            payload["background_tasks"] = t;
+        }
         let payload = payload.to_string();
         let c = self.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], brk);
-        let (code, _, err) = self.run(c, &payload);
+        let (code, out, err) = self.run(c, &payload);
         assert_eq!(code, 0, "{err}");
+        out
     }
 
     fn request_path(&self) -> PathBuf {
@@ -692,6 +701,38 @@ fn every_step_comes_before_the_real_compaction() {
     let own = serde_json::json!({"file_path": dir.join(format!("2026-12-12/{SID}/HANDOVER.md")), "content": "x"});
     assert!(!call(407_000, "Write", own).1.contains("is refused"), "its handover can always be written");
     e.assert_no_script_error();
+}
+
+/// GH #1442: Orca refuses to clear a chat with background work, so a Stop with some orders the session to stop it, by name, and writes no
+/// request; the same work is named once, agents once more after their hold, never more than twice. The host's empty list ends every doubt
+/// of the transcript scan: no hold.
+#[test]
+fn own_background_work_is_ordered_to_stop_before_the_clear() {
+    let req = |e: &Env| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("a request")).unwrap() };
+    let wait = |r: &serde_json::Value| r["notBefore"].as_u64().unwrap() - r["requestedAt"].as_u64().unwrap();
+    let shell = serde_json::json!({"id": "bg1", "type": "shell", "status": "running", "description": "Wait for the build", "command": "x"});
+    let agent = serde_json::json!({"id": "ag1", "type": "subagent", "status": "running", "description": "Review it"});
+    let e = Env::new("own-work", Break::None);
+    let out = e.stop_tasks(Break::None, true, Some(serde_json::json!([shell])));
+    assert!(out.contains("\"block\"") && out.contains("bg1 Wait for the build") && out.contains("TaskStop") && out.contains("within 2 min"), "{out}");
+    assert!(!e.request_path().exists(), "a request Orca would refuse");
+    let out = e.stop_tasks(Break::None, true, Some(serde_json::json!([shell])));
+    assert!(!out.contains("bg1"), "ordered twice: {out}");
+    assert!(wait(&req(&e)) == 15_000, "the job tries, and tries again");
+    e.assert_no_script_error();
+    let a = Env::new("own-agent", Break::None);
+    assert!(a.stop_tasks(Break::None, false, Some(serde_json::json!([agent]))).contains("ag1 Review it"));
+    assert!(!a.stop_tasks(Break::None, true, Some(serde_json::json!([agent]))).contains("ag1"));
+    let mut r = req(&a);
+    assert!(wait(&r) == 120_000 && r["running"] == serde_json::json!(["ag1 Review it"]), "{r}");
+    let latch: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(a.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).unwrap()).unwrap();
+    r["askedAt"] = latch["firedAt"].as_u64().unwrap().into(); // two minutes ago
+    std::fs::write(a.request_path(), r.to_string()).unwrap();
+    assert!(a.stop_tasks(Break::None, false, Some(serde_json::json!([agent]))).contains("agents too"), "past their hold");
+    assert!(!a.stop_tasks(Break::None, false, Some(serde_json::json!([agent, shell]))).contains("bg1"), "two orders are the most");
+    let n = Env::new("own-none", Break::AgentOutsideWindow);
+    assert!(!n.stop_tasks(Break::None, false, Some(serde_json::json!([]))).contains("block"));
+    assert_eq!(wait(&req(&n)), 15_000);
 }
 
 /// Between two Stops the request is renewed, the agents' hold counts from the first one, a monitor never holds, and past the hard stop a
