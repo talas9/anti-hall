@@ -201,13 +201,35 @@ function pwFreeGb(low) {
   return least;
 }
 
-// Whether `cmd` is a heavy command that the critical level acts on. A command of the large class (disk_watch.large_command_re: a release
-// build, a full Rust build, a clone, a worktree) always is. A small compile or check (disk_watch.light_command_re) is held back only when
-// the least free space has fallen under disk_watch.light_floor_gb (or cannot be read: unknown is held back). Any other match of
-// disk_watch.heavy_command_re keeps the critical floor as before.
+// The simple commands `cmd` executes, each as its program (path removed) followed by its first disk_watch.judge_words words, as one text:
+// heredoc bodies that are only text, quoted arguments and mail or note bodies are no commands; a wrapper (`nice`, `env X=1`, `taskpolicy`,
+// `sh -c "..."`, `eval`) is read through, as every other command guard reads it (laneWaste.commandsAll, roles.heredocSplit). null when the
+// command cannot be read exactly.
+function pwJudged(cmd) {
+  var hd = roles.heredocSplit(cmd), texts = [hd.text].concat(hd.runs), out = [], n = ah.cfgNum('disk_watch.judge_words');
+  for (var t = 0; t < texts.length; t++) {
+    var cs = laneWaste.commandsAll(texts[t], 0);
+    if (cs.overflow) return null;
+    for (var c = 0; c < cs.length; c++) out.push([shellScan.basename(cs[c].words[0])].concat(cs[c].words.slice(1, 1 + n)).join(' '));
+  }
+  return out;
+}
+
+// Whether `cmd` is a heavy command that the critical level acts on, judged on what it executes (pwJudged), never on text inside it. A
+// command of the large class (disk_watch.large_command_re: a release build, a full Rust build, a clone, a worktree) always is. A small
+// compile or check (disk_watch.light_command_re) is held back only when the least free space has fallen under disk_watch.light_floor_gb
+// (or cannot be read: unknown is held back). Any other match of disk_watch.heavy_command_re keeps the critical floor. An unreadable
+// command is judged as heavy.
 function pwHeavy(cmd, low) {
-  if (typeof cmd !== 'string' || !ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cmd)) return false;
-  if (ah.re.test(ah.cfg('disk_watch.large_command_re'), 'i', cmd) || !ah.re.test(ah.cfg('disk_watch.light_command_re'), 'i', cmd)) return true;
+  if (typeof cmd !== 'string') return false;
+  var cs = pwJudged(cmd), light = false;
+  if (cs === null) return ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cmd);
+  for (var i = 0; i < cs.length; i++) {
+    if (!ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cs[i])) continue;
+    if (ah.re.test(ah.cfg('disk_watch.large_command_re'), 'i', cs[i]) || !ah.re.test(ah.cfg('disk_watch.light_command_re'), 'i', cs[i])) return true;
+    light = true;
+  }
+  if (!light) return false;
   var free = pwFreeGb(low);
   return free === null || free < ah.cfgNum('disk_watch.light_floor_gb');
 }

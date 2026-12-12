@@ -81,7 +81,7 @@ test('an in-progress update with no owner is advice, not a refusal', () => {
 // ---- Stop hold: an owner that names another live session counts as owned ----
 function laneCtx(sessions, pids, over) {
   const cfg = {
-    'task_guard.lane_owner': true, 'task_guard.lane_owner_min': 3, 'task_guard.lane_file_max': 65536,
+    'task_guard.lane_owner': true, 'task_guard.lane_owner_min': 3, 'task_guard.lane_id_fields': ['sessionId'], 'task_guard.lane_id_prefix_min': 8, 'task_guard.lane_file_max': 65536,
     'agent_tracker.paths': { sessions: '.claude/sessions', json_ext: '.json' },
     'agent_tracker.registry': { pid: 'pid', session: 'sessionId', cwd: 'cwd', name: 'name' },
     ...over,
@@ -123,73 +123,85 @@ test('a dead, unknown, unreadable-process-table, own or too-short lane stays uno
   assert.equal(laneCtx(s, [11], { 'task_guard.lane_owner': false }).laneAttended('fix-login'), false);
 });
 
-// ---- disk block: small compile/check commands pass above the light floor ----
-function diskCtx() {
-  const toml = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/defaults/disk_watch.toml'), 'utf8');
-  const get = k => {
-    const m = new RegExp('^\\[disk_watch\\.' + k + '\\]\\n(?:doc = .*\\n)?value = (.*)$', 'm').exec(toml);
-    const v = m[1];
-    return v.startsWith("'") ? v.slice(1, -1) : v.startsWith('"') ? JSON.parse(v) : Number(v);
-  };
-  const cfg = k => get(k.replace('disk_watch.', ''));
-  const ctx = { ah: { cfg, cfgNum: cfg, re: {
-    test: (src, flags, t) => new RegExp(src, flags).test(t),
-    find: (src, flags, t) => { const m = new RegExp(src, flags).exec(t); return m ? [m.index, m.index + m[0].length] : null; },
-  } } };
+// ---- the real shell libraries (lib/00-core.js) with every shipped default, for the disk and wide-search checks ----
+// The defaults are read with python3 tomllib; without it these tests are skipped.
+const { execFileSync } = require('node:child_process');
+const root = path.join(__dirname, '../../plugins/anti-hall/engine');
+function realLibs() {
+  let defaults;
+  try {
+    const py = 'import tomllib,json,glob,sys\nout={}\ndef walk(p,n):\n for k,v in n.items():\n  if isinstance(v,dict) and "value" in v and "doc" in v: out[p+k]=v["value"]\n  elif isinstance(v,dict): walk(p+k+".",v)\nfor f in glob.glob(sys.argv[1]+"/*.toml"): walk("",tomllib.load(open(f,"rb")))\nprint(json.dumps(out))';
+    defaults = JSON.parse(execFileSync('python3', ['-I', '-c', py, path.join(root, 'defaults')], { maxBuffer: 1 << 28 }).toString());
+  } catch (e) { return null; }
+  const ctx = { ahHost: { shellSubstitutions: () => [] } };
   vm.createContext(ctx);
-  const src = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/procwatch-advisory.js'), 'utf8');
-  const a = src.indexOf('function pwFreeGb'), b = src.indexOf('function pwDiskInstead');
-  vm.runInContext(src.slice(a, b), ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'logic/lib/00-core.js'), 'utf8') + '\n;this.__ah = ah;', ctx);
+  const cfg = k => { if (!(k in defaults)) throw new Error('no key ' + k); return defaults[k]; };
+  Object.assign(ctx.__ah, {
+    cfg, cfgNum: cfg, cfgGen: () => 0, metric() {},
+    re: { test: (s, f, t) => new RegExp(s, (f || '').replace('r', '')).test(t), find: (s, f, t) => { const m = new RegExp(s, (f || '').replace('r', '')).exec(t); return m ? [m.index, m.index + m[0].length] : null; } },
+    settings: { bool: k => k === 'wide_search.sw_depth_bound', num: () => 0, skipped: () => false },
+  });
+  ctx.spawn.osHome = () => '/Users/me';
+  ctx.text.message = () => 'BLOCK'; ctx.text.blockJson = x => x;
   return ctx;
 }
+const libs = realLibs();
+const real = { skip: libs === null && 'python3 tomllib missing' };
 
-test('a small Gradle or cargo check passes above the light floor, large builds and clones never do', () => {
-  const ctx = diskCtx();
+test('disk block judges what is executed: text inside notes, mails, greps and heredocs is never heavy', real, () => {
+  const ctx = libs;
+  vm.runInContext(fs.readFileSync(path.join(root, 'logic/procwatch-advisory.js'), 'utf8').replace("'use strict';", ''), ctx);
   const low = free => [{ path: '/', free, level: 'critical' }];
-  assert.equal(ctx.pwHeavy('cd app && gradlew -q :app:compileDebugKotlin', low('27.4 GB')), false);
-  assert.equal(ctx.pwHeavy('cargo check -p x', low('27.4 GB')), false);
-  assert.equal(ctx.pwHeavy('gradlew assembleRelease', low('27.4 GB')), true);
-  assert.equal(ctx.pwHeavy('cargo build --release', low('27.4 GB')), true);
-  assert.equal(ctx.pwHeavy('cargo build', low('27.4 GB')), true);
-  assert.equal(ctx.pwHeavy('git clone x y', low('27.4 GB')), true);
-  assert.equal(ctx.pwHeavy('git worktree add ../w', low('27.4 GB')), true);
-  assert.equal(ctx.pwHeavy('cargo check && git clone x', low('27.4 GB')), true);
-  assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('3.0 GB')), true);   // under the light floor
-  assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('640 MB')), true);
-  assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('weird')), true);    // unreadable: held back
-  assert.equal(ctx.pwHeavy('ls -la', low('1.0 GB')), false);                              // not heavy at all
+  const heavy = (c, f = '27.4 GB') => ctx.pwHeavy(c, low(f));
+  const text = [
+    "cat >> notes.md <<'E'\nVerified: app built, cargo build ok, gradlew assembleRelease\nE",
+    "python3 - <<'E'\np='test/x_test.dart'\nprint('cargo build')\nE",
+    'grep -rn "geo.API_KEY" android/app/src android/app/build.gradle*',
+    "find ~/.gradle /opt/homebrew -name 'kotlin-compiler*.jar'",
+    'ps aux | grep -E "gradle|xcodebuild|flutter test" | grep -v grep',
+    'orca orchestration reply --body "see build.gradle (a JUnit test dependency) and cargo build"',
+    'echo git clone x',
+  ];
+  for (const c of text) assert.equal(heavy(c, '3.0 GB'), false, c);
+  // what runs is still judged, through wrappers and paths
+  assert.equal(heavy('./gradlew assembleRelease'), true);
+  assert.equal(heavy('/opt/app/gradlew assembleRelease'), true);
+  assert.equal(heavy('nice -n 5 env X=1 cargo build --release'), true);
+  assert.equal(heavy("taskpolicy -c utility bash -c 'git clone x y'"), true);
+  assert.equal(heavy('sh -c "cargo build"'), true);
+  assert.equal(heavy("eval 'git worktree add ../w'"), true);
+  assert.equal(heavy("bash <<'E'\ncargo build\nE"), true);
+  assert.equal(heavy('echo hi && git clone x y'), true);
+  // the light class on top: small checks pass above the floor and are held below it
+  assert.equal(heavy('cd app && ./gradlew -q :app:compileDebugKotlin'), false);
+  assert.equal(heavy('taskpolicy -c utility ./gradlew :app:compileDebugKotlin'), false);
+  assert.equal(heavy('cargo check -p x'), false);
+  assert.equal(heavy('cargo check -p x', '3.0 GB'), true);
+  assert.equal(heavy('./gradlew :app:compileDebugKotlin', '640 MB'), true);
+  assert.equal(heavy('cargo check && git clone x y'), true);
+  assert.equal(heavy('ls -la', '1.0 GB'), false);
 });
 
-// ---- wide search: a find with a tiny depth limit is not wide, whatever its other flags ----
-function wideGuard() {
-  const toml = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/defaults/lane_waste.toml'), 'utf8');
-  const raw = k => new RegExp('^\\[wide_search\\.' + k + '\\]\\n(?:doc = .*\\n)?value = (.*)$', 'm').exec(toml)[1];
-  const val = k => { const v = raw(k); return v.startsWith("'") ? v.slice(1, -1) : JSON.parse(v); };
-  const find = { style: 'paths-first', depth_flags: ['-maxdepth'], skip_flags: ['-H', '-L', '-P'], safe_flags: { '-print': '0', '-name': 'sep', '-type': 'sep' } };
-  const cfg = k => {
-    const n = k.replace('wide_search.', '');
-    if (n === 'commands') return { find };
-    if (n === 'depth_allow_max_by_root') return { '/': 1 };
-    if (n === 'sw_depth_bound') return true;
-    if (n === 'msg_what' || n === 'msg_why' || n === 'msg_instead' || n === 'msg_instead_no_repo' || n === 'msg_override' || n === 'guard_name') return 'x';
-    return val(n);
-  };
-  const ctx = {
-    ah: { cfg, cfgNum: cfg, re: { test: (s, f, t) => new RegExp(s).test(t) }, settings: { bool: k => k === 'wide_search.sw_depth_bound', skipped: () => false }, metric() {} },
-    text: { message: () => 'BLOCK', blockJson: x => x, render: t => t },
-    spawn: { osHome: () => '/Users/me' }, shellScan: { basename: w => w.split('/').pop() },
-    laneWaste: { commandsAll: c => c.split(/\s*(?:&&|;)\s*/).map(s => ({ words: s.trim().split(/\s+/) })), shown: w => w.join(' ') },
-  };
-  vm.createContext(ctx);
-  const core = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib/00-core.js'), 'utf8');
-  const i = core.indexOf('var wideWalk = {');
-  vm.runInContext(core.slice(i, core.indexOf('\n};', i) + 3) + '\n' + fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/wide-search-guard.js'), 'utf8'), ctx);
-  return c => vm.runInContext('decide({cwd:"/Users/me/p",tool_input:{command:' + JSON.stringify(c) + '}})', ctx) === 'allow';
-}
+test('a search with a tiny depth limit is allowed with any other flag or redirection; exec, deeper and unlimited stay blocked', real, () => {
+  const ctx = libs;
+  vm.runInContext(fs.readFileSync(path.join(root, 'logic/wide-search-guard.js'), 'utf8').replace("'use strict';", ''), ctx);
+  const ok = c => vm.runInContext('decide({cwd:"/Users/me/p",tool_input:{command:' + JSON.stringify(c) + '}})', ctx) === 'allow';
+  for (const c of ['find /Users/me -maxdepth 0', 'find /Users/me -maxdepth 0 >/dev/null', 'find / -maxdepth 0 >/dev/null', 'find /Users/me -maxdepth 0 2>/dev/null',
+    'find /Users/me -maxdepth 0 >/dev/null 2>&1', 'find / -maxdepth 0 > /dev/null 2>&1', 'find /Users/me -maxdepth 3 -name x 2>/dev/null', 'find /Users/me -maxdepth 0 -ls',
+    'find /Users/me -maxdepth 1 -newer x', 'find /Users/me -maxdepth 0 -mtime -1', 'find ~ -maxdepth 0 -name x']) assert.equal(ok(c), true, c);
+  for (const c of ['find /Users/me -ls', 'find /Users/me -name x 2>/dev/null', 'find /Users/me -maxdepth 2 -ls', 'find /Users/me -maxdepth 9 -name x > out.txt',
+    'find /Users/me -maxdepth 0 -exec grep -r x {} + >/dev/null', 'find / -exec find {} -maxdepth 1 \\;', 'find /Users/me -name -maxdepth 0', 'find /Users/me -maxdepth 0 -maxdepth 6 -ls',
+    'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
+});
 
-test('find with a limit at or below depth_any_max is allowed with any other flag; exec, deeper and unlimited stay blocked', () => {
-  const ok = wideGuard();
-  for (const c of ['find /Users/me -maxdepth 0', 'find /Users/me -maxdepth 0 -ls', 'find /Users/me -maxdepth 1 -newer x', 'find /Users/me -maxdepth 0 -mtime -1', 'find ~ -maxdepth 0 -name x']) assert.equal(ok(c), true, c);
-  for (const c of ['find /Users/me -ls', 'find /Users/me -maxdepth 2 -ls', 'find /Users/me -maxdepth 0 -exec grep -r x {} +', 'find / -exec find {} -maxdepth 1 \;',
-    'find /Users/me -name -maxdepth 0', 'find /Users/me -maxdepth 0 -maxdepth 6 -ls', 'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
+test('an owner holding the first 8 characters of a live session id names that lane', () => {
+  const s = { '1.json': sess({ pid: 11, sessionId: 'ab12cd34-1111-2222-3333-444455556666', cwd: '/w/x', name: 'some chat title' }) };
+  const t = laneCtx(s, [11]);
+  assert.equal(t.laneAttended('orca-lane-ab12cd34'), true);
+  assert.equal(t.laneAttended('Orca-Lane-AB12CD34 (review)'), true);
+  assert.equal(t.laneAttended('orca-lane-ab12cd3'), false);          // 7 characters
+  assert.equal(t.laneAttended('orca-lane-ffffffff'), false);         // another id
+  assert.equal(laneCtx(s, [99]).laneAttended('orca-lane-ab12cd34'), false); // dead
+  assert.equal(t.laneAttended('orca-lane-ab12cd34', 'ab12cd34-1111-2222-3333-444455556666'), false); // itself
 });

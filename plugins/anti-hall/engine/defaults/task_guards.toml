@@ -514,6 +514,15 @@ doc = "The fewest characters an owner needs to be matched against another live s
 value = 3
 min = 1
 
+[task_guard.lane_id_fields]
+doc = "The fields of a session registry file whose value is an id of that session; an owner that holds the first lane_id_prefix_min characters of one of them (`orca-lane-<id start>`) names that session. `sessionId` is the host session id, the one the registry is known to hold; an Orca chat id is listed only if the registry ever records one under a field named here."
+value = ["sessionId"]
+
+[task_guard.lane_id_prefix_min]
+doc = "How many leading characters of a session id an owner must hold to name that session by id (also the length of the id start taken)."
+value = 8
+min = 4
+
 [task_guard.lane_file_max]
 doc = "The most bytes read from one session registry file when looking for a live lane."
 value = 65536

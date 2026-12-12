@@ -55,16 +55,21 @@ doc = "Opt-in (default off): at the critical level, block heavy commands instead
 value = { section = "diskWatch", key = "blockAtCritical", env = "ANTIHALL_DISK_WATCH_BLOCK", aliases = [], option = "", default = false }
 
 [disk_watch.heavy_command_re]
-doc = "Regular expression (JavaScript source, matched case-insensitively) of the shell commands that write a lot of data: the ones warned about at the critical level."
-value = '(^|[;&|\s])(cargo +(build|test|check|bench|install)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|git +(clone|worktree +add)|flutter +build|gradlew? |xcodebuild|docker +(build|pull)|make\b|cmake +--build|go +(build|test)|bundle +install|pod +install)'
+doc = "Regular expression (JavaScript source, matched case-insensitively) of the commands that write a lot of data: the ones warned about or blocked at the critical level. It is matched against ONE executed command at a time, written as its program name (path removed, so `./gradlew` is `gradlew`) followed by its first judge_words words: the text of heredoc bodies, quoted arguments, notes and mail is never judged, and a wrapper (`nice`, `env`, `taskpolicy`, `sh -c`, `eval`) is read through. So it is anchored at the program."
+value = '^(cargo +(build|test|check|bench|install)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|git +(clone|worktree +add)|flutter +build|gradlew?( |$)|xcodebuild|docker +(build|pull)|make( |$)|cmake +--build|go +(build|test)|bundle +install|pod +install)'
+
+[disk_watch.judge_words]
+doc = "How many words after the program name of an executed command the disk watch reads (flags and the task or subcommand come first: `gradlew -q --no-daemon :app:compileDebugKotlin`); later words are never judged."
+value = 12
+min = 1
 
 [disk_watch.large_command_re]
-doc = "Regular expression (JavaScript source, case-insensitive) of the commands that are always large when they also match heavy_command_re: a release or bundle build, a full Rust build, test or install, a new clone or worktree, a dependency install, a container build or pull, an Xcode build. At the critical level these are warned about or blocked whatever light_floor_gb says; a chained command holding one of them is large."
-value = '(^|[;&|\s])(cargo +(build|test|bench|install)|git +(clone|worktree +add)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|bundle +install|pod +install|docker +(build|pull)|xcodebuild|flutter +build|cmake +--build|go +(build|test))|(assemble|bundle|package|build)\w*release|--release\b'
+doc = "Regular expression (JavaScript source, case-insensitive) matched like heavy_command_re (one executed command: program plus its first words) for the commands that are always large when they also match heavy_command_re: a release or bundle build, a full Rust build, test or install, a new clone or worktree, a dependency install, a container build or pull, an Xcode build. At the critical level these are warned about or blocked whatever light_floor_gb says; a chained command holding one of them is large (each executed command is judged)."
+value = '^(cargo +(build|test|bench|install)|git +(clone|worktree +add)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|bundle +install|pod +install|docker +(build|pull)|xcodebuild|flutter +build|cmake +--build|go +(build|test))|(assemble|bundle|package|build)\w*release|--release\b'
 
 [disk_watch.light_command_re]
 doc = "Regular expression (JavaScript source, case-insensitive) of the small compile and check commands (a `cargo check`, `clippy`, `fmt`, a Gradle compile, check, lint or debug unit-test task, `make` checks). A match that is not also large_command_re is held back at the critical level only while the least free space is under light_floor_gb."
-value = '(^|[;&|\s])(cargo +(check|clippy|fmt|metadata)|gradlew? +(\S+ +)*\S*(compile|check|lint|detekt|ktlint|test\w*unittest|testdebug)\S*|make +(check|lint|test)\b)'
+value = '^(cargo +(check|clippy|fmt|metadata)|gradlew? +(\S+ +)*\S*(compile|check|lint|detekt|ktlint|test\w*unittest|testdebug)\S*|make +(check|lint|test)\b)'
 
 [disk_watch.light_floor_gb]
 doc = "Free space (GB) below which a small compile or check command (light_command_re) is held back at the critical level. Above it such a command goes through while a large one (large_command_re) is still held back. The critical floor for everything else stays diskWatch.criticalGb."
