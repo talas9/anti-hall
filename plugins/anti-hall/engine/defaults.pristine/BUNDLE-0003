@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-devswarm_cli.toml	217218	5136fc7442f7b3a1a80a435c769269c9be0af43172658591f58d9f56833ebf96
+devswarm_cli.toml	217591	1f96613259a6bce07cc55f9eca599148e0fed54e04bbb06591e0b61f264419ac
 # ah-engine shipped defaults for the DevSwarm CLI verbs (lane l8): `help` (and the unknown-verb
 # answer), `skip`, `archive-ignore`, `archive-unignore`, `gate-intent` and `notice --list`. Format: see the header of engine.toml.
 # They run as `ah-engine mesh <mesh verb argv>` (the launcher's route) or `ah-engine devswarm <verb> <args>` (under the role
@@ -4978,6 +4978,10 @@ value = "{n} unpushed commit(s)"
 [devswarm_cli.act_unsafe_unreadable]
 doc = "The unsaved-work part of an archive refusal: git could not say whether commits are unpushed."
 value = "an unpushed-commit count git could not read"
+
+[devswarm_cli.act_unsafe_hidden]
+doc = "The unsaved-work part of an archive refusal: tracked files flagged skip-worktree or assume-unchanged, whose edits `git status` does not show. Placeholder: {files}."
+value = "files whose edits git hides ({files}; clear the flag with `git update-index --no-skip-worktree --no-assume-unchanged <file>`, then commit and push any edit)"
 
 [devswarm_cli.act_unsafe_after_park]
 doc = "The unsaved-work part of a respawn's archive refusal: the workspace committed after its work was parked, and no park branch holds that commit."

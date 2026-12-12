@@ -165,18 +165,23 @@ pub fn project_of(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<Strin
 /// Whether the work of the checkout at `path` is finished: a commit was made in it, and its HEAD is in the default branch of the remote or is
 /// the head of a merged pull request. `(HEAD, how it was proven)`; a checkout nobody committed in is new, never finished.
 pub fn finished(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<(String, &'static str)> {
+    match (Git { runner, env, cwd: path, pre: Vec::new() }).work()? {
+        probe::Work::Merged(head, via) => Some((head, via)),
+        probe::Work::New | probe::Work::Open => None,
+    }
+}
+
+/// The tracked files of the checkout at `path` and of its submodules whose edits git hides; `None` when git cannot say.
+pub fn hidden_edits(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<Vec<String>> {
     let git = Git { runner, env, cwd: path, pre: Vec::new() };
-    let head = git.ask("harness.retire_git_head")?.trim().to_string();
-    if git.ask("harness.retire_git_own_commit")?.trim().is_empty() {
-        return None;
+    let mut out = Vec::new();
+    for rel in std::iter::once(String::new()).chain(git.submodules()?) {
+        let dir = Path::new(path).join(&rel);
+        let cwd = dir.to_string_lossy().into_owned();
+        let files = Git { cwd: &cwd, pre: Vec::new(), ..git }.hidden()?;
+        out.extend(files.into_iter().map(|f| if rel.is_empty() { f } else { format!("{rel}/{f}") }));
     }
-    if git.ask("harness.retire_git_in_default").is_some() {
-        return Some((head, defaults::text("harness.retire_via_default")));
-    }
-    let branch = git.ask("harness.retire_git_branch")?;
-    let branch = branch.trim().strip_prefix(defaults::text("harness.retire_branch_prefix"))?;
-    let merged = git.host("harness.retire_merged_args", &[("branch", branch)])?;
-    merged.lines().any(|l| l.trim() == head).then(|| (head, defaults::text("harness.retire_via_pr")))
+    Some(out)
 }
 
 /// The checkouts a close of this home removed (its audit markers), whether or not a newer checkout uses the same folder now.

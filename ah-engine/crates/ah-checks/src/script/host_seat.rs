@@ -462,9 +462,9 @@ mod tests {
             ("orca worktree rm", ""),
         ];
         let cmds: Vec<&str> = removals.iter().map(|(c, _)| *c).collect();
-        let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards, "name": serving.name})).expect("answered");
+        let named = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards, "name": serving.name})).expect("answered");
         for (i, (cmd, arg)) in removals.iter().enumerate() {
-            assert_eq!(got[i]["arg"], *arg, "{cmd}");
+            assert_eq!(named[i]["arg"], *arg, "{cmd}");
         }
         let interrupts = [
             ("orca terminal send --terminal term_2 --text hi --interrupt", "destructive"),

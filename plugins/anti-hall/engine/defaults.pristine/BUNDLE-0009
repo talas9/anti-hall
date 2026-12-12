@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	53932	89d78858a539dc5dde02d90d37e80a652b66a96916b3a326c69612102ec705b2
+harness.toml	55072	afa3bdc41314e765d95e923870ece459c23c7858bcd904e8b7fce6588c3e0ac4
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -852,6 +852,22 @@ value = "whether its agent is working"
 [harness.retire_what_marker]
 doc = "What could not be read (retirement refusal): the audit marker directory."
 value = "the audit marker directory"
+
+[harness.retire_what_merged]
+doc = "What could not be read (retirement refusal): whether the work is merged (the code host's CLI did not answer)."
+value = "whether its work is merged"
+
+[harness.err_retire_unfinished]
+doc = "A retirement was refused: its commits are pushed but not merged. Placeholder: {id}."
+value = "blocked: {id} is not finished: its commits are pushed but not merged. Do now: get its pull request merged, then close it again. Work that is given up is closed by the owner in the host app."
+
+[harness.err_retire_sub_unfinished]
+doc = "A retirement was refused: a submodule holds commits that are not merged. Placeholders: {id}, {files}."
+value = "blocked: {id} is not finished: commits in its submodule {files} are pushed but not merged. Do now: get that submodule's pull request merged, then close it again."
+
+[harness.err_retire_new]
+doc = "A retirement was refused: nobody committed in the checkout, so nothing proves its task is done. Placeholder: {id}."
+value = "blocked: {id} has no commit of its own, so nothing shows its task is finished. Do now: leave it open and go on; the owner can close it in the host app."
 
 [harness.err_retire_unread]
 doc = "A retirement was refused because a fact could not be read, so nothing was removed. Placeholders: {id}, {what}."

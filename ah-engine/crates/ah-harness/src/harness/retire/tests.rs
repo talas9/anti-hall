@@ -20,6 +20,8 @@ struct Lab {
     on_agents: RefCell<Option<Hook>>,
     reads: Cell<usize>,
     calls: RefCell<Vec<Vec<String>>>,
+    /// The code host does not know the branch as merged.
+    unmerged: Cell<bool>,
     /// The host refuses the removal.
     host_refuses: Cell<bool>,
 }
@@ -73,6 +75,7 @@ impl Lab {
             on_agents: RefCell::new(None),
             reads: Cell::new(0),
             calls: RefCell::new(Vec::new()),
+            unmerged: Cell::new(false),
             host_refuses: Cell::new(false),
         };
         l.git("", &["init", "-q", "--bare", "remote.git"]);
@@ -168,6 +171,10 @@ impl Runner for Lab {
     fn run_env(&self, spec: &RunSpec, env: &EnvMap) -> RunResult {
         if spec.bin.as_deref() == Some("git") {
             return System::configured().run_env(spec, env);
+        }
+        if spec.bin.as_deref() == Some("gh") {
+            let head = if self.unmerged.get() { String::new() } else { sh(env, Path::new(spec.cwd.as_deref().unwrap()), &["rev-parse", "HEAD"]) };
+            return RunResult { ok: true, status: Some(0), stdout: head, ..RunResult::default() };
         }
         self.calls.borrow_mut().push(spec.args.clone());
         let word = |i: usize| spec.args.get(i).map(String::as_str).unwrap_or_default();
@@ -308,6 +315,34 @@ fn a_fresh_checkout_is_never_finished_and_a_merged_one_is() {
     l.git("main", &["push", "-q"]);
     assert_eq!(done("ws").map(|d| d.1), Some("default branch"));
     assert_eq!(project_of(&l.env, &runner, l.at("ws").to_str().unwrap()), project_of(&l.env, &runner, l.at("main").to_str().unwrap()));
+}
+
+#[test]
+fn clean_pushed_work_that_is_not_merged_or_never_started_stays_open() {
+    let l = Lab::new("open", true);
+    l.unmerged.set(true);
+    l.refuses(&["not finished", "not merged"]);
+    l.unmerged.set(false);
+    // the checkout is merged, its submodule's pull request is not
+    let sub = "ws/nested/module";
+    let recorded = l.git(sub, &["rev-parse", "HEAD"]);
+    l.git(sub, &["checkout", "-q", "-b", "side"]);
+    write(&l.at("ws/nested/module/lib.txt"), "side\n");
+    l.git(sub, &["commit", "-qam", "side"]);
+    l.git(sub, &["push", "-q", "origin", "side"]);
+    l.git("ws", &["commit", "-qam", "use side"]);
+    l.git("ws", &["push", "-q", "origin", "work", "work:main"]);
+    l.git("main", &["fetch", "-q", "--no-recurse-submodules"]);
+    l.unmerged.set(true);
+    l.refuses(&["not finished", "nested/module"]);
+    assert_ne!(l.git(sub, &["rev-parse", "HEAD"]), recorded);
+    l.unmerged.set(false);
+    l.closes();
+    // a checkout nobody committed in
+    let l = Lab::new("new", false);
+    l.git("main", &["worktree", "remove", "--force", "../ws"]);
+    l.git("main", &["worktree", "add", "-q", "../ws", "-b", "fresh"]);
+    l.refuses(&["no commit of its own"]);
 }
 
 #[test]

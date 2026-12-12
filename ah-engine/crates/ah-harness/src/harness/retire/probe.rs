@@ -31,7 +31,57 @@ pub(super) struct Found {
     pub keep_modules: bool,
 }
 
+/// How far the work of one checkout has got.
+pub(super) enum Work {
+    /// HEAD is in the default branch, or is the head of a merged pull request: the commit, and how that was proven.
+    Merged(String, &'static str),
+    /// Nobody committed in this checkout.
+    New,
+    /// It holds commits that are not merged.
+    Open,
+}
+
 impl Git<'_> {
+    /// `None` when git or the code host does not answer.
+    pub fn work(&self) -> Option<Work> {
+        let head = self.ask("harness.retire_git_head")?.trim().to_string();
+        if self.ask("harness.retire_git_own_commit")?.trim().is_empty() {
+            return Some(Work::New);
+        }
+        if self.ask("harness.retire_git_in_default").is_some() {
+            return Some(Work::Merged(head, defaults::text("harness.retire_via_default")));
+        }
+        let full = self.ask("harness.retire_git_branch").unwrap_or_default(); // keep: a detached HEAD has no branch, so no pull request proves it
+        let Some(branch) = full.trim().strip_prefix(defaults::text("harness.retire_branch_prefix")) else { return Some(Work::Open) };
+        let merged = self.host("harness.retire_merged_args", &[("branch", branch)])?;
+        Some(if merged.lines().any(|l| l.trim() == head) { Work::Merged(head, defaults::text("harness.retire_via_pr")) } else { Work::Open })
+    }
+
+    /// The checked-out submodules, nested ones included, sorted.
+    pub fn submodules(&self) -> Option<Vec<String>> {
+        let mut subs: Vec<String> = nul(&self.ask("harness.retire_git_submodules")?).map(str::to_owned).collect();
+        subs.sort();
+        Some(subs)
+    }
+
+    /// The tracked files whose edits git hides (skip-worktree, assume-unchanged). One that is not on disk (a sparse checkout) holds nothing;
+    /// one that cannot be examined counts.
+    pub fn hidden(&self) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for entry in nul(&self.ask("harness.retire_git_hidden")?) {
+            let (tag, file) = entry.split_once(' ')?;
+            let flagged = tag == defaults::text("harness.retire_hidden_tag") || tag.chars().any(|c| c.is_ascii_lowercase());
+            let on_disk = || match std::fs::symlink_metadata(Path::new(self.cwd).join(file)) {
+                Ok(m) => !m.is_dir(),
+                Err(e) => e.kind() != std::io::ErrorKind::NotFound || file.contains(char::REPLACEMENT_CHARACTER),
+            };
+            if flagged && on_disk() {
+                out.push(file.to_string());
+            }
+        }
+        Some(out)
+    }
+
     fn spec(&self, key: &str, vars: &[(&str, &str)], more: &[String], timeout_ms: u64) -> Option<String> {
         self.call(defaults::text("harness.retire_git_bin"), key, vars, more, timeout_ms)
     }
@@ -147,8 +197,7 @@ pub(super) fn inspect(git: &Git<'_>, id: &str, path: &str) -> Result<Found, Stri
     let unread = || super::unread(id, "harness.retire_what_git");
     let no = |key: &str, files: &[String]| defaults::render(key, &[("id", &id), ("files", &super::named(files)), ("path", &path)]);
     let root = Path::new(path);
-    let mut subs: Vec<String> = nul(&git.ask("harness.retire_git_submodules").ok_or_else(unread)?).map(str::to_owned).collect();
-    subs.sort();
+    let subs = git.submodules().ok_or_else(unread)?;
     let (mut dirty, mut hidden, mut keep) = (Vec::new(), Vec::new(), Vec::new());
     let mut data: BTreeSet<PathBuf> = BTreeSet::new();
     for rel in std::iter::once("").chain(subs.iter().map(String::as_str)) {
@@ -158,15 +207,7 @@ pub(super) fn inspect(git: &Git<'_>, id: &str, path: &str) -> Result<Found, Stri
         let name = |f: &str| if rel.is_empty() { f.to_string() } else { format!("{rel}/{f}") };
         let status = here.ask("harness.retire_git_status").ok_or_else(unread)?;
         dirty.extend(status.lines().map(|l| name(l.get(3..).unwrap_or(l))));
-        // git shows no edit to a flagged file. One that is not on disk (a sparse checkout) holds nothing
-        for entry in nul(&here.ask("harness.retire_git_hidden").ok_or_else(unread)?) {
-            let Some((tag, file)) = entry.split_once(' ') else { return Err(unread()) };
-            let flagged = tag == defaults::text("harness.retire_hidden_tag") || tag.chars().any(|c| c.is_ascii_lowercase());
-            let on_disk = std::fs::symlink_metadata(dir.join(file)).map(|m| !m.is_dir()).unwrap_or(file.contains(char::REPLACEMENT_CHARACTER));
-            if flagged && on_disk {
-                hidden.push(name(file));
-            }
-        }
+        hidden.extend(here.hidden().ok_or_else(unread)?.iter().map(|f| name(f)));
         keep.extend(nul(&here.ask_with("harness.retire_git_ignored", &rebuildable()).ok_or_else(unread)?).map(&name));
         if !rel.is_empty() {
             data.insert(PathBuf::from(here.ask("harness.retire_git_dir").ok_or_else(unread)?.trim()));
@@ -219,6 +260,17 @@ pub(super) fn inspect(git: &Git<'_>, id: &str, path: &str) -> Result<Found, Stri
     if !git.on_remote(std::slice::from_ref(&head)).map_err(remote_unread)? {
         let branch = git.ask("harness.retire_git_branch").is_some();
         return Err(no(if branch { "harness.err_retire_unpushed" } else { "harness.err_retire_detached" }, &[]));
+    }
+    // clean and pushed is not finished: the work, and that of every submodule somebody committed in, must be merged
+    for rel in std::iter::once("").chain(subs.iter().map(String::as_str)) {
+        let cwd = root.join(rel).to_string_lossy().into_owned();
+        match (Git { cwd: &cwd, pre: Vec::new(), ..*git }).work().ok_or_else(|| super::unread(id, "harness.retire_what_merged"))? {
+            Work::Merged(..) => {}
+            Work::New if !rel.is_empty() => {}
+            Work::New => return Err(no("harness.err_retire_new", &[])),
+            Work::Open if rel.is_empty() => return Err(no("harness.err_retire_unfinished", &[])),
+            Work::Open => return Err(no("harness.err_retire_sub_unfinished", &[rel.to_string()])),
+        }
     }
     let outer = subs.iter().filter(|s| !subs.iter().any(|o| Path::new(s.as_str()) != Path::new(o) && Path::new(s.as_str()).starts_with(o))).cloned().collect();
     Ok(Found { head, keep, subs: outer, modules, keep_modules })

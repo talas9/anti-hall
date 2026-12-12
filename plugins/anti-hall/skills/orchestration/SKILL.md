@@ -150,10 +150,10 @@ L3  Workers
 >
 > **Closing a finished workspace needs no owner approval.** The Primary closes it with
 > `ah-engine workspace archive --id <id>` (the raw Orca `worktree rm` stays blocked). The engine removes the
-> checkout only when it is a child of this project, clean, every commit is on a remote, its agent is
-> not working, and there is no `--force`; otherwise it refuses and names the failed condition and
-> what to do. Git-ignored files that cannot be rebuilt (such as `.anti-hall/` notes) are listed
-> first so they can be saved. If the state cannot be read, nothing is removed. A finished, clean
+> checkout only when it is a child of this project, clean, every commit is on a remote and merged, its
+> agent is not working, and there is no `--force`; otherwise it refuses and names the failed condition and
+> what to do. Git-ignored files that cannot be rebuilt (such as `.anti-hall/` notes) are copied to
+> `~/.anti-hall/orca/saved` first. If the state cannot be read, nothing is removed. A finished, clean
 > workspace still open is nagged, then ordered closed ("Do now: close workspace ..."), until it is.
 > Workers and other projects cannot run it.
 >

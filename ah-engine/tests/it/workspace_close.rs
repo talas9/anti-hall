@@ -181,8 +181,16 @@ fn the_job_orders_the_primary_to_close_a_finished_workspace_only_while_it_can_be
     let tracker = ah_engine::defaults::raw("agent_tracker.paths");
     let dir = w.dir.join("home/.anti-hall").join(tracker.str_field("dir"));
     std::fs::create_dir_all(&dir).unwrap();
-    let agent = json!({"id": "primary-session", "kind": "main", "cwd": main, "pid": std::process::id(), "last_output_ms": 1});
-    std::fs::write(dir.join(tracker.str_field("state")), json!({"agents": {"primary-session": agent}}).to_string()).unwrap();
+    let agent = ah_engine::agents::Agent {
+        id: "primary-session".into(),
+        kind: ah_engine::agents::kind_name("main").into(),
+        cwd: main.display().to_string(),
+        pid: std::process::id(),
+        last_output_ms: 1,
+        ..Default::default()
+    };
+    let state = ah_engine::agents::State { agents: [("primary-session".to_string(), agent)].into(), ..Default::default() };
+    std::fs::write(dir.join(tracker.str_field("state")), serde_json::to_string(&state).unwrap()).unwrap();
     let queue = dir.join(tracker.str_field("reminders")).join(format!("primary-session{}", tracker.str_field("queue_ext")));
     let ask = || {
         let (code, said) = w.engine(&["workspace", "orders", "--json"], "");

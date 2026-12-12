@@ -663,9 +663,15 @@ fn unsafe_work_inner(ignore_drift: bool, id: &str, desc: Option<&OVal>, parked_h
     if !std::path::Path::new(wt).is_dir() {
         return None;
     }
-    let (what, dirty, unpushed) = if let Some(head) = parked_head {
+    // a park saves what git shows; an edit git hides is in no park and no commit
+    let env: crate::harness::detect::EnvMap = ah_core::envsnap::process_vars().collect();
+    let hidden = crate::harness::retire::hidden_edits(&env, &crate::harness::runner::System::configured(), wt);
+    let (what, dirty, unpushed) = if let Some(files) = hidden.as_ref().filter(|f| !f.is_empty()) {
+        (tpl("devswarm_cli.act_unsafe_hidden", &[("files", &files.join(", "))]), true, None)
+    } else if let Some(head) = parked_head {
         match crate::meshw::dsbverbs::head_of(wt) {
-            Some(now) if now == head => return None,
+            Some(now) if now == head && hidden.is_some() => return None,
+            Some(now) if now == head => (text("devswarm_cli.act_unsafe_unreadable").to_string(), false, None),
             Some(_) => (text("devswarm_cli.act_unsafe_after_park").to_string(), false, None),
             None => (text("devswarm_cli.act_unsafe_unreadable").to_string(), false, None),
         }
@@ -680,7 +686,7 @@ fn unsafe_work_inner(ignore_drift: bool, id: &str, desc: Option<&OVal>, parked_h
             }
             st
         }) {
-            Ok(st) if !crate::meshw::dsbverbs::needs_park(&st) => return None,
+            Ok(st) if !crate::meshw::dsbverbs::needs_park(&st) && hidden.is_some() => return None,
             Ok(st) => {
                 let mut parts: Vec<String> = Vec::new();
                 if st.dirty {
@@ -688,8 +694,8 @@ fn unsafe_work_inner(ignore_drift: bool, id: &str, desc: Option<&OVal>, parked_h
                 }
                 match st.unpushed {
                     Some(u) if u > 0.0 => parts.push(tpl("devswarm_cli.act_unsafe_unpushed", &[("n", &u.to_string())])),
-                    None => parts.push(text("devswarm_cli.act_unsafe_unreadable").to_string()),
-                    _ => {}
+                    Some(_) if hidden.is_some() => {}
+                    _ => parts.push(text("devswarm_cli.act_unsafe_unreadable").to_string()),
                 }
                 (parts.join(text("devswarm_cli.act_unsafe_join")), st.dirty, st.unpushed)
             }
@@ -1406,6 +1412,19 @@ mod tests {
         let r = OVal::parse(dirty.stdout.trim()).unwrap();
         assert_eq!(r.get("dirty"), Some(&OVal::Bool(true)));
         assert!(matches!(r.get("error"), Some(OVal::Str(e)) if e.contains("uncommitted changes") && e.contains("Nothing was archived")), "{r:?}");
+
+        // an edit git hides is refused, and named
+        std::fs::remove_file(wt.join("wip.txt")).unwrap();
+        std::fs::write(wt.join("kept.txt"), "base").unwrap();
+        git_in(&wt, &["add", "."]);
+        git_in(&wt, &["commit", "-qm", "kept"]);
+        git_in(&wt, &["push", "-q", "origin", "HEAD"]);
+        assert!(unsafe_work_refusal("ws-1", Some(&d), None).is_none());
+        git_in(&wt, &["update-index", "--skip-worktree", "kept.txt"]);
+        std::fs::write(wt.join("kept.txt"), "edited").unwrap();
+        let hid = unsafe_work_refusal("ws-1", Some(&d), None).expect("hidden edits are refused");
+        assert!(hid.stdout.contains("kept.txt") && hid.stdout.contains("git hides"), "{}", hid.stdout);
+        git_in(&wt, &["update-index", "--no-skip-worktree", "kept.txt"]);
 
         // a worktree that is gone holds nothing to lose; a descriptor with no worktree is not judged
         assert!(unsafe_work_refusal("ws-1", Some(&desc_of(&dir.join("gone"))), None).is_none());
