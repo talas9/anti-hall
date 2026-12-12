@@ -888,7 +888,7 @@ min = 0
 max = 1
 
 [client.crashloop_hold_max_ms]
-doc = "R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. It must not be shorter than client.crash_cooldown_s (a test compares the two shipped values): the hold lasts the whole pause, so no risky call passes unchecked while the engine is off. The pause still ends early when the engine binary is replaced or the operator resets the engine, and reads, local commands, status, doctor and reset pass throughout. 0 = never hold (the cooldown passes everything)."
+doc = "R0 (#969 hardening review): for this long after a crash-loop trip (client.crash_n within client.crash_window_s), a hook call is treated as load, not as a daemon that is gone: a guard call in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. Any non-zero value holds for the WHOLE pause (client.crash_cooldown_s, however it is set; the number itself no longer matters), so no risky call passes unchecked while the engine is off. The hold applies whatever dispatch.failure_mode says for `capacity`. The pause still ends early when the engine binary is replaced or the operator resets the engine, and reads, local commands, status, doctor and reset pass throughout. 0 = never hold (the cooldown passes everything)."
 value = 1800000
 min = 0
 env = "AH_ENGINE_CRASHLOOP_HOLD_MAX_MS"

@@ -831,6 +831,12 @@ pub fn set_crashloop_hold(left: Option<(std::time::Duration, std::time::Duration
     CRASHLOOP_LEFT.with(|c| c.set(left));
 }
 
+/// Whether the client's last call was skipped under the crash-loop latch ([`set_crashloop_hold`]). The pause holds risky calls whatever
+/// `dispatch.failure_mode` says for `capacity`: that setting is for load, and `closed` there must not let more through.
+pub fn crashloop_paused() -> bool {
+    CRASHLOOP_LEFT.with(|c| c.get().is_some())
+}
+
 /// The answer for a guard call no check could decide for lack of capacity: held (exit 2, `dispatch.msg_capacity_hold`, a reason and a
 /// retry hint) when [`capacity_hold`] puts it in a hold class, else `None` (it passes).
 pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
@@ -901,7 +907,7 @@ mod tests {
             set_crashloop_hold(None);
             assert_eq!(held.code, 2, "{host}");
             assert!(held.err.contains("paused after repeated restarts"), "{host}: names the cause: {}", held.err);
-            assert!(held.err.contains("resumes in about 15 min") && held.err.contains("lifts in about 5 min"), "{host}: says when: {}", held.err);
+            assert!(held.err.contains("resumes in about 15 min") && held.err.contains("(about 5 min)"), "{host}: says when: {}", held.err);
             assert!(!held.err.contains("too busy"), "{host}: no longer blames load: {}", held.err);
             assert!(
                 held.err.contains("checks are off") && held.err.contains("Retry once the engine resumes"),
@@ -909,6 +915,16 @@ mod tests {
                 held.err
             );
         }
+    }
+
+    /// The pause is told apart from load whatever the capacity failure mode is: the hold does not read `dispatch.failure_mode`.
+    #[test]
+    fn the_crash_loop_pause_is_known_to_the_hold_path() {
+        set_crashloop_hold(None);
+        assert!(!crashloop_paused());
+        set_crashloop_hold(Some((Duration::from_secs(60), Duration::from_secs(60))));
+        assert!(crashloop_paused());
+        set_crashloop_hold(None);
     }
 
     /// An engine call held under the latch keeps the engine hold's list of verbs that still work, says the pause and that checks are off,
