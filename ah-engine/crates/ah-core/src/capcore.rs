@@ -903,7 +903,11 @@ mod tests {
             assert!(held.err.contains("paused after repeated restarts"), "{host}: names the cause: {}", held.err);
             assert!(held.err.contains("resumes in about 15 min") && held.err.contains("lifts in about 5 min"), "{host}: says when: {}", held.err);
             assert!(!held.err.contains("too busy"), "{host}: no longer blames load: {}", held.err);
-            assert!(held.err.contains("checks are off") && held.err.contains("Retry once the engine resumes"), "{host}: says plainly that checks are off meanwhile: {}", held.err);
+            assert!(
+                held.err.contains("checks are off") && held.err.contains("Retry once the engine resumes"),
+                "{host}: says plainly that checks are off meanwhile: {}",
+                held.err
+            );
         }
     }
 

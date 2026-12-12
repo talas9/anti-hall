@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	108278	83dc64fa561acde90eb619e730a0629e75daef4bb7ab251fe173bbc0a07d82ab
+dispatch.toml	109326	62dfc773bb5f27d1305f28030202acb2f10fd967bb66b8f90ecf4caf1de6044d
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -320,8 +320,12 @@ doc = "#969: stderr of an engine call held because no check could decide it for 
 value = "anti-hall: the engine was too busy to check this {tool} call, and it is an engine call that may write settings or stop agents (hold rule {rule}). Nothing ran. Retry it in a few seconds; the engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through while the machine is loaded."
 
 [dispatch.msg_capacity_hold_crashloop]
-doc = "Stderr of a guard call held while the engine is paused by the crash-loop latch (it restarted too often): the same hold classes as dispatch.msg_capacity_hold, but the cause is the pause, not load. Claude and Codex calls alike. Placeholders: {tool}, {rule}, {minutes} (about how long until the pause ends and the engine is tried again), {lifts} (about how long until this hold lifts: past it calls pass unchecked)."
-value = "anti-hall: the engine is paused after repeated restarts, so this {tool} call could not be checked, and it is too risky to let through unchecked (hold rule {rule}: an irreversible or shared-remote action). Nothing ran. The engine resumes in about {minutes} min and this hold lifts in about {lifts} min: retry then. Read-only and local calls still go through meanwhile."
+doc = "Stderr of a guard call held while the engine is paused by the crash-loop latch (it restarted too often): the same hold classes as dispatch.msg_capacity_hold, but the cause is the pause, not load. Claude and Codex calls alike. Placeholders: {tool}, {rule}, {minutes} (about how long until the pause ends and the engine is tried again), {lifts} (about how long until this hold lifts: from then until the engine resumes every call passes unchecked)."
+value = "anti-hall: the engine is paused after repeated restarts, so this {tool} call could not be checked, and it is too risky to let through unchecked (hold rule {rule}: a push, merge, delete or deploy). Nothing ran. Retry once the engine resumes (it resumes in about {minutes} min). Until then guard checks are off: this hold lifts in about {lifts} min, and from then every call passes unchecked, this kind included. Read-only and local calls still go through meanwhile."
+
+[dispatch.msg_capacity_hold_crashloop_engine]
+doc = "Stderr of an engine call (an ah-engine command that may write settings or stop agents) held while the engine is paused by the crash-loop latch: dispatch.msg_capacity_hold_engine with the pause cause and the same retry advice as dispatch.msg_capacity_hold_crashloop. Placeholders: {tool}, {rule}, {minutes}, {lifts}."
+value = "anti-hall: the engine is paused after repeated restarts, so this {tool} call could not be checked, and it is an engine call that may write settings or stop agents (hold rule {rule}). Nothing ran. Retry once the engine resumes (it resumes in about {minutes} min). Until then guard checks are off: this hold lifts in about {lifts} min, and from then every call passes unchecked, this kind included. The engine's read-only and local verbs (status, version, mesh send/read, inbox, heartbeat, config set --check) still go through meanwhile."
 
 [dispatch.crashloop_minute_secs]
 doc = "Seconds in the minute the crash-loop hold text counts its resume time in (the time left is rounded up to whole minutes, at least one)."
