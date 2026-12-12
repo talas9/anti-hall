@@ -780,9 +780,33 @@ var cb = {
     roots.forEach(function (root) { c = c.concat(ho.collect(root, ho.handoverRe, sid)); });
     var rec = cb.doneHandover(p);
     if (rec !== null && !c.some(function (x) { return x.filePath === rec.filePath; })) c.push(rec);
+    // only when the cheap lookups found nothing and the order was given (the latch is fired): the submodules and nested repositories of
+    // the session's own workspace, so a Stop of a session that never reached its point reads no folder beyond the one lookup
+    var tag = c.length === 0 ? cb.sessionTag(p) : null;
+    if (tag && cb.readLatch(tag).fired === true) cb.nestedRoots(cwd, roots[0]).forEach(function (root) { c = c.concat(ho.collect(root, ho.handoverRe, sid)); });
     if (c.length === 0) return null;
     c.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
     return { filePath: c[0].filePath, mtimeMs: c[0].mtimeMs };
+  },
+  // The handovers folders of the session's own workspace below its top (the outermost superproject of cwd, or cwd) other than `skip`: the
+  // submodules and nested repositories an agent may have saved into. Bounded by ctxbudget.ah_nested_depth, ah_nested_max_dirs and
+  // ah_nested_skip; a link is never followed, so it never leaves the workspace; only this session's own folder is read later (ho.collect).
+  nestedRoots: function (cwd, skip) {
+    var top = ho.sessionProjectRoot(cwd) || cwd, base = ah.fs.realpath(top) || top, rel = cb.c('ctxbudget.ah_handover_dir_rel');
+    var names = cb.c('ctxbudget.ah_nested_skip'), depthMax = cb.n('ctxbudget.ah_nested_depth'), left = cb.n('ctxbudget.ah_nested_max_dirs'), out = [], level = [base];
+    for (var d = 0; d <= depthMax && level.length > 0 && left > 0; d++) {
+      var next = [];
+      for (var i = 0; i < level.length && left > 0; i++, left--) {
+        var dir = level[i], at = dir + '/' + rel;
+        if (at !== skip && ah.fs.kind(at) === 'dir') out.push(at);
+        if (d === depthMax) continue;
+        var kids = ah.fs.readdir(dir);
+        if (kids === null) continue;
+        kids.forEach(function (n) { if (names.indexOf(n) < 0 && ah.fs.kind(dir + '/' + n) === 'dir') next.push(dir + '/' + n); });
+      }
+      level = next;
+    }
+    return out;
   },
   // ---- the done signal (GH #1442): `ah-engine handovers done <path> --role <role>` ----
   doneRel: function (sid) { return cb.rotFile('auto_rotate.done_prefix', ho.sanitize(sid)); },

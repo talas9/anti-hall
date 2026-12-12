@@ -1736,3 +1736,40 @@ fn the_order_tells_the_session_to_run_the_done_command_last() {
     let details = std::fs::read_to_string(e.home().join(format!(".anti-hall/block-details/auto-handover-{SID}.md"))).unwrap_or_default();
     assert!(details.contains("handovers done /") && details.contains("HANDOVER-2.md --role primary") && details.contains("do nothing else"), "{out} {details}");
 }
+
+// ---- the handover in a submodule or nested repository of the workspace (GH #1442) ----
+
+#[test]
+fn a_handover_saved_in_a_nested_repository_of_the_workspace_still_gets_its_clear() {
+    let e = Env::on("nested", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let rel = h.strip_prefix(&e.repo).unwrap().to_path_buf();
+    // moved into a nested repository below the workspace; the root folder holds nothing of the session
+    let nested = e.repo.join("sub/inner");
+    std::fs::create_dir_all(nested.join(rel.parent().unwrap())).unwrap();
+    std::fs::rename(&h, nested.join(&rel)).unwrap();
+    // a skipped folder and another session's folder hold decoys that must never count
+    let decoy = e.repo.join(format!("node_modules/x/.anti-hall/handovers/2026-01-01/{SID}/HANDOVER.md"));
+    std::fs::create_dir_all(decoy.parent().unwrap()).unwrap();
+    std::fs::write(&decoy, "# nothing\n").unwrap();
+    e.stop(Break::None);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("no request for a handover in a nested repository")).unwrap();
+    let got = std::fs::canonicalize(req["handover"].as_str().unwrap()).unwrap();
+    assert_eq!(got, std::fs::canonicalize(nested.join(&rel)).unwrap(), "{req}");
+}
+
+#[test]
+fn a_handover_of_another_session_or_outside_the_workspace_is_never_found() {
+    let e = Env::on("nested-no", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let rel = h.strip_prefix(&e.repo).unwrap().to_path_buf();
+    let other = e.repo.join("sub").join(rel.parent().unwrap().parent().unwrap()).join("other-session");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(&h, other.join("HANDOVER.md")).unwrap();
+    let outside = e.dir.join("elsewhere").join(&rel);
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::copy(&h, &outside).unwrap();
+    std::fs::remove_file(&h).unwrap();
+    e.stop(Break::None);
+    assert!(!e.request_path().exists(), "a handover that is not the session's own in its workspace was used");
+}

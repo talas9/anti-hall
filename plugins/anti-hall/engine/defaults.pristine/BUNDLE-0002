@@ -1670,7 +1670,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	77817	05791996990e2b40aac3dfca999654014621f559305c1e177018fbb99b498332
+ctxbudget.toml	78517	9d2287e29f2b74d68d9ca2cc8daf9978a88ab5c6e43fb6324a4b5eeeb96ffc46
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -2132,6 +2132,20 @@ value = "pending"
 [ctxbudget.ah_handover_dir_rel]
 doc = "The handovers directory relative to the repository, as the fire directive shows it."
 value = ".anti-hall/handovers"
+
+[ctxbudget.ah_nested_depth]
+doc = "How many folder levels below the workspace's top the search for the session's own handover in submodules and nested repositories goes (0 = the top only). It runs only when the workspace's own handovers folder holds nothing."
+value = 4
+min = 0
+
+[ctxbudget.ah_nested_max_dirs]
+doc = "The most folders that search looks into in one call; it stops there."
+value = 400
+min = 1
+
+[ctxbudget.ah_nested_skip]
+doc = "Folder names that search never enters (dependency, build and version-control folders; the handovers folder itself is looked at, never entered)."
+value = [".git", "node_modules", "target", "dist", "build", ".anti-hall", ".venv", "vendor", "Pods", ".gradle"]
 
 [ctxbudget.ah_handover_name]
 doc = "The name of a session's first handover file."

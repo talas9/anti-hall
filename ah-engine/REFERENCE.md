@@ -3956,6 +3956,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_mtime_slack_ms` | `2000` |  | ms | How much older than the fire a handover file may be and still count as this arm's handover. |
 | `ctxbudget.ah_nag_instead` | `remind the user to {reset}.` |  |  | The milestone nag's instructions; {bloat} the bloat sentence, {reset} the reset commands. |
 | `ctxbudget.ah_nag_what` | `context is now ~{pct}% (handover already saved earlier this session).` |  |  | The milestone nag's first line; {pct} is the rounded percent. |
+| `ctxbudget.ah_nested_depth` | `4` |  |  | How many folder levels below the workspace's top the search for the session's own handover in submodules and nested repositories goes (0 = the top only). It runs only when the workspace's own handovers folder holds nothing. |
+| `ctxbudget.ah_nested_max_dirs` | `400` |  |  | The most folders that search looks into in one call; it stops there. |
+| `ctxbudget.ah_nested_skip` | `10 items` |  |  | Folder names that search never enters (dependency, build and version-control folders; the handovers folder itself is looked at, never entered). |
 | `ctxbudget.ah_new_chat_line` | `📝 Handover saved: {path}. Type /clear in this chat's box, then send: Continue...` |  |  | The one line the owner of an Orca chat gets when the engine cannot clear it: after /clear in the chat box nothing runs until the next message. Placeholder: {path} (the handover). |
 | `ctxbudget.ah_open_statuses` | `pending, in_progress` |  |  | The task statuses that count as open work and hold back the pause nag. |
 | `ctxbudget.ah_parts_sep` | `\n\n` |  |  | What joins the parts of one auto-handover context (backstop, gate, nag). |

@@ -460,6 +460,20 @@ value = "pending"
 doc = "The handovers directory relative to the repository, as the fire directive shows it."
 value = ".anti-hall/handovers"
 
+[ctxbudget.ah_nested_depth]
+doc = "How many folder levels below the workspace's top the search for the session's own handover in submodules and nested repositories goes (0 = the top only). It runs only when the workspace's own handovers folder holds nothing."
+value = 4
+min = 0
+
+[ctxbudget.ah_nested_max_dirs]
+doc = "The most folders that search looks into in one call; it stops there."
+value = 400
+min = 1
+
+[ctxbudget.ah_nested_skip]
+doc = "Folder names that search never enters (dependency, build and version-control folders; the handovers folder itself is looked at, never entered)."
+value = [".git", "node_modules", "target", "dist", "build", ".anti-hall", ".venv", "vendor", "Pods", ".gradle"]
+
 [ctxbudget.ah_handover_name]
 doc = "The name of a session's first handover file."
 value = "HANDOVER.md"
