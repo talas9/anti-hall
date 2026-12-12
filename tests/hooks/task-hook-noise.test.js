@@ -77,3 +77,48 @@ test('an in-progress update with no owner is advice, not a refusal', () => {
   const r2 = ctx.twPre(p, 'TaskUpdate', { taskId: '3', status: 'in_progress' });
   assert.ok(r2.notice && !r2.what, 'a notice, no block');
 });
+
+// ---- Stop hold: an owner that names another live session counts as owned ----
+function laneCtx(sessions, pids, over) {
+  const cfg = {
+    'task_guard.lane_owner': true, 'task_guard.lane_owner_min': 3, 'task_guard.lane_file_max': 65536,
+    'agent_tracker.paths': { sessions: '.claude/sessions', json_ext: '.json' },
+    'agent_tracker.registry': { pid: 'pid', session: 'sessionId', cwd: 'cwd', name: 'name' },
+    ...over,
+  };
+  const ctx = {
+    ah: {
+      cfg: k => cfg[k], cfgNum: k => cfg[k], home: () => '/h',
+      fs: { readdir: () => Object.keys(sessions), readText: p => sessions[p.split('/').pop()] },
+      proc: { list: () => (pids === null ? null : { rows: pids.map(pid => ({ pid })) }) },
+    },
+    jx: { isObj: x => x !== null && typeof x === 'object' && !Array.isArray(x) },
+  };
+  ctx.tk = {};
+  vm.createContext(ctx);
+  const src = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib/60-guards.js'), 'utf8');
+  const start = src.indexOf('  laneAttended: function');
+  const end = src.indexOf('  // The app database\'s workspaces');
+  vm.runInContext('tk.laneAttended = ' + src.slice(start, end).replace('  laneAttended: ', '').trim().replace(/,$/, ''), ctx);
+  return ctx.tk;
+}
+const sess = (o) => JSON.stringify(o);
+
+test('a live lane named by its folder, its name or its path end owns the task', () => {
+  const s = { '1.json': sess({ pid: 11, sessionId: 'a', cwd: '/w/repo/fix-login/', name: 'Login' }) };
+  const t = laneCtx(s, [11]);
+  assert.equal(t.laneAttended('fix-login'), true);
+  assert.equal(t.laneAttended('repo/fix-login'), true);
+  assert.equal(t.laneAttended('LOGIN'), true);
+});
+
+test('a dead, unknown, unreadable-process-table, own or too-short lane stays unowned', () => {
+  const s = { '1.json': sess({ pid: 11, sessionId: 'a', cwd: '/w/repo/fix-login', name: 'Login' }) };
+  assert.equal(laneCtx(s, [99]).laneAttended('fix-login'), false);   // process gone
+  assert.equal(laneCtx(s, [11]).laneAttended('other-lane'), false);  // names no session
+  assert.equal(laneCtx(s, null).laneAttended('fix-login'), false);   // process table unreadable
+  assert.equal(laneCtx(s, [11]).laneAttended('fix-login', 'a'), false); // this session itself
+  assert.equal(laneCtx(s, [11]).laneAttended('fi'), false);          // below the minimum
+  assert.equal(laneCtx({ '1.json': 'not json' }, [11]).laneAttended('fix-login'), false);
+  assert.equal(laneCtx(s, [11], { 'task_guard.lane_owner': false }).laneAttended('fix-login'), false);
+});

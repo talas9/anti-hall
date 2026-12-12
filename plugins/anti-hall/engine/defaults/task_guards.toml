@@ -505,6 +505,20 @@ value = ["owner-go", "waiting owner", "needs your OK"]
 doc = "Advise instead of blocking Stop when a non-coordinator task owner names agent work this session can see (a launched or tracked agent) whose liveness no source can tell. An owner whose agent is known to have ended is not unresolved and blocks. False restores blocking for unresolved owners."
 value = true
 
+[task_guard.lane_owner]
+doc = "true (default): a task whose owner names another live session of the host's session registry (agent_tracker.paths.sessions) counts as owned at Stop, like a live DevSwarm workspace: the owner matches that session's name, its working folder's name, or the end of its working path, and its process must be alive. A dead, unknown or unreadable lane stays unowned. False: only this session's own agents and DevSwarm workspaces count."
+value = true
+
+[task_guard.lane_owner_min]
+doc = "The fewest characters an owner needs to be matched against another live session's name or working folder (a shorter word names too much)."
+value = 3
+min = 1
+
+[task_guard.lane_file_max]
+doc = "The most bytes read from one session registry file when looking for a live lane."
+value = 65536
+min = 256
+
 [task_guard.advise_unmatched_owners]
 doc = "Advise instead of blocking Stop when a non-coordinator task owner names no agent, tracked agent or live DevSwarm workspace this session can see. False (the default) blocks such a task like any open task, as the Node task-guard did."
 value = false
