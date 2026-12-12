@@ -617,11 +617,14 @@ var cb = {
     var fit = result ? cb.fit(cfg, result, p) : cfg, via = cb.overThreshold(result, fit);
     return { surface: surface, action: !via ? a.none : surface === s.child ? a.finish : surface === s.chat && cb.canClear(p) ? a.rotate : a.advise, via: via, cfg: fit };
   },
-  // This session's complete handover written since the order (`latch`), or null.
+  // This session's complete handover written since the order (`latch`), or null. The one it recorded with its done signal comes first.
   savedHandover: function (p, latch) {
     if (!latch || latch.fired !== true) return null;
+    var since = (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms');
+    var rec = cb.doneHandover(p);
+    if (rec !== null && rec.mtimeMs >= since && cb.complete(rec.filePath)) return rec;
     var h = cb.sessionHandover(p);
-    return h !== null && h.mtimeMs >= (typeof latch.firedAt === 'number' ? latch.firedAt : 0) - cb.n('ctxbudget.ah_mtime_slack_ms') && cb.complete(h.filePath) ? h : null;
+    return h !== null && h.mtimeMs >= since && cb.complete(h.filePath) ? h : null;
   },
   // Whether a handover file can carry the work (ctxbudget.ah_handover_ready).
   complete: function (file) {
@@ -635,7 +638,8 @@ var cb = {
   // `since`: when this clear was first asked for, so a renewed request never holds longer than one.
   askClear: function (p, id, file, result, wait, running, since) {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
-    var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
+    var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : cb.doneRole();
+    var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
@@ -676,6 +680,12 @@ var cb = {
   doneCmd: function () {
     var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
     return cb.r('ctxbudget.ah_child_done_cmd', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') });
+  },
+  // The done signal's command (ctxbudget.ah_handover_done_cmd) with the handover path when known, else a placeholder; the role is the engine's own record.
+  handoverDoneCmd: function (hp) {
+    if (!ah.settings.bool('auto_rotate.set_done')) return cb.c('ctxbudget.ah_done_off_cmd');
+    var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+    return cb.r('ctxbudget.ah_handover_done_cmd', { bin: cb.shWord(bin), path: hp ? cb.shWord(hp) : cb.c('ctxbudget.ah_done_path_placeholder'), role: cb.doneRole() });
   },
   // The child workspace's finish order (the fire of a child session): cut scope, handover, report DONE, stop. Never compact or clear.
   childFire: function (what, p, hp) {
@@ -759,16 +769,49 @@ var cb = {
   },
   // The same path, absolute: what every order names, so the handover lands in the session's own repository or workspace.
   orderPath: function (p) { var rel = cb.expectedHandoverPath(p); return rel === null ? null : ah.path.join(cb.repoRoot(cb.cwdOf(p)), rel); },
-  // `sessionHandover(payload)`: {filePath, mtimeMs} of this session's newest handover; null.
+  // `sessionHandover(payload)`: {filePath, mtimeMs} of this session's newest handover; null. It looks in the session's own repository and
+  // in the one the session recorded with its done signal (cb.doneHandover).
   sessionHandover: function (p) {
     var cwd = cb.cwdOf(p);
     if (cwd === null) return null;
     var rr = cb.repoRoot(cwd);
-    var sid = ho.sanitize(p.session_id), root = ah.path.join(rr, cb.c('ctxbudget.ah_handover_dir_rel'));
-    var c = ho.collect(root, ho.handoverRe, sid);
+    var sid = ho.sanitize(p.session_id), roots = [ah.path.join(rr, cb.c('ctxbudget.ah_handover_dir_rel'))];
+    var c = [];
+    roots.forEach(function (root) { c = c.concat(ho.collect(root, ho.handoverRe, sid)); });
+    var rec = cb.doneHandover(p);
+    if (rec !== null && !c.some(function (x) { return x.filePath === rec.filePath; })) c.push(rec);
     if (c.length === 0) return null;
     c.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
     return { filePath: c[0].filePath, mtimeMs: c[0].mtimeMs };
+  },
+  // ---- the done signal (GH #1442): `ah-engine handovers done <path> --role <role>` ----
+  doneRel: function (sid) { return cb.rotFile('auto_rotate.done_prefix', ho.sanitize(sid)); },
+  // The engine's own record of this caller's role, as the handover words (auto_rotate.done_role_map): the declared role (roles.declared_env)
+  // only narrows what the environment proves, as the command line's role detection does.
+  doneRole: function () {
+    var names = ah.cfg('roles.names'), floor = cb.childWorkspace() ? 'workspace' : 'main', d = ah.env.get(ah.cfg('roles.declared_env'));
+    var role = d !== null && names.indexOf(d) >= 0 && names.indexOf(d) <= names.indexOf(floor) ? d : floor;
+    return ah.cfg('auto_rotate.done_role_map')[role] || ah.cfg('auto_rotate.done_role_map')[floor];
+  },
+  // Whether `file` (a real path) is one of this session's own handovers in a handovers folder of its workspace; the folder's top, or null.
+  // The file is <top>/<ah_handover_dir_rel>/<date>/<session>/HANDOVER[-n].md and <top> lies at or below the workspace's top.
+  ownedHandover: function (sid, cwd, file) {
+    var rel = cb.c('ctxbudget.ah_handover_dir_rel'), parts = file.split('/');
+    if (parts.length < 4 || !ho.handoverRe.test(parts[parts.length - 1]) || parts[parts.length - 2] !== ho.sanitize(sid)) return null;
+    var at = file.lastIndexOf('/' + rel + '/');
+    if (at < 0 || file.slice(at + rel.length + 2).split('/').length !== 3) return null;
+    var top = file.slice(0, at), root = ho.sessionProjectRoot(cwd) || cwd, base = ah.fs.realpath(root) || root;
+    return top === base || top.indexOf(base + '/') === 0 ? top : null;
+  },
+  // The handover this session recorded with its done signal, still there and still its own: {filePath, mtimeMs}, else null.
+  doneHandover: function (p) {
+    var cwd = cb.cwdOf(p);
+    if (cwd === null || !ah.settings.bool('auto_rotate.set_done')) return null;
+    var rec = cb.readObj(cb.doneRel(p.session_id));
+    if (rec === null || rec.sessionId !== String(p.session_id || '') || typeof rec.handover !== 'string') return null;
+    var real = ah.fs.realpath(rec.handover);
+    if (real === null || !ah.fs.isFile(real) || cb.ownedHandover(p.session_id, cwd, real) === null) return null;
+    return { filePath: real, mtimeMs: ah.fs.mtimeMs(real), role: rec.role };
   },
   // ---- the gate ----
   isHousekeeping: function (prompt, extra) {
@@ -839,7 +882,7 @@ var cb = {
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
     var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn() }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(), done: cb.handoverDoneCmd(hp) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
     var full = cb.r('ctxbudget.ah_fire_step1', { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
     // the details file is the session's own: it names its handover path
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: chat ? cb.c('ctxbudget.ah_brief_chat') : full, extra: chat ? [full] : [], details: chat }, p.session_id);
@@ -883,9 +926,9 @@ var cb = {
     });
   },
   // ---- the pause nag and the decisive prompt (hooks/auto-handover-pause-nag.js, hooks/lib/handover-freshness.js) ----
-  pause: function (pct, p) {
+  pause: function (pct, p, hp) {
     // a child workspace has no user to tell: its pause is the finish (GH #1356)
-    var instead = cb.finishes(p) ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
+    var instead = cb.finishes(p) ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.canClear(p) && ah.settings.bool('auto_rotate.set_done') ? cb.r('ctxbudget.ah_pause_instead_chat', { done: cb.handoverDoneCmd(hp) }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: instead });
   },
   // `relativeHandoverPath(payload, filePath)`: the path relative to the working directory when it lies under it.

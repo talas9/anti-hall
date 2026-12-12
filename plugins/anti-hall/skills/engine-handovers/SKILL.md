@@ -11,7 +11,7 @@ Handover, resume and compaction guards.
 
 | Verb | What it does | Roles |
 |---|---|---|
-| `ah-engine handovers` | `<index\|check\|search> [query] [--project <dir>] [--registered] [--force] [--limit <n>]` The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a... | main, codex, workspace, subagent (owner args: --registered, --force) |
+| `ah-engine handovers` | `<index\|check\|search\|done> [query\|path] [--role <role>] [--project <dir>] [--registered] [--force] [--limit <n>]` The handover brief tree: `index` rebuilds the root brief and the per-day briefs (BRIEF.md plus a... | main, codex, workspace, subagent (owner args: --registered, --force) |
 | `ah-engine auto-rotate` | `[--home <dir>]` Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its... | main, codex |
 
 ## Guards
@@ -60,6 +60,7 @@ Handover, resume and compaction guards.
 - `maintenance.precompactSnapshot` = true: precompact-snapshot (PreCompact): write a mechanical continuation snapshot before compaction
 - `context.handoverResume` = true: handover-resume (SessionStart): point a fresh or compacted session at the newest handover
 - `autoRotate.delayMs` = 15000: How long after the Stop hook the clear may be sent, so it never lands inside a turn
+- `autoRotate.doneSignal` = true: The autoRotate.doneSignal setting: a session that saved its handover runs `ah-engine handovers...
 - `autoRotate.enabled` = true: Clear a session at its context point once its handover is saved and its turn ended; the new...
 - `autoRotate.maxPerHour` = 6: The most clears sent to one chat in any hour (the loop breaker); a request over it waits
 - `autoRotate.verifyTimeoutMs` = 120000: How long after a send a SessionStart(source clear) may take to arrive before the rotation is...

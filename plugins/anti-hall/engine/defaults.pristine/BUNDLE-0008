@@ -2980,7 +2980,7 @@ doc = "The order in which the host writes the keys of a tool output object (Clau
 value = ["stdout", "stderr", "interrupted", "isImage", "noOutputExpected", "backgroundTaskId", "timedOutAfterMs", "backgroundCwdHint", "bashEditDiff"]
 |AH-END
 |AH-ENTRY-0
-handovers.toml	24771	965acabd43341ccd28c5e557a03b2051288895ec9cc278009d08029868b24ba9
+handovers.toml	24914	4735e339b0a2a1902365b4385d89723365476f8300368af0bcf01252f03d9d69
 # ah-engine shipped defaults for handover hygiene (`ah-engine handovers`, the `handover-hygiene` SessionStart check and the
 # `handovers` scheduled job). Format: see the header of engine.toml.
 #
@@ -3392,7 +3392,7 @@ value = "... and {n} more (run `ah-engine handovers check`)"
 
 [handovers.verbs]
 doc = "The sub-commands of `ah-engine handovers`."
-value = ["index", "check", "search"]
+value = ["index", "check", "search", "done"]
 
 [handovers.registered_flag]
 doc = "The flag that makes `index` walk every registered project instead of one."
@@ -3435,7 +3435,7 @@ min = 20
 
 [handovers.msg_usage]
 doc = "Printed for `ah-engine handovers` without a known verb."
-value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N]. Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
+value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N] | done <handover path> --role <primary|sub-orchestrator|teammate> (the last step after saving a handover: records it for this session). Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
 
 [handovers.msg_no_project]
 doc = "Printed when no handovers directory is found from the working directory upward."

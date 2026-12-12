@@ -886,6 +886,54 @@ function opAdvisory(payload) {
   return { advisory: text.advisoryJson('SessionStart', t) };
 }
 
+// ---- the done signal (GH #1442): `handovers done <path> --role <role>` ----------------------------------------------------------------
+
+function hhDoneMetric(outcome) { ah.metric(ah.cfg('auto_rotate.done_metric'), ['outcome', ah.cfg('auto_rotate.done_outcomes')[outcome]]); }
+function hhDoneRefuse(payload, text0) {
+  hhDoneMetric('refused');
+  return payload.json === true ? hhOut(1, JSON.stringify({ ok: false, error: text0 }) + '\n') : hhOut(1, '', text0 + '\n');
+}
+
+// The session's transcript in the host's store (the idle recheck needs it to see the chat is quiet), or null.
+function hhDoneTranscript(sid) {
+  var cfgDir = ah.env.get(ah.cfg('auto_rotate.done_config_env')) || (ah.home() ? ah.home() + '/' + ah.cfg('auto_rotate.done_config_default') : null);
+  if (!cfgDir) return null;
+  var root = cfgDir + '/' + ah.cfg('auto_rotate.done_transcript_dir'), names = ah.fs.readdir(root);
+  if (names === null) return null;
+  var max = ah.cfgNum('auto_rotate.done_transcript_dirs_max'), file = sid + ah.cfg('auto_rotate.done_transcript_ext');
+  for (var i = 0; i < names.length && i < max; i++) if (ah.fs.isFile(root + '/' + names[i] + '/' + file)) return root + '/' + names[i] + '/' + file;
+  return null;
+}
+
+// The agent's last step once its handover is saved. Checks the file exists, is complete (cb.complete), is one of this session's own
+// handovers in a handovers folder of its own workspace (cb.ownedHandover), then records it for the session (cb.doneRel). It never asks
+// for a clear (it runs inside the turn; the Stop check and the idle recheck do that once the turn is over).
+function opDone(payload) {
+  var args = payload.args || [], note = [];
+  if (!ah.settings.bool('auto_rotate.set_done')) { hhDoneMetric('off'); return hhOut(0, ah.cfg('auto_rotate.msg_done_off') + '\n'); }
+  var sid = null, vars = ah.cfg('auto_rotate.done_session_env');
+  for (var i = 0; i < vars.length && sid === null; i++) { var v = ah.env.get(vars[i]); if (v !== null && v !== '') sid = v; }
+  if (sid === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_session', { vars: vars.join(' / ') }));
+  var flag = ah.cfg('auto_rotate.done_role_flag'), roles = ah.cfg('auto_rotate.done_roles'), claimed = hhFlag(args, flag), given = null;
+  for (var j = 1; j < args.length; j++) { if (args[j] === flag) { j++; continue; } if (given === null) given = args[j]; }
+  var usage = hhTpl('auto_rotate.msg_done_usage', { bin: text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' }), verb: ah.cfg('auto_rotate.done_verb'), flag: flag, roles: roles.join('|') });
+  if (given === null || given === '') return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_path', { usage: usage }));
+  var cwd = payload.cwd, abs = ah.path.isAbsolute(given) ? given : ah.path.resolveAbs(cwd + '/' + given), real = ah.fs.realpath(abs);
+  if (real === null || !ah.fs.isFile(real)) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: abs }));
+  var want = hhTpl('auto_rotate.msg_done_want', { dir: ah.cfg('ctxbudget.ah_handover_dir_rel'), sid: ho.sanitize(sid), file: ah.cfg('auto_rotate.done_file_pattern') });
+  if (cb.ownedHandover(sid, cwd, real) === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_place', { path: real, want: want }));
+  var ready = ah.cfg('ctxbudget.ah_handover_ready');
+  if (!cb.complete(real)) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_incomplete', { path: real, min: ready.min_chars, need: ready.next_re }));
+  var role = cb.doneRole(), outcome = 'recorded';
+  if (claimed === null || roles.indexOf(claimed) < 0) note.push(hhTpl('auto_rotate.msg_done_bad_role', { roles: roles.join(', '), role: role }));
+  else if (claimed !== role) { outcome = 'role_mismatch'; note.push(hhTpl('auto_rotate.msg_done_role', { claimed: claimed, role: role })); }
+  var rec = { sessionId: String(sid), chatId: cb.ownChat(), handover: real, mtimeMs: ah.fs.mtimeMs(real), role: role, claimedRole: claimed, roleMismatch: outcome === 'role_mismatch', doneAt: ah.clock.now(), cwd: cwd, transcript: hhDoneTranscript(String(sid)) };
+  try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
+  hhDoneMetric(outcome);
+  var line = hhTpl('auto_rotate.msg_done_ok', { path: real, role: role }) + (note.length ? ' ' + note.join(' ') : '');
+  return payload.json === true ? hhOut(0, JSON.stringify({ ok: true, handover: real, role: role, claimedRole: claimed, roleMismatch: rec.roleMismatch, message: line }) + '\n') : hhOut(0, line + '\n');
+}
+
 // ---- entry ------------------------------------------------------------------------------------------------------------------------
 
 function decide(payload, opts, event) {
@@ -895,6 +943,7 @@ function decide(payload, opts, event) {
     var verbs = ah.cfg('handovers.verbs'), args = payload.args || [];
     var verb = args[0];
     if (verbs.indexOf(verb) < 0) return hhOut(64, '', ah.cfg('handovers.msg_usage') + '\n');
+    if (verb === ah.cfg('auto_rotate.done_verb')) return opDone(payload);
     if (verb === 'index') return opIndex(payload);
     if (verb === 'check') return opCheck(payload);
     return opSearch(payload);

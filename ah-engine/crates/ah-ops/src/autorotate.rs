@@ -204,13 +204,17 @@ fn resume(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Do
         let Some(m) = read_object(&path).filter(|m| unresumed(Some(m), now_ms)) else { continue };
         let tried = m.get("resumeAttempts").and_then(Value::as_u64).unwrap_or(0) + 1;
         let handover = m.get("handoverPath").and_then(Value::as_str).unwrap_or_default().to_string();
+        let role = m.get("role").and_then(Value::as_str).unwrap_or_default().to_string();
         let mut marker = Value::Object(m);
         set(&mut marker, "pokedAt", json!(now_ms));
         set(&mut marker, "resumeAttempts", json!(tried));
         if write_file(&path, &marker.to_string()).is_err() {
             continue; // not recorded, so not sent: the next tick tries again
         }
-        let sent = prompt(&id, &defaults::render("auto_rotate.resume_prompt", &[("path", &handover)]), base_env);
+        // the role the engine had on record when the request was written picks the wording; none, or none known, the general one
+        let template = defaults::raw("auto_rotate.resume_prompts").get(&role).map(|v| v.as_str().unwrap_or_default().to_string()).filter(|t| !t.is_empty());
+        let text = template.map_or_else(|| defaults::render("auto_rotate.resume_prompt", &[("path", &handover)]), |t| defaults::fill(&t, &[("path", &handover)]));
+        let sent = prompt(&id, &text, base_env);
         let key = if sent.call.ok || in_doubt(&sent) {
             "resume_sent"
         } else if tried >= defaults::num("auto_rotate.max_attempts") {
@@ -326,7 +330,7 @@ pub fn has_pending(home: &Path) -> bool {
 /// The state of a marker: sent, not consumed and not already reported unverified.
 fn unconfirmed(m: Option<&Map<String, Value>>) -> bool {
     m.is_some_and(|m| {
-        m.get("status").and_then(Value::as_str) == Some(status("sent").as_str()) && ["consumedAt", "clearedAt", "unverifiedAt"].iter().all(|k| !m.contains_key(*k))
+        m.get("status").and_then(Value::as_str) == Some(status("sent").as_str()) && defaults::list("auto_rotate.ended_marks").iter().all(|k| !m.contains_key(*k))
     })
 }
 
@@ -395,14 +399,14 @@ fn handle(
     if earlier.as_ref().is_some_and(|m| {
         let status = m.get("status").and_then(Value::as_str);
         (status == Some(status_pending.as_str()) || status == Some(status_sent.as_str()))
-            && ["consumedAt", "clearedAt", "unverifiedAt"].iter().all(|k| !m.contains_key(*k))
+            && defaults::list("auto_rotate.ended_marks").iter().all(|k| !m.contains_key(*k))
             && m.get("writtenAt").and_then(Value::as_f64).is_some_and(|w| w >= at)
     }) {
         return done("in_flight", String::new());
     }
     // the marker first: handover-resume reads it when the SessionStart(clear) of this very send arrives
     let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": status("pending"),
-        "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null),
+        "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "role": req.get("role").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null),
         "running": req.get("running").cloned().unwrap_or(Value::Null)});
     if write_file(&marker_path, &marker.to_string()).is_err() {
         return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());

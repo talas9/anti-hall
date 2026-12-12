@@ -90,7 +90,8 @@ function decide(p) {
             var sfx = cb.decisiveSuffixFor(p, cfg, linesOf());
             w.latch = Object.assign({}, latch, { lastNagAt: now, lastPauseNagPct: shown });
             if (risen) w.latch.lastNagPct = result.pct;
-            reason = cb.pause(result.pct, p) + sfx;
+            var own = cb.sessionHandover(p);
+            reason = cb.pause(result.pct, p, own === null ? null : own.filePath) + sfx;
           }
         }
       }

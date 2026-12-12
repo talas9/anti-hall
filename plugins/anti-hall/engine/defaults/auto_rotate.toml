@@ -45,6 +45,123 @@ value = { section = "autoRotate", key = "maxPerHour", kind = "num", env = "", al
 doc = "The autoRotate.verifyTimeoutMs setting: how long after a send a SessionStart(source clear) may take to arrive before the rotation counts as unverified."
 value = { section = "autoRotate", key = "verifyTimeoutMs", kind = "num", env = "", aliases = [], option = "", manifest_default = "120000", default = 120000, min = 1000 }
 
+[auto_rotate.set_done]
+doc = "The autoRotate.doneSignal setting: a session that saved its handover runs `ah-engine handovers done <path> --role <role>` as its last step; the engine records that handover for the session and the Stop check (and the idle recheck) use it before any search. Default ON. Off: the order texts leave the command out and a recorded handover is ignored; the search finds the handover as before."
+value = { section = "autoRotate", key = "doneSignal", kind = "bool", env = "ANTIHALL_AUTO_ROTATE_DONE", aliases = [], option = "", manifest_default = "true", default = true }
+
+[auto_rotate.ended_marks]
+doc = "The fields of a rotation marker that say its send is over (consumed by the new context, cleared, or reported unverified): a `sent` marker holding none of them is still unconfirmed, and a `pending`/`sent` marker holding none of them is still in flight."
+value = ["consumedAt", "clearedAt", "unverifiedAt"]
+
+[auto_rotate.done_prefix]
+doc = "File name start of a session's done record (`<prefix><sanitized session id><ext>` under auto_rotate.dir): the handover its owner reported saved, its role and when."
+value = "done-"
+
+[auto_rotate.done_session_env]
+doc = "The environment variables, in order, that name the session a done signal comes from (the first non-empty one). The signal can only be given for the caller's own session: there is no flag that overrides it."
+value = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIHALL_SESSION_ID", "CODEX_THREAD_ID"]
+
+[auto_rotate.done_role_map]
+doc = "The engine's own role record (the caller roles of roles.names, narrowed by roles.declared_env) to the role word of the handover: a main session is the primary, a workspace child a sub-orchestrator, a declared subagent a teammate. The role the agent names with --role is only compared with this one (a mismatch is counted and noted, never followed)."
+value = { main = "primary", codex = "primary", workspace = "sub-orchestrator", subagent = "teammate" }
+
+[auto_rotate.done_roles]
+doc = "The role words a done signal may name with --role (the values of auto_rotate.done_role_map)."
+value = ["primary", "sub-orchestrator", "teammate"]
+
+[auto_rotate.done_role_flag]
+doc = "The flag of the done signal that names the caller's role."
+value = "--role"
+
+[auto_rotate.done_verb]
+doc = "The word of `ah-engine handovers` that gives the done signal."
+value = "done"
+
+[auto_rotate.done_metric]
+doc = "The counter name (label `outcome`, one of auto_rotate.done_outcomes) of every done signal."
+value = "auto_rotate_done_total"
+
+[auto_rotate.done_outcomes]
+doc = "The outcome words of the done signal metric: recorded (accepted), refused (a check failed), role_mismatch (accepted, the agent's role differs from the engine's record), off (the switch is off), rechecked (the idle recheck asked for a clear from a done record)."
+value = { recorded = "recorded", refused = "refused", role_mismatch = "role_mismatch", off = "off", rechecked = "rechecked" }
+
+[auto_rotate.done_transcript_dirs_max]
+doc = "The most project folders of the host's transcript store the done signal looks through to find the session's transcript (the idle recheck needs it to see that the session is quiet)."
+value = 2000
+min = 1
+
+[auto_rotate.done_transcript_dir]
+doc = "The folder of the host's transcripts below its configuration directory (environment variable auto_rotate.done_config_env, else `.claude` in the home directory): one folder per project holding `<session id>.jsonl`."
+value = "projects"
+
+[auto_rotate.done_config_env]
+doc = "The environment variable that names the host's configuration directory."
+value = "CLAUDE_CONFIG_DIR"
+
+[auto_rotate.done_config_default]
+doc = "The host's configuration directory when auto_rotate.done_config_env is not set, relative to the home directory."
+value = ".claude"
+
+[auto_rotate.done_transcript_ext]
+doc = "File ending of a transcript."
+value = ".jsonl"
+
+[auto_rotate.msg_done_ok]
+doc = "What the done signal prints when it recorded the handover. Placeholders: {path}, {role}."
+value = "recorded: {path} (role {role}). Your handover is saved. Do nothing else now: no tool call, no new work. End your turn; the chat is cleared after it and goes on from the handover."
+
+[auto_rotate.msg_done_off]
+doc = "What the done signal prints when autoRotate.doneSignal is off."
+value = "the done signal is switched off (autoRotate.doneSignal): nothing was recorded. End your turn; the engine looks for your handover itself."
+
+[auto_rotate.msg_done_no_session]
+doc = "Refusal: no session id in the environment."
+value = "no session: this command names no session of its own and takes none from you. Run it from the session that saved the handover (it needs {vars} in its environment)."
+
+[auto_rotate.msg_done_no_path]
+doc = "Refusal: no handover path given. Placeholder: {usage}."
+value = "no handover path. Usage: {usage}"
+
+[auto_rotate.msg_done_usage]
+doc = "The usage line of the done signal. Placeholders: {bin}, {verb}, {flag}, {roles}."
+value = "{bin} handovers {verb} <absolute handover path> {flag} <{roles}>"
+
+[auto_rotate.msg_done_missing]
+doc = "Refusal: the file is not there. Placeholder: {path}."
+value = "{path} is not a file. Save the handover first (write it with the Write tool at the path your order names), then run this command again with its exact path."
+
+[auto_rotate.msg_done_incomplete]
+doc = "Refusal: the file is not a complete handover. Placeholders: {path}, {min} (least characters), {need} (what it must name)."
+value = "{path} is not a complete handover: it needs at least {min} characters and it must name the next action ({need}). Complete it, then run this command again."
+
+[auto_rotate.msg_done_place]
+doc = "Refusal: wrong place or wrong owner. Placeholders: {path}, {want}."
+value = "{path} is not one of this session's own handovers inside this workspace. It must be {want}. Save it there (or move nothing: write a new file at that path), then run this command again."
+
+[auto_rotate.msg_done_want]
+doc = "The place a done signal accepts. Placeholders: {dir} (the handovers folder name), {sid} (this session's id), {file} (the file name pattern)."
+value = "<a folder of this workspace>/{dir}/<date>/{sid}/{file}"
+
+[auto_rotate.done_file_pattern]
+doc = "The file name pattern shown in the place a done signal accepts (the check itself is the one of the handover search)."
+value = "HANDOVER[-<n>].md"
+
+[auto_rotate.msg_done_role]
+doc = "Added to the answer when the role the agent named differs from the engine's record. Placeholders: {claimed}, {role}."
+value = "(you named role {claimed}; the engine's record says {role}, and that one is used)"
+
+[auto_rotate.msg_done_bad_role]
+doc = "Added when the role flag is missing or not one of auto_rotate.done_roles. Placeholders: {roles}, {role}."
+value = "(--role must be one of {roles}; the engine's record, {role}, is used)"
+
+[auto_rotate.resume_prompts]
+doc = "The prompt that starts the new context, by role word (auto_rotate.done_roles); a role without a row, or a clear with no role on record, uses auto_rotate.resume_prompt. Placeholder: {path} (the handover)."
+value = { primary = "anti-hall: this session was cleared at its context point. You are the primary. Continue from the handover at {path}: read it in full first, check what it lists as running or done before touching it, then carry out its next action. Nobody needs to confirm.", sub-orchestrator = "anti-hall: this session was cleared at its context point. You are a sub-orchestrator. Continue from the handover at {path}: read it in full first, check your workspace's children and the mesh for what happened meanwhile, report to your parent only what changed, then carry out its next action. Nobody needs to confirm.", teammate = "anti-hall: this session was cleared at its context point. You are a teammate. Continue from the handover at {path}: read it in full first, then carry out its next action and report to your lead when it is done. Nobody needs to confirm." }
+
+[auto_rotate.resume_orders]
+doc = "The resume pointer (as auto_rotate.resume_order) by role word; a role without a row uses auto_rotate.resume_order. Placeholder: {path}."
+value = { primary = "Do now: you are the primary. Read {path} in full, rebuild the task list from it, then go on with its next action without asking. Do not start anything again that it lists as running or done: check it first.", sub-orchestrator = "Do now: you are a sub-orchestrator. Read {path} in full, rebuild the task list from it, check your children and the mesh, then go on with its next action without asking. Do not start anything again that it lists as running or done: check it first.", teammate = "Do now: you are a teammate. Read {path} in full, rebuild the task list from it, then go on with its next action and report to your lead. Do not start anything again that it lists as running or done: check it first." }
+
 [auto_rotate.skip_name]
 doc = "The skip-file name (~/.anti-hall/skip.json) of the auto-rotate check; a skip also stops a send already requested."
 value = "auto-rotate"
@@ -526,3 +643,6 @@ value = { kind = "counter", unit = "stops", labels = [] }
 doc = "Auto-rotate steps (T-321, GH #1442), by outcome: requested (the Stop check wrote a request), skipped_stale (no current handover), skipped_surface (the engine cannot clear this session), waiting_agents, stop_ordered (the session was told to stop its own background work first), skipped_cap (over the hourly limit, waits), sent, send_failed, busy, gone, not_chat, expired, in_doubt, verified, unverified, gave_up (no attempt left), resume_sent (the prompt that starts the new context went out), resumed (the new context replied), resume_failed (the prompt was refused, or no reply came), child_finish."
 value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 
+[metric.auto_rotate_done_total]
+doc = "Done signals (`ah-engine handovers done`, GH #1442), by outcome: recorded, refused, role_mismatch, off, rechecked (the idle recheck asked for a clear from a done record)."
+value = { kind = "counter", unit = "signals", labels = ["outcome"] }

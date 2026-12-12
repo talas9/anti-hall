@@ -213,7 +213,8 @@ function decide(p) {
   if (rot) {
     hrConsumeRotation(p, rot, now);
     var live = Array.isArray(rot.marker.running) ? rot.marker.running.filter(function (x) { return typeof x === 'string' && x; }) : [];
-    ctx += '\n\n' + hrR('auto_rotate.resume_order', { path: found.filePath }) + (live.length ? ' ' + hrR('auto_rotate.resume_running', { agents: live.join('; ') }) : '');
+    var orders = hrC('auto_rotate.resume_orders'), role = typeof rot.marker.role === 'string' ? rot.marker.role : '';
+    ctx += '\n\n' + (typeof orders[role] === 'string' ? text.render(orders[role], { path: found.filePath }) : hrR('auto_rotate.resume_order', { path: found.filePath })) + (live.length ? ' ' + hrR('auto_rotate.resume_running', { agents: live.join('; ') }) : '');
   }
   return { advisory: text.advisoryJson(event, ctx) };
 }

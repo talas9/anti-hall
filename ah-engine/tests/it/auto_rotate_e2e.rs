@@ -1634,3 +1634,105 @@ fn a_clear_the_owner_types_resumes_from_the_handover_once() {
     assert!(first.contains("rebuild the task list from it"), "{first}");
     assert!(!start().contains("rebuild the task list from it"));
 }
+
+// ---- the done signal (`ah-engine handovers done`, GH #1442) ----
+
+impl Env {
+    /// This session's own handover, as `session` wrote it.
+    fn own_handover(&self) -> PathBuf {
+        let day = String::from_utf8_lossy(&Command::new("date").arg("+%F").output().unwrap().stdout).trim().to_string();
+        self.repo.join(format!(".anti-hall/handovers/{day}/{SID}/HANDOVER.md"))
+    }
+
+    /// `handovers done <path> [--role <role>]` as the session's own agent runs it: its own session in the environment, in its workspace.
+    fn done(&self, path: &Path, role: Option<&str>) -> (i32, String, String) {
+        let mut args = vec!["handovers", "done", path.to_str().unwrap()];
+        if let Some(r) = role {
+            args.extend(["--role", r]);
+        }
+        let mut c = self.cmd(&args, Break::None);
+        c.env("CLAUDE_CODE_SESSION_ID", SID).current_dir(&self.repo);
+        self.run(c, "")
+    }
+
+    fn done_record(&self) -> Option<serde_json::Value> {
+        std::fs::read_to_string(self.rot_dir().join(format!("done-{SID}.json"))).ok().and_then(|t| serde_json::from_str(&t).ok())
+    }
+}
+
+#[test]
+fn the_done_signal_records_the_handover_and_the_engines_own_role_wins() {
+    let e = Env::on("done-ok", Surface::ChatPrimary);
+    let h = e.own_handover();
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(out.contains("recorded") && out.contains("Do nothing else"), "{out}");
+    let rec = e.done_record().expect("no done record");
+    assert_eq!((rec["role"].as_str(), rec["sessionId"].as_str(), rec["roleMismatch"].as_bool()), (Some("primary"), Some(SID), Some(false)));
+    assert_eq!(rec["handover"].as_str().map(|p| std::fs::canonicalize(p).unwrap()), Some(std::fs::canonicalize(&h).unwrap()));
+    // the agent names another role: the engine's record is kept, the mismatch is noted
+    let (code, out, _) = e.done(&h, Some("teammate"));
+    assert_eq!(code, 0, "{out}");
+    let rec = e.done_record().unwrap();
+    assert_eq!((rec["role"].as_str(), rec["claimedRole"].as_str(), rec["roleMismatch"].as_bool()), (Some("primary"), Some("teammate"), Some(true)));
+    assert!(out.contains("the engine's record says primary"), "{out}");
+    // the signal asks for no clear: it runs inside the turn
+    assert!(!e.request_path().exists() && e.sends().is_empty());
+}
+
+#[test]
+fn the_done_signal_refuses_what_is_not_this_sessions_complete_handover_in_its_workspace() {
+    let e = Env::on("done-no", Surface::ChatPrimary);
+    let h = e.own_handover();
+    // an incomplete file of its own
+    let short = h.with_file_name("HANDOVER-2.md");
+    std::fs::write(&short, "# handover\n").unwrap();
+    let (code, out, err) = e.done(&short, Some("primary"));
+    assert!(code != 0 && err.contains("not a complete handover"), "{code} {out} {err}");
+    // another session's folder
+    let other = h.parent().unwrap().parent().unwrap().join("other-session/HANDOVER.md");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::copy(&h, &other).unwrap();
+    let (code, _, err) = e.done(&other, Some("primary"));
+    assert!(code != 0 && err.contains("not one of this session's own handovers"), "{code} {err}");
+    // a complete handover of the right name in another workspace
+    let elsewhere = e.dir.join(format!("elsewhere/.anti-hall/handovers/2026-01-01/{SID}/HANDOVER.md"));
+    std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+    std::fs::copy(&h, &elsewhere).unwrap();
+    let (code, _, err) = e.done(&elsewhere, Some("primary"));
+    assert!(code != 0 && err.contains("not one of this session's own handovers"), "{code} {err}");
+    // a missing file, and no session in the environment
+    let (code, _, err) = e.done(&e.repo.join("nope.md"), Some("primary"));
+    assert!(code != 0 && err.contains("is not a file"), "{err}");
+    let mut c = e.cmd(&["handovers", "done", h.to_str().unwrap(), "--role", "primary"], Break::None);
+    c.current_dir(&e.repo);
+    let (code, _, err) = e.run(c, "");
+    assert!(code != 0 && err.contains("no session"), "{err}");
+    assert!(e.done_record().is_none(), "a refused signal recorded something");
+}
+
+#[test]
+fn the_stop_check_carries_the_engines_role_to_the_request_and_the_new_context() {
+    let e = Env::on("done-role", Surface::ChatPrimary);
+    let (code, out, err) = e.done(&e.own_handover(), Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    e.stop(Break::None);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
+    assert_eq!(req["role"].as_str(), Some("primary"), "{req}");
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{:?}", e.sends());
+    let marker: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.rot_dir().join(format!("marker-{ID}.json"))).unwrap()).unwrap();
+    assert_eq!(marker["role"].as_str(), Some("primary"));
+    assert!(e.prompts().iter().any(|p| p.contains("You are the primary. Continue from the handover at /")), "{:?}", e.prompts());
+}
+
+#[test]
+fn the_order_tells_the_session_to_run_the_done_command_last() {
+    let e = Env::on("done-order", Surface::ChatPrimary);
+    // no handover of the session yet and the latch not fired: the Stop side gives the order
+    let _ = std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.json")));
+    let out = e.stop_tasks(Break::None, false, None);
+    // the visible message points at the details file, which holds the whole order
+    let details = std::fs::read_to_string(e.home().join(format!(".anti-hall/block-details/auto-handover-{SID}.md"))).unwrap_or_default();
+    assert!(details.contains("handovers done /") && details.contains("HANDOVER-2.md --role primary") && details.contains("do nothing else"), "{out} {details}");
+}

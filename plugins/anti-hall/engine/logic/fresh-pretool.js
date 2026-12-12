@@ -114,6 +114,8 @@ function fpShellAllowed(command, late) {
   // the done command is matched on the command as written (its binary may be quoted); the list on the unquoted words
   var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
+  // the handover's own done signal (GH #1442): its last step, so a session past its stop can still give it
+  if (ah.settings.bool('auto_rotate.set_done') && starts(raw, cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) }))) return true;
   var cmd = read.bare.replace(/\s+/g, ' '), at = cb.c('ctxbudget.fresh_block_dir_flag');
   // the folder the program is told to work in is no part of the command (a subagent cannot cd: its folder resets between calls)
   if (read.words[0] === at.cmd && read.words[1] === at.flag && read.words.length > 3) {
@@ -186,7 +188,7 @@ function fpBlock(p, cfg, tag, latch) {
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
-  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn() }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
+  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
     report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
