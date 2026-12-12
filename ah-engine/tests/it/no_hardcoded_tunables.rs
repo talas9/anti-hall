@@ -94,11 +94,6 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
     ),
     (
-        "crates/ah-ops/src/autorotate.rs",
-        "[\"consumedAt\", \"clearedAt\", \"unverifiedAt\"]",
-        "the field names of the persisted clear-marker record, which say how a marker ended: a stored shape, not a tunable",
-    ),
-    (
         "crates/ah-harness/src/harness/retire/save.rs",
         "const OWNER_DIR: u32 = 0o700;",
         "the POSIX permission mode of the save folder, owner only: a security mode fixed by the file-system convention, not a tunable",
