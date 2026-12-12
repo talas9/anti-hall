@@ -1087,12 +1087,13 @@ mod tests {
         // the writer gives up on the lock after `storage.busy_timeout_ms`, after the acknowledgement already timed out
         let deadline = Instant::now() + Duration::from_secs(4);
         let mut lines = commit_lines(since);
-        while !lines.iter().any(|l| l.code == "db_sql") && Instant::now() < deadline {
+        let named = |l: &crate::health::Event| l.code == "db_sql" && l.detail.contains("(impact=1)");
+        while !lines.iter().any(named) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
             lines = commit_lines(since);
         }
         held.execute_batch("ROLLBACK").unwrap();
-        assert!(lines.iter().any(|l| l.code == "db_sql" && l.detail.contains("(impact=1)")), "the failure names its code and kinds: {lines:?}");
+        assert!(lines.iter().any(named), "the failure names its code and kinds: {lines:?}");
     }
 
     fn some_batch() -> Vec<Job> {
