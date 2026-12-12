@@ -607,6 +607,9 @@ pub struct Retire {
     pub main_field: String,
     /// ah-owned directory of append-only instance audit markers.
     pub marker_dir: String,
+    /// Read op listing the agents of a workspace; a busy one (`harness.retire_busy_states`) refuses the removal. None = not checked.
+    #[serde(default)]
+    pub agents_op: Option<String>,
 }
 
 /// A read-only lookup supplying a write argument. Missing or ambiguous answers refuse the write.

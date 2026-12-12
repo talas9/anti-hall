@@ -803,6 +803,96 @@ value = "in_doubt"
 doc = "Destructive retirement configuration and audit vocabulary."
 value = "refused: retirement requires the owner's request, a child checkout, exact instance identity, clean Git status (ignored files only in regenerable build directories) and all HEAD commits on a confirmed remote upstream"
 
+[harness.retire_name_max]
+doc = "Most file names a retirement refusal lists (the rest are counted)."
+value = 8
+min = 1
+max = 100
+
+[harness.retire_name_more]
+doc = "Appended to a retirement refusal list that was cut. Placeholder: {n}."
+value = " (and {n} more)"
+
+[harness.retire_agents_arg]
+doc = "Argument of the agent list op that names the workspace whose agents are read before a retirement."
+value = "worktree"
+
+[harness.retire_busy_states]
+doc = "Agent states that count as working: a workspace with such an agent is not removed."
+value = ["working", "blocked", "waiting"]
+
+[harness.retire_agent_state_field]
+doc = "Uniform field of an agent list row that holds its state."
+value = "state"
+
+[harness.retire_agent_worktree_field]
+doc = "Uniform field of an agent list row that holds its workspace id."
+value = "worktree_id"
+
+[harness.retire_git_common]
+doc = "Git arguments that print the common git directory of a checkout (two checkouts of one project print the same path)."
+value = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+
+[harness.retire_what_row]
+doc = "What could not be read (retirement refusal): the workspace record."
+value = "its workspace record"
+
+[harness.retire_what_path]
+doc = "What could not be read (retirement refusal): the checkout path."
+value = "its checkout path"
+
+[harness.retire_what_identity]
+doc = "What could not be read (retirement refusal): the instance identity."
+value = "its instance identity"
+
+[harness.retire_what_git]
+doc = "What could not be read (retirement refusal): the git state of the checkout."
+value = "the git state of its checkout"
+
+[harness.retire_what_remote]
+doc = "What could not be read (retirement refusal): the remote branch."
+value = "the remote branch"
+
+[harness.retire_what_agents]
+doc = "What could not be read (retirement refusal): the agent list."
+value = "whether its agent is working"
+
+[harness.retire_what_marker]
+doc = "What could not be read (retirement refusal): the audit marker directory."
+value = "the audit marker directory"
+
+[harness.err_retire_unread]
+doc = "A retirement was refused because a fact could not be read, so nothing was removed. Placeholders: {id}, {what}."
+value = "blocked: could not read {what} of {id}, so it is not removed. Do now: retry in a minute; if it keeps failing run `ah-engine doctor` and report it."
+
+[harness.err_retire_main]
+doc = "A retirement was refused: the target is the main checkout. Placeholder: {id}."
+value = "blocked: {id} is the main checkout (the Primary), which is never removed."
+
+[harness.err_retire_project]
+doc = "A retirement was refused: the target belongs to another project than the caller. Placeholder: {id}."
+value = "blocked: {id} belongs to another project. Do now: run the removal from a checkout of that project, never from here."
+
+[harness.err_retire_dirty]
+doc = "A retirement was refused: the checkout has uncommitted or untracked files. Placeholders: {id}, {files}."
+value = "blocked: {id} has uncommitted or untracked files ({files}). Do now: have its owner commit and push them, or copy what must be kept, then close it again."
+
+[harness.err_retire_ignored]
+doc = "A retirement was refused: the checkout holds git-ignored files that cannot be rebuilt. Placeholders: {id}, {files}."
+value = "blocked: {id} holds git-ignored files that cannot be rebuilt ({files}). Do now: save what must be kept (copy it out or commit it to the notes), then close it again."
+
+[harness.err_retire_submodule]
+doc = "A retirement was refused: a submodule holds unsaved files. Placeholders: {id}, {files}."
+value = "blocked: a submodule of {id} holds unsaved files ({files}). Do now: commit and push them, then close it again."
+
+[harness.err_retire_unpushed]
+doc = "A retirement was refused: a commit of the checkout is not on a remote. Placeholder: {id}."
+value = "blocked: {id} has commits that are not on a remote. Do now: push its branch (or have its agent push it), then close it again."
+
+[harness.err_retire_working]
+doc = "A retirement was refused: its agent is working. Placeholder: {id}."
+value = "blocked: the agent of {id} is working. Do now: wait until it has finished its turn, or stop it first, then close it again."
+
 [harness.err_retire_marker]
 doc = "Destructive retirement configuration and audit vocabulary."
 value = "retirement marker could not be persisted: {detail}"

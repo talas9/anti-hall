@@ -632,6 +632,8 @@ fn orca_retirement_requires_owner_clean_pushed_child_and_keeps_instance_audit() 
             let stdout = if !git {
                 if spec.args.get(1).map(String::as_str) == Some("show") {
                     json!({"ok":true,"result":{"worktree":self.row}}).to_string()
+                } else if spec.args.first().map(String::as_str) == Some("agent") && self.failure == Some("busy") {
+                    json!({"ok":true,"result":{"agents":[{"orcaSessionId":"s1","kind":"chat","state":"working","worktreeId":"repo::/work/child"}]}}).to_string()
                 } else {
                     json!({"ok":true}).to_string()
                 }
@@ -647,7 +649,7 @@ fn orca_retirement_requires_owner_clean_pushed_child_and_keeps_instance_audit() 
                 if self.failure == Some("stale-remote") { "different refs/heads/child\n".into() } else { "abc123 refs/heads/child\n".into() }
             } else if key.contains("submodule") && self.failure == Some("dirty-submodule") {
                 "ignored.local\n".into()
-            } else if key.contains("ls-files") && self.failure == Some("ignored") {
+            } else if key.contains("ls-files") && (self.failure == Some("ignored") || (!key.contains("submodule") && self.failure == Some("keep-file"))) {
                 "nested/ignored.local\n".into()
             } else if key.contains("ls-files") && !key.contains("submodule") && self.failure == Some("regenerable") {
                 assert!(key.contains("node_modules"), "the probe excludes regenerable build directories: {key}");
@@ -696,6 +698,22 @@ fn orca_retirement_requires_owner_clean_pushed_child_and_keeps_instance_audit() 
         if out.ok {
             assert_eq!(out.argv, ["worktree", "rm", "--worktree", "identity:wt2:local:one", "--json"]);
         }
+    }
+    // a refusal names the failed condition and what to do; a working agent refuses; nothing is removed
+    for (failure, words) in [
+        ("dirty", ["uncommitted", "untracked"]),
+        ("keep-file", ["nested/ignored.local", "cannot be rebuilt"]),
+        ("local-upstream", ["not on a remote", "push"]),
+        ("busy", ["agent", "working"]),
+    ] {
+        let runner = RetireRunner { row: row.clone(), failure: Some(failure), seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert!(!out.ok, "{failure}: {out:?}");
+        for w in words {
+            assert!(out.detail.contains(w), "{failure}: `{w}` missing from `{}`", out.detail);
+        }
+        assert!(!out.detail.contains("ask the owner"), "{failure}: {}", out.detail);
+        assert!(!runner.seen.lock().unwrap().iter().any(|s| s.args.get(1).map(String::as_str) == Some("rm")));
     }
     let file = home.join(".anti-hall/orca/archives").join(format!("{}.jsonl", crate::harness::load::sha256_hex(b"wt2:local:one")));
     let marker = std::fs::read_to_string(&file).unwrap();

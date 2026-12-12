@@ -1629,6 +1629,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.heavy_verbs` | `63 items` |  |  | Effective verbs that are always heavy in the main thread. |
 | `command.home_managed_dirs` | `9 items` |  |  | Directories under the home directory that hold managed tool installs: a script run from there is not work. |
 | `command.home_personal_dirs` | `.local/bin, Library, .claude/plugins` |  |  | Directories under the home directory that hold personal tools: an old script run from there is not work. |
+| `command.hostcmd_entry_msgs` | `1 entries` |  |  | Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file. {cmd} is the matched phrase. |
 | `command.hostcmd_false_values` | `false, 0, no, off, ` |  |  | Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase. |
 | `command.hostcmd_guard` | `host-command-guard` |  |  | The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists). |
 | `command.hostcmd_interrupt_roles` | `` |  |  | The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action. |
@@ -6397,7 +6398,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workspace_reuse.msg_block_instead` | `close it (archive it; it is clean and pushed), then start a fresh workspace f...` |  |  | The action line of a hold: the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after. |
 | `workspace_reuse.msg_block_what` | `{target} is a finished workspace ({why}): its task is done, so it is not reus...` |  |  | The hold on a send of new work to a done workspace. Placeholders: {target}, {why}. |
 | `workspace_reuse.script_ext_re` | `\.js$` |  |  | Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it). |
-| `workspace_reuse.send_sets` | `mesh, send, devswarm, send, orchestration, send, orchestration, dispatch` |  |  | Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held. |
+| `workspace_reuse.send_sets` | `mesh, send, devswarm, send, orchestration, send, orchestration, dispatch` |  |  | Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs and the Orca orchestration send and dispatch verbs; a target that no summary row names (an Orca terminal handle or chat session with no row) is not provably finished and is allowed. |
 | `workspace_reuse.summary` | `Holds a send that carries new work to a workspace whose task is done and merg...` |  |  | One-line description of the workspace-reuse-guard check in the generated reference. |
 | `workspace_reuse.summary_ext` | `.json` |  |  | File extension of the Primary's mesh summary. |
 | `workspace_reuse.sw_main` | `6 entries` |  |  | Switch guards.workspaceNoReuse (default on): hold a send of new work to a workspace whose task is done and merged, or that is archived. The owner's skip.json entry for guard_name also lifts it. |
@@ -11749,6 +11750,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.msg_verb` | `refused: {argv} is not an allowed hivecontrol invocation` |  |  | Why an argv was refused before any process started. Placeholder: {argv}. |
 | `devswarm_act.msg_version` | `workspace {verb} needs DevSwarm {want} or newer (found {have})` |  |  | Why a verb is unavailable on this DevSwarm. Placeholders: {verb}, {have}, {want}. |
 | `devswarm_act.msg_version_unknown` | `workspace {verb} needs a known DevSwarm version and `--version` gave none` |  |  | Why a verb with a minimum version is unavailable when the version cannot be read. Placeholder: {verb}. |
+| `devswarm_act.nag_close_order_text` | `Do now: close workspace "{label}" ({id}); its work is done and merged, it is ...` |  |  | The order about a finished, clean workspace that is still open once the advice was ignored for nag_stuck_order_after nags at one HEAD. It never says to ask the owner. Placeholders as nag_edge_text. |
 | `devswarm_act.nag_digest_text` | `still open: workspace "{label}" ({id}) is done (merged: {via}), idle {idle}m....` |  |  | Nag text for a workspace that stays done and open. Placeholders as nag_edge_text. |
 | `devswarm_act.nag_done_requires` | `merged` |  |  | What must hold for a workspace to count as done for the nag, all of them: merged (merge proof), pushed (its branch is pushed), validated (a done report bound to HEAD). |
 | `devswarm_act.nag_edge_text` | `workspace "{label}" ({id}) is done (merged: {via}), clean, no unread mail, id...` |  |  | Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}. |
@@ -16960,8 +16962,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
 | `harness.err_resolve` | `refused: {op} could not resolve {arg} from exactly one matching host row` |  |  | A write argument could not be resolved uniquely by a complete read-only lookup. |
+| `harness.err_retire_dirty` | `blocked: {id} has uncommitted or untracked files ({files}). Do now: have its ...` |  |  | A retirement was refused: the checkout has uncommitted or untracked files. Placeholders: {id}, {files}. |
 | `harness.err_retire_eligibility` | `refused: retirement requires the owner's request, a child checkout, exact ins...` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.err_retire_ignored` | `blocked: {id} holds git-ignored files that cannot be rebuilt ({files}). Do no...` |  |  | A retirement was refused: the checkout holds git-ignored files that cannot be rebuilt. Placeholders: {id}, {files}. |
+| `harness.err_retire_main` | `blocked: {id} is the main checkout (the Primary), which is never removed.` |  |  | A retirement was refused: the target is the main checkout. Placeholder: {id}. |
 | `harness.err_retire_marker` | `retirement marker could not be persisted: {detail}` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.err_retire_project` | `blocked: {id} belongs to another project. Do now: run the removal from a chec...` |  |  | A retirement was refused: the target belongs to another project than the caller. Placeholder: {id}. |
+| `harness.err_retire_submodule` | `blocked: a submodule of {id} holds unsaved files ({files}). Do now: commit an...` |  |  | A retirement was refused: a submodule holds unsaved files. Placeholders: {id}, {files}. |
+| `harness.err_retire_unpushed` | `blocked: {id} has commits that are not on a remote. Do now: push its branch (...` |  |  | A retirement was refused: a commit of the checkout is not on a remote. Placeholder: {id}. |
+| `harness.err_retire_unread` | `blocked: could not read {what} of {id}, so it is not removed. Do now: retry i...` |  |  | A retirement was refused because a fact could not be read, so nothing was removed. Placeholders: {id}, {what}. |
+| `harness.err_retire_working` | `blocked: the agent of {id} is working. Do now: wait until it has finished its...` |  |  | A retirement was refused: its agent is working. Placeholder: {id}. |
 | `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
 | `harness.err_script_args` | `op {op}: arguments must be an object of text values` |  |  | A check script's op arguments were not an object of text values. Placeholder: {op}. |
@@ -17039,11 +17049,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
 | `harness.record_role_key` | `is_primary` |  |  | The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides. |
+| `harness.retire_agent_state_field` | `state` |  |  | Uniform field of an agent list row that holds its state. |
+| `harness.retire_agent_worktree_field` | `worktree_id` |  |  | Uniform field of an agent list row that holds its workspace id. |
+| `harness.retire_agents_arg` | `worktree` |  |  | Argument of the agent list op that names the workspace whose agents are read before a retirement. |
 | `harness.retire_branch_prefix` | `refs/heads/` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_busy_states` | `working, blocked, waiting` |  |  | Agent states that count as working: a workspace with such an agent is not removed. |
 | `harness.retire_git_advertised` | `ls-remote, --exit-code, {remote}, {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_git_bin` | `git` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_git_cached` | `rev-parse, --verify, @{upstream}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_git_cap_bytes` | `65536` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_common` | `rev-parse, --path-format=absolute, --git-common-dir` |  |  | Git arguments that print the common git directory of a checkout (two checkouts of one project print the same path). |
 | `harness.retire_git_head` | `rev-parse, --verify, HEAD` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_git_head_ref` | `symbolic-ref, --quiet, HEAD` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_git_ignored` | `ls-files, --others, --ignored, --exclude-standard, --` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
@@ -17058,11 +17073,20 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.retire_in_doubt` | `in_doubt` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_local_remote` | `.` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_marker_suffix` | `.jsonl` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_name_max` | `8` |  |  | Most file names a retirement refusal lists (the rest are counted). |
+| `harness.retire_name_more` | ` (and {n} more)` |  |  | Appended to a retirement refusal list that was cut. Placeholder: {n}. |
 | `harness.retire_pending` | `pending` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_regenerable_ignored` | `7 items` |  |  | Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal. |
 | `harness.retire_regenerable_pathspec` | `:(exclude,glob)**/{name}/**` |  |  | The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name). |
 | `harness.retire_remote_prefix` | `refs/remotes/` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_removed` | `removed` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_what_agents` | `whether its agent is working` |  |  | What could not be read (retirement refusal): the agent list. |
+| `harness.retire_what_git` | `the git state of its checkout` |  |  | What could not be read (retirement refusal): the git state of the checkout. |
+| `harness.retire_what_identity` | `its instance identity` |  |  | What could not be read (retirement refusal): the instance identity. |
+| `harness.retire_what_marker` | `the audit marker directory` |  |  | What could not be read (retirement refusal): the audit marker directory. |
+| `harness.retire_what_path` | `its checkout path` |  |  | What could not be read (retirement refusal): the checkout path. |
+| `harness.retire_what_remote` | `the remote branch` |  |  | What could not be read (retirement refusal): the remote branch. |
+| `harness.retire_what_row` | `its workspace record` |  |  | What could not be read (retirement refusal): the workspace record. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |

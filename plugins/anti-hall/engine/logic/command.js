@@ -1311,6 +1311,8 @@ function buildHostCommandReason(hit) {
       : hit.kind === 'interrupt'
         ? [ah.cfg('command.msg_hostcmd_interrupt_what'), ah.cfg('command.msg_hostcmd_interrupt_why'), ah.cfg('command.msg_hostcmd_interrupt_instead')]
         : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
+  const own = hit.kind === 'destructive' ? ah.cfg('command.hostcmd_entry_msgs')[hit.entry] : undefined;
+  if (own && typeof own === 'object') { t[0] = own.what || t[0]; t[1] = own.why || t[1]; t[2] = own.instead || t[2]; }
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
     what: t[0].replace('{cmd}', hit.entry),
