@@ -1,8 +1,7 @@
-# Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own clone. One JSON record per
+# Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
-# its own checkout (ident::cm_worker_id). Only the keys the engine reads today are shipped here (the keys gate forbids
-# unused keys); the launch/cap/profile keys land in a later PR with the actual launch.
+# its own checkout (ident::cm_worker_id). The record's id is the workspace's own mesh id. Only keys the engine reads are here.
 
 [cm.state_dir]
 doc = "The directory, under anti-hall's home directory, that holds Code Mode worker records."
@@ -15,3 +14,327 @@ value = "AH_CM_WORKER"
 [cm.state_closed]
 doc = "Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh."
 value = "closed"
+
+[cm.record_ttl_ms]
+doc = "A worker record with no heartbeat for this long no longer claims its checkout on the mesh (milliseconds)."
+value = 604800000
+
+[cm.create_skew_ms]
+doc = "Clock slack when checking that a checkout was made by the spawn that records it (milliseconds)."
+value = 5000
+
+[cm.git_entry]
+doc = "The entry at a checkout root whose modification time dates the checkout."
+value = ".git"
+
+[cm.msg_record_exists]
+doc = "Refusal of the record writer. {id}, {path}."
+value = "worker {id} already has a record"
+
+[cm.msg_record_not_created]
+doc = "Refusal of the record writer. {id}, {path}."
+value = "{path} is not a checkout this spawn created; no worker record was written"
+
+[cm.msg_record_not_root]
+doc = "Refusal of the record writer. {id}, {path}."
+value = "{path} is not the root of a checkout; no worker record was written"
+
+[cm.msg_record_primary]
+doc = "Refusal of the record writer. {id}, {path}."
+value = "{path} is a Primary checkout; a worker record there would turn the Primary into a child"
+
+[cm.msg_record_claimed]
+doc = "Refusal of the record writer. {id}, {path}."
+value = "{path} already belongs to another live worker"
+
+[cm.msg_record_missing]
+doc = "Refusal of the record writer. {id}, {path}."
+value = "worker {id} has no record for {path}"
+
+[cm.state_spawning]
+doc = "Worker state: the record is written, the terminal is not yet started."
+value = "spawning"
+
+[cm.state_waiting_trust]
+doc = "Worker state: Claude Code waits at its folder-trust prompt for the owner."
+value = "waiting-trust"
+
+[cm.state_running]
+doc = "Worker state: started in Code Mode."
+value = "spawned"
+
+[cm.state_stopping]
+doc = "Worker state: asked to finish; its terminal is still open."
+value = "stopping"
+
+[cm.adapter]
+doc = "The harness that serves Code Mode workers."
+value = "orca"
+
+[cm.host]
+doc = "The CLI a worker runs."
+value = "claude"
+
+[cm.max_workers]
+doc = "The most Code Mode workers with a live record at once."
+value = 3
+
+[cm.spawn_lock]
+doc = "The id lock taken while the workers are counted and one is added."
+value = "cm-spawn"
+
+[cm.name_prefix]
+doc = "Prefix of a generated worker name."
+value = "cm-"
+
+[cm.default_model]
+doc = "The model of a worker when --model is not given: the alias that always means the latest."
+value = "sonnet"
+
+[cm.word_re]
+doc = "The shape of a --name or --model value put into the worker's command line (no flag, no shell text)."
+value = "^[A-Za-z0-9][A-Za-z0-9._\\[\\]-]{0,63}$"
+
+[cm.verb_spawn]
+doc = "The `agents` subcommand that starts a worker."
+value = "spawn"
+
+[cm.verb_stop]
+doc = "The `agents` subcommand that stops a worker."
+value = "stop"
+
+[cm.flag_code_mode]
+doc = "Required flag of `agents spawn`."
+value = "--code-mode"
+
+[cm.flag_name]
+doc = "Flag naming the worker."
+value = "--name"
+
+[cm.flag_model]
+doc = "Flag choosing the worker's model."
+value = "--model"
+
+[cm.flag_base]
+doc = "Flag naming the git ref the worker's checkout starts from."
+value = "--base"
+
+[cm.flag_task_file]
+doc = "Flag naming a file holding the first task."
+value = "--task-file"
+
+[cm.flag_json]
+doc = "The output flag, already handled by the command line."
+value = "--json"
+
+[cm.gate_argv]
+doc = "The command that runs the Agent spawn gates (memory, usage, rate) on a payload from stdin."
+value = ["check", "swarm-guard"]
+
+[cm.gate_tool]
+doc = "The tool name in the gate payload."
+value = "Agent"
+
+[cm.gate_agent_type]
+doc = "The agent type in the gate payload."
+value = "code-mode-worker"
+
+[cm.create_args]
+doc = "Arguments added to the workspace create call: no repository setup hooks run in a worker checkout."
+value = ["--setup", "skip"]
+
+[cm.path_selector]
+doc = "The host's selector prefix for a checkout path."
+value = "path:"
+
+[cm.identity_fields]
+doc = "Fields of the host's workspace record that identify one checkout instance, first match wins (the mesh id is its sha256)."
+value = ["identity.key", "instanceId"]
+
+[cm.command]
+doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
+value = "env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode}"
+
+[cm.status_true_fields]
+doc = "Fields of the host status that must be true before a spawn."
+value = ["app.running", "runtime.reachable"]
+
+[cm.banner]
+doc = "Text Claude Code shows when Code Mode is on."
+value = "Code Mode (experimental) is on"
+
+[cm.blocked_trust]
+doc = "The host's reason when the CLI waits at its folder-trust prompt."
+value = "agent-trust-workspace"
+
+[cm.start_timeout_ms]
+doc = "How long a spawn waits for the worker's terminal to become idle (milliseconds)."
+value = 90000
+
+[cm.ack_timeout_ms]
+doc = "How long a spawn waits for the worker's first heartbeat (milliseconds)."
+value = 180000
+
+[cm.stop_confirm_ms]
+doc = "How long a stop waits for the worker's process to end after its terminal closed (milliseconds)."
+value = 15000
+
+[cm.poll_ms]
+doc = "Pause between two checks while waiting (milliseconds)."
+value = 500
+
+[cm.mesh_send_argv]
+doc = "The command that records a message to a worker on the message store, body on stdin. {id} is the worker."
+value = ["mesh", "send", "--to", "{id}", "--message-stdin"]
+
+[cm.message_max_chars]
+doc = "A longer message is typed as a short head and the path of a file holding all of it."
+value = 2000
+
+[cm.summary_chars]
+doc = "How much of a long message is typed."
+value = 300
+
+[cm.message_file]
+doc = "The file of a long message, under the worker's directory. {seq}."
+value = "msg-{seq}.txt"
+
+[cm.from_primary]
+doc = "The sender word of a message from the Primary."
+value = "primary"
+
+[cm.error_chars]
+doc = "The most characters of a failure text repeated to the caller."
+value = 600
+
+[cm.check_summary]
+doc = "One-line description of the cm-worker-role check in the generated reference."
+value = "SessionStart: gives a Code Mode worker its instructions."
+
+[cm.reply_to_primary]
+doc = "The reply command of a worker the Primary spawned."
+value = "ah-engine mesh send --to-primary --message '<reply>'"
+
+[cm.reply_to_id]
+doc = "The reply command of a worker another workspace spawned. {parent}."
+value = "ah-engine mesh send --to {parent} --message '<reply>'"
+
+[cm.msg_role]
+doc = "The worker's instructions, typed at start and repeated at every session start. {id}, {reply}."
+value = "You are Code Mode worker {id}, started by anti-hall, working only in this checkout. First run: ah-engine mesh heartbeat {id} --summary ready\nPrompts starting with [anti-hall msg] are your tasks: the message is already in front of you, so only acknowledge it in your inbox. Answer with: {reply}\nDo not start agents or other workers. When asked to stop: finish the step, commit, answer, then wait."
+
+[cm.msg_header]
+doc = "A message as typed into the worker. {seq}, {from}, {body}."
+value = "[anti-hall msg #{seq} from {from}] {body}"
+
+[cm.msg_long]
+doc = "The typed form of a long message. {head}, {chars}, {path}."
+value = "{head} ... [{chars} characters; read the whole message in {path}]"
+
+[cm.msg_stop_request]
+doc = "The message that asks a worker to finish."
+value = "Stop request: finish your current step, commit your work, answer with what you did and what is left, then wait."
+
+[cm.msg_spawn_usage]
+doc = "Usage of `agents spawn`."
+value = "usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF] [--text TASK | --task-file F]"
+
+[cm.msg_stop_usage]
+doc = "Usage of `agents stop`."
+value = "usage: ah-engine agents stop <worker id>"
+
+[cm.msg_unknown_flag]
+doc = "A flag `agents spawn` does not know. {flag}."
+value = "unknown flag {flag}; see: ah-engine agents spawn --code-mode"
+
+[cm.msg_bad_word]
+doc = "A --name or --model value that may not be used. {what}, {value}."
+value = "{what} {value} has characters that may not go into a worker's command line"
+
+[cm.msg_not_in_orca]
+doc = "Refusal when the caller is not served by Orca."
+value = "Code Mode workers need Orca: run this from a session inside Orca (the built-in terminal is not available yet)"
+
+[cm.msg_orca_down]
+doc = "Refusal when Orca does not answer as running."
+value = "Orca is not running or its runtime cannot be reached; start Orca and retry"
+
+[cm.msg_orca]
+doc = "A failed Orca call. {op}, {error}."
+value = "orca {op} failed: {error}"
+
+[cm.msg_no_field]
+doc = "An Orca answer lacking a field. {op}, {field}."
+value = "orca {op} answered without {field}"
+
+[cm.msg_left_behind]
+doc = "A failure after the checkout was created. {path}, {error}."
+value = "the worker did not start: {error}. Its checkout is left at {path}; nothing was removed"
+
+[cm.msg_no_nesting]
+doc = "Refusal of a spawn from inside a worker."
+value = "a Code Mode worker may not spawn workers"
+
+[cm.msg_gate]
+doc = "Refusal by the Agent spawn gates. {why}."
+value = "refused by the spawn gates: {why}"
+
+[cm.msg_busy]
+doc = "Refusal while another spawn holds the lock."
+value = "another worker spawn is running; retry when it ends"
+
+[cm.msg_cap]
+doc = "Refusal at the worker cap. {n}, {max}."
+value = "{n} Code Mode workers are already live (cm.max_workers {max}); stop one first"
+
+[cm.msg_waiting_trust]
+doc = "The worker waits at the folder-trust prompt. {handle}."
+value = "waiting for trust: the owner must accept the folder-trust prompt in the worker's tab (terminal {handle})"
+
+[cm.msg_not_ready]
+doc = "The terminal did not become idle in time. {reason}."
+value = "started, but the terminal was not idle in time ({reason}); check the worker's tab"
+
+[cm.msg_no_banner]
+doc = "No Code Mode banner on the worker's screen."
+value = "started, but the Code Mode banner was not seen; check the worker's tab before using it"
+
+[cm.msg_no_ack]
+doc = "No heartbeat from the worker in time."
+value = "started and instructed, but no heartbeat from the worker yet; check the worker's tab"
+
+[cm.msg_started]
+doc = "A worker that acknowledged."
+value = "started and acknowledged"
+
+[cm.msg_no_terminal]
+doc = "A worker record with no terminal. {id}."
+value = "worker {id} has no terminal recorded"
+
+[cm.msg_not_a_worker]
+doc = "An id that is not a live worker of this engine. {id}."
+value = "{id} is not a Code Mode worker this engine recorded"
+
+[cm.msg_mesh]
+doc = "The message store refused the message. {error}."
+value = "the message was not recorded, so it was not typed: {error}"
+
+[cm.msg_stopped]
+doc = "A stopped worker. {path}."
+value = "the worker's terminal is closed and its process is gone; its checkout stays at {path}"
+
+[cm.msg_still_running]
+doc = "The terminal closed and the process remained."
+value = "the terminal is closed but the worker's process is still running; nothing was signalled"
+
+[cm.msg_needs_owner]
+doc = "A stop that could not close the terminal. {id}, {why}."
+value = "worker {id} was asked to finish. Closing its tab needs the owner: run `ah-engine agents stop {id}` from a plain terminal, or with --owner-force ({why})"
+
+[cm.msg_io]
+doc = "A file or process error. {error}."
+value = "failed: {error}"
+
+[cm.permission_mode_setting]
+doc = "cm.permissionMode: the --permission-mode new Code Mode workers start with. Read from settings only: no flag of the command and no environment variable, so an agent cannot choose it."
+value = { section = "cm", key = "permissionMode", type = "enum", values = ["auto", "default", "acceptEdits", "plan", "bypassPermissions"], aliases = [], option = "", default = "auto" }

@@ -147,6 +147,13 @@ pub fn candidates(procs: &[Proc]) -> Vec<Candidate> {
         .collect()
 }
 
+/// The pids of the processes whose command line carries session `uuid`, on a fresh process table: how a stop confirms a
+/// Code Mode worker is gone (#T325). Read only.
+pub fn session_pids(runner: &dyn Runner, uuid: &str) -> Vec<i64> {
+    let real = Real { runner, claude: PathBuf::new(), readiness_ms: 0 };
+    candidates(&parse_ps(&real.ps())).into_iter().filter(|c| c.uuid == uuid).map(|c| c.pid).collect()
+}
+
 /// `descendantsOf`: every process transitively parented by `root` (not `root` itself).
 pub fn descendants(procs: &[Proc], root: i64) -> std::collections::HashSet<i64> {
     let mut kids: std::collections::HashMap<i64, Vec<i64>> = std::collections::HashMap::new();
