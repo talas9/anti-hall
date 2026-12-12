@@ -2712,7 +2712,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	60224	1634c883e88f6106caee5e63a5514818ea7a3368bae841433b9e3c3aaf6dd5b5
+command.toml	62065	8c88cfdd717340b0842faf6cd7b659964b6ff9943c79430a61e23e112799467f
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3602,7 +3602,43 @@ value = "It cuts or steers another session's running turn (the Primary's or the 
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
-value = "send the message without the interrupt flag so it queues, or ask the owner to interrupt."
+value = "send it as agent mail without the interrupt flag so it queues, or ask the owner to interrupt."
+
+[command.msg_hostcmd_typed_what]
+doc = "Heading of the typed-send block of the host-command guard (a [guards] typed_send verb, #1450). {cmd} is the matched verb phrase."
+value = "`{cmd}` types into another agent's chat; agents use agent mail."
+
+[command.msg_hostcmd_typed_why]
+doc = "Why an agent may not type into another agent's chat."
+value = "Typed text waits behind the whole turn; agent mail reaches a running agent."
+
+[command.msg_hostcmd_typed_instead]
+doc = "The order of the typed-send block, on its own line: the exact mail command. Placeholders: {to} (the recipient of the refused command, or hostcmd_typed_to), {on} (hostcmd_typed_on for a paired server, else empty). handoff and question wake the recipient; the default type (status) does not."
+value = 'Do now: orca orchestration send --to {to}{on} --type handoff --subject "<topic>" --body "<your message>"'
+
+[command.hostcmd_typed_to]
+doc = "The {to} of msg_hostcmd_typed_instead when the refused command names its recipient in a way the guard cannot read (a variable, none)."
+value = "orca_session_id:<chat id>"
+
+[command.hostcmd_typed_on]
+doc = "The {on} of msg_hostcmd_typed_instead. Placeholder: {server} (the value of a hostcmd_typed_server_flag)."
+value = " --on {server}"
+
+[command.hostcmd_typed_to_flag]
+doc = "The flag of a typed_send verb that names its recipient; without it the first free word does."
+value = "--id"
+
+[command.hostcmd_typed_server_flag]
+doc = "The flag of a typed_send verb that names a paired server."
+value = "--environment"
+
+[command.hostcmd_typed_local]
+doc = "Values of hostcmd_typed_server_flag that mean this computer."
+value = ["", "local"]
+
+[command.hostcmd_typed_word_re]
+doc = "A recipient or server the guard copies into the order; anything else (a shell expansion) is replaced by the placeholder."
+value = '^[A-Za-z0-9_.:-]+$'
 
 [command.hostcmd_interrupt_roles]
 doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."

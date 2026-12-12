@@ -43,6 +43,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
 	- command.hostcmd_interrupt: `...` is blocked for this agent.
+	- command.hostcmd_typed: `...` types into another agent's chat; agents use agent mail.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_point: context is ~...K tokens..., at the ...K point of this session (set by ...): write the ah handover and pause all actions.
 	- ctxbudget.ah_pct: context is at ~...%...: write the ah handover and pause all actions.

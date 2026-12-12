@@ -56,6 +56,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
 	- command.hostcmd_interrupt: `...` is blocked for this agent.
+	- command.hostcmd_typed: `...` types into another agent's chat; agents use agent mail.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_point: context is ~...K tokens..., at the ...K point of this session (set by ...): write the ah handover and pause all actions.
 	- ctxbudget.ah_pct: context is at ~...%...: write the ah handover and pause all actions.
@@ -212,5 +213,6 @@ roles.sw_note_short	- roles.note_short: a subagent is told its role and where th
 - task_guard.idle: ... open tasks have no agent working on them. Work that could run in parallel is sitting idle. assign the pending tasks to agents.
 - rules_json.rm_rf_root: `rm -rf` on / or the home directory. Deleting data cannot be undone and needs the owner's explicit confirmation. confirm with the owner before deleting data, and delete only the exact paths you created.
 - orchestration.split_first: independent pieces started one after another. Each piece run alone waits for the one before it, though nothing makes it wait. write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.
+- orchestration.delivery: delivery done out of order or without handing on what is known. A second review of unchanged work, a worker that learns the files again and a lane opened before the last is merged spend time and tokens on nothing new. review once, before the push, and after that recheck only what was fixed; give each new worker the file map, the changes and the test results; finish before starting, so open a new lane only when there is room to check and merge its work; prefer Codex for reviews, investigations and well-defined fixes while its weekly limit has room.
 - write.no_heredoc: a file written through a Bash heredoc. The guards scan the heredoc body as shell, so file content gets blocked or misread. write the file with the Write or Edit tool, history-ledger entries included.
 - tasklist_guard.no_tasks: ... files changed but no tasks tracked. Work this size needs a task list and a progress file.
