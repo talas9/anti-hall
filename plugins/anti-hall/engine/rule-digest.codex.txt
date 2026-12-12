@@ -5,10 +5,10 @@ edit_guard.setting	- The coordinator and orchestrator never edit files outside .
 api_guard.setting	- Verify API names against the installed runtime before writing calls to them.
 speculation_guard.setting	- No unverified claims: verify with a tool or label the claim unverified.
 	- Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself.
-!nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
+!nested_spawn.setting	- Subagents never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
-	- Two or more independent pieces: write the split (pieces, files, dependencies), then launch them together in one message; shared files or a build lock stay in sequence; a small job stays whole.
+	- 2+ independent pieces: write the split (files, order), then launch them together in one message; never brief a lead to use one worker for them; shared files or a build lock: in sequence; small job: whole.
 	- Write files with the edit tools, never a Bash heredoc.
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --

@@ -188,6 +188,7 @@ filler. Every brief states:
 - **Context** — the why, plus the specific files/paths/symbols/branches it needs.
   Point to exact locations; don't make it re-discover what you already know.
 - **Boundaries** — what NOT to touch (its file/dir ownership), and any hard rules.
+- **Pieces** — name the independent pieces and say they run together. To save tokens cut scope or model, never "one worker" or "build it yourself".
 - **Return format** — the tight structured result you want back (a verdict, a diff
   summary, a list with `file:line` citations) — NOT a transcript.
 - **Scratchpad is volatile** — the session scratchpad (`/tmp`) does not survive a machine or session restart; anything that must outlive the session (worker reports, evidence, handoffs) goes under the repo's gitignored `.anti-hall/` directory.

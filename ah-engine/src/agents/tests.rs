@@ -3700,6 +3700,35 @@ fn an_idle_coordinator_under_the_cap_with_reply_gaps_not_in_the_task_list_is_tol
     assert!(t.contains("wire the codex port") && !t.contains("add the docs page") && t.contains("only 1 agent(s) running") && t.contains("in parallel"), "{t}");
 }
 
+/// T-385: an armed Monitor is no work in progress for the underparallel reminder (a lead told to keep a wake cron or Monitor would never
+/// hear it otherwise); a running background job still is, and leaves the lead alone.
+#[test]
+fn an_armed_monitor_does_not_silence_the_parallel_reminder_but_a_running_background_job_does() {
+    let n = now0();
+    let reply = "Status.\nKnown gaps:\n- wire the codex port\n- add the docs page\nThat is all.";
+    let run = |tag: &str, extra: Vec<String>| {
+        let h = home(tag);
+        register(&h, std::process::id(), "s1", "idle", n);
+        let mut l = vec![prompt(n - 90 * MIN, "/w")];
+        l.extend(extra);
+        l.push(asst(n - 5 * MIN, "p1", 5, 5, json!([{"type": "text", "text": reply}]), Some("end_turn")));
+        write(&sess(&h, "s1"), &l);
+        let mut st = State::default();
+        ticks(&h, &mut st, &[n, n + MIN]);
+        queue(&h, "s1").into_iter().filter(|r| r["signal"] == "underparallel").count()
+    };
+    let mon = vec![
+        tool(n - 8 * MIN, "mmon", 5, "mon", "Monitor", json!({"command": "tail -f x", "persistent": true})),
+        result(n - 8 * MIN + 500, "mon", "started", false),
+    ];
+    assert_eq!(run("up-monitor", mon), 1, "an armed Monitor is not work in progress");
+    let bg = vec![
+        tool(n - 8 * MIN, "mbg", 5, "bg", "Bash", json!({"command": "cargo build", "run_in_background": true, "background": true})),
+        result(n - 8 * MIN + 500, "bg", "Command running in background with ID: bg1", false),
+    ];
+    assert_eq!(run("up-bg", bg), 0, "a running background job leaves the lead alone");
+}
+
 // ---- task-list compliance (GH #958) ----
 
 const SID: &str = "a1b2c3d4-0000-4000-8000-000000000001";

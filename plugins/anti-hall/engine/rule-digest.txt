@@ -7,10 +7,10 @@ speculation_guard.setting	- No unverified claims: verify with a tool or label th
 coordinator_work.command_guard_setting	- Main thread: delegate heavy commands; after 7 shell steps that change files or repo state (git, gh, Bash writes), hand the rest to a subagent.
 model_routing.mode_setting	- Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator (why), -verifier (check), -shipper (PR), -deployer (deploy); Explore reads.
 spawn_usage.setting	- At the usage-limit cap start no agents: finish running work or wait for reset.
-!nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
+!nested_spawn.setting	- Subagents never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
-	- Two or more independent pieces: write the split (pieces, files, dependencies), then launch them together in one message; shared files or a build lock stay in sequence; a small job stays whole.
+	- 2+ independent pieces: write the split (files, order), then launch them together in one message; never brief a lead to use one worker for them; shared files or a build lock: in sequence; small job: whole.
 	- Write files with the edit tools, never a Bash heredoc.
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --
