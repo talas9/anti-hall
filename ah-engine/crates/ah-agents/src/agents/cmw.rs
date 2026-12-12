@@ -10,13 +10,12 @@ use super::Env;
 use crate::clidata::Parsed;
 use crate::defaults;
 use crate::harness::detect::EnvMap;
+use crate::harness::runner::{RunSpec, Runner as _, System};
 use crate::harness::safety::{Caller, Table};
-use crate::harness::{Harness, op, runner::System, tele::FileSink};
+use crate::harness::{Harness, op, tele::FileSink};
 use crate::meshw::{cm, ident};
 use serde_json::{Value, json};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// Why a command did not do its work: refused before anything happened, or failed part way.
@@ -50,7 +49,7 @@ impl Ctx {
 
     /// The Orca harness file, or why this call is not served by Orca.
     fn orca(&self) -> Result<Harness, Failed> {
-        crate::meshw::hivecontrol::harness_for(&self.map).filter(|h| h.name == defaults::text("cm.adapter")).ok_or_else(|| refuse("cm.msg_not_in_orca", &[]))
+        crate::meshw::hivecontrol::harness_for(&self.map).filter(|h| h.name == defaults::text("cm.adapter")).ok_or_else(|| refuse("cm.msg_not_in_host", &[]))
     }
 
     /// One Orca op. `lookup` asks an identity question (never served from the session cache).
@@ -72,7 +71,7 @@ impl Ctx {
         }
         // refused by the safety table or the harness file: no process started
         let refused = out.status.is_none() && out.signal.is_none() && !out.detail.is_empty();
-        Err((refused, defaults::render("cm.msg_orca", &[("op", &op), ("error", &first_line(&out.detail, &out.stderr))])))
+        Err((refused, defaults::render("cm.msg_host_error", &[("op", &op), ("error", &first_line(&out.detail, &out.stderr))])))
     }
 }
 
@@ -92,15 +91,17 @@ fn own_engine() -> Result<PathBuf, Failed> {
 
 /// Run the engine's own command with `stdin`; `(exit code, stdout, stderr)`.
 fn engine(ctx: &Ctx, args: &[&str], stdin: &str) -> Result<(i32, String, String), Failed> {
-    let io = |e: std::io::Error| fail("cm.msg_io", &[("error", &e)]);
-    let mut c = Command::new(own_engine()?);
-    c.args(args).current_dir(&ctx.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = c.spawn().map_err(io)?;
-    if let Some(mut pipe) = child.stdin.take() {
-        crate::discard::harmless(pipe.write_all(stdin.as_bytes())); // keep: a child that does not read its input still answers
-    }
-    let o = child.wait_with_output().map_err(io)?;
-    Ok((o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned()))
+    let spec = RunSpec {
+        bin: Some(own_engine()?.to_string_lossy().into_owned()),
+        args: args.iter().map(|a| (*a).to_string()).collect(),
+        cwd: Some(ctx.cwd.clone()),
+        timeout_ms: defaults::num("cm.engine_timeout_ms"),
+        cap_bytes: 0,
+        scrub_env: vec![],
+        stdin: Some(stdin.to_string()),
+    };
+    let o = System::configured().run_env(&spec, &ctx.map);
+    Ok((o.status.unwrap_or(-1), o.stdout, o.stderr))
 }
 
 /// The gates an Agent spawn passes (memory, usage, rate): the same check, on the payload a background Agent call would have.
@@ -131,11 +132,10 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn uuid4() -> Result<String, Failed> {
-    let mut b = random_hex::<16>()?;
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    let h = hex(&b);
-    Ok(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+    let mut n = u128::from_be_bytes(random_hex::<16>()?);
+    n = (n & !(0xf << 76)) | (0x4 << 76);
+    n = (n & !(0x3 << 62)) | (0x2 << 62);
+    Ok(format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", n >> 96, (n >> 80) & 0xffff, (n >> 64) & 0xffff, (n >> 48) & 0xffff, n & 0xffff_ffff_ffff))
 }
 
 /// A word safe to put in the worker's command line: the configured shape only, so no flag and no shell text gets through.
@@ -146,7 +146,11 @@ fn safe_word<'a>(key: &str, value: &'a str) -> Result<&'a str, Failed> {
 
 /// The permission mode of new workers: the owner's setting only, never a flag of the command or an environment variable.
 fn permission_mode(ctx: &Ctx) -> String {
-    crate::checks::guardkit::settings::get_enum(&ctx.env.settings, defaults::raw("cm.permission_mode_setting"))
+    let entry = defaults::raw("cm.permission_mode_setting");
+    // matched without case, answered in the host CLI's own spelling (the shared enum reader lowercases)
+    let set = crate::checks::guardkit::settings::get_string(&ctx.env.settings, entry);
+    let values = entry.get("values").map(crate::defaults::V::strings).unwrap_or_default();
+    values.iter().find(|v| v.eq_ignore_ascii_case(&set)).map_or_else(|| entry.str_field("default").to_string(), |v| (*v).to_string())
 }
 
 /// Who spawns: `None` for a Primary (the worker replies with `--to-primary`), else the spawner's workspace mesh id.
@@ -247,7 +251,7 @@ fn orca_ready(ctx: &Ctx) -> Result<(), Failed> {
     let up = defaults::list("cm.status_true_fields")
         .iter()
         .all(|path| path.split('.').try_fold(rows.first().unwrap_or(&Value::Null), |v, k| v.get(k)).and_then(Value::as_bool) == Some(true));
-    if up { Ok(()) } else { Err(refuse("cm.msg_orca_down", &[])) }
+    if up { Ok(()) } else { Err(refuse("cm.msg_host_down", &[])) }
 }
 
 fn save(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
@@ -288,7 +292,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     let key = defaults::list("cm.identity_fields")
         .iter()
         .find_map(|f| field(&rows, f))
-        .ok_or_else(|| fail("cm.msg_left_behind", &[("path", &path), ("error", &"no workspace identity")]))?;
+        .ok_or_else(|| fail("cm.msg_left_behind", &[("path", &path), ("error", &defaults::text("cm.msg_no_identity"))]))?;
     let mut rec = cm::Record {
         id: crate::harness::load::sha256_hex(key.as_bytes()),
         host: defaults::text("cm.host").to_string(),
@@ -305,6 +309,20 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     };
     cm::create(ctx.home(), &ctx.map, &rec, &cm::Created { path: path.clone(), since_ms: since })
         .map_err(|e| fail("cm.msg_left_behind", &[("path", &path), ("error", &e)]))?;
+    let argv: Vec<&str> = defaults::list("cm.mesh_register_argv")
+        .iter()
+        .map(|a| match *a {
+            "{id}" => rec.id.as_str(),
+            "{path}" => path.as_str(),
+            "{session}" => rec.session_uuid.as_str(),
+            other => other,
+        })
+        .collect();
+    let (code, out, err) = engine(ctx, &argv, "")?;
+    if code != 0 {
+        let why: String = format!("{}{}", out.trim(), err.trim()).chars().take(defaults::num("cm.error_chars") as usize).collect();
+        return Err(fail("cm.msg_left_behind", &[("path", &path), ("error", &why)]));
+    }
     let command = defaults::render(
         "cm.command",
         &[("env_worker", &defaults::text("cm.env_worker")), ("id", &rec.id), ("model", &model), ("uuid", &rec.session_uuid), ("name", &name), ("mode", &mode)],
@@ -388,7 +406,7 @@ fn deliver(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<(u64, Option<S
     let body = if text.chars().count() > max {
         let dir = cm::records_dir(ctx.home()).join(&rec.id);
         let path = dir.join(defaults::render("cm.message_file", &[("seq", &seq)]));
-        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, text)).map_err(|e| fail("cm.msg_io", &[("error", &e)]))?;
+        std::fs::create_dir_all(&dir).and_then(|()| crate::atomic::write(&path, text)).map_err(|e| fail("cm.msg_io", &[("error", &e)]))?;
         file = Some(path.to_string_lossy().into_owned());
         let head: String = text.chars().take(defaults::num("cm.summary_chars") as usize).collect();
         defaults::render("cm.msg_long", &[("head", &head), ("chars", &text.chars().count()), ("path", &path.display())])
@@ -418,7 +436,7 @@ pub fn send(id: &str, text: &str) -> Result<Value, String> {
 
 /// The pids of the processes still running the worker's session.
 fn session_pids(session_uuid: &str) -> Vec<i64> {
-    let runner = crate::dsact::runner::System::configured();
+    let runner = System::configured();
     crate::dssup::kill::session_pids(&runner, session_uuid)
 }
 
@@ -475,7 +493,7 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
 /// `ah-engine agents spawn --code-mode ...`.
 pub fn run_spawn(p: &Parsed) -> i32 {
     let done = parse_spawn(&p.rest).and_then(|ask| spawn(&Ctx::current()?, &ask));
-    let target = done.as_ref().ok().and_then(|v| v["id"].as_str()).unwrap_or_default().to_string();
+    let target = done.as_ref().ok().and_then(|v| v.get("id").as_str()).unwrap_or_default().to_string();
     crate::obs::actproc::finish(p, "agent", "spawn", &target, false, done)
 }
 

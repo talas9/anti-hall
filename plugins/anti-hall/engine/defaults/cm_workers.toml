@@ -251,15 +251,15 @@ value = "unknown flag {flag}; see: ah-engine agents spawn --code-mode"
 doc = "A --name or --model value that may not be used. {what}, {value}."
 value = "{what} {value} has characters that may not go into a worker's command line"
 
-[cm.msg_not_in_orca]
+[cm.msg_not_in_host]
 doc = "Refusal when the caller is not served by Orca."
 value = "Code Mode workers need Orca: run this from a session inside Orca (the built-in terminal is not available yet)"
 
-[cm.msg_orca_down]
+[cm.msg_host_down]
 doc = "Refusal when Orca does not answer as running."
 value = "Orca is not running or its runtime cannot be reached; start Orca and retry"
 
-[cm.msg_orca]
+[cm.msg_host_error]
 doc = "A failed Orca call. {op}, {error}."
 value = "orca {op} failed: {error}"
 
@@ -338,3 +338,15 @@ value = "failed: {error}"
 [cm.permission_mode_setting]
 doc = "cm.permissionMode: the --permission-mode new Code Mode workers start with. Read from settings only: no flag of the command and no environment variable, so an agent cannot choose it."
 value = { section = "cm", key = "permissionMode", type = "enum", values = ["auto", "default", "acceptEdits", "plan", "bypassPermissions"], aliases = [], option = "", default = "auto" }
+
+[cm.engine_timeout_ms]
+doc = "How long one of the engine's own commands run by spawn or send may take (milliseconds)."
+value = 60000
+
+[cm.mesh_register_argv]
+doc = "The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}."
+value = ["mesh", "register", "{id}", "--worktree", "{path}", "--session", "{session}"]
+
+[cm.msg_no_identity]
+doc = "The host named no workspace identity for the new checkout."
+value = "no workspace identity"
