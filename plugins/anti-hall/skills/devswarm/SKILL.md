@@ -287,7 +287,22 @@ during promotion is now reported as `promotion.registryWriteError` on `inbox pul
 swallowed — the descriptor promotion itself already succeeded, and the next read repairs
 the registry from the descriptor's existing value. Full record: `docs/KB-devswarm-hivecontrol.md` §40. (Phase 5: `read-primary` / `messages --ack` are read-only — after handling the mail run the returned `ackCommand`, i.e. `inbox ack-primary <id> --receipt <rid>`.)
 
+## Never reuse a finished workspace (GH #1129)
+
+A Primary never sends new work to a workspace whose task is done. It may fold several **related**
+tasks into one workspace, but only **before** that workspace reports done. After that the order is:
+**close it, clean it up, start a fresh one** (a tighter brief, a new checkout).
+
+- **What counts as finished.** The workspace is archived, or its row in the Primary's mesh summary has the `done` gate set **and** the merge verified at the same commit **and** its checkout's HEAD is still that commit. A done report goes stale when HEAD moves (the child resumed, for example to fix review comments), so a workspace that resumed is live again and is never held.
+- **The block** (`workspace-reuse-guard`, PreToolUse on Bash, switch `guards.workspaceNoReuse`, default on): a `mesh send` or a DevSwarm `send` whose `--to`/`--worktree`/`--terminal` names a finished workspace is held, and the order says to close it and start a fresh workspace. Only DevSwarm sends are held: Orca has no done signal, so an Orca workspace follows this doctrine text only and its `orchestration send` is never held. A reply to a question the workspace asked is allowed; so is a send to the Primary or a broadcast.
+- **Fails open.** No summary, no row for the target, an unreadable HEAD, a done report whose merge is not verified, or a child session: the send is allowed and counted (`workspace_reuse_unknown{why}`). Nothing is started and nothing is deleted by the guard. An owner `skip.json` entry for `workspace-reuse-guard` lifts it.
+- **Closing.** Archive the workspace (the checkout is removed only when it is clean and pushed; the branch stays until it is merged and pruned). Auto-archive does this for a done, merged, clean workspace.
+
+Long-running workspaces: a child session is timed from its first tool call. At `devswarm.runtimeCap.warnMin` minutes (default 180) it is told to wrap up; at `devswarm.runtimeCap.hardMin` (default 360) it gets the finish order (handover, report DONE, stop) and a fresh workspace replaces it. Each notice comes once, nothing is killed or blocked, and 0 turns a tier off.
+
 ## Auto-archive and prune (v0.108.0; needs DevSwarm >= 2.5.3)
+
+Close on done (GH #1129, `devswarm.autoArchive.onDone`, on by default): a workspace that is done, merged and clean, with no unread mail, running work or open turn and not being viewed, is archived right away instead of after the idle wait; one with no activity signal is still left alone. The archive notice names the merged branch to prune (`git branch -d <branch>`); the branch is never deleted for you. A workspace that is done but unmerged or dirty is never archived: the Primary gets a stuck-done nag that moves from advice to a "Do now:" order after `devswarm_act.nag_stuck_order_after` nags.
 
 Both features go through the capability gate (`devswarm-capabilities`).
 On DevSwarm < 2.5.3 the `hivecontrol workspace archive`/`delete` verbs don't exist, so both

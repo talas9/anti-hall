@@ -47,6 +47,8 @@ use std::sync::{Arc, Mutex, RwLock};
 
 fn fatal_defaults(msg: String) -> ! {
     eprintln!("{msg}");
+    // an abort skips every Drop: an update run's lock and stage are given back first (T-360), or the next update finds them held
+    crate::handoff::release_armed();
     std::process::abort();
 }
 

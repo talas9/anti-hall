@@ -1571,6 +1571,26 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
+cm_workers.toml	1142	27917a88293e5ccec92e7c758f377455acfbb4e1fe2b84992766de15f2116d62
+# Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own clone. One JSON record per
+# worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
+# worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
+# its own checkout (ident::cm_worker_id). Only the keys the engine reads today are shipped here (the keys gate forbids
+# unused keys); the launch/cap/profile keys land in a later PR with the actual launch.
+
+[cm.state_dir]
+doc = "The directory, under anti-hall's home directory, that holds Code Mode worker records."
+value = "cm"
+
+[cm.env_worker]
+doc = "Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker."
+value = "AH_CM_WORKER"
+
+[cm.state_closed]
+doc = "Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh."
+value = "closed"
+|AH-END
+|AH-ENTRY-0
 codex_handover.toml	36259	e3614ebdc5412f0fc290b87c5f0ede9dd438575ee49176906db844a7d3bae290
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).

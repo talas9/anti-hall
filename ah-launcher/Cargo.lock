@@ -25,9 +25,10 @@ dependencies = [
 
 [[package]]
 name = "ah-hook"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ah-core",
+ "ah-installrec",
  "ah-loadscale",
  "ah-shellwords",
  "libc",

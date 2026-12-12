@@ -1318,3 +1318,37 @@ fn a_codex_child_past_its_hard_ceiling_may_only_patch_its_handover() {
     assert!(code == 2 && out.contains(HARD), "{out}");
     e.assert_no_script_error();
 }
+
+/// The wall-clock runtime cap of a child workspace (GH #1129): its first call stamps it, the warning comes once at warnMin, the finish
+/// order once at hardMin, nothing blocks, and a main session is never told.
+#[test]
+fn a_long_running_child_workspace_is_told_to_wrap_up_then_finish_once_each() {
+    let stamp = |e: &Env, minutes_ago: u64| {
+        let f = e.home().join(format!(".anti-hall/auto-handover/{SID}.started"));
+        std::fs::write(f, (now_ms() - minutes_ago * 60_000).to_string()).unwrap();
+    };
+    let e = Env::on("rt-child", Surface::DevswarmChild);
+    e.unfire();
+    e.ctx(1_000);
+    let call = || e.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    let (code, first) = call();
+    assert_eq!((code, first.contains("min (")), (0, false), "the first call only stamps: {first}");
+    assert!(e.home().join(format!(".anti-hall/auto-handover/{SID}.started")).exists(), "no first-seen stamp");
+    stamp(&e, 200);
+    let (code, warn) = call();
+    assert!(code == 0 && warn.contains("has run 200 min") && warn.contains("Nothing is killed"), "no wrap-up warning at 200 min: {warn}");
+    assert!(!call().1.contains("has run"), "the warning repeated");
+    stamp(&e, 400);
+    let (code, hard) = call();
+    assert!(
+        code == 0 && hard.contains("has run 400 min") && hard.contains("report DONE to the Primary") && hard.contains(" mesh done --summary"),
+        "no finish order at 400 min: {hard}"
+    );
+    assert!(!call().1.contains("has run"), "the finish order repeated");
+    e.assert_no_script_error();
+    let m = Env::on("rt-main", Surface::TerminalPrimary);
+    m.unfire();
+    m.ctx(1_000);
+    m.pretool("WebSearch", serde_json::json!({"query": "x"}));
+    assert!(!m.home().join(format!(".anti-hall/auto-handover/{SID}.started")).exists(), "a main session was stamped");
+}

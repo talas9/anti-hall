@@ -146,6 +146,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/delivery.rs", "static DECIDED", "an empty thread-local list of the answers one request produced until its end settles them: state, not a tunable"),
     ("src/learn.rs", "static LAST_REPEAT", "a thread-local counter slot that starts at zero and is set per block: an initial value, not a tunable"),
     (
+        "crates/ah-ops/src/operator/routine.rs",
+        r#"lock_name: "update.lock","#,
+        "the hand-off words (handoff_words: the update lock's file name is the one the scan reads as a file name) matched BEFORE any settings load (T-360: an engine that cannot load the plugin's defaults, or aborts on a missing key, still gives back the update lock and the stage an updater handed it); the command-line and file contract with every shipped updater, held equal to routine.flag_handoff / flag_lock_held / flag_from_local / handoff_stage_prefix / lock_token_file, env.dir and updater.file_lock by routine_handoff::the_early_undo_words_are_the_shipped_flags",
+    ),
+    (
         "src/lib.rs",
         "pub const FEATURES",
         "the capability names of this build that an updater reads from `version --json`: a build fact versioned with the binary, not a setting",

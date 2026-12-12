@@ -383,6 +383,7 @@ mod tests {
                 "coordinator-work-guard",
                 "merge-side-pick",
                 "push-cadence",
+                "workspace-reuse-guard",
                 "merge-gate",
                 "scan-throttle",
                 "api-guard",

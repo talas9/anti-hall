@@ -1,6 +1,6 @@
 [package]
 name = "ah-hook"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 license = "MIT"
 description = "Thin hook launcher for ah-engine: watchdog, fail-open/fail-closed outcome table, cold-start guard wait"
@@ -13,7 +13,8 @@ path = "src/main.rs"
 # the shell-word normaliser and the load-average reader are shared with the engine (one source, #848)
 ah-shellwords = { path = "../ah-engine/crates/ah-shellwords" }
 ah-loadscale = { path = "../ah-engine/crates/ah-loadscale" }
-# the install record's one writer, shared with the engine (#1282)
+# the install record's one writer, shared with the engine (#1282); its hook-command reader finds the routine's plugin roots (T-360)
+ah-installrec = { path = "../ah-engine/crates/ah-installrec" }
 # kill(2)/killpg for the process-group watchdog; std has no signal API
 libc = "0.2.190"
 # sha256 of the engine binary for the integrity check (pure Rust; the shell script shelled out to sha256sum/shasum/openssl)

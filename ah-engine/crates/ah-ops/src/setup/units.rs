@@ -548,6 +548,12 @@ pub fn refresh_after_swap(swapped: &Path, force: bool) -> Report {
     run_real(if force { Sub::Reload } else { Sub::Refresh }, false, None).unwrap_or_else(|key| note(defaults::text(key).to_string()))
 }
 
+/// Whether `bin` is the engine binary the service unit runs (`units.engine_bin_rel` under the home directory): the install routine
+/// then starts the daemon it validates through the service manager, the way production starts it, not as its own child.
+pub fn unit_runs(bin: &Path) -> bool {
+    defaults::env_var("home").filter(|h| !h.is_empty()).is_some_and(|h| is_unit_binary(bin, &PathBuf::from(h).join(defaults::text("units.engine_bin_rel"))))
+}
+
 /// Whether `swapped` is the file the unit runs (`unit_bin`): both exist and resolve to the same path.
 fn is_unit_binary(swapped: &Path, unit_bin: &Path) -> bool {
     matches!((std::fs::canonicalize(swapped), std::fs::canonicalize(unit_bin)), (Ok(a), Ok(b)) if a == b)

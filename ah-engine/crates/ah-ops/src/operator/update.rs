@@ -670,11 +670,8 @@ fn client_run(rx: &Rx, env: &Env, home: &str, args: &[String], stamp: &Path, now
     ClientStep::Done(defaults::render("update_msg.client_auto_report", &[("installed", &registered), ("latest", &latest), ("detail", &detail)]), ok)
 }
 
-/// Whether `engine.autoUpdate` names an allowed value (`stable`, `dev`, or a word of `updater.words_on`: the launcher's own
-/// allowlist) and `engine.autoUpdateClient` is not off.
-fn client_enabled(env: &Env, home: &str) -> bool {
-    let file = read_json(&join(home, t("update.settings_file")));
-    let section = file.as_ref().and_then(|f| f.get(t("update.client_auto_section")));
+/// The `engine.autoUpdate` value, trimmed and lower-cased: the one-run environment override first, else the settings section's key.
+fn auto_level(env: &Env, section: Option<&J>) -> String {
     let pick = |keys: &str| defaults::list(keys).iter().find_map(|k| section.and_then(|s| s.get(k))).cloned();
     let level = match env.get(defaults::text("env.auto_update")).filter(|v| !v.is_empty()) {
         Some(v) => v.to_string(),
@@ -684,7 +681,29 @@ fn client_enabled(env: &Env, home: &str) -> bool {
             _ => String::new(),
         },
     };
-    let level = js_trim(&level).to_lowercase();
+    js_trim(&level).to_lowercase()
+}
+
+/// T-360: the update channel the configured `engine.autoUpdate` names (the failure record's `channel`): `updater.channel_stable` or
+/// `updater.channel_dev` when set to one, else `updater.default_channel` (an on word, off, unset or unreadable).
+pub fn configured_channel() -> String {
+    let env = Env::process();
+    let file = crate::setup::home_dir(&env).and_then(|h| read_json(&join(&h.to_string_lossy(), t("update.settings_file"))));
+    let level = auto_level(&env, file.as_ref().and_then(|f| f.get(t("update.client_auto_section"))));
+    [defaults::text("updater.channel_stable"), defaults::text("updater.channel_dev")]
+        .into_iter()
+        .find(|c| *c == level)
+        .unwrap_or_else(|| defaults::text("updater.default_channel"))
+        .to_string()
+}
+
+/// Whether `engine.autoUpdate` names an allowed value (`stable`, `dev`, or a word of `updater.words_on`: the launcher's own
+/// allowlist) and `engine.autoUpdateClient` is not off.
+fn client_enabled(env: &Env, home: &str) -> bool {
+    let file = read_json(&join(home, t("update.settings_file")));
+    let section = file.as_ref().and_then(|f| f.get(t("update.client_auto_section")));
+    let pick = |keys: &str| defaults::list(keys).iter().find_map(|k| section.and_then(|s| s.get(k))).cloned();
+    let level = auto_level(env, section);
     let allowed = level == defaults::text("updater.channel_stable")
         || level == defaults::text("updater.channel_dev")
         || defaults::list("updater.words_on").iter().any(|w| *w == level);

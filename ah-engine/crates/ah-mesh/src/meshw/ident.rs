@@ -732,16 +732,66 @@ pub fn root_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
     Ok((worktree_real_path(&caller_root)? == worktree_real_path(&wp)?).then(|| bid.to_string()))
 }
 
-/// [`caller_identity_detailed`] that knows a child registered at a subdirectory of a checkout: it is the child, not the label of the
-/// root it stands in, which is the Primary's (#767). Every verb that decides ownership, reads a mailbox or heartbeats uses this.
+/// The id of a Code Mode worker whose record claims this checkout (#T325 P1 #2), or `None`. A standalone clone that is really
+/// a Code Mode worker is its own main worktree, so [`is_primary_checkout`] would call it a Primary; its record keys it as a
+/// child instead, on the clone's real path. The `cm.env_worker` variable is a HINT only: when set it decides which record to
+/// prefer, but the record's real `cwd` must still equal the caller's worktree root, so unsetting or faking the variable can
+/// never raise rank or let one worker impersonate another. A `closed` record no longer claims its path.
+fn cm_worker_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
+    // Read the records FIRST and bail when none are open: resolving the caller's worktree can shell out to git, and this runs
+    // on every mesh identity call, so a machine with no Code Mode worker (every machine today) must pay nothing.
+    let closed = defaults::text("cm.state_closed");
+    let records = crate::meshw::cm::read_all(home);
+    let open: Vec<&crate::meshw::cm::Record> = records.iter().filter(|r| r.state != closed).collect();
+    if open.is_empty() {
+        return Ok(None);
+    }
+    // Fail OPEN on the caller's own worktree: if it will not resolve, fall through to the normal identity, never error out.
+    let Ok(Some(wt)) = resolve_caller_worktree(cwd) else { return Ok(None) };
+    let Ok(Some(root)) = canonical_worktree_real_path(&wt) else { return Ok(None) };
+    let hint = env_nonempty(env, defaults::text("cm.env_worker"));
+    let mut matched: Vec<&str> = Vec::new();
+    for r in open {
+        // A record whose clone was torn down without being closed must never break identity for EVERY caller (the Primary
+        // included): a per-record resolution error skips that record, it is never propagated.
+        // The record's cwd must be absolute (never resolved against this process's cwd) and must itself BE the worktree root:
+        // `canonical_worktree_real_path` walks up to the nearest `.git` and hops into superprojects, so a record cwd that is a
+        // non-git (not yet cloned, half-deleted) directory inside another checkout would otherwise resolve to THAT checkout's
+        // root and turn its Primary into this worker.
+        if !r.cwd.starts_with('/') {
+            continue;
+        }
+        let Some(own) = realpath(&r.cwd) else { continue };
+        let Ok(Some(rp)) = canonical_worktree_real_path(&r.cwd) else { continue };
+        if rp != own || rp != root {
+            continue;
+        }
+        matched.push(r.id.as_str());
+    }
+    // The hint only picks among records that already matched by path. Several matches with no hint naming one of them is
+    // ambiguous (read_dir order is unspecified): refuse to match and fall through to the normal identity.
+    if let Some(h) = hint.filter(|h| matched.contains(h)) {
+        return Ok(Some(h.to_string()));
+    }
+    Ok(if matched.len() == 1 { Some(matched[0].to_string()) } else { None })
+}
+
+/// [`caller_identity_detailed`] that knows a Code Mode worker in its own clone (#T325) and a child registered at a subdirectory
+/// of a checkout (#767): each is itself, not the label of the root it stands in, which is the Primary's. Every verb that decides
+/// ownership, reads a mailbox or heartbeats uses this.
 pub fn caller_identity_for(env: &Env, cwd: &str, home: &Path) -> R<Caller> {
     let d = caller_identity_detailed(env, cwd)?;
-    if d.kind == defaults::text("mesh_write.kind_resolved")
-        && let Some((child, own_label)) = subdir_child_id(env, cwd, home)?
-    {
+    if d.kind == defaults::text("mesh_write.kind_resolved") {
+        // #T325 P1 #2: checked BEFORE is_primary_checkout so a worker in its own clone never carries Primary rank. The alias is
+        // the clone's own label (`d.identity`), as a child registered in its own linked worktree records (#767 round 3).
+        if let Some(id) = cm_worker_id(env, cwd, home)? {
+            return Ok(Caller { identity: id, kind: defaults::text("mesh_write.kind_child").into(), mesh_id: Some(d.identity) });
+        }
         // the child's OWN label (its subdirectory's), never the Primary's: an alias or a self-target check on the Primary's label
         // would attribute the Primary's mail to the child (#767)
-        return Ok(Caller { identity: child, kind: defaults::text("mesh_write.kind_child").into(), mesh_id: Some(own_label) });
+        if let Some((child, own_label)) = subdir_child_id(env, cwd, home)? {
+            return Ok(Caller { identity: child, kind: defaults::text("mesh_write.kind_child").into(), mesh_id: Some(own_label) });
+        }
     }
     Ok(d)
 }

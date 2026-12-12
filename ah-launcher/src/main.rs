@@ -28,6 +28,7 @@ mod proc;
 mod rec;
 mod selftest;
 mod update;
+mod upfail;
 mod util;
 
 use std::io::Write;

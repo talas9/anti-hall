@@ -122,6 +122,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--from-local` | `update` | Use the local checkout or branch as the source. |
 | `--glob` | `devswarm` | Path glob a workspace is allowed to touch (`devswarm scope add`). |
 | `--global` | `install-codex` | Install into the home directory instead of the current project (`install-codex`). |
+| `--handoff` |  | The caller hands its update lock (named with `--lock-held`) and its stage to this run, which releases both at its end and records a failure (`update` routine). |
 | `--home` | `audit`, `doctor`, `migrate`, `refresh`, `auto-rotate` | Home directory to use instead of the real one (scratch-HOME runs). |
 | `--hook-bin` | `update` | Use this ah-hook binary for an operator routine. |
 | `--host` | `docs`, `gen-hooks`, `hook` | The host the output is for: `claude` or `codex`. |
@@ -134,6 +135,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--last` | `mesh` | Only the last N entries (`mesh`). |
 | `--limit` | `config`, `devswarm`, `handovers`, `query`, `schedule`, `telemetry` | Maximum number of rows to print. |
 | `--list` | `devswarm` | List instead of acting (`devswarm notice --list`). |
+| `--lock-held` |  | The update lock directory the caller already holds; the run works under it instead of taking it (`update` routine). |
 | `--max` | `devswarm` | Upper bound on how many items one run may act on (`devswarm reap-orphans`). |
 | `--memory` | `status` | Add the per-subsystem memory breakdown to the output (`status`). |
 | `--message` | `mesh` | The body of a mesh message (`mesh send`). |
@@ -390,6 +392,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `auto-rotate` | Stop (Claude main session, Orca chat only): when context is at or above autoRotate.pct (never below autoHandover.pct) or at or above the token threshold (autoRotate.maxTokens; 0 follows autoHandover.maxTokens), the session's own handover is fresh, no agent runs and no task is open, writes a request that the auto_rotate job turns into a /clear of the session's own chat. A child workspace (DevSwarm or Orca, Claude or Codex) is never rotated in place: the same thresholds give it the finish order (handover, report DONE, a fresh workspace replaces it; GH #1356). Writes nothing otherwise; on by default. |
 | `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing. |
 | `fresh-pretool` | PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356). Reads only the context file and the latch, rate-limited; over the shared threshold a child gets its finish order and an Orca chat Primary its handover order, once per arm; past the hard ceiling a child may only read, commit and push, write its handover and report DONE. |
+| `workspace-reuse-guard` | Holds a send that carries new work to a workspace whose task is done and merged (or archived); allows replies to its own questions and any send whose done state is unknown. |
 | `compact-advice-guard` | Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently. |
 | `version-alert` | SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh. |
 | `devswarm-version` | SessionStart advisory: the DevSwarm CLI differs from the verified version (including patch releases); a stale cache requests the native refresh and read-only dependency probe. |
@@ -728,6 +731,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `files.launcher_spawn_lock` | `launcher.spawn.lock` |  |  | Lock file that lets only one launcher at a time ask for a cold daemon start, inside the state directory. |
 | `files.launcher_spawn_log` | `launcher.spawns` |  |  | Times (epoch ms, one per line) of the daemon starts the launcher asked for, inside the state directory; the crash-loop window counts them. |
 | `files.launcher_stale_notice` | `stale-engine.notice` |  |  | Holds the session id that already got the stale-engine notice (the installed engine is older than the plugin's pin), so the notice is shown once per session (the next session overwrites it). |
+| `files.launcher_update_failed_notice` | `update-failed.notice` |  |  | Holds the recent session ids that already got the failed-automatic-update notice (msg.update_failed_notice), so it is shown once per session. |
 | `files.load_hold_since` | `daemon.loadhold.since` |  |  | Client marker (#905): the start of the current run of holds of risky calls for a daemon that is there but unusable (a failed exchange or a hung daemon whose process is still there, an open breaker with the daemon there) and the time of its last hold. An OK reply or a new daemon removes it; a gap longer than client.load_hold_gap_ms since the last hold starts a new run; a run longer than client.load_hold_max_ms treats the daemon as down. |
 | `files.log` | `ah-engine.log` |  |  | Event log file name (state directory). |
 | `files.reaped_prefix` | `daemon.run.reaped.` |  |  | Prefix of the temporary name a stale run marker is renamed to when it is claimed (the pid is appended). |
@@ -781,6 +785,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `health.group_defaults` | `defaults` |  |  | Group name of a defaults fallback in a degraded reason. |
 | `health.group_fail_open` | `fail_open` |  |  | Group name of an unhealthy fail-open window in a degraded reason. |
 | `health.group_restart` | `restart` |  |  | Group name of a self-restart in a degraded reason. |
+| `health.group_update` | `update` |  |  | Group name of a failed automatic engine update (the update_failure file) in a degraded reason. |
 | `health.hung_kill_kind` | `hung_kill` |  |  | R0 (#969 hardening): the event-log kind the reap of a daemon a client ended as hung (files.hung_kill) logs when the load per core at the kill was above health.load_exit_per_core_permille. Not in health.crashy_kinds: a client ending a daemon a starved machine made look hung must not latch the crash-loop cooldown. On an idle machine the same kill is logged as a crash with this code, so a daemon that really wedges still latches. |
 | `health.judged_kinds` | `crashloop, crashloop_reset, reset` |  |  | Event kinds that mark a crash-loop judgement (a trip, a reset by a new binary, an operator reset): crashes and daemon starts logged before the latest of them no longer count toward the next trip. |
 | `health.load_exit_kind` | `watchdog_load` |  |  | R0 (#969 hardening): the event-log kind of a watchdog exit taken under load (health.load_exit_per_core_permille). It must not be listed in health.crashy_kinds. |
@@ -815,6 +820,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `health.start_ring_rows` | `128` |  |  | Maximum retained daemon-start rows; status starts_by_reason counts this retained history. |
 | `health.start_ring_write_kind` | `daemon_start_ring_write` |  |  | The discard diagnostic key when writing daemon-start provenance fails; startup continues. |
 | `health.system_restart_slack_ms` | `0` |  | ms | How much later than a dead daemon's last sign of life (its newest breadcrumb, or its start) the operating system must have booted for the unclean stop to be reported as a `system_restart` (the machine stopped under it) instead of a `crash`. A margin against clock steps. |
+| `health.update_failed_detail` | `target {target}, phase {phase}, installed state {state}: {detail}` |  |  | Detail of the failed-update degraded reason: the subject of the last failure (the kind stays update_failure.kind). Placeholders: {target}, {phase}, {state}, {detail}. |
 
 ### engine.toml / hook
 
@@ -1124,6 +1130,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `test.engine_env_allow` | `8 items` |  |  | Host variables passed to engine test commands and parity replay children. Fixtures supply their own home, plugin root and session settings. |
 
+### engine.toml / update_failure
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `update_failure.backoff_base_s` | `86400` |  |  | Seconds to wait before the automatic update tries again after its first failure; each further failure doubles the wait up to update_failure.backoff_max_s. |
+| `update_failure.backoff_max_s` | `604800` |  |  | Upper bound, in seconds, of the wait between automatic update attempts after repeated failures. |
+| `update_failure.file` | `update-failure.json` |  |  | Name of the file, under the engine state directory, that records the last failed automatic engine update: one JSON object, written atomically. Its phase is one of target, smoke_defaults, routine, golive, rollback, heal; a record the heal wrote carries origin "heal"; a hold at the plugin pin (no failure) carries hold true and does not raise the count or the backoff. |
+| `update_failure.kind` | `engine_update_failed` |  |  | Stable alert kind for a failed automatic engine update; never carries a per-run id (the run goes in the details). |
+| `update_failure.schema` | `1` |  |  | Schema version of the failure file's JSON object, so a newer or older engine can tell a file it cannot read. |
+
 ### engine.toml / updater
 
 | Key | Default | Env override | Unit | What it is |
@@ -1135,6 +1151,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.attest_auth_cmd` | `gh, auth, status` |  |  | Tells whether gh is logged in. |
 | `updater.attest_cmd` | `gh, attestation, verify, {asset}, --repo, {repo}` |  |  | Verifies the GitHub build attestation of a download. Placeholders: {asset}, {repo}. |
 | `updater.auto_interval_s` | `86400` |  | s | engine.autoUpdate: least time between two automatic checks. |
+| `updater.cache_file` | `defaults.cache` |  |  | Defaults snapshot cache in the state directory; its first line names the plugin root the running daemon reads (tab-separated). Empty: not read. |
+| `updater.cache_root_field` | `3` |  |  | Index (from 0) of the plugin-root field in the first tab-separated line of updater.cache_file. |
+| `updater.cap_on` | `1` |  |  | 1: a stable update installs no engine newer than the lowest version any plugin root it will read pins (ah-engine.lock), so the new engine always loads their settings. 0: off. A plugin without this key: off. |
 | `updater.channel_dev` | `dev` |  |  | Name of the dev channel. |
 | `updater.channel_stable` | `stable` |  |  | Name of the stable channel (the --channel value and the engine.autoUpdate value). |
 | `updater.commit_asset` | `COMMIT` |  |  | Name of the file that records the plugin commit a dev pre-release was built from. |
@@ -1161,6 +1180,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.engine_verb_version` | `version` |  |  | The engine verb that prints its version (the smoke test). |
 | `updater.engine_version_json_args` | `version, --json` |  |  | Arguments with which an engine binary reports its version and features as JSON. |
 | `updater.excerpt_chars` | `400` |  |  | How many characters of a failed command's output a log line quotes. |
+| `updater.failure_restored_msgs` | `msg.updater_verification_failed, msg.updater_live_golive, msg.updater_rb_live...` |  |  | Failure messages said after the update was undone: the failed-update record's state is restored (other failures: unchanged). |
+| `updater.failure_retry_cmd` | `{hook} update --channel {channel}` |  |  | The command the failed-update session notice gives to retry by hand. Placeholders: {hook} (the ah-hook path), {channel}. |
 | `updater.file_checked` | `update.checked` |  |  | Time of the last automatic check (epoch seconds), inside the state directory. |
 | `updater.file_installed` | `update.installed` |  |  | Record of the last update (epoch, source, sha256), inside the state directory. |
 | `updater.file_lock` | `update.lock` |  |  | Directory (state directory) that keeps two updates from running at once. |
@@ -1172,10 +1193,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.git_timeout_s` | `240` |  | s | Hard limit for the git fetch of the live kit's plugin files. |
 | `updater.git_url` | `https://github.com/talas9/anti-hall.git` |  |  | The repository URL the live kit's plugin files are fetched from. |
 | `updater.go_live_timeout_s` | `600` |  | s | Hard limit for the live kit's go-live script. rollback.lock_stale_s must stay longer. |
+| `updater.heal_bypass_file` | `update-heal-bypass` |  |  | File in the state directory holding the first_at of the failed-undo record (updater.record_state_restore_failed) whose backoff a heal skipped: the same record never lets a heal skip its backoff twice, so a heal whose undo fails again waits. Empty: no heal skips a backoff. |
+| `updater.heal_clear_phases` | `heal, rollback` |  |  | Failed-update record phases a successful heal clears (besides a record the heal wrote, origin "heal", and one whose undo failed, state "restore_failed"). A record of any other failed update keeps its backoff and its session notice. Missing: only those two. |
+| `updater.heal_flag` | `--heal` |  |  | Flag of the launcher's update verb that heals a missing, down or broken engine (T-360): keep an engine that loads every plugin root's settings, else restore the kept previous engine, else install the newest stable release the plugin roots pin. An automatic form: it honours engine.autoUpdate and the failure backoff. Empty: no heal. |
+| `updater.heal_on` | `1` |  |  | 1: a session start that finds the engine down (files.daemon_down_marker) or handing the call back (dispatch.defer_exit, e.g. unable to load its settings) starts the heal in the background (only when engine.autoUpdate is on; the heal checks it). A missing engine is not healed here: the session start's install --auto puts the pinned engine in. 0: off. A launcher whose plugin lacks this key does not heal. |
 | `updater.install_record_file` | `install.json` |  |  | The install record the routine writes in the state directory ({version, sha, source, ...}); the automatic updater reads its `source`. Its plugin root is only ever the host's OWN (a host plugin-root variable or the checkout the binary was built in, never `AH_ENGINE_PLUGIN_ROOT`, `--plugin-root`, `--root` or `AH_DEPLOY_*`); a run with no host root keeps the recorded one. Known gap (#1282): a Codex hook names the plugin to the thin client in no host variable when the Codex host sets no `PLUGIN_ROOT`, so neither the thin client's start nor `install-codex` (run from a plain terminal) records a root there; the record then names none and the lineage Primary proof stays off (fail safe: the role gate runs as before the proof). The owner records it by running `install-codex` with the host's `PLUGIN_ROOT` naming the plugin. |
 | `updater.install_source_file` | `manual` |  |  | The source recorded for a build given as an offline file (`--from FILE`). |
 | `updater.install_source_release` | `release` |  |  | The source recorded for a build downloaded from a release channel and verified. |
 | `updater.installed_live` | `live` |  |  | Word that marks an update done through the live kit in the update record. |
+| `updater.keys_install` | `12 items` |  |  | Updater settings an install (--from or a channel) reads and a rollback does not. Missing list: a rollback needs every key. |
+| `updater.keys_network` | `35 items` |  |  | Updater settings only the network runs read (a channel, --auto, --check-release): a plugin without one of them still rolls back and installs --from a file (T-360). Missing list: every run needs every key. |
 | `updater.kill_grace_s` | `2` |  | s | How long a timed-out command gets after TERM before it is killed. |
 | `updater.kit_bundle` | `bundle` |  |  | The live kit's bundle directory. |
 | `updater.kit_bundle_plugin` | `plugin` |  |  | The plugin directory inside a bundle. |
@@ -1208,13 +1235,19 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.previous_cleanup_warning` | `previous cache cleanup failed: {why}` |  |  | Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why. |
 | `updater.pristine_path` | `engine/defaults.pristine` |  |  | The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent. |
 | `updater.provenance_file` | `PROVENANCE.txt` |  |  | Name of the provenance note written into a staged bundle. |
+| `updater.record_heal_origin` | `heal` |  |  | The failed-update record's origin value for a record the heal wrote; a successful heal clears such a record. Empty: records carry no origin. |
+| `updater.record_hold_field` | `hold` |  |  | Field (true) that marks a failed-update record as a hold at the plugin pin, not a failure: no count, no backoff, and the session start says it as held (msg.update_held_notice). Empty: holds are not marked. |
+| `updater.record_state_restore_failed` | `restore_failed` |  |  | The failed-update record's state after an undo that failed; the heal skips the backoff for it once per record (updater.heal_bypass_file) and clears it once a loading engine is in place. Empty: no such exception. |
 | `updater.releases_url` | `{api}/repos/{repo}/releases?per_page={per_page}` |  |  | The release list URL. Placeholders: {api}, {repo}, {per_page}. |
 | `updater.repo` | `talas9/anti-hall` |  |  | The GitHub repository the releases come from. |
 | `updater.restart_pause_ms` | `1000` |  | ms | Pause between stopping the old daemon, starting the new one and each status probe. |
 | `updater.retired_label` | `plugin-update` |  |  | Label for files moved out of release-owned plugin trees by bootstrap updaters. |
 | `updater.rollback_native_skipped` | `event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_...` |  |  | Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once. |
+| `updater.routine_allow_downgrade_feature` | `routine_allow_downgrade` |  |  | Feature an engine lists in `version --json` when its install routine takes routine.flag_allow_downgrade <version>: it lifts only the downgrade refusal, for that exact version (the heal's plugin-root pin), keeping the dirty and mismatch refusals that --force would also lift. Without it the heal never installs below the running version through the routine; it records the failure instead. |
 | `updater.routine_feature` | `install-routine` |  |  | The feature word an engine build lists in `version --json` (`features`) when it has the install routine. The updater hands the staged build to an engine only when it lists this word; an older build's `update` is a different command. |
+| `updater.routine_handoff_feature` | `routine_handoff` |  |  | Feature an engine lists in `version --json` when its install routine takes the caller's update lock (routine.flag_lock_held) and the detached hand-off (routine.flag_handoff). |
 | `updater.run_timeout_s` | `20` |  | s | Hard limit for one command the updater runs (smoke test, extract); a child that ignores TERM is killed updater.kill_grace_s later. |
+| `updater.scratch_sweep_s` | `604800` |  | s | An updater scratch directory (updater.tmp_prefix<pid>) whose run is gone and that is older than this is removed by the next update holding the update lock (one kept for a detached routine without the hand-off, or as a failed undo's evidence). Missing: nothing is swept. |
 | `updater.selftest_engine_flag` | `--engine` |  |  | The launcher argument that names the engine to self-test with. |
 | `updater.selftest_flag` | `--selftest` |  |  | The launcher argument that runs its self-test. |
 | `updater.setting_auto_words` | `autoUpdate, auto_update` |  |  | Spellings of the engine.autoUpdate key in the settings file. |
@@ -1226,6 +1259,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.sums_asset` | `SHA256SUMS` |  |  | Name of the checksum file published with every release. |
 | `updater.sums_file` | `SHA256SUMS` |  |  | The checksum file looked for next to an offline file. |
 | `updater.tag_prefix_dev` | `ah-engine-dev-` |  |  | Release tag prefix of the dev channel. |
+| `updater.tag_prefix_plugin` | `v` |  |  | Prefix of the plugin's own release tags (followed by a digit). A live-kit stable update puts the newest such release live with the engine, and its pin sets the engine target. |
 | `updater.tag_prefix_stable` | `ah-engine-v` |  |  | Release tag prefix of the stable channel. |
 | `updater.tar_cat_cmd` | `tar, -xzOf, {archive}, {member}` |  |  | Writes one member of an archive to stdout. Placeholders: {archive}, {member}. |
 | `updater.tar_list_cmd` | `tar, -tzf, {archive}` |  |  | Lists the members of an archive. Placeholder: {archive}. |
@@ -3266,7 +3300,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PostToolUse` | `15 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PreToolUse` | `38 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PreToolUse` | `39 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `21 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
@@ -3278,7 +3312,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostToolUse` | `7 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PreToolUse` | `22 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PreToolUse` | `23 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `21 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `14 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
@@ -3555,7 +3589,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.digest_state_file` | `.anti-hall/logs/rule-digest-sessions.log` |  |  | State file, relative to the home directory and under script.write_root (a script write elsewhere is refused), where each session's digest state is appended as a line, so blocks per 100 matching calls can be compared with the digest on and off. |
 | `guard_rules.enum_digest_tier` | `7 entries` |  |  | Which tier the digest lists (context.ruleDigestTier, default essential): essential = the essentials only; skill = essentials, then the other rules that have a line, up to the byte budget. |
 | `guard_rules.enum_summary` | `7 entries` |  |  | When the session summary is shown to the user (ui.sessionSummary, default end): off, or end = once when the session ends. |
-| `guard_rules.exempt` | `55 items` |  |  | Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill). |
+| `guard_rules.exempt` | `56 items` |  |  | Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the runtime-cap finish order (a first line of the workspace finish order, row ctxbudget.ah_workspace, with its why and instead; the warning tier is row ctxbudget.fresh_rt), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill). |
 | `guard_rules.extra_line` | `- {id}: {what}` |  |  | One extra digest line (tier skill, non-essential rules). Placeholders: {id}, {what}. |
 | `guard_rules.id_sep` | `.` |  |  | Separator in a rule id between its prefix and the rest (guard_rules.area_prefixes lists the prefixes). |
 | `guard_rules.manifest_files` | `.claude-plugin/plugin.json, .codex-plugin/plugin.json` |  |  | The plugin manifests, relative to the plugin root, the banner reads the version from (first one that has it). |
@@ -3574,7 +3608,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `213 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `215 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -3976,6 +4010,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.fresh_pretool_codex_context` | `false` |  |  | GH #1356 slice 2: whether Codex is known to deliver the context a PreToolUse hook adds. Until a lab test proves it, false: fresh-pretool gives a Codex session no mid-turn order and arms no latch, so its prompt and Stop sides deliver the order (the hard-ceiling block still applies once they have). |
 | `ctxbudget.fresh_pretool_interval_ms` | `20000` |  |  | GH #1356 slice 2: least time between two freshness evaluations of fresh-pretool for one session, in milliseconds (the rate limit; the stamp file named by ctxbudget.fresh_pretool_at_ext holds the last one). Within it a tool call reads only the latch and the stamp. The hard-ceiling block is not rate-limited: once a child's order has fired, every call reads the context file. |
 | `ctxbudget.fresh_pretool_max_age_ms` | `600000` |  |  | GH #1356 slice 2: how old the context file (statusline or hook record) may be for fresh-pretool to act on it, in milliseconds. Older, the check says nothing (the next prompt or Stop decides from the transcript). |
+| `ctxbudget.fresh_rt_hard_ext` | `.rthard` |  |  | File suffix of the marker that the runtime-cap finish order was given to a session (once per session). |
+| `ctxbudget.fresh_rt_instead_warn` | `Wrap up: finish and push the current PR, write a handover and report DONE so ...` |  |  | What to do on the runtime-cap warning. |
+| `ctxbudget.fresh_rt_ms_per_min` | `60000` |  |  | Milliseconds in a minute, for the runtime cap's minute settings. |
+| `ctxbudget.fresh_rt_started_ext` | `.started` |  |  | File suffix of a child session's first-seen stamp (epoch ms of its first tool call), beside the freshness latch; the runtime cap measures a session's age from it. |
+| `ctxbudget.fresh_rt_warn_ext` | `.rtwarn` |  |  | File suffix of the marker that the runtime-cap warning was given to a session (once per session). |
+| `ctxbudget.fresh_rt_what_hard` | `this workspace session has run {min} min (cap {cap} min)` |  |  | What the runtime-cap finish order says. Placeholders: {min} (minutes run), {cap} (the hard threshold, minutes). |
+| `ctxbudget.fresh_rt_what_warn` | `this workspace session has run {min} min (warn at {cap} min); long-running wo...` |  |  | What the runtime-cap warning says. Placeholders: {min} (minutes this session has run), {cap} (the warning threshold, minutes). |
+| `ctxbudget.fresh_rt_why_warn` | `a workspace past its runtime cap is closed and replaced by a fresh one, never...` |  |  | Why the runtime-cap warning is given (the why of rule ctxbudget.fresh_rt; the finish order uses the workspace finish order's why, ctxbudget.ah_why_workspace). |
 | `ctxbudget.fresh_stages` | `2 entries` |  |  | GH #1356: which threshold the shared freshness decision applies. handover: the auto-handover threshold (autoHandover.pct / maxTokens / workspaceMaxTokens, cb.overThreshold after cb.fit). rotate: the rotation threshold (autoRotate.pct never below autoHandover.pct, autoRotate.maxTokens following autoHandover.maxTokens). |
 | `ctxbudget.fresh_surfaces` | `3 entries` |  |  | GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it). |
 | `ctxbudget.handover_gap_tokens` | `45000` |  | tokens | The gap, in tokens, between the handover/rotation trigger and the compaction point (ctxbudget.compact_reserve_tokens): the handover fires at compaction point minus this, the rotation uses the same point and never goes above it, an absolute autoHandover.maxTokens or autoRotate.maxTokens above it is cut to it (the saved setting is never edited; one notice per session, ah_clamp_notice), and 0 means exactly it. The trigger is only checked at UserPromptSubmit and Stop, so one turn's growth has to fit in the gap or Claude compacts mid-turn first. Sized from measurement on 2026-12-10: per-turn context growth (last minus first assistant row of a turn, main sessions since 2026-12-09T10:00Z, 1803 turns; a turn that holds a compaction is counted up to its last row before the boundary) p50 4604, p90 24077, p95 40240, p99 89638, max 199273 tokens; the default is p95 rounded up to the next 5k (45000). Floor 10000. |
@@ -4052,6 +4094,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_limit_account_check` | `8 entries` |  |  | The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed. |
 | `ctxbudget.set_limit_mode` | `9 entries` |  |  | The limitConserve.mode setting: force conservation on or off, or auto-detect from the usage cache. |
 | `ctxbudget.set_limit_threshold` | `10 entries` |  |  | The limitConserve.threshold setting: the usage percent at which conservation starts. |
+| `ctxbudget.set_rt_hard_min` | `10 entries` |  |  | The devswarm.runtimeCap.hardMin setting (GH #1129): minutes after which a child workspace session gets the finish order (handover, report done, stop; a fresh workspace replaces it). Once per session; never kills. 0 is off. |
+| `ctxbudget.set_rt_warn_min` | `10 entries` |  |  | The devswarm.runtimeCap.warnMin setting (GH #1129): minutes a child workspace session may run before fresh-pretool tells it to wrap up (finish the current PR, handover, report done). Once per session; never kills. 0 is off. |
 | `ctxbudget.skip_auto_handover` | `auto-handover` |  |  | The skip-file name of the auto-handover and auto-handover-pause-nag guards. |
 | `ctxbudget.skip_compact_advice` | `compact-advice-guard` |  |  | The skip-file name of the compact-advice-guard. |
 | `ctxbudget.skip_limit_conserve` | `limit-conserve` |  |  | The skip-file name of the limit-conserve-inject guard. |
@@ -6319,6 +6363,37 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.todo_factor` | `64` |  |  | Per level of expand_depth, how many heredoc bodies and substitutions one command line may queue to be scanned as code before the scan stops (a bound on work). |
 | `push_cadence.wrapper_words` | `xargs` |  |  | Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar. |
 
+### workspace_reuse.toml / workspace_reuse
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `workspace_reuse.child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which never sends work to a workspace. |
+| `workspace_reuse.flag_eq` | `=` |  |  | The character that joins a flag and its value in one word. |
+| `workspace_reuse.flag_prefix` | `-` |  |  | The character every flag starts with; a word that starts with it is never taken for a flag's value. |
+| `workspace_reuse.git_commondir_file` | `commondir` |  |  | Name of the file in a linked checkout's git directory that points to the shared git directory (relative to it). |
+| `workspace_reuse.git_file` | `.git` |  |  | Name of the file or directory in a checkout that holds its git data. |
+| `workspace_reuse.git_gitdir_prefix` | `gitdir:` |  |  | Start of the line in a linked checkout's .git file that names its git directory. |
+| `workspace_reuse.git_head_file` | `HEAD` |  |  | Name of the file in a git directory that names the checked-out commit or branch. |
+| `workspace_reuse.git_packed_refs_file` | `packed-refs` |  |  | Name of the file in a git directory that lists packed refs. |
+| `workspace_reuse.git_read_max` | `4194304` |  | bytes | Largest part of a git file (HEAD, a ref, packed-refs) read, in bytes; a larger file reads as unknown. |
+| `workspace_reuse.git_ref_prefix` | `ref:` |  |  | Start of the HEAD line that names a branch ref instead of a commit. |
+| `workspace_reuse.git_sha_re` | `^[0-9a-f]{40}([0-9a-f]{24})?$` |  |  | A full commit id (hex, 40 or 64 characters). |
+| `workspace_reuse.guard_name` | `workspace-reuse-guard` |  |  | The guard id this check answers to in skip.json and in messages. |
+| `workspace_reuse.id_extra_chars` | `._-:` |  |  | Characters besides ASCII letters and digits that a workspace id or handle may contain; a target with any other character is not looked up. |
+| `workspace_reuse.max_commands` | `64` |  |  | Most simple commands of one Bash call read for a send; the rest are not read (and the call is allowed). |
+| `workspace_reuse.metric_archived_reason` | `archived` |  |  | Label value of the blocked-send metric for an archived workspace. |
+| `workspace_reuse.metric_blocked_reason` | `done_merged` |  |  | Label value of the blocked-send metric for a done and merged workspace. |
+| `workspace_reuse.msg_block_instead` | `close it (archive it; it is clean and pushed), then start a fresh workspace f...` |  |  | The action line of a hold: the order to close the finished workspace and start a fresh one. Related tasks are consolidated into one workspace before it is done, never after. |
+| `workspace_reuse.msg_block_what` | `{target} is a finished workspace ({why}): its task is done, so it is not reus...` |  |  | The hold on a send of new work to a done workspace. Placeholders: {target}, {why}. |
+| `workspace_reuse.script_ext_re` | `\.js$` |  |  | Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it). |
+| `workspace_reuse.send_sets` | `mesh, send, devswarm, send, orchestration, send, orchestration, dispatch` |  |  | Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs; the Orca orchestration verbs are listed but Orca has no done signal, so they are never held. |
+| `workspace_reuse.summary` | `Holds a send that carries new work to a workspace whose task is done and merg...` |  |  | One-line description of the workspace-reuse-guard check in the generated reference. |
+| `workspace_reuse.summary_ext` | `.json` |  |  | File extension of the Primary's mesh summary. |
+| `workspace_reuse.sw_main` | `6 entries` |  |  | Switch guards.workspaceNoReuse (default on): hold a send of new work to a workspace whose task is done and merged, or that is archived. The owner's skip.json entry for guard_name also lifts it. |
+| `workspace_reuse.target_flags` | `--to, --worktree, --terminal` |  |  | Flags whose value names the workspace a send goes to (`--flag value` or `--flag=value`). A send with none of them (a send to the Primary, a broadcast) has no workspace target and is allowed. |
+| `workspace_reuse.why_archived` | `archived` |  |  | The {why} of a hold on an archived workspace. |
+| `workspace_reuse.why_done_merged` | `done and merged at its current HEAD` |  |  | The {why} of a hold on a done and merged workspace. |
+
 ### advisory.toml / advisory
 
 | Key | Default | Env override | Unit | What it is |
@@ -7452,7 +7527,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `490 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `494 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9632,7 +9707,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.check_scope` | `(function () {\n{source}\n;return typeof {entry} === 'function' ? {entry} : u...` |  |  | How a check's own files (its includes, then its script, joined by newlines) are evaluated in the one context a worker thread shares between all checks: as the body of a function, so the check's top-level declarations (its entry and helpers) stay private to it while the lib files are evaluated once per thread. The value it evaluates to must be the check's entry function. Placeholders: {entry} (script.entry), {source}. Measured 2026-10-09 (DECISIONS.md 1.111, one thread, the 16 shipped scripts): a context per check held 3.3 MB of interpreter heap (about 150 KB per check for the intrinsics, host bindings and lib files again), one shared context 1.0 MB. |
 | `script.cut_at_request_deadline` | `1` | `AH_ENGINE_SCRIPT_CUT_AT_DEADLINE` |  | 1 = a scripted check still running when its request's client stops waiting (client.deadline_ms minus daemon.reply_slack_ms) is interrupted there, and a check not yet started by then is not started: each such entry takes its check's failure policy while the entries answered in time keep the engine's answer, so a loaded machine costs single checks instead of the whole event (before, the reply came after the client had given up). Not counted as a script error. A check whose failure mode is closed (script.failure_mode_by_check) keeps only its own limit on a guard event. 0 = the checks run to their own limits whatever the client's deadline (the Node parity harness sets AH_ENGINE_SCRIPT_CUT_AT_DEADLINE=0 so its daemon answers every case, however loaded the machine). |
 | `script.enabled` | `1` | `AH_ENGINE_SCRIPT` |  | 1: a check whose script exists runs the script instead of its compiled port; 0: the compiled port always runs (the parity baseline). |
-| `script.engine_only_checks` | `92 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
+| `script.engine_only_checks` | `93 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
 | `script.entry` | `decide` |  |  | Global function a check script defines; it is called with the hook payload and returns the verdict. |
 | `script.exec_max_calls` | `64` |  |  | Most `ah.exec` runs one script call may start; past it the call answers null. |
 | `script.exec_output_max_bytes` | `4194304` |  | bytes | Largest stdout (and, separately, stderr) `ah.exec` hands back; the rest is cut and `truncated` is set. |
@@ -10071,7 +10146,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `512 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `516 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `25 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -11673,6 +11748,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.nag_pending_file` | `dsact.nag.pending` |  |  | Nag messages waiting for the Primary's next prompt (the realtime advisory channel delivers and clears them), in the engine state directory. |
 | `devswarm_act.nag_resolved` | `resolved` |  |  | The telemetry action word for a nagged workspace that was archived or closed afterwards (the nag worked). |
 | `devswarm_act.nag_state_file` | `dsact.nag` |  |  | Per-workspace nag state (last nag, last HEAD, cycles) and the rolling send times, in the engine state directory. |
+| `devswarm_act.nag_stuck_digest_text` | `still not closed: workspace "{label}" ({id}) is done but {why}; idle {idle}m.` |  |  | Repeat advice about a stuck done workspace (the first repeats). Placeholders as nag_stuck_edge_text. |
+| `devswarm_act.nag_stuck_edge_text` | `workspace "{label}" ({id}) reported done but is not closed: {why}; idle {idle...` |  |  | Advice to the Primary about a workspace that reported done but is not finished: its branch is not merged (or its checkout is not clean). Nothing is archived or deleted for such a workspace. Placeholders: {label}, {id}, {why}, {idle}. |
+| `devswarm_act.nag_stuck_order_after` | `2` |  |  | Nags about one stuck done workspace at one HEAD that go as advice before the next one is the order (nag_stuck_order_text). |
+| `devswarm_act.nag_stuck_order_text` | `Do now: finish or close workspace "{label}" ({id}); it is done but {why}, idl...` |  |  | The order about a stuck done workspace once the advice was ignored for nag_stuck_order_after nags at one HEAD. Placeholders as nag_stuck_edge_text. |
+| `devswarm_act.nag_stuck_why_dirty` | `its checkout has uncommitted or unpushed work` |  |  | The {why} of a stuck done workspace whose checkout has uncommitted or unpushed work. |
+| `devswarm_act.nag_stuck_why_unmerged` | `its branch is not merged` |  |  | The {why} of a stuck done workspace whose branch is not merged. |
 | `devswarm_act.node_archive_log` | `.anti-hall/logs/devswarm-auto-archive.ndjson` |  |  | Node's auto-archive NDJSON log, relative to the home directory; the witness compares against what Node would have appended. |
 | `devswarm_act.node_archived_state` | `.anti-hall/devswarm/auto-archived.json` |  |  | Node's durable gate-(h) file, relative to the home directory; the engine reads it so a workspace Node archived at a HEAD is never archived again at that HEAD. |
 | `devswarm_act.origins` | `automatic, owner` |  |  | The origin words in this order: automatic, owner. |
@@ -11689,6 +11770,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.poll_ms` | `10` |  |  | How often the runner checks whether its child has exited while waiting for the timeout. |
 | `devswarm_act.poll_slow_ms` | `250` |  | ms | How often the runner checks a call that has run longer than devswarm_act.poll_fast_ms. The longest a finished long poll waits to be noticed; a hundred checks a second per running drain was most of an idle daemon's wake-ups. |
 | `devswarm_act.probe_timeout_ms` | `8000` |  |  | Bound of the `--version` capability probe. |
+| `devswarm_act.prune_hint` | `its branch is merged: prune it with `git branch -d {branch}` (the safe delete...` |  |  | Text appended to the Primary's notice of an auto-archive that was made on a merged branch: the branch is merged, so the local copy is deleted with the safe delete (it refuses an unmerged branch). Placeholder: {branch}. Empty = no hint. |
 | `devswarm_act.prune_kind` | `prune-delete` |  |  | The `action` word of a delete in the prune log. |
 | `devswarm_act.prune_log` | `.anti-hall/logs/devswarm-prune.ndjson` |  |  | Node's prune NDJSON log, relative to the home directory (one line per delete, same fields). |
 | `devswarm_act.pruned_dir` | `.anti-hall/devswarm/pruned` |  |  | Where a deleted workspace's tombstone `<id>.json` goes, relative to the home directory (anti-hall side only; no store row is deleted). |
@@ -11708,6 +11790,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.set_nag_hourly_cap` | `8 entries` |  |  | Most nag messages sent to the Primary in any rolling hour. |
 | `devswarm_act.set_nudge_cooldown_sec` | `8 entries` |  |  | Seconds between two pokes of one workspace. Node: devswarm.nudgeCooldownSec. |
 | `devswarm_act.set_nudge_max_attempts` | `8 entries` |  |  | Pokes before a stale workspace is escalated. Node: devswarm.nudgeMaxAttempts. |
+| `devswarm_act.set_on_done` | `6 entries` |  |  | Close on done (GH #1129): a workspace that is done, merged and clean, has no unread mail, no running background work and no open work turn, and is not being viewed, is archived right away: the idle-time part of the idle gate (set_idle_min) is dropped for it. A workspace with no activity signal at all is still left alone. A workspace that is done but not merged, or not clean, is never archived; it gets the stuck-done nag (nag_stuck_*) instead. Node: devswarm.autoArchive.onDone. |
 | `devswarm_act.shadow_file` | `dsact.shadow` |  |  | NDJSON of the witness comparison: what the engine did and what Node would have done, per trigger (state directory). |
 | `devswarm_act.trigger_words` | `event, sweep` |  |  | What started an attempt, in this order: event, sweep. |
 | `devswarm_act.type_bool` | `bool` |  |  | The `type` word of a boolean setting entry in this file. |
@@ -14651,19 +14734,19 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` also checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer. |
+| `engine_update.auto_flag` | `--auto` |  |  | The argument that marks the scheduled run: with it `engine-update` first checks the client plugin (engine.autoUpdate on, engine.autoUpdateClient not off) and re-registers it when the source marketplace is newer, then runs the updater (T-360: plugin before engine). |
 | `engine_update.client_checked_file` | `client-checked` |  |  | File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s. |
 | `engine_update.dry_flag` | `--dry-run` |  |  | A scheduled run with this argument checks everything and registers nothing (the client plugin step is skipped). |
 | `engine_update.every_ms` | `21600000` | `AH_ENGINE_UPDATE_MS` | ms | How often the job starts the updater's automatic check; the script's own daily limit decides whether it does any work. 0 turns the job off. |
 | `engine_update.log_code_client` | `registered` |  |  | The event-log code of that line. |
 | `engine_update.log_code_failed` | `failed` |  |  | The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand). |
-| `engine_update.log_code_skipped` | `skipped` |  |  | The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error). |
+| `engine_update.log_code_skipped` | `skipped` |  |  | The event-log code of the line written when the updater refused a scheduled run (a usage error): its engine step was skipped. |
 | `engine_update.log_kind` | `client_update` |  |  | The event-log kind of the line written after the scheduled client plugin check re-registered the client. |
-| `engine_update.msg_client_skipped` | `engine-update --auto: the client plugin check was skipped, the updater refuse...` |  |  | The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}. |
+| `engine_update.msg_client_skipped` | `engine-update --auto: the updater refused the call (exit {code}); the client ...` |  |  | The event-log line written when the updater refused a scheduled run (a usage error); the client plugin check had already run before the engine step (T-360). Placeholders: {code}. |
 | `engine_update.msg_no_client` | `engine-update: the thin client is not installed: {path}\n  state: nothing cha...` |  |  | Printed when the thin client (the updater) is not installed. Placeholders: {path}. |
 | `engine_update.msg_spawn_failed` | `engine-update: cannot start the thin client {path}: {why}\n  state: nothing c...` |  |  | Printed when the thin client cannot be started. Placeholders: {path}, {why}. |
 | `engine_update.no_plugin_flag` | `--no-plugin` |  |  | A scheduled run with this argument leaves the client plugin alone (the client plugin step is skipped). |
-| `engine_update.usage_exit` | `2` |  |  | The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check. |
+| `engine_update.usage_exit` | `2` |  |  | The updater exit code that means a usage error (a refused call): a scheduled run logs it as a refused engine step (engine_update.msg_client_skipped). The client plugin check runs before the updater, whatever it then exits with (T-360). |
 
 ### engine_update.toml / job
 
@@ -14805,20 +14888,33 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.env_primary_root` | `AH_DEPLOY_PRIMARY_ROOT` |  |  | Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority. |
 | `routine.env_roots` | `AH_DEPLOY_ROOTS` |  |  | Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it. |
 | `routine.failed_job_codes` | `failed, timeout` |  |  | The outcome codes of that kind that count as a failed job. |
+| `routine.failure_code_failed` | `routine_failed` |  |  | reason_code of a hand-off whose install failed (validation, commit or pre-check). |
+| `routine.failure_code_refused` | `routine_refused` |  |  | reason_code of a hand-off the routine refused (a downgrade, dirty files, a mismatch, the lock). |
+| `routine.failure_code_usage` | `routine_usage` |  |  | reason_code of a hand-off the routine could not parse (the updater and the engine disagree on the command line). |
+| `routine.failure_detail_chars` | `400` |  |  | At most this many characters of the failure detail go into the update_failure file. |
+| `routine.failure_phase` | `routine` |  |  | The phase the routine writes into the update_failure file for a failed detached hand-off. |
+| `routine.failure_state_restore_failed` | `restore_failed` |  |  | Installed state in the update_failure file when the rollback of the failed run did not validate. |
+| `routine.failure_state_restored` | `restored` |  |  | Installed state in the update_failure file when the failed run was rolled back and the old install validated. |
+| `routine.failure_state_unchanged` | `unchanged` |  |  | Installed state in the update_failure file when the failed run changed nothing. |
 | `routine.files_dir` | `files` |  |  | Sub-directory of a saved copy that holds the replaced plugin files. |
+| `routine.flag_allow_downgrade` | `--allow-downgrade` |  |  | Takes the exact target version: install it although it is below what runs, lifting ONLY the downgrade refusal and only when the target's version equals the given one (the updater's heal down to the plugin's pinned engine). A dirty or mismatched set stays refused; --force still lifts everything. Advertised by the engine feature word routine_allow_downgrade (T-360). |
 | `routine.flag_allow_leftovers` | `--allow-entry-leftovers` |  |  | Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed). |
 | `routine.flag_auto` | `--auto` |  |  | Marks a scheduled or session-start run (the thin client's `--auto` passes it): such a run never moves the install record's plugin root, whoever started it (#1272). |
+| `routine.flag_channel` | `--channel` |  |  | The update channel (updater.channel_stable or updater.channel_dev) the build came from, written as the failure record's channel. Without it the routine records the configured engine.autoUpdate channel (updater.default_channel when that names no channel). |
 | `routine.flag_check` | `--check` |  |  | Pre-check only: the same checks as an install, nothing changed. |
 | `routine.flag_deploy` | `--deploy-dir` |  |  | Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback. |
 | `routine.flag_engine_bin` | `--engine-bin` |  |  | The engine binary to install, when it is not at one of routine.engine_candidates under the --from-local directory. |
 | `routine.flag_force` | `--force` |  |  | Allow installing a lower version than the one running (a downgrade). An automatic rollback never needs it. |
 | `routine.flag_from_local` | `--from-local` |  |  | Install from a local build directory (its layout: routine.*_candidates). |
+| `routine.flag_handoff` | `--handoff` |  |  | Detached hand-off from the updater: when the run ends, also on failure, the routine releases the update lock and removes the updater's stage (the --from-local directory, only when it is directly under the state directory and its name starts with routine.handoff_stage_prefix), and a failed run updates the update_failure file (T-360). |
 | `routine.flag_hook_bin` | `--hook-bin` |  |  | The thin client (ah-hook) to install, when it is not at one of routine.hook_candidates. |
+| `routine.flag_lock_held` | `--lock-held` |  |  | The caller (the thin client's updater) already holds the shared update lock and names it: <state>/<updater.file_lock>, exactly. Without it a changing run takes that lock itself, so the updater and a routine run never overlap (T-360). |
 | `routine.flag_rollback` | `--rollback` |  |  | Restore the previous install from its saved copy (also what the automatic rollback does). |
 | `routine.flag_source` | `--source` |  |  | Where the build came from, recorded in the install record (one of routine.sources). |
 | `routine.flag_tree` | `--tree` |  |  | The plugin tree (a directory holding routine.tree_marker) to install, when it is not at one of routine.tree_candidates. |
 | `routine.flag_web_bin` | `--web-bin` |  |  | The dashboard binary (ah-web) of the set, when it is not at one of routine.web_candidates: only its version stamp is checked against the engine's and the client's (the routine does not install it). |
 | `routine.flag_yes` | `--yes` |  |  | Do it. Without it the routine prints what it would do and changes nothing. |
+| `routine.handoff_stage_prefix` | `stage.` |  |  | Name prefix of the stage directory the updater hands over (<state>/<prefix><pid>): the only --from-local directory a --handoff run removes when it ends. |
 | `routine.hold_ttl_s` | `180` |  | s | Lifetime of the maintenance hold (hooks start no engine while the binary is swapped); refreshed at each step. 0 = no hold. A crashed install leaves the guards off for at most this long. |
 | `routine.home_token` | `{home}` |  |  | The placeholder for the home directory in the paths below. |
 | `routine.hook_candidates` | `ah-hook, bin/ah-hook, ah-launcher/target/release/ah-hook, target/release/ah-hook` |  |  | Where the thin client is looked for under the --from-local directory. Absent = the installed client stays. |
@@ -14836,6 +14932,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_daemon` | `started daemon: {detail}` |  |  | The result line of the daemon the routine started, after validation. {detail} (routine.child_detail). |
 | `routine.line_dirty_forced` | `update: installing a build from uncommitted changes (forced): {which}` |  |  | A dirty build is installed because the force flag was given. {which}. |
 | `routine.line_doctor_skipped` | `post-install doctor skipped for {root}: release has no install-check contract` |  |  | A release predating the install-check contract uses the routine's guard and daemon validation only. |
+| `routine.line_downgrade_allowed` | `installing {target} below the running {running}: allowed by {flag} {target}` |  |  | A downgrade let through by --allow-downgrade naming that exact version. Placeholders: {running}, {target}, {flag}. |
 | `routine.line_downgrade_forced` | `downgrade allowed by --force: {running} -> {target}` |  |  | A downgrade went ahead because of --force. {running}, {target}. |
 | `routine.line_dry` | `dry run: nothing was changed; add --yes to roll back` |  |  | Without --yes on a rollback. |
 | `routine.line_dry_plan` | `dry run: would install into {roots} plugin root(s) {same}; add --yes to do it` |  |  | Without --yes: what would happen. {roots}, {same}. |
@@ -14855,10 +14952,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_retired_usage` | `{dir}: {files} retained files, {bytes} bytes` |  |  | Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes. |
 | `routine.line_retired_usage_failed` | `{dir}: retained-file summary unavailable: {why}` |  |  | A retained-file summary could not be read. Placeholders: dir, why. |
 | `routine.line_retired_would` | `WOULD RETIRE {n} files -> {dir}` |  |  | Dry run: what the sweep would move out of one root. {n}, {dir}. |
+| `routine.line_rollback_env` | `rollback to sha {sha} NOT validated: the engine's role gate refused the daemo...` |  |  | A manual rollback whose started daemon was refused by the `serve` role gate (routine.problem_child_refused). {sha}. |
 | `routine.line_rollback_failed` | `ROLLBACK FAILED: {why}` |  |  | A rollback failed. {why}. |
 | `routine.line_rollback_ok` | `ROLLBACK OK: engine sha {sha} is running and validated` |  |  | A manual rollback validated. {sha}. |
 | `routine.line_rollback_plan` | `rollback of the install saved in {dir}` |  |  | A manual rollback is about to restore this copy. {dir}. |
 | `routine.line_rolled_back_bad` | `ROLLED BACK but the previous engine {version} (sha {sha}) does NOT validate: ...` |  |  | The rollback did not validate. {sha}, {version}. |
+| `routine.line_rolled_back_env` | `ROLLED BACK to the previous engine {version} (sha {sha}), NOT validated: the ...` |  |  | The rollback could not be validated because the daemon the routine spawned was refused by the `serve` role gate (routine.problem_child_refused): an environment reason, the previous engine itself was never judged. {sha}, {version}. |
 | `routine.line_rolled_back_ok` | `ROLLED BACK: the previous engine {version} (sha {sha}) is running and validated` |  |  | The rollback worked and validates. {sha}, {version}. |
 | `routine.line_root_ok` | `defaults: the new engine loads the new defaults on {root}` |  |  | The new binary loads the new defaults on this root. {root}. |
 | `routine.line_running` | `running now: {version} (sha {sha}, source {source})` |  |  | What runs now. {version}, {sha}, {source}. |
@@ -14877,22 +14976,31 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.live_hook_marker` | `/hooks/install.sh` |  |  | Text that marks a hook command as running the plugin hook wrapper; a command that holds it but cannot be parsed is reported as unresolved. |
 | `routine.live_hook_root_rx` | `^(.+)/hooks/install\.sh$` |  |  | Matched against each shell word of a live hook command (after quote decoding and $HOME expansion); group 1 is the plugin root (the directory above hooks/install.sh). |
 | `routine.live_hook_tilde` | `~` |  |  | A leading tilde in a live hook path stands for the home directory. |
+| `routine.lock_live_holder_max_s` | `3600` |  | s | A lock whose holder file names a running process is never taken over before this age (a lock whose holder is gone is taken over at once; one with no holder file after updater.stale_lock_s). The cap covers a holder pid that the system has since reused. |
+| `routine.lock_token_file` | `holder` |  |  | File inside the shared update lock directory naming its holder: `<pid> <nonce>`. Whoever takes the lock writes it (the updater, or a routine run that takes the lock itself); a release removes it, only while it still holds the releaser's text, before the directory. A routine started by the holder (its parent pid) runs under that lock without taking it (T-360). |
 | `routine.manifest_field` | `manifest_sha256` |  |  | The install record field holding the manifest pin: the SHA-256 of the recorded plugin root's `engine/defaults.pristine/index.sha256` (the release manifest file ONLY: the owner-editable `engine/defaults/*.toml` and the last-known-good copies the daemon refreshes on its own are NOT covered, a known limit, #1319), written only by an owner install or update (`routine`, `install-codex --global`, the plain `update`) and recomputed at every role-gate read: a mismatch, or a record without the field, makes the record stale for agents until the owner's next update (#1272). Equals `bootstrap::INSTALL_MANIFEST_FIELD` (a test keeps them equal). |
 | `routine.manifest_file` | `manifest.json` |  |  | File name of an install's manifest inside its saved-copy directory. |
 | `routine.msg_backup_missing` | `update: the saved copy {path} is missing` |  |  | The saved copy of a file is gone. {path}. |
 | `routine.msg_bad_arg` | `update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bi...` |  |  | Unknown argument. {arg}. |
+| `routine.msg_bad_channel` | `--channel must be stable or dev, not {channel}` |  |  | --channel was given a value that is not an update channel. Placeholder: {channel}. |
 | `routine.msg_bad_source` | `update: unknown source {source} (allowed: {allowed})` |  |  | --source got an unknown word. {source}, {allowed}. |
 | `routine.msg_bad_tree` | `update: {path} is not a plugin tree (no {marker})` |  |  | The tree has no marker file. {path}, {marker}. |
 | `routine.msg_commit_failed` | `update: cannot put {path} in place: {why}` |  |  | A staged file could not be renamed into place. {path}, {why}. |
 | `routine.msg_dirty` | `update: refused: the set was built from uncommitted changes ({which}).\n  reb...` |  |  | A build with uncommitted changes is refused. {which}, {flag}. |
 | `routine.msg_downgrade` | `update: refused: this is a downgrade ({why}).\n  running: {running}\n  target...` |  |  | A downgrade is refused. {running}, {target}, {why}, {flag}. |
+| `routine.msg_failure_recorded` | `update failed: {reason}\nrecorded in {file}` |  |  | The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}. |
 | `routine.msg_flag_value` | `update: {flag} needs a value` |  |  | A flag lacks its value. {flag}. |
+| `routine.msg_lock_busy` | `another update is running ({lock}); nothing changed\nwait for it to finish, t...` |  |  | A changing run found the shared update lock held by another update (the thin client's updater or another routine run). Placeholder: {lock}. Nothing was changed. |
+| `routine.msg_lock_held_mismatch` | `--lock-held {given} is not the update lock {lock}; nothing changed` |  |  | --lock-held named a directory other than the shared update lock. Placeholders: {given}, {lock}. Nothing was changed. |
+| `routine.msg_lock_legacy_caller` | `update lock {lock} held by the starting thin client (an older one that names ...` |  |  | A changing run started by a thin client that predates the lock's holder file (no --lock-held, no holder file in the lock): the lock is taken to be that client's, held for this run. Placeholder: {lock}. |
+| `routine.msg_lock_legacy_scratch` | `update lock {lock} held by the starting shell updater (its scratch directory ...` |  |  | A changing run started by the legacy shell updater (no --lock-held, no holder file in the lock): its scratch directory <state>/<updater.tmp_prefix><parent pid>, made no earlier than the lock, proves the lock is that updater's, held for this run. Placeholder: {lock}. |
 | `routine.msg_mismatch` | `update: refused: the binaries of this set are not compatible:\n{set}\n  build...` |  |  | A binary of the set is older than the new engine supports. {set} (one line per requirement), {flag}. |
 | `routine.msg_no_deploy` | `update: no saved copy of an earlier install under {dir}; name one with --depl...` |  |  | Nothing to roll back. {dir}. |
 | `routine.msg_no_engine` | `update: no ah-engine binary under {dir} (looked at the places routine.engine_...` |  |  | No engine binary under the directory. {dir}. |
 | `routine.msg_no_manifest` | `update: {dir} has no readable manifest` |  |  | No manifest in the saved-copy directory. {dir}. |
 | `routine.msg_no_source` | `update: name what to install: --from-local <dir> (a local build) or --engine-...` |  |  | Neither --from-local nor --engine-bin was given. |
 | `routine.msg_not_file` | `update: {path} is not a file` |  |  | A named file is missing. {path}. |
+| `routine.msg_nothing_to_undo` | `nothing to undo: {dir} does not exist (that install changed nothing)` |  |  | update --rollback --deploy-dir names a directory that does not exist: that install never saved its copy, so nothing changed and there is nothing to undo (exit 0). Placeholder: {dir}. |
 | `routine.msg_pin_changed` | `manifest pin: {pin} (was {was})` |  |  | Printed by an owner-run install, rollback, update or `install-codex --global` whenever it re-pins the manifest and the pin changed (even with the root unchanged). {pin} is the new pin and {was} the old one, each shortened (the word `none` when there was none). |
 | `routine.msg_record_failed` | `update: installed, but the install record could not be written: {why}` |  |  | The install record could not be written. {why}. |
 | `routine.msg_restore_failed` | `update: cannot restore {path}: {why}` |  |  | A saved file could not be put back. {path}, {why}. |
@@ -14915,6 +15023,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_audit_run` | `entry-path audit could not run (exit {code}): {out}` |  |  | The audit could not run. {code}, {out}. |
 | `routine.problem_changed` | `installed release file differs: {path}` |  |  | A missing or changed installed release file after installation. |
 | `routine.problem_child_exited` | `the daemon the routine started (pid {pid}) exited{status} before validation e...` |  |  | A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}. |
+| `routine.problem_child_refused` | `the daemon the routine spawned (pid {pid}) was refused by the engine's role g...` |  |  | A problem: the daemon the routine spawned was refused by the `serve` role gate (it exited with roles.refuse_exit): the gate judged the routine's own process ancestry (an agent session ran the routine), so the binary was never started and is not validated, for an environment reason. Run the update from a terminal, or with the engine's service unit installed (the routine then asks the service manager). {pid}, {status}, {tail}. |
 | `routine.problem_commit` | `the files could not be put in place` |  |  | Putting the files in place failed. |
 | `routine.problem_daemons` | `{n} engine daemon(s) run; exactly 1 must` |  |  | More or fewer than one daemon runs. {n}. |
 | `routine.problem_defaults_error` | `defaults.error written since the start: {text} {writer}` |  |  | The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded). |
@@ -14931,6 +15040,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_root` | `the new engine refuses the plugin defaults on {root} (exit {code}): {out}` |  |  | The new binary refuses the new defaults on a root. {root}, {code}, {out}. |
 | `routine.problem_scratch` | `cannot copy {root} to scratch for the defaults check` |  |  | The scratch copy of a root failed. {root}. |
 | `routine.problem_unit_refresh` | `the service unit reload after the binary swap failed: {text}` |  |  | A problem: the service-unit reload after a binary swap failed (the agent may be unloaded), so the install or restore is not OK. {text}. |
+| `routine.reason_spawn_context` | `spawn_context` |  |  | The result's `not_validated` value when the started daemon was refused by the `serve` role gate (routine.problem_child_refused). |
 | `routine.refresh_line_sep` | `; ` |  |  | Separator joining the unit refresh's lines into the one line of routine.line_unit_refresh and routine.problem_unit_refresh. |
 | `routine.release_check_args` | `update, --check-release` |  |  | Arguments with which the thin client reports the latest GitHub release (one JSON line); it is the only part that touches the network. |
 | `routine.release_check_timeout_s` | `25` |  | s | Longest `update --check --json` waits for the thin client's latest-release lookup. |
@@ -14983,6 +15093,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.word_no_client` | `no thin client installed` |  |  | Reported as the latest-release error when no thin client is installed. |
 | `routine.word_none` | `none` |  |  | The word for an install record that names no plugin root. |
 | `routine.word_same` | `(same binary: only the plugin files change)` |  |  | Said when the new engine binary is identical to the installed one (only the plugin files change). |
+| `routine.word_unit_asked` | `unit_asked` |  |  | Engine-log code (kind routine.child_log_kind) of a routine start through the service manager: the unit runs the installed engine and the manager accepted the start, so the routine spawns no daemon of its own. |
 | `routine.word_up` | `daemon up` |  |  | The daemon answered after the install. |
 | `routine.word_web` | `dashboard` |  |  | How the dashboard is named in the set messages. |
 
@@ -15113,7 +15224,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `units.heal_word_off` | `off` |  |  | The value of maintenance.unitsHeal that switches the heal off. |
 | `units.kickstart_asked` | `asked` |  |  | Code of a unit_kickstart event: the start command ran and the service manager accepted it. It says the ask was made, not that the daemon answered (see units.kickstart_ok, units.kickstart_miss). |
 | `units.kickstart_env_keep` | `AH_ENGINE_ALLOCATOR` |  |  | Prefixed variables a client may have set and still use the unit: the ones the unit writes into its own environment. |
-| `units.kickstart_env_prefix` | `AH_ENGINE_` |  |  | Environment variables with this prefix change what a daemon is started with; a client that has one set (other than the units.kickstart_env_keep ones, which the unit carries) starts the daemon itself, because the service manager would not pass it on. |
+| `units.kickstart_env_prefix` | `AH_ENGINE_` |  |  | Environment variables with this prefix change what a daemon is started with; a client that has one set (other than the units.kickstart_env_keep ones, which the unit carries) starts the daemon itself, because the service manager would not pass it on. The install routine alone also lets env.dir and env.plugin_root through when each names what the unit's daemon uses (its state directory, the host's recorded or live hook plugin root). |
 | `units.kickstart_failed` | `failed` |  |  | Code of a unit_kickstart event: the command failed or timed out; the client starts the daemon itself. |
 | `units.kickstart_fallback` | `fallback` |  |  | Code of a unit_kickstart event: the ask was accepted but no daemon answered within units.kickstart_grace_ms, so the client started one itself. The miss says nothing about the binary: it is counted on its own (unit_kickstart) and is never a crash-loop or rollback input. |
 | `units.kickstart_grace_ms` | `900` |  | ms | How long a guard-event client that asked the service manager waits for the supervised daemon to answer before it starts one itself (the singleton lock keeps it to one: the later daemon finds the lock held, logs it and exits 0). Measured: the daemon answers 0.60-0.69 s after the ask; capped at client.cold_guard_wait_ms. A miss (no answer in this time) marks the service manager unhealthy (units.unhealthy_ttl_ms). |
@@ -16996,6 +17107,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
 | `harness_ops.ops` | `28 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
+### cm_workers.toml / cm
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
+| `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
+| `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
+
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:
@@ -17281,6 +17400,8 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.thread_panic` | Log detail when a daemon service thread panics. Placeholders: {thread}, {n}, {max}. |
 | `msg.thread_panic_restart` | Clean restart reason when a daemon service thread exceeds its panic restart cap. Placeholder: {thread}. |
 | `msg.thread_unknown` | Thread name used in panic reports for unnamed threads. |
+| `msg.update_failed_notice` | Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step. |
+| `msg.update_held_notice` | Session-start notice while the automatic engine update is held at the plugin pin (a hold record: nothing failed; the installed engine is what the plugin pins). Placeholders: {reason}, {state}, {command}. Three lines: what is held and why, what is installed now, the one next step. |
 | `msg.updater_accepted_yes` | Said when --yes accepts an unverified file. |
 | `msg.updater_already_current` | Placeholders: {bin}, {sha}. |
 | `msg.updater_another_running` | Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
@@ -17303,7 +17424,9 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_channel_latest` | Placeholders: {channel}, {tag}, {asset}. |
 | `msg.updater_commit_note` | Placeholder: {commit}. |
 | `msg.updater_commit_paren` | Placeholder: {commit}. |
+| `msg.updater_defaults_proof_failed` | The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_differs_from_lock` | Placeholders: {asset}, {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_dry_auto_backoff` | Said by `update --auto --dry-run` while an earlier automatic update failure waits out its backoff (update_failure.*). Placeholder: {seconds} (left). |
 | `msg.updater_dry_auto_interval` | Said by `update --auto --dry-run` when the last automatic check is younger than the daily limit, so a real automatic run would skip; the dry run checks anyway. Placeholders: {age} (seconds since the last check), {limit} (seconds). |
 | `msg.updater_dry_auto_off` | Said by `update --auto --dry-run` when the automatic-update setting is not a channel, so a real automatic run would do nothing. Placeholder: {setting}. |
 | `msg.updater_dry_rb` | Placeholders: {prev}, {version}. |
@@ -17313,9 +17436,15 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_extra_installed` | An extra file found in the installed live bundle compared with the staged release. Placeholder: {path}. |
 | `msg.updater_extracted` | Placeholders: {version}, {label}, {sha}, {path}, {commit_note}. |
 | `msg.updater_fail_frame` | The frame of every updater failure. Placeholders: {what}, {state}, {next}. |
+| `msg.updater_failed_state_restore_failed` | State line of msg.update_failed_notice when the rollback failed too. Placeholders: {running}, {log}. |
+| `msg.updater_failed_state_restored` | State line of msg.update_failed_notice when the update rolled back. Placeholders: {running}, {log}. |
+| `msg.updater_failed_state_unchanged` | State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}. |
 | `msg.updater_git_archive` | Placeholders: {path}, {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_git_fetch` | Placeholders: {commit}, {url}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_git_init` | Placeholders: {dir}, {state}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_heal_dev_none` | The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step. |
+| `msg.updater_heal_no_downgrade` | The heal would install the plugin roots' pinned engine below the running one, and the install routine cannot take the narrow downgrade permission (routine.flag_allow_downgrade); the heal never forces. Placeholders: {running}, {pinned}, {unchanged}. Three lines: what failed, what is installed now, the one next step. |
+| `msg.updater_heal_routine_failed` | The heal's install routine (run attached) failed and wrote no failure record of its own; the heal records it so the next session start waits out the backoff. Placeholders: {code} (the routine's exit code), {unchanged}. Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_help` | Printed by `ah-hook update --help`. |
 | `msg.updater_hook_auto_rolled_back` | Placeholder: {path}. |
 | `msg.updater_hook_rb_skipped` | Placeholder: {prev}. |
@@ -17343,6 +17472,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_no_git` | Placeholder: {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_no_home` | Printed when HOME is not set (three lines). |
 | `msg.updater_no_member` | The archive has no engine member. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_no_plugin_tag` | A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}. |
 | `msg.updater_no_sums` | Placeholders: {sums}, {tag}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_no_tar` | tar missing. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_plugin_fetched` | Placeholders: {commit}, {path}. |
@@ -17350,6 +17480,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_plugin_not_synced` | Dev channel without a live kit. |
 | `msg.updater_plugin_note` | Placeholder: {commit}. |
 | `msg.updater_prev_note` | Placeholder: {bin}. |
+| `msg.updater_proof_pre_contract` | Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}. |
 | `msg.updater_provenance` | The note written into a staged bundle. Placeholders: {label}, {commit_note}, {version}, {sha}, {when}. |
 | `msg.updater_rb_cannot_copy` | Placeholders: {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_cannot_move` | Placeholders: {prev}, {bin}, {bindir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
@@ -17360,6 +17491,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_rb_live_prev_broken` | Placeholder: {path}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_none` | Placeholder: {prev}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_rb_prev_broken` | Placeholder: {prev}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_restart_refused` | The daemon the update spawned exited with the role gate's refusal code (roles.refuse_exit): the gate judged the update's own process ancestry (an agent session ran it). An environment reason, not a fault of the binary. |
 | `msg.updater_restart_scheduled` | Said by an automatic update. |
 | `msg.updater_restart_skipped` | Said when --no-restart is given. |
 | `msg.updater_restart_unconfirmed` | The new daemon did not answer status yet. |
@@ -17367,6 +17499,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_restore_failed` | Live install verification failed and the saved binaries could not be restored. The backup is retained for recovery. |
 | `msg.updater_rolled_back` | Placeholders: {bin}, {version}. |
 | `msg.updater_rolled_back_live` | Placeholders: {version}, {aside}. |
+| `msg.updater_root_no_pin` | A plugin root the new engine would read has no readable ah-engine.lock, so the update cannot tell which engine it loads and refuses. Placeholders: {root}, {unchanged}. Three lines: what failed, what is installed now, the one next step. |
 | `msg.updater_routine_scheduled` | Printed by an automatic update when the install routine was started detached (the daemon running the job is replaced by it). Placeholder: {log}. |
 | `msg.updater_selftest_line` | Placeholder: {output}. |
 | `msg.updater_selftest_ok` | Placeholder: {launcher}. |
@@ -17376,6 +17509,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_sha_is` | Placeholders: {name}, {sha}. |
 | `msg.updater_sha_mismatch_dl` | Placeholders: {asset}, {sums}, {expected}, {got}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_sha_mismatch_file` | Placeholders: {name}, {expected}, {src}, {got}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_skip_plugin_pin` | The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}. |
 | `msg.updater_smoke_failed` | Placeholders: {binary}, {code}, {output}. |
 | `msg.updater_smoke_not_version` | Placeholders: {binary}, {reported}. |
 | `msg.updater_smoke_ok` | Placeholder: {version}. |
@@ -17386,6 +17520,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_sums_no_entry` | Placeholders: {sums}, {tag}, {asset}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_unchanged_known` | The state line of a failure that touched nothing. Placeholder: {version}. |
 | `msg.updater_unchanged_unknown` | The state line of a failure that touched nothing, when the installed engine does not answer. |
+| `msg.updater_unit_started` | Verbose: the update asked the service manager to start the engine unit, which runs the binary it installed. Placeholder: {command}. |
 | `msg.updater_unknown_arg` | Usage error text. Placeholder: {arg}. |
 | `msg.updater_unsupported` | No release build for this platform. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_unverifiable_next` | Placeholder: {sha}. |
@@ -17767,6 +17902,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `auto_handover_fired` | counter | fires | via | Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the PreToolUse-side prefix (ctxbudget.ah_via_pretool_prefix) when fresh-pretool fired it mid-turn, or with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it. |
 | `context_pct_hook_writes` | counter | writes | source | Context readings the hook writer stored (GH #1310, autoHandover.contextPctFromHooks), by the source of the figure: estimate (a Claude transcript's newest usage) or codex-transcript. |
 | `fresh_pretool_blocked` | counter | calls | tool | GH #1356 slice 2: tool calls refused by fresh-pretool's hard-ceiling block (a child workspace past autoHandover.preToolBlockPct after its finish order), by tool. |
+| `fresh_rt_fired` | counter | fires | tier | Runtime-cap notices given to a child workspace session, by tier (warn, hard). |
 | `context_shrunk` | counter | contexts | class | Hook contexts replaced by a summary line and a file at an event in context_size.events, by class (context_size.label_pinned, context_size.label_low). A pinned one is shrunk only by an explicit context_size.hook_caps row while context_size.sw_keep_pinned is on. |
 | `ctx_keep_dropped` | counter | contexts | event, check | Model-facing contexts dropped by the per-event budget while ctx_keep.sw_main is on, by event and by the base id of the check. Every check seen here has a priority below dispatch.context_pin_priority. |
 | `ctx_keep_dropped_chars` | counter | chars | event | Characters of model-facing context dropped by the per-event budget while ctx_keep.sw_main is on, by event. |
@@ -17833,6 +17969,9 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `push_cadence_pr_size` | counter | calls | bucket | PRs opened with gh pr create by their changed non-test lines (label bucket: le_<bound> or gt_<last bound> of size_buckets). |
 | `push_cadence_push` | counter | calls | kind | Pushes the push-cadence check saw, by kind (counted = to a branch with an open PR, no_pr = no open PR, exempt). |
 | `push_cadence_warned` | counter | calls | rule | Warnings the push-cadence check gave, by rule (per_pr, gap, branch_rate, pr_size). |
+| `workspace_reuse_blocked` | counter | calls | reason | Sends the workspace-reuse-guard held, by reason (done_merged = the task is done and merged at the checkout's HEAD, archived = the workspace is archived). |
+| `workspace_reuse_reply_allowed` | counter | calls |  | Sends to a done workspace that were let through because they answer a question it asked. |
+| `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |

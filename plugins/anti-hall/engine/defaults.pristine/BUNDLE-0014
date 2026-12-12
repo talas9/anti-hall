@@ -685,7 +685,7 @@ value = "/dev/tty"
 
 |AH-END
 |AH-ENTRY-0
-routine.toml	39780	70fe4303a797716554e05c369902e03ca2b09c311351b2f7ac11b7aa9aa26fdc
+routine.toml	47843	431fbb752a83661ac1f3e4b31bf2cccd34f52308e19fa4bd828692b353fb5d9b
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -739,6 +739,51 @@ value = "--auto"
 [routine.flag_allow_leftovers]
 doc = "Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed)."
 value = "--allow-entry-leftovers"
+
+[routine.flag_lock_held]
+doc = "The caller (the thin client's updater) already holds the shared update lock and names it: <state>/<updater.file_lock>, exactly. Without it a changing run takes that lock itself, so the updater and a routine run never overlap (T-360)."
+value = "--lock-held"
+
+[routine.flag_handoff]
+doc = "Detached hand-off from the updater: when the run ends, also on failure, the routine releases the update lock and removes the updater's stage (the --from-local directory, only when it is directly under the state directory and its name starts with routine.handoff_stage_prefix), and a failed run updates the update_failure file (T-360)."
+value = "--handoff"
+
+[routine.handoff_stage_prefix]
+doc = "Name prefix of the stage directory the updater hands over (<state>/<prefix><pid>): the only --from-local directory a --handoff run removes when it ends."
+value = "stage."
+
+[routine.flag_channel]
+doc = "The update channel (updater.channel_stable or updater.channel_dev) the build came from, written as the failure record's channel. Without it the routine records the configured engine.autoUpdate channel (updater.default_channel when that names no channel)."
+value = "--channel"
+
+[routine.flag_allow_downgrade]
+doc = "Takes the exact target version: install it although it is below what runs, lifting ONLY the downgrade refusal and only when the target's version equals the given one (the updater's heal down to the plugin's pinned engine). A dirty or mismatched set stays refused; --force still lifts everything. Advertised by the engine feature word routine_allow_downgrade (T-360)."
+value = "--allow-downgrade"
+
+[routine.line_downgrade_allowed]
+doc = "A downgrade let through by --allow-downgrade naming that exact version. Placeholders: {running}, {target}, {flag}."
+value = "installing {target} below the running {running}: allowed by {flag} {target}"
+
+[routine.msg_bad_channel]
+doc = "--channel was given a value that is not an update channel. Placeholder: {channel}."
+value = "--channel must be stable or dev, not {channel}"
+
+[routine.lock_token_file]
+doc = "File inside the shared update lock directory naming its holder: `<pid> <nonce>`. Whoever takes the lock writes it (the updater, or a routine run that takes the lock itself); a release removes it, only while it still holds the releaser's text, before the directory. A routine started by the holder (its parent pid) runs under that lock without taking it (T-360)."
+value = "holder"
+
+[routine.msg_lock_legacy_caller]
+doc = "A changing run started by a thin client that predates the lock's holder file (no --lock-held, no holder file in the lock): the lock is taken to be that client's, held for this run. Placeholder: {lock}."
+value = "update lock {lock} held by the starting thin client (an older one that names no holder): running under it"
+
+[routine.msg_lock_legacy_scratch]
+doc = "A changing run started by the legacy shell updater (no --lock-held, no holder file in the lock): its scratch directory <state>/<updater.tmp_prefix><parent pid>, made no earlier than the lock, proves the lock is that updater's, held for this run. Placeholder: {lock}."
+value = "update lock {lock} held by the starting shell updater (its scratch directory proves it): running under it"
+
+[routine.lock_live_holder_max_s]
+doc = "A lock whose holder file names a running process is never taken over before this age (a lock whose holder is gone is taken over at once; one with no holder file after updater.stale_lock_s). The cap covers a holder pid that the system has since reused."
+value = 3600
+unit = "s"
 
 [routine.sources]
 doc = "The values of the install record's `source`: `release` (downloaded and verified by the thin client), `local` (a local build) and `manual` (a binary put there by hand: the record does not match what is installed)."
@@ -915,6 +960,18 @@ value = "started daemon: {detail}"
 doc = "A problem: the daemon the routine started exited with a failure (a non-zero code or a signal) before validation ended. {pid}, {status}, {tail}."
 value = "the daemon the routine started (pid {pid}) exited{status} before validation ended; its stderr ended with: {tail}"
 
+[routine.problem_child_refused]
+doc = "A problem: the daemon the routine spawned was refused by the `serve` role gate (it exited with roles.refuse_exit): the gate judged the routine's own process ancestry (an agent session ran the routine), so the binary was never started and is not validated, for an environment reason. Run the update from a terminal, or with the engine's service unit installed (the routine then asks the service manager). {pid}, {status}, {tail}."
+value = "the daemon the routine spawned (pid {pid}) was refused by the engine's role gate{status}: the routine ran inside an agent session, so the binary was NOT validated (an environment reason, not a fault of the binary); run the update from a terminal or with the engine's service unit installed. Its stderr: {tail}"
+
+[routine.reason_spawn_context]
+doc = "The result's `not_validated` value when the started daemon was refused by the `serve` role gate (routine.problem_child_refused)."
+value = "spawn_context"
+
+[routine.word_unit_asked]
+doc = "Engine-log code (kind routine.child_log_kind) of a routine start through the service manager: the unit runs the installed engine and the manager accepted the start, so the routine spawns no daemon of its own."
+value = "unit_asked"
+
 [routine.line_tree_defaults]
 doc = "The install reads the settings of the plugin tree it installs (T-355: a new engine needs the keys of its own release; the role gate already judged the call by the installed plugin). {path}."
 value = "settings: read from the tree being installed, {path}"
@@ -1069,7 +1126,7 @@ value = "same engine version, older build"
 
 [routine.msg_bad_arg]
 doc = "Unknown argument. {arg}."
-value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
+value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--lock-held D] [--handoff] [--json]\n       update --rollback [--deploy-dir D] [--lock-held D] [--yes]"
 
 [routine.msg_flag_value]
 doc = "A flag lacks its value. {flag}."
@@ -1240,6 +1297,14 @@ value = "ROLLED BACK: the previous engine {version} (sha {sha}) is running and v
 [routine.line_rolled_back_bad]
 doc = "The rollback did not validate. {sha}, {version}."
 value = "ROLLED BACK but the previous engine {version} (sha {sha}) does NOT validate: run `ah-engine doctor`"
+
+[routine.line_rolled_back_env]
+doc = "The rollback could not be validated because the daemon the routine spawned was refused by the `serve` role gate (routine.problem_child_refused): an environment reason, the previous engine itself was never judged. {sha}, {version}."
+value = "ROLLED BACK to the previous engine {version} (sha {sha}), NOT validated: the engine's role gate refused the daemon the routine spawned from this agent session (an environment reason, not a fault of the engine); run `ah-engine doctor` from a terminal"
+
+[routine.line_rollback_env]
+doc = "A manual rollback whose started daemon was refused by the `serve` role gate (routine.problem_child_refused). {sha}."
+value = "rollback to sha {sha} NOT validated: the engine's role gate refused the daemon the routine spawned from this agent session (an environment reason); run `ah-engine doctor` from a terminal"
 
 [routine.line_rollback_failed]
 doc = "A rollback failed. {why}."
@@ -1519,6 +1584,55 @@ value = "{dir}: retained-file summary unavailable: {why}"
 [routine.line_doctor_skipped]
 doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
 value = "post-install doctor skipped for {root}: release has no install-check contract"
+
+[routine.msg_failure_recorded]
+doc = "The routine recorded a failed update in the failure file. Placeholders: {file}, {reason}."
+value = "update failed: {reason}\nrecorded in {file}"
+
+[routine.msg_nothing_to_undo]
+doc = "update --rollback --deploy-dir names a directory that does not exist: that install never saved its copy, so nothing changed and there is nothing to undo (exit 0). Placeholder: {dir}."
+value = "nothing to undo: {dir} does not exist (that install changed nothing)"
+
+[routine.msg_lock_busy]
+doc = "A changing run found the shared update lock held by another update (the thin client's updater or another routine run). Placeholder: {lock}. Nothing was changed."
+value = "another update is running ({lock}); nothing changed\nwait for it to finish, then run this again; if none is running, remove the lock: rm -r {lock}"
+
+[routine.msg_lock_held_mismatch]
+doc = "--lock-held named a directory other than the shared update lock. Placeholders: {given}, {lock}. Nothing was changed."
+value = "--lock-held {given} is not the update lock {lock}; nothing changed"
+
+[routine.failure_phase]
+doc = "The phase the routine writes into the update_failure file for a failed detached hand-off."
+value = "routine"
+
+[routine.failure_code_failed]
+doc = "reason_code of a hand-off whose install failed (validation, commit or pre-check)."
+value = "routine_failed"
+
+[routine.failure_code_refused]
+doc = "reason_code of a hand-off the routine refused (a downgrade, dirty files, a mismatch, the lock)."
+value = "routine_refused"
+
+[routine.failure_code_usage]
+doc = "reason_code of a hand-off the routine could not parse (the updater and the engine disagree on the command line)."
+value = "routine_usage"
+
+[routine.failure_state_unchanged]
+doc = "Installed state in the update_failure file when the failed run changed nothing."
+value = "unchanged"
+
+[routine.failure_state_restored]
+doc = "Installed state in the update_failure file when the failed run was rolled back and the old install validated."
+value = "restored"
+
+[routine.failure_state_restore_failed]
+doc = "Installed state in the update_failure file when the rollback of the failed run did not validate."
+value = "restore_failed"
+
+[routine.failure_detail_chars]
+doc = "At most this many characters of the failure detail go into the update_failure file."
+value = 400
+min = 40
 |AH-END
 |AH-ENTRY-0
 schedules.toml	10987	397dc1630d6e76beba84bd21dad373b69379959dbd23c395bf57852499653236

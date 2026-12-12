@@ -323,6 +323,10 @@ pub const STRS: &[(&str, &str)] = &[
     ("files.unreachable_notice", "unreachable.notice"),
     ("files.launcher_stale_notice", "stale-engine.notice"),
     (
+        "files.launcher_update_failed_notice",
+        "update-failed.notice",
+    ),
+    (
         "msg.launcher_stale_engine",
         "anti-hall: the installed engine ({have}) is older than this plugin expects ({want}), so some guards may not run. Run `ah-hook install -v` (or the anti-hall setup skill) to update it; if the update fails, the reason is in ~/.anti-hall/ah-engine/bootstrap.log.",
     ),
@@ -529,6 +533,8 @@ pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
 pub const CFG_WIRE_FILE: &str = "wire.toml";
 pub const CFG_ROUTINE_FILE: &str = "routine.toml";
+pub const CFG_UNITS_FILE: &str = "units.toml";
+pub const CFG_ROLES_FILE: &str = "roles.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";
 pub const CFG_WRAPPER_FILE: &str = "git.toml";

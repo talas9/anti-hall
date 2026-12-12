@@ -3,6 +3,7 @@
 //! advisory. Every function is best-effort: a state-dir problem must never break a hook call.
 pub mod exits;
 pub mod starts;
+pub mod update_failure;
 
 use crate::clientcfg::ClientConfig;
 use crate::defaults;
@@ -1033,6 +1034,7 @@ pub fn summary() -> Value {
     let mut summary = summary_from(&events(), now_ms(), crashloop_remaining(), breaker_remaining());
     starts::add_summary(&mut summary);
     exits::add_summary(&mut summary);
+    update_failure::add_reason(&mut summary);
     summary
 }
 

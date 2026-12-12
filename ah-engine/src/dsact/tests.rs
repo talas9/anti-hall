@@ -207,6 +207,42 @@ fn an_archive_node_made_at_this_head_is_never_repeated() {
 }
 
 #[test]
+fn close_on_done_archives_a_just_active_workspace_and_the_switch_off_restores_the_idle_wait() {
+    // GH #1129: onDone drops the idle-time wait only; a workspace with no activity signal at all is still left alone
+    let mut recent = good("od-1");
+    recent["idle"]["ts"] = json!(NOW - 60_000);
+    let d = scratch("ondone-on");
+    let mut live = Fixture::new().with("auto-archive:od-1", vec![recent.clone()]);
+    live.candidates = vec!["od-1".into()];
+    let r = Scripted::new();
+    act(&d, &live, &r).auto_archive_sweep();
+    assert_eq!(r.actions().len(), 1, "done, merged, clean and 1 minute idle: archived at once");
+    let d2 = scratch("ondone-off");
+    settings(&d2.join("home"), json!({"devswarm": {"autoArchive.onDone": false}}));
+    let mut live2 = Fixture::new().with("auto-archive:od-1", vec![recent]);
+    live2.candidates = vec!["od-1".into()];
+    let r2 = Scripted::new();
+    let s = act(&d2, &live2, &r2).auto_archive_sweep();
+    assert!(r2.actions().is_empty());
+    assert_eq!(s["plan"][0]["blockers"][0]["gate"], "g-idle");
+}
+
+#[test]
+fn an_unmerged_or_dirty_done_workspace_is_never_archived_even_when_just_active() {
+    for (what, k, v) in [("unmerged", "merged", json!({"merged": false, "via": "git:not-ancestor"})), ("dirty", "clean", json!(false))] {
+        let mut f = good(&format!("sa-{what}"));
+        f["idle"]["ts"] = json!(NOW - 60_000);
+        f[k] = v;
+        let d = scratch(&format!("stuck-arch-{what}"));
+        let mut live = Fixture::new().with(&format!("auto-archive:sa-{what}"), vec![f]);
+        live.candidates = vec![format!("sa-{what}")];
+        let r = Scripted::new();
+        act(&d, &live, &r).auto_archive_sweep();
+        assert!(r.actions().is_empty(), "{what}: nothing may run");
+    }
+}
+
+#[test]
 fn state_that_changed_since_the_plan_is_rejected_at_the_recheck() {
     let d = scratch("stale");
     let mut dirty = good("ws-1");
@@ -232,7 +268,6 @@ fn every_gate_blocks_and_names_itself() {
         ("d-unread", Box::new(|f| f["unread"]["fromChild"] = Value::Null)),
         ("f-viewed", Box::new(|f| f["lastSelectedAt"] = json!(NOW - 60_000))),
         ("f-viewed", Box::new(|f| f["hasLastSelected"] = json!(false))),
-        ("g-idle", Box::new(|f| f["idle"]["ts"] = json!(NOW - 60_000))),
         ("g-idle", Box::new(|f| f["idle"]["openRealTurn"] = json!(true))),
         ("g-idle", Box::new(|f| f["idle"]["pendingBackground"] = json!(true))),
         ("g-idle", Box::new(|f| f["idle"]["ts"] = Value::Null)),
@@ -347,7 +382,7 @@ fn a_hung_call_is_a_timeout_not_a_done() {
     let live = one_candidate("ws-1");
     let r = Scripted::new().answers(|_, _| RunResult { timed_out: true, error: Some("t".into()), ..RunResult::default() });
     let s = act(&d, &live, &r).auto_archive_sweep();
-    assert_eq!(s["failed"][0]["outcome"], "timeout");
+    assert_eq!(s["failed"][0]["outcome"], "timeout", "{s}");
     assert!(s["archived"].as_array().unwrap().is_empty());
 }
 
@@ -1025,6 +1060,40 @@ mod dsx {
         }
         let m = events(&d).iter().filter(|e| e["type"] == "mistake" && e["signal"] == "nag-ignored").count();
         assert_eq!(m, 1);
+    }
+
+    #[test]
+    fn a_stuck_done_workspace_is_advised_then_ordered_and_an_unknown_git_state_never_nags() {
+        let d = scratch("dsx-nag-stuck");
+        settings(&d.join("home"), json!({"devswarm": {"nag.everyMs": 1000, "nag.hourlyCap": 1000}}));
+        let mut f = good("nag-9");
+        f["lifecycle"] = json!("active");
+        f["merged"] = json!({"merged": false, "via": "git:not-ancestor"});
+        let mut live = Fixture::new().with("nag:nag-9", vec![f]);
+        live.candidates = vec!["nag-9".into()];
+        let r = Scripted::new();
+        let a = act(&d, &live, &r);
+        let n = rec();
+        for i in 0..3 {
+            live.now.set(NOW + 2_000 * i);
+            a.nag_tick(&n);
+        }
+        let t = n.0.borrow().clone();
+        assert_eq!(t.len(), 3, "{t:?}");
+        assert!(t[0].contains("reported done but is not closed") && !t[0].contains("Do now:"), "{t:?}");
+        assert!(!t[1].contains("Do now:"), "{t:?}");
+        assert!(t[2].starts_with("Do now:"), "advice ignored stuckOrderAfter times becomes the order: {t:?}");
+        assert!(r.actions().is_empty(), "a nag acts on nothing");
+        // merged, but the git state is unreadable (clean = null): unknown, so no nag
+        let d2 = scratch("dsx-nag-unknown");
+        let mut g = good("nag-10");
+        g["lifecycle"] = json!("active");
+        g["clean"] = Value::Null;
+        let mut live2 = Fixture::new().with("nag:nag-10", vec![g]);
+        live2.candidates = vec!["nag-10".into()];
+        let n2 = rec();
+        act(&d2, &live2, &r).nag_tick(&n2);
+        assert!(n2.0.borrow().is_empty(), "{:?}", n2.0);
     }
 
     #[test]

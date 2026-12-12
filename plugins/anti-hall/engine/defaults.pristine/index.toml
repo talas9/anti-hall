@@ -53,6 +53,7 @@ files = [
     "transcript_protect.toml",
     "pair_rule.toml",
     "push_cadence.toml",
+    "workspace_reuse.toml",
     "advisory.toml",
     "inference.toml",
     "devswarm_role.toml",
@@ -139,5 +140,6 @@ files = [
     "mesh_room.toml",
     "harness.toml",
     "harness_ops.toml",
+    "cm_workers.toml",
 ]
 extra_dir = "hooks.d"

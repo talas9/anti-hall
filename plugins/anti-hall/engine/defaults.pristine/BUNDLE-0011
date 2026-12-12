@@ -3372,7 +3372,7 @@ doc = "GH #1356: the outcome label of a refused send."
 value = "blocked"
 |AH-END
 |AH-ENTRY-0
-messages.toml	94435	8becc77bcdd49704450267f1280980dacccfef37bcc58ecbda990f095cfdd52f
+messages.toml	100819	df2c23f3d8874fde49a5166c00718c6f71f52d5e8e5e56e900097c09ad5c9e24
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -4463,7 +4463,31 @@ value = "already current: {bin} is this exact binary (sha256 {sha}); nothing to 
 
 [msg.updater_another_running]
 doc = "Another update is running. Placeholder: {lock}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
-value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock: rmdir {lock}"
+value = "another update is running ({lock})\n{unchanged}; the running update carries on\nwait for it to finish, then run this again; if none is running, remove the lock directory (it may hold a holder file): rm -r {lock}"
+
+[msg.update_failed_notice]
+doc = "Session-start notice after an automatic engine update failed. Placeholders: {reason}, {state}, {command}. Three lines: what failed and why, what is installed now, the one next step."
+value = "the automatic anti-hall engine update failed: {reason}\n{state}\nsee details and retry with: {command}"
+
+[msg.update_held_notice]
+doc = "Session-start notice while the automatic engine update is held at the plugin pin (a hold record: nothing failed; the installed engine is what the plugin pins). Placeholders: {reason}, {state}, {command}. Three lines: what is held and why, what is installed now, the one next step."
+value = "the automatic anti-hall engine update is held at the plugin pin: {reason}\n{state}\nupdate the plugin to move the pin; details: {command}"
+
+[msg.updater_skip_plugin_pin]
+doc = "The newest release is newer than the engine version a plugin root pins, so the update targets the pin (or holds when the pin is installed). Placeholders: {latest}, {pinned}."
+value = "the newest release ({latest}) is newer than the version the installed plugin pins ({pinned}); the target is {pinned}\nupdate the plugin to move the pin (Claude: claude plugin update anti-hall; Codex: update the anti-hall plugin the same way)"
+
+[msg.updater_proof_pre_contract]
+doc = "Why the load proof refused a plugin root that predates the release-owned install check: the candidate's doctor did not pass on it, and the candidate is newer than the root's engine pin (or the root has no readable pin). Placeholders: {version}, {pinned}."
+value = "this plugin root predates the install check, its doctor run did not pass, and engine {version} is newer than the version it pins ({pinned})"
+
+[msg.updater_root_no_pin]
+doc = "A plugin root the new engine would read has no readable ah-engine.lock, so the update cannot tell which engine it loads and refuses. Placeholders: {root}, {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the plugin root {root} has no readable engine pin (ah-engine.lock), so the update cannot tell which engine loads its settings\n{unchanged}; nothing was swapped\nreinstall or update the plugin at that root, then run this again"
+
+[msg.updater_defaults_proof_failed]
+doc = "The new engine cannot load the installed plugin's settings, so it was not swapped in. Placeholders: {version}, {why}. Three lines: what failed, what is installed now, the one next step."
+value = "the new engine {version} cannot load the installed plugin's settings: {why}\nnothing was swapped; the installed engine is unchanged\nupdate the plugin, then run this again"
 
 [msg.updater_attest_failed]
 doc = "Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."
@@ -4552,6 +4576,38 @@ value = "dry run: would restore {prev} (engine {version})"
 [msg.updater_dry_auto_off]
 doc = "Said by `update --auto --dry-run` when the automatic-update setting is not a channel, so a real automatic run would do nothing. Placeholder: {setting}."
 value = "dry run: automatic update is off (setting: {setting}); a real automatic run would check nothing"
+
+[msg.updater_dry_auto_backoff]
+doc = "Said by `update --auto --dry-run` while an earlier automatic update failure waits out its backoff (update_failure.*). Placeholder: {seconds} (left)."
+value = "dry run: the last automatic update failed; the next try is in {seconds}s, so a real automatic run would do nothing"
+
+[msg.updater_no_plugin_tag]
+doc = "A live-kit stable update found no plugin release tag. Placeholders: {prefix}, {repo}."
+value = "no plugin release (tag {prefix}<version>) found in {repo}\nnothing was changed\nrun this again later, or update with --channel dev"
+
+[msg.updater_heal_no_downgrade]
+doc = "The heal would install the plugin roots' pinned engine below the running one, and the install routine cannot take the narrow downgrade permission (routine.flag_allow_downgrade); the heal never forces. Placeholders: {running}, {pinned}, {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings, and its install routine cannot go down from {running} to the pinned {pinned} without forcing\n{unchanged}; nothing was installed\nupdate the plugin, or run the stable-channel update by hand with --force"
+
+[msg.updater_heal_routine_failed]
+doc = "The heal's install routine (run attached) failed and wrote no failure record of its own; the heal records it so the next session start waits out the backoff. Placeholders: {code} (the routine's exit code), {unchanged}. Three lines: what failed, what is installed now, the one next step."
+value = "the heal's install routine failed (exit {code})\n{unchanged}; the routine undoes its own install\nsee the update log, or run the stable-channel update by hand"
+
+[msg.updater_heal_dev_none]
+doc = "The heal on the dev channel found neither the installed nor a kept previous engine able to load the plugin's settings; it never installs a stable release over a dev one. Placeholders: {channel}, {unchanged} (the installed engine's state line). Three lines: what failed, what is installed now, the one next step."
+value = "the engine cannot load the plugin's settings and no kept previous engine can\n{unchanged}; nothing was installed (the {channel} channel is never moved to stable)\nrun the update on the {channel} channel by hand, or update the plugin"
+
+[msg.updater_failed_state_unchanged]
+doc = "State line of msg.update_failed_notice when nothing was changed. Placeholders: {running}, {log}."
+value = "nothing was changed; engine {running} still runs (log: {log})"
+
+[msg.updater_failed_state_restored]
+doc = "State line of msg.update_failed_notice when the update rolled back. Placeholders: {running}, {log}."
+value = "the previous engine {running} was restored (log: {log})"
+
+[msg.updater_failed_state_restore_failed]
+doc = "State line of msg.update_failed_notice when the rollback failed too. Placeholders: {running}, {log}."
+value = "the rollback failed too; the engine may be broken (log: {log})"
 
 [msg.updater_dry_auto_interval]
 doc = "Said by `update --auto --dry-run` when the last automatic check is younger than the daily limit, so a real automatic run would skip; the dry run checks anyway. Placeholders: {age} (seconds since the last check), {limit} (seconds)."
@@ -4776,6 +4832,14 @@ value = "daemon: restart skipped (--no-restart); the next hook call starts the n
 [msg.updater_restart_unconfirmed]
 doc = "The new daemon did not answer status yet."
 value = "daemon: started but not confirmed by 'status' yet; the next hook call starts it if needed"
+
+[msg.updater_restart_refused]
+doc = "The daemon the update spawned exited with the role gate's refusal code (roles.refuse_exit): the gate judged the update's own process ancestry (an agent session ran it). An environment reason, not a fault of the binary."
+value = "daemon: the engine's role gate refused the daemon this update spawned from an agent session (an environment reason, not a fault of the new engine); it is NOT confirmed. Start it from a terminal, or install the engine's service unit so the update starts it through the service manager"
+
+[msg.updater_unit_started]
+doc = "Verbose: the update asked the service manager to start the engine unit, which runs the binary it installed. Placeholder: {command}."
+value = "daemon: started through the service unit ({command})"
 
 [msg.updater_restarted]
 doc = "Placeholder: {binary}."

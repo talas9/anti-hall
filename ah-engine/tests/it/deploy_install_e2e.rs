@@ -243,7 +243,9 @@ fn explicitly_identified_rollback_before_prepare_is_a_noop() {
     let lab = Lab::new("unprepared");
     let dir = lab.top.join("transaction");
     let missing = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&dir).args(["--yes", "--json"]).output().unwrap();
-    assert!(!missing.status.success(), "missing deploy must fail");
+    // T-360: an install that never created its saved copy changed nothing: nothing to undo, and the rollback succeeds
+    assert!(missing.status.success(), "a missing deploy dir is nothing to undo");
+    assert_eq!(std::fs::read_to_string(lab.state.join("bin/ah-engine")).unwrap(), OLD_BINARY);
     std::fs::create_dir(&dir).unwrap();
     let routine: toml::Value = toml::from_str(&std::fs::read_to_string(lab.root.join("engine/defaults/routine.toml")).unwrap()).unwrap();
     let name = routine["routine"]["manifest_file"]["value"].as_str().unwrap();
@@ -337,6 +339,49 @@ fn the_routine_install_and_rollback_record_only_the_live_hook_root() {
     assert!(rolled["rolled_back_from"].is_string(), "{rolled}");
     assert_eq!(root_of(&rolled), live, "{rolled}");
     assert!(no_tmp());
+}
+
+/// T-360: a successful install answers an earlier failed automatic update: the failure record is deleted, and the update lock the
+/// run took is released.
+#[test]
+fn a_successful_install_clears_the_update_failure_record() {
+    let lab = Lab::new("failure-cleared");
+    let engine: toml::Value = toml::from_str(&std::fs::read_to_string(lab.root.join("engine/defaults/engine.toml")).unwrap()).unwrap();
+    let value = |k: &str| engine["update_failure"][k]["value"].clone();
+    let file = lab.state.join(value("file").as_str().unwrap());
+    let rec = serde_json::json!({"schema": value("schema").as_integer().unwrap(), "kind": value("kind").as_str().unwrap(), "count": 2, "first_at": 1, "last_at": 2, "next_try_at": 3});
+    std::fs::write(&file, rec.to_string()).unwrap();
+    let (code, _, text) = lab.install_as(Who::Human, &lab.top.join("transaction"), &[], &[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!file.exists(), "the record of the earlier failure is gone after a good install");
+    let lock = lab.state.join(engine["updater"]["file_lock"]["value"].as_str().unwrap());
+    assert!(!lock.exists(), "the lock the run took is released");
+}
+
+/// The install routine run from inside an agent session (its identity variables in the caller's environment) starts and validates
+/// the daemon: the daemon it starts carries none of the session's identity, so its `serve` role gate is not judged on the caller's
+/// session, and the result says nothing about a role refusal. (The process-ancestry side of the live failure is covered by the
+/// routine's unit tests: a test build reads no real ancestry.)
+#[test]
+fn an_install_run_inside_an_agent_session_validates_its_daemon() {
+    let lab = Lab::new("agent-session-env");
+    let one = Path::new("1");
+    let sid = Path::new("test-session-id");
+    // the Orca harness's kill switch only lets the unforced `update` itself through its gate (an Orca agent runs it with --owner-force,
+    // which needs a live grant); ORCA_AGENT_SESSION_ID stays in the environment the routine and its daemon start from
+    let extra: [(&str, &Path); 6] = [
+        ("CLAUDECODE", one),
+        ("CLAUDE_CODE_SESSION_ID", sid),
+        ("CLAUDE_CODE_ENTRYPOINT", Path::new("cli")),
+        ("ORCA_AGENT_SESSION_ID", sid),
+        ("CLAUDE_CODE_CHILD_SESSION", one),
+        ("DISABLE_ANTIHALL_ORCA", one),
+    ];
+    let (code, report, text) = lab.install_as(Who::Agent, &lab.top.join("transaction"), &extra, &[]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(report["daemon"]["refused"], serde_json::json!(false), "{report}");
+    assert!(report.get("rolled_back").is_none(), "{report}");
+    assert!(!text.contains("role gate") && !text.contains("not available to"), "{text}");
 }
 
 /// #1272: an owner-run update moves the root, prints `recorded root: X (was Y)` and pins the manifest; the same update run by an agent
