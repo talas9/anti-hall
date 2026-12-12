@@ -2415,6 +2415,26 @@ var wideWalk = {
     }
     return last;
   },
+  // The depth limit of a find-style command (style paths-first) whatever its other flags are, for the small limits of
+  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, or the command runs
+  // another command (wide_search.depth_any_blocked_flags: -exec ... could walk anywhere). The words that follow a flag of
+  // wide_search.depth_any_value_flags are values, never flags.
+  depthAny: function (words, spec) {
+    var depthFlags = spec.depth_flags, n = words.length, last = null, i, j;
+    if (spec.style !== 'paths-first' || !depthFlags || depthFlags.length === 0) return null;
+    var numRe = ah.cfg('wide_search.depth_value_re'), blocked = ah.cfg('wide_search.depth_any_blocked_flags'), valued = ah.cfg('wide_search.depth_any_value_flags');
+    for (i = 1; i < n; i++) {
+      var w = words[i];
+      if (blocked.indexOf(w) >= 0) return null;
+      if (depthFlags.indexOf(w) >= 0) {
+        if (i + 1 >= n) return null;
+        last = ah.re.test(numRe, 'r', words[++i]) ? parseInt(words[i], 10) : null;
+        continue;
+      }
+      for (j = 0; j < valued.length; j++) if (w === valued[j]) { i++; break; }
+    }
+    return last;
+  },
   // How the allow-listed flag word `w` consumes words: 0 = alone (or its value is inside it), 1 = the NEXT word is its value,
   // -1 = not allow-listed (the caller voids the limit).
   safeStep: function (w, safe) {

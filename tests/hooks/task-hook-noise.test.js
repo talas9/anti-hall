@@ -159,3 +159,37 @@ test('a small Gradle or cargo check passes above the light floor, large builds a
   assert.equal(ctx.pwHeavy('gradlew :app:compileDebugKotlin', low('weird')), true);    // unreadable: held back
   assert.equal(ctx.pwHeavy('ls -la', low('1.0 GB')), false);                              // not heavy at all
 });
+
+// ---- wide search: a find with a tiny depth limit is not wide, whatever its other flags ----
+function wideGuard() {
+  const toml = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/defaults/lane_waste.toml'), 'utf8');
+  const raw = k => new RegExp('^\\[wide_search\\.' + k + '\\]\\n(?:doc = .*\\n)?value = (.*)$', 'm').exec(toml)[1];
+  const val = k => { const v = raw(k); return v.startsWith("'") ? v.slice(1, -1) : JSON.parse(v); };
+  const find = { style: 'paths-first', depth_flags: ['-maxdepth'], skip_flags: ['-H', '-L', '-P'], safe_flags: { '-print': '0', '-name': 'sep', '-type': 'sep' } };
+  const cfg = k => {
+    const n = k.replace('wide_search.', '');
+    if (n === 'commands') return { find };
+    if (n === 'depth_allow_max_by_root') return { '/': 1 };
+    if (n === 'sw_depth_bound') return true;
+    if (n === 'msg_what' || n === 'msg_why' || n === 'msg_instead' || n === 'msg_instead_no_repo' || n === 'msg_override' || n === 'guard_name') return 'x';
+    return val(n);
+  };
+  const ctx = {
+    ah: { cfg, cfgNum: cfg, re: { test: (s, f, t) => new RegExp(s).test(t) }, settings: { bool: k => k === 'wide_search.sw_depth_bound', skipped: () => false }, metric() {} },
+    text: { message: () => 'BLOCK', blockJson: x => x, render: t => t },
+    spawn: { osHome: () => '/Users/me' }, shellScan: { basename: w => w.split('/').pop() },
+    laneWaste: { commandsAll: c => c.split(/\s*(?:&&|;)\s*/).map(s => ({ words: s.trim().split(/\s+/) })), shown: w => w.join(' ') },
+  };
+  vm.createContext(ctx);
+  const core = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib/00-core.js'), 'utf8');
+  const i = core.indexOf('var wideWalk = {');
+  vm.runInContext(core.slice(i, core.indexOf('\n};', i) + 3) + '\n' + fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/wide-search-guard.js'), 'utf8'), ctx);
+  return c => vm.runInContext('decide({cwd:"/Users/me/p",tool_input:{command:' + JSON.stringify(c) + '}})', ctx) === 'allow';
+}
+
+test('find with a limit at or below depth_any_max is allowed with any other flag; exec, deeper and unlimited stay blocked', () => {
+  const ok = wideGuard();
+  for (const c of ['find /Users/me -maxdepth 0', 'find /Users/me -maxdepth 0 -ls', 'find /Users/me -maxdepth 1 -newer x', 'find /Users/me -maxdepth 0 -mtime -1', 'find ~ -maxdepth 0 -name x']) assert.equal(ok(c), true, c);
+  for (const c of ['find /Users/me -ls', 'find /Users/me -maxdepth 2 -ls', 'find /Users/me -maxdepth 0 -exec grep -r x {} +', 'find / -exec find {} -maxdepth 1 \;',
+    'find /Users/me -name -maxdepth 0', 'find /Users/me -maxdepth 0 -maxdepth 6 -ls', 'find /Users/me -maxdepth x -ls', 'find ~ -maxdepth 5 -name x']) assert.equal(ok(c), false, c);
+});
