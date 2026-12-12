@@ -7,7 +7,7 @@
 //! records the outcome (ledger line, metric, event log). A refused or lost clear is asked again after `auto_rotate.retry_ms`,
 //! `auto_rotate.max_attempts` times in all, unless a turn ran since; then it is given up (`gaveUpAt`) and the session is asked to tell
 //! its owner (GH #1442). A cleared chat is idle and empty: the job sends it one prompt (`session.poke`) to go on from the handover,
-//! recorded before the send so it never goes twice, and counts it as resumed only once the chat has replied. Only the session's OWN
+//! recorded before the send so it never goes twice, and counts it as resumed once the chat is working or was updated after it (a first turn that runs long is a resume, never a failure). Only the session's OWN
 //! chat id is ever targeted: it comes from the request file name, matches `auto_rotate.id_re`, and Orca's record must show that chat
 //! running the very session that asked. Every path, program, argument, pattern, limit and text is in `engine/defaults/auto_rotate.toml`.
 //! Nothing is deleted.
@@ -249,35 +249,47 @@ fn prompt(id: &str, text: &str, base_env: &HashMap<String, String>) -> Full {
 
 /// The marker of a new context that got its prompt and has not been seen to reply.
 fn awaiting_reply(m: Option<&Map<String, Value>>) -> bool {
-    m.is_some_and(|m| m.contains_key("pokedAt") && !m.contains_key("resumedAt") && !m.contains_key("gaveUpAt"))
+    m.is_some_and(|m| m.contains_key("pokedAt") && !m.contains_key("resumedAt") && !m.contains_key("gaveUpAt") && !m.contains_key("goneAt"))
 }
 
-/// Record `resumed` (`resumedAt`) only for a new context that replied: its chat is idle again, moved after the prompt and has a last
-/// message. No reply within `auto_rotate.marker_max_age_ms` is a `resume_failed`, given up in sight of the owner.
+/// Record `resumed` (`resumedAt`) for a new context that took its prompt: its chat row is not idle (a first turn that is still running
+/// counts) or it was updated after the prompt (a reply, or any activity of the new session). `resume_failed` (`gaveUpAt`, in sight of the
+/// owner) only when the list answered, the chat is there, it is idle, nothing moved since the prompt and `auto_rotate.marker_max_age_ms`
+/// passed; a list that failed decides nothing (the next tick looks again). A chat no longer listed is closed after that age without a word
+/// (`goneAt`): nothing is left to resume.
 fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
     for (id, path) in marker_files(dir) {
         let Some(m) = read_object(&path).filter(|m| awaiting_reply(Some(m))) else { continue };
         let poked = m.get("pokedAt").and_then(Value::as_u64).unwrap_or(0);
         let list = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(&id, base_env), None, Caller::Agent);
-        let replied = list.rows.iter().any(|r| {
-            let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
-            text("session_id") == id
-                && defaults::list("auto_rotate.idle_states").contains(&text("state"))
-                && !text("last_message").trim().is_empty()
-                && r.get("updated_at").and_then(time_ms).is_some_and(|u| u > poked as f64)
-        });
-        let (key, mark) = if replied {
-            ("resumed", "resumedAt")
-        } else if now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms") {
-            ("resume_failed", "gaveUpAt")
-        } else {
-            continue;
+        if !list.call.ok {
+            continue; // the chat's state is unknown: no verdict either way
+        }
+        let aged = now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms");
+        let row = list.rows.iter().find(|r| r.get("session_id").and_then(Value::as_str) == Some(id.as_str()));
+        let (key, mark) = match row {
+            Some(r) => {
+                let idle = defaults::list("auto_rotate.idle_states").contains(&r.get("state").and_then(Value::as_str).unwrap_or_default());
+                let moved = r.get("updated_at").and_then(time_ms).is_some_and(|u| u > poked as f64);
+                if !idle || moved {
+                    ("resumed", "resumedAt")
+                } else if aged {
+                    ("resume_failed", "gaveUpAt")
+                } else {
+                    continue;
+                }
+            }
+            None if aged => ("", "goneAt"),
+            None => continue,
         };
         let mut marker = Value::Object(m);
         set(&mut marker, mark, json!(now_ms));
         if write_file(&path, &marker.to_string()).is_err() {
             continue; // not recorded: the next tick looks again
+        }
+        if key.is_empty() {
+            continue;
         }
         let d = Done { id, outcome: outcome(key), detail: String::new() };
         record(dir, &d, now_ms as f64, now_ms);

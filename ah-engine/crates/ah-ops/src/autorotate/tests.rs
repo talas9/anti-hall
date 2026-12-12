@@ -469,3 +469,58 @@ fn a_failed_handled_write_leaves_a_failed_marker_and_sends_nothing() {
     assert_eq!(f.marker().unwrap()["status"], "failed");
     assert!(f.sends().is_empty());
 }
+
+/// A fixture whose clear and resume prompt went out at `NOW`.
+fn resumed_prompt(tag: &str) -> Fixture {
+    let f = Fixture::new(tag, "done");
+    f.request(NOW - 1000);
+    f.run(NOW, true);
+    assert_eq!(f.prompts().len(), 1);
+    f
+}
+
+const LATE: u64 = NOW + 1_200_000; // past auto_rotate.marker_max_age_ms
+
+#[test]
+fn a_first_turn_that_runs_past_the_age_limit_is_resumed_not_failed() {
+    let f = resumed_prompt("resume-working");
+    std::fs::write(f.dir.join("mode"), "working").unwrap();
+    let out = f.run(LATE, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("resumed")], "{out:?}");
+    let m = f.marker().unwrap();
+    assert!(m.contains_key("resumedAt") && !m.contains_key("gaveUpAt"), "{m:?}");
+    // nothing more: no second prompt, no further record
+    assert!(f.run(LATE + 1, true).is_empty());
+    assert_eq!(f.prompts().len(), 1);
+}
+
+#[test]
+fn an_idle_chat_updated_after_the_prompt_is_resumed() {
+    let f = resumed_prompt("resume-moved");
+    std::fs::write(f.dir.join("updated"), (NOW + 5_000).to_string()).unwrap();
+    std::fs::write(f.dir.join("mode"), "moved").unwrap();
+    assert_eq!(f.run(LATE, true)[0].outcome, outcome("resumed"));
+}
+
+#[test]
+fn a_list_that_fails_decides_nothing_and_an_idle_untouched_chat_fails_once() {
+    let f = resumed_prompt("resume-failed");
+    std::fs::write(f.dir.join("mode"), "listfail").unwrap();
+    assert!(f.run(LATE, true).is_empty());
+    let m = f.marker().unwrap();
+    assert!(!m.contains_key("gaveUpAt") && !m.contains_key("resumedAt"), "{m:?}");
+    // the chat is listed again: idle, never updated since the prompt, past the age: the one true failure
+    std::fs::write(f.dir.join("mode"), "done").unwrap();
+    let out = f.run(LATE + 1, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("resume_failed")], "{out:?}");
+    assert!(f.marker().unwrap().contains_key("gaveUpAt"));
+    assert!(f.run(LATE + 2, true).is_empty());
+    assert_eq!(f.prompts().len(), 1, "a failed result never sends a second prompt");
+}
+
+#[test]
+fn an_idle_chat_still_inside_the_age_limit_is_left_alone() {
+    let f = resumed_prompt("resume-young");
+    assert!(f.run(NOW + 60_000, true).is_empty());
+    assert!(!f.marker().unwrap().contains_key("gaveUpAt"));
+}
