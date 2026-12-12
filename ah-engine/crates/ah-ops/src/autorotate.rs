@@ -1,17 +1,16 @@
 //! `ah-engine auto-rotate [--home <dir>] [--json]` (T-321): the executor of the auto-rotate feature.
 //!
-//! The decision stays in plugin JavaScript (D88): the Stop check `engine/logic/auto-rotate.js` finds a large, quiet Orca chat session
-//! whose own handover is fresh and only writes a request file under `auto_rotate.dir`. This module runs from the scheduler job
-//! `auto_rotate` and handles each request once it is past its delay: it re-reads the live agent list (the chat must still be idle),
-//! writes the rotation marker (Orca chat id -> handover path), sends `/clear` to that chat through the harness op `session.clear`
-//! and records the outcome (ledger line, metric, event log). A rotation that no SessionStart(source clear) confirmed (handover-resume
-//! consumes the marker) within the verify timeout is recorded as unverified. A failed or unconfirmed clear is asked again after
-//! `auto_rotate.retry_ms`, `auto_rotate.max_attempts` times in all, unless a turn ran since; then it is given up and the marker says so
-//! (`gaveUpAt`), so the session and `doctor` show its owner the one command to type (GH #1442). A confirmed clear leaves an idle, empty
-//! chat: the job then sends it one prompt (`session.poke`) to go on from the handover, recorded before the send so it never goes twice. Only the session's OWN chat
-//! id is ever targeted: it comes from the request file name, matches `auto_rotate.id_re`, and is the only identity the harness
-//! environment of the op carries. Every path, program, argument, pattern, limit and text is in `engine/defaults/auto_rotate.toml`
-//! (the argv in `engine/defaults/harness/orca.toml`). Nothing is deleted.
+//! The decision stays in plugin JavaScript (D88): the Stop check `engine/logic/auto-rotate.js` finds a chat at its context point whose own
+//! handover is saved and only writes a request file under `auto_rotate.dir`. This module runs from the scheduler job `auto_rotate` and
+//! handles each request once it is past its delay: it re-reads the live agent list (the chat must still be idle), writes the rotation
+//! marker (Orca chat id -> handover path), ends the context the configured way (`auto_rotate.method`: Orca's own clear, [`native`]) and
+//! records the outcome (ledger line, metric, event log). A refused or lost clear is asked again after `auto_rotate.retry_ms`,
+//! `auto_rotate.max_attempts` times in all, unless a turn ran since; then it is given up (`gaveUpAt`) and the session is asked to tell
+//! its owner (GH #1442). A cleared chat is idle and empty: the job sends it one prompt (`session.poke`) to go on from the handover,
+//! recorded before the send so it never goes twice, and counts it as resumed only once the chat has replied. Only the session's OWN
+//! chat id is ever targeted: it comes from the request file name, matches `auto_rotate.id_re`, and Orca's record must show that chat
+//! running the very session that asked. Every path, program, argument, pattern, limit and text is in `engine/defaults/auto_rotate.toml`.
+//! Nothing is deleted.
 // Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this file is a deliberate keep, for these reasons:
 // - an unreadable optional state file is the same as an absent one (fail-open: nothing is sent)
 // - an unwritten record repeats nothing worse than a skipped step (a request is marked handled only after its outcome)
@@ -72,8 +71,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
     let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
-    let clear = can_clear();
-    let Some(out) = run(&home, env.now_ms, enabled, clear, verify_ms, max_per_hour, &base) else {
+    let Some(out) = run(&home, env.now_ms, enabled, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
             println!("{}", json!({"busy": true, "detail": busy}));
@@ -98,14 +96,9 @@ fn method() -> Option<&'static defaults::V> {
     defaults::raw("auto_rotate.methods").get(defaults::text("auto_rotate.method"))
 }
 
-/// Whether that method may run on a live chat: it has an op, and one that types `/clear` is let through (`auto_rotate.clear_chat`).
-fn can_clear() -> bool {
-    method().is_some_and(|m| !m.str_field("op").is_empty() && (m.get("typed").and_then(defaults::V::as_integer) != Some(1) || defaults::num("auto_rotate.clear_chat") == 1))
-}
-
 /// Handle every due request and every unconfirmed send once, under the run lock. `None` when another run holds the lock.
-/// `clear`: whether the selected method may run on a live chat ([`can_clear`]). `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
-pub fn run(home: &Path, now_ms: u64, enabled: bool, clear: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
+/// `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
+pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
     let dir = dir_of(home);
     crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: the lock and record writes below fail and say so
     let held = nodelock::acquire(&dir.join(defaults::text("auto_rotate.lock_file")).to_string_lossy(), lock_params())?;
@@ -122,7 +115,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, clear: bool, verify_ms: u64,
         if (now_ms as f64) < due {
             continue;
         }
-        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, clear, max_per_hour, base_env, &mut handled, &handled_path);
+        let done = handle(home, &dir, &id, &req, at, now_ms, enabled, max_per_hour, base_env, &mut handled, &handled_path);
         // a full hour waits for its turn and costs no attempt: the request stands
         if done.outcome == outcome("skipped_cap") {
             if reschedule(&path, at, now_ms, false) {
@@ -135,18 +128,19 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, clear: bool, verify_ms: u64,
         let retry = defaults::list("auto_rotate.retry_outcomes").iter().any(|k| outcome(k) == done.outcome);
         out.push(done);
         if retry {
-            out.extend(again(&dir, &id, &path, at, now_ms, &mut handled));
+            out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
         }
     }
-    for (id, done) in verify(&dir, now_ms, verify_ms) {
+    for (id, done) in verify(home, &dir, now_ms, verify_ms, base_env) {
         out.push(done);
         let path = dir.join(file_name("auto_rotate.request_prefix", &id));
         let at = read_object(&path).and_then(|r| r.get("requestedAt").and_then(Value::as_f64));
         if let Some(at) = at {
-            out.extend(again(&dir, &id, &path, at, now_ms, &mut handled));
+            out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
         }
     }
-    if enabled && clear {
+    if enabled {
+        out.extend(replies(&dir, now_ms, base_env));
         out.extend(resume(&dir, now_ms, base_env));
     }
     crate::discard::harmless(write_file(&handled_path, &Value::Object(handled).to_string())); // keep: an unwritten record only repeats a skipped request
@@ -155,7 +149,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, clear: bool, verify_ms: u64,
 }
 
 /// Ask a failed or unconfirmed clear again while attempts are left and no turn ran since; else give it up, where its owner sees it.
-fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut Map<String, Value>) -> Option<Done> {
+fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut Map<String, Value>, base_env: &HashMap<String, String>) -> Option<Done> {
     let req = read_object(path)?;
     let moved = req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + defaults::num("auto_rotate.cancel_slack_ms") as f64);
     if moved || req.get("cancelledAt").is_some() {
@@ -169,7 +163,10 @@ fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut 
     let mut marker = Value::Object(read_object(&marker_path).unwrap_or_default());
     set(&mut marker, "gaveUpAt", json!(now_ms));
     crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: the ledger line below still tells doctor
-    let d = Done { id: id.to_string(), outcome: outcome("gave_up"), detail: String::new() };
+    // the chat is idle, so nothing would say it: one prompt makes the session tell its owner what to do
+    let handover = req.get("handover").and_then(Value::as_str).unwrap_or_default();
+    let told = prompt(id, &defaults::render("auto_rotate.owner_prompt", &[("path", &handover)]), base_env);
+    let d = Done { id: id.to_string(), outcome: outcome("gave_up"), detail: if told.call.ok { String::new() } else { why(&told) } };
     record(dir, &d, at, now_ms);
     Some(d)
 }
@@ -193,13 +190,13 @@ fn reschedule(path: &Path, at: f64, now_ms: u64, attempt: bool) -> bool {
 /// The marker of a clear that arrived and whose new context was not started yet.
 fn unresumed(m: Option<&Map<String, Value>>, now_ms: u64) -> bool {
     m.is_some_and(|m| {
-        !m.contains_key("resumedAt")
+        !m.contains_key("pokedAt")
             && !m.contains_key("gaveUpAt")
-            && m.get("consumedAt").and_then(Value::as_u64).is_some_and(|c| now_ms.saturating_sub(c) < defaults::num("auto_rotate.marker_max_age_ms"))
+            && m.get("clearedAt").or_else(|| m.get("consumedAt")).and_then(Value::as_u64).is_some_and(|c| now_ms.saturating_sub(c) < defaults::num("auto_rotate.marker_max_age_ms"))
     })
 }
 
-/// Start the new context of every confirmed clear with one prompt to its own chat. `resumedAt` is written before the send, so a run killed
+/// Start the new context of every confirmed clear with one prompt to its own chat. `pokedAt` is written before the send, so a run killed
 /// in between never sends twice; a refused send takes it back and is tried again, `auto_rotate.max_attempts` times in all.
 fn resume(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
@@ -208,34 +205,77 @@ fn resume(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Do
         let tried = m.get("resumeAttempts").and_then(Value::as_u64).unwrap_or(0) + 1;
         let handover = m.get("handoverPath").and_then(Value::as_str).unwrap_or_default().to_string();
         let mut marker = Value::Object(m);
-        set(&mut marker, "resumedAt", json!(now_ms));
+        set(&mut marker, "pokedAt", json!(now_ms));
         set(&mut marker, "resumeAttempts", json!(tried));
         if write_file(&path, &marker.to_string()).is_err() {
             continue; // not recorded, so not sent: the next tick tries again
         }
-        let prompt = defaults::render("auto_rotate.resume_prompt", &[("path", &handover)]);
-        let sent = op_full(
-            defaults::text("auto_rotate.op_resume"),
-            &[(defaults::text("auto_rotate.op_id_arg"), chat_target(&id).as_str()), (defaults::text("auto_rotate.op_prompt_arg"), prompt.as_str())],
-            &op_env(&id, base_env),
-            None,
-            Caller::Automatic(defaults::text("auto_rotate.resume_kind").to_string()),
-        );
+        let sent = prompt(&id, &defaults::render("auto_rotate.resume_prompt", &[("path", &handover)]), base_env);
         let key = if sent.call.ok || in_doubt(&sent) {
-            "resumed"
+            "resume_sent"
         } else if tried >= defaults::num("auto_rotate.max_attempts") {
             set(&mut marker, "gaveUpAt", json!(now_ms));
             "gave_up"
         } else {
             if let Some(fields) = marker.as_object_mut() {
-                fields.remove("resumedAt");
+                fields.remove("pokedAt");
             }
             "resume_failed"
         };
-        if key != "resumed" {
+        if key != "resume_sent" {
             crate::discard::harmless(write_file(&path, &marker.to_string())); // keep: unwritten, the prompt is not sent again; the owner's own prompt starts the turn
         }
-        let d = Done { id, outcome: outcome(key), detail: if key == "resumed" { String::new() } else { why(&sent) } };
+        let d = Done { id, outcome: outcome(key), detail: if key == "resume_sent" { String::new() } else { why(&sent) } };
+        record(dir, &d, now_ms as f64, now_ms);
+        out.push(d);
+    }
+    out
+}
+
+/// Queue one prompt to the chat itself.
+fn prompt(id: &str, text: &str, base_env: &HashMap<String, String>) -> Full {
+    op_full(
+        defaults::text("auto_rotate.op_resume"),
+        &[(defaults::text("auto_rotate.op_id_arg"), chat_target(id).as_str()), (defaults::text("auto_rotate.op_prompt_arg"), text)],
+        &op_env(id, base_env),
+        None,
+        Caller::Automatic(defaults::text("auto_rotate.resume_kind").to_string()),
+    )
+}
+
+/// The marker of a new context that got its prompt and has not been seen to reply.
+fn awaiting_reply(m: Option<&Map<String, Value>>) -> bool {
+    m.is_some_and(|m| m.contains_key("pokedAt") && !m.contains_key("resumedAt") && !m.contains_key("gaveUpAt"))
+}
+
+/// Record `resumed` (`resumedAt`) only for a new context that replied: its chat is idle again, moved after the prompt and has a last
+/// message. No reply within `auto_rotate.marker_max_age_ms` is a `resume_failed`, given up in sight of the owner.
+fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
+    let mut out = vec![];
+    for (id, path) in marker_files(dir) {
+        let Some(m) = read_object(&path).filter(|m| awaiting_reply(Some(m))) else { continue };
+        let poked = m.get("pokedAt").and_then(Value::as_u64).unwrap_or(0);
+        let list = op_full(defaults::text("auto_rotate.op_list"), &[], &op_env(&id, base_env), None, Caller::Agent);
+        let replied = list.rows.iter().any(|r| {
+            let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default();
+            text("session_id") == id
+                && defaults::list("auto_rotate.idle_states").contains(&text("state"))
+                && !text("last_message").trim().is_empty()
+                && r.get("updated_at").and_then(time_ms).is_some_and(|u| u > poked as f64)
+        });
+        let (key, mark) = if replied {
+            ("resumed", "resumedAt")
+        } else if now_ms.saturating_sub(poked) > defaults::num("auto_rotate.marker_max_age_ms") {
+            ("resume_failed", "gaveUpAt")
+        } else {
+            continue;
+        };
+        let mut marker = Value::Object(m);
+        set(&mut marker, mark, json!(now_ms));
+        if write_file(&path, &marker.to_string()).is_err() {
+            continue; // not recorded: the next tick looks again
+        }
+        let d = Done { id, outcome: outcome(key), detail: String::new() };
         record(dir, &d, now_ms as f64, now_ms);
         out.push(d);
     }
@@ -279,14 +319,14 @@ pub fn has_pending(home: &Path) -> bool {
     request
         || marker_files(&dir).into_iter().any(|(_, path)| {
             let m = read_object(&path);
-            unconfirmed(m.as_ref()) || unresumed(m.as_ref(), now_ms)
+            unconfirmed(m.as_ref()) || unresumed(m.as_ref(), now_ms) || awaiting_reply(m.as_ref())
         })
 }
 
 /// The state of a marker: sent, not consumed and not already reported unverified.
 fn unconfirmed(m: Option<&Map<String, Value>>) -> bool {
     m.is_some_and(|m| {
-        m.get("status").and_then(Value::as_str) == Some(status("sent").as_str()) && !m.contains_key("consumedAt") && !m.contains_key("unverifiedAt")
+        m.get("status").and_then(Value::as_str) == Some(status("sent").as_str()) && ["consumedAt", "clearedAt", "unverifiedAt"].iter().all(|k| !m.contains_key(*k))
     })
 }
 
@@ -299,7 +339,6 @@ fn handle(
     at: f64,
     now_ms: u64,
     enabled: bool,
-    clear: bool,
     max_per_hour: u64,
     base_env: &HashMap<String, String>,
     handled: &mut Map<String, Value>,
@@ -309,10 +348,8 @@ fn handle(
     if !enabled {
         return done("off", String::new());
     }
-    // `/clear` freezes a live Orca chat: nothing is sent, whatever the request or the owner's switch says
-    if !clear {
-        return done("clear_off", String::new());
-    }
+    // the owner ends the context themselves: nothing is sent, whatever an older request says
+    let Some(way) = method().filter(|m| !m.str_field("via").is_empty()) else { return done("clear_off", String::new()) };
     // counted from when it was due: a request may wait for a running agent or for its next attempt
     let due = req.get("notBefore").and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(at, |d| d.max(at));
     if (now_ms as f64) - due > defaults::num("auto_rotate.request_ttl_ms") as f64 {
@@ -358,8 +395,7 @@ fn handle(
     if earlier.as_ref().is_some_and(|m| {
         let status = m.get("status").and_then(Value::as_str);
         (status == Some(status_pending.as_str()) || status == Some(status_sent.as_str()))
-            && !m.contains_key("consumedAt")
-            && !m.contains_key("unverifiedAt")
+            && ["consumedAt", "clearedAt", "unverifiedAt"].iter().all(|k| !m.contains_key(*k))
             && m.get("writtenAt").and_then(Value::as_f64).is_some_and(|w| w >= at)
     }) {
         return done("in_flight", String::new());
@@ -386,24 +422,49 @@ fn handle(
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("cancelled", String::new());
     }
-    let Some(way) = method() else { return done("clear_off", String::new()) };
+    let op = native::operation_id(crate::health::now_ms()).unwrap_or_default();
+    set(&mut marker, "operationId", json!(op));
+    let reply = if op.is_empty() { native::Reply::Failed(defaults::text("auto_rotate.msg_native_shape").to_string()) } else { end_context(way, home, id, req, &op, &env) };
+    match reply {
+        native::Reply::Cleared | native::Reply::Doubt(_) => {
+            let at = crate::health::now_ms();
+            set(&mut marker, "status", json!(status("sent")));
+            set(&mut marker, "sentAt", json!(at));
+            let doubt = if let native::Reply::Doubt(w) = reply { Some(w) } else { None };
+            if doubt.is_none() {
+                set(&mut marker, "clearedAt", json!(at));
+            }
+            crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a marker still `pending` ages out and the owner's own note stands
+            doubt.map_or_else(|| done("sent", String::new()), |w| done("in_doubt", w))
+        }
+        native::Reply::Failed(w) => {
+            set(&mut marker, "status", json!(status("failed")));
+            crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
+            done("send_failed", w.chars().take(defaults::num("auto_rotate.detail_cap") as usize).collect())
+        }
+    }
+}
+
+/// End the context of chat `id` the configured way: Orca's own clear over its local socket, or a harness op (the CLI's own verb, once it
+/// has one). Never text typed into the chat.
+fn end_context(way: &defaults::V, home: &Path, id: &str, req: &Map<String, Value>, op: &str, env: &HashMap<String, String>) -> native::Reply {
+    if way.str_field("via") == defaults::text("auto_rotate.via_socket") {
+        let Some(dir) = native::user_dir(home, env) else { return native::Reply::Failed(defaults::text("auto_rotate.msg_native_shape").to_string()) };
+        return native::clear(&dir, id, req.get("sessionId").and_then(Value::as_str).unwrap_or_default(), op);
+    }
     let sent = op_full(
         way.str_field("op"),
         &[(defaults::text("auto_rotate.op_id_arg"), chat_target(id).as_str())],
-        &env,
+        env,
         None,
         Caller::Automatic(way.str_field("kind").to_string()),
     );
-    let doubt = in_doubt(&sent);
-    if sent.call.ok || doubt {
-        set(&mut marker, "status", json!(status("sent")));
-        set(&mut marker, "sentAt", json!(crate::health::now_ms()));
-        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a marker still `pending` is accepted by handover-resume and confirmed the same way
-        if doubt { done("in_doubt", why(&sent)) } else { done("sent", String::new()) }
+    if sent.call.ok {
+        native::Reply::Cleared
+    } else if in_doubt(&sent) {
+        native::Reply::Doubt(why(&sent))
     } else {
-        set(&mut marker, "status", json!(status("failed")));
-        crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: a failed marker is ignored by handover-resume; an unwritten one ages out
-        done("send_failed", why(&sent))
+        native::Reply::Failed(why(&sent))
     }
 }
 
@@ -444,8 +505,8 @@ fn time_ms(v: &Value) -> Option<f64> {
     ms.is_finite().then_some(ms)
 }
 
-/// Mark every sent rotation that no SessionStart(source clear) confirmed within `verify_ms` as unverified (once).
-fn verify(dir: &Path, now_ms: u64, verify_ms: u64) -> Vec<(String, Done)> {
+/// Mark every sent rotation that neither Orca's record nor a SessionStart confirmed within `verify_ms` as unverified (once).
+fn verify(home: &Path, dir: &Path, now_ms: u64, verify_ms: u64, base_env: &HashMap<String, String>) -> Vec<(String, Done)> {
     let mut out = vec![];
     for (id, path) in marker_files(dir) {
         let Some(mut m) = read_object(&path) else { continue };
@@ -453,6 +514,15 @@ fn verify(dir: &Path, now_ms: u64, verify_ms: u64) -> Vec<(String, Done)> {
             continue;
         }
         let sent = m.get("sentAt").and_then(Value::as_u64).unwrap_or(0);
+        // Orca's own record settles a clear whose answer was lost
+        let op = m.get("operationId").and_then(Value::as_str).unwrap_or_default();
+        if native::user_dir(home, base_env).is_some_and(|d| native::confirmed(&d, &id, op)) {
+            m.insert("clearedAt".into(), json!(now_ms));
+            if write_file(&path, &Value::Object(m).to_string()).is_ok() {
+                record(dir, &Done { id, outcome: outcome("verified"), detail: String::new() }, sent as f64, now_ms);
+            }
+            continue;
+        }
         if now_ms.saturating_sub(sent) < verify_ms {
             continue;
         }
@@ -625,5 +695,6 @@ pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
     Some((field("outcome")?.as_str()?.to_string(), field("chatId")?.as_str()?.to_string(), field("ts")?.as_u64()?))
 }
 
+mod native;
 #[cfg(test)]
 mod tests;

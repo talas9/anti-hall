@@ -50,7 +50,7 @@ function decide(p) {
     // the one freshness decision (GH #1356); open tasks and AFK never hold the order back (GH #1442): they go on in the next context
     var fr = cb.freshness(p, result, cfg), over = fr.via;
     if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace'))) {
-      var hp = cb.expectedHandoverPath(p);
+      var hp = cb.orderPath(p);
       var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
       w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true });
       reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
@@ -76,7 +76,8 @@ function decide(p) {
       } else if (nf.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
         // the engine clears this session once the handover is saved and current: until then every turn end asks for it, then nothing
         var saved = cb.savedHandover(p, latch), at = cb.cwdOf(p);
-        if (saved === null || cb.isFresh(linesOf(), saved.mtimeMs, at === null ? null : ah.fs.realpath(at) || at) !== true) reason = cb.fire(result, nf.via, p, nf.cfg, saved === null ? cb.expectedHandoverPath(p) : saved.filePath);
+        // (past the hard stop a saved one is enough: there is no room to refresh it)
+        if (saved === null || !cb.past(result, nf.cfg, 'hardTokens') && cb.isFresh(linesOf(), saved.mtimeMs, at === null ? null : ah.fs.realpath(at) || at) !== true) reason = cb.fire(result, nf.via, p, nf.cfg, saved === null ? cb.orderPath(p) : saved.filePath);
       } else {
         var fin = function (v) { return typeof v === 'number' && isFinite(v); };
         var lastNagAt = fin(latch.lastNagAt) ? latch.lastNagAt : 0;

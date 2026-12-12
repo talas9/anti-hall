@@ -107,7 +107,7 @@ function fpBadArgs(read) {
 
 // Whether the shell command is ONE allowed command: the done command (its exact verb, alone or with arguments) or one of
 // ctxbudget.fresh_block_shell_allow, with nothing of ctxbudget.fresh_block_chain_re outside quotes.
-function fpShellAllowed(command) {
+function fpShellAllowed(command, late) {
   var raw = fpStr(command).trim(), read = fpUnquote(raw);
   if (read === null || ah.re.test(cb.c('ctxbudget.fresh_block_chain_re'), '', read.bare)) return false;
   var starts = function (s, w) { return s === w || s.indexOf(w + ' ') === 0; };
@@ -121,7 +121,7 @@ function fpShellAllowed(command) {
     cmd = [at.cmd].concat(parts.slice(3)).join(' ');
     read = { bare: cmd, words: [at.cmd].concat(read.words.slice(3)) };
   }
-  return cb.c('ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
+  return cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
 }
 
 // Whether the call is a report to the parent: a message tool (ctxbudget.fresh_block_report_tools) or ONE send command
@@ -149,46 +149,50 @@ function fpReport(p, tag, at) {
   return true;
 }
 
-// Whether the call is one a session past its hard stop may still make.
-function fpAllowed(p) {
+// Whether the call is one a session past its hard stop may still make. `late`: past the latest rotation point, where reading is refused too
+// (except its own handover) and the shell only saves work (ctxbudget.fresh_block_late_shell).
+function fpAllowed(p, late) {
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
-  if (cb.c('ctxbudget.fresh_block_read_tools').indexOf(tool) >= 0 || cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0) return true;
+  var reads = cb.c('ctxbudget.fresh_block_read_tools').indexOf(tool) >= 0;
+  if ((reads && !late) || cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0) return true;
   var wt = cb.c('ctxbudget.fresh_block_write_tools');
   // this session's own handovers folder only (any date); the session id is sanitized to [A-Za-z0-9_-], nothing a pattern treats specially
   var own = cb.r('ctxbudget.fresh_block_path_re', { sid: ho.sanitize(p.session_id) });
   var under = function (path) {
     return typeof path === 'string' && path !== '' && ah.re.test(own, '', path) && !ah.re.test(cb.c('ctxbudget.fresh_block_path_bad_re'), '', path);
   };
-  if (wt.claude.indexOf(tool) >= 0) return under(ti.file_path);
+  if (reads || wt.claude.indexOf(tool) >= 0) return under(ti.file_path);
   if (tool === wt.patch) {
     var cwd = fpStr(p.cwd), parsed = applyPatch.parse(ti.command);
     if (!parsed.ok || cwd.charAt(0) !== '/') return false;
     var paths = applyPatch.targetPaths(parsed.files, cwd);
     return paths.length > 0 && paths.every(under);
   }
-  if (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0) return fpShellAllowed(ti.command);
+  if (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0) return fpShellAllowed(ti.command, late);
   return false;
 }
 
 // The hard stop of a session: a refusal once its reading is at hardTokens, 'allow' for everything else. `latch` is armed when the order had not
 // fired yet (Codex: the refusal is its first word), so the Stop side knows since when a handover counts.
 function fpBlock(p, cfg, tag, latch) {
-  if (!ah.settings.bool('ctxbudget.set_ah_pretool_block') || fpAllowed(p)) return 'allow';
+  if (!ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var result = cb.cheapReading(p.session_id);
   if (!result) return 'allow';
   var fit = cb.fit(cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
+  var late = cb.past(result, fit, 'clearTokens');
+  if (fpAllowed(p, late)) return 'allow';
   var child = cb.finishes(p), chat = cb.canClear(p), wt = cb.c('ctxbudget.fresh_block_write_tools');
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
-  var hp = cb.expectedHandoverPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
+  var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
   var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.c('ctxbudget.ah_block_next_chat') : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
     why: cb.c('ctxbudget.ah_block_why'),
-    instead: cb.r('ctxbudget.ah_block_instead', {
+    instead: cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
       reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
-      report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c('ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+      report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
     }),
     override: cb.c('ctxbudget.ah_block_override'),
   });
@@ -271,7 +275,7 @@ function fpRuntime(p, tag, event, now) {
   if (!ah.state.op(home, 'create', marker, String(now))) return null;
   ah.metric('fresh_rt_fired', ['tier', tier]);
   var out;
-  if (tier === 'hard') out = cb.childFire(cb.r('ctxbudget.fresh_rt_what_hard', { min: min, cap: hard }), p, cb.expectedHandoverPath(p));
+  if (tier === 'hard') out = cb.childFire(cb.r('ctxbudget.fresh_rt_what_hard', { min: min, cap: hard }), p, cb.orderPath(p));
   else out = text.message('warn', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.fresh_rt_what_warn', { min: min, cap: warn }), why: cb.c('ctxbudget.fresh_rt_why_warn'), instead: cb.c('ctxbudget.fresh_rt_instead_warn') });
   return { advisory: text.advisoryJson(event, out) };
 }
@@ -302,7 +306,7 @@ function decide(p, opts, event) {
   if (!fire) return 'allow';
   // parallel calls of one batch read the same latch: one claim (created only when absent) lets exactly one of them fire
   if (!fpClaim(tag, last)) return 'allow';
-  var hp = cb.expectedHandoverPath(p);
+  var hp = cb.orderPath(p);
   var out = cb.fire(result, fr.via, p, fr.cfg, hp);
   var w = fpLatch(result, fr.via, now);
   cb.writeLatch(tag, w);

@@ -34,7 +34,7 @@ function ahHandoverHint(p) {
   var test = function (r) { return ah.re.test(r, 'i', prompt); };
   if (!ah.cfg('ctxbudget.handover_hint_res').some(test) || ah.cfg('ctxbudget.handover_hint_skip_res').some(test)) return '';
   var rel = null;
-  try { rel = cb.expectedHandoverPath(p); } catch (e) { rel = null; }
+  try { rel = cb.orderPath(p); } catch (e) { rel = null; }
   if (rel === null) return '';
   var codex = coordinator.isCodexPayload(p);
   ah.metric('auto_handover_hint', ['host', codex ? ah.cfg('ctxbudget.handover_hint_host_codex') : ah.cfg('ctxbudget.handover_hint_host_claude')]);
@@ -81,7 +81,7 @@ function decide(p) {
       if (over === 'pct-unknown-window') {
         if (latch.softFired !== true) { out = cb.soft(result.pct); w.latch = Object.assign({}, latch, { softFired: true, lastNagAt: now }); }
       } else {
-        var hp = cb.expectedHandoverPath(p);
+        var hp = cb.orderPath(p);
         // open tasks and AFK never hold the order back (GH #1442): they go on in the next context
         out = cb.fire(result, over, p, cfg, hp);
         ah.metric('auto_handover_fired', ['via', over]);
@@ -90,7 +90,7 @@ function decide(p) {
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
       // ordered already: again until the handover is saved, then only what to do with this prompt (the clear follows the turn's end)
       var saved = cb.savedHandover(p, latch), mark = cb.readObj(cb.rotFile('auto_rotate.marker_prefix', cb.ownChat()));
-      if (saved === null) out = cb.fire(result, over, p, cfg, cb.expectedHandoverPath(p));
+      if (saved === null) out = cb.fire(result, over, p, cfg, cb.orderPath(p));
       else if (!cb.canClear(p)) out = cb.r('ctxbudget.ah_chat_owner', { line: cb.clearLine(p, saved.filePath) });
       else out = mark && mark.gaveUpAt !== undefined && mark.gaveUpAt >= latch.firedAt ? cb.r('ctxbudget.ah_chat_gave_up', { line: cb.clearLine(p, saved.filePath) }) : cb.c('ctxbudget.ah_chat_saved');
     } else if (fr.surface === cb.c('ctxbudget.fresh_surfaces').other && cb.quiet(p)) {

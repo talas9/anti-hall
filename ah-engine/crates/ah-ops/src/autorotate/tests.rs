@@ -1,12 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test module: a panic is the failure report
 
-//! The executor of auto-rotate against a fake `orca` (ORCA_CLI_COMMAND under the temp dir) and a scratch home: exactly one send to the
-//! session's own chat when every condition holds, nothing sent when the live re-check fails, and a send no clear followed is recorded
-//! as unverified once, never retried. The Stop-side conditions (running agent, stale handover, terminal surface, cap, skip) are
-//! exercised end to end in `tests/it/auto_rotate_e2e.rs`.
+//! The executor of auto-rotate against a fake `orca` (ORCA_CLI_COMMAND under the temp dir), a fake Orca runtime (the clear) and a scratch
+//! home: exactly one clear of the session's own chat when every condition holds, nothing when the live re-check fails, then one prompt, and
+//! `resumed` only after a reply. The Stop-side conditions (running agent, stale handover, terminal surface, cap, skip) are exercised end
+//! to end in `tests/it/auto_rotate_e2e.rs`.
 
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+
+#[path = "../../../../tests/it/fake_orca_runtime.rs"]
+mod fake;
 
 const ID: &str = "chat-aaaa1111";
 const NOW: u64 = 10_000_000;
@@ -14,6 +17,7 @@ const NOW: u64 = 10_000_000;
 struct Fixture {
     dir: PathBuf,
     home: PathBuf,
+    runtime: fake::FakeRuntime,
 }
 
 impl Fixture {
@@ -39,14 +43,11 @@ case "$1 $2" in
       terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
       working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
       touch) touch "$(cat "$d/transcript")"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
+      replied) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","lastAssistantMessage":"on it","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       moved) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
     esac;;
   'agent send')
-    cp "$HOME/.anti-hall/auto-rotate/handled.json" "$d/handled_at_send" 2>/dev/null
-    [ "$mode" = senddoubt ] && kill -9 $$
-    [ "$mode" = sendgarbled ] && {{ echo 'not json at all'; exit 0; }}
-    [ "$mode" = sendfail ] && {{ echo '{{"ok":false,"error":{{"code":"x","message":"send broke"}}}}'; exit 1; }}
     echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
   *) exit 3;;
 esac
@@ -55,13 +56,15 @@ esac
         )
         .unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Fixture { dir, home }
+        let runtime = fake::FakeRuntime::start(ID, "s1", &dir.join("calls"), &dir.join("mode"));
+        Fixture { dir, home, runtime }
     }
 
     fn base_env(&self) -> HashMap<String, String> {
         HashMap::from([
             ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
             ("HOME".to_string(), self.home.display().to_string()),
+            ("ORCA_USER_DATA_PATH".to_string(), self.runtime.dir.display().to_string()),
             ("ORCA_CLI_COMMAND".to_string(), self.dir.join("orca").display().to_string()),
         ])
     }
@@ -82,6 +85,11 @@ esac
     }
 
     fn sends(&self) -> Vec<String> {
+        self.calls().into_iter().filter(|c| c.starts_with("clear ")).collect()
+    }
+
+    /// The prompts sent to the chat.
+    fn prompts(&self) -> Vec<String> {
         self.calls().into_iter().filter(|c| c.starts_with("agent send")).collect()
     }
 
@@ -94,7 +102,7 @@ esac
     }
 
     fn run_cap(&self, now: u64, enabled: bool, max_per_hour: u64) -> Vec<Done> {
-        run(&self.home, now, enabled, true, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
+        run(&self.home, now, enabled, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
     }
 
     /// `n` ledger lines of `outcome_key`, written `age` ms before NOW.
@@ -111,15 +119,65 @@ fn a_due_request_for_an_idle_chat_sends_exactly_one_clear_to_its_own_id() {
     let f = Fixture::new("sent", "done");
     f.request(NOW - 1000);
     let out = f.run(NOW, true);
-    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("sent")], "{out:?}");
-    assert_eq!(f.sends(), [format!("agent send orca_session_id:{ID} /clear --json")]);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("sent"), outcome("resume_sent")], "{out:?}");
+    assert!(f.prompts().len() == 1 && f.prompts()[0].contains("Continue from the handover at"), "{:?}", f.prompts());
+    assert_eq!(f.sends(), [format!("clear {ID} 4 {}", native::fingerprint(ID))]);
     let m = f.marker().expect("the marker is written before the send");
     assert_eq!(m["chatId"], ID);
     assert_eq!(m["status"], "sent");
     assert!(m["handoverPath"].as_str().unwrap().ends_with("HANDOVER.md"));
     // handled once: a second run sends nothing more
     assert!(f.run(NOW + 1, true).is_empty());
-    assert_eq!(f.sends().len(), 1);
+    assert_eq!((f.sends().len(), f.prompts().len()), (1, 1));
+    // `resumed` only once the chat replied after the prompt
+    assert!(!f.marker().unwrap().contains_key("resumedAt"));
+    std::fs::write(f.dir.join("updated"), (NOW + 5_000).to_string()).unwrap();
+    std::fs::write(f.dir.join("mode"), "replied").unwrap();
+    assert_eq!(f.run(NOW + 6_000, true)[0].outcome, outcome("resumed"));
+    assert!(f.marker().unwrap().contains_key("resumedAt"));
+    assert!(f.run(NOW + 7_000, true).is_empty());
+}
+
+/// The fingerprint is Orca's own (the value its chat box's code gives for this chat id).
+#[test]
+fn the_fingerprint_is_orcas() {
+    assert_eq!(native::fingerprint(ID), "4f04f6463a845e8ae3579cf99cf469d0d71015bbff3ff0feae59dd6607fc6865");
+}
+
+/// Orca's access key appears in no outcome, state file or ledger, even when Orca's own error holds it; a chat that runs another session
+/// than the one that asked, and a socket in a folder others can write to, get no request at all.
+#[test]
+fn the_key_never_leaks_and_a_foreign_request_sends_nothing() {
+    let f = Fixture::new("keyleak", "rpcfail");
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out[0].outcome, outcome("send_failed"));
+    let mut text = format!("{out:?}");
+    for e in std::fs::read_dir(dir_of(&f.home)).unwrap().flatten() {
+        text += &std::fs::read_to_string(e.path()).unwrap_or_default();
+    }
+    assert!(!text.contains(fake::KEY) && text.contains(defaults::text("auto_rotate.msg_native_shape")), "{text}");
+    let g = Fixture::new("foreign", "done");
+    g.request(NOW - 1000);
+    let path = dir_of(&g.home).join(file_name("auto_rotate.request_prefix", ID));
+    std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace("\"s1\"", "\"another\"")).unwrap();
+    assert_eq!(g.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_native_owner"));
+    let h = Fixture::new("shared-dir", "done");
+    h.request(NOW - 1000);
+    std::fs::set_permissions(&h.runtime.dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(h.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_native_socket"));
+    assert!(g.calls().iter().chain(&h.calls()).all(|c| c.starts_with("agent list")), "{:?} {:?}", g.calls(), h.calls());
+}
+
+/// A clear that ran but whose answer was lost is settled from Orca's own record, not sent again.
+#[test]
+fn a_lost_answer_is_settled_from_orcas_record() {
+    let f = Fixture::new("lost", "sendlost");
+    f.request(NOW - 1000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("in_doubt"));
+    let out = f.run(NOW + 5, true);
+    assert_eq!((f.sends().len(), f.prompts().len()), (1, 1), "{out:?}");
+    assert!(f.marker().unwrap().contains_key("clearedAt"));
 }
 
 #[test]
@@ -169,11 +227,15 @@ fn a_clear_that_keeps_failing_is_retried_then_given_up_in_sight_of_the_owner() {
     f.request(NOW - 1000);
     let step = defaults::num("auto_rotate.retry_ms");
     let mut seen = vec![];
-    for i in 0..5 {
+    let tries = defaults::num("auto_rotate.max_attempts");
+    for i in 0..tries + 2 {
         seen.extend(f.run_cap(NOW + i * step, true, 9).into_iter().map(|d| d.outcome));
     }
-    assert_eq!(seen, [outcome("send_failed"), outcome("send_failed"), outcome("send_failed"), outcome("gave_up")]);
-    assert_eq!(f.sends().len(), 3);
+    let mut want = vec![outcome("send_failed"); tries as usize];
+    want.push(outcome("gave_up"));
+    assert_eq!(seen, want);
+    assert_eq!(f.sends().len() as u64, tries);
+    assert!(f.prompts().len() == 1 && f.prompts()[0].contains("Type /clear in this chat's box"), "{:?}", f.prompts());
     assert!(f.marker().unwrap().contains_key("gaveUpAt"));
     // a chat that works again on the second attempt is cleared
     let g = Fixture::new("retry-works", "sendfail");
@@ -197,9 +259,9 @@ fn a_request_over_the_hourly_limit_waits_for_room() {
 
 #[test]
 fn a_send_no_clear_followed_is_unverified_once() {
-    let f = Fixture::new("unverified", "done");
+    let f = Fixture::new("unverified", "senddoubt");
     f.request(NOW - 1000);
-    assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("in_doubt"));
     // the marker's sentAt is the real clock; a later "now" past the verify timeout reports it
     let later = crate::health::now_ms() + 120_000;
     let out = f.run(later, true);
@@ -209,13 +271,13 @@ fn a_send_no_clear_followed_is_unverified_once() {
     // reported once; asked again only after the pause, because the chat is still idle and no turn ran
     assert!(f.run(later + 1, true).is_empty());
     assert_eq!(f.sends().len(), 1);
-    assert_eq!(f.run(later + defaults::num("auto_rotate.retry_ms"), true)[0].outcome, outcome("sent"));
+    assert_eq!(f.run(later + defaults::num("auto_rotate.retry_ms"), true)[0].outcome, outcome("in_doubt"));
     assert_eq!(f.sends().len(), 2);
 }
 
 #[test]
 fn a_send_still_inside_the_verify_timeout_is_not_yet_unverified() {
-    let f = Fixture::new("waiting", "done");
+    let f = Fixture::new("waiting", "senddoubt");
     f.request(NOW - 1000);
     f.run(NOW, true);
     let soon = crate::health::now_ms() + 1000;
@@ -314,9 +376,9 @@ fn the_request_is_recorded_as_handled_before_the_clear_is_sent() {
 fn a_run_killed_after_the_send_never_sends_a_second_clear() {
     // the state a kill leaves: the clear went out (marker sent, unconsumed) and the handled record was never written
     for status in ["sent", "pending"] {
-        let f = Fixture::new(&format!("killed-{status}"), "done");
+        let f = Fixture::new(&format!("killed-{status}"), "senddoubt");
         f.request(NOW - 1000);
-        assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+        assert_eq!(f.run(NOW, true)[0].outcome, outcome("in_doubt"));
         let rec = dir_of(&f.home).join(defaults::text("auto_rotate.handled_file"));
         std::fs::remove_file(&rec).unwrap();
         let mut m = f.marker().unwrap();
@@ -343,11 +405,11 @@ fn a_send_that_died_mid_call_is_in_doubt_not_failed_and_is_still_verified() {
 }
 
 #[test]
-fn the_executor_rechecks_the_per_hour_cap_and_failed_attempts_count_toward_it() {
-    // (ledger outcome, lines, age ms, expected): sends and failed or in-doubt attempts in the window fill the cap; old ones and refusals do not
+fn the_executor_rechecks_the_per_hour_cap_and_doubtful_attempts_count_toward_it() {
+    // (ledger outcome, lines, age ms, expected): sends and in-doubt attempts in the window fill the cap; old ones and refusals do not
     for (key, n, age, expect) in [
         ("sent", 2, 60_000, "skipped_cap"),
-        ("send_failed", 2, 60_000, "skipped_cap"),
+        ("send_failed", 2, 60_000, "sent"),
         ("in_doubt", 2, 60_000, "skipped_cap"),
         ("sent", 1, 60_000, "sent"),
         ("sent", 2, 4_000_000, "sent"),
@@ -357,7 +419,7 @@ fn the_executor_rechecks_the_per_hour_cap_and_failed_attempts_count_toward_it() 
         f.ledger(key, n, age);
         f.request(NOW - 1000);
         let out = f.run_cap(NOW, true, 2);
-        assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome(expect)], "{key} x{n} {age}: {out:?}");
+        assert_eq!(out.first().map(|d| d.outcome.clone()), Some(outcome(expect)), "{key} x{n} {age}: {out:?}");
         assert_eq!(f.sends().len(), usize::from(expect == "sent"), "{key} x{n} {age}: {:?}", f.calls());
     }
 }
