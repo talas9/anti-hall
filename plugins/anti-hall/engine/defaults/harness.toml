@@ -668,8 +668,8 @@ value = 1
 # ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
 
 [cmd.workspace]
-doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level."
-value = { args = "<list|info|archive|unarchive|ps> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces."
+value = { args = "<list|info|archive|unarchive|ps|orders> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
 
 [workspace.verbs]
 doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."

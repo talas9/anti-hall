@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	44365	85f31bf9f7c5721b558c99ff0d0e0029eb83ff577af08f7fee00182163d5c4d9
+harness.toml	53932	89d78858a539dc5dde02d90d37e80a652b66a96916b3a326c69612102ec705b2
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -672,8 +672,8 @@ value = 1
 # ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
 
 [cmd.workspace]
-doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level."
-value = { args = "<list|info|archive|unarchive|ps> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces."
+value = { args = "<list|info|archive|unarchive|ps|orders> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
 
 [workspace.verbs]
 doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
@@ -756,36 +756,24 @@ doc = "Destructive retirement configuration and audit vocabulary."
 value = "git"
 
 [harness.retire_git_timeout_ms]
-doc = "Destructive retirement configuration and audit vocabulary."
-value = 5000
+doc = "Longest one read-only git probe of a retirement may take (a fetch has its own limit)."
+value = 30000
 
 [harness.retire_git_cap_bytes]
-doc = "Destructive retirement configuration and audit vocabulary."
-value = 65536
+doc = "Most output read from one git probe of a retirement. A longer listing refuses the removal, it is never read in part."
+value = 33554432
 
 [harness.retire_git_root]
 doc = "Destructive retirement configuration and audit vocabulary."
 value = ["rev-parse", "--show-toplevel"]
 
 [harness.retire_git_status]
-doc = "Destructive retirement configuration and audit vocabulary."
+doc = "Git arguments that list uncommitted and untracked files of a checkout (or of one of its submodules)."
 value = ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
-
-[harness.retire_git_upstream]
-doc = "Destructive retirement configuration and audit vocabulary."
-value = ["rev-parse", "--symbolic-full-name", "@{upstream}"]
 
 [harness.retire_git_head]
 doc = "Destructive retirement configuration and audit vocabulary."
 value = ["rev-parse", "--verify", "HEAD"]
-
-[harness.retire_git_pushed]
-doc = "Destructive retirement configuration and audit vocabulary."
-value = ["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
-
-[harness.retire_remote_prefix]
-doc = "Destructive retirement configuration and audit vocabulary."
-value = "refs/remotes/"
 
 [harness.retire_marker_suffix]
 doc = "Destructive retirement configuration and audit vocabulary."
@@ -804,8 +792,8 @@ doc = "Destructive retirement configuration and audit vocabulary."
 value = "in_doubt"
 
 [harness.err_retire_eligibility]
-doc = "Destructive retirement configuration and audit vocabulary."
-value = "refused: retirement requires the owner's request, a child checkout, exact instance identity, clean Git status (ignored files only in regenerable build directories) and all HEAD commits on a confirmed remote upstream"
+doc = "A retirement was asked for without the owner's or the proven Primary's request."
+value = "refused: only the owner or the Primary closes a workspace"
 
 [harness.retire_name_max]
 doc = "Most file names a retirement refusal lists (the rest are counted)."
@@ -879,70 +867,270 @@ value = "blocked: {id} belongs to another project. Do now: run the removal from 
 
 [harness.err_retire_dirty]
 doc = "A retirement was refused: the checkout has uncommitted or untracked files. Placeholders: {id}, {files}."
-value = "blocked: {id} has uncommitted or untracked files ({files}). Do now: have its owner commit and push them, or copy what must be kept, then close it again."
-
-[harness.err_retire_ignored]
-doc = "A retirement was refused: the checkout holds git-ignored files that cannot be rebuilt. Placeholders: {id}, {files}."
-value = "blocked: {id} holds git-ignored files that cannot be rebuilt ({files}). Do now: save what must be kept (copy it out or commit it to the notes), then close it again."
-
-[harness.err_retire_submodule]
-doc = "A retirement was refused: a submodule holds unsaved files. Placeholders: {id}, {files}."
-value = "blocked: a submodule of {id} holds unsaved files ({files}). Do now: commit and push them, then close it again."
+value = "blocked: {id} has uncommitted or untracked files ({files}). Do now: have its agent commit and push them, then close it again."
 
 [harness.err_retire_unpushed]
-doc = "A retirement was refused: a commit of the checkout is not on a remote. Placeholder: {id}."
-value = "blocked: {id} has commits that are not on a remote. Do now: push its branch (or have its agent push it), then close it again."
+doc = "A retirement was refused: HEAD is a branch commit that no remote branch and no pull request holds. Placeholder: {id}."
+value = "blocked: {id} has commits that are not on a remote. Do now: have its agent push its branch, then close it again."
 
 [harness.err_retire_working]
 doc = "A retirement was refused: its agent is working. Placeholder: {id}."
-value = "blocked: the agent of {id} is working. Do now: wait until it has finished its turn, or stop it first, then close it again."
+value = "blocked: the agent of {id} is working or has background work running. Do now: wait until it has finished, then close it again."
 
 [harness.err_retire_marker]
 doc = "Destructive retirement configuration and audit vocabulary."
 value = "retirement marker could not be persisted: {detail}"
 
 [harness.retire_git_ignored]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = ["ls-files", "--others", "--ignored", "--exclude-standard", "--"]
+doc = "Git arguments that list the ignored files of a checkout, NUL separated; the rebuildable directories are excluded after them."
+value = ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"]
 
 [harness.retire_regenerable_ignored]
-doc = "Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal."
-value = ["target", "node_modules", ".gradle", ".next", "__pycache__", ".pytest_cache", "DerivedData"]
+doc = "Ignored directories of build output that can be rebuilt: they are not saved and do not keep a checkout (excluded at any depth by `harness.retire_regenerable_pathspec`). Every other ignored file is saved first."
+value = ["target", "node_modules", ".gradle", ".next", "__pycache__", ".pytest_cache", "DerivedData", "build", "dist", ".dart_tool", "Pods", ".venv"]
 
 [harness.retire_regenerable_pathspec]
 doc = "The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name)."
 value = ":(exclude,glob)**/{name}/**"
 
+[harness.retire_git_scrub]
+doc = "Environment variables (by name prefix) removed from the git probes of a retirement, so an exported repository never stands in for the checkout."
+value = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"]
+
+[harness.retire_git_hidden]
+doc = "Git arguments that list every tracked file with its flag, NUL separated. `git status` shows nothing for an edit to a file flagged skip-worktree or assume-unchanged."
+value = ["ls-files", "-v", "-z"]
+
+[harness.retire_hidden_tag]
+doc = "The `git ls-files -v` tag of a skip-worktree file. A lowercase tag is an assume-unchanged file."
+value = "S"
+
 [harness.retire_git_submodules]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none && git ls-files --others --ignored --exclude-standard"]
+doc = "Git arguments that print the path of every checked-out submodule, nested ones included, NUL separated."
+value = ['submodule', 'foreach', '--quiet', '--recursive', 'printf "%s\0" "$displaypath"']
 
-[harness.retire_git_head_ref]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = ["symbolic-ref", "--quiet", "HEAD"]
+[harness.retire_git_dir]
+doc = "Git arguments that print the git directory of one checkout."
+value = ["rev-parse", "--absolute-git-dir"]
 
-[harness.retire_git_remote]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "{ref}"]
+[harness.retire_git_dir_args]
+doc = "Arguments put before a git probe that reads a submodule git directory directly (its checkout may be gone). Placeholder: {dir}."
+value = ["--git-dir={dir}", "--work-tree={dir}"]
+
+[harness.retire_git_refs]
+doc = "Git arguments that list every ref with its commit."
+value = ["for-each-ref", "--format=%(objectname) %(refname)"]
+
+[harness.retire_tracking_prefix]
+doc = "Start of the refs that mirror a remote: they hold no local work."
+value = "refs/remotes/"
+
+[harness.retire_stash_ref]
+doc = "The ref that holds stashed work."
+value = "refs/stash"
+
+[harness.retire_git_remotes]
+doc = "Git arguments that list the remotes."
+value = ["remote"]
 
 [harness.retire_git_advertised]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = ["ls-remote", "--exit-code", "{remote}", "{ref}"]
+doc = "Git arguments that ask a remote what it holds now: its branches and tags, and the head of every pull or merge request (kept by the host after the branch is deleted). Placeholder: {remote}."
+value = ["ls-remote", "{remote}", "refs/heads/*", "refs/tags/*", "refs/pull/*/head", "refs/merge-requests/*/head"]
 
-[harness.retire_git_cached]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = ["rev-parse", "--verify", "@{upstream}"]
+[harness.retire_git_fetch]
+doc = "Git arguments that refresh the mirrored branches of a remote, once, when a commit is not proven to be on it. Placeholder: {remote}."
+value = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "{remote}"]
 
-[harness.retire_local_remote]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
-value = "."
+[harness.retire_git_fetch_timeout_ms]
+doc = "Longest that fetch may take."
+value = 120000
+
+[harness.retire_git_unpushed]
+doc = "Git arguments that list the commits reachable from the local tips and not from any commit the remote holds; the tips follow, then the remote commits behind `harness.retire_git_not`."
+value = ["rev-list"]
+
+[harness.retire_git_not]
+doc = "The git argument that excludes what follows it."
+value = "--not"
+
+[harness.retire_git_shallow]
+doc = "Git arguments that print the path of the file listing the cut-off commits of a shallow clone. They came from the remote."
+value = ["rev-parse", "--path-format=absolute", "--git-path", "shallow"]
+
+[harness.retire_git_reflog_only]
+doc = "Git arguments that print one commit only the reflog still names (an amended or abandoned one). The git data of such a submodule is kept in the save folder."
+value = ["rev-list", "--max-count=1", "--reflog", "--not", "--all"]
+
+[harness.retire_modules_dir]
+doc = "Directory inside the git directory of a checkout that holds the git data of its submodules. While it exists, git and the host refuse the removal without `--force`."
+value = "modules"
+
+[harness.retire_module_marks]
+doc = "Entries that make a directory a git directory."
+value = ["HEAD", "objects"]
+
+[harness.retire_save_files]
+doc = "Directory of a save folder that holds the saved ignored files, at their own paths."
+value = "files"
+
+[harness.retire_save_aside]
+doc = "Directory of a save folder that holds the submodules moved out of the checkout while the host removes it."
+value = "submodules"
+
+[harness.retire_save_name]
+doc = "Name of a save folder. Placeholders: {name} the checkout folder, {key} the start of the instance hash, {at} the time."
+value = "{name}-{key}-{at}"
+
+[harness.retire_save_key_chars]
+doc = "Characters of the instance hash in a save folder name."
+value = 12
+min = 4
+max = 64
+
+[harness.retire_save_max_files]
+doc = "Most ignored files saved for one checkout; more refuse the removal."
+value = 50000
+min = 1
+max = 10000000
+
+[harness.retire_save_max_bytes]
+doc = "Most bytes of ignored files saved for one checkout; more refuse the removal."
+value = 2147483648
+min = 1
+max = 1099511627776
+unit = "bytes"
+
+[harness.retire_saved]
+doc = "Told after a removal that saved files. Placeholders: {n} how many, {dir} the save folder."
+value = "saved {n} git-ignored files to {dir} (readable by you only)"
+
+[harness.retire_kept_modules]
+doc = "Told after a removal that kept the git data of a submodule, because an abandoned commit exists only there. Placeholder: {dir}."
+value = "kept the git data of its submodules in {dir}: it holds commits that no branch names"
+
+[harness.retire_aside_left]
+doc = "Told when the host did not finish and the submodules stay out of the checkout. Placeholders: {dir}, {detail}."
+value = "the submodules of the checkout are in {dir}; move them back before using it ({detail})"
+
+[harness.retire_what_cwd]
+doc = "What could not be read (retirement refusal): the folder the command was run in."
+value = "which project this command was run from"
+
+[harness.err_retire_hidden]
+doc = "A retirement was refused: git hides edits to some files. Placeholders: {id}, {files}, {path}."
+value = "blocked: {id} has files whose edits git hides ({files}). Do now: in {path} run `git update-index --no-skip-worktree --no-assume-unchanged <file>` for each, commit and push any edit, then close it again."
+
+[harness.err_retire_stash]
+doc = "A retirement was refused: a submodule holds a stash. Placeholders: {id}, {files}."
+value = "blocked: a submodule of {id} holds stashed work ({files}). Do now: have its agent apply the stash, commit and push it, drop the stash, then close it again."
+
+[harness.err_retire_sub_unpushed]
+doc = "A retirement was refused: a submodule has a commit that no remote holds. Placeholders: {id}, {files}."
+value = "blocked: a submodule of {id} has commits, branches or tags that are not on a remote ({files}). Do now: push them from that submodule, then close it again."
+
+[harness.err_retire_detached]
+doc = "A retirement was refused: HEAD is detached and its commit is not on a remote. Placeholder: {id}."
+value = "blocked: {id} is on no branch and its commit is not on a remote. Do now: have its agent create a branch there and push it, then close it again."
+
+[harness.err_retire_big]
+doc = "A retirement was refused: there is too much ignored data to save. Placeholders: {id}, {files}."
+value = "blocked: {id} holds more git-ignored data than is saved automatically ({files}). Do now: delete what can be rebuilt and move the rest out of the checkout, then close it again."
+
+[harness.err_retire_save]
+doc = "A retirement was refused: the ignored files could not be saved, or the copy is not the same. Placeholders: {id}, {detail}."
+value = "blocked: the git-ignored files of {id} could not be saved ({detail}), so it is not removed. Do now: fix that and close it again."
+
+[harness.err_retire_changed]
+doc = "A retirement was refused: the checkout changed during the checks. Placeholder: {id}."
+value = "blocked: {id} changed while it was checked. Do now: wait until its agent has finished, then close it again."
+
+[harness.err_retire_aside]
+doc = "A retirement was refused: the submodules could not be moved out of the checkout. Placeholders: {id}, {detail}."
+value = "blocked: the submodules of {id} could not be moved to the save folder ({detail}), so it is not removed. Do now: put the checkout and the home folder on one disk, then close it again."
+
+[workspace.selector_prefixes]
+doc = "Host selectors `--id` accepts besides the id itself; the host resolves them to the id before any check."
+value = ["id:", "path:", "identity:", "name:", "branch:"]
+
+[workspace.err_route]
+doc = "The serving harness closes a workspace through another, guarded command. Placeholders: {verb}, {harness}, {cmd}."
+value = "workspace {verb} does not check a {harness} checkout, so it is refused. Do now: `{cmd}`"
+
+[workspace.background]
+doc = "A close was refused: the engine sees an agent or a background task still at work in the checkout. Placeholders: {id}, {who}."
+value = "blocked: {who} is still at work in {id}. Do now: wait until it has finished, then close it again."
+
+[harness.retire_git_branch]
+doc = "Git arguments that print the checked-out branch; they fail when HEAD is detached."
+value = ["symbolic-ref", "--quiet", "HEAD"]
+
+[harness.retire_git_own_commit]
+doc = "Git arguments that print one commit made in this checkout itself (its own HEAD log); nothing for a checkout nobody committed in."
+value = ["rev-list", "--walk-reflogs", "--max-count=1", "--grep-reflog=^commit", "--grep-reflog=^cherry-pick", "--grep-reflog=^rebase", "HEAD"]
+
+[harness.retire_git_in_default]
+doc = "Git arguments that succeed when HEAD is in the default branch of the remote."
+value = ["merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/HEAD"]
 
 [harness.retire_branch_prefix]
-doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+doc = "Start of the full name of a local branch."
 value = "refs/heads/"
+
+[harness.retire_merged_bin]
+doc = "The code host's CLI that knows the merged pull requests."
+value = "gh"
+
+[harness.retire_merged_args]
+doc = "Arguments that print the head commit of every merged pull request of a branch, one per line. Placeholder: {branch}."
+value = ["pr", "list", "--state", "merged", "--head", "{branch}", "--json", "headRefOid", "--jq", ".[].headRefOid"]
+
+[harness.retire_via_default]
+doc = "How a checkout was proven finished: HEAD is in the default branch."
+value = "default branch"
+
+[harness.retire_via_pr]
+doc = "How a checkout was proven finished: HEAD is the head of a merged pull request."
+value = "merged pull request"
+
+[workspace.orders_verb]
+doc = "The `workspace` verb the close-order job runs: it looks for finished workspaces that pass every close check and orders the Primary to close them."
+value = "orders"
+
+[workspace.orders_op]
+doc = "The op whose checks a finished workspace must pass before its close is ordered (the op that removes it)."
+value = "workspace.archive"
+
+[workspace.orders_state_key_chars]
+doc = "Characters of the project hash that names the close-order state folder of one project."
+value = 16
+min = 8
+max = 64
+
+[workspace.orders_signal]
+doc = "The signal word of a queued close order."
+value = "workspace_close"
+
+[workspace.orders_no_primary]
+doc = "Why a close order was not delivered: no running main session has the project's main checkout as its folder. It is tried again."
+value = "no running Primary session for this project"
+
+[workspace.orders_unclosable]
+doc = "The clean reason of a finished workspace that a close check refuses: no order is given for it."
+value = "close-refused"
+
+[workspace.orders_ms]
+doc = "How often the close-order job looks for finished workspaces on a host that removes checkouts; 0 turns it off. How often one workspace is ordered is devswarm.nag.everyMs."
+value = 600000
+env = "AH_ENGINE_WORKSPACE_ORDERS_MS"
+unit = "ms"
+min = 0
+
+[job.workspace_orders]
+doc = "Order the Primary to close finished, clean workspaces: runs `ah-engine workspace orders --json` as a subprocess. Skipped when no installed host removes checkouts. Off when workspace.orders_ms is 0."
+value = { kind = "engine", action = "workspace_orders", every_key = "workspace.orders_ms", jitter_ms = 0, timeout_ms = 300000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 30000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
+harness/devswarm.toml	10737	bf05fd1ce76b8abfa7b82f12a6087302fe8a0a2f372a4a64d49c05c036b8498e
 # DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
 # engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
 # agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); the lifecycle (archive, delete, wake), read and wake
@@ -1011,6 +1199,8 @@ lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> l
 target = "{id}"
 argv = ["workspace", "archive", "{id}"]               # devswarm_act.argv_archive
 min_version = "2.5.3"                                 # devswarm_act.verbs archive:2.5.3
+# UNVERIFIED: whether hivecontrol deletes the checkout. `workspace archive` therefore never calls it bare: the mesh verb checks for unsaved work.
+route = "~/.anti-hall/ah-engine/bin/ah-engine mesh archive {id}"
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -1108,7 +1298,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	26618	4bc84d71a67c5531e5b12698a444fb5522316c6af2842b5b0c8e17a723bec903
+harness/orca.toml	27266	5a8e9a5829b6e910afc2385ac6432bc0b03d5d4a22b687dc6de35f0e7fe32f5e
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1167,8 +1357,9 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
-# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
-agent_owner_allow = ["devswarm archive"]
+# `devswarm archive` (mesh) keeps its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
+# (harness/retire.rs) refuse whatever would lose work; `worktree rm` itself stays blocked.
+agent_owner_allow = ["devswarm archive", "workspace archive"]
 # Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
 # nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
 # ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
@@ -1188,7 +1379,7 @@ primary_proof = "lineage"
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
-proven_primary_verbs = ["devswarm archive"]
+proven_primary_verbs = ["devswarm archive", "workspace archive"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
@@ -1325,13 +1516,15 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
-# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
-# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
-# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# Removes a finished child checkout, keeping its Git branch, at the request of the owner or the proven Primary. Eligible: same project, agent
+# idle before and after the checks, nothing uncommitted, untracked or hidden, HEAD and every submodule ref on a remote; the board column is
+# never read. Ignored files that cannot be rebuilt are copied to save_dir first, compared, and named in the answer.
+# Never `--force`. Orca 1.4.299 refuses a checkout while <git dir>/modules or a submodule's .git exists (its source, read 2026-12-12), so
+# the checked submodules are moved to the save folder for the call, and moved back when Orca refuses.
 # The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
 argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
-retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives", agents_op = "agent.list" }
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives", save_dir = "~/.anti-hall/orca/saved", agents_op = "agent.list", list_op = "workspace.list", list_rows = "result.worktrees[]", title_field = "displayName", activity_field = "lastActivityAt" }
 timeout_ms = 60000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 

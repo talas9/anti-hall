@@ -192,7 +192,7 @@ fn the_raw_worktree_removal_block_orders_the_engine_close_and_never_asks_the_own
         format!("{:?}", ah_engine::script::run_forced("command", &p, &json!({}), "PreToolUse", &env))
     };
     let v = ask("orca worktree rm --worktree W1");
-    assert!(v.contains("workspace archive") && v.contains("Do now"), "{v}");
+    assert!(v.contains("ah-engine workspace archive --id W1"), "{v}");
     assert!(!v.contains("ask the owner before removing"), "{v}");
     // another destructive verb keeps the generic block
     let t = ask("orca terminal close --terminal x");

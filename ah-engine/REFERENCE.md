@@ -76,7 +76,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `codex-activate` | `` | no | implemented | Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt, scope = the working directory}) that the anti-hall-activate skill leaves after installing the hooks; it changes no real configuration and deleting it is harmless. |
 | `codex-limit-status` | `` | yes | implemented | Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt): the Codex skill anti-hall-context-conserve runs it. Same decision as the limit-conserve-inject hook: the limitConserve.mode setting (on, off, auto), else the OMC usage cache with the threshold, the reset-aware and snapshot-age rules and the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: an unreadable cache is inactive. |
 | `harness` | `<status\|ops\|trust <name>>` | no | implemented | The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the held ops run again (those automatic kinds reach, destructive_read and owner_destructive ops, and identity / role lookups); any later edit re-arms the hold. |
-| `workspace` | `<list\|info\|archive\|unarchive\|ps> [--id <id>] [--json]` | no | implemented | The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level. |
+| `workspace` | `<list\|info\|archive\|unarchive\|ps\|orders> [--id <id>] [--json]` | no | implemented | The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` closes it and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable); both are owner-level, and the Primary of a host that lists `archive` as its own (`[role] proven_primary_verbs`) runs it without asking. `--id` also takes a host selector (`path:<folder>`, workspace.selector_prefixes). `orders` is the job that orders the Primary to close finished workspaces. |
 
 ## Flags
 
@@ -333,6 +333,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_WATCHDOG_TICK_MS` | `daemon.watchdog_tick_ms` | How often the watchdog thread wakes to look at heartbeats. |
 | `AH_ENGINE_WIRE_ACK` | `wire.ack` | 1 = the client asks the daemon for ACK(req)/ACK(res) (retry-safe requests, undelivered verdicts counted, per-phase latency); 0 = the original request/reply exchange, no acks. The client only opts in when the daemon has announced the protocol (wire.caps_file), so an older daemon is never sent an ack-mode request. |
 | `AH_ENGINE_WORKERS` | `daemon.workers` | Worker threads evaluating requests. |
+| `AH_ENGINE_WORKSPACE_ORDERS_MS` | `workspace.orders_ms` | How often the close-order job looks for finished workspaces on a host that removes checkouts; 0 turns it off. How often one workspace is ordered is devswarm.nag.everyMs. |
 | `AH_ENGINE_WRAPPER_DIAG` |  | Test-only: absolute path of a file the thin client appends its diagnostic lines to. Honored only with AH_WRAPPER_TEST=1. Test-only: environment variable naming a file the launcher appends its diagnostic lines to (an absolute path). |
 | `AH_ENGINE_WRITE_MS` | `daemon.write_ms` | Time allowed to write a reply. |
 | `AH_ENGINE_WRITE_QUEUE` | `storage.write_queue` | Writes that may wait for the writer thread; beyond this a write is refused as busy (the client retries, then spools). |
@@ -1629,7 +1630,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.heavy_verbs` | `63 items` |  |  | Effective verbs that are always heavy in the main thread. |
 | `command.home_managed_dirs` | `9 items` |  |  | Directories under the home directory that hold managed tool installs: a script run from there is not work. |
 | `command.home_personal_dirs` | `.local/bin, Library, .claude/plugins` |  |  | Directories under the home directory that hold personal tools: an old script run from there is not work. |
-| `command.hostcmd_entry_msgs` | `1 entries` |  |  | Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file. {cmd} is the matched phrase. |
+| `command.hostcmd_entry_msgs` | `1 entries` |  |  | Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase. |
 | `command.hostcmd_false_values` | `false, 0, no, off, ` |  |  | Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase. |
 | `command.hostcmd_guard` | `host-command-guard` |  |  | The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists). |
 | `command.hostcmd_interrupt_roles` | `` |  |  | The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action. |
@@ -2170,8 +2171,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `schedule.action_args` | `5 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
-| `schedule.actions` | `20 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
+| `schedule.action_args` | `6 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
+| `schedule.actions` | `21 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
 | `schedule.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing. |
 | `schedule.backup_ms` | `0` | `AH_ENGINE_BACKUP_MS` | ms | Interval of the backup job (D27); 0 (the default) turns it off. |
 | `schedule.child_counts_env` | `AH_ENGINE_CHILD_COUNTS` |  |  | Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it. |
@@ -2185,8 +2186,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `schedule.procwatch_ms` | `30000` | `AH_ENGINE_PROCWATCH_MS` | ms | Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off. |
 | `schedule.run_wait_ms` | `5000` |  | ms | How long `schedule run <job>` waits for the run it asked for before answering that it is still running; below daemon.stuck_ms. |
 | `schedule.shadow_report_ms` | `86400000` | `AH_ENGINE_SHADOW_REPORT_MS` | ms | Interval of the daily Node-shadow agreement report job; 0 turns it off. |
-| `schedule.skip_without_work` | `gh_poll, refresh, jev_arrival, auto_rotate` |  |  | Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs. |
-| `schedule.subprocess_actions` | `11 items` |  |  | Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started. |
+| `schedule.skip_without_work` | `gh_poll, refresh, jev_arrival, auto_rotate, workspace_orders` |  |  | Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs. |
+| `schedule.subprocess_actions` | `12 items` |  |  | Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started. |
 | `schedule.telemetry_rollup_ms` | `86400000` | `AH_ENGINE_TELEMETRY_ROLLUP_MS` | ms | Interval of the telemetry rollup job (D78); 0 turns it off. |
 | `schedule.test_sleep_argv` | `sleep, 3600` |  |  | Command the test-only `test_sleep` action runs (accepted only when the test-hooks variable is set), to exercise timeouts. |
 | `schedule.tick_ms` | `1000` | `AH_ENGINE_TICK_MS` | ms | Longest the ticker sleeps between checks; it wakes earlier when a job is due sooner or `schedule run` asks. |
@@ -11754,7 +11755,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.nag_digest_text` | `still open: workspace "{label}" ({id}) is done (merged: {via}), idle {idle}m....` |  |  | Nag text for a workspace that stays done and open. Placeholders as nag_edge_text. |
 | `devswarm_act.nag_done_requires` | `merged` |  |  | What must hold for a workspace to count as done for the nag, all of them: merged (merge proof), pushed (its branch is pushed), validated (a done report bound to HEAD). |
 | `devswarm_act.nag_edge_text` | `workspace "{label}" ({id}) is done (merged: {via}), clean, no unread mail, id...` |  |  | Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}. |
-| `devswarm_act.nag_hint` | `archive it: ah-engine workspace archive --id {id}` |  |  | The one-command archive hint appended to a nag. Placeholder: {id}. |
+| `devswarm_act.nag_hint` | `~/.anti-hall/ah-engine/bin/ah-engine mesh archive {id}` |  |  | The command that closes a DevSwarm workspace, named in a nag: the guarded mesh archive, which refuses unsaved work. Placeholder: {id}. |
+| `devswarm_act.nag_hint_checkout` | `ah-engine workspace archive --id {id}` |  |  | The same on a host whose close removes the checkout (Orca): the engine checks it and saves its ignored files first. Placeholder: {id}. |
 | `devswarm_act.nag_hour_ms` | `3600000` |  |  | The rolling window of the nag hourly cap. |
 | `devswarm_act.nag_ignored_cycles` | `6` |  |  | A workspace nagged this many times at one HEAD and still open is recorded as a mistake signal (the nag was ignored). |
 | `devswarm_act.nag_kind` | `nag` |  |  | The kind word of a nag in the ledger and the logs. |
@@ -16962,16 +16964,22 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
 | `harness.err_resolve` | `refused: {op} could not resolve {arg} from exactly one matching host row` |  |  | A write argument could not be resolved uniquely by a complete read-only lookup. |
+| `harness.err_retire_aside` | `blocked: the submodules of {id} could not be moved to the save folder ({detai...` |  |  | A retirement was refused: the submodules could not be moved out of the checkout. Placeholders: {id}, {detail}. |
+| `harness.err_retire_big` | `blocked: {id} holds more git-ignored data than is saved automatically ({files...` |  |  | A retirement was refused: there is too much ignored data to save. Placeholders: {id}, {files}. |
+| `harness.err_retire_changed` | `blocked: {id} changed while it was checked. Do now: wait until its agent has ...` |  |  | A retirement was refused: the checkout changed during the checks. Placeholder: {id}. |
+| `harness.err_retire_detached` | `blocked: {id} is on no branch and its commit is not on a remote. Do now: have...` |  |  | A retirement was refused: HEAD is detached and its commit is not on a remote. Placeholder: {id}. |
 | `harness.err_retire_dirty` | `blocked: {id} has uncommitted or untracked files ({files}). Do now: have its ...` |  |  | A retirement was refused: the checkout has uncommitted or untracked files. Placeholders: {id}, {files}. |
-| `harness.err_retire_eligibility` | `refused: retirement requires the owner's request, a child checkout, exact ins...` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.err_retire_ignored` | `blocked: {id} holds git-ignored files that cannot be rebuilt ({files}). Do no...` |  |  | A retirement was refused: the checkout holds git-ignored files that cannot be rebuilt. Placeholders: {id}, {files}. |
+| `harness.err_retire_eligibility` | `refused: only the owner or the Primary closes a workspace` |  |  | A retirement was asked for without the owner's or the proven Primary's request. |
+| `harness.err_retire_hidden` | `blocked: {id} has files whose edits git hides ({files}). Do now: in {path} ru...` |  |  | A retirement was refused: git hides edits to some files. Placeholders: {id}, {files}, {path}. |
 | `harness.err_retire_main` | `blocked: {id} is the main checkout (the Primary), which is never removed.` |  |  | A retirement was refused: the target is the main checkout. Placeholder: {id}. |
 | `harness.err_retire_marker` | `retirement marker could not be persisted: {detail}` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.err_retire_project` | `blocked: {id} belongs to another project. Do now: run the removal from a chec...` |  |  | A retirement was refused: the target belongs to another project than the caller. Placeholder: {id}. |
-| `harness.err_retire_submodule` | `blocked: a submodule of {id} holds unsaved files ({files}). Do now: commit an...` |  |  | A retirement was refused: a submodule holds unsaved files. Placeholders: {id}, {files}. |
-| `harness.err_retire_unpushed` | `blocked: {id} has commits that are not on a remote. Do now: push its branch (...` |  |  | A retirement was refused: a commit of the checkout is not on a remote. Placeholder: {id}. |
+| `harness.err_retire_save` | `blocked: the git-ignored files of {id} could not be saved ({detail}), so it i...` |  |  | A retirement was refused: the ignored files could not be saved, or the copy is not the same. Placeholders: {id}, {detail}. |
+| `harness.err_retire_stash` | `blocked: a submodule of {id} holds stashed work ({files}). Do now: have its a...` |  |  | A retirement was refused: a submodule holds a stash. Placeholders: {id}, {files}. |
+| `harness.err_retire_sub_unpushed` | `blocked: a submodule of {id} has commits, branches or tags that are not on a ...` |  |  | A retirement was refused: a submodule has a commit that no remote holds. Placeholders: {id}, {files}. |
+| `harness.err_retire_unpushed` | `blocked: {id} has commits that are not on a remote. Do now: have its agent pu...` |  |  | A retirement was refused: HEAD is a branch commit that no remote branch and no pull request holds. Placeholder: {id}. |
 | `harness.err_retire_unread` | `blocked: could not read {what} of {id}, so it is not removed. Do now: retry i...` |  |  | A retirement was refused because a fact could not be read, so nothing was removed. Placeholders: {id}, {what}. |
-| `harness.err_retire_working` | `blocked: the agent of {id} is working. Do now: wait until it has finished its...` |  |  | A retirement was refused: its agent is working. Placeholder: {id}. |
+| `harness.err_retire_working` | `blocked: the agent of {id} is working or has background work running. Do now:...` |  |  | A retirement was refused: its agent is working. Placeholder: {id}. |
 | `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
 | `harness.err_script_args` | `op {op}: arguments must be an object of text values` |  |  | A check script's op arguments were not an object of text values. Placeholder: {op}. |
@@ -17052,35 +17060,62 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.retire_agent_state_field` | `state` |  |  | Uniform field of an agent list row that holds its state. |
 | `harness.retire_agent_worktree_field` | `worktree_id` |  |  | Uniform field of an agent list row that holds its workspace id. |
 | `harness.retire_agents_arg` | `worktree` |  |  | Argument of the agent list op that names the workspace whose agents are read before a retirement. |
-| `harness.retire_branch_prefix` | `refs/heads/` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_aside_left` | `the submodules of the checkout are in {dir}; move them back before using it (...` |  |  | Told when the host did not finish and the submodules stay out of the checkout. Placeholders: {dir}, {detail}. |
+| `harness.retire_branch_prefix` | `refs/heads/` |  |  | Start of the full name of a local branch. |
 | `harness.retire_busy_states` | `working, blocked, waiting` |  |  | Agent states that count as working: a workspace with such an agent is not removed. |
-| `harness.retire_git_advertised` | `ls-remote, --exit-code, {remote}, {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_advertised` | `ls-remote, {remote}, refs/heads/*, refs/tags/*, refs/pull/*/head, refs/merge-...` |  |  | Git arguments that ask a remote what it holds now: its branches and tags, and the head of every pull or merge request (kept by the host after the branch is deleted). Placeholder: {remote}. |
 | `harness.retire_git_bin` | `git` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_git_cached` | `rev-parse, --verify, @{upstream}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
-| `harness.retire_git_cap_bytes` | `65536` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_branch` | `symbolic-ref, --quiet, HEAD` |  |  | Git arguments that print the checked-out branch; they fail when HEAD is detached. |
+| `harness.retire_git_cap_bytes` | `33554432` |  |  | Most output read from one git probe of a retirement. A longer listing refuses the removal, it is never read in part. |
 | `harness.retire_git_common` | `rev-parse, --path-format=absolute, --git-common-dir` |  |  | Git arguments that print the common git directory of a checkout (two checkouts of one project print the same path). |
+| `harness.retire_git_dir` | `rev-parse, --absolute-git-dir` |  |  | Git arguments that print the git directory of one checkout. |
+| `harness.retire_git_dir_args` | `--git-dir={dir}, --work-tree={dir}` |  |  | Arguments put before a git probe that reads a submodule git directory directly (its checkout may be gone). Placeholder: {dir}. |
+| `harness.retire_git_fetch` | `fetch, --quiet, --no-tags, --no-recurse-submodules, {remote}` |  |  | Git arguments that refresh the mirrored branches of a remote, once, when a commit is not proven to be on it. Placeholder: {remote}. |
+| `harness.retire_git_fetch_timeout_ms` | `120000` |  |  | Longest that fetch may take. |
 | `harness.retire_git_head` | `rev-parse, --verify, HEAD` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_git_head_ref` | `symbolic-ref, --quiet, HEAD` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
-| `harness.retire_git_ignored` | `ls-files, --others, --ignored, --exclude-standard, --` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
-| `harness.retire_git_pushed` | `merge-base, --is-ancestor, HEAD, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_git_remote` | `for-each-ref, --format=%(upstream:remotename) %(upstream:remoteref), {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_hidden` | `ls-files, -v, -z` |  |  | Git arguments that list every tracked file with its flag, NUL separated. `git status` shows nothing for an edit to a file flagged skip-worktree or assume-unchanged. |
+| `harness.retire_git_ignored` | `ls-files, --others, --ignored, --exclude-standard, -z, --` |  |  | Git arguments that list the ignored files of a checkout, NUL separated; the rebuildable directories are excluded after them. |
+| `harness.retire_git_in_default` | `merge-base, --is-ancestor, HEAD, refs/remotes/origin/HEAD` |  |  | Git arguments that succeed when HEAD is in the default branch of the remote. |
+| `harness.retire_git_not` | `--not` |  |  | The git argument that excludes what follows it. |
+| `harness.retire_git_own_commit` | `7 items` |  |  | Git arguments that print one commit made in this checkout itself (its own HEAD log); nothing for a checkout nobody committed in. |
+| `harness.retire_git_reflog_only` | `rev-list, --max-count=1, --reflog, --not, --all` |  |  | Git arguments that print one commit only the reflog still names (an amended or abandoned one). The git data of such a submodule is kept in the save folder. |
+| `harness.retire_git_refs` | `for-each-ref, --format=%(objectname) %(refname)` |  |  | Git arguments that list every ref with its commit. |
+| `harness.retire_git_remotes` | `remote` |  |  | Git arguments that list the remotes. |
 | `harness.retire_git_root` | `rev-parse, --show-toplevel` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_git_status` | `status, --porcelain=v1, --untracked-files=all, --ignore-submodules=none` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_git_submodules` | `submodule, foreach, --quiet, --recursive, git status --porcelain=v1 --untrack...` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
-| `harness.retire_git_timeout_ms` | `5000` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_git_upstream` | `rev-parse, --symbolic-full-name, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_scrub` | `7 items` |  |  | Environment variables (by name prefix) removed from the git probes of a retirement, so an exported repository never stands in for the checkout. |
+| `harness.retire_git_shallow` | `rev-parse, --path-format=absolute, --git-path, shallow` |  |  | Git arguments that print the path of the file listing the cut-off commits of a shallow clone. They came from the remote. |
+| `harness.retire_git_status` | `status, --porcelain=v1, --untracked-files=all, --ignore-submodules=none` |  |  | Git arguments that list uncommitted and untracked files of a checkout (or of one of its submodules). |
+| `harness.retire_git_submodules` | `submodule, foreach, --quiet, --recursive, printf "%s\0" "$displaypath"` |  |  | Git arguments that print the path of every checked-out submodule, nested ones included, NUL separated. |
+| `harness.retire_git_timeout_ms` | `30000` |  |  | Longest one read-only git probe of a retirement may take (a fetch has its own limit). |
+| `harness.retire_git_unpushed` | `rev-list` |  |  | Git arguments that list the commits reachable from the local tips and not from any commit the remote holds; the tips follow, then the remote commits behind `harness.retire_git_not`. |
+| `harness.retire_hidden_tag` | `S` |  |  | The `git ls-files -v` tag of a skip-worktree file. A lowercase tag is an assume-unchanged file. |
 | `harness.retire_id_arg` | `id` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_in_doubt` | `in_doubt` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_local_remote` | `.` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_kept_modules` | `kept the git data of its submodules in {dir}: it holds commits that no branch...` |  |  | Told after a removal that kept the git data of a submodule, because an abandoned commit exists only there. Placeholder: {dir}. |
 | `harness.retire_marker_suffix` | `.jsonl` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_merged_args` | `10 items` |  |  | Arguments that print the head commit of every merged pull request of a branch, one per line. Placeholder: {branch}. |
+| `harness.retire_merged_bin` | `gh` |  |  | The code host's CLI that knows the merged pull requests. |
+| `harness.retire_module_marks` | `HEAD, objects` |  |  | Entries that make a directory a git directory. |
+| `harness.retire_modules_dir` | `modules` |  |  | Directory inside the git directory of a checkout that holds the git data of its submodules. While it exists, git and the host refuse the removal without `--force`. |
 | `harness.retire_name_max` | `8` |  |  | Most file names a retirement refusal lists (the rest are counted). |
 | `harness.retire_name_more` | ` (and {n} more)` |  |  | Appended to a retirement refusal list that was cut. Placeholder: {n}. |
 | `harness.retire_pending` | `pending` |  |  | Destructive retirement configuration and audit vocabulary. |
-| `harness.retire_regenerable_ignored` | `7 items` |  |  | Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal. |
+| `harness.retire_regenerable_ignored` | `12 items` |  |  | Ignored directories of build output that can be rebuilt: they are not saved and do not keep a checkout (excluded at any depth by `harness.retire_regenerable_pathspec`). Every other ignored file is saved first. |
 | `harness.retire_regenerable_pathspec` | `:(exclude,glob)**/{name}/**` |  |  | The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name). |
-| `harness.retire_remote_prefix` | `refs/remotes/` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_removed` | `removed` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_save_aside` | `submodules` |  |  | Directory of a save folder that holds the submodules moved out of the checkout while the host removes it. |
+| `harness.retire_save_files` | `files` |  |  | Directory of a save folder that holds the saved ignored files, at their own paths. |
+| `harness.retire_save_key_chars` | `12` |  |  | Characters of the instance hash in a save folder name. |
+| `harness.retire_save_max_bytes` | `2147483648` |  | bytes | Most bytes of ignored files saved for one checkout; more refuse the removal. |
+| `harness.retire_save_max_files` | `50000` |  |  | Most ignored files saved for one checkout; more refuse the removal. |
+| `harness.retire_save_name` | `{name}-{key}-{at}` |  |  | Name of a save folder. Placeholders: {name} the checkout folder, {key} the start of the instance hash, {at} the time. |
+| `harness.retire_saved` | `saved {n} git-ignored files to {dir} (readable by you only)` |  |  | Told after a removal that saved files. Placeholders: {n} how many, {dir} the save folder. |
+| `harness.retire_stash_ref` | `refs/stash` |  |  | The ref that holds stashed work. |
+| `harness.retire_tracking_prefix` | `refs/remotes/` |  |  | Start of the refs that mirror a remote: they hold no local work. |
+| `harness.retire_via_default` | `default branch` |  |  | How a checkout was proven finished: HEAD is in the default branch. |
+| `harness.retire_via_pr` | `merged pull request` |  |  | How a checkout was proven finished: HEAD is the head of a merged pull request. |
 | `harness.retire_what_agents` | `whether its agent is working` |  |  | What could not be read (retirement refusal): the agent list. |
+| `harness.retire_what_cwd` | `which project this command was run from` |  |  | What could not be read (retirement refusal): the folder the command was run in. |
 | `harness.retire_what_git` | `the git state of its checkout` |  |  | What could not be read (retirement refusal): the git state of the checkout. |
 | `harness.retire_what_identity` | `its instance identity` |  |  | What could not be read (retirement refusal): the instance identity. |
 | `harness.retire_what_marker` | `the audit marker directory` |  |  | What could not be read (retirement refusal): the audit marker directory. |
@@ -17115,16 +17150,31 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.word_none` | `none` |  |  | The harness.active word for no harness. |
 | `harness.word_ok` | `ok` |  |  | The outcome word of an op that succeeded. |
 
+### harness.toml / job
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `job.workspace_orders` | `11 entries` |  |  | Order the Primary to close finished, clean workspaces: runs `ah-engine workspace orders --json` as a subprocess. Skipped when no installed host removes checkouts. Off when workspace.orders_ms is 0. |
+
 ### harness.toml / workspace
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `workspace.background` | `blocked: {who} is still at work in {id}. Do now: wait until it has finished, ...` |  |  | A close was refused: the engine sees an agent or a background task still at work in the checkout. Placeholders: {id}, {who}. |
 | `workspace.done` | `workspace {verb}: done ({harness})` |  |  | The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}. |
 | `workspace.err_missing_id` | `workspace {verb} needs {flag} <id>` |  |  | A verb that needs a workspace id got none. Placeholders: {verb}, {flag}. |
+| `workspace.err_route` | `workspace {verb} does not check a {harness} checkout, so it is refused. Do no...` |  |  | The serving harness closes a workspace through another, guarded command. Placeholders: {verb}, {harness}, {cmd}. |
 | `workspace.err_unavailable` | `workspace {verb} is unavailable on {harness}: {detail}` |  |  | The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}. |
 | `workspace.guard_op` | `workspace.info` |  |  | The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role. |
 | `workspace.id_flag` | `--id` |  |  | The flag that names the workspace. |
 | `workspace.id_verbs` | `info, archive, unarchive` |  |  | The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one). |
+| `workspace.orders_ms` | `600000` | `AH_ENGINE_WORKSPACE_ORDERS_MS` | ms | How often the close-order job looks for finished workspaces on a host that removes checkouts; 0 turns it off. How often one workspace is ordered is devswarm.nag.everyMs. |
+| `workspace.orders_no_primary` | `no running Primary session for this project` |  |  | Why a close order was not delivered: no running main session has the project's main checkout as its folder. It is tried again. |
+| `workspace.orders_op` | `workspace.archive` |  |  | The op whose checks a finished workspace must pass before its close is ordered (the op that removes it). |
+| `workspace.orders_signal` | `workspace_close` |  |  | The signal word of a queued close order. |
+| `workspace.orders_state_key_chars` | `16` |  |  | Characters of the project hash that names the close-order state folder of one project. |
+| `workspace.orders_unclosable` | `close-refused` |  |  | The clean reason of a finished workspace that a close check refuses: no order is given for it. |
+| `workspace.orders_verb` | `orders` |  |  | The `workspace` verb the close-order job runs: it looks for finished workspaces that pass every close check and orders the Primary to close them. |
 | `workspace.owner_verbs` | `archive, unarchive` |  |  | The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only). |
 | `workspace.refuse_lookup` | `refused: could not confirm {id} is a child workspace: {detail}` |  |  | The target workspace lookup failed before a write. Placeholders: {id}, {detail}. |
 | `workspace.refuse_primary` | `refused: {id} is a Primary workspace; a Primary is never archived` |  |  | The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}. |
@@ -17132,6 +17182,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workspace.refuse_unresolved` | `refused: could not confirm {id} is a child workspace (lookup unresolved)` |  |  | The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}. |
 | `workspace.row_key` | `id` |  |  | A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON. |
 | `workspace.row_line` | `{id}  {lifecycle}  {branch}  {title}` |  |  | One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}. |
+| `workspace.selector_prefixes` | `id:, path:, identity:, name:, branch:` |  |  | Host selectors `--id` accepts besides the id itself; the host resolves them to the id before any check. |
 | `workspace.usage` | `usage: ah-engine workspace <list\|info\|archive\|unarchive\|ps> [--id <id>] [--json]` |  |  | The usage line of `workspace`. |
 | `workspace.verbs` | `5 entries` |  |  | The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file). |
 
@@ -17149,6 +17200,20 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
+
+### harness.toml / harness
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `harness.err_retire_ignored` | `blocked: {id} holds git-ignored files that cannot be rebuilt ({files}). Do no...` |  |  | A retirement was refused: the checkout holds git-ignored files that cannot be rebuilt. Placeholders: {id}, {files}. |
+| `harness.err_retire_submodule` | `blocked: a submodule of {id} holds unsaved files ({files}). Do now: commit an...` |  |  | A retirement was refused: a submodule holds unsaved files. Placeholders: {id}, {files}. |
+| `harness.retire_git_cached` | `rev-parse, --verify, @{upstream}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_head_ref` | `symbolic-ref, --quiet, HEAD` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_pushed` | `merge-base, --is-ancestor, HEAD, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_git_remote` | `for-each-ref, --format=%(upstream:remotename) %(upstream:remoteref), {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_upstream` | `rev-parse, --symbolic-full-name, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_local_remote` | `.` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_remote_prefix` | `refs/remotes/` |  |  | Destructive retirement configuration and audit vocabulary. |
 
 ## Messages
 

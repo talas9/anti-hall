@@ -1642,7 +1642,7 @@ doc = "Runtime-cap notices given to a child workspace session, by tier (warn, ha
 value = { kind = "counter", unit = "fires", labels = ["tier"] }
 |AH-END
 |AH-ENTRY-0
-devswarm_act.toml	33035	6265b931c7174b7f2769f1f7707c53d7b171c35abba2fe5ca8b00c004c07237f
+devswarm_act.toml	33333	c8d6aef93102b28d21e8722ca84280512288d0476624053f1da38d639e71ed9f
 # ah-engine shipped defaults for the DevSwarm action layer (src/dsact): the engine runs the hivecontrol actions Node used to run
 # (auto-archive, poke/escalate, on-demand archive/create/merge, owner-approved delete). Format: see the header of engine.toml.
 # The decision logic is the plugin script engine/logic/devswarm-act.js; the values below are Node's own (cited per key).
@@ -2185,8 +2185,12 @@ doc = "Nag messages waiting for the Primary's next prompt (the realtime advisory
 value = "dsact.nag.pending"
 
 [devswarm_act.nag_hint]
-doc = "The one-command archive hint appended to a nag. Placeholder: {id}."
-value = "archive it: ah-engine workspace archive --id {id}"
+doc = "The command that closes a DevSwarm workspace, named in a nag: the guarded mesh archive, which refuses unsaved work. Placeholder: {id}."
+value = "~/.anti-hall/ah-engine/bin/ah-engine mesh archive {id}"
+
+[devswarm_act.nag_hint_checkout]
+doc = "The same on a host whose close removes the checkout (Orca): the engine checks it and saves its ignored files first. Placeholder: {id}."
+value = "ah-engine workspace archive --id {id}"
 
 [devswarm_act.nag_edge_text]
 doc = "Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}."

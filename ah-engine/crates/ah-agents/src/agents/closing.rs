@@ -159,7 +159,7 @@ fn orders(env: &Env, vars: &EnvMap, h: &Harness, policy: &Retire) -> Vec<Value> 
     for (project, (main, rows)) in projects {
         let Some(main) = main else { continue };
         let key: String = load::sha256_hex(project.as_bytes()).chars().take(defaults::num("workspace.orders_state_key_chars") as usize).collect();
-        let dir = state.join(&h.file.harness.state_subdir).join(key);
+        let dir = state.join(h.file.harness.state_subdir.as_deref().unwrap_or(&h.name)).join(key);
         if std::fs::create_dir_all(&dir).is_err() {
             continue;
         }
