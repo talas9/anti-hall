@@ -91,13 +91,28 @@ fn assert_previous_install_intact(l: &Lab) {
 
 /// The first `[key]` table of `file` removed, from the edited and the pristine copy alike: a plugin of an older release.
 pub(crate) fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
+    drop_keys_everywhere(l, &[(file, key)]);
+}
+
+/// [`drop_key_everywhere`] for several `(file, key)` pairs: every text is read before the pristine bundles are removed (they are gone
+/// after the first removal).
+pub(crate) fn drop_keys_everywhere(l: &Lab, pairs: &[(&str, &str)]) {
+    let mut files: Vec<(&str, &str, String)> = Vec::new();
     for d in ["engine/defaults", "engine/defaults.pristine"] {
-        let p = l.root.join(d).join(file);
-        let text = crate::common::defaults_text(&l.root, d, file);
-        let head = format!("[{key}]");
-        let start = text.find(&head).unwrap_or_else(|| panic!("{key} not in {file}"));
-        let end = text[start + head.len()..].find("\n[").map_or(text.len(), |i| start + head.len() + i + 1);
-        std::fs::write(&p, format!("{}{}", &text[..start], &text[end..])).unwrap();
+        for (file, _) in pairs {
+            if !files.iter().any(|(fd, ff, _)| fd == &d && ff == file) {
+                files.push((d, file, crate::common::defaults_text(&l.root, d, file)));
+            }
+        }
+    }
+    for (d, file, text) in &mut files {
+        for (_, key) in pairs.iter().filter(|(f, _)| f == file) {
+            let head = format!("[{key}]");
+            let start = text.find(&head).unwrap_or_else(|| panic!("{key} not in {file}"));
+            let end = text[start + head.len()..].find("\n[").map_or(text.len(), |i| start + head.len() + i + 1);
+            *text = format!("{}{}", &text[..start], &text[end..]);
+        }
+        std::fs::write(l.root.join(*d).join(file), text.as_str()).unwrap();
     }
     crate::common::remove_pristine_bundles(&l.root);
 }

@@ -550,6 +550,16 @@ pub fn is_cache_snapshot() -> bool {
 /// heal. [`generation`] moves on both swaps, so every derived cache (the harness registry, compiled tables) rebuilds for each one.
 /// The previous snapshot is restored even when `f` panics. On a load error nothing changes and the error is returned.
 pub fn with_root<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
+    swap_root(load::load_from(root, lkg_base, None)?, f)
+}
+
+/// [`with_root`] for a plugin older than this build: the keys only a newer release carries are not required of it (a read of one
+/// still aborts the process). For the role gate's read of the INSTALLED plugin when a strict load of it failed with `missing_key`.
+pub fn with_root_older<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
+    swap_root(load::load_older(root, lkg_base)?, f)
+}
+
+fn swap_root<T>(data: load::Data, f: impl FnOnce() -> T) -> Result<T, DefaultsError> {
     struct Restore(Option<Arc<Backend>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -558,7 +568,6 @@ pub fn with_root<T>(root: &Path, lkg_base: Option<&Path>, f: impl FnOnce() -> T)
             GENERATION.fetch_add(1, Ordering::SeqCst);
         }
     }
-    let data = load::load_from(root, lkg_base, None)?;
     let restore = {
         let _w = CUR_W.lock().unwrap_or_else(|e| e.into_inner());
         let prev = CUR.swap(Some(Arc::new(Backend::Full(data))));

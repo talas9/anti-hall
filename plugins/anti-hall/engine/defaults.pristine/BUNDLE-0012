@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-messages.toml	103381	c08bb818eb91f5ef016db5830d248e6fa923c93393f9468dd21faed359e11047
+messages.toml	104364	034ea0bee0ce4457302e9e34a0cfbb96ae9a4ae51d61b061a9335200ec09c6d4
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -1123,12 +1123,24 @@ doc = "Placeholders: {asset}, {repo}. Three lines: what failed, what is installe
 value = "the GitHub build attestation check failed for {asset} (repo {repo}; the gh output is above)\n{unchanged}; the download was discarded\ndo not install this build; run gh attestation verify yourself against the release asset, and report it at https://github.com/{repo}/issues if it fails there too"
 
 [msg.updater_attest_no_gh]
-doc = "gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}."
-value = "WARNING attestation NOT checked for {asset}: gh is not installed. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Install gh and run `gh auth login` to check it."
+doc = "gh is not installed."
+value = "attestation: skipped, gh is not installed (install gh to verify the GitHub build attestation)"
 
 [msg.updater_attest_not_logged_in]
-doc = "gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}."
+doc = "gh is not logged in."
+value = "attestation: skipped, gh is not logged in (gh auth login enables it)"
+
+[msg.updater_attest_unchecked_no_gh]
+doc = "gh is not installed, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_no_gh instead."
+value = "WARNING attestation NOT checked for {asset}: gh is not installed. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Install gh and run `gh auth login` to check it."
+
+[msg.updater_attest_unchecked_not_logged_in]
+doc = "gh is not logged in, so the GitHub build attestation of the download could not be checked. Printed on stderr and in the log. Placeholder: {asset}. A launcher older than this key prints msg.updater_attest_not_logged_in instead."
 value = "WARNING attestation NOT checked for {asset}: gh is not logged in. Only the sha256 from the release's SHA256SUMS (and the plugin's lock when it pins this version) was checked, which proves the file matches that release, not that this repository's CI built it. Run `gh auth login` to check it."
+
+[msg.role_gate_installed_unreadable]
+doc = "Refusal of the command line's role gate when the installed plugin lacks a setting this engine reads and could not be read as an older release either: the call is judged on no other plugin's files, so it is refused. An update run from the owner's own terminal repairs it."
+value = "anti-hall engine: the installed plugin could not be read, so this call is refused instead of being judged on another plugin's files. Run the update from the owner's own terminal."
 
 [msg.updater_attest_required]
 doc = "updater.require_attestation is on and the attestation could not be checked. Placeholders: {asset}, {repo}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line."

@@ -5,13 +5,36 @@
 //! older release it is, and the tree's settings exist only inside the install (#1282): the role gate, the Primary proof and the
 //! owner-force grant check read the INSTALLED plugin alone, so a tree a caller names never changes who counts as owner or Primary.
 //! Every run uses its own scratch HOME, state directory and plugin roots (never the real ones, never a live engine).
-use super::deploy_defaults_gate::{Lab, drop_key_everywhere, lab};
+use super::deploy_defaults_gate::{Lab, drop_keys_everywhere, lab};
 use std::path::{Path, PathBuf};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
 /// The key the previous release did not have (the one the real deploy stopped on).
 const NEW_KEY: (&str, &str) = ("cm_workers.toml", "cm.env_worker");
+
+/// Every setting this release adds on top of the previous one (the keys a plugin of the previous release lacks).
+const ADDED: [(&str, &str); 19] = [
+    ("engine.toml", "updater.fetch_exit_http"),
+    ("engine.toml", "updater.fetch_exit_offline"),
+    ("engine.toml", "updater.fetch_exit_usage"),
+    ("engine.toml", "updater.list_max_pages"),
+    ("engine.toml", "updater.rate_limit_core_path"),
+    ("engine.toml", "updater.rate_limit_remaining_field"),
+    ("engine.toml", "updater.rate_limit_reset_field"),
+    ("engine.toml", "updater.rate_limit_url"),
+    ("engine.toml", "updater.releases_page_param"),
+    ("engine.toml", "updater.require_attestation"),
+    ("engine.toml", "updater.wget_cmd_limited"),
+    ("messages.toml", "msg.updater_attest_required"),
+    ("messages.toml", "msg.updater_attest_unchecked_no_gh"),
+    ("messages.toml", "msg.updater_attest_unchecked_not_logged_in"),
+    ("messages.toml", "msg.updater_offline"),
+    ("messages.toml", "msg.updater_rate_limit_reset"),
+    ("messages.toml", "msg.updater_rate_limited"),
+    ("messages.toml", "msg.role_gate_installed_unreadable"),
+    NEW_KEY,
+];
 
 struct Rig {
     /// The installed plugin: the shipped defaults of the previous release (no [`NEW_KEY`]), named by the install record and the host's hooks.
@@ -21,8 +44,13 @@ struct Rig {
 }
 
 fn rig(tag: &str) -> Rig {
+    rig_without(tag, &[NEW_KEY])
+}
+
+/// [`rig`] whose installed plugin lacks each of `dropped`.
+fn rig_without(tag: &str, dropped: &[(&str, &str)]) -> Rig {
     let (installed, tree) = (lab(&format!("{tag}-installed")), lab(&format!("{tag}-tree")));
-    drop_key_everywhere(&installed, NEW_KEY.0, NEW_KEY.1);
+    drop_keys_everywhere(&installed, dropped);
     std::fs::create_dir_all(&installed.state).unwrap();
     let record = serde_json::json!({
         ah_engine::bootstrap::INSTALL_ROOT_FIELD: installed.root.display().to_string(),
@@ -122,4 +150,43 @@ fn a_hostile_tree_cannot_change_who_may_run_the_install() {
         assert_eq!(code, 77, "owner force lifted the refusal with {}: {err}", tree.display());
         assert_eq!(record(&r), before, "the install record changed under a refused call");
     }
+}
+
+/// The owner's forced update against an installed plugin that lacks EVERY setting this release adds: no call of it reads one before
+/// the install switches to the tree's settings (the run is not stopped on a missing key), as the owner at a terminal and as a
+/// workspace child whose forced call finds no grant.
+#[test]
+fn a_forced_update_never_stops_on_a_setting_the_installed_plugin_lacks() {
+    let r = rig_without("older-all", &ADDED);
+    let (code, out, err) = update(&r, &r.tree.root, &["--owner-force"], &[]);
+    assert!(!err.contains("missing_key") && !out.contains("missing_key"), "stopped on a missing key: {out} {err}");
+    assert_eq!(code, 0, "stdout: {out}\nstderr: {err}");
+    let (code, out, err) = update(&r, &r.tree.root, &["--owner-force"], &CHILD);
+    assert!(!err.contains("missing_key") && !out.contains("missing_key"), "stopped on a missing key: {out} {err}");
+    assert_eq!(code, 77, "a child's forced call with no grant is refused by the role gate, not by a missing key: {out} {err}");
+}
+
+/// The role gate reads the INSTALLED plugin even when it lacks a key this engine needs: a plugin-root variable naming a tree the
+/// caller chose never becomes the judge. The control: were that tree the installed plugin, its own matrix would let the child in.
+#[test]
+fn an_older_installed_plugin_is_not_replaced_by_a_hostile_root_variable_at_the_role_gate() {
+    let r = rig("older-var");
+    let evil = hostile_tree("older-var-tree");
+    let evil_s = evil.display().to_string();
+    let before = record(&r);
+    let (code, out, err) = update(&r, &evil, &[], &[CHILD[0], CHILD[1], ("AH_ENGINE_PLUGIN_ROOT", evil_s.as_str())]);
+    assert_eq!(code, 77, "the installed plugin's matrix must refuse the child, not the named tree's: {out} {err}");
+    assert!(!out.contains("\"dry_run\":true"), "{out}");
+    assert_eq!(record(&r), before, "the install record changed under a refused call");
+    // control: with the hostile tree recorded as the installed plugin its own matrix applies, so the call is not refused (77)
+    let l = &r.installed;
+    let record_file = l.state.join(ah_engine::bootstrap::INSTALL_FILE);
+    let rec = serde_json::json!({
+        ah_engine::bootstrap::INSTALL_ROOT_FIELD: evil_s,
+        ah_engine::bootstrap::INSTALL_MANIFEST_FIELD: ah_engine::bootstrap::manifest_pin(&evil),
+    });
+    std::fs::write(&record_file, rec.to_string()).unwrap();
+    crate::common::host_hooks(&l.top.join("home"), &evil);
+    let (code, out, err) = update(&r, &evil, &[], &[CHILD[0], CHILD[1], ("AH_ENGINE_PLUGIN_ROOT", evil_s.as_str())]);
+    assert_ne!(code, 77, "control: the recorded tree's own matrix lets the child run the verb: {out} {err}");
 }
