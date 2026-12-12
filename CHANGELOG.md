@@ -6,6 +6,15 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased
+
+### Leads split independent work first
+
+- The orchestration text now says: with two or more independent pieces, write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message. Work that shares files or a build lock stays in sequence; a small job stays whole. Claude and Codex, skill and session-start digest.
+- The text no longer sends 3+ parallel spawns to a Workflow (the Workflow tool refuses unless asked); parallel spawns are plain Agent calls in one message.
+- The `underparallel` reminder is now an order ("Do now: write the split ...") instead of advice.
+- The `underparallel` reminder now counts only running background jobs as work in progress; an armed Monitor or cron no longer silences it. The rule digest tells a Primary never to brief a lead to use one worker for independent pieces, and its byte budget is 1650.
+
 ## 0.314.0
 
 Ships engine 0.3.57 and hook client `ah-hook` 0.3.3 (dashboard 0.2.0 is unchanged).

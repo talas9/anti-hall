@@ -176,7 +176,13 @@ pub fn load_all(env: &Env, a: &Agent) -> Vec<Task> {
 /// A background job the session started and has not seen end (within `bg_bash_ms`), or an armed Monitor, cron or wakeup: something is
 /// running or will wake the session, so waiting is not negligence.
 pub fn covered(a: &Agent, now: u64) -> bool {
-    a.bg_ids.values().any(|t| age_within(now, *t, lim("bg_bash_ms"))) || a.armed_until > now
+    running_jobs(a, now) || a.armed_until > now
+}
+
+/// A background job the session started and has not seen end. An armed Monitor, cron or wakeup is not counted: it only wakes the
+/// session, it is no work in progress (the underparallel signal reads this, T-385).
+pub fn running_jobs(a: &Agent, now: u64) -> bool {
+    a.bg_ids.values().any(|t| age_within(now, *t, lim("bg_bash_ms")))
 }
 
 fn owner_live(st: &State, a: &Agent, owner: &str) -> bool {

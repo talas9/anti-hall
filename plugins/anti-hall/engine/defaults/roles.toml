@@ -114,7 +114,7 @@ value = { main = 2800, sub = 9000, rules = 40000 }
 
 [roles.digest_budget]
 doc = "Size limit of the rule digest in bytes (the essentials injected at session start and after compaction). A test fails when the generated digest is over it."
-value = 1400
+value = 1650
 min = 200
 unit = "bytes"
 
