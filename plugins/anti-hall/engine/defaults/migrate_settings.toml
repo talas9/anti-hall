@@ -32,6 +32,7 @@ value = [
   "{\"section\":\"guards\",\"key\":\"usageAdvisoryOnChangeRepeatS\",\"env\":\"ANTIHALL_USAGE_ADVISORY_ON_CHANGE_REPEAT_S\",\"default\":7200,\"min\":0,\"type\":\"number\"}",
   "{\"section\":\"guards\",\"key\":\"handoverGateOnChange\",\"env\":\"ANTIHALL_HANDOVER_GATE_ON_CHANGE\",\"default\":true,\"type\":\"boolean\"}",
   "{\"section\":\"guards\",\"key\":\"workspaceNoReuse\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_WORKSPACE_NO_REUSE\"}",
+  "{\"section\":\"guards\",\"key\":\"chainOfCommand\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_CHAIN_OF_COMMAND\"}",
   "{\"section\":\"guards\",\"key\":\"handoverGateOnChangeRepeatS\",\"env\":\"ANTIHALL_HANDOVER_GATE_ON_CHANGE_REPEAT_S\",\"default\":1800,\"min\":0,\"type\":\"number\"}",
   "{\"section\":\"guards\",\"key\":\"pairAdvisoryOnChange\",\"env\":\"ANTIHALL_PAIR_ADVISORY_ON_CHANGE\",\"default\":true,\"type\":\"boolean\"}",
   "{\"section\":\"guards\",\"key\":\"pairAdvisoryOnChangeRepeatS\",\"env\":\"ANTIHALL_PAIR_ADVISORY_ON_CHANGE_REPEAT_S\",\"default\":7200,\"min\":0,\"type\":\"number\"}",

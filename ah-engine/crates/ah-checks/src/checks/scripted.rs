@@ -252,6 +252,10 @@ pub static FRESH_PRETOOL: Scripted = Scripted::new("fresh-pretool", "ctxbudget.s
 /// done and merged (or archived); fails open on any doubt.
 pub static WORKSPACE_REUSE_GUARD: Scripted = Scripted::new("workspace-reuse-guard", "workspace_reuse.summary");
 
+/// `chain-of-command-guard` (PreToolUse on Bash and the file-edit tools; Claude and Codex; engine-only; GH #1449): refuses a new workspace for a live lane's own
+/// job (naming its lead) and holds the Primary's edits inside a live lane's checkout; fails open on any doubt.
+pub static CHAIN_OF_COMMAND_GUARD: Scripted = Scripted::new("chain-of-command-guard", "chain_of_command.summary");
+
 /// `auto-handover` (UserPromptSubmit).
 pub static AUTO_HANDOVER: Scripted = Scripted::new("auto-handover", "ctxbudget.summary_auto_handover");
 

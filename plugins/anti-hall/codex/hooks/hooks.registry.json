@@ -126,6 +126,17 @@
         ]
       },
       {
+        "matcher": "apply_patch|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" ] && exec \"$HOME/.anti-hall/ah-engine/bin/ah-hook\" PreToolUse --host codex || exec sh \"${PLUGIN_ROOT}/hooks/install.sh\" PreToolUse --host codex",
+            "timeout": 10,
+            "id": "chain-of-command-guard"
+          }
+        ]
+      },
+      {
         "matcher": "^(?:collaboration)?spawn_agent$",
         "hooks": [
           {

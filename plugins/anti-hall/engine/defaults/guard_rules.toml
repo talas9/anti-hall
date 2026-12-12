@@ -153,6 +153,8 @@ value = [
   { id = "devswarm_comms.main", setting = "", tier = "skill", source = "devswarm_comms.msg_main_what" },
   { id = "devswarm_comms.block", setting = "", tier = "skill", source = "devswarm_comms.msg_block_what" },
   { id = "workspace_reuse.block", setting = "guards.workspaceNoReuse", tier = "skill", source = "workspace_reuse.msg_block_what" },
+  { id = "chain_of_command.spawn", setting = "guards.chainOfCommand", tier = "skill", source = "chain_of_command.msg_spawn_what" },
+  { id = "chain_of_command.edit", setting = "guards.chainOfCommand", tier = "skill", source = "chain_of_command.msg_edit_what" },
   { id = "devswarm_comms.ok", setting = "", tier = "skill", source = "devswarm_comms.msg_ok_what" },
   { id = "swarm_guard.rate", setting = "", tier = "skill", source = "swarm_guard.msg_rate_what" },
   { id = "swarm_guard.shared", setting = "", tier = "skill", source = "swarm_guard.msg_shared_what" },

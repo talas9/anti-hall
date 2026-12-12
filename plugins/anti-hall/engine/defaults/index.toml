@@ -54,6 +54,7 @@ files = [
     "pair_rule.toml",
     "push_cadence.toml",
     "workspace_reuse.toml",
+    "chain_of_command.toml",
     "advisory.toml",
     "inference.toml",
     "devswarm_role.toml",
