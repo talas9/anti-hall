@@ -11,6 +11,7 @@ spawn_usage.setting	- At the usage-limit cap start no agents: finish running wor
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
 	- 2+ independent pieces: write the split (files, order), then launch them together in one message; never brief a lead to use one worker for them; shared files or a build lock: in sequence; small job: whole.
+	- Review once, before the push; then recheck only what was fixed. Give each new worker the file map, changes and test results. Finish before starting: a new lane only with room to check and merge its work. Send reviews, investigations and well-defined fixes to Codex while its weekly limit has room.
 	- Write files with the edit tools, never a Bash heredoc.
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --

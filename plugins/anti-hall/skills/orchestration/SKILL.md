@@ -167,6 +167,7 @@ isolated, fire-and-collect work.
   sequence; a small job stays whole (each extra agent costs tokens). A brief that says "be lean"
   limits how many agents, not whether independent pieces run together: when it allows two or
   more, run them together. A review or push seat waits for the work it checks, by nature.
+- **Deliver in order.** Review once, before the push; after that recheck only what was fixed. Give each new worker what is already known: the file map, the changes and the test results. Finish before starting: open a new lane only when there is room to check and merge its work.
 - **Partition before you parallelize.** Write down which files/dirs each agent owns;
   overlapping ownership is the #1 cause of clobbered work.
 - **Don't fan out beyond the work.** A 3-file change doesn't need 10 agents. Scale the
@@ -211,7 +212,7 @@ spots). Good splits:
 - Review/debate: spread the seats across models (this is exactly the
   `../MODEL-POLICY.md` trio roster — Opus Reviewer + Opus Auditor + Codex Critic).
 - A second opinion on a hard diagnosis: ask both, compare.
-Balance by load (don't pile everything on one pool) and by fit. If the fact is
+Send reviews, investigations and well-defined fixes to Codex while its weekly limit has room (check the live limit; no fixed percentage). Balance by load and by fit. If the fact is
 missing/stale, fall back to the live probe in `../MODEL-POLICY.md`; if Codex is
 unavailable, fall back to Claude-only (divergent personas for adversarial roles).
 
