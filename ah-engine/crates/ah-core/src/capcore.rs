@@ -818,6 +818,25 @@ pub fn capacity_tail_ok(cfg: &defaults::V, tail: &str) -> bool {
     !pat.is_empty() && regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(tail))
 }
 
+thread_local! {
+    /// Set by the client while its last call was skipped because the daemon is paused by the crash-loop latch: (how long until the
+    /// cooldown ends and the engine is tried again, how long until the hold itself lifts). A hold made then says so
+    /// ([`capacity_held`]) instead of blaming load. None otherwise.
+    static CRASHLOOP_LEFT: std::cell::Cell<Option<(std::time::Duration, std::time::Duration)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The client's last call was (`Some((cooldown left, hold left))`) or was not (`None`) skipped under the crash-loop latch: the next
+/// [`capacity_held`] on this thread words its hold accordingly.
+pub fn set_crashloop_hold(left: Option<(std::time::Duration, std::time::Duration)>) {
+    CRASHLOOP_LEFT.with(|c| c.set(left));
+}
+
+/// Whether the client's last call was skipped under the crash-loop latch ([`set_crashloop_hold`]). The pause holds risky calls whatever
+/// `dispatch.failure_mode` says for `capacity`: that setting is for load, and `closed` there must not let more through.
+pub fn crashloop_paused() -> bool {
+    CRASHLOOP_LEFT.with(|c| c.get().is_some())
+}
+
 /// The answer for a guard call no check could decide for lack of capacity: held (exit 2, `dispatch.msg_capacity_hold`, a reason and a
 /// retry hint) when [`capacity_hold`] puts it in a hold class, else `None` (it passes).
 pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
@@ -840,8 +859,16 @@ pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
     note(Note::Abandoned("dispatch:capacity_hold", &format!("{event}: {rule}")));
     crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
     health::log_event("dispatch_capacity_hold", event, &rule);
-    let key = if d.via == Some("engine_unlisted") { "dispatch.msg_capacity_hold_engine" } else { "dispatch.msg_capacity_hold" };
-    let msg = defaults::render(key, &[("tool", &tool), ("rule", &rule)]);
+    let paused = CRASHLOOP_LEFT.with(std::cell::Cell::get);
+    let key = match (paused, d.via == Some("engine_unlisted")) {
+        (Some(_), true) => "dispatch.msg_capacity_hold_crashloop_engine",
+        (Some(_), false) => "dispatch.msg_capacity_hold_crashloop",
+        (None, true) => "dispatch.msg_capacity_hold_engine",
+        (None, false) => "dispatch.msg_capacity_hold",
+    };
+    let minutes = |d: std::time::Duration| d.as_secs().div_ceil(defaults::num("dispatch.crashloop_minute_secs")).max(1);
+    let (resume, lifts) = paused.map_or((0, 0), |(cooldown, hold)| (minutes(cooldown), minutes(hold)));
+    let msg = defaults::render(key, &[("tool", &tool), ("rule", &rule), ("minutes", &resume), ("lifts", &lifts)]);
     Some(Outcome { out: String::new(), code: 2, err: format!("{msg}\n") })
 }
 
@@ -852,4 +879,65 @@ pub fn capacity_pass(event: &str, why: &str) {
     note(Note::NoNodeAllow(event));
     crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
     health::log_event("dispatch_no_node_open", event, &defaults::render("dispatch.msg_no_node_event", &[("path", &"capacity"), ("why", &why)]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn push(extra: Value) -> Value {
+        let mut p = serde_json::json!({"session_id": "s1", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}});
+        if let (Some(m), Some(e)) = (p.as_object_mut(), extra.as_object()) {
+            m.extend(e.clone());
+        }
+        p
+    }
+
+    /// A hold made while the crash-loop latch pauses the engine says so and when it resumes, not "too busy" (Claude and Codex payloads).
+    #[test]
+    fn a_crash_loop_hold_says_the_engine_is_paused_and_when_it_resumes() {
+        let busy_lead = defaults::text("dispatch.msg_capacity_hold").split('{').next().unwrap_or("").trim().to_string();
+        for (host, payload) in [("claude", push(serde_json::json!({}))), ("codex", push(serde_json::json!({"turn_id": "t1", "model": "gpt"})))] {
+            set_crashloop_hold(None);
+            let load = capacity_held("PreToolUse", &payload).unwrap_or_else(|| panic!("{host}: a force push is held"));
+            assert!(load.err.contains(&busy_lead), "{host}: load keeps its own text: {}", load.err);
+            set_crashloop_hold(Some((Duration::from_secs(14 * 60 + 1), Duration::from_secs(5 * 60))));
+            let held = capacity_held("PreToolUse", &payload).unwrap_or_else(|| panic!("{host}: held under the latch"));
+            set_crashloop_hold(None);
+            assert_eq!(held.code, 2, "{host}");
+            assert!(held.err.contains("paused after repeated restarts"), "{host}: names the cause: {}", held.err);
+            assert!(held.err.contains("resumes in about 15 min") && held.err.contains("(about 5 min)"), "{host}: says when: {}", held.err);
+            assert!(!held.err.contains("too busy"), "{host}: no longer blames load: {}", held.err);
+            assert!(
+                held.err.contains("checks are off") && held.err.contains("Retry once the engine resumes"),
+                "{host}: says plainly that checks are off meanwhile: {}",
+                held.err
+            );
+        }
+    }
+
+    /// The pause is told apart from load whatever the capacity failure mode is: the hold does not read `dispatch.failure_mode`.
+    #[test]
+    fn the_crash_loop_pause_is_known_to_the_hold_path() {
+        set_crashloop_hold(None);
+        assert!(!crashloop_paused());
+        set_crashloop_hold(Some((Duration::from_secs(60), Duration::from_secs(60))));
+        assert!(crashloop_paused());
+        set_crashloop_hold(None);
+    }
+
+    /// An engine call held under the latch keeps the engine hold's list of verbs that still work, says the pause and that checks are off,
+    /// and is not called irreversible.
+    #[test]
+    fn a_crash_loop_hold_of_an_engine_call_keeps_the_list_of_verbs_that_still_work() {
+        let payload = push(serde_json::json!({"tool_input": {"command": "ah-engine config set some.key value"}}));
+        set_crashloop_hold(Some((Duration::from_secs(14 * 60 + 1), Duration::from_secs(5 * 60))));
+        let held = capacity_held("PreToolUse", &payload);
+        set_crashloop_hold(None);
+        let held = held.expect("an unlisted engine verb is held");
+        assert!(held.err.contains("paused after repeated restarts") && held.err.contains("resumes in about 15 min"), "{}", held.err);
+        assert!(held.err.contains("read-only and local verbs") && held.err.contains("checks are off"), "{}", held.err);
+        assert!(!held.err.contains("irreversible") && !held.err.contains("too busy"), "{}", held.err);
+    }
 }

@@ -18,8 +18,8 @@
 //! ([`commit_staged`]): a client that fell back to Node must not find a stamp for a decision it never received (review P1-2).
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A staged state write: the written temporary file, its target, and how to rename it.
@@ -122,6 +122,64 @@ pub fn take_client_gone_skips() -> u64 {
 /// Make `slot` (milliseconds since `base`, plus 1; 0 = idle) this thread's progress beat: the daemon watchdog reads it.
 pub fn set_beat(slot: Arc<AtomicU64>, base: Instant) {
     BEAT.with(|b| *b.borrow_mut() = Some((slot, base)));
+}
+
+/// What a daemon worker is doing, for the watchdog's stuck line: the request it serves (kind and verb or hook event, never
+/// arguments) and the wait it is inside (a label and a kind, for example a database write and its operation kind).
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Doing {
+    /// The request kind being served (`V`, `D`, `G`, `P`, `CTL`); empty when idle.
+    pub kind: String,
+    /// The hook event or control verb of the request (never arguments); empty until known.
+    pub what: String,
+    /// The wait the worker is inside, `(label, kind)`; `None` outside a known wait.
+    pub wait: Option<(&'static str, &'static str)>,
+}
+
+thread_local! {
+    /// This worker's published [`Doing`], set once per worker thread.
+    static DOING: RefCell<Option<Arc<Mutex<Doing>>>> = const { RefCell::new(None) };
+}
+
+/// Make `slot` this thread's published [`Doing`]: the daemon watchdog reads it when it finds the worker stuck.
+pub fn set_doing(slot: Arc<Mutex<Doing>>) {
+    DOING.with(|d| *d.borrow_mut() = Some(slot));
+}
+
+fn with_doing(f: impl FnOnce(&mut Doing)) {
+    DOING.with(|d| {
+        if let Some(slot) = d.borrow().as_ref() {
+            f(&mut slot.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    });
+}
+
+/// The request this thread now serves: its kind and its hook event or control verb (both empty: none). Clears the wait.
+pub fn serving(kind: &str, what: &str) {
+    with_doing(|d| {
+        d.kind = kind.to_string();
+        d.what = what.to_string();
+        d.wait = None;
+    });
+}
+
+/// Inside a wait on something outside this thread (a writer's acknowledgement, a child process) until the guard drops. A
+/// stuck-worker exit then names the request and the wait.
+#[must_use]
+pub fn waiting(label: &'static str, kind: &'static str) -> Waiting {
+    let mut before = None;
+    with_doing(|d| before = d.wait.replace((label, kind)));
+    Waiting(before)
+}
+
+/// Ends a [`waiting`] scope.
+pub struct Waiting(Option<(&'static str, &'static str)>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let before = self.0;
+        with_doing(|d| d.wait = before);
+    }
 }
 
 /// Forward progress on the request this thread serves (a check started or finished, the interpreter ran): the watchdog's
@@ -383,6 +441,7 @@ pub fn end() {
 /// The request being served on this thread is a dispatch of hook event `event`.
 pub fn set_event(event: &str) {
     EVENT.with(|e| *e.borrow_mut() = Some(event.to_string()));
+    with_doing(|d| d.what = event.to_string()); // a dispatch names its event only once its payload is read
     if load_factor(event) > 1000 {
         crate::metrics::bump("deadline_load_scaled", &[("event", event)]);
     }

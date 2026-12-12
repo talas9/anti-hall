@@ -2528,6 +2528,8 @@ pub fn run() -> i32 {
     };
     if env_nonempty(&l.key("launcher.in_process_env")).is_none_or(|v| v != "1")
         && l.fresh_marker("daemon_down_marker")
+        // a crash-loop pause holds risky calls for its whole length: the engine client decides, so the short down marker never lets one pass
+        && !l.fresh_marker("crashloop_until")
     {
         l.heal();
         l.unreachable_notice_for("msg.launcher_unreachable_why_down");
