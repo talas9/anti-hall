@@ -71,7 +71,8 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     let verify_ms = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_verify_timeout_ms")).max(0.0) as u64;
     let max_per_hour = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("auto_rotate.set_max_per_hour")).max(0.0) as u64;
     let base: HashMap<String, String> = ah_core::envsnap::process_vars().collect();
-    let Some(out) = run(&home, env.now_ms, enabled, verify_ms, max_per_hour, &base) else {
+    let recheck_on = env.switch("auto_rotate.set_recheck");
+    let Some(out) = run(&home, env.now_ms, enabled, recheck_on, verify_ms, max_per_hour, &base) else {
         let busy = defaults::text("auto_rotate.msg_busy");
         if p.json {
             println!("{}", json!({"busy": true, "detail": busy}));
@@ -98,7 +99,7 @@ fn method() -> Option<&'static defaults::V> {
 
 /// Handle every due request and every unconfirmed send once, under the run lock. `None` when another run holds the lock.
 /// `base_env` is the process environment the harness op may keep (`auto_rotate.env_forward.keep`).
-pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
+pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck_on: bool, verify_ms: u64, max_per_hour: u64, base_env: &HashMap<String, String>) -> Option<Vec<Done>> {
     let dir = dir_of(home);
     crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: the lock and record writes below fail and say so
     let held = nodelock::acquire(&dir.join(defaults::text("auto_rotate.lock_file")).to_string_lossy(), lock_params())?;
@@ -138,6 +139,9 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, verify_ms: u64, max_per_hour
         if let Some(at) = at {
             out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
         }
+    }
+    if enabled && recheck_on {
+        out.extend(recheck::recheck(&dir, now_ms, base_env, &handled));
     }
     if enabled {
         out.extend(replies(&dir, now_ms, base_env));
@@ -333,6 +337,7 @@ pub fn has_pending(home: &Path) -> bool {
     });
     let now_ms = crate::health::now_ms();
     request
+        || (recheck::due(&dir, now_ms) && crate::agents::Env::current().is_some_and(|e| e.switch("auto_rotate.set_recheck") && e.switch("auto_rotate.set_enabled")))
         || marker_files(&dir).into_iter().any(|(_, path)| {
             let m = read_object(&path);
             unconfirmed(m.as_ref()) || unresumed(m.as_ref(), now_ms) || awaiting_reply(m.as_ref())
@@ -712,5 +717,6 @@ pub fn last_rotation(home: &Path) -> Option<(String, String, u64)> {
 }
 
 mod native;
+mod recheck;
 #[cfg(test)]
 mod tests;

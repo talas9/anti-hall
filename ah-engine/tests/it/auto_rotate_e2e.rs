@@ -1773,3 +1773,175 @@ fn a_handover_of_another_session_or_outside_the_workspace_is_never_found() {
     e.stop(Break::None);
     assert!(!e.request_path().exists(), "a handover that is not the session's own in its workspace was used");
 }
+
+// ---- the idle recheck (a chat a Stop check left stuck, GH #1442) ----
+
+impl Env {
+    fn recheck_path(&self) -> PathBuf {
+        self.rot_dir().join(format!("recheck-{ID}.json"))
+    }
+
+    fn ledger_count(&self, outcome: &str) -> usize {
+        std::fs::read_to_string(self.rot_dir().join("ledger.ndjson")).unwrap_or_default().lines().filter(|l| l.contains(&format!("\"outcome\":\"{outcome}\""))).count()
+    }
+
+    /// The transcript as it was `ms` ago (a chat that has been quiet since).
+    fn age_transcript(&self, ms: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(self.dir.join("tr.jsonl")).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_millis(ms)).unwrap();
+    }
+
+    /// The Stop of a session whose handover is not there yet (it declines and leaves its recheck record), then the handover is saved
+    /// without a done signal: the stuck chat. Returns the handover.
+    fn declined_then_saved(&self) -> PathBuf {
+        let h = self.own_handover();
+        let body = std::fs::read(&h).unwrap();
+        std::fs::remove_file(&h).unwrap();
+        self.stop(Break::None);
+        assert!(!self.request_path().exists(), "a Stop with no handover asked for a clear");
+        let rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(self.recheck_path()).expect("the declined Stop left no recheck record")).unwrap();
+        assert_eq!((rec["chatId"].as_str(), rec["sessionId"].as_str(), rec["reason"].as_str()), (Some(ID), Some(SID), Some("stale")), "{rec}");
+        std::fs::write(&h, body).unwrap();
+        h
+    }
+
+    fn quiet_orca(&self, state: &str) {
+        let bin = self.dir.join("orca");
+        let text = std::fs::read_to_string(&bin).unwrap().replace("\"state\":\"done\"", &format!("\"state\":\"{state}\""));
+        std::fs::write(bin, text).unwrap();
+    }
+}
+
+#[test]
+fn a_chat_a_stop_declined_is_cleared_once_its_handover_is_saved_even_without_the_done_signal() {
+    let e = Env::on("recheck-forgot", Surface::ChatPrimary);
+    e.declined_then_saved();
+    e.age_transcript(600_000);
+    // the first look asks for the clear (the request is due after the delay), a second look at once does nothing more
+    e.job(Break::None);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("the idle recheck wrote no request")).unwrap();
+    assert!(req["handover"].as_str().unwrap().ends_with("HANDOVER.md") && req["sessionId"] == SID, "{req}");
+    assert_eq!((e.ledger_count("rechecked"), e.sends().len()), (1, 0));
+    // the normal path sends the one clear and resumes the chat
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1, "{:?}", e.sends());
+    assert!(e.prompts().iter().any(|p| p.contains("Continue from the handover at /")), "{:?}", e.prompts());
+    e.job(Break::None);
+    e.job(Break::None);
+    assert_eq!((e.sends().len(), e.ledger_count("rechecked")), (1, 1), "a handover was cleared twice");
+}
+
+#[test]
+fn the_idle_recheck_takes_the_handover_the_done_signal_recorded_first() {
+    let e = Env::on("recheck-done", Surface::ChatPrimary);
+    let h = e.declined_then_saved();
+    // saved 90 s ago: inside the order (fired 120 s ago) and past the quiet time
+    let f = std::fs::OpenOptions::new().write(true).open(&h).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90)).unwrap();
+    drop(f);
+    let (code, out, err) = e.done(&h, Some("primary"));
+    assert_eq!(code, 0, "{out} {err}");
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).unwrap()).unwrap();
+    assert_eq!((req["role"].as_str(), req["handover"].as_str().map(|p| std::fs::canonicalize(p).unwrap())), (Some("primary"), Some(std::fs::canonicalize(&h).unwrap())), "{req}");
+    e.job(Break::None);
+    assert_eq!(e.sends().len(), 1);
+}
+
+#[test]
+fn the_idle_recheck_finds_a_handover_in_a_nested_repository_too() {
+    let e = Env::on("recheck-nested", Surface::ChatPrimary);
+    let h = e.declined_then_saved();
+    let rel = h.strip_prefix(&e.repo).unwrap().to_path_buf();
+    let nested = e.repo.join("sub/inner").join(&rel);
+    std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    std::fs::rename(&h, &nested).unwrap();
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    let req: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.request_path()).expect("no request for a nested handover")).unwrap();
+    assert_eq!(std::fs::canonicalize(req["handover"].as_str().unwrap()).unwrap(), std::fs::canonicalize(&nested).unwrap(), "{req}");
+}
+
+#[test]
+fn the_idle_recheck_asks_for_nothing_of_a_busy_chat_a_moved_session_an_old_record_or_a_switched_off_one() {
+    let nothing = |e: &Env, what: &str| {
+        e.job(Break::None);
+        assert!(!e.request_path().exists() && e.sends().is_empty(), "{what}: the recheck asked for a clear");
+    };
+    // a chat that is working
+    let e = Env::on("recheck-busy", Surface::ChatPrimary);
+    e.declined_then_saved();
+    e.age_transcript(600_000);
+    e.quiet_orca("working");
+    nothing(&e, "busy chat");
+    // not quiet long enough (the transcript changed a moment ago)
+    let e = Env::on("recheck-fresh", Surface::ChatPrimary);
+    e.declined_then_saved();
+    nothing(&e, "chat that is not yet quiet");
+    // the session ran a turn since: its own Stop decides again
+    let e = Env::on("recheck-turn", Surface::ChatPrimary);
+    e.declined_then_saved();
+    let f = std::fs::OpenOptions::new().write(true).open(e.dir.join("tr.jsonl")).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(120)).unwrap();
+    nothing(&e, "session that ran a turn");
+    // a record older than auto_rotate.recheck_max_age_ms
+    let e = Env::on("recheck-aged", Surface::ChatPrimary);
+    e.declined_then_saved();
+    e.age_transcript(600_000);
+    let mut rec: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(e.recheck_path()).unwrap()).unwrap();
+    rec["writtenAt"] = (now_ms() - 7 * 3_600_000).into();
+    std::fs::write(e.recheck_path(), rec.to_string()).unwrap();
+    nothing(&e, "aged record");
+    // the switch off
+    let e = Env::on("recheck-off", Surface::ChatPrimary);
+    e.declined_then_saved();
+    e.age_transcript(600_000);
+    std::fs::write(e.home().join(".anti-hall/settings.json"), serde_json::json!({"autoRotate": {"enabled": true, "idleRecheck": false}, "autoHandover": {"pct": 73}, "context": {"verifyFirstSession": false, "verifyFirstOrchestration": false}}).to_string()).unwrap();
+    nothing(&e, "switched-off recheck");
+    // no handover at all: nothing to clear from
+    let e = Env::on("recheck-none", Surface::ChatPrimary);
+    std::fs::remove_file(e.own_handover()).unwrap();
+    e.stop(Break::None);
+    e.age_transcript(600_000);
+    nothing(&e, "session with no handover");
+}
+
+#[test]
+fn a_handover_that_work_overtook_stays_declined_by_the_idle_recheck() {
+    let e = Env::on("recheck-overtaken", Surface::ChatPrimary);
+    // work after the handover, as the Stop check sees it
+    let ts = ah_engine::checks::agent_scan::iso_utc((now_ms() + 3_600_000) as f64);
+    let input = serde_json::json!({"file_path": e.repo.join("b.js"), "content": "work after the handover"});
+    let line = serde_json::json!({"type": "assistant", "timestamp": ts, "message": {"content": [{"type": "tool_use", "id": "tu_9", "name": "Write", "input": input}]}}).to_string();
+    let mut t = std::fs::OpenOptions::new().append(true).open(e.dir.join("tr.jsonl")).unwrap();
+    writeln!(t, "{line}").unwrap();
+    drop(t);
+    e.stop(Break::None);
+    assert!(!e.request_path().exists() && e.recheck_path().exists());
+    e.age_transcript(600_000);
+    e.job(Break::None);
+    assert!(!e.request_path().exists() && e.sends().is_empty(), "an overtaken handover was used by the recheck");
+}
+
+/// Past the hard stop a session may still run the handover's done command, as that command alone (GH #1442).
+#[test]
+fn a_session_past_its_hard_stop_may_run_the_done_command_alone() {
+    let e = Env::on("hard-done", Surface::ChatPrimary);
+    e.unfire();
+    e.ctx(190_000);
+    let (code, out) = e.pretool("WebSearch", serde_json::json!({"query": "x"})); // the order fires first
+    assert!(code == 0 || code == 2, "{code} {out}");
+    let refused = |c: &str| {
+        let (code, out) = e.pretool("Bash", serde_json::json!({ "command": c }));
+        code == 2 && out.contains(HARD)
+    };
+    let bin = format!("{}/.anti-hall/ah-engine/bin/ah-engine", e.home().display());
+    let done = format!("{bin} handovers done {} --role primary", e.own_handover().display());
+    assert!(!refused(&done), "the done command was refused past the hard stop");
+    for c in [format!("{done}; ls"), format!("{done} && rm a"), format!("{done} | cat"), format!("{done} > {}/a.js", e.repo.display()), format!("{bin} handovers index")] {
+        assert!(refused(&c), "{c}");
+    }
+    assert!(e.pretool("WebSearch", serde_json::json!({"query": "x"})).0 == 2, "the done command opens nothing else");
+    e.assert_no_script_error();
+}

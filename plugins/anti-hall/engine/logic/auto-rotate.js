@@ -156,6 +156,17 @@ function arStopOrder(sid, tag, latch, tasks, late) {
   return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } };
 }
 
+// The chat's recheck record (GH #1442): written by every Stop that finds the chat at or past its point on a surface the engine clears, so
+// that the auto_rotate job can look again once the chat is idle (a Stop that declined, or a request that came to nothing, leaves no other
+// trace to act on). One small file per chat; the next Stop of the chat overwrites it, which starts its life again. `reason` is why this Stop
+// did or did not ask; `pastHard`/`pastClear` are whether the session was past its hard stop (a handover that work overtook still counts then)
+// and its latest rotation point (nothing holds the clear then).
+function arRecheck(p, id, latch, tp, why, result, cfg) {
+  if (id === null || !ah.settings.bool('auto_rotate.set_recheck')) return;
+  var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null };
+  try { ah.state.writeAtomic(cb.rotFile('auto_rotate.recheck_prefix', id), JSON.stringify(rec)); } catch (e) { ah.unable('auto-rotate:recheck_write'); }
+}
+
 // True when a request was written, false when this Stop declined (every `return false`), null when it is not this session's Stop, a verdict
 // when the session must first stop its own background work.
 function arRequest(p, tp, lines) {
@@ -172,11 +183,11 @@ function arRequest(p, tp, lines) {
   if (h !== null && cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir) === true) file = h.filePath;
   // past the hard stop there is no room to refresh it: a saved one, though work followed it, is better than a compaction
   else if (h !== null && cb.past(result, f.cfg, 'hardTokens')) file = h.filePath;
-  if (file === null) { cb.declined('skipped_stale'); return false; }
+  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(), latch, tp, 'stale', result, f.cfg); return false; }
   cb.noteOwnerClear(p, file);
   var id = f.action === acts.rotate ? cb.ownChat() : null;
   if (id === null) { cb.declined('skipped_surface'); return false; }
-  if (arInFlight(id, String(p.session_id || ''), now)) return null;
+  if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg); return null; }
   // given up for this order: its owner was told what to type, and asking again would only repeat that
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
   if (mark !== null && mark.gaveUpAt >= latch.firedAt) { cb.declined('gave_up'); return false; }
@@ -193,12 +204,10 @@ function arRequest(p, tp, lines) {
     if (rows.length > 0) { hold = ah.cfgNum('auto_rotate.agent_wait_ms'); cb.declined('waiting_agents'); }
     else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), ah.cfgNum('auto_rotate.agent_wait_ms'));
   }
-  return cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since);
+  var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since);
+  if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg);
+  return asked;
 }
 
 // One running agent as the new context is told it: its id and what it was started for.
-function arAgent(r) {
-  var keys = arC('auto_rotate.agent_keys'), parts = [];
-  for (var i = 0; i < keys.length; i++) if (r && typeof r[keys[i]] === 'string' && r[keys[i]] !== '' && parts.indexOf(r[keys[i]]) < 0) parts.push(r[keys[i]].slice(0, ah.cfgNum('auto_rotate.agent_text_max')));
-  return parts.join(' ');
-}
+function arAgent(r) { return cb.agentLine(r); }

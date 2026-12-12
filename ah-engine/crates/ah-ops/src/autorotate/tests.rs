@@ -102,7 +102,7 @@ esac
     }
 
     fn run_cap(&self, now: u64, enabled: bool, max_per_hour: u64) -> Vec<Done> {
-        run(&self.home, now, enabled, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
+        run(&self.home, now, enabled, false, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
     }
 
     /// `n` ledger lines of `outcome_key`, written `age` ms before NOW.

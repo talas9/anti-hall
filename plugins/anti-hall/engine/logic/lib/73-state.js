@@ -633,12 +633,19 @@ var cb = {
   },
   // ---- the clear (GH #1442): what auto-rotate (Stop) and precompact-snapshot (PreCompact) write for the auto_rotate job ----
   rotFile: function (prefixKey, id) { return cb.c('auto_rotate.dir') + '/' + cb.c(prefixKey) + id + cb.c('auto_rotate.file_ext'); },
+  // One running agent as the new context is told it: its id and what it was started for.
+  agentLine: function (r) {
+    var keys = cb.c('auto_rotate.agent_keys'), parts = [];
+    for (var i = 0; i < keys.length; i++) if (r && typeof r[keys[i]] === 'string' && r[keys[i]] !== '' && parts.indexOf(r[keys[i]]) < 0) parts.push(r[keys[i]].slice(0, ah.cfgNum('auto_rotate.agent_text_max')));
+    return parts.join(' ');
+  },
   // Ask the job to clear this chat and resume it from `file`. `wait` ms before the send, `running` the agents still at work. False when
   // the request could not be written.
-  // `since`: when this clear was first asked for, so a renewed request never holds longer than one.
-  askClear: function (p, id, file, result, wait, running, since) {
+  // `since`: when this clear was first asked for, so a renewed request never holds longer than one. `roleOf`: the role word the engine had on
+  // record when the Stop check saw the session (the idle recheck runs outside the session's environment), used when no done record names one.
+  askClear: function (p, id, file, result, wait, running, since, roleOf) {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
-    var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : cb.doneRole();
+    var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : typeof roleOf === 'string' && roleOf !== '' ? roleOf : cb.doneRole();
     var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);

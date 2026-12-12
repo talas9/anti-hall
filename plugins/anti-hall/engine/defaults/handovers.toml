@@ -409,7 +409,7 @@ value = "... and {n} more (run `ah-engine handovers check`)"
 
 [handovers.verbs]
 doc = "The sub-commands of `ah-engine handovers`."
-value = ["index", "check", "search", "done"]
+value = ["index", "check", "search", "done", "recheck"]
 
 [handovers.registered_flag]
 doc = "The flag that makes `index` walk every registered project instead of one."

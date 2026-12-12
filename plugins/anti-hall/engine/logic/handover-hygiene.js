@@ -936,6 +936,32 @@ function opDone(payload) {
 
 // ---- entry ------------------------------------------------------------------------------------------------------------------------
 
+// The idle recheck of one chat (GH #1442): the handover side of the Stop check, for a session that is no longer running. The auto_rotate job
+// calls it (`handovers recheck <chat id>`) only for a chat it has found idle and quiet, past its order and not in flight; the chat's recheck
+// record (auto-rotate.js arRecheck) says who it is. It answers {decision, reason}: `asked` (the request the Stop check would have written is
+// written; the job's normal path does the rest), `wait` (try again at the next interval: no complete current handover, work overtook the one
+// found, agents still inside their hold) or `end` (the record is unusable). The same finder, the same freshness and hold as the Stop check.
+function opRecheck(payload) {
+  var args = payload.args || [], id = typeof args[1] === 'string' ? args[1] : '', ans = ah.cfg('auto_rotate.recheck_answers'), why = ah.cfg('auto_rotate.recheck_why');
+  function out(decision, reason, extra) { return hhOut(0, JSON.stringify(Object.assign({ decision: ans[decision], reason: why[reason] }, extra || {})) + '\n'); }
+  if (!ah.settings.bool('auto_rotate.set_recheck') || !ah.settings.bool('auto_rotate.set_enabled')) return out('wait', 'off');
+  var rec = ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? cb.readObj(cb.rotFile('auto_rotate.recheck_prefix', id)) : null;
+  if (rec === null || rec.chatId !== id || typeof rec.sessionId !== 'string' || rec.sessionId === '' || typeof rec.cwd !== 'string' || !ah.path.isAbsolute(rec.cwd) || typeof rec.transcript !== 'string' || !ah.path.isAbsolute(rec.transcript)) return out('end', 'invalid');
+  var p = { session_id: rec.sessionId, cwd: rec.cwd, transcript_path: rec.transcript }, tag = cb.sessionTag(p), latch = tag ? cb.readLatch(tag) : {}, now = ah.clock.now();
+  var h = cb.savedHandover(p, latch);
+  if (h === null) return out('wait', 'no_handover');
+  var lines = ah.fs.tailLines(rec.transcript, cb.n('ctxbudget.tail_bytes'), false);
+  if (cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd) !== true && rec.pastHard !== true) return out('wait', 'overtaken');
+  var kinds = ah.cfg('auto_rotate.watch_kinds'), scan = ah.transcript.agents(rec.transcript), wait = ah.cfgNum('auto_rotate.agent_wait_ms');
+  var rows = (scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
+  var hold = rows.length > 0 ? wait : !scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
+  if (rec.pastClear !== true && hold > 0 && now - (typeof rec.writtenAt === 'number' ? rec.writtenAt : now) < hold) return out('wait', 'agents');
+  var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
+  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role)) return out('wait', 'unwritten');
+  if (viaDone) hhDoneMetric('rechecked');
+  return out('asked', 'asked', { handover: h.filePath });
+}
+
 function decide(payload, opts, event) {
   hh = { res: {} };
   payload = payload || {};
@@ -944,6 +970,7 @@ function decide(payload, opts, event) {
     var verb = args[0];
     if (verbs.indexOf(verb) < 0) return hhOut(64, '', ah.cfg('handovers.msg_usage') + '\n');
     if (verb === ah.cfg('auto_rotate.done_verb')) return opDone(payload);
+    if (verb === ah.cfg('auto_rotate.recheck_verb')) return opRecheck(payload);
     if (verb === 'index') return opIndex(payload);
     if (verb === 'check') return opCheck(payload);
     return opSearch(payload);

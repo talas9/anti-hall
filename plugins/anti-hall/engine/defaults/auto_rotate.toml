@@ -49,6 +49,56 @@ value = { section = "autoRotate", key = "verifyTimeoutMs", kind = "num", env = "
 doc = "The autoRotate.doneSignal setting: a session that saved its handover runs `ah-engine handovers done <path> --role <role>` as its last step; the engine records that handover for the session and the Stop check (and the idle recheck) use it before any search. Default ON. Off: the order texts leave the command out and a recorded handover is ignored; the search finds the handover as before."
 value = { section = "autoRotate", key = "doneSignal", kind = "bool", env = "ANTIHALL_AUTO_ROTATE_DONE", aliases = [], option = "", manifest_default = "true", default = true }
 
+[auto_rotate.set_recheck]
+doc = "The autoRotate.idleRecheck setting: the auto_rotate job also looks again, every auto_rotate.recheck_interval_ms, at each chat a Stop check left past its handover order, and asks for its clear itself once the chat is idle and quiet and its own complete handover can be found (the done record first, then the places of the Stop check), so one missed Stop check never leaves an idle chat stuck. Default ON."
+value = { section = "autoRotate", key = "idleRecheck", kind = "bool", env = "ANTIHALL_AUTO_ROTATE_RECHECK", aliases = [], option = "", manifest_default = "true", default = true }
+
+[auto_rotate.recheck_prefix]
+doc = "File name start of a chat's recheck record (`<prefix><chat id><ext>` under auto_rotate.dir): the Stop check writes it each time it finds the chat at or past its point (chat id, session id, working directory, transcript, time of the order, why it did or did not ask, the engine's role record), and the job's idle recheck reads it."
+value = "recheck-"
+
+[auto_rotate.recheck_state_file]
+doc = "The job's own notes on the recheck records (under auto_rotate.dir): per chat, when it was last looked at and which record (by its write time) ended and why. The records themselves are never edited by the job."
+value = "recheck-state.json"
+
+[auto_rotate.recheck_interval_ms]
+doc = "How often the idle recheck looks at one chat's record."
+value = 60000
+unit = "ms"
+min = 1000
+
+[auto_rotate.recheck_idle_ms]
+doc = "How long a chat must have been quiet (no change of its transcript, of its chat row and of its handover) before the idle recheck asks for its clear."
+value = 60000
+unit = "ms"
+min = 1000
+
+[auto_rotate.recheck_max_age_ms]
+doc = "A recheck record whose last write is older than this ends (reason `aged`): a chat that long past its Stop is the owner's to move on."
+value = 21600000
+unit = "ms"
+min = 1000
+
+[auto_rotate.recheck_verb]
+doc = "The word of `ah-engine handovers` the job passes the plugin script to decide one chat's recheck (handover found, current, agents out of their hold; if so it writes the request the Stop check would have written). Internal: run by the job, not by a session."
+value = "recheck"
+
+[auto_rotate.recheck_answers]
+doc = "The decision words of the recheck script's answer: asked (the request is written), wait (look again at the next interval), end (the record is unusable and ends)."
+value = { asked = "asked", wait = "wait", end = "end" }
+
+[auto_rotate.recheck_why]
+doc = "The reason words of the recheck script's answer: off (a switch is off), invalid (the record is unusable), no_handover (no complete handover newer than the order can be found), overtaken (work came after the handover found and the session is not past its hard stop), agents (agents are still running inside their hold), unwritten (the request could not be written), asked."
+value = { off = "off", invalid = "invalid", no_handover = "no_handover", overtaken = "overtaken", agents = "agents", unwritten = "unwritten", asked = "asked" }
+
+[auto_rotate.recheck_reasons]
+doc = "The reason words a recheck record carries (why the Stop check did or did not ask): stale (no current handover then), in_flight (a send was still awaiting its clear), asked (it wrote a request)."
+value = { stale = "stale", in_flight = "in_flight", asked = "asked" }
+
+[auto_rotate.recheck_ends]
+doc = "The reason words of an ended recheck record (kept in auto_rotate.recheck_state_file): cleared (the chat was cleared for this order), turn (the session ran a turn since, whose Stop decides again), moved (the chat row changed since), aged (auto_rotate.recheck_max_age_ms), given_up (the clear was given up for this order), gone (no such chat), invalid (the record could not be used)."
+value = { cleared = "cleared", turn = "turn", moved = "moved", aged = "aged", given_up = "given_up", gone = "gone", invalid = "invalid" }
+
 [auto_rotate.ended_marks]
 doc = "The fields of a rotation marker that say its send is over (consumed by the new context, cleared, or reported unverified): a `sent` marker holding none of them is still unconfirmed, and a `pending`/`sent` marker holding none of them is still in flight."
 value = ["consumedAt", "clearedAt", "unverifiedAt"]
@@ -506,8 +556,8 @@ doc = "The counter name (label `outcome`) of every auto-rotate step: requested, 
 value = "auto_rotate_total"
 
 [auto_rotate.outcomes]
-doc = "The outcome words of the ledger, the metric label and the event log."
-value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resume_sent = "resume_sent", resumed = "resumed", resume_failed = "resume_failed", gave_up = "gave_up", child_finish = "child_finish", stop_ordered = "stop_ordered" }
+doc = "The outcome words of the ledger, the metric label and the event log. rechecked: the idle recheck found the chat's saved handover and wrote its request."
+value = { requested = "requested", sent = "sent", send_failed = "send_failed", busy = "busy", gone = "gone", not_chat = "not_chat", expired = "expired", clear_off = "clear_off", off = "off", marker_failed = "marker_failed", cancelled = "cancelled", in_flight = "in_flight", in_doubt = "in_doubt", verified = "verified", unverified = "unverified", list_failed = "list_failed", skipped_cap = "skipped_cap", skipped_stale = "skipped_stale", skipped_surface = "skipped_surface", waiting_agents = "waiting_agents", resume_sent = "resume_sent", resumed = "resumed", resume_failed = "resume_failed", rechecked = "rechecked", gave_up = "gave_up", child_finish = "child_finish", stop_ordered = "stop_ordered" }
 
 [auto_rotate.near_miss_metric]
 doc = "The counter name of a Stop whose cheap context reading was under the rotation threshold but within auto_rotate.near_miss_pct of it (no request is written)."
@@ -640,7 +690,7 @@ doc = "Stops under the auto-rotate threshold but within auto_rotate.near_miss_pc
 value = { kind = "counter", unit = "stops", labels = [] }
 
 [metric.auto_rotate_total]
-doc = "Auto-rotate steps (T-321, GH #1442), by outcome: requested (the Stop check wrote a request), skipped_stale (no current handover), skipped_surface (the engine cannot clear this session), waiting_agents, stop_ordered (the session was told to stop its own background work first), skipped_cap (over the hourly limit, waits), sent, send_failed, busy, gone, not_chat, expired, in_doubt, verified, unverified, gave_up (no attempt left), resume_sent (the prompt that starts the new context went out), resumed (the new context replied), resume_failed (the prompt was refused, or no reply came), child_finish."
+doc = "Auto-rotate steps (T-321, GH #1442), by outcome: requested (the Stop check wrote a request), skipped_stale (no current handover), skipped_surface (the engine cannot clear this session), waiting_agents, stop_ordered (the session was told to stop its own background work first), skipped_cap (over the hourly limit, waits), sent, send_failed, busy, gone, not_chat, expired, in_doubt, verified, unverified, gave_up (no attempt left), resume_sent (the prompt that starts the new context went out), resumed (the new context replied), resume_failed (the prompt was refused, or the chat sat idle and never took it), rechecked (the idle recheck wrote the request a Stop check had not), child_finish."
 value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 
 [metric.auto_rotate_done_total]
