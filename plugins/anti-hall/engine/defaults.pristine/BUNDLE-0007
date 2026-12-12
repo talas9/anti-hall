@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	179820	42a636a4e5bc53a438ea1169bc377a63fb5275aeea8356458fb95e10f0888197
+engine.toml	180056	9a4f09893e7ef253482d6a0910439eb672e76c8d2e68f07cc1fd4a97b07abb7f
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -2018,12 +2018,12 @@ doc = "Appended to the release-list URL for the second and later pages. Placehol
 value = "&page={page}"
 
 [updater.wget_cmd_limited]
-doc = "The download command when curl is not installed, with the limits curl's form has where wget has them: no retry and its own connect timeout. `--https-only` is there as a guard, but wget documents it for recursive downloads only, so it does not by itself stop a redirect to plain http (curl's `--proto =https` does). The file-size limit (updater.max_download_bytes) is applied to the download program itself, so wget is held to it too. A wget that rejects one of these options (an older or BusyBox build: a usage error, updater.fetch_exit_usage) is run again with updater.wget_cmd. Placeholders as updater.curl_cmd. A plugin that lacks this key uses updater.wget_cmd."
-value = ["wget", "-q", "--https-only", "--tries=1", "--connect-timeout={connect}", "--timeout={max_time}", "-O", "{out}", "{url}"]
+doc = "The download command when curl is not installed, with the limits curl's form has where wget has them: no retry and its own connect timeout. `--https-only` is there as a guard, but wget documents it for recursive downloads only, so it does not by itself stop a redirect to plain http (curl's `--proto =https` does). The file-size limit (updater.max_download_bytes) is applied to the download program itself, so wget is held to it too. A wget that rejects one of these options (an older or BusyBox build: a usage error, updater.fetch_exit_usage) is run again with updater.wget_cmd. --timeout is listed before --connect-timeout, because wget applies the later one last and --timeout would otherwise overwrite the connect timeout. Placeholders as updater.curl_cmd. A plugin that lacks this key uses updater.wget_cmd."
+value = ["wget", "-q", "--https-only", "--tries=1", "--timeout={max_time}", "--connect-timeout={connect}", "-O", "{out}", "{url}"]
 
 [updater.fetch_exit_usage]
-doc = "Per download program, the exit statuses that mean the program rejected its command line (wget: 2). For wget the updater then runs the download again with updater.wget_cmd, which has no option an older wget could lack. A plugin that lacks this key never retries."
-value = { wget = [2] }
+doc = "Per download program, the exit statuses that mean the program rejected its command line (wget: 1 or 2: wget itself exits 2 on a usage error, BusyBox wget exits 1 on an unknown option). For wget the updater then runs the download again with updater.wget_cmd, which has no option an older wget could lack. A plugin that lacks this key never retries."
+value = { wget = [1, 2] }
 
 [updater.require_attestation]
 doc = "Refuse a build whose GitHub build attestation could not be checked (gh missing or not logged in). Read from the plugin's SHIPPED defaults file only: a value in your settings file or an override does not change it (the updater runs before any of those are trusted), so change it by editing the shipped file. Off (default): the build is accepted on its sha256 (the release's SHA256SUMS, and the plugin's lock when it pins that version) and the update says plainly, on stderr and in its log, that the attestation was not checked. Set it on when every machine has gh."

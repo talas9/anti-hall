@@ -327,10 +327,21 @@ fn the_release_list_stops_at_a_short_last_page() {
     assert_eq!(version_of(&bin), "1.0.0");
 }
 
-/// A wget that rejects the limited form's options (a usage error) is run again with the plain form.
+/// A wget that rejects the limited form's options (a usage error) is run again with the plain form: wget exits 2, BusyBox wget exits 1.
 #[test]
 fn a_wget_that_rejects_the_limited_form_is_run_again_with_the_plain_one() {
-    let (e, bin) = setup("net-wget-usage", None);
+    wget_usage_case(2);
+    wget_usage_case(1);
+    // the cases above name the program by its test path; the shipped table is keyed by "wget" and must list both exits
+    let shipped = std::fs::read_to_string(common::repo_defaults().join("engine.toml")).unwrap();
+    assert!(
+        shipped.contains("wget = [1, 2]"),
+        "the shipped fetch_exit_usage lists wget exits 1 (BusyBox) and 2"
+    );
+}
+
+fn wget_usage_case(code: i32) {
+    let (e, bin) = setup(&format!("net-wget-usage-{code}"), None);
     let files = e.path("downloads");
     let log = e.path("wget.log");
     let plain = e.script(
@@ -343,7 +354,7 @@ fn a_wget_that_rejects_the_limited_form_is_run_again_with_the_plain_one() {
     );
     let limited = e.script(
         "wget-limited",
-        &format!("echo limited >> '{}'\nexit 2", log.display()),
+        &format!("echo limited >> '{}'\nexit {code}", log.display()),
     );
     e.set("updater.curl_cmd_test", "[\"no-such-curl\"]");
     e.set(
@@ -356,7 +367,7 @@ fn a_wget_that_rejects_the_limited_form_is_run_again_with_the_plain_one() {
     );
     e.set(
         "updater.fetch_exit_usage",
-        &format!("{{ \"{}\" = [2] }}", plain.display()),
+        &format!("{{ \"{}\" = [{code}] }}", plain.display()),
     );
     let (code, out) = update(&e, &[]);
     assert_eq!(code, 0, "{out}");
@@ -366,4 +377,19 @@ fn a_wget_that_rejects_the_limited_form_is_run_again_with_the_plain_one() {
         ran.starts_with("limited\nplain\n"),
         "the limited form ran first, then the plain one: {ran}"
     );
+}
+
+/// A plugin older than the `updater_attest_unchecked_*` keys has no text for them: the older key's text is said, never an empty line.
+#[test]
+fn an_older_plugin_without_the_unchecked_text_says_the_older_keys_text() {
+    let (e, bin) = setup("net-attest-old", None);
+    e.set("updater.attest_cmd", "[\"no-such-gh\"]");
+    e.set("msg.updater_attest_unchecked_no_gh", "\"\"");
+    e.set("msg.updater_attest_no_gh", "\"OLD-NO-GH-TEXT for {asset}\"");
+    let (code, out) = update(&e, &[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(version_of(&bin), "2.0.0", "{out}");
+    assert!(out.contains("OLD-NO-GH-TEXT"), "{out}");
+    let log = std::fs::read_to_string(e.state.join("update.log")).unwrap_or_default();
+    assert!(log.contains("OLD-NO-GH-TEXT"), "{log}");
 }

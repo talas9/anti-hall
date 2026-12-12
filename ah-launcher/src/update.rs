@@ -3352,7 +3352,10 @@ impl U<'_> {
                     self.run_in(&self.c.attest_auth, &[], None, self.limit),
                     Ran::Done(0)
                 ) {
-                    unchecked = Some("msg.updater_attest_unchecked_not_logged_in");
+                    unchecked = Some((
+                        "msg.updater_attest_unchecked_not_logged_in",
+                        "msg.updater_attest_not_logged_in",
+                    ));
                 } else {
                     self.tail_to_stderr(&out, 3);
                     return self.fail(
@@ -3361,16 +3364,23 @@ impl U<'_> {
                     );
                 }
             } else {
-                unchecked = Some("msg.updater_attest_unchecked_no_gh");
+                unchecked = Some((
+                    "msg.updater_attest_unchecked_no_gh",
+                    "msg.updater_attest_no_gh",
+                ));
             }
-            if let Some(key) = unchecked {
+            if let Some((key, old_key)) = unchecked {
                 if self.c.require_attest {
                     return self.fail(
                         "msg.updater_attest_required",
                         &[("asset", &asset), ("repo", &self.c.repo.clone())],
                     );
                 }
-                let line = self.m(key, &[("asset", &asset)]);
+                // a plugin older than the key has no text for it: say the older key's text rather than an empty line
+                let mut line = self.m(key, &[("asset", &asset)]);
+                if line.is_empty() {
+                    line = self.m(old_key, &[("asset", &asset)]);
+                }
                 self.say(&line);
                 crate::util::say(&line);
             }
