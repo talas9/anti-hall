@@ -201,13 +201,18 @@ function dsNag(p) {
   out.key = 'nag:' + id + ':' + dsStr(f.head) + ':' + bucket;
   if ((n.hourCount || 0) >= s.nagHourlyCap) { out.blockers.push(dsBlock('hourly-cap', n.hourCount + ' nags in the last hour')); return out; }
   out.eligible = true;
-  var vars = { label: f.label || f.branch || id, id: id, via: dsStr((f.merged || {}).via), idle: idleMin, hint: dsFill([ah.cfg('devswarm_act.nag_hint')], { id: id })[0], why: why };
+  var vars = { label: f.label || f.branch || id, id: id, via: dsStr((f.merged || {}).via), idle: idleMin, hint: dsFill([ah.cfg(f.removesCheckout === true ? 'devswarm_act.nag_hint_checkout' : 'devswarm_act.nag_hint')], { id: /^[\w.\/:@%+=,-]+$/.test(id) ? id : "'" + id + "'" })[0], why: why };
   var textKey = edge ? 'devswarm_act.nag_edge_text' : 'devswarm_act.nag_digest_text';
   if (stuck) {
     // advise first, then order once the advice was ignored s.stuckOrderAfter times at this HEAD (n.cycles counts the nags sent at it)
     var sent = n.lastHead === f.head && typeof n.cycles === 'number' ? n.cycles : 0;
     out.stuck = true;
     textKey = sent >= s.stuckOrderAfter ? 'devswarm_act.nag_stuck_order_text' : (edge ? 'devswarm_act.nag_stuck_edge_text' : 'devswarm_act.nag_stuck_digest_text');
+  }
+  else if (!edge) {
+    // a finished, clean workspace still open: the advice becomes one clear order once it was ignored s.stuckOrderAfter times at this HEAD
+    var seen = n.lastHead === f.head && typeof n.cycles === 'number' ? n.cycles : 0;
+    if (seen >= s.stuckOrderAfter) textKey = 'devswarm_act.nag_close_order_text';
   }
   out.text = dsFill([ah.cfg(textKey)], vars)[0];
   return out;

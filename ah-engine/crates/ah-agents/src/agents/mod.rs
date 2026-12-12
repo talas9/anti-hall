@@ -16,6 +16,7 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
+pub mod closing;
 pub mod compliance;
 pub mod ctl;
 pub mod escalate;

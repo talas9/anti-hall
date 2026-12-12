@@ -1558,7 +1558,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	145016	3ba0a4ce9d82adb3ab5a1649baba1b522e7641874fecb67b1e8c23d9302eb74b
+task_guards.toml	147406	c73552f637fec920f6435260ea0e7046de57e670c30c45fcb44bbb4c09b58649
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2065,6 +2065,29 @@ value = ["owner-go", "waiting owner", "needs your OK"]
 [task_guard.advise_unresolved_owners]
 doc = "Advise instead of blocking Stop when a non-coordinator task owner names agent work this session can see (a launched or tracked agent) whose liveness no source can tell. An owner whose agent is known to have ended is not unresolved and blocks. False restores blocking for unresolved owners."
 value = true
+
+[task_guard.lane_owner]
+doc = "true (default): a task whose owner names another live session of the host's session registry (agent_tracker.paths.sessions) counts as owned at Stop, like a live DevSwarm workspace: the owner matches that session's name, its working folder's name, or the end of its working path, and its process must be alive. A dead, unknown or unreadable lane stays unowned. False: only this session's own agents and DevSwarm workspaces count."
+value = true
+
+[task_guard.lane_owner_min]
+doc = "The fewest characters an owner needs to be matched against another live session's name or working folder (a shorter word names too much)."
+value = 3
+min = 1
+
+[task_guard.lane_id_fields]
+doc = "The fields of a session registry file whose value is an id of that session; an owner that holds the first lane_id_prefix_min characters of one of them (`orca-lane-<id start>`) names that session. `sessionId` is the host session id, the one the registry is known to hold; an Orca chat id is listed only if the registry ever records one under a field named here."
+value = ["sessionId"]
+
+[task_guard.lane_id_prefix_min]
+doc = "How many leading characters of a session id an owner must hold to name that session by id (also the length of the id start taken)."
+value = 8
+min = 4
+
+[task_guard.lane_file_max]
+doc = "The most bytes read from one session registry file when looking for a live lane."
+value = 65536
+min = 256
 
 [task_guard.advise_unmatched_owners]
 doc = "Advise instead of blocking Stop when a non-coordinator task owner names no agent, tracked agent or live DevSwarm workspace this session can see. False (the default) blocks such a task like any open task, as the Node task-guard did."
@@ -3165,6 +3188,11 @@ value = { kind = "counter", unit = "events", labels = ["event"], advisory_kind =
 doc = "Separator between the completion order and the budget tip in one PostToolUse line."
 value = "\n"
 
+[tasklist_hygiene.subject_slack]
+doc = "With handover.taskListEnforce = block: a task subject over handover.taskSubjectMax by this many characters or fewer is advice (the one-line tip), not a refusal. A longer one is still refused."
+value = 20
+min = 0
+
 [tasklist_hygiene.msg_subject]
 doc = "The subject breach; {n} is the subject length and {max} handover.taskSubjectMax."
 value = "task subject is {n} chars (max {max})."
@@ -3691,6 +3719,20 @@ value = '^\s*(?:(?:T-\S+|#\d+)\s*)?(?:\[[^\]]*\]\s*)*'
 doc = "Longest title the guard quotes in an expected form (UTF-16 units); longer ones are cut with taskkit.ellipsis."
 value = 50
 min = 8
+
+[task_window.suggest_title_max]
+doc = "Longest title (UTF-16 units) kept in the ready-to-paste subject a refused TaskCreate or rename is told to use; the whole title is kept up to this, so the subject can be pasted as it is."
+value = 200
+min = 8
+
+[task_window.hint_rel]
+doc = "The file (relative to the home, under paths.base_dir) holding the last task number a refused create was told to use; `{sid}` is the session key. Creates refused in one message read it, so each is told a different free number."
+value = ".anti-hall/task-window/{sid}.hint"
+
+[task_window.hint_ttl_ms]
+doc = "How long (ms) a number told to a refused create stays taken for the next refusal. An older hint is ignored."
+value = 600000
+min = 1000
 
 [task_window.reconcile_skill]
 doc = "How the guard names the reconcile skill in its orders."

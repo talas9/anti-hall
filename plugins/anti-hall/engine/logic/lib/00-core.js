@@ -2393,6 +2393,8 @@ var wideWalk = {
     var numRe = ah.cfg('wide_search.depth_value_re'), exprStart = ah.cfg('wide_search.expr_start');
     for (i = 1; i < n; i++) {
       var w = words[i];
+      // a redirection (`>/dev/null`, `2>&1`, or `>` with its target word next) is no argument of the search
+      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', w)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', w)) i++; continue; }
       if (w.charAt(0) !== '-' || w.length < 2) {
         // a positional: a pattern or a path; a find-style command takes none after its expression starts
         if (spec.style === 'paths-first' && (seenFlag || exprStart.indexOf(w) >= 0)) return null;
@@ -2412,6 +2414,27 @@ var wideWalk = {
       var step = wideWalk.safeStep(w, safe);
       if (step < 0) return null;
       if (step === 1) { if (i + 1 >= n) return null; i++; }
+    }
+    return last;
+  },
+  // The depth limit of a find-style command (style paths-first) whatever its other flags are, for the small limits of
+  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, or the command runs
+  // another command (wide_search.depth_any_blocked_flags: -exec ... could walk anywhere). The words that follow a flag of
+  // wide_search.depth_any_value_flags are values, never flags.
+  depthAny: function (words, spec) {
+    var depthFlags = spec.depth_flags, n = words.length, last = null, i, j;
+    if (spec.style !== 'paths-first' || !depthFlags || depthFlags.length === 0) return null;
+    var numRe = ah.cfg('wide_search.depth_value_re'), blocked = ah.cfg('wide_search.depth_any_blocked_flags'), valued = ah.cfg('wide_search.depth_any_value_flags');
+    for (i = 1; i < n; i++) {
+      var w = words[i];
+      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', w)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', w)) i++; continue; }
+      if (blocked.indexOf(w) >= 0) return null;
+      if (depthFlags.indexOf(w) >= 0) {
+        if (i + 1 >= n) return null;
+        last = ah.re.test(numRe, 'r', words[++i]) ? parseInt(words[i], 10) : null;
+        continue;
+      }
+      for (j = 0; j < valued.length; j++) if (w === valued[j]) { i++; break; }
     }
     return last;
   },

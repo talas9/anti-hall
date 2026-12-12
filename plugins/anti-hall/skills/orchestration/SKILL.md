@@ -148,6 +148,15 @@ L3  Workers
 > `workspace-reuse-guard` (`guards.workspaceNoReuse`); a reply to a question the workspace asked is
 > still allowed. A workspace that runs very long is closed and respawned fresh, not kept alive.
 >
+> **Closing a finished workspace needs no owner approval.** The Primary closes it with
+> `ah-engine workspace archive --id <id>` (the raw Orca `worktree rm` stays blocked). The engine removes the
+> checkout only when it is a child of this project, clean, every commit is on a remote and merged, its
+> agent is not working, and there is no `--force`; otherwise it refuses and names the failed condition and
+> what to do. Git-ignored files that cannot be rebuilt (such as `.anti-hall/` notes) are copied to
+> `~/.anti-hall/orca/saved` first. If the state cannot be read, nothing is removed. A finished, clean
+> workspace still open is nagged, then ordered closed ("Do now: close workspace ..."), until it is.
+> Workers and other projects cannot run it.
+>
 > They **compose, they do not compete**: the Primary splits into workspace-sized chunks;
 > each child then uses subagents *inside* its own workspace (children never spawn
 > grandchildren — shallow + wide at both tiers). A **child** workspace uses the plain
@@ -167,6 +176,7 @@ isolated, fire-and-collect work.
   sequence; a small job stays whole (each extra agent costs tokens). A brief that says "be lean"
   limits how many agents, not whether independent pieces run together: when it allows two or
   more, run them together. A review or push seat waits for the work it checks, by nature.
+- **Deliver in order.** Review once, before the push; after that recheck only what was fixed. Give each new worker what is already known: the file map, the changes and the test results. Finish before starting: open a new lane only when there is room to check and merge its work.
 - **Partition before you parallelize.** Write down which files/dirs each agent owns;
   overlapping ownership is the #1 cause of clobbered work.
 - **Don't fan out beyond the work.** A 3-file change doesn't need 10 agents. Scale the
@@ -211,7 +221,7 @@ spots). Good splits:
 - Review/debate: spread the seats across models (this is exactly the
   `../MODEL-POLICY.md` trio roster — Opus Reviewer + Opus Auditor + Codex Critic).
 - A second opinion on a hard diagnosis: ask both, compare.
-Balance by load (don't pile everything on one pool) and by fit. If the fact is
+Send reviews, investigations and well-defined fixes to Codex while its weekly limit has room (check the live limit; no fixed percentage). Balance by load and by fit. If the fact is
 missing/stale, fall back to the live probe in `../MODEL-POLICY.md`; if Codex is
 unavailable, fall back to Claude-only (divergent personas for adversarial roles).
 

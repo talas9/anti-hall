@@ -56,8 +56,9 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
-# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
-agent_owner_allow = ["devswarm archive"]
+# `devswarm archive` (mesh) keeps its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
+# (harness/retire.rs) refuse whatever would lose work; `worktree rm` itself stays blocked.
+agent_owner_allow = ["devswarm archive", "workspace archive"]
 # Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
 # nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
 # ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
@@ -77,7 +78,7 @@ primary_proof = "lineage"
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
-proven_primary_verbs = ["devswarm archive"]
+proven_primary_verbs = ["devswarm archive", "workspace archive"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
@@ -214,13 +215,15 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
-# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
-# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
-# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# Removes a finished child checkout, keeping its Git branch, at the request of the owner or the proven Primary. Eligible: same project, agent
+# idle before and after the checks, nothing uncommitted, untracked or hidden, HEAD and every submodule ref on a remote; the board column is
+# never read. Ignored files that cannot be rebuilt are copied to save_dir first, compared, and named in the answer.
+# Never `--force`. Orca 1.4.299 refuses a checkout while <git dir>/modules or a submodule's .git exists (its source, read 2026-12-12), so
+# the checked submodules are moved to the save folder for the call, and moved back when Orca refuses.
 # The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
 argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
-retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives", save_dir = "~/.anti-hall/orca/saved", agents_op = "agent.list", list_op = "workspace.list", list_rows = "result.worktrees[]", title_field = "displayName", activity_field = "lastActivityAt" }
 timeout_ms = 60000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
@@ -283,6 +286,12 @@ argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--
 timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt", last_message = "lastAssistantMessage" } }
 # LIVE: works from the daemon with no Orca identity.
+
+[ops."terminal.list"]
+argv = ["terminal", "list", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath" } }
+# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath. Read by the workspace-reuse-guard to find the checkout of a terminal handle.
 
 # --- messaging ---
 # LIVE (2026-12-02, stripped env, cwd outside Orca):
@@ -360,11 +369,14 @@ destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup ru
 # from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
 # back to ["primary"] and move `terminal send --interrupt` here.
 interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
+# Agents reach other chats through agent mail (`orchestration send`), not the chat box (#1450): refused with the exact mail command. Only commands
+# an agent runs are matched; the engine's own ops (workspace.poke, agent.prompt and the like) start the CLI directly and never pass here.
+typed_send = ["agent send"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.
-value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file"]
+value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file", "--id", "--text"]
 # The CLI verbs a guarded command starts with (after wrappers and path prefixes).
 cli_verbs = ["orca"]
 
