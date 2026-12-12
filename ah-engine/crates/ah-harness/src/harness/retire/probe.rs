@@ -320,7 +320,7 @@ pub(super) fn inspect(git: &Git<'_>, id: &str, path: &str) -> Result<Found, Stri
             Work::New if branch.trim().is_empty() => {}
             Work::New => return Err(no("harness.err_retire_sub_new", std::slice::from_ref(rel))),
             Work::Open if rel.is_empty() => return Err(no("harness.err_retire_unfinished", &[])),
-            Work::Open => return Err(no("harness.err_retire_sub_unfinished", &[rel.to_string()])),
+            Work::Open => return Err(no("harness.err_retire_sub_unfinished", std::slice::from_ref(rel))),
         }
     }
     Ok(found)
