@@ -29,6 +29,41 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+impl Op {
+    /// The operation's kind for the slow-commit log line: a word, never the write's content.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Op::Impact(_) => "impact",
+            Op::Block(_) => "block",
+            Op::Barrier => "barrier",
+            Op::Sched(_) => "sched",
+            Op::Metrics { .. } => "metrics",
+            Op::Telemetry(_) => "telemetry",
+            Op::Rt(_) => "rt",
+            Op::Proj { .. } => "proj",
+        }
+    }
+}
+
+thread_local! {
+    /// The database (by address) whose [`ReadScope`] is open on this thread; none outside one.
+    static READ_SCOPE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Returned by [`Db::read_scope`]; dropping it ends the scope.
+#[must_use]
+pub struct ReadScope {
+    id: Option<usize>,
+}
+
+impl Drop for ReadScope {
+    fn drop(&mut self) {
+        if self.id.is_some() {
+            READ_SCOPE.with(|s| s.set(None));
+        }
+    }
+}
+
 /// One write the writer thread applies.
 #[derive(Debug, Clone)]
 pub enum Op {
@@ -203,6 +238,13 @@ pub struct Mem {
     pub commits: std::sync::atomic::AtomicU64,
     /// Writes those transactions carried.
     pub writes: std::sync::atomic::AtomicU64,
+    /// Write barriers a caller actually sent to the writer (a barrier answered by a [`ReadScope`] is not counted).
+    pub barriers: std::sync::atomic::AtomicU64,
+    /// When the commit now in progress began (`health::now_ms`), 0 while the writer is not committing: the watchdog reads it to
+    /// log a commit that never returns.
+    commit_started: std::sync::atomic::AtomicU64,
+    /// The `commit_started` value already reported as overdue, so one stall is logged once.
+    commit_reported: std::sync::atomic::AtomicU64,
 }
 
 impl Mem {
@@ -214,7 +256,22 @@ impl Mem {
             seq: std::sync::atomic::AtomicU64::new(0),
             commits: std::sync::atomic::AtomicU64::new(0),
             writes: std::sync::atomic::AtomicU64::new(0),
+            barriers: std::sync::atomic::AtomicU64::new(0),
+            commit_started: std::sync::atomic::AtomicU64::new(0),
+            commit_reported: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// How long the commit now in progress has run when that is past `limit_ms`, once per stalled commit (the next call for the same
+    /// commit answers `None`); `None` when no commit runs, it is within the limit, or `limit_ms` is 0. The watchdog logs it and never acts.
+    pub fn overdue_commit(&self, now_ms: u64, limit_ms: u64) -> Option<u64> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let began = self.commit_started.load(SeqCst);
+        let age = now_ms.saturating_sub(began);
+        if limit_ms == 0 || began == 0 || age < limit_ms || self.commit_reported.swap(began, SeqCst) == began {
+            return None;
+        }
+        Some(age)
     }
 
     fn install_budget(self: &Arc<Self>) {
@@ -429,6 +486,7 @@ impl Db {
     /// Apply `op` and wait for its commit: `Ok` means it is on disk (D23). A timeout leaves the write queued.
     pub fn write(&self, op: Op) -> Result<String, DbError> {
         let (tx, rx) = mpsc::sync_channel(1);
+        let _wait = crate::deadline::waiting(defaults::text("storage.wait_label"), op.kind());
         let queued = self.enqueue(Job { op, reply: Some(tx) });
         let done = queued.and_then(|()| rx.recv_timeout(defaults::millis("storage.ack_timeout_ms")).unwrap_or(Err(DbError::Timeout)));
         crate::web::io::store_op(defaults::text("io.id_hot_db"), 0, done.is_ok(), true);
@@ -442,9 +500,31 @@ impl Db {
         r
     }
 
-    /// Wait until every write queued before this call has committed.
+    /// Wait until every write queued before this call has committed. Inside a [`ReadScope`] on this thread the scope's own
+    /// barrier already covered it, so this returns at once.
     pub fn barrier(&self) -> Result<(), DbError> {
+        if READ_SCOPE.with(|s| s.get()) == Some(self.scope_id()) {
+            return Ok(());
+        }
+        self.mem.barriers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.write(Op::Barrier).map(|_| ())
+    }
+
+    fn scope_id(&self) -> usize {
+        self as *const Db as usize
+    }
+
+    /// Open a read scope for a report that makes several reads: wait for the writer once now (one ack timeout at most,
+    /// never one per read), then let every [`Db::barrier`] on this thread return at once until the guard is dropped. The
+    /// writer is not hidden: a stalled writer still costs the one wait, and the reads that follow see what was queued at
+    /// this call. Scopes do not nest (an inner call joins the outer one).
+    pub fn read_scope(&self) -> ReadScope {
+        if READ_SCOPE.with(|s| s.get()) == Some(self.scope_id()) {
+            return ReadScope { id: None };
+        }
+        crate::discard::logged("db_barrier", self.barrier());
+        READ_SCOPE.with(|s| s.set(Some(self.scope_id())));
+        ReadScope { id: Some(self.scope_id()) }
     }
 
     /// Run `f` on the hot.db read connection.
@@ -489,9 +569,9 @@ impl Drop for Db {
 /// queue is empty.
 fn writer_supervised(mut conn: Connection, rx: Receiver<Job>, mem: Arc<Mem>, window: Duration) {
     let mut panics = 0_u64;
+    let mut gate = CommitGates::default(); // kept across a restart, so a panic loop cannot reset the limit
     loop {
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| writer(&mut conn, &rx, &mem, window)));
-        if r.is_ok() {
+        if run_writer_guarded(&mem, || writer(&mut conn, &rx, &mem, window, &mut gate)) {
             return;
         }
         panics += 1;
@@ -516,7 +596,17 @@ fn writer_supervised(mut conn: Connection, rx: Receiver<Job>, mem: Arc<Mem>, win
     }
 }
 
-fn writer(conn: &mut Connection, rx: &Receiver<Job>, mem: &Mem, window: Duration) {
+/// Run the writer body; true when it ended normally. A panic ends the commit it was in the middle of, so `commit_started` is cleared:
+/// left set, the watchdog would report that commit as overdue for as long as the restarted writer is idle.
+fn run_writer_guarded(mem: &Mem, body: impl FnOnce()) -> bool {
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_ok();
+    if !ended {
+        mem.commit_started.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+    ended
+}
+
+fn writer(conn: &mut Connection, rx: &Receiver<Job>, mem: &Mem, window: Duration, gate: &mut CommitGates) {
     let max = defaults::num("storage.batch_max") as usize;
     while let Ok(first) = rx.recv() {
         let mut batch = vec![first];
@@ -529,41 +619,133 @@ fn writer(conn: &mut Connection, rx: &Receiver<Job>, mem: &Mem, window: Duration
                 None => break,
             }
         }
-        commit_batch(conn, batch, mem);
+        commit_batch(conn, batch, mem, gate);
     }
 }
 
+/// Where one commit's time went: taking the write lock (`BEGIN IMMEDIATE`, which waits on another writer), running the jobs, and the
+/// commit itself (the sync).
+#[derive(Default)]
+struct Phases {
+    begin: Duration,
+    apply: Duration,
+    commit: Duration,
+}
+
+/// Lets one slow-or-failed-commit line through per `storage.slow_commit_log_interval_ms` and counts the ones it held back, so a
+/// failing disk cannot fill the event log and push out the lines the crash-loop rule counts.
+#[derive(Default)]
+struct LogGate {
+    last: Option<Instant>,
+    held_back: u64,
+}
+
+/// The two kinds of commit line, each with its own gate: a flood of slow commits must not hold back the line for a failed one (the
+/// failure is the line the crash-loop rule and the owner need), nor the other way round.
+#[derive(Default)]
+struct CommitGates {
+    slow: LogGate,
+    failed: LogGate,
+}
+
+impl LogGate {
+    /// `Some(held back since the last line)` when a line may be written now, `None` when it is held back.
+    fn admit(&mut self, now: Instant, interval: Duration) -> Option<u64> {
+        if self.last.is_some_and(|t| now.duration_since(t) < interval) {
+            self.held_back += 1;
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.held_back))
+    }
+}
+
+/// The slow-commit and failed-commit log line (`storage.slow_commit_ms`): the operation kinds and their counts, the batch size, the
+/// phase times and the error codes. Kinds and codes only, never a write's content. At most one line per
+/// `storage.slow_commit_log_interval_ms`; the line says how many it held back.
+fn log_commit(batch: &[Job], results: &[Result<String, DbError>], outcome: &Result<(), DbError>, ph: &Phases, total: Duration, gates: &mut CommitGates) {
+    let slow = defaults::millis("storage.slow_commit_ms");
+    // a write a store rule refuses (a cap, an unknown verb) is a normal answer; only an error of the database itself is a failure
+    let broke = |r: &&Result<String, DbError>| r.as_ref().is_err_and(|e| !matches!(e, DbError::Rejected(_)));
+    let failed = results.iter().filter(broke).count();
+    if (slow.is_zero() || total < slow) && outcome.is_ok() && failed == 0 {
+        return;
+    }
+    let gate = if outcome.is_err() || failed > 0 { &mut gates.failed } else { &mut gates.slow };
+    let Some(held_back) = gate.admit(Instant::now(), defaults::millis("storage.slow_commit_log_interval_ms")) else { return };
+    let mut kinds: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for j in batch {
+        *kinds.entry(j.op.kind()).or_default() += 1;
+    }
+    let kinds = kinds.iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(",");
+    let none = || defaults::text("storage.commit_no_error").to_string();
+    let code = |r: &Result<(), DbError>| r.as_ref().err().map_or_else(none, |e| e.code().to_string());
+    // the first write that failed for a database reason: the same filter as `failed`
+    let first = results.iter().filter(broke).find_map(|r| r.as_ref().err());
+    let first_job = first.map_or_else(none, |e| e.code().to_string());
+    let sqlite = outcome.as_ref().err().or(first).and_then(DbError::sqlite_code).map_or_else(none, |c| c.to_string());
+    crate::health::log_event(
+        defaults::text("storage.slow_commit_kind"),
+        &code(outcome),
+        &defaults::render(
+            "msg.log_slow_commit",
+            &[
+                ("ms", &total.as_millis()),
+                ("n", &batch.len()),
+                ("kinds", &kinds),
+                ("begin_ms", &ph.begin.as_millis()),
+                ("apply_ms", &ph.apply.as_millis()),
+                ("commit_ms", &ph.commit.as_millis()),
+                ("failed", &failed),
+                ("job_error", &first_job),
+                ("sqlite", &sqlite),
+                ("held_back", &held_back),
+            ],
+        ),
+    );
+}
+
 /// Apply a batch in one transaction, each job in its own savepoint; a failed commit fails every job in it.
-fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem) {
+fn commit_batch(conn: &mut Connection, batch: Vec<Job>, mem: &Mem, gate: &mut CommitGates) {
+    let started = Instant::now();
+    mem.commit_started.store(crate::health::now_ms().max(1), std::sync::atomic::Ordering::SeqCst);
+    let mut phases = Phases::default();
     let mut results: Vec<Result<String, DbError>> = Vec::with_capacity(batch.len());
     let outcome = if batch.iter().all(|j| matches!(j.op, Op::Barrier)) {
         batch.iter().for_each(|_| results.push(Ok(String::new())));
         Ok(())
     } else {
-        let r = run_tx(conn, &batch, &mut results);
+        let r = run_tx(conn, &batch, &mut results, &mut phases);
         if r.is_ok() {
             mem.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             mem.writes.fetch_add(batch.len() as u64, std::sync::atomic::Ordering::SeqCst);
         }
         r
     };
-    if let Err(e) = outcome {
+    if let Err(e) = &outcome {
         results = batch.iter().map(|_| Err(e.clone())).collect();
     }
-    for (j, r) in batch.iter().zip(&results) {
+    let total = started.elapsed();
+    mem.commit_started.store(0, std::sync::atomic::Ordering::SeqCst);
+    let mut batch = batch;
+    for (j, r) in batch.iter_mut().zip(&results) {
         if r.is_ok() {
             mem.committed(&j.op);
         }
-    }
-    for (j, r) in batch.into_iter().zip(results) {
-        if let Some(tx) = j.reply {
-            crate::discard::harmless(tx.send(r)); // keep: the receiver is gone; nobody is waiting for the result
+        if let Some(tx) = j.reply.take() {
+            crate::discard::harmless(tx.send(r.clone())); // keep: the receiver is gone; nobody is waiting for the result
         }
     }
+    // after the answers: a slow log write must not hold up a caller that is waiting
+    log_commit(&batch, &results, &outcome, &phases, total, gate);
 }
 
-fn run_tx(conn: &mut Connection, batch: &[Job], results: &mut Vec<Result<String, DbError>>) -> Result<(), DbError> {
-    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+fn run_tx(conn: &mut Connection, batch: &[Job], results: &mut Vec<Result<String, DbError>>, ph: &mut Phases) -> Result<(), DbError> {
+    let t = Instant::now();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+    ph.begin = t.elapsed();
+    let mut tx = tx?;
+    let t = Instant::now();
     for j in batch {
         let sp = tx.savepoint()?;
         match apply(&sp, &j.op) {
@@ -577,8 +759,11 @@ fn run_tx(conn: &mut Connection, batch: &[Job], results: &mut Vec<Result<String,
             }
         }
     }
-    tx.commit()?;
-    Ok(())
+    ph.apply = t.elapsed();
+    let t = Instant::now();
+    let done = tx.commit();
+    ph.commit = t.elapsed();
+    Ok(done?)
 }
 
 /// One job's statements.
@@ -859,5 +1044,179 @@ mod tests {
             });
         });
         assert_eq!(lk(&mem.kv).get(&key, crate::health::now_ms()).as_deref(), Some("new"), "the acknowledged value stays active");
+    }
+
+    /// The event log's directory must exist for a line to be kept; returns the time to read lines from.
+    fn start_log() -> u64 {
+        crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the assertion that reads the log fails with the missing line
+        crate::health::now_ms()
+    }
+
+    fn commit_lines(since: u64) -> Vec<crate::health::Event> {
+        crate::health::events().into_iter().filter(|e| e.ts >= since && e.kind == defaults::text("storage.slow_commit_kind")).collect()
+    }
+
+    /// A commit that waited for the write lock past `storage.slow_commit_ms` says so: kinds, batch size, and where the time went.
+    #[test]
+    fn a_slow_commit_is_logged_with_its_kinds_size_and_phases() {
+        let d = TempDir::new("slow-commit");
+        let db = Db::open(&d.0).unwrap();
+        let since = start_log();
+        let held = Connection::open(d.0.join("hot.db")).unwrap();
+        held.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let hold = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            held.execute_batch("ROLLBACK").unwrap();
+        });
+        db.write(Op::Impact(ev("block"))).unwrap();
+        hold.join().unwrap();
+        // other tests in this process stall their own writers, so pick the line by its lock wait
+        let lock_of = |d: &str| d.split("lock ").nth(1).and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        let find = |lines: &[crate::health::Event]| {
+            lines
+                .iter()
+                .find(|l| l.code == defaults::text("storage.commit_no_error") && l.detail.contains("(impact=1)") && (250..2000).contains(&lock_of(&l.detail)))
+                .cloned()
+        };
+        // the line is written after the writer answered, so wait for it
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut lines = commit_lines(since);
+        while find(&lines).is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            lines = commit_lines(since);
+        }
+        let line = find(&lines).unwrap_or_else(|| panic!("no slow commit line: {lines:?}"));
+        assert_eq!(line.code, defaults::text("storage.commit_no_error"));
+        assert!(line.detail.contains("1 writes (impact=1)"), "kinds and batch size: {}", line.detail);
+        assert!(line.detail.contains("apply ") && line.detail.contains("sync "), "phases: {}", line.detail);
+        assert!(!line.detail.contains("block"), "kinds only, never the write's content: {}", line.detail);
+    }
+
+    /// A failed commit is logged with its error code even when it is fast.
+    #[test]
+    fn a_failed_commit_is_logged_with_its_error_code() {
+        let d = TempDir::new("failed-commit");
+        let db = Db::open(&d.0).unwrap();
+        let since = start_log();
+        let held = Connection::open(d.0.join("hot.db")).unwrap();
+        held.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let r = db.write(Op::Impact(ev("block")));
+        assert!(r.is_err(), "the write could not take the lock");
+        // the writer gives up on the lock after `storage.busy_timeout_ms`, after the acknowledgement already timed out
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut lines = commit_lines(since);
+        let named = |l: &crate::health::Event| l.code == "db_sql" && l.detail.contains("(impact=1)");
+        while !lines.iter().any(named) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            lines = commit_lines(since);
+        }
+        held.execute_batch("ROLLBACK").unwrap();
+        assert!(lines.iter().any(named), "the failure names its code and kinds: {lines:?}");
+    }
+
+    fn some_batch() -> Vec<Job> {
+        vec![Job { op: Op::Impact(ev("block")), reply: None }]
+    }
+
+    /// A failing disk fails every batch: one line per interval, carrying the count of the ones held back, and an older watchdog line
+    /// (which the crash-loop rule counts) is not pushed out of the trimmed log.
+    #[test]
+    fn failed_commits_log_one_line_per_interval_and_keep_older_lines() {
+        let _d = TempDir::new("flood");
+        let since = start_log();
+        crate::health::log_event("watchdog", "stuck", "older line the crash-loop rule counts");
+        let batch = some_batch();
+        let results = vec![Err(DbError::Busy)];
+        let outcome = Err(DbError::Busy);
+        let mut gates = CommitGates::default();
+        for _ in 0..1500 {
+            log_commit(&batch, &results, &outcome, &Phases::default(), Duration::from_millis(900), &mut gates);
+        }
+        let mine: Vec<_> = commit_lines(since).into_iter().filter(|l| l.code == "db_busy").collect();
+        assert_eq!(mine.len(), 1, "one line for the whole flood: {mine:?}");
+        assert!(crate::health::events().iter().any(|e| e.ts >= since && e.kind == "watchdog" && e.detail.contains("older line")), "the watchdog line survives");
+        assert_eq!(gates.failed.held_back, 1499, "the rest are counted");
+        // the next line after the interval carries that count
+        let mut g = LogGate { last: gates.failed.last.map(|t| t - Duration::from_secs(3600)), held_back: gates.failed.held_back };
+        assert_eq!(g.admit(Instant::now(), defaults::millis("storage.slow_commit_log_interval_ms")), Some(1499));
+    }
+
+    /// A flood of slow commits must not hold back the line for a failed one: each kind has its own gate.
+    #[test]
+    fn a_slow_commit_flood_does_not_hold_back_a_failed_commit_line() {
+        let _d = TempDir::new("gates");
+        let since = start_log();
+        let batch = some_batch();
+        let mut gates = CommitGates::default();
+        for _ in 0..50 {
+            log_commit(&batch, &[Ok(String::new())], &Ok(()), &Phases::default(), Duration::from_secs(60), &mut gates);
+        }
+        log_commit(&batch, &[Err(DbError::Busy)], &Err(DbError::Busy), &Phases::default(), Duration::ZERO, &mut gates);
+        let lines = commit_lines(since);
+        assert!(lines.iter().any(|l| l.code == "db_busy"), "the failed commit is logged after a slow flood: {lines:?}");
+        assert_eq!(gates.slow.held_back, 49, "the slow flood is gated on its own");
+        assert_eq!(gates.failed.held_back, 0);
+    }
+
+    /// A panic in the writer ends the commit it was in: the overdue-commit stamp is cleared, and a normal end leaves it alone.
+    #[test]
+    fn a_writer_panic_clears_the_commit_stamp() {
+        let mem = Mem::new();
+        mem.commit_started.store(5_000, std::sync::atomic::Ordering::SeqCst);
+        assert!(run_writer_guarded(&mem, || {}), "a normal end");
+        assert_eq!(mem.commit_started.load(std::sync::atomic::Ordering::SeqCst), 5_000, "a normal end leaves the stamp");
+        assert!(!run_writer_guarded(&mem, || panic!("writer died")), "a panic");
+        assert_eq!(mem.commit_started.load(std::sync::atomic::Ordering::SeqCst), 0, "the stamp is cleared");
+        assert_eq!(mem.overdue_commit(1_000_000, 10), None, "no commit is reported overdue");
+    }
+
+    /// The first failed write named in the line is chosen by the rule that counts failures: a refused write is not one.
+    #[test]
+    fn the_logged_job_error_skips_a_refused_write() {
+        let _d = TempDir::new("job-error");
+        let since = start_log();
+        let batch = vec![Job { op: Op::Impact(ev("block")), reply: None }, Job { op: Op::Impact(ev("block")), reply: None }];
+        let results = vec![Err(DbError::Rejected(StoreError::TooManyKeys)), Err(DbError::Sql("x".into()))];
+        let mut gates = CommitGates::default();
+        log_commit(&batch, &results, &Ok(()), &Phases::default(), Duration::ZERO, &mut gates);
+        let l = commit_lines(since).into_iter().find(|l| l.detail.contains("1 failed")).expect("the line");
+        assert!(l.detail.contains("(db_sql, sqlite none)"), "{}", l.detail);
+    }
+
+    /// The commit in progress is overdue once, and only past the limit.
+    #[test]
+    fn an_overdue_commit_is_reported_once_per_stall() {
+        let m = Mem::new();
+        assert_eq!(m.overdue_commit(10_000, 5_000), None, "no commit running");
+        m.commit_started.store(1_000, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(m.overdue_commit(3_000, 5_000), None, "within the limit");
+        assert_eq!(m.overdue_commit(7_000, 0), None, "0 turns it off");
+        assert_eq!(m.overdue_commit(7_000, 5_000), Some(6_000));
+        assert_eq!(m.overdue_commit(8_000, 5_000), None, "once per stalled commit");
+        m.commit_started.store(9_000, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(m.overdue_commit(15_000, 5_000), Some(6_000), "the next stall reports again");
+    }
+
+    /// A worker waiting on the writer publishes the wait, so a stuck-worker exit can name it.
+    #[test]
+    fn a_write_publishes_the_wait_the_worker_is_in() {
+        let d = TempDir::new("wait-label");
+        let db = Db::open(&d.0).unwrap();
+        let slot = Arc::new(Mutex::new(crate::deadline::Doing::default()));
+        let held = Connection::open(d.0.join("hot.db")).unwrap();
+        held.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (s2, db2) = (slot.clone(), db.clone());
+        let t = std::thread::spawn(move || {
+            crate::deadline::set_doing(s2);
+            crate::deadline::serving("CTL", "telemetry");
+            crate::discard::harmless(db2.write(Op::Impact(ev("block")))); // keep: the test reads the wait, not the result
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let seen = lk(&slot).clone();
+        held.execute_batch("ROLLBACK").unwrap();
+        t.join().unwrap();
+        assert_eq!((seen.kind.as_str(), seen.what.as_str()), ("CTL", "telemetry"));
+        assert_eq!(seen.wait, Some((defaults::text("storage.wait_label"), "impact")), "the wait names the database write and its kind");
+        assert_eq!(lk(&slot).wait, None, "the wait ends with the write");
     }
 }

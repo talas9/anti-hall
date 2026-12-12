@@ -881,7 +881,7 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
                 // a daemon that was there but gave no reply in time is load, as BUSY: a guard call in a hold class is held
                 if crate::client::take_slow()
                     && guard
-                    && capacity_open()
+                    && (capacity_open() || crate::capcore::crashloop_paused())
                     && let Some(held) = serde_json::from_str::<Value>(raw).ok().and_then(|p| capacity_held(&args.event, &p))
                 {
                     return held;

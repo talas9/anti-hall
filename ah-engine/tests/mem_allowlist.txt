@@ -43,6 +43,7 @@ daemon.rs | Shared.own | one string set at start | the engine version
 daemon.rs | Shared.rlimit | one string set at start | the rlimit report
 daemon.rs | Shared.storage | one short status word | the storage state
 daemon.rs | Shared.busy_since | one slot per worker (daemon.workers), fixed at start | per-worker busy marker
+daemon.rs | Shared.busy_doing | exactly one slot per worker (daemon.workers), built once at start-up and never grown; each slot holds one Doing (request kind, hook event or control verb, and a static wait label pair) that serving() overwrites and the worker clears when its request ends, so a slot holds only the one request in flight, its two strings each capped by daemon.max_request (1 MiB default, the largest request the daemon reads) | per-worker request and wait published for the stuck-worker line
 defaults/load.rs | Lazy.memo | at most one entry per shipped config key, in the short-lived client | client-side parse memo
 discard.rs | LAST | one entry per call-site label (a &'static str written in the source) | rate limit of the discard log
 meshw/tick.rs | NONCE | one string, set once | the process nonce

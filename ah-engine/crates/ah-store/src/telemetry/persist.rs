@@ -236,6 +236,11 @@ impl TelDb {
         }
     }
 
+    /// One wait for the writer for a whole report: see [`crate::db::Db::read_scope`].
+    pub fn read_scope(&self) -> crate::db::ReadScope {
+        self.db.read_scope()
+    }
+
     /// Counter rows for days `from..=to` (hot.db).
     pub fn counts(&self, from: i64, to: i64) -> Vec<DayRow> {
         crate::discard::logged("db_barrier", self.db.barrier());
