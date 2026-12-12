@@ -886,7 +886,7 @@ value = ["compact", "clear", "reset", "/new"]
 
 # ---- quiet mode (GH #958 (b)): no stopping-point, /compact or /clear advice while the session must keep working ----
 # While the machine-wide AFK flag or the session's no-stop state (afk.toml) is on, or the session has an open task, a context warning is
-# never "reach a good stopping point" and never advises /compact or /clear (auto-compact proceeds on its own). The one message left is the
+# never "reach a good stopping point" and never advises /compact or /clear (auto-compact is refused, GH #1442). The one message left is the
 # refresh nudge: update the handover with what changed, sent only when the saved handover is older than the last task or milestone change.
 
 [ctxbudget.refresh_stale_ms]
@@ -909,11 +909,11 @@ value = "context is ~{pct}% and the saved handover is behind the work."
 
 [ctxbudget.refresh_instead]
 doc = "The refresh nudge's action (an order, \"Do now:\"); {min} is how many minutes ago the handover was saved."
-value = "update the handover with what changed since it was saved {min} min ago; keep working, compaction runs on its own."
+value = "update the handover with what changed since it was saved {min} min ago: the next context goes on from it (a session is never compacted)."
 
 [ctxbudget.refresh_instead_none]
 doc = "The refresh nudge's action when the session has no saved handover yet."
-value = "write the handover with the work so far; keep working, compaction runs on its own."
+value = "write the handover with the work so far: the next context goes on from it (a session is never compacted)."
 
 [ctxbudget.summary_fresh_pretool]
 doc = "One-line description of the fresh-pretool check in the generated reference."
@@ -967,6 +967,30 @@ value = ["Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet
 doc = "GH #1356 slice 2: the single shell commands a child past its hard ceiling may still run, to finish its order (read, commit and push what is done): the command, with quoted text taken out, must be one of these words (followed by arguments or nothing), hold nothing of ctxbudget.fresh_block_chain_re and no argument of ctxbudget.fresh_block_shell_deny or ctxbudget.fresh_block_refspec, and sed only as ctxbudget.fresh_block_sed allows."
 value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git branch --show-current", "git add", "git commit", "git push", "cat", "ls", "head", "tail", "rg", "sed -n"]
 
+[ctxbudget.fresh_block_dir_flag]
+doc = "GH #1442: the option that names the folder a command works in (`git -C <folder> commit`): past the hard stop it is read as if it were not there, because a subagent cannot change its folder."
+value = { cmd = "git", flag = "-C" }
+
+[ctxbudget.fresh_block_report_tools]
+doc = "GH #1442: the message tools a session past its hard stop (and a subagent at the point) may still use to report to its parent, ctxbudget.fresh_block_report_max times."
+value = ["SendMessage"]
+
+[ctxbudget.fresh_block_report_shell]
+doc = "GH #1442: the shell commands that report to the parent past the hard stop: the command's first words must be one of these, unchained (ctxbudget.fresh_block_chain_re). {bin} is the engine binary."
+value = ["{bin} mesh send", "~/.anti-hall/ah-engine/bin/ah-engine mesh send", "$HOME/.anti-hall/ah-engine/bin/ah-engine mesh send", "ah-engine mesh send", "orca orchestration send", "orca orchestration reply"]
+
+[ctxbudget.fresh_block_report_max]
+doc = "GH #1442: how many reports one crossing allows: one is meant, the others are for a send that failed."
+value = 3
+
+[ctxbudget.fresh_block_report_ext]
+doc = "GH #1442: file name end of the small count of reports sent past the hard stop, beside the latch: {at, n}."
+value = ".reports"
+
+[ctxbudget.fresh_block_report_text]
+doc = "GH #1442: how the hard stop names the report it allows."
+value = "one report to your parent (SendMessage, `orca orchestration send` or `reply`, or `ah-engine mesh send`)"
+
 [ctxbudget.fresh_block_shell_deny]
 doc = "GH #1356 slice 2: the arguments an allowed single shell command may not take past the hard ceiling, because they write a file, run another program or rewrite history: `*` for every command, else per command start (the words of ctxbudget.fresh_block_shell_allow). An argument matches the same word, the word with `=value`, (a one-letter option) a cluster of short options holding its letter, or (a long option) its abbreviation (ctxbudget.fresh_block_abbrev)."
 value = { "*" = ["--output", "--pre", "--receive-pack", "--upload-pack", "--exec", "--ext-diff", "--textconv"], "git push" = ["--force", "-f", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "-d", "--prune"], "git commit" = ["--amend"] }
@@ -1016,8 +1040,8 @@ doc = "Why the hard stop refuses."
 value = "A session is never compacted: from here only its handover is left to do."
 
 [ctxbudget.ah_block_instead]
-doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {next}."
-value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}. Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {report} (ctxbudget.fresh_block_report_text), {next}."
+value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {report}. Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session."

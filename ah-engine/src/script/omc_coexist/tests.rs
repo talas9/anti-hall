@@ -531,9 +531,9 @@ mod omc_loop_and_compact {
         run("auto-handover", "UserPromptSubmit", p, &[("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")]).1
     }
 
-    /// An OMC autonomous loop drives the session: no stopping-point advice against it (as task-guard defers to the loop).
+    /// An OMC autonomous loop gets no stopping-point advice, but the handover order like any session: it must not run into a compaction (GH #1442).
     #[test]
-    fn an_active_omc_loop_keeps_the_context_checks_quiet() {
+    fn an_active_omc_loop_gets_the_handover_order_without_stopping_point_advice() {
         let plain = home("loop-off");
         let fire = ups(&plain, &context(&plain, 180_000));
         assert!(fire.contains("/compact") || fire.contains("stopping point") || fire.contains("handover"), "without a loop the fire speaks: {fire}");
@@ -542,7 +542,7 @@ mod omc_loop_and_compact {
         omc_loop(&looped);
         let quiet = ups(&looped, &context(&looped, 180_000));
         assert!(!quiet.contains("/compact") && !quiet.contains("stopping point"), "{quiet}");
-        assert_ne!(fire, quiet);
+        assert!(quiet.contains("auto handover"), "{quiet}");
     }
 
     fn stop(h: &str, tr: &str, envs: &[(&str, &str)]) -> (i32, String) {

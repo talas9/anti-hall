@@ -11,7 +11,7 @@
 // may only read (ctxbudget.fresh_block_read_tools), use its skills and task list (ctxbudget.fresh_block_free_tools), write what a handover
 // is made of (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), run one read or commit-and-push shell command at a
 // time (ctxbudget.fresh_block_shell_allow) and a child its done command (ctxbudget.ah_child_done_prefix), never chained
-// (ctxbudget.fresh_block_chain_re); every other call is refused with a text naming exactly those.
+// (ctxbudget.fresh_block_chain_re), and report to its parent (ctxbudget.fresh_block_report_*); every other call is refused with a text naming exactly those.
 // A subagent cannot be cleared (GH #1442): its own transcript is measured at the same interval; at autoHandover.agentPct percent of the point it is
 // told to hand back to its parent, and from the point on only its commit and report remain (fpAgent).
 // Codex gets no mid-turn order until its PreToolUse context is proven delivered (ctxbudget.fresh_pretool_codex_context); its hard stop carries
@@ -114,8 +114,39 @@ function fpShellAllowed(command) {
   // the done command is matched on the command as written (its binary may be quoted); the list on the unquoted words
   var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
-  var cmd = read.bare.replace(/\s+/g, ' ');
+  var cmd = read.bare.replace(/\s+/g, ' '), at = cb.c('ctxbudget.fresh_block_dir_flag');
+  // the folder the program is told to work in is no part of the command (a subagent cannot cd: its folder resets between calls)
+  if (read.words[0] === at.cmd && read.words[1] === at.flag && read.words.length > 3) {
+    var parts = cmd.split(' ');
+    cmd = [at.cmd].concat(parts.slice(3)).join(' ');
+    read = { bare: cmd, words: [at.cmd].concat(read.words.slice(3)) };
+  }
   return cb.c('ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
+}
+
+// Whether the call is a report to the parent: a message tool (ctxbudget.fresh_block_report_tools) or ONE send command
+// (ctxbudget.fresh_block_report_shell), with nothing of ctxbudget.fresh_block_chain_re outside quotes.
+function fpIsReport(p) {
+  var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
+  if (cb.c('ctxbudget.fresh_block_report_tools').indexOf(tool) >= 0) return true;
+  if (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) < 0) return false;
+  var read = fpUnquote(fpStr(ti.command).trim());
+  if (read === null || ah.re.test(cb.c('ctxbudget.fresh_block_chain_re'), '', read.bare)) return false;
+  var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+  return cb.c('ctxbudget.fresh_block_report_shell').some(function (w) {
+    var want = w.split(' ').map(function (x) { return text.render(x, { bin: bin }); });
+    return want.every(function (x, i) { return read.words[i] === x; });
+  });
+}
+
+// Whether a report may still go out: ctxbudget.fresh_block_report_max per crossing (`at`: when the order fired), so a failed send can be
+// repeated but a session past its stop does not go on working by message. The count is one small file beside the latch.
+function fpReport(p, tag, at) {
+  if (!fpIsReport(p)) return false;
+  var rel = cb.rel(cb.c('ctxbudget.latch_dir'), tag + cb.c('ctxbudget.fresh_block_report_ext')), st = cb.readObj(rel), n = st !== null && st.at === at ? st.n : 0;
+  if (!(n < cb.n('ctxbudget.fresh_block_report_max'))) return false;
+  cb.atomic(rel, { at: at, n: n + 1 });
+  return true;
 }
 
 // Whether the call is one a session past its hard stop may still make.
@@ -148,7 +179,8 @@ function fpBlock(p, cfg, tag, latch) {
   var fit = cb.fit(cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
   var child = cb.finishes(p), chat = cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').chat, wt = cb.c('ctxbudget.fresh_block_write_tools');
-  if (latch.fired !== true) cb.writeLatch(tag, fpLatch(result, fit.pointVia, ah.clock.now()));
+  if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
+  if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.expectedHandoverPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
   var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.c('ctxbudget.ah_block_next_chat') : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
@@ -156,7 +188,7 @@ function fpBlock(p, cfg, tag, latch) {
     why: cb.c('ctxbudget.ah_block_why'),
     instead: cb.r('ctxbudget.ah_block_instead', {
       reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
-      writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c('ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+      report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c('ctxbudget.fresh_block_shell_allow').join(', '), next: next,
     }),
     override: cb.c('ctxbudget.ah_block_override'),
   });
@@ -196,6 +228,7 @@ function fpAgent(p, cfg, event) {
   if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
+  if (fpReport(p, cb.sanitizeTag(p.agent_id), null)) return 'allow';
   return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_refusal', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
 }
 

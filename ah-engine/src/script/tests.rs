@@ -5258,10 +5258,10 @@ mod afk_mode {
         assert_eq!(m.counter("afk_nostop", &[("action", "done")]), 1);
     }
 
-    /// GH #958 (b): with AFK on and the context high, auto-handover never advises a stopping point, /compact or /clear; its one message is
-    /// the handover refresh, sent only when the saved handover is older than the last task change.
+    /// GH #958 (b), GH #1442: with AFK on and the context high, the handover is ordered as in any session (the clear that follows goes on by
+    /// itself), without advice to stop or compact.
     #[test]
-    fn afk_with_high_context_gives_no_stopping_point_advice_and_only_a_stale_handover_refresh() {
+    fn afk_with_high_context_orders_the_handover_without_stopping_point_advice() {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-ctx");
         drained();
@@ -5282,10 +5282,12 @@ mod afk_mode {
         };
         let o = ups();
         assert!(!o.contains("stopping point") && !o.contains("/compact") && !o.contains("/clear"), "{o}");
-        assert!(o.contains("Do now:") && o.contains("write the handover"), "no handover saved yet: {o}");
+        assert!(o.contains("Do now:") && o.contains("auto handover"), "no handover saved yet: {o}");
         let again = ups();
-        assert!(!again.contains("Do now"), "not repeated inside ctxbudget.refresh_interval_ms: {again}");
-        assert_eq!(drained().counter("auto_handover_fired", &[("via", "pct")]), 0, "the fire never ran in quiet mode");
+        assert!(again.contains("never compacted"), "one refresh order while no handover is saved: {again}");
+        let again = ups();
+        assert!(!again.contains("Do now"), "not repeated on the next prompt: {again}");
+        assert_eq!(drained().counter("auto_handover_fired", &[("via", "pct")]), 1);
     }
 
     #[test]
@@ -8065,8 +8067,8 @@ fn fresh_pretool_call_path_cost() {
         ("evaluate-under", "fresh-pretool", vec![latch("{}"), ctx(100_000)], "WebSearch", "allow", true),
         ("fired-allowed", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "Read", "allow", true),
         ("fired-blocked", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", true),
-        // a main session with a fired latch: the child test (the environment) ends the call before any file is read
-        ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "allow", false),
+        // a main session is held by the same hard stop (GH #1442)
+        ("main-fired", "fresh-pretool", vec![latch("{\"fired\":true,\"firedAt\":{MS:0}}"), ctx(190_000)], "WebSearch", "exact", false),
     ];
     const RUNS: usize = 41;
     let mut report = vec![];

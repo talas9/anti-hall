@@ -1384,6 +1384,49 @@ fn codex_is_stopped_before_its_auto_compact() {
     assert!(code == 0 && out.contains(r#""continue":false"#) && out.contains("type /clear"), "{code} {out}");
 }
 
+/// Past the hard stop a session can still tell its parent: by message tool or by one send command, a few times per crossing (a failed send
+/// can be repeated), and never as a way to run something else.
+#[test]
+fn a_session_past_its_hard_stop_may_still_report_to_its_parent() {
+    let past = |name: &str| {
+        let e = Env::on(name, Surface::DevswarmChild);
+        e.unfire();
+        e.ctx(190_000);
+        e.pretool("WebSearch", serde_json::json!({"query": "x"})); // the order fires first
+        e
+    };
+    let sh = |c: &str| ("Bash", serde_json::json!({ "command": c }));
+    let refused = |e: &Env, (tool, input): (&str, serde_json::Value)| {
+        let (code, out) = e.pretool(tool, input);
+        code == 2 && out.contains(HARD)
+    };
+    for (i, call) in [
+        ("SendMessage", serde_json::json!({"to": "main", "message": "handover written"})),
+        sh("orca orchestration send --to run:1 --subject 'handover' --body \"done: a; b & c\""),
+        sh("orca orchestration reply --id m1 --body 'x'"),
+        sh("~/.anti-hall/ah-engine/bin/ah-engine mesh send --to-primary 'handover written'"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = past(&format!("report-{i}"));
+        assert!(!refused(&e, call.clone()), "{call:?}");
+        assert!(refused(&e, ("WebSearch", serde_json::json!({"query": "x"}))), "a report opens nothing else");
+    }
+    let e = past("report-max");
+    for c in ["orca orchestration send --body x; rm a", "orca orchestration send --body \"$(rm a)\"", "orca orchestration worker-start --task x", "ah-engine mesh sync-ui"] {
+        assert!(refused(&e, sh(c)), "{c}");
+    }
+    let send = || ("SendMessage", serde_json::json!({"to": "main", "message": "x"}));
+    let max = ah_engine::defaults::num("ctxbudget.fresh_block_report_max") as usize;
+    let sent = (0..max + 2).filter(|_| !refused(&e, send())).count();
+    assert_eq!(sent, max, "refused calls use nothing up; then the cap holds");
+    // a subagent cannot change its folder, so it names it
+    assert!(!refused(&e, sh("git -C /tmp/x commit -m 'y'")));
+    assert!(refused(&e, sh("git -C /tmp/x push --force")) && refused(&e, sh("git -C /tmp/x reset --hard")));
+    e.assert_no_script_error();
+}
+
 /// A subagent is measured on its own transcript: told to hand back at 90% of the point, refused at the point, its commit still allowed.
 #[test]
 fn a_subagent_hands_back_before_the_point() {
@@ -1409,6 +1452,7 @@ fn a_subagent_hands_back_before_the_point() {
     let (code, out) = call(171_000, "WebSearch", web());
     assert!(code == 2 && out.contains("at the 170K limit of a subagent"), "{code} {out}");
     assert!(!call(171_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
+    assert_ne!(call(171_000, "SendMessage", serde_json::json!({"to": "main", "message": "x"})).0, 2, "its report still goes out");
     e.assert_no_script_error();
 }
 

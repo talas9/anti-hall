@@ -1294,8 +1294,8 @@ function pgApply(fx) {
 function decide(p, opts, event) {
   if (event !== 'Stop') return 'allow'; // this gate answers Stop only
   if (dwJudgeChild()) return 'allow';
-  if (cb.clearing(p)) return 'allow'; // the handover is saved: the next context takes the inbox (GH #1442)
   if (dwUsableHome() !== null) {
+    if (cb.clearing(p)) return 'allow'; // the handover is saved: the next context takes the inbox (GH #1442)
     if (!ah.settings.bool('devswarm_role.sw_parent_gate')) return 'allow';
     if (ah.settings.skipped(ah.cfg('devswarm_role.gate_guard'))) return 'allow';
     if (!dwActive() || spawn.childWorkspace(ah.cfg('devswarm_role.branch_env'))) return 'allow';
