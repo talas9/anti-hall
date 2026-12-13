@@ -167,6 +167,7 @@ labelled with how it was measured in the README of `ah-engine/`.
   exceed it while tasks are protected or projection fails. Claude/OMC enforce this through task hooks.
   Codex/OMX follow the same ownership and preservation rules in the manual task plan and store.
 - **Code Mode worker role.** `cm-worker-role` (SessionStart, Claude and Codex) gives a worker started by `ah-engine agents spawn --code-mode` its instructions; other sessions hear nothing from it.
+- **Code Mode worker guidance.** A main session (never a child workspace or subagent) gets line D of the orchestration text (`verify_first_orch.cm_line` at session start and at the first spawn, `cm_line_short` after a compaction or resume; empty = off; `spawn_context.toml`). It points to the "Code Mode workers" section of the orchestration skill (Claude and Codex copies): use for large mechanical sweeps, not small jobs or judgement; the steps from task file to merge and close; refused spawn means an ordinary subagent.
 - **DevSwarm role ports.** `devswarm-child-role` (SessionStart) and `devswarm-parent-gate` (Stop) share
   `checks/devswarm_role`. The Stop gate is a guard, so it is never weaker than Node (D74): the engine allows only where
   the Node hook exits silently before reading any mailbox (switch off, user skip, supervisor inactive, a child
