@@ -77,6 +77,23 @@ mod handover_redirect {
         assert_eq!(run("edit-guard", "PreToolUse", write(&h, &format!("{h}/.omc/handoffs/HANDOVER.md")), &[]).0, 2);
     }
 
+    /// A session whose shell stood in `.anti-hall` could not save its handover at the correct path, so its automatic clear never ran.
+    #[test]
+    fn the_own_folder_is_recognized_from_a_shell_inside_anti_hall() {
+        let h = home("ho-inside");
+        let day = format!(".anti-hall/handovers/{}/s1", today());
+        std::fs::create_dir_all(format!("{h}/{day}")).unwrap();
+        for cwd in [format!("{h}/.anti-hall"), format!("{h}/.anti-hall/handovers"), format!("{h}/{day}")] {
+            let mut p = write(&h, &format!("{h}/{day}/HANDOVER.md"));
+            p["cwd"] = json!(cwd);
+            let (code, out) = run("edit-guard", "PreToolUse", p, &[]);
+            assert_eq!(code, 0, "from {cwd}: {out}");
+            let mut away = write(&h, &format!("{h}/.claude/HANDOVER.md"));
+            away["cwd"] = json!(cwd);
+            assert_eq!(run("edit-guard", "PreToolUse", away, &[]).0, 2, "another folder is still redirected from {cwd}");
+        }
+    }
+
     /// The OMX rows are left alone only while OMX is installed (its seeded header is in the Codex config), else redirected.
     #[test]
     fn omx_handoffs_are_left_alone_only_while_omx_is_on() {

@@ -851,6 +851,10 @@ LIB['./edit-guard.js'] = (function () {
     var rel = toRelPath(filePath, cwd).split('/').map(foldSegment).join('/');
     var hits = function (g) { return globToRegExp(String(g).split('/').map(foldSegment).join('/')).test(rel); };
     if (ah.cfg('edit_guard.handover_home_globs').some(hits)) return false;
+    // a shell standing inside .anti-hall sees its own handover folder without that prefix: judge the full path too
+    rel = path.resolve(String(cwd), String(filePath)).split('/').map(foldSegment).join('/');
+    if (ah.cfg('edit_guard.handover_home_globs').some(hits)) return false;
+    rel = toRelPath(filePath, cwd).split('/').map(foldSegment).join('/');
     var rows = ah.cfg('edit_guard.foreign_handover_globs').filter(function (r) { return hits(r.glob); });
     if (rows.length === 0) return false;
     var sh = spawn.stateHome(), home = sh.unknown || sh.guarded ? '' : sh.ok, tag = ah.cfg('edit_guard.guard_name');

@@ -23,6 +23,8 @@ Ships engine 0.3.60.
 - Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).
 
 - A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
+- Updating from 0.3.59 no longer aborts on the missing `cm.session_flag` setting.
+- A session whose shell stands inside `.anti-hall` can save its handover again, so its automatic clear runs.
 - A workspace is no longer closed under a Codex run that left no end record: the close is refused with the run's name until the run ends or its process is gone. A silent long build no longer looks finished.
 
 ### Clear and hand-over fixes

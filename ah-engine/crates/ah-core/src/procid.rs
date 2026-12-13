@@ -694,7 +694,8 @@ fn cm_worker_origin_with(
     let mut child = hop(pid)?;
     let depth = crate::defaults::shipped("mesh_identity.agent_ancestor_depth").as_integer()?.max(0) as u64;
     let marker = crate::defaults::shipped("cm.env_worker").as_str()?;
-    let flag = crate::defaults::shipped("cm.session_flag").as_str()?;
+    // an update starts on an older installed plugin, which has no such key: the worker is still recognized, only its session is unknown
+    let flag = crate::defaults::shipped_if_present("cm.session_flag").and_then(|v| v.as_str());
     for _ in 0..depth {
         let parent = child.ppid;
         if parent <= 1 {
@@ -712,7 +713,7 @@ fn cm_worker_origin_with(
         if is_agent_process(&seen)
             && let Some(id) = worker
         {
-            let session = seen.argv.windows(2).find(|pair| pair[0] == flag).map(|pair| pair[1].clone());
+            let session = flag.and_then(|flag| seen.argv.windows(2).find(|pair| pair[0] == flag).map(|pair| pair[1].clone()));
             return Some(CmWorkerOrigin { generation: (parent, before.start), id, session });
         }
         child = before;
