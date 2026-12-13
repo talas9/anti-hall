@@ -501,9 +501,12 @@ var spawn = {
   },
   // Whether the session carries a repository id: the serving harness's uniform field, else the legacy variable `legacyEnv` (non-blank after trimming).
   repoMarked: function (legacyEnv) {
+    // Orca declares project_repo_id, not the DevSwarm marker. Resolving all fields here would run self.workspace on ordinary commands.
+    var field = ah.cfg('harness.field_repo_id');
+    if (ah.harness && typeof ah.harness.omitsIdentity === 'function' && ah.harness.omitsIdentity(field)) return false;
     var h = spawn.harness();
     if (h === null) { var v = ah.env.get(legacyEnv); return v !== null && v.trim() !== ''; }
-    var r = h.identity[ah.cfg('harness.field_repo_id')];
+    var r = h.identity[field];
     return typeof r === 'string' && r.trim() !== '';
   },
   // A raw identity value: the serving harness's uniform field `cfgKey` (a config key naming the field) when it holds a non-blank value, null when a

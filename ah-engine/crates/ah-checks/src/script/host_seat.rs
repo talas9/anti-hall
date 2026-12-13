@@ -11,7 +11,11 @@
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
+<<<<<<< HEAD
 //! | `cmWorkerRole(cwd)` | the instructions of the Code Mode worker at `cwd` (JSON text, `null` for any other session) |
+=======
+//! | `harnessOmitsIdentity(field)` | whether a selected, nonempty identity schema omits this field: no lookup op |
+>>>>>>> 35de066d7 (Skip workspace lookup for undeclared repository markers (#1149) [skip ci])
 //! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
 //! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
 //! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
@@ -146,6 +150,17 @@ fn harness_name() -> rquickjs::Result<String> {
     with_settings(|st| serving_name(&crate::harness::load::current_readonly(), &st.env))
 }
 
+/// A full resolve emits exactly the declared identity keys. Leave ties, no selection and empty
+/// schemas to the normal resolver: spawn.harness may use the legacy environment in those cases.
+fn omits_identity(reg: &crate::harness::Registry, env: &std::collections::HashMap<String, String>, field: &str) -> bool {
+    let crate::harness::detect::Resolution::Use(name) = crate::harness::detect::resolve(reg, env) else { return false };
+    reg.get(&name).is_some_and(|h| !h.file.identity.is_empty() && !h.file.identity.contains_key(field))
+}
+
+fn harness_omits_identity(field: String) -> rquickjs::Result<bool> {
+    with_settings(|st| omits_identity(&crate::harness::load::current_readonly(), &st.env, &field))
+}
+
 /// `harnessEnvIdentity`: one identity field of the serving harness that its file takes from the request environment (JSON text; `null`
 /// when none serves, the field has no environment source or the variable is blank). No lookup op runs: the other fields stay unresolved.
 fn harness_env_identity(field: String) -> rquickjs::Result<String> {
@@ -241,6 +256,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
+    h.set("harnessOmitsIdentity", Function::new(c.clone(), harness_omits_identity)?)?;
     h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
     h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
     h.set("cmWorkerRole", Function::new(c.clone(), cm_worker_role)?)?;
@@ -549,6 +565,16 @@ mod tests {
                 .into();
         reset_call();
         assert_eq!(serving_name(&live, &env), "\"orca\"");
+        let repo = defaults::text("harness.field_repo_id");
+        assert!(omits_identity(&live, &env, repo), "a DevSwarm repo check needs no Orca workspace lookup");
+        assert!(!omits_identity(&live, &env, "project_repo_id"), "declared op fields still need resolution");
+        assert!(!omits_identity(&live, &std::collections::HashMap::new(), repo), "keep the legacy fallback");
+        let orca = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        let source = orca.file.identity["project_repo_id"].clone();
+        orca.file.identity.insert(repo.to_string(), source);
+        assert!(!omits_identity(&live, &env, repo), "honor an adapter that declares the field");
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.identity.clear();
+        assert!(!omits_identity(&live, &env, repo), "an empty identity can fall back to the environment");
         assert!(INFO.with(|i| i.borrow().is_none()), "the full resolve (and its lookup ops) never ran: nothing is cached for identity()/role()");
         assert_eq!(serving_name(&live, &std::collections::HashMap::new()), "null", "no evidence: no harness");
     }

@@ -574,6 +574,7 @@ ah.harness = {
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
   name: function () { var n = JSON.parse(ahHost.harnessName()); return typeof n === 'string' && n !== '' ? n : null; },
+  omitsIdentity: function (field) { return typeof ahHost.harnessOmitsIdentity === 'function' && ahHost.harnessOmitsIdentity(String(field)); },
   // Whether the serving harness's op IS this CLI run with exactly these literal args (static, no process): false when a configured probe differs.
   opIs: function (op, program, args) { return JSON.parse(ahHost.harnessOpIs(String(op), String(program), JSON.stringify(args))) === true; },
   // One identity field the serving harness's file takes from the request environment (null when none serves, the field has no environment
