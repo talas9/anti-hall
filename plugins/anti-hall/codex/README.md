@@ -35,6 +35,10 @@ anti-hall writes per-project session notes under `.anti-hall/`. Add `.anti-hall/
 
 **Supported systems:** macOS on Apple silicon. Linux (including WSL), Apple Intel Macs and native Windows are coming soon: not currently supported or tested.
 
+## Checking hook delivery in Orca
+
+If a Codex chat receives no session instructions, review the current anti-hall commands in Codex `/hooks` and reopen the chat after review. Codex skips new or changed definitions until the owner trusts them. A count of saved approvals or a Stop completion from another client cannot establish that these commands ran. Check the source file, event, group, handler and current hash in `hooks/list`. See the [Codex hook contract](https://learn.chatgpt.com/docs/hooks).
+
 ## How the hooks run (the engine)
 
 Same as on Claude Code: `codex/hooks/hooks.json` holds one thin trigger per Codex event,
