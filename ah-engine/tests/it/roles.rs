@@ -1374,6 +1374,7 @@ parse = {{ format = "json", error_text = "error.message|error.code", ok_when = "
     install_record(&state, &root); // the owner installed this (edited, trusted) plugin: the role gate reads it
     let home = host_home(&state);
     let env = [
+        ("TMPDIR", dir.to_str().unwrap()), // env_clear must keep the fake host CLI inside the child's scratch root
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
         ("HOME", home.to_str().unwrap()),
@@ -1690,6 +1691,7 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
     // an agent caller (an agent marker) inside Orca
     let home_s = host_home(&state).display().to_string();
     let agent = [
+        ("TMPDIR", dir.to_str().unwrap()), // env_clear must keep the fake host CLI inside the child's scratch root
         ("AH_ENGINE_DIR", state_s.as_str()),
         ("HOME", home_s.as_str()),
         ("ORCA_AGENT_SESSION_ID", "s"),
