@@ -1,0 +1,131 @@
+# ah-engine shipped defaults for the scheduled job `account_usage`: it asks Orca for the account's own rate-limit figure and keeps
+# one usage snapshot file current (in the usage-cache shape the usage readers share). Format: see the header of engine.toml.
+#
+# The usage readers (`usage` in logic/lib/73-state.js) use the file when the statusline and OMC snapshots are stale or missing,
+# and the weekly stop (swarm-guard, spawn_usage.weekly_stop_pct) reads it as one of its figures. Orca's answer is read only when
+# it is whole: status ok, no error, a numeric percent in range, a numeric reset time and update time. Anything else writes nothing.
+# The call is the harness op `account.usage` (harness/orca.toml: command line and timeout), run through the harness seam as a read-only
+# lookup on the known-location CLI: this file names no host and no command.
+
+[cmd.account-usage]
+doc = "Refresh the Orca usage snapshot once; the scheduled job runs it."
+value = { args = "run", read_only = false, status = "implemented" }
+
+[job.account_usage]
+doc = "Keep the Orca usage snapshot current: one `ah-engine account-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when account_usage.job_every_ms is 0."
+value = { kind = "engine", action = "account_usage", every_key = "account_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+
+[account_usage.job_every_ms]
+doc = "Interval of the account_usage job; 0 turns it off."
+value = 60000
+env = "AH_ENGINE_ORCA_USAGE_MS"
+unit = "ms"
+
+[account_usage.sub_run]
+doc = "The subcommand that makes one refresh."
+value = "run"
+
+[account_usage.msg_usage]
+doc = "The usage line printed for an unknown subcommand."
+value = "usage: ah-engine account-usage run"
+
+[account_usage.op]
+doc = "The harness op that lists the host's managed accounts with their rate limits (its command line and timeout are in the harness file); its first row must be the Claude account's rate-limit record."
+value = "account.usage"
+
+[account_usage.status_key]
+doc = "The key of the rate-limit record that says whether Orca could read the figure."
+value = "status"
+
+[account_usage.status_ok]
+doc = "The status word of a reading Orca could take; anything else is unknown."
+value = "ok"
+
+[account_usage.error_key]
+doc = "The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown."
+value = "error"
+
+[account_usage.window_key]
+doc = "The key of the weekly window inside the rate-limit record."
+value = "weekly"
+
+[account_usage.pct_key]
+doc = "The key of the used percent inside the window."
+value = "usedPercent"
+
+[account_usage.resets_key]
+doc = "The key of the reset time (epoch milliseconds) inside the window."
+value = "resetsAt"
+
+[account_usage.updated_key]
+doc = "The key of the rate-limit record's own update time (epoch milliseconds): the snapshot is stamped with it, never with the time of the run."
+value = "updatedAt"
+
+[account_usage.pct_max]
+doc = "The highest used percent taken as a reading; more is unknown."
+value = 100
+min = 1
+
+[account_usage.out_pct_field]
+doc = "The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct)."
+value = "weeklyPercent"
+
+[account_usage.out_resets_field]
+doc = "The snapshot field that holds the weekly reset time as an ISO time (the usage-cache field of spawn_usage.bucket_resets)."
+value = "weeklyResetsAt"
+
+[account_usage.out_source]
+doc = "The `source` word of the snapshot file."
+value = "orca"
+
+[account_usage.reason_missing]
+doc = "The reason word: the Claude rate-limit record or its weekly window is missing."
+value = "missing"
+
+[account_usage.reason_status]
+doc = "The reason word: Orca's status is not ok."
+value = "status_not_ok"
+
+[account_usage.reason_error]
+doc = "The reason word: Orca reports an error."
+value = "error_set"
+
+[account_usage.reason_value]
+doc = "The reason word: the percent, reset time or update time is missing, not numeric or out of range."
+value = "bad_value"
+
+[account_usage.reason_run]
+doc = "The reason word: Orca could not be run, failed, hung past the timeout or printed too much."
+value = "run_failed"
+
+[account_usage.reason_no_home]
+doc = "The reason word: there is no home directory to write the snapshot under."
+value = "no_home"
+
+[account_usage.reason_same]
+doc = "The reason word: the snapshot file already holds this exact reading."
+value = "unchanged"
+
+[account_usage.reason_write]
+doc = "The reason word: the snapshot file could not be written."
+value = "write_failed"
+
+[account_usage.account_pointer]
+doc = "JSON pointer to the opaque profile id of the account whose limits Orca read, relative to the Claude provider record."
+value = "/usageMetadata/readingAccount/accountId"
+
+[account_usage.account_field]
+doc = "Optional opaque Orca profile id on a snapshot. Never copy the rest of the account metadata."
+value = "accountId"
+
+[account_usage.profile_re]
+doc = "Capture the Orca account id from the session config directory. Shared by the statusline writer and the weekly reader."
+value = '(?:^|/)orca/claude-profiles/([^/@]+)/home/*$'
+
+[account_usage.epoch_ms_floor]
+doc = "Current epoch times below this boundary are seconds, larger values are milliseconds."
+value = 100000000000
+
+[account_usage.ms_per_second]
+doc = "Milliseconds in an epoch second when normalizing usage reset times."
+value = 1000

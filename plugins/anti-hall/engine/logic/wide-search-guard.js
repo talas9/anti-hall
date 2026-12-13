@@ -68,7 +68,8 @@ function wsPaths(words, spec) {
   return recursive ? out : null;
 }
 
-// The depth limit of a search command: wideWalk.depth (lib/00-core.js (54-wide-walk)) reads it by allowlist (wide_search.commands.<name>.safe_flags).
+// The depth limit of a search command: wideWalk.depth (lib/00-core.js (54-wide-walk)) reads it by allowlist (wide_search.commands.<name>.safe_flags);
+// wideWalk.depthAny reads a find's small limit (wide_search.depth_any_max) whatever its other flags are.
 
 // The deepest limit allowed under `root`: wide_search.depth_allow_max_by_root names a lower one for a root such as `/`.
 function wsDepthMax(root) {
@@ -116,8 +117,10 @@ function decide(p, opts) {
       var root = wsResolve(paths[i], cwd, home);
       if (root === null || forbidden.indexOf(root) < 0 || allowed.indexOf(root) >= 0) continue;
       if (ah.settings.bool('wide_search.sw_depth_bound')) {
-        var depth = wideWalk.depth(words, specs[base]);
-        if (depth !== null && depth <= wsDepthMax(root)) {
+        var depth = wideWalk.depth(words, specs[base], cmds[c].raws), limit = wsDepthMax(root);
+        // a find whose limit is at or below wide_search.depth_any_max walks next to nothing, whatever its other flags are (-exec excepted)
+        if (depth === null) { depth = wideWalk.depthAny(words, specs[base], cmds[c].raws); limit = Math.min(limit, ah.cfgNum('wide_search.depth_any_max')); }
+        if (depth !== null && depth <= limit) {
           try { ah.metric('wide_search_depth_bounded', ['cmd', base]); } catch (e) { /* counting never fails a hook */ }
           continue;
         }

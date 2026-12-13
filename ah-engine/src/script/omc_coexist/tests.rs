@@ -77,6 +77,23 @@ mod handover_redirect {
         assert_eq!(run("edit-guard", "PreToolUse", write(&h, &format!("{h}/.omc/handoffs/HANDOVER.md")), &[]).0, 2);
     }
 
+    /// A session whose shell stood in `.anti-hall` could not save its handover at the correct path, so its automatic clear never ran.
+    #[test]
+    fn the_own_folder_is_recognized_from_a_shell_inside_anti_hall() {
+        let h = home("ho-inside");
+        let day = format!(".anti-hall/handovers/{}/s1", today());
+        std::fs::create_dir_all(format!("{h}/{day}")).unwrap();
+        for cwd in [format!("{h}/.anti-hall"), format!("{h}/.anti-hall/handovers"), format!("{h}/{day}")] {
+            let mut p = write(&h, &format!("{h}/{day}/HANDOVER.md"));
+            p["cwd"] = json!(cwd);
+            let (code, out) = run("edit-guard", "PreToolUse", p, &[]);
+            assert_eq!(code, 0, "from {cwd}: {out}");
+            let mut away = write(&h, &format!("{h}/.claude/HANDOVER.md"));
+            away["cwd"] = json!(cwd);
+            assert_eq!(run("edit-guard", "PreToolUse", away, &[]).0, 2, "another folder is still redirected from {cwd}");
+        }
+    }
+
     /// The OMX rows are left alone only while OMX is installed (its seeded header is in the Codex config), else redirected.
     #[test]
     fn omx_handoffs_are_left_alone_only_while_omx_is_on() {
@@ -531,9 +548,9 @@ mod omc_loop_and_compact {
         run("auto-handover", "UserPromptSubmit", p, &[("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")]).1
     }
 
-    /// An OMC autonomous loop drives the session: no stopping-point advice against it (as task-guard defers to the loop).
+    /// An OMC autonomous loop gets no stopping-point advice, but the handover order like any session: it must not run into a compaction (GH #1442).
     #[test]
-    fn an_active_omc_loop_keeps_the_context_checks_quiet() {
+    fn an_active_omc_loop_gets_the_handover_order_without_stopping_point_advice() {
         let plain = home("loop-off");
         let fire = ups(&plain, &context(&plain, 180_000));
         assert!(fire.contains("/compact") || fire.contains("stopping point") || fire.contains("handover"), "without a loop the fire speaks: {fire}");
@@ -542,7 +559,7 @@ mod omc_loop_and_compact {
         omc_loop(&looped);
         let quiet = ups(&looped, &context(&looped, 180_000));
         assert!(!quiet.contains("/compact") && !quiet.contains("stopping point"), "{quiet}");
-        assert_ne!(fire, quiet);
+        assert!(quiet.contains("auto handover"), "{quiet}");
     }
 
     fn stop(h: &str, tr: &str, envs: &[(&str, &str)]) -> (i32, String) {

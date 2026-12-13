@@ -236,7 +236,7 @@ max = 1000
 
 [dispatch.context_priority]
 doc = "Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled."
-value = { "rule-digest" = 93, "verify-first-full" = 95, "verify-first-orch" = 90, "verify-first-orch-codex" = 90, "verify-first-subagent" = 95, "devswarm-child-role" = 90, "engine-role-note" = 85, "handover-resume" = 90, "auto-handover" = 90, "task-tracker" = 85, "devswarm-parent-inbox" = 85, "devswarm-child-turn" = 85, "devswarm-rt-advisory" = 80, "agent-reminders" = 80, "limit-conserve-inject" = 70, "version-alert" = 60, "switch-notice" = 60, "defect-nudge" = 40, "handover-hygiene" = 30, "procwatch-advisory" = 30, "gh-rt-advisory" = 30, "repo-self-drift" = 30, "fable-availability" = 25, "codex-availability" = 25, "devswarm-version" = 25, "claude-cli-version" = 25, "jev-review-reminder" = 20, "jev-weekly-scorecard" = 10 }
+value = { "rule-digest" = 93, "verify-first-full" = 95, "verify-first-orch" = 90, "verify-first-orch-codex" = 90, "verify-first-subagent" = 95, "devswarm-child-role" = 90, "cm-worker-role" = 90, "engine-role-note" = 85, "handover-resume" = 90, "auto-handover" = 90, "task-tracker" = 85, "devswarm-parent-inbox" = 85, "devswarm-child-turn" = 85, "devswarm-rt-advisory" = 80, "agent-reminders" = 80, "limit-conserve-inject" = 70, "version-alert" = 60, "switch-notice" = 60, "defect-nudge" = 40, "handover-hygiene" = 30, "procwatch-advisory" = 30, "gh-rt-advisory" = 30, "repo-self-drift" = 30, "fable-availability" = 25, "codex-availability" = 25, "devswarm-version" = 25, "claude-cli-version" = 25, "jev-review-reminder" = 20, "jev-weekly-scorecard" = 10 }
 
 [dispatch.spill_label]
 doc = "Telemetry label (kind spill, status delivery.spills_by_event) of an over-cap spill whose file holds only context below dispatch.context_pin_priority."
@@ -603,6 +603,7 @@ value = [
   { id = "session-banner", matcher = "", timeout = 10, check = "session-banner" },
   { id = "verify-first-orch:host=claude", matcher = "", timeout = 10, check = "verify-first-orch" },
   { id = "devswarm-child-role", matcher = "", timeout = 10, check = "devswarm-child-role" },
+  { id = "cm-worker-role", matcher = "", timeout = 10, check = "cm-worker-role" },
   { id = "version-alert", matcher = "", timeout = 10, check = "version-alert" },
   { id = "fable-availability", matcher = "", timeout = 10, check = "fable-availability" },
   { id = "codex-availability", matcher = "", timeout = 10, check = "codex-availability" },
@@ -666,6 +667,8 @@ value = [
   { id = "phase-tracker", matcher = "Agent", timeout = 10, check = "phase-tracker" },
   { id = "model-routing-guard#2", matcher = "Task", timeout = 10, check = "model-routing" },
   { id = "swarm-guard#2", matcher = "Task", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-workflow", matcher = "Workflow", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-create", matcher = "Bash", timeout = 10, check = "swarm-guard" },
   { id = "phase-tracker#2", matcher = "Task", timeout = 10, check = "phase-tracker" },
   { id = "task-pair-guard", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
   { id = "orch-on-spawn", matcher = "Agent|Task|Workflow", timeout = 10, check = "orch-on-spawn" },
@@ -748,6 +751,7 @@ value = [
   { id = "session-banner", matcher = "", timeout = 10, check = "session-banner" },
   { id = "verify-first-orch", matcher = "", timeout = 10, check = "verify-first-orch-codex" },
   { id = "devswarm-child-role", matcher = "", timeout = 10, check = "devswarm-child-role" },
+  { id = "cm-worker-role", matcher = "", timeout = 10, check = "cm-worker-role" },
   { id = "version-alert", matcher = "", timeout = 10, check = "version-alert" },
   { id = "codex-availability", matcher = "", timeout = 10, check = "codex-availability" },
   { id = "devswarm-version", matcher = "", timeout = 10, check = "devswarm-version" },
@@ -826,6 +830,7 @@ value = [
   { id = "devswarm-parent-gate", matcher = "", timeout = 30, check = "devswarm-parent-gate", when = { all = [ { not = { env = "ANTIHALL_JUDGE_CHILD", equals = "1" } }, { not = { all = [ { setting = "devswarm.supervisorMode", exists = true }, { not = { all = [ { not = { env = "DEVSWARM_SOURCE_BRANCH", regex = "\\S" } }, { not = { env = "DISABLE_ANTIHALL_DEVSWARM", equals = "1" } }, { setting = "devswarm.parentGate" }, { any = [ { setting = "devswarm.supervisorMode", equals = "on" }, { all = [ { setting = "devswarm.supervisorMode", equals = "auto" }, { env = "DEVSWARM_REPO_ID", regex = "\\S" } ] } ] } ] } } ] } } ] } },
   { id = "devswarm-child-gate", matcher = "", timeout = 30, check = "devswarm-child-gate" },
   { id = "auto-handover-pause-nag", matcher = "", timeout = 30, check = "auto-handover-pause-nag" },
+  { id = "auto-rotate", matcher = "", timeout = 30, check = "auto-rotate", when = { setting = "autoRotate.enabled" } },
   { id = "silent-agent-nudge", matcher = "", timeout = 30, check = "silent-agent-nudge" },
   { id = "compact-advice-guard", matcher = "", timeout = 30, check = "compact-advice-guard" },
   { id = "sibling-sweep", matcher = "", timeout = 10, check = "sibling-sweep" },

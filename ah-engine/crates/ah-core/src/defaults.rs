@@ -757,9 +757,22 @@ pub fn raw(key: &str) -> &'static V {
     overlaid(key).unwrap_or_else(|| &entry(key).value)
 }
 
+/// [`raw`] for a key an OLDER plugin may not ship: `None` when the loaded files lack it, never an abort. Only for a read that can run
+/// on the older files [`init_older`] starts an update on, where a missing table means nothing to apply. The scanner still counts it as
+/// a read, so a key this tree does not ship either is still caught by the shipped-key tests.
+pub fn raw_if_shipped(key: &str) -> Option<&'static V> {
+    overlaid(key).or_else(|| find(key).map(|e| &e.value))
+}
+
 /// The value of `key` as shipped, ignoring the owner's files (the schema: what the layers resolve over).
 pub fn shipped(key: &str) -> &'static V {
     &entry(key).value
+}
+
+/// [`shipped`] for a key an OLDER plugin may not ship (see [`raw_if_shipped`]): `None` when the loaded files lack it, never an abort.
+/// The owner's files are ignored here too.
+pub fn shipped_if_present(key: &str) -> Option<&'static V> {
+    find(key).map(|e| &e.value)
 }
 
 /// A numeric setting, resolved in the documented order (`cfgstore`, D18): its `env` variable when that holds a number, else the

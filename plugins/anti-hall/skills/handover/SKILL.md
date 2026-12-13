@@ -316,6 +316,7 @@ as `.anti-hall/progress/INDEX.md`:
    each of the 5 files (`HANDOVER*.md`, `state.md`, `decisions.md`, `trials.md`,
    `knowledge.md`), and the exact `INDEX.md` row appended — plus a one-line
    summary of what was captured. Don't summarize the paths away; list them.
+7. When an auto-handover order (or the pause nag) named a done command, run it as your very last step, with the exact path of the `HANDOVER*.md` you wrote: `ah-engine handovers done <absolute path> --role <primary|sub-orchestrator|teammate>`. It checks the file is complete and is this session's own handover inside its own workspace, and records it so the engine finds it wherever you saved it (a submodule included). Read its answer: on a refusal do what it says and run it again; on success do nothing else and end your turn. The engine's own record of your role decides the role (a different one you name is only noted). It never clears anything itself: the clear happens only after your turn ends.
 
 ## Automatic resume
 

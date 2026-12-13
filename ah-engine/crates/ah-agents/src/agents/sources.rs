@@ -226,7 +226,10 @@ fn devswarm(env: &Env, st: &mut State) {
             continue;
         }
         bound.insert(key.clone());
-        a.kind = kind_name("workspace").into();
+        // A descriptor supplies workspace facts, not a different transcript format.
+        if a.kind != kind_name("codex") {
+            a.kind = kind_name("workspace").into();
+        }
         let (mut step, mut done) = (String::new(), 0u64);
         if let Some(plan) = plans.iter().find(|pl| g(pl, "worktree") == wt) {
             let steps = plan.get(f.str_field("steps")).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -598,6 +601,7 @@ pub fn mark_dead(env: &Env, st: &mut State) {
     let limit = lim("dead_idle_ms");
     let live: std::collections::BTreeSet<String> = st.agents.values().filter(|a| proc_live(a)).map(|a| a.id.clone()).collect();
     let missing = |p: &str| !p.is_empty() && !Path::new(p).exists();
+    let closed = std::cell::OnceCell::new();
     for a in st.agents.values_mut() {
         let session = a.kind == kind_name("main") || a.kind == kind_name("workspace");
         if !(session || super::is_child(a)) {
@@ -611,6 +615,10 @@ pub fn mark_dead(env: &Env, st: &mut State) {
         let completed = !session && (a.finished || (!a.running && a.pending.is_empty()));
         a.dead = !completed && !owner_live && (!session || a.gone) && (missing(&a.path) || missing(&a.cwd) || silent);
         if a.dead && !was {
+            // its workspace was closed: its folder is gone because its work is finished, so nobody is told it died
+            if missing(&a.cwd) && closed.get_or_init(|| crate::harness::retire::closed_checkouts(&env.home)).iter().any(|c| Path::new(&a.cwd).starts_with(c)) {
+                a.dead_noticed = true;
+            }
             super::signals::rec(
                 env,
                 "state",
@@ -663,7 +671,8 @@ pub fn refresh(env: &Env, st: &mut State) -> Listing {
         if !f.name.is_empty() {
             a.name = f.name;
         }
-        if a.kind == kind_name("codex") {
+        if f.kind == kind_name("codex") {
+            a.kind = f.kind.into();
             live::codex_state(env, a, f.mtime);
             continue;
         }

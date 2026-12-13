@@ -187,6 +187,53 @@ function pwDiskLines(low) {
   return low.map(function (v) { return text.render(ah.cfg('disk_watch.msg_vol'), { path: v.path, free: v.free, pct: v.pct, level: v.level }); });
 }
 
+// The least free space (GB) among the volumes in `low`, from the report's human size text (`12.3 GB` / `640 MB`); null when a size cannot be read.
+function pwLeastFreeGb(low) {
+  var least = null, re = ah.cfg('disk_watch.free_re');
+  for (var i = 0; i < low.length; i++) {
+    var m = ah.re.find(re, '', String(low[i].free));
+    if (m === null) return null;
+    var g = parseFloat(String(low[i].free));
+    if (isNaN(g)) return null;
+    if (String(low[i].free).indexOf(ah.cfg('disk_watch.free_mb_unit')) >= 0) g = g * ah.cfgNum('disk_watch.bytes_per_mb') / ah.cfgNum('disk_watch.bytes_per_gb');
+    if (least === null || g < least) least = g;
+  }
+  return least;
+}
+
+// The simple commands `cmd` executes, each as its program (path removed) followed by its first disk_watch.judge_words words, as one text:
+// heredoc bodies that are only text, quoted arguments and mail or note bodies are no commands; a wrapper (`nice`, `env X=1`, `taskpolicy`,
+// `sh -c "..."`, `eval`) is read through, as every other command guard reads it (laneWaste.commandsAll, roles.heredocSplit). null when the
+// command cannot be read exactly.
+function pwJudged(cmd) {
+  var hd = roles.heredocSplit(cmd), texts = [hd.text].concat(hd.runs), out = [], n = ah.cfgNum('disk_watch.judge_words');
+  for (var t = 0; t < texts.length; t++) {
+    var cs = laneWaste.commandsAll(texts[t], 0);
+    if (cs.overflow) return null;
+    for (var c = 0; c < cs.length; c++) out.push([shellScan.basename(cs[c].words[0])].concat(cs[c].words.slice(1, 1 + n)).join(' '));
+  }
+  return out;
+}
+
+// Whether `cmd` is a heavy command that the critical level acts on, judged on what it executes (pwJudged), never on text inside it. A
+// command of the large class (disk_watch.large_command_re: a release build, a full Rust build, a clone, a worktree) always is. A small
+// compile or check (disk_watch.light_command_re) is held back only when the least free space has fallen under disk_watch.light_floor_gb
+// (or cannot be read: unknown is held back). Any other match of disk_watch.heavy_command_re keeps the critical floor. An unreadable
+// command is judged as heavy.
+function pwHeavy(cmd, low) {
+  if (typeof cmd !== 'string') return false;
+  var cs = pwJudged(cmd), light = false;
+  if (cs === null) return true;
+  for (var i = 0; i < cs.length; i++) {
+    if (!ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cs[i])) continue;
+    if (ah.re.test(ah.cfg('disk_watch.large_command_re'), 'i', cs[i]) || !ah.re.test(ah.cfg('disk_watch.light_command_re'), 'i', cs[i])) return true;
+    light = true;
+  }
+  if (!light) return false;
+  var free = pwLeastFreeGb(low);
+  return free === null || free < ah.cfgNum('disk_watch.light_floor_gb');
+}
+
 function pwDiskInstead(disk) {
   var g = Array.isArray(disk.growth) ? disk.growth : [], growth = '';
   if (g.length > 0) growth = text.render(ah.cfg('disk_watch.msg_growth'), { list: g.map(function (e) { return e.path + ' (' + e.size + ')'; }).join(', ') });
@@ -224,7 +271,7 @@ function decide(p) {
     var cooldown = ah.settings.num('disk_watch.cooldown_s');
     if (event === ah.cfg('procwatch.pre_tool_event')) {
       var input = p[ah.cfg('procwatch.f_tool_input')], cmd = input && typeof input === 'object' ? input[ah.cfg('procwatch.f_command')] : '';
-      if (critical && typeof cmd === 'string' && ah.re.test(ah.cfg('disk_watch.heavy_command_re'), 'i', cmd)) {
+      if (critical && pwHeavy(cmd, low)) {
         if (ah.settings.bool('disk_watch.block_at_critical')) {
           pwSave(st, nowS);
           return { block: text.message('block', ah.cfg('procwatch.guard_name'), { what: text.render(ah.cfg('disk_watch.msg_blocked'), { list: pwDiskLines(low).join('; ') }), instead: pwDiskInstead(disk) }) };

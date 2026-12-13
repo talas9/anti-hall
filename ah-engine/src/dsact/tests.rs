@@ -983,6 +983,25 @@ mod dsx {
     }
 
     #[test]
+    fn a_finished_clean_workspace_still_open_is_ordered_closed_and_never_told_to_ask_the_owner() {
+        let d = scratch("dsx-nag-close");
+        settings(&d.join("home"), json!({"devswarm": {"nag.everyMs": 1000, "nag.hourlyCap": 50}}));
+        let live = nag_live("nag-c");
+        let r = Scripted::new();
+        let a = act(&d, &live, &r);
+        let n = rec();
+        for step in 0..4 {
+            live.now.set(NOW + step * 5_000);
+            a.nag_tick(&n);
+        }
+        let sent = n.0.borrow().clone();
+        assert_eq!(sent.len(), 4, "{sent:?}");
+        assert!(!sent[0].starts_with("Do now") && !sent[1].starts_with("Do now"), "advice first: {sent:?}");
+        assert!(sent[2].starts_with("Do now: close workspace") && sent[3].starts_with("Do now: close workspace"), "then an order, repeated: {sent:?}");
+        assert!(sent.iter().all(|t| !t.to_lowercase().contains("ask the owner")), "{sent:?}");
+    }
+
+    #[test]
     fn the_hourly_cap_holds_back_a_due_digest_and_says_so() {
         let d = scratch("dsx-nag2");
         settings(&d.join("home"), json!({"devswarm": {"nag.everyMs": 1000, "nag.hourlyCap": 1}}));

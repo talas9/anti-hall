@@ -6,6 +6,45 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.315.0
+
+Ships engine 0.3.60.
+
+### Code Mode workers
+
+- `agents spawn --code-mode` starts a worker in its own Orca worktree. Tasks and stop requests travel by agent mail. Only a verified owner can close the terminal.
+- Launch verifies the installed plugin, clears inherited Claude session variables and reports Code Mode as on, off or unknown. Interrupted launches resume after restart.
+- Handoffs wake idle workers and identify the same order by its mesh sequence. Workers use their own task lists. Idle chat wakes are restored.
+- Main sessions are told when and how to use a Code Mode worker: one line in the orchestration text (session start, after compaction and at the first spawn; never for child workspaces or subagents; keys `verify_first_orch.cm_line` and `cm_line_short`, empty turns it off) and a section "Code Mode workers" in the orchestration skill, Claude and Codex copies. It names the use (large mechanical sweeps), the non-use (small jobs, judgement, reviews, browser work), the steps from the task file to merge and close, and what to do when the spawn is refused. The measured gain is third-party only (17 to 37 % fewer input tokens, no speed gain); no figure of our own yet. To keep the text size close to what it was, three of the other orchestration lines were shortened.
+- After handover, automatic clear waits for background work to stop and checks the worker's Claude profile and live, empty prompt. It continues only in a new session and notifies the parent if rotation fails.
+
+### Workspace closing, no reuse, agent mail
+
+- Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).
+
+- A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
+- Updating from 0.3.59 no longer aborts on the missing `cm.session_flag` setting.
+- A session whose shell stands inside `.anti-hall` can save its handover again, so its automatic clear runs.
+- A workspace is no longer closed under a Codex run that left no end record: the close is refused with the run's name until the run ends or its process is gone. A silent long build no longer looks finished.
+
+### Clear and hand-over fixes
+
+- A session reports its saved handover with `handovers done <path> --role <role>`; the engine records it and picks the continue wording from its own role record. The handover is also found in submodules and nested repositories of the session's workspace, and the newest complete one wins over the done record.
+- The auto_rotate job rechecks idle chats past their order (setting `autoRotate.idleRecheck`); a chat that took the resume message counts as resumed, and `resume_failed` is raised only for an idle chat that never took it. A busy clear is retried, and a session stops its own background work before its clear.
+
+### Fewer false guard hits
+
+- The disk guard judges executed commands only; small compile and check commands pass above a lower configured floor, and an unreadable command is judged heavy. A find with a small depth limit is not a wide search. A task owned by another live session counts as owned at Stop. A refused task create gets a free unique number.
+- Delivery orders (review once, pass on what is known, finish before starting, use Codex while its limit has room) are in the orchestration skills and the shorter rule digests, Claude and Codex.
+- Clippy `-D warnings` is clean in ah-ops and the fake Orca runtime.
+
+### Leads split independent work first
+
+- The orchestration text now says: with two or more independent pieces, write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message. Work that shares files or a build lock stays in sequence; a small job stays whole. Claude and Codex, skill and session-start digest.
+- The text no longer sends 3+ parallel spawns to a Workflow (the Workflow tool refuses unless asked); parallel spawns are plain Agent calls in one message.
+- The `underparallel` reminder is now an order ("Do now: write the split ...") instead of advice.
+- The `underparallel` reminder now counts only running background jobs as work in progress; an armed Monitor or cron no longer silences it. The rule digest tells a Primary never to brief a lead to use one worker for independent pieces, and its byte budget is 1650.
+
 ## 0.314.0
 
 Ships engine 0.3.57 and hook client `ah-hook` 0.3.3 (dashboard 0.2.0 is unchanged).

@@ -372,6 +372,12 @@ fn delivery_failed(wher: &str) {
     crate::metrics::bump("agent_nudge_delivery_failed", &[("where", wher)]);
 }
 
+/// Deliver one helper-wait order to the verified launching session on the existing nudge channel.
+pub(super) fn helper_wait(env: &Env, a: &Agent, parent: &str, body: String) -> bool {
+    let n = Nudge { id: format!("{}-{}", a.id, env.now_ms), child: a.id.clone(), reminders: 1, ..Nudge::default() };
+    !send_to(env, parent, &n, body).is_empty()
+}
+
 /// Put `text` in front of session `to`: its reminder queue (its hook delivers it at its next turn) and, while a wake-watch covers
 /// it, its wake feed (so an idle session wakes). Returns the path word.
 fn send_to(env: &Env, to: &str, n: &Nudge, text: String) -> String {

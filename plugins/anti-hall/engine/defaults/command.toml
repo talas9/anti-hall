@@ -887,7 +887,43 @@ value = "It cuts or steers another session's running turn (the Primary's or the 
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
-value = "send the message without the interrupt flag so it queues, or ask the owner to interrupt."
+value = "send it as agent mail without the interrupt flag so it queues, or ask the owner to interrupt."
+
+[command.msg_hostcmd_typed_what]
+doc = "Heading of the typed-send block of the host-command guard (a [guards] typed_send verb, #1450). {cmd} is the matched verb phrase."
+value = "`{cmd}` types into another agent's chat; agents use agent mail."
+
+[command.msg_hostcmd_typed_why]
+doc = "Why an agent may not type into another agent's chat."
+value = "Typed text waits behind the whole turn; agent mail reaches a running agent."
+
+[command.msg_hostcmd_typed_instead]
+doc = "The order of the typed-send block, on its own line: the exact mail command. Placeholders: {to} (the recipient of the refused command, or hostcmd_typed_to), {on} (hostcmd_typed_on for a paired server, else empty). handoff and question wake the recipient; the default type (status) does not."
+value = 'Do now: orca orchestration send --to {to}{on} --type handoff --subject "<topic>" --body "<your message>"'
+
+[command.hostcmd_typed_to]
+doc = "The {to} of msg_hostcmd_typed_instead when the refused command names its recipient in a way the guard cannot read (a variable, none)."
+value = "orca_session_id:<chat id>"
+
+[command.hostcmd_typed_on]
+doc = "The {on} of msg_hostcmd_typed_instead. Placeholder: {server} (the value of a hostcmd_typed_server_flag)."
+value = " --on {server}"
+
+[command.hostcmd_typed_to_flag]
+doc = "The flag of a typed_send verb that names its recipient; without it the first free word does."
+value = "--id"
+
+[command.hostcmd_typed_server_flag]
+doc = "The flag of a typed_send verb that names a paired server."
+value = "--environment"
+
+[command.hostcmd_typed_local]
+doc = "Values of hostcmd_typed_server_flag that mean this computer."
+value = ["", "local"]
+
+[command.hostcmd_typed_word_re]
+doc = "A recipient or server the guard copies into the order; anything else (a shell expansion) is replaced by the placeholder."
+value = '^[A-Za-z0-9_.:-]+$'
 
 [command.hostcmd_interrupt_roles]
 doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."
@@ -904,6 +940,10 @@ value = "drop the flag that marks messages handled and read the inbox through th
 [command.msg_hostcmd_destructive_instead]
 doc = "What to do instead of a blocked destructive host command."
 value = "leave live work running; ask the owner before removing or interrupting it."
+
+[command.hostcmd_entry_msgs]
+doc = "Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase."
+value = { "worktree rm" = { what = "`{cmd}` is not the way to close a workspace.", why = "A raw removal does not check that the checkout is clean, pushed and idle, and does not save its ignored files.", instead = "ah-engine workspace archive --id {arg}", instead_none = "ah-engine workspace list, then ah-engine workspace archive --id with the id of that workspace", arg_flags = ["--worktree"], arg_map = [["^(?:id:)?[^:/ ]+::(?=/)", "path:"]], arg_bare = "^[A-Za-z0-9_./:@%+=,-]+$" } }
 
 [command.msg_hostcmd_focus_instead]
 doc = "What to do instead of a blocked focus-stealing host command."
@@ -1149,3 +1189,7 @@ value = " Heavy: {seg}. The other {n} are fine alone."
 [metric.command_heavy_segment_named]
 doc = "Heavy-command blocks of a chain that named the heavy segment and said the other segments are fine to run on their own."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
+
+[command.codex_worker_mail]
+doc = "Mail sent with a parent chat id would falsely identify a worker as that chat. Only an Orca lead may use its inherited session sender."
+value = { verbs = ["orchestration send", "orchestration reply", "orchestration dispatch"], what = "This Codex worker inherited an Orca chat sender.", why = "Mail would appear under the launching chat’s identity.", instead = "Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender." }

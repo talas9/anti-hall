@@ -27,6 +27,15 @@ pub enum Send<'a> {
 /// Queue `what` for `session`, and a wake row when a watcher is armed.
 pub fn send(session: &str, what: Send<'_>) -> Result<Value, String> {
     let env = env()?;
+    // Retained Code Mode records always take the guarded mail route, including closed or expired records.
+    if crate::bootstrap::owner_home().is_some_and(|home| crate::meshw::cm::read(&home, session).is_some()) {
+        let text = match what {
+            Send::Progress => defaults::text("agent_tracker.progress_request_text"),
+            Send::Stop => defaults::text("cm.msg_stop_request"),
+            Send::Message(t) => t,
+        };
+        return super::cmw::send(session, text);
+    }
     // a DevSwarm workspace id (what the mesh and the parent's notices name) stands for the workspace's session
     let resolved = crate::dswire::facts::descriptors(&env.home).into_iter().find(|d| d.id == session).map(|d| d.session);
     let session = resolved.as_deref().unwrap_or(session);

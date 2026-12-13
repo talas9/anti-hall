@@ -94,6 +94,16 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
     ),
     (
+        "crates/ah-harness/src/harness/retire/save.rs",
+        "const OWNER_DIR: u32 = 0o700;",
+        "the POSIX permission mode of the save folder, owner only: a security mode fixed by the file-system convention, not a tunable",
+    ),
+    (
+        "crates/ah-harness/src/harness/retire/save.rs",
+        "const OWNER_FILE: u32 = 0o600;",
+        "the POSIX permission mode of a saved file, owner only: a security mode fixed by the file-system convention, not a tunable",
+    ),
+    (
         "crates/ah-scan/src/checks/guardkit/settings.rs",
         "static FILE_CACHE",
         "the thread-local per-call settings-file cache, None (off) until a script call arms it and cleared on every exit, a panic included: an initial empty state, not a tunable",

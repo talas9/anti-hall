@@ -38,11 +38,28 @@ function twNorm(s) { return String(s || '').replace(/\s+/g, ' ').trim().toLowerC
 function twSubject(n, p, title) { return twR('subject_form', { n: String(n), p: p === null ? twC('p_unknown') : String(p), title: title }); }
 
 // The title of a malformed subject (its id and tags removed) and the priority its tag names, if a valid one.
-function twTitleOf(subject) {
+function twTitleOf(subject, max) {
   var s = String(subject || ''), m = jx.re('task_guard.priority_slot_re').exec(s), p = null;
   if (m && jx.re('task_guard.priority_ok_re', 'i').test(m[1].trim())) p = parseInt(m[1].trim().slice(1), 10);
-  var title = tk.oneLine(s.replace(jx.re('task_window.title_strip_re', 'i'), ''), ah.cfgNum('task_window.title_max'));
+  var title = tk.oneLine(s.replace(jx.re('task_window.title_strip_re', 'i'), ''), max || ah.cfgNum('task_window.title_max'));
   return { title: title, p: p };
+}
+
+// The number a refused create is told to use: the first free one (`base`), moved past every number already suggested to this session within
+// task_window.hint_ttl_ms, so several creates refused in one message get different numbers. The hint is kept under the session store lock
+// (parallel hooks); a session without a usable id, or a lock that cannot be taken, gets `base` as it is.
+function twHintN(sid, base) {
+  var rel = sid === '' ? null : twR('hint_rel', { sid: sid });
+  if (rel === null) return base;
+  var lock = twLock(sid);
+  if (lock === null) return base;
+  try {
+    var rec = null, now = ah.clock.now(), n = base;
+    try { var raw = ah.state.readText(rel); rec = raw === null ? null : JSON.parse(raw); } catch (e) { rec = null; }
+    if (rec !== null && typeof rec === 'object' && typeof rec.n === 'number' && typeof rec.at === 'number' && now - rec.at < ah.cfgNum('task_window.hint_ttl_ms') && rec.n >= n) n = rec.n + 1;
+    try { ah.state.writeAtomic(rel, JSON.stringify({ at: now, n: n })); } catch (e) { /* the number is still told */ }
+    return n;
+  } finally { ah.state.unlock(lock); }
 }
 
 function twSid(p) {
@@ -407,8 +424,18 @@ function twResume(sp, sid, now) {
 
 function twBlock(action, what, instead, extra) { twMetric(action); return { action: action, what: what, instead: instead, extra: extra || [] }; }
 
-// The PreToolUse rules: a refusal {what, instead, extra} or null (allow).
+// An in-progress update without an owner is told the owner to set (advice): whichever way the rest of the check ends (a blocking update saves its
+// row and returns its own notice or nothing), that advice is kept. A refusal stands alone.
 function twPre(p, tool, inp) {
+  var box = { note: '' }, r = twPreRun(p, tool, inp, box);
+  if (box.note === '') return r;
+  if (r === null || r === undefined) return { notice: box.note };
+  if (r.notice === box.note) return r;
+  return typeof r === 'object' && typeof r.notice === 'string' && Object.keys(r).length === 1 ? { notice: box.note + ' ' + r.notice } : r;
+}
+
+// The PreToolUse rules: a refusal {what, instead, extra}, a notice {notice} or null (allow).
+function twPreRun(p, tool, inp, box) {
   if (!twOn()) return null;
   var isCreate = tool === ah.cfg('tasklist_hygiene.create_tool'), sid = twSid(p), now = ah.clock.now(), S = twStates();
   var status = typeof inp.status === 'string' ? inp.status.toLowerCase() : '';
@@ -428,9 +455,10 @@ function twPre(p, tool, inp) {
       // a resumed session numbers on from the predecessor's store it is about to adopt (read only here)
       if (r0 !== null && r0.absent) { var a0 = twResume(sp0, sid, now); if (a0 !== null && a0.adopt) st0 = a0.adopt; }
     }
-    var tp = twTitleOf(subject), keepN = !isCreate && target !== null ? twParse(target.content) : null;
-    var n = keepN !== null ? keepN.n : twNextN(st0 || twNew(sid), live);
-    var want = twSubject(n, tp.p, tp.title);
+    // the whole title and a real priority: the subject told is ready to paste (a rename keeps the task's own number)
+    var tp = twTitleOf(subject, ah.cfgNum('task_window.suggest_title_max')), keepN = !isCreate && target !== null ? twParse(target.content) : null;
+    var n = keepN !== null ? keepN.n : twHintN(sid, twNextN(st0 || twNew(sid), live));
+    var want = twSubject(n, tp.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tp.p, tp.title);
     return twBlock('block_format', twR('what_format', { subject: tk.oneLine(subject, ah.cfgNum('task_window.title_max')) }), isCreate ? twR('instead_create', { subject: want }) : twR('instead_rename', { id: id, subject: want }));
   }
   // a second backlog line
@@ -441,15 +469,19 @@ function twPre(p, tool, inp) {
   }
   if (!isCreate && target !== null && twIsBacklog(target.content)) return null; // the backlog line's own updates
   // an in-progress task names its owner
+  var ownerNote = '';
   if (!isCreate && ah.settings.bool('task_window.owner_setting') && ah.cfg('taskstate.in_progress_statuses').indexOf(status) >= 0) {
     var given = typeof inp.owner === 'string' ? inp.owner.trim() : '';
     if (given === '' && target !== null && String(target.owner || '').trim() === '') {
-      return twBlock('block_owner', twR('what_owner', { id: id }), twR('instead_owner', { id: id, owner: twC('owner_hint') }));
+      // advice, never a refusal: the update goes through with the owner to set told
+      twMetric('advise_owner');
+      ownerNote = twR('what_owner', { id: id }) + ' ' + twR('instead_owner', { id: id, owner: twC('owner_hint') });
+      box.note = ownerNote;
     }
   }
   var bo = jx.isObj(inp.metadata) && typeof inp.metadata.blockedOn === 'string' ? inp.metadata.blockedOn.trim() : '';
   var blocking = !isCreate && ah.settings.bool('task_window.blocked_setting') && (bo.length >= ah.cfgNum('idle_rule.blocked_on_min') || (Array.isArray(inp.addBlockedBy) && inp.addBlockedBy.length > 0));
-  if (!isCreate && !blocking) return null;
+  if (!isCreate && !blocking) return ownerNote === '' ? null : { notice: ownerNote };
   if (isCreate && backlog) return null;
   // the rules below need the store
   var sp = twStorePath(p, sid);
@@ -715,7 +747,10 @@ function decide(p, opts, event) {
   var inp = jx.isObj(p.tool_input) ? p.tool_input : {};
   var sid = typeof p.session_id === 'string' ? p.session_id : '';
   if (event === 'PreToolUse') {
-    var bp = mode === 'block' ? thCompose(thBreach(p, tool, true)) : '';
+    // a subject over the limit by no more than tasklist_hygiene.subject_slack characters is advice (the PostToolUse line), never a refusal
+    var br = mode === 'block' ? thBreach(p, tool, true) : null;
+    if (br !== null && br.sub !== null && br.sub - br.subMax <= ah.cfgNum('tasklist_hygiene.subject_slack')) { br.sub = null; ah.metric('task_window', ['action', 'advise_subject']); }
+    var bp = br !== null ? thCompose(br) : '';
     if (bp !== '') {
       var reason = text.message('block', guard, { what: bp, instead: ah.cfg('tasklist_hygiene.instead_block') }, sid);
       return { exact: { code: 2, out: text.blockJson(reason), err: '' } };

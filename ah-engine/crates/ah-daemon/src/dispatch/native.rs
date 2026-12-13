@@ -579,6 +579,7 @@ mod tests {
                 "scan-throttle",
                 "api-guard",
                 "ship-it-guard",
+                "swarm-guard-create",
                 "procwatch-advisory",
                 "engine-role-guard",
                 "broad-kill-guard",

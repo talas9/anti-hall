@@ -34,6 +34,7 @@ Daemon status, metrics, backups, schedules and limits.
 | `ah-engine version` | `` Print the version this build reports | main, codex, workspace, subagent |
 | `ah-engine web` | `[open\|status] [--no-open] [--json]` The Command Center web dashboard (GH #266): `open` (default) starts the local server when it is... | main, codex |
 | `ah-engine mcp-reaper` | `run [--dry-run]` The standalone MCP orphan reaper as an engine command: `run` makes one sweep (the scheduled job... | main, codex |
+| `ah-engine account-usage` | `run` Refresh the Orca usage snapshot once; the scheduled job runs it | main, codex |
 | `ah-engine units` | `<status\|install\|heal\|uninstall> [--dry-run] [--bin <path>]` The engine's service units: `status` lists the engine unit and the units the Node installers... | main, codex, workspace, subagent (owner args: install, heal, uninstall) |
 | `ah-engine codex-activate` | `` Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt,... | main, codex |
 | `ah-engine codex-limit-status` | `` Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour,... | main, codex, workspace, subagent |

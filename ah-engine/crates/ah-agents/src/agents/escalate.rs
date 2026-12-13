@@ -52,17 +52,37 @@ pub fn codex_pid(a: &Agent) -> Option<u32> {
     (pids.len() == 1).then(|| pids.into_iter().next()).flatten().filter(|p| !host.contains(p) && *p != std::process::id())
 }
 
-/// The session that launched a Codex run: walk up from a process holding its rollout to a process the host registry lists.
-pub fn codex_parent(env: &Env, a: &Agent) -> Option<String> {
-    let sessions = super::live::registry(env)?;
-    let depth = defaults::num("agent_tracker.wake_walk_depth");
-    for (pid, _) in holders(&a.path) {
-        let mut p = pid;
-        for _ in 0..depth {
-            if let Some(s) = sessions.iter().find(|s| s.pid == p) {
-                return Some(s.id.clone());
+// A reader or a shared server may also hold the file. Match the actual executable and
+// subcommand, never a mention in the argument text of an unrelated process.
+fn launching_worker(rows: &[(u32, String)]) -> Option<u32> {
+    let allowed = list("term_cmds");
+    let mut candidates = std::collections::BTreeSet::new();
+    for (pid, command) in rows {
+        let mut words = command.split_whitespace();
+        let Some(bin) = words.next().and_then(|w| std::path::Path::new(w).file_name()).and_then(|w| w.to_str()) else { continue };
+        let subcommand = words.next();
+        for expected in &allowed {
+            if let Some((exe, verb)) = expected.split_once(' ')
+                && exe == bin
+            {
+                if subcommand != Some(verb) {
+                    return None;
+                }
+                candidates.insert(*pid);
             }
-            p = crate::procid::parent(p)?;
+        }
+    }
+    (candidates.len() == 1).then(|| candidates.into_iter().next()).flatten()
+}
+
+/// Only the unique one-shot holder's ancestor can be the launching session.
+pub fn codex_parent(env: &Env, a: &Agent) -> Option<String> {
+    let mut pid = launching_worker(&holders(&a.path))?;
+    let sessions = super::live::registry(env)?;
+    for _ in 0..defaults::num("agent_tracker.wake_walk_depth") {
+        pid = crate::procid::parent(pid)?;
+        if let Some(s) = sessions.iter().find(|s| s.pid == pid) {
+            return Some(s.id.clone());
         }
     }
     None
@@ -104,5 +124,25 @@ pub fn act(st: &State, a: &Agent, parent: &str) -> (String, &'static str) {
             }
         }
         None => none(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn codex_parent_starts_at_one_unambiguous_exec_holder() {
+        defaults::init().unwrap();
+        let reader = (1, "tail -f rollout.jsonl".to_string());
+        let server = (2, "/bin/codex app-server".to_string());
+        let worker = (3, "/bin/codex exec --json".to_string());
+        assert_eq!(launching_worker(std::slice::from_ref(&reader)), None);
+        assert_eq!(launching_worker(std::slice::from_ref(&server)), None);
+        assert_eq!(launching_worker(&[(4, "sh -c codex exec".into())]), None);
+        assert_eq!(launching_worker(&[reader, worker.clone()]), Some(3));
+        assert_eq!(launching_worker(&[worker.clone(), server]), None);
+        assert_eq!(launching_worker(&[worker, (5, "codex exec".into())]), None);
     }
 }

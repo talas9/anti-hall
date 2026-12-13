@@ -851,6 +851,10 @@ LIB['./edit-guard.js'] = (function () {
     var rel = toRelPath(filePath, cwd).split('/').map(foldSegment).join('/');
     var hits = function (g) { return globToRegExp(String(g).split('/').map(foldSegment).join('/')).test(rel); };
     if (ah.cfg('edit_guard.handover_home_globs').some(hits)) return false;
+    // a shell standing inside .anti-hall sees its own handover folder without that prefix: judge the full path too
+    rel = path.resolve(String(cwd), String(filePath)).split('/').map(foldSegment).join('/');
+    if (ah.cfg('edit_guard.handover_home_globs').some(hits)) return false;
+    rel = toRelPath(filePath, cwd).split('/').map(foldSegment).join('/');
     var rows = ah.cfg('edit_guard.foreign_handover_globs').filter(function (r) { return hits(r.glob); });
     if (rows.length === 0) return false;
     var sh = spawn.stateHome(), home = sh.unknown || sh.guarded ? '' : sh.ok, tag = ah.cfg('edit_guard.guard_name');
@@ -1182,37 +1186,28 @@ function detectHivectlMessageSend(command, depth) {
 // value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
 // An `interrupt` entry (a verb that cuts or steers another session's running turn, #1260) holds only when `opts.interruptAllowed()` is not
 // true: the caller asks for the role lazily, after a hit, since resolving it may run a host lookup.
-// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read' | 'interrupt', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
+// A `typed_send` entry (text typed into another agent's chat, #1450) also returns `send`: the recipient and server its order names.
+// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read' | 'interrupt' | 'typed_send', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
 function hostGuardSplit(entry) {
   const words = String(entry).split(/\s+/).filter(Boolean);
   return { pos: words.filter((w) => w[0] !== '-'), flags: words.filter((w) => w[0] === '-') };
 }
-function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
-// The index after the flags (and the values of the value-taking ones) starting at i.
-function hostGuardSkipFlags(toks, i, valueFlags) {
-  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 && toks[i + 1] !== '--' ? 1 : 0);
-  return i;
-}
-function hostGuardPhrase(toks, pos, valueFlags) {
-  let i = 0;
-  for (const w of pos) {
-    i = hostGuardSkipFlags(toks, i, valueFlags);
-    if (i >= toks.length || toks[i].toLowerCase() !== w.toLowerCase()) return false;
-    i++;
-  }
-  return true;
-}
-function hostGuardHasFlag(toks, flag, valueFlags) {
-  const off = ah.cfg('command.hostcmd_false_values');
+// The recipient and the paired server of a typed send, '' for what is not a plain word. `verbs`: how many free words are the verb itself.
+function hostGuardSend(toks, verbs, valueFlags) {
+  const toFlag = ah.cfg('command.hostcmd_typed_to_flag'), onFlag = ah.cfg('command.hostcmd_typed_server_flag');
+  const plain = new RegExp(ah.cfg('command.hostcmd_typed_word_re'));
+  let to = '', on = '', free = 0;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
-    if (t === '--') return false;
-    if (!hostGuardIsFlag(t)) continue;
-    const eq = t.indexOf('=');
-    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0 && toks[i + 1] !== '--') i++; continue; }
-    if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
+    if (!hostGuardIsFlag(t)) { if (++free === verbs + 1 && to === '') to = t; continue; }
+    const eq = t.indexOf('='), name = eq < 0 ? t : t.slice(0, eq);
+    const v = eq >= 0 ? t.slice(eq + 1) : valueFlags.indexOf(name) >= 0 ? toks[++i] || '' : '';
+    if (name === toFlag) to = v;
+    if (name === onFlag && ah.cfg('command.hostcmd_typed_local').indexOf(v) < 0) on = v;
   }
-  return false;
+  if (!plain.test(to)) to = '';
+  else if (to.indexOf(':') < 0) to = ah.cfg('harness.mailbox_session_prefix') + to;
+  return { to, on: plain.test(on) ? on : '' };
 }
 // Only a literal, top-level Orca invocation can claim the caller's mailbox. Never
 // infer ownership for shell expansions, wrappers, remote environments or runs.
@@ -1237,6 +1232,15 @@ function ownOrcaCheck(command, cliName, toks, harness) {
   return !!session && terminal === ah.cfg('harness.mailbox_session_prefix') + session;
 }
 
+// The workspace a matched command names, written so it can be pasted into the command of its block ('' = it names none we can read).
+function hostGuardArg(toks, own) {
+  let v = '';
+  toks.forEach((t, i) => own.arg_flags.forEach((f) => { if (t === f) v = toks[i + 1] || ''; else if (t.startsWith(f + '=')) v = t.slice(f.length + 1); }));
+  if (!v || v[0] === '-' || /[$`'\n]/.test(v)) return '';
+  for (const r of own.arg_map) v = v.replace(new RegExp(r[0]), r[1]);
+  return new RegExp(own.arg_bare).test(v) ? v : "'" + v + "'";
+}
+
 function detectHostCommandGuard(command, rules, depth, harness, opts) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
@@ -1254,7 +1258,7 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
       if (cand.idx < all.length && guardedClis.indexOf(basename(all[cand.idx]).toLowerCase()) >= 0) {
         const toks = all.slice(cand.idx + 1);
         if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
-        for (const kind of ['destructive', 'focus_steal', 'consuming_read', 'interrupt']) {
+        for (const kind of ['destructive', 'focus_steal', 'consuming_read', 'interrupt', 'typed_send']) {
           for (const entry of list(kind)) {
             const m = hostGuardSplit(entry);
             if (!m.flags.length && !m.pos.length) continue;
@@ -1264,7 +1268,10 @@ function detectHostCommandGuard(command, rules, depth, harness, opts) {
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
             if (kind === 'consuming_read' && entry === 'orchestration check' && d === 0 && cand.idx === 0
               && guarded(() => ownOrcaCheck(command, basename(all[0]), toks, harness))) continue;
-            return { kind, entry, flagged: m.flags.length > 0 };
+            if (kind === 'typed_send') return { kind, entry, flagged: false, send: hostGuardSend(toks, m.pos.length, valueFlags) };
+            const own = ah.cfg('command.hostcmd_entry_msgs')[entry];
+            const hit = { kind, entry, flagged: m.flags.length > 0 };
+            return own && own.arg_flags ? Object.assign(hit, { arg: hostGuardArg(toks, own) }) : hit;
           }
         }
       }
@@ -1303,6 +1310,12 @@ function hostGuardOpts(harness) {
   };
 }
 
+// The order of a refused typed send: the mail command with the recipient filled in.
+function hostGuardMailOrder(send) {
+  const on = send.on === '' ? '' : ah.cfg('command.hostcmd_typed_on').replace('{server}', () => send.on);
+  return ah.cfg('command.msg_hostcmd_typed_instead').replace('{to}', () => send.to || ah.cfg('command.hostcmd_typed_to')).replace('{on}', () => on);
+}
+
 function buildHostCommandReason(hit) {
   const t = hit.kind === 'consuming_read'
     ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
@@ -1310,14 +1323,20 @@ function buildHostCommandReason(hit) {
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : hit.kind === 'interrupt'
         ? [ah.cfg('command.msg_hostcmd_interrupt_what'), ah.cfg('command.msg_hostcmd_interrupt_why'), ah.cfg('command.msg_hostcmd_interrupt_instead')]
-        : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
+        : hit.kind === 'typed_send'
+          ? [ah.cfg('command.msg_hostcmd_typed_what'), ah.cfg('command.msg_hostcmd_typed_why'), '']
+          : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
+  const own = hit.kind === 'destructive' ? ah.cfg('command.hostcmd_entry_msgs')[hit.entry] : undefined;
+  if (own && typeof own === 'object') { t[0] = own.what || t[0]; t[1] = own.why || t[1]; t[2] = own.arg_flags && !hit.arg ? own.instead_none : own.instead ? own.instead.split('{arg}').join(hit.arg || '') : t[2]; }
+  // the mail command stands on its own line: the message form moves a long action into the details file
+  const order = hit.kind === 'typed_send' ? '\n' + hostGuardMailOrder(hit.send) : '';
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
     what: t[0].replace('{cmd}', hit.entry),
     why: t[1],
     instead: t[2],
     override: ah.cfg('command.msg_hostcmd_override'),
-  });
+  }) + order;
 }
 
 function mailboxTouchInSegment(dequoted) {
@@ -3607,6 +3626,13 @@ function mainFlow(payload) {
     // the serving harness's [guards] lists drive the generic matcher (DevSwarm keeps its detectors above)
     if (!isSkipped(ah.cfg('command.hostcmd_guard'))) {
       const rules = guarded(() => ah.harness.guards());
+      if (cb.codexPayload(payload) && ah.env.get(ah.cfg('auto_rotate.env_forward').session)) {
+        const mail = ah.cfg('command.codex_worker_mail');
+        const sends = { cli_verbs: [ah.cfg('harness.own_mailbox_cli')], value_flags: rules && rules.value_flags, destructive: mail.verbs };
+        if (detectHostCommandGuard(command, sends, 0) && !cb.codexLead(payload)) {
+          return blockExact(text.message('block', ah.cfg('command.guard_name'), mail));
+        }
+      }
       // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
       const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness, hostGuardOpts(ah.harness)) : null;
       if (hostHit) return blockExact(buildHostCommandReason(hostHit));

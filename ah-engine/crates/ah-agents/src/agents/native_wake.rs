@@ -82,6 +82,10 @@ fn orca_wake(
 /// answers `reactivate-child` only for the parent of the workspace, and the CLI finds the caller from its environment. `None`: nothing to
 /// do (not a workspace the tracker knows, still working, woken lately, or the switch is off). `Some`: what was attempted.
 pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<String, String>, cwd: Option<&str>) -> Option<Value> {
+    // Code Mode terminals receive native agent mail directly. A chat wake cannot address their mailbox.
+    if crate::bootstrap::owner_home().is_some_and(|owner| crate::meshw::cm::read_all(&owner).iter().any(|rec| rec.id == who || rec.session_uuid == who)) {
+        return None;
+    }
     // A Primary seat is the parent session itself, not a hivecontrol workspace: `workspace info` answers "Workspace not found for branch"
     // for its label every time, and a sender read that error as a failed delivery although the mail was stored and verified (#900). It
     // is not woken here (nothing to reactivate), so no `nativeWake` answer is made up for it.

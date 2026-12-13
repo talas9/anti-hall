@@ -199,8 +199,8 @@ function tgIdleRuleText(kind, tasks, upd) {
   return { what: parts.join(' '), instead: instead, extra: extra };
 }
 
-// `devswarmChildAttended(owner)`: the app database shows the owner's workspace live (tk.childAttended).
-function tgChildAttended(owner) { return tk.childAttended(owner); }
+// `devswarmChildAttended(owner)`: the app database shows the owner's workspace live, or the owner names another live session of the host's registry (tk.childAttended, tk.laneAttended).
+function tgChildAttended(owner) { return tk.childAttended(owner, tgAtSid); }
 
 // A task whose owner names an agent this session has running (its id, the name it was launched with, or its description) is attended: the agent is working
 // it. `rows` is the running-agent list of the transcript scan (null when unreadable: nothing is attended through it).
@@ -694,6 +694,7 @@ function tgEnforce(p, out) {
 }
 
 function decide(p) {
+  if (cb.clearing(p)) return 'allow'; // the handover is saved: the open tasks go on in the next context (GH #1442)
   var r = tgDecideCore(p);
   if (r !== 'allow' && !(jx.isObj(r) && r.exact && !r.exact.out)) return r; // the open-task block stands first
   if (ah.env.get(ah.cfg('task_guard.judge_child_env')) === '1' || ah.settings.skipped(ah.cfg('task_guard.guard_name'))) return r;

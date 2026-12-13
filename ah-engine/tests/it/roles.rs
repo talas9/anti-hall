@@ -1151,12 +1151,12 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         }
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
-    // `[role] agent_owner_allow`: the resolved Primary agent may archive a mesh workspace (reversible), nothing else owner-level; host
-    // `workspace archive` removes a checkout (owner-only) and `workspace unarchive` is unavailable, so neither is listed (#1262)
-    assert_eq!(h.agent_owner_allow, ["devswarm archive"].map(String::from).to_vec());
+    // `[role] agent_owner_allow`: the resolved Primary agent may archive a mesh workspace (reversible) and close a finished checkout (the
+    // engine's own checks refuse whatever would lose work), nothing else owner-level; `workspace unarchive` is unavailable (#1262, #1444)
+    assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive"].map(String::from).to_vec());
     // #1141: where the shipped lineage proof is active (macOS), the lookup's Primary is not enough: the daemon's process proof lifts it
     assert_eq!(h.proof_active, cfg!(target_os = "macos"), "the shipped proof_chain names macOS only");
-    assert_eq!(h.proven_primary_verbs, h.agent_owner_allow, "the same reversible forms");
+    assert_eq!(h.proven_primary_verbs, h.agent_owner_allow, "the same forms");
     let lifted = |verb: &str, a: &[String], h: &ah_engine::harness::detect::RequestHarness| {
         if h.proof_active {
             assert!(roles::check_agent_owner_lock(verb, a, h, true).is_err(), "{verb} {a:?}: unproven stays locked");
@@ -1166,6 +1166,8 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         }
     };
     assert!(lifted("devswarm", &args(&["archive", "--id", "w"]), &h), "a resolved (proven) Primary may archive");
+    assert!(lifted("workspace", &args(&["archive", "--id", "path:/w"]), &h), "a resolved (proven) Primary may close a workspace");
+    assert!(roles::check_agent_owner_lock_proven("workspace", &args(&["unarchive", "--id", "w"]), &h, true, &|| true).is_err());
     for refused in [&["prune"][..], &["plan-prune"], &["recover"], &["skip"], &["archive-ignore"], &["archive", "prune"], &["prune", "archive"]] {
         assert!(roles::check_agent_owner_lock_proven("devswarm", &args(refused), &h, true, &|| true).is_err(), "devswarm {refused:?} stays locked");
     }
@@ -1174,10 +1176,12 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     }
     // a child, a terminal-handle caller and an unresolved caller are refused archive
     let child = for_request_with(&registry, &e.to_map(), &Child, &MemSink::default());
-    assert!(
-        child.is_child && roles::check_agent_owner_lock_proven("devswarm", &args(&["archive"]), &child, true, &|| true).is_err(),
-        "a child (parentWorktreeId) is refused archive"
-    );
+    for verb in ["devswarm", "workspace"] {
+        assert!(
+            child.is_child && roles::check_agent_owner_lock_proven(verb, &args(&["archive"]), &child, true, &|| true).is_err(),
+            "a child (parentWorktreeId) is refused {verb} archive"
+        );
+    }
     let unresolved = for_request_with(&registry, &e.to_map(), &Failed, &MemSink::default());
     assert!(
         !unresolved.is_primary() && roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &unresolved, true).is_err(),
@@ -1188,14 +1192,7 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     let (verb, a) = ("devswarm", &["archive", "--id", "w"][..]);
     assert!(roles::allowed_via_owner_allowlist_proven(verb, &args(a), &h, true, &|| true), "{verb} {a:?}: lifted by the allowlist");
     assert!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: the hook's twin (under a proof the command line proves)");
-    for (verb, a) in [
-        ("status", &[][..]),
-        ("mesh", &["read", "--id", "x"]),
-        ("devswarm", &["prune"]),
-        ("mesh", &["dump"]),
-        ("workspace", &["archive"]),
-        ("workspace", &["unarchive"]),
-    ] {
+    for (verb, a) in [("status", &[][..]), ("mesh", &["read", "--id", "x"]), ("devswarm", &["prune"]), ("mesh", &["dump"]), ("workspace", &["unarchive"])] {
         assert!(!roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: plainly allowed or locked, not lifted");
     }
     assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &h, false), "a human is never locked: nothing lifted");
@@ -1377,9 +1374,11 @@ parse = {{ format = "json", error_text = "error.message|error.code", ok_when = "
     install_record(&state, &root); // the owner installed this (edited, trusted) plugin: the role gate reads it
     let home = host_home(&state);
     let env = [
+        ("TMPDIR", dir.to_str().unwrap()), // env_clear must keep the fake host CLI inside the child's scratch root
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
         ("HOME", home.to_str().unwrap()),
+        ("TMPDIR", dir.to_str().unwrap()),
         ("ORCA_AGENT_SESSION_ID", "test"),
         ("ORCA_CLI_COMMAND", stub.to_str().unwrap()),
     ];
@@ -1693,9 +1692,11 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
     // an agent caller (an agent marker) inside Orca
     let home_s = host_home(&state).display().to_string();
     let agent = [
+        ("TMPDIR", dir.to_str().unwrap()), // env_clear must keep the fake host CLI inside the child's scratch root
         ("AH_ENGINE_DIR", state_s.as_str()),
         ("HOME", home_s.as_str()),
         ("ORCA_AGENT_SESSION_ID", "s"),
+        ("TMPDIR", dir.to_str().unwrap()),
         ("ORCA_CLI_COMMAND", stub_s.as_str()),
         ("CLAUDECODE", "1"),
     ];

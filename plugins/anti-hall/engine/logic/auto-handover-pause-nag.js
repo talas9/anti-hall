@@ -47,32 +47,37 @@ function decide(p) {
   if (latch.fired !== true) {
     // the Stop-side fire, once per arm; never for a crossing against a guessed window
     result = cb.getContextPct(tp, p.session_id, w);
-    // the one freshness decision (GH #1356); a child workspace is never quiet: its finish order is how its work goes on
-    var fr = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover), over = fr.via, child = fr.surface === cb.c('ctxbudget.fresh_surfaces').child;
-    if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace')) && (child || !cb.quiet(p, linesOf()))) {
-      var hp = cb.expectedHandoverPath(p);
+    // the one freshness decision (GH #1356); open tasks and AFK never hold the order back (GH #1442): they go on in the next context
+    var fr = cb.freshness(p, result, cfg), over = fr.via;
+    if ((over === cb.c('ctxbudget.ah_via_pct') || over === cb.c('ctxbudget.ah_via_tokens') || over === cb.c('ctxbudget.ah_via_workspace'))) {
+      var hp = cb.orderPath(p);
       var suffix = cb.decisiveSuffixFor(p, cfg, linesOf());
-      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true }, (latch.clampNotified === true ? { clampNotified: true } : {}));
-      reason = cb.fire(result, over, p, fr.cfg.maxTokens, hp, fr.cfg) + suffix;
+      w.latch = Object.assign({ fired: true, firedAt: now, firedPct: result.pct, firedVia: cb.c('ctxbudget.ah_via_stop_prefix') + over, lastNagPct: result.pct, lastNagAt: now, softFired: latch.softFired === true });
+      reason = cb.fire(result, over, p, fr.cfg, hp) + suffix;
       ah.metric('auto_handover_fired', ['via', w.latch.firedVia]);
     }
-  } else if (cfg.nag) {
+  } else if (cfg.nag || cb.surface(p) === cb.c('ctxbudget.fresh_surfaces').chat) {
     result = cb.getContextPct(tp, p.session_id, w);
     if (result && isFinite(result.pct)) {
-      var nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover);
+      var nf = cb.freshness(p, result, cfg);
       if (!nf.via && result.source === 'statusline') {
         // a stored reading under the threshold re-arms only when it is current: one that predates the transcript may be a turn old, so
         // the transcript is measured before the latch is dropped (the same test as auto-rotate's cheap gate)
         var stored = cb.cheapReading(p.session_id);
         if (cb.readingPredates(p, stored ? stored.ts : null)) {
           var measured = cb.getContextPct(tp, p.session_id, w, { fromTranscript: true });
-          if (measured && isFinite(measured.pct)) { result = measured; nf = cb.freshness(p, result, cfg, cb.c('ctxbudget.fresh_stages').handover); }
+          if (measured && isFinite(measured.pct)) { result = measured; nf = cb.freshness(p, result, cfg); }
         }
       }
       var nchild = nf.surface === cb.c('ctxbudget.fresh_surfaces').child;
       cfg = nf.cfg;
       if (!nf.via) {
-        w.latch = Object.assign({ fired: false }, (latch.clampNotified === true ? { clampNotified: true } : {})); // dropped back below: re-arm
+        w.latch = Object.assign({ fired: false }); // dropped back below: re-arm
+      } else if (nf.surface === cb.c('ctxbudget.fresh_surfaces').chat) {
+        // the engine clears this session once the handover is saved and current: until then every turn end asks for it, then nothing
+        var saved = cb.savedHandover(p, latch), at = cb.cwdOf(p);
+        // (past the hard stop a saved one is enough: there is no room to refresh it)
+        if (saved === null || !cb.past(result, nf.cfg, 'hardTokens') && cb.isFresh(linesOf(), saved.mtimeMs, at === null ? null : ah.fs.realpath(at) || at) !== true) reason = cb.fire(result, nf.via, p, nf.cfg, saved === null ? cb.orderPath(p) : saved.filePath);
       } else {
         var fin = function (v) { return typeof v === 'number' && isFinite(v); };
         var lastNagAt = fin(latch.lastNagAt) ? latch.lastNagAt : 0;
@@ -85,7 +90,8 @@ function decide(p) {
             var sfx = cb.decisiveSuffixFor(p, cfg, linesOf());
             w.latch = Object.assign({}, latch, { lastNagAt: now, lastPauseNagPct: shown });
             if (risen) w.latch.lastNagPct = result.pct;
-            reason = cb.pause(result.pct, p) + sfx;
+            var own = cb.sessionHandover(p);
+            reason = cb.pause(result.pct, p, own === null ? null : own.filePath) + sfx;
           }
         }
       }

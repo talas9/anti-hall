@@ -1,4 +1,5 @@
-// check = "swarm-guard" (PreToolUse on Agent and Task; the anti fork bomb). Two gates in this order: critical memory pressure
+// check = "swarm-guard" (PreToolUse on Agent and Task; the anti fork bomb; also on Workflow and on Bash, where it judges only the weekly
+// usage stop and nothing else: see swgWeeklyBlock). Two gates in this order: critical memory pressure
 // (available memory under a few percent of the total blocks the spawn) and the spawn rate (the cap per rolling window, counted
 // in ~/.anti-hall/swarm-spawns.log under the lock file the Node hook shares). An allowed spawn is recorded, a blocked one is not
 // (a blocked retry must never extend the window) but is noted in the trip log, which the decision never reads. The shared-tree
@@ -332,12 +333,83 @@ function swgCapGate(p, home) {
   return null;
 }
 
+// The weekly stop (owner 2026-12-13): the block text when the weekly usage is at or above spawn_usage.weekly_stop_pct, else null. An
+// unknown figure (no source fresh enough) is null: it never blocks. Never called for a Codex host.
+function swgWeeklyBlock(p, home) {
+  var wk = swgWeeklyStop(home);
+  if (wk === null) return null;
+  ah.advisory('flagged', 'weekly_stop_block');
+  ah.metric('weekly_stop_blocks', ['tool', swgDescribe(p)]);
+  return text.message('block', ah.cfg('spawn_usage.guard_name'), {
+    what: text.render(ah.cfg('spawn_usage.msg_weekly_what'), { limit: wk.name, pct: Math.round(wk.pct), cap: ah.settings.num('spawn_usage.weekly_stop_pct'), resets: swgResetText(wk) }),
+    why: ah.cfg('spawn_usage.msg_weekly_why'), instead: ah.cfg('spawn_usage.msg_weekly_instead'),
+  });
+}
+
+// A command word, lower-cased, its directory and script extension dropped.
+function swgWord(w) { return shellScan.basename(w).toLowerCase().replace(new RegExp(ah.cfg('spawn_usage.weekly_stop_script_ext_re')), ''); }
+
+// An existing worker is work in hand unless a recent terminal listing identifies its provider.
+// Only inspect tool results already in this transcript. Never issue an Orca lookup on the hook path.
+function swgTerminalProvider(p, target) {
+  if (!target || !p.transcript_path) return null;
+  var log = ah.transcript.evidence(p.transcript_path, ah.cfgNum('spawn_ceiling.answered_window_bytes'));
+  var items = log && log.items || [];
+  for (var i = items.length - 1; i >= 0; i--) {
+    if (items[i][0] !== 'r' || items[i][1].indexOf(target) < 0) continue;
+    var reply;
+    try { reply = JSON.parse(items[i][1]); } catch (e) { continue; }
+    var terminals = reply && reply.ok && reply.result && reply.result.terminals;
+    if (!Array.isArray(terminals)) continue;
+    var row = terminals.find(function (t) { return t && t.handle === target; });
+    if (row) return row.agentIdentity;
+  }
+  return null;
+}
+
+function swgCreatesWorkspace(cmd, p) {
+  // Use only the quote-preserving reading. The more conservative readings can turn mail or commit text into commands.
+  var sets = ah.cfg('spawn_usage.weekly_stop_create_sets'), normalized = shellScan.normalize(cmd), lower = normalized.toLowerCase();
+  if (!sets.some(function (entry) { return lower.indexOf(entry.words[0]) >= 0; })) return false;
+  var cmds = laneWaste.commands(roles.heredocSplit(normalized).text, 0), opt = ah.cfg('spawn_usage.weekly_stop_options');
+  var flags = ah.cfg('spawn_usage.weekly_stop_agent_flags'), values = opt.values.concat(flags, opt.commands, opt.targets);
+  var max = ah.cfgNum('spawn_usage.weekly_stop_max_commands');
+  for (var i = 0; i < cmds.length && i < max; i++) {
+    var w = cmds[i].words.slice();
+    if (!w.length) continue;
+    w[0] = swgWord(w[0]);
+    var hit = sets.find(function (entry) { return hostGuardPhrase(w, entry.words, values); });
+    if (!hit || opt.passive.some(function (flag) { return hostGuardHasFlag(w, flag, values); })) continue;
+    var agent = hostGuardValue(w, flags, values);
+    if (hit.worker) {
+      var target = hostGuardValue(w, opt.targets, values);
+      if (target !== null) {
+        if (swgTerminalProvider(p, target) === opt.provider) return true;
+        continue;
+      }
+    }
+    if (hit.terminal) {
+      var command = hostGuardValue(w, opt.commands, values);
+      if (command && laneWaste.commands(command, 0).some(function (c) {
+        return swgWord(c.words[0]) === opt.provider && !opt.resume.concat(opt.passive).some(function (f) { return hostGuardHasFlag(c.words, f, values); });
+      })) return true;
+      continue;
+    }
+    if (!agent || agent.toLowerCase() !== ah.cfg('spawn_usage.weekly_stop_exempt_agent')) return true;
+  }
+  return false;
+}
+
 // A block reason, an advisory line to ride an allowed spawn ('' for none).
-function swgBudgetGates(p, home) {
+function swgBudgetGates(p, home, codex) {
   var full = null, usageOn = ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'));
-  var ceilOn = ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
+  var ceilOn = !codex && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
   if (!usageOn && !ceilOn) return { block: null, note: '' };
-  full = swgFullest(swgUsageBuckets(home));
+  full = swgFullest(codex ? codexBuckets(p) : swgUsageBuckets(home));
+  if (codex && usageOn && !full) {
+    usage.unjudged(ah.cfg('ctxbudget.usage_reader_codex_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket'));
+    try { ah.state.appendFile(ah.cfg('ctxbudget.codex_usage_misses'), '1'); } catch (e) { ah.unable('swarm-guard:usage_miss'); }
+  }
   var note = '';
   if (usageOn && full) {
     if (full.pct >= ah.cfgNum('spawn_usage.block_pct')) {
@@ -378,7 +450,21 @@ function decide(p) {
   if (p === null || typeof p !== 'object') p = {};
   var home = hookProc.home(p);
   if (home === null) { ah.unable('swarm-guard:no_home', 'abandoned'); return 'allow'; } // no home at all: no log to count in (Node's own fail-open)
-  if (!ah.path.isAbsolute(ah.env.get(ah.cfg('env.home')) || '')) ah.unable('swarm-guard:home_resolved'); // HOME unset or relative: the passwd/stand-in home is used
+  // The weekly stop (owner 2026-12-13) comes first and covers an agent (Agent, Task), a Workflow run and a workspace creation (a
+  // shell command that creates one). A Workflow run and a creation are not agent spawns: they take no part in the rate log, the cap
+  // reservations, the memory gate or the nested-spawn rule, only the weekly stop. Everything else a shell runs (commits, handovers,
+  // messages, ...) never gets past the first check. A Codex host is never judged by Claude's figure.
+  var toolName = typeof p.tool_name === 'string' ? p.tool_name : '', covered = ah.cfg('spawn_usage.weekly_stop_tools');
+  var isBash = toolName === ah.cfg('spawn_usage.weekly_stop_bash_tool'), isCodex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
+  if (isBash) {
+    var cmd0 = p.tool_input && typeof p.tool_input === 'object' && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
+    if (cmd0 === '' || isCodex || !swgCreatesWorkspace(cmd0, p)) return 'allow';
+  }
+  if (!isCodex && (isBash || toolName === '' || covered.indexOf(toolName) >= 0)) {
+    var wsb = swgWeeklyBlock(p, home);
+    if (wsb !== null) return swgBlock(wsb);
+  }
+  if (isBash || toolName === ah.cfg('spawn_usage.weekly_stop_workflow_tool')) return 'allow'; // not an agent spawn: nothing else here applies
   // nested spawn: a worker (subagent or teammate) starting agents of its own; independent of the swarm-guard switch
   if (!ah.settings.bool('nested_spawn.setting') && !ah.settings.skipped(ah.cfg('nested_spawn.guard_name')) && coordinator.subagentByPayload(p)) {
     ah.advisory('flagged', 'nested_spawn_block');
@@ -388,9 +474,15 @@ function decide(p) {
     // Codex reads the reason from stderr on exit 2; Claude's block keeps its empty stderr
     return coordinator.isCodexPayload(p) ? { exact: { code: 2, out: text.blockJson(nested), err: nested + '\n' } } : swgBlock(nested);
   }
-  if (coordinator.isCodexPayload(p)) return 'allow'; // the rate and budget gates below count Claude's Agent and Task spawns
+  var codex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
   if (!ah.settings.bool('swarm_guard.setting')) return 'allow';
   if (ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) return 'allow';
+  if (codex) {
+    if (!cb.codexPayload(p) || !cb.orcaChat(p)) return 'allow';
+    var gate = swgBudgetGates(p, home, true);
+    if (gate.block !== null) return { exact: { code: 2, out: text.blockJson(gate.block), err: gate.block + '\n' } };
+    return gate.note ? { advisory: text.advisoryJson(ah.cfg('standdown.pre_event'), gate.note) } : 'allow';
+  }
   var now = Date.now(), label = swgDescribe(p);
 
   var mem = ah.sys.memory();

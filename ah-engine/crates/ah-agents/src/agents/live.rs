@@ -264,6 +264,8 @@ pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
     a.running = quiet <= lim("codex_running_ms");
     let size = std::fs::metadata(&a.path).map(|m| m.len()).unwrap_or(0);
     if a.codex_stamp != (mtime, size) {
+        a.codex_orca = false;
+        a.codex_parented = false;
         if let Some(v) = first_line(&a.path)
             && v.get(cx.str_field("type_key")).and_then(Value::as_str) == Some(cx.str_field("meta_type"))
         {
@@ -272,9 +274,17 @@ pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
                 a.cwd = p.and_then(|p| p.get(cx.str_field("cwd"))).and_then(Value::as_str).unwrap_or("").to_string();
             }
             let origin = p.and_then(|p| p.get(cx.str_field("originator"))).and_then(Value::as_str).unwrap_or("");
+            let chat = defaults::raw("auto_rotate.codex_chat");
+            let source = defaults::raw("agent_nudge.rollout").str_field("source");
+            let src = p.filter(|p| p[cx.str_field("id")] == a.id).and_then(|p| p[source].as_str());
+            a.codex_orca = origin == chat.str_field("originator") && src == Some(chat.str_field("source"));
+            let wait = defaults::raw("agent_tracker.codex_wait");
+            a.codex_parented = src.is_some_and(|s| wait.get("parents").and_then(|v| v.get(origin)).is_some_and(|v| v.strings().contains(&s)));
             a.codex_exec = cx.get("exec_originators").map(V::strings).unwrap_or_default().contains(&origin);
         }
-        a.codex_terminal = tail(&a.path).is_some_and(|t| turn_ended(cx, &t));
+        let text = tail(&a.path).unwrap_or_default();
+        a.codex_terminal = turn_ended(cx, &text);
+        super::codex_wait::refresh(a, size);
         a.codex_stamp = (mtime, size);
     }
     // done: a one-shot run whose turn ended, a one-shot run quiet past codex_done_after_ms, or any rollout quiet past codex_stale_after_ms
@@ -283,8 +293,8 @@ pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
         codex_turns(a);
     }
     let past = |k: &str| lim(k) > 0 && quiet > lim(k);
-    a.finished |= (a.codex_exec && (a.codex_terminal || past("codex_done_after_ms"))) || past("codex_stale_after_ms");
-    if a.finished {
+    a.finished |= (a.codex_exec && (a.codex_terminal || (a.codex_wait.is_none() && past("codex_done_after_ms")))) || past("codex_stale_after_ms");
+    if a.finished || (a.codex_orca && a.codex_terminal) {
         a.running = false;
     }
 }

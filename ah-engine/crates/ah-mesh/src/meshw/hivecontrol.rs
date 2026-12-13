@@ -215,6 +215,8 @@ pub struct Full {
     pub refused: bool,
     /// What a harness op ([`op_full`]) parsed, on the uniform fields (a workspace record, a count); empty for a plain call.
     pub rows: Vec<serde_json::Value>,
+    /// The host cut its list short: `rows` is part of the answer, so a row that is missing proves nothing.
+    pub truncated: bool,
 }
 
 /// [`call_in`] with the stderr, the status and the failure kind kept.
@@ -328,6 +330,7 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
             overflow: false,
             refused: false,
             rows: Vec::new(),
+            truncated: false,
         };
     }
     let trimmed = js_trim(&stderr);
@@ -338,7 +341,7 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
         (Some(sig), _) => defaults::render("devswarm_cli.hc_killed", &[("bin", &bin), ("args", &argv), ("signal", &signal_name(sig)), ("detail", &detail)]),
         (None, code) => defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &argv), ("status", &code.unwrap_or(0)), ("detail", &detail)]),
     };
-    Full { call: Call { ok: false, raw, timed_out: false, error }, stderr, code, signal, spawn_failed: None, overflow: false, refused: false, rows: Vec::new() }
+    Full { call: Call { ok: false, raw, timed_out: false, error }, stderr, code, signal, spawn_failed: None, overflow: false, refused: false, rows: Vec::new(), truncated: false }
 }
 
 /// A [`crate::dsact::runner::Runner`] with [`call_full`]'s semantics (the request environment only, Node's error texts, the kill
@@ -596,7 +599,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         return Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() };
     }
     if out.ok {
-        return Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, rows: out.rows, ..Full::default() };
+        return Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, rows: out.rows, truncated: out.truncated, ..Full::default() };
     }
     match out.kind {
         // no CLI (or an op this harness does not offer): what a binary that is not there reports

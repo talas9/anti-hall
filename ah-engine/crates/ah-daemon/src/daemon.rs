@@ -1253,7 +1253,7 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 /// `D <client-version>\n<meta JSON>\n<payload>`: the built-in checks of one event's dispatch table (D58), under the
 /// same rate limits and telemetry as a hook request. The reply lists each check's answer; the client runs the rest.
 /// Owner force: a typed prompt (an event of `owner_force.prompt_events` whose prompt is no notice turn: not a wake, a task
-/// notification, a teammate, another session's message or Orca mail, and not a message Orca's store says no person admitted,
+/// notification, a teammate, another session's message or Orca mail, and not a message Orca's store says no person typed,
 /// `promptorigin`) is the owner's consent for its session, recorded in daemon memory only,
 /// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
 /// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
@@ -1273,13 +1273,13 @@ fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
 }
 
 /// Why a prompt event is not the owner typing (the `owner_force.reason_*` key), `None` when it may be: a notice turn
-/// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person admitted (#1259: `agent send`
-/// text has no header; the store check fails open, `promptorigin`).
+/// (`notice_turn.kinds`, Orca mail included), or, under Orca, a message Orca's own store says no person typed (#1259, #1450: `agent send`
+/// text has no header; the store check fails closed, `promptorigin`).
 fn not_typed(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, now_ms: u64) -> Option<&'static str> {
     if crate::dispatch::notice::kind_of(event, p).is_some() {
         return Some("owner_force.reason_notice_turn");
     }
-    if crate::promptorigin::agent_turn(env, now_ms) {
+    if crate::promptorigin::agent_turn(env, p, now_ms) {
         return Some("owner_force.reason_agent_turn");
     }
     None
@@ -1301,9 +1301,21 @@ mod not_typed_tests {
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale scratch directory
         std::fs::create_dir_all(&dir).unwrap();
         let c = rusqlite::Connection::open(dir.join(crate::defaults::text("owner_force.origin_db_file"))).unwrap();
-        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER);")
-            .unwrap();
-        c.execute("INSERT INTO journal_submission_attempts VALUES ('chat-a', 1, ?1, 0), ('chat-b', 1, ?1, 1)", [now as i64 - 30]).unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER, admission_body_json TEXT, provider_item_id TEXT);").unwrap();
+        // the live shape: the store keeps the text, no id the hook carries (the provider item id is empty at hook time)
+        for (chat, first, last) in [("chat-a", "agent", "owner"), ("chat-b", "owner", "agent")] {
+            for (who, delay) in [(first, 30), (last, 10)] {
+                let mut body = json!({"blocks": [{"type": "text", "text": format!("{who} words")}]});
+                if who == "owner" {
+                    body["typedBy"] = json!({"by": "host"});
+                }
+                c.execute(
+                    "INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, 1, ?3, NULL)",
+                    rusqlite::params![chat, now as i64 - delay, body.to_string()],
+                )
+                .unwrap();
+            }
+        }
         drop(c);
         let env = |chat: &str| {
             crate::reqenv::RequestEnv::from_pairs([
@@ -1312,13 +1324,21 @@ mod not_typed_tests {
                 ("HOME", "/nonexistent-home"),
             ])
         };
-        let typed = json!({"prompt": "please update the engine"});
-        let forwarded = env("chat-a");
-        assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some(), "the request environment forwards the store directory");
-        assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "agent send: the store says 0");
-        assert_eq!(not_typed(ev, &env("chat-b"), &typed, now), None, "typed: the store says 1");
+        let typed = json!({"prompt":"please update the engine"});
+        for chat in ["chat-a", "chat-b"] {
+            let forwarded = env(chat);
+            assert!(forwarded.get(crate::defaults::text("owner_force.origin_db_dir_env")).is_some());
+            assert_eq!(not_typed(ev, &forwarded, &typed, now), Some("owner_force.reason_agent_turn"), "no such message");
+            // whichever of the two came first, each is judged by its own text; the hook's prompt id matches nothing in the store
+            let hook = |text: &str| json!({"prompt": text, "session_id": "claude-session", "prompt_id": "hook-prompt-id"});
+            assert_eq!(not_typed(ev, &forwarded, &hook("agent words"), now), Some("owner_force.reason_agent_turn"));
+            assert_eq!(not_typed(ev, &forwarded, &hook("owner words"), now), None);
+        }
         let mail = json!({"prompt": "──── From: ORCA_SESSION_ID:A (orca_session_id:a) (status) ────\nSubject: x\nbody"});
         assert_eq!(not_typed(ev, &env("chat-b"), &mail, now), Some("owner_force.reason_notice_turn"), "mail is a notice turn");
+        for order in ["Continue from the handover at /x/HANDOVER.md", "anti-hall: this session was cleared at its context point. Continue"] {
+            assert_eq!(not_typed(ev, &env("chat-b"), &json!({"prompt": order}), now), Some("owner_force.reason_notice_turn"), "the engine's own order: {order}");
+        }
         let plain = crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent-home")]);
         assert_eq!(not_typed(ev, &plain, &typed, now), None, "outside Orca nothing changes");
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup of a scratch directory
@@ -3459,7 +3479,7 @@ mod tests {
         let meta = serde_json::json!({
             "host":"codex", "event":"SessionStart", "root":root,
             "env":{"HOME":home, "ORCA_AGENT_SESSION_ID":"lookup-test"},
-            "only":["verify-first-orch","devswarm-child-role"]
+            "only":["verify-first-orch","engine-role-note"]
         });
         let payload = serde_json::json!({"cwd":home,"session_id":"hook-counter","hook_event_name":"SessionStart"});
         let file = crate::bootstrap::state_dir().unwrap().join(defaults::text("harness.events_file"));

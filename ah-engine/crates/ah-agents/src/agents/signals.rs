@@ -812,7 +812,7 @@ fn gap_items(reply: &str) -> Vec<String> {
 /// (none running is idle_no_agents), or gap lines of its last reply no task subject covers. Text: running, cap and items, tab-joined.
 fn underparallel(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> Option<Raised> {
     let c = defaults::raw("nudges.parallel_limits");
-    if !env.switch("agent_tracker.parallel_sw") || main_idle(a, now, num(c, "idle_ms")).is_none() || compliance::covered(a, now) {
+    if !env.switch("agent_tracker.parallel_sw") || main_idle(a, now, num(c, "idle_ms")).is_none() || compliance::running_jobs(a, now) {
         return None;
     }
     let cap = crate::checks::guardkit::settings::get_num(&env.settings, defaults::raw("spawn_ceiling.max_concurrent_setting")).max(0.0) as u64;
@@ -1479,6 +1479,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
         let raised = raise(env, &a, st, tasks, &all, now);
         mark_breaker(env, &a, raised.get("burn_hard"));
         apply(env, st, &mut a, raised, &mut queued);
+        super::codex_wait::tick(env, &mut a);
         if env.act && !a.flags.is_empty() {
             st.day(env).burned += (a.tin + a.tout).saturating_sub(prev);
         }
