@@ -231,82 +231,132 @@ fn orca_answer(pct: &str, resets: &str, status: &str, error: &str, updated: u64)
     format!(r#"{{"ok":true,"result":{{"rateLimits":{{"claude":{{"status":{status},"error":{error},"updatedAt":{updated},"weekly":{{"usedPercent":{pct},"resetsAt":{resets}}}}}}}}}}}"#)
 }
 
-fn fake_orca(home: &Path, name: &str, script_body: &str) -> PathBuf {
-    let p = home.join(name);
-    std::fs::write(&p, format!("#!/bin/sh\n{script_body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+/// A scratch plugin copy whose Orca harness file points at a fake CLI (as `harness trust` would record it) and runs the account op for at most
+/// `timeout_ms`; the job runs against that copy in a scratch home. The fake prints `body`.
+struct World {
+    dir: PathBuf,
+    root: PathBuf,
 }
 
-fn printing(home: &Path, name: &str, json_text: &str) -> PathBuf {
-    let ans = home.join(format!("{name}.json"));
-    std::fs::write(&ans, json_text).unwrap();
-    fake_orca(home, name, &format!("cat '{}'", ans.display()))
-}
+impl World {
+    fn new(tag: &str, body: &str, timeout_ms: u64) -> World {
+        ah_engine::init();
+        ah_engine::defaults::init().unwrap();
+        let dir = scratch(tag);
+        let root = dir.join("plugin");
+        assert!(std::process::Command::new("cp").arg("-R").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")).arg(&root).status().unwrap().success());
+        let w = World { dir, root };
+        w.fake(body);
+        let (edited, _) = ah_engine::harness::load::dirs(&w.root);
+        let file = edited.join("orca.toml");
+        let adapter = std::fs::read_to_string(&file).unwrap();
+        let known = adapter.lines().find(|l| l.starts_with("known_locations =")).unwrap().to_string();
+        let mut text = adapter.replace(&known, &format!("known_locations = [{}]", json!(w.dir.join("orca"))));
+        let at = text.find("[ops.\"account.usage\"]").unwrap();
+        let slot = text[at..].find("timeout_ms = 10000").unwrap() + at;
+        text.replace_range(slot..slot + "timeout_ms = 10000".len(), &format!("timeout_ms = {timeout_ms}"));
+        std::fs::write(&file, text).unwrap();
+        let reg = ah_engine::harness::load::load_from(&w.root, None);
+        let orca = reg.get("orca").unwrap();
+        assert!(orca.rejected.is_none(), "{:?}", orca.rejected);
+        let trust = w.dir.join("state").join(ah_engine::defaults::text("harness.trust_file"));
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(trust, json!({"orca": orca.sha256}).to_string()).unwrap();
+        w
+    }
 
-fn job(home: &Path, orca: &Path, timeout_ms: &str) -> (i32, Value, std::time::Duration) {
-    let t = std::time::Instant::now();
-    let o = crate::common::engine_command(BIN)
-        .arg("orca-usage")
-        .arg("run")
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", home)
-        .env("AH_ENGINE_DIR", home.join("eng"))
-        .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
-        .env("AH_ENGINE_NOSPAWN", "1")
-        .env("AH_ENGINE_ORCA_USAGE_BIN", orca)
-        .env("AH_ENGINE_ORCA_USAGE_TIMEOUT_MS", timeout_ms)
-        .output()
-        .unwrap();
-    let out = String::from_utf8_lossy(&o.stdout);
-    let v = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("no JSON ({e}): {out:?} / {:?}", String::from_utf8_lossy(&o.stderr)));
-    (o.status.code().unwrap_or(-1), v, t.elapsed())
+    /// The fake CLI: `body` runs for `account list`, anything else exits 3.
+    fn fake(&self, body: &str) {
+        let bin = self.dir.join("orca");
+        std::fs::write(&bin, format!("#!/bin/sh\ncase \"$1 $2\" in\n  'account list') {body};;\n  *) exit 3;;\nesac\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn prints(&self, json_text: &str) {
+        let ans = self.dir.join("answer.json");
+        std::fs::write(&ans, json_text).unwrap();
+        self.fake(&format!("cat '{}'", ans.display()));
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
+    fn run(&self) -> (i32, Value, std::time::Duration) {
+        let t = std::time::Instant::now();
+        let o = crate::common::engine_command(BIN)
+            .arg("orca-usage")
+            .arg("run")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.home())
+            .env("AH_ENGINE_DIR", self.dir.join("state"))
+            .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let v = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("no JSON ({e}): {out:?} / {:?}", String::from_utf8_lossy(&o.stderr)));
+        (o.status.code().unwrap_or(-1), v, t.elapsed())
+    }
 }
 
 #[test]
 fn the_job_writes_the_whole_ok_reading_stamped_with_orcas_own_update_time() {
-    let h = scratch("job-ok");
-    let orca = printing(&h, "orca-ok", &orca_answer("57", "1797404400351", r#""ok""#, "null", 1_797_150_455_507));
-    let (code, v, _) = job(&h, &orca, "15000");
+    let w = World::new("job-ok", "exit 3", 10_000);
+    w.prints(&orca_answer("57", "1797404400351", r#""ok""#, "null", 1_797_150_455_507));
+    let (code, v, _) = w.run();
     assert_eq!((code, v["written"].clone()), (0, json!(true)), "{v}");
-    let f: Value = serde_json::from_str(&std::fs::read_to_string(h.join(ORCA)).unwrap()).unwrap();
+    let f: Value = serde_json::from_str(&std::fs::read_to_string(w.home().join(ORCA)).unwrap()).unwrap();
     assert_eq!(f["timestamp"], json!(1_797_150_455_507_u64), "stamped with Orca's updatedAt, not the time of the run");
     assert_eq!(f["data"]["weeklyPercent"], json!(57.0));
     assert!(f["data"]["weeklyResetsAt"].as_str().unwrap().starts_with("2026-12-"), "{f}");
     assert!(f["data"].get("fiveHourPercent").is_none(), "no 5-hour figure is invented");
-    let (_, again, _) = job(&h, &orca, "15000");
+    let (_, again, _) = w.run();
     assert_eq!(again["written"], json!(false), "the same reading is not rewritten: {again}");
 }
 
 #[test]
-fn a_failing_hanging_or_odd_orca_writes_nothing_and_leaves_an_old_file_alone() {
-    let h = scratch("job-bad");
+fn a_failing_or_odd_orca_writes_nothing_and_leaves_an_old_file_alone() {
+    let w = World::new("job-bad", "exit 3", 10_000);
     let old = r#"{"timestamp":1,"data":{"weeklyPercent":1}}"#;
-    put(&h, ORCA, old);
-    let cases: Vec<(&str, PathBuf)> = vec![
-        ("exit 1", fake_orca(&h, "orca-fail", "echo boom >&2; exit 1")),
-        ("not json", printing(&h, "orca-text", "hello")),
-        ("status not ok", printing(&h, "orca-status", &orca_answer("57", "1797404400351", r#""error""#, "null", 1))),
-        ("error set", printing(&h, "orca-err", &orca_answer("57", "1797404400351", r#""ok""#, r#""x""#, 1))),
-        ("non numeric", printing(&h, "orca-num", &orca_answer(r#""57""#, "1797404400351", r#""ok""#, "null", 1))),
-        ("over 100", printing(&h, "orca-over", &orca_answer("140", "1797404400351", r#""ok""#, "null", 1))),
-        ("missing program", h.join("no-such-orca")),
+    put(&w.home(), ORCA, old);
+    let cases = [
+        ("exit 1", None),
+        ("not json", Some("hello".to_string())),
+        ("status not ok", Some(orca_answer("57", "1797404400351", r#""error""#, "null", 1))),
+        ("error set", Some(orca_answer("57", "1797404400351", r#""ok""#, r#""x""#, 1))),
+        ("non numeric", Some(orca_answer(r#""57""#, "1797404400351", r#""ok""#, "null", 1))),
+        ("over 100", Some(orca_answer("140", "1797404400351", r#""ok""#, "null", 1))),
+        ("no reset time", Some(orca_answer("57", "null", r#""ok""#, "null", 1))),
     ];
-    for (what, orca) in &cases {
-        let (code, v, _) = job(&h, orca, "15000");
+    for (what, answer) in &cases {
+        match answer {
+            Some(a) => w.prints(a),
+            None => w.fake("echo boom >&2; exit 1"),
+        }
+        let (code, v, _) = w.run();
         assert_eq!((code, v["written"].clone()), (0, json!(false)), "{what}: {v}");
-        assert_eq!(std::fs::read_to_string(h.join(ORCA)).unwrap(), old, "{what}: the old file is untouched");
+        assert_eq!(std::fs::read_to_string(w.home().join(ORCA)).unwrap(), old, "{what}: the old file is untouched");
     }
-    let hang = fake_orca(&h, "orca-hang", "sleep 60");
-    let (code, v, took) = job(&h, &hang, "400");
+    std::fs::remove_file(w.dir.join("orca")).unwrap();
+    let (code, v, _) = w.run();
+    assert_eq!((code, v["written"].clone()), (0, json!(false)), "a missing program: {v}");
+    let fresh = World::new("job-bad-none", "exit 3", 10_000);
+    fresh.fake("exit 3");
+    let _ = fresh.run();
+    assert!(!fresh.home().join(ORCA).exists(), "no file is created by a failed run");
+}
+
+#[test]
+fn a_hanging_orca_is_cut_at_its_timeout_and_writes_nothing() {
+    let w = World::new("job-hang", "sleep 60", 400);
+    let old = r#"{"timestamp":1,"data":{"weeklyPercent":1}}"#;
+    put(&w.home(), ORCA, old);
+    let (code, v, took) = w.run();
     assert_eq!((code, v["written"].clone()), (0, json!(false)), "{v}");
-    assert!(took < std::time::Duration::from_secs(10), "a hanging orca is cut at the timeout: {took:?}");
-    assert_eq!(std::fs::read_to_string(h.join(ORCA)).unwrap(), old);
-    let fresh = scratch("job-bad-none");
-    let failing = fake_orca(&fresh, "orca-fail", "exit 3");
-    let _ = job(&fresh, &failing, "15000");
-    assert!(!fresh.join(ORCA).exists(), "no file is created by a failed run");
+    assert!(took < std::time::Duration::from_secs(20), "cut at the op's timeout, not left to hang: {took:?}");
+    assert_eq!(std::fs::read_to_string(w.home().join(ORCA)).unwrap(), old);
 }
 
 #[test]
@@ -316,6 +366,8 @@ fn the_job_is_scheduled_as_its_own_subprocess_bounded_below_its_own_timeout() {
     assert!(ah_engine::defaults::list("schedule.subprocess_actions").contains(&"orca_usage"), "a subprocess job: a hang is killed with its group");
     assert!(ah_engine::defaults::list("schedule.actions").contains(&"orca_usage"));
     assert!(ah_engine::defaults::has("job.orca_usage"));
+    let reg = ah_engine::harness::load::current_readonly();
+    let op = reg.get("orca").unwrap().file.ops.get(ah_engine::defaults::text("orca_usage.op")).expect("the harness offers the op");
     let job_timeout = ah_engine::defaults::raw("job.orca_usage").get("timeout_ms").and_then(|v| v.as_integer()).unwrap();
-    assert!((ah_engine::defaults::num("orca_usage.timeout_ms") as i64) < job_timeout, "the Orca call ends before the scheduler gives up on the job");
+    assert!((op.timeout_ms as i64) < job_timeout, "the host call ends before the scheduler gives up on the job");
 }

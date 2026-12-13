@@ -287,6 +287,13 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt", last_message = "lastAssistantMessage" } }
 # LIVE: works from the daemon with no Orca identity.
 
+[ops."account.usage"]
+# The managed accounts with their rate limits; the first row is the Claude account's own record (status, error, updatedAt, weekly window).
+# The orca_usage job keeps a usage snapshot from it. Read only, run as a known-location lookup from the daemon with no Orca identity.
+argv = ["account", "list", "--json"]
+timeout_ms = 10000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.rateLimits.claude" }
+
 [ops."terminal.list"]
 argv = ["terminal", "list", "--json"]
 timeout_ms = 5000

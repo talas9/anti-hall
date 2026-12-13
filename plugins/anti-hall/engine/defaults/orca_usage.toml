@@ -4,26 +4,21 @@
 # The usage readers (`usage` in logic/lib/73-state.js) use the file when the statusline and OMC snapshots are stale or missing,
 # and the weekly stop (swarm-guard, spawn_usage.weekly_stop_pct) reads it as one of its figures. Orca's answer is read only when
 # it is whole: status ok, no error, a numeric percent in range, a numeric reset time and update time. Anything else writes nothing.
+# The call is the harness op `account.usage` (harness/orca.toml: command line and timeout), run through the harness seam as a read-only
+# lookup on the known-location CLI: this file names no host and no command.
 
 [cmd.orca-usage]
-doc = "Refresh the Orca usage snapshot once: `run` asks `orca account list --json` (bounded by orca_usage.timeout_ms) and writes ctxbudget.usage_orca_file only for a whole, ok reading, stamped with Orca's own update time. The scheduled job `orca_usage` runs it every orca_usage.job_every_ms; a failing, hanging or odd Orca writes nothing and never touches the daemon."
+doc = "Refresh the Orca usage snapshot once; the scheduled job runs it."
 value = { args = "run", read_only = false, status = "implemented" }
 
 [job.orca_usage]
-doc = "Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging Orca is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0."
+doc = "Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0."
 value = { kind = "engine", action = "orca_usage", every_key = "orca_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
 
 [orca_usage.job_every_ms]
 doc = "Interval of the orca_usage job; 0 turns it off."
 value = 60000
 env = "AH_ENGINE_ORCA_USAGE_MS"
-unit = "ms"
-
-[orca_usage.timeout_ms]
-doc = "Longest one Orca call may take; the call's process group is killed at the limit and nothing is written. Shorter than the job's own timeout."
-value = 15000
-env = "AH_ENGINE_ORCA_USAGE_TIMEOUT_MS"
-min = 100
 unit = "ms"
 
 [orca_usage.sub_run]
@@ -34,29 +29,9 @@ value = "run"
 doc = "The usage line printed for an unknown subcommand."
 value = "usage: ah-engine orca-usage run"
 
-[orca_usage.what]
-doc = "The name of the Orca call in the process runner's failure log line."
-value = "orca account list"
-
-[env.orca_usage_bin]
-doc = "The environment variable of the job's own process that names the Orca program to run instead of the known locations (the test seam; the daemon's environment, never an agent's)."
-value = "AH_ENGINE_ORCA_USAGE_BIN"
-
-[orca_usage.bin_locations]
-doc = "Known locations of the Orca command line, the first executable file is used; none found, the bare name is looked up on the path."
-value = ["/Applications/Orca.app/Contents/Resources/bin/orca"]
-
-[orca_usage.bin_name]
-doc = "The bare name of the Orca command line, looked up on the path when no known location holds it."
-value = "orca"
-
-[orca_usage.argv]
-doc = "The arguments of the Orca call that lists the managed accounts with their rate limits."
-value = ["account", "list", "--json"]
-
-[orca_usage.provider_path]
-doc = "The object keys, from the top of Orca's JSON answer, that lead to the Claude account's rate-limit record."
-value = ["result", "rateLimits", "claude"]
+[orca_usage.op]
+doc = "The harness op that lists the host's managed accounts with their rate limits (its command line and timeout are in the harness file); its first row must be the Claude account's rate-limit record."
+value = "account.usage"
 
 [orca_usage.status_key]
 doc = "The key of the rate-limit record that says whether Orca could read the figure."
@@ -102,10 +77,6 @@ value = "weeklyResetsAt"
 [orca_usage.out_source]
 doc = "The `source` word of the snapshot file."
 value = "orca"
-
-[orca_usage.reason_json]
-doc = "The reason word: Orca's answer is not JSON."
-value = "not_json"
 
 [orca_usage.reason_missing]
 doc = "The reason word: the Claude rate-limit record or its weekly window is missing."

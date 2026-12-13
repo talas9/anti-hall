@@ -1215,7 +1215,6 @@ mod tests {
             "statusline.total_deadline_ms", // the status line command is its own process: its overall deadline is read once per run
             "realtime.",                    // the file-watch facility's debounce and poll intervals: daemon-wide, not per request
             "script.",                      // the interpreter switch and deadline are process-wide, not per request
-            "orca_usage.timeout_ms",        // the bound of one Orca call of the Orca usage job: read by the job's own process, not a request
             "orca_usage.job_every_ms",       // the interval of the scheduled Orca usage job: the daemon's scheduler reads it, not a request
             "mcp_reaper.job_every_ms",      // the interval of the scheduled reaper job: the daemon's scheduler reads it, not a request
             "engine_update.every_ms",       // the interval of the scheduled engine-update job: the daemon's scheduler reads it, not a request
