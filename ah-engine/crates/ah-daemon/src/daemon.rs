@@ -3479,7 +3479,7 @@ mod tests {
         let meta = serde_json::json!({
             "host":"codex", "event":"SessionStart", "root":root,
             "env":{"HOME":home, "ORCA_AGENT_SESSION_ID":"lookup-test"},
-            "only":["verify-first-orch","devswarm-child-role"]
+            "only":["verify-first-orch","engine-role-note"]
         });
         let payload = serde_json::json!({"cwd":home,"session_id":"hook-counter","hook_event_name":"SessionStart"});
         let file = crate::bootstrap::state_dir().unwrap().join(defaults::text("harness.events_file"));
