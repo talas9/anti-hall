@@ -2255,6 +2255,8 @@ fn orca_codex_usage_is_local_to_the_account_and_window() {
         let decision = e.codex_result("PreToolUse", SID, &path, spawn, if expected { 2 } else { 0 });
         assert_eq!(decision.contains("secondary usage limit"), expected, "{decision}");
     }
+    let counter = e.home().join(ah_engine::defaults::text("ctxbudget.codex_usage_misses"));
+    assert_eq!(std::fs::metadata(counter).unwrap().len(), 3);
 }
 
 #[test]
@@ -2362,4 +2364,49 @@ fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
     ] {
         e.codex_result("PreToolUse", SID, &path, json!({"tool_name":tool,"turn_id":"t","tool_input":input}), code);
     }
+}
+
+#[test]
+fn orca_codex_fallback_limit_real_window_and_missing_reading() {
+    use serde_json::json;
+    let gap = ah_engine::defaults::num("ctxbudget.handover_gap_tokens");
+    let fallback = ah_engine::defaults::num("ctxbudget.codex_fallback_limit");
+    for (name, configured, limit) in [("unset", None, fallback), ("above", Some(400_000), 237_500)] {
+        let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
+        e.unfire();
+        std::fs::write(e.home().join(".anti-hall/settings.json"), r#"{"autoRotate":{"enabled":true},"autoHandover":{"pct":93}}"#).unwrap();
+        if let Some(n) = configured {
+            std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+            std::fs::write(e.home().join(".codex/config.toml"), format!("model_auto_compact_token_limit = {n}\n")).unwrap();
+        }
+        for used in [limit - gap - 1, limit - gap] {
+            let path = e.rollout(SID, "orca_desktop", "vscode".into(), used);
+            let out = e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+            assert_eq!(out.contains("handovers done"), used == limit - gap, "{name} {used} {out}");
+        }
+    }
+    let e = Env::on("cx-no-usage", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 222_000);
+    let meta = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{}\n",meta.lines().next().unwrap())).unwrap();
+    e.ctx(220_000);
+    e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(!e.request_path().exists() && !e.recheck_path().exists());
+}
+
+#[test]
+fn orca_codex_uses_the_forwarded_codex_home_for_the_limit() {
+    let e = Env::on("cx-custom-home", Surface::ChatPrimary);
+    e.unfire();
+    let dir = e.home().join("custom");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "model_auto_compact_token_limit = 160000\n").unwrap();
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 120_000);
+    let mut c = e.cmd(&["hook", "--host", "codex", "--event", "UserPromptSubmit"], Break::None);
+    c.env_remove("ORCA_STRUCTURED_SESSION").env("CODEX_HOME", dir);
+    let p = serde_json::json!({"session_id":SID,"cwd":e.repo,"transcript_path":path,"hook_event_name":"UserPromptSubmit","prompt":"continue"});
+    let (code, out, err) = e.run(c, &p.to_string());
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("anti-hall-handover"), "{out} {err}");
+    e.assert_no_script_error();
 }

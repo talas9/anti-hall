@@ -1994,7 +1994,7 @@ doc = "Worker lifecycle state: stopped. A closed record no longer claims its clo
 value = "closed"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	37324	36eff7c07e1a5b855fed7c25c94cca1c47f3a3f4e1406521740e432caf16fc88
+codex_handover.toml	38599	8989a3d91d1196948028987682d77fb058d49e3d680ec67a7d2138911d7d19b0
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -2896,6 +2896,10 @@ value = '(?:fail(?:ed|ure)?|error|unauthori[sz]ed|unauthenticated|authentication
 [codex_handover.recovery_review_keys]
 doc = "Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage."
 value = ["rawOutput", "reasoningSummary", "touchedFiles"]
+
+[agent_nudge.rollout]
+doc = "Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. An unknown activity cannot prove an idle lead."
+value = { event = "event_msg", completed = "item_completed", item = "item", activity = "SubAgentActivity", kind = "kind", start = "started", end = "completed", interaction = "interacted", thread = "agent_thread_id", path = "agent_path", change = "FileChange", changes = "changes", moved = "move_path", command = "CommandExecution", argv = "command", cwd = "cwd", shell_flags = ["-lc", "-c"], harmless = ["Reasoning", "CollabAgentToolCall", "AgentMessage", "UserMessage", "ContextCompaction", "ImageView", "Extension"], custom = "custom_tool_call", custom_output = "custom_tool_call_output", output = "function_call_output", call_id = "call_id", result = "output", timeout = "timed_out", input = "input", wrapper = "exec", interrupt = "interrupt_agent", spawn = "spawn_agent", task = "task_name", local_shell = "local_shell_call", action = "action", cmd = "cmd", patch = "patch", count = "token_count", source = "source", limits = "rate_limits", bucket = "limit_id", percent = "used_percent", resets = "resets_at", info = "info", window = "model_context_window", total = "total_tokens" }
 |AH-END
 |AH-ENTRY-0
 codex_scripts.toml	2324	78b7962625cc184e087fbc529e63459c44c41703ae0c3df950609804619ebb1e

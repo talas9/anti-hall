@@ -441,19 +441,20 @@ var cb = {
     return null;
   },
   lastCodex: function (lines) {
+    var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
     for (var i = lines.length - 1; i >= 0; i--) {
       var line = lines[i];
       if (!line || line.indexOf(cb.c('ctxbudget.token_count_marker')) === -1) continue;
       var e;
       try { e = JSON.parse(line); } catch (x) { continue; }
-      if (!e || e.type !== 'event_msg') continue;
-      var pl = e.payload;
-      if (!pl || pl.type !== 'token_count') continue;
-      var info = pl.info;
+      if (!e || e[c.type_key] !== r.event) continue;
+      var pl = e[c.payload];
+      if (!pl || pl[c.ptype] !== r.count) continue;
+      var info = pl[r.info];
       if (!info || typeof info !== 'object') continue;
       var lastKey = cb.c('ctxbudget.codex_usage_key'), last = info[lastKey]; // the last request's usage is the context; total_token_usage is the session's cumulative billing total
-      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : null; // no fallback to total_token_usage: that cumulative billing total is not the context, so the row is skipped
-      var max = typeof info.model_context_window === 'number' ? info.model_context_window : null;
+      var used = last && typeof last[r.total] === 'number' ? last[r.total] : null; // no fallback to total_token_usage: that cumulative billing total is not the context, so the row is skipped
+      var max = typeof info[r.window] === 'number' ? info[r.window] : null;
       if (used === null || max === null || max <= 0) continue;
       return { used: used, max: max };
     }
@@ -466,8 +467,10 @@ var cb = {
   // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
   getContextPct: function (tp, sessionId, writes, opts) {
     var tag = cb.tagFromSessionId(sessionId);
-    if ((opts && opts.fromTranscript === true) || (tp && cb.codexPayload({ transcript_path: tp }))) {
+    var codex = tp && cb.codexPayload({ transcript_path: tp });
+    if ((opts && opts.fromTranscript === true) || codex) {
       var measured = cb.estimate(tp, tag, writes);
+      if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
       if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
     }
     if (tag) {
@@ -565,7 +568,10 @@ var cb = {
   fit: function (cfg, result, p) {
     if (!cfg || !cfg.enabled) return cfg;
     var max = result && result.windowKnown !== false && result.max > 0 && isFinite(result.max) ? result.max : null, at = [];
-    var limit = cb.codexPayload(p) ? cb.codexLimit() : null, host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
+    // Only a rollout supplies the live window. A stored child reading must not invent a late rotation that forbids reads.
+    var limit = cb.codexPayload(p) ? cb.codexLimit() : null;
+    if (limit === null && result && result.source === 'codex-transcript' && cb.codexPayload(p)) limit = cb.n('ctxbudget.codex_fallback_limit');
+    var host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
     if (cfg.workspaceMaxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_workspace'), n: cfg.workspaceMaxTokens });
     if (max !== null) at.push({ via: cb.c('ctxbudget.ah_via_pct'), n: Math.floor((max * cfg.pct) / 100) });
     if (cfg.maxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_tokens'), n: cfg.maxTokens });
@@ -1140,8 +1146,8 @@ var cb = {
         continue;
       }
       recognized = true;
-      var ts = typeof e.timestamp === 'string' ? jx.isoMs(e.timestamp) : NaN;
-      if (ts === undefined) ts = jx.dateParse(e.timestamp);
+      var ts = typeof e[c.ts] === 'string' ? jx.isoMs(e[c.ts]) : NaN;
+      if (ts === undefined) ts = jx.dateParse(e[c.ts]);
       if (ts === undefined) { cb.unsure('fresh_timestamp'); return null; }
       if (rollout && !isFinite(ts)) return null;
       if (!isFinite(ts)) continue;
@@ -2348,31 +2354,32 @@ function lcAdopt(p) {
 
 // A Codex chat has its own account windows. A stale or missing sample never borrows Claude's usage.
 function codexBuckets(p) {
+  var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
   var path = p.transcript_path && hookProc.open(p, p.transcript_path);
   var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'));
   if (!tail) return null;
   var lines = tail.split('\n'), now = ah.clock.now();
   for (var i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].indexOf('rate_limits') < 0) continue;
+    if (lines[i].indexOf(r.limits) < 0) continue;
     var row;
     try { row = JSON.parse(lines[i]); } catch (e) { continue; }
-    if (!row || row.type !== 'event_msg' || !row.payload || row.payload.type !== 'token_count') continue;
-    var limits = row.payload.rate_limits;
-    if (!limits || limits.limit_id !== ah.cfg('codex_handover.recovery_limit_id')) continue;
-    if (typeof row.timestamp !== 'string') return null;
-    var ts = ah.date.parse(row.timestamp);
+    if (!row || row[c.type_key] !== r.event || !row[c.payload] || row[c.payload][c.ptype] !== r.count) continue;
+    var limits = row[c.payload][r.limits];
+    if (!limits || limits[r.bucket] !== ah.cfg('codex_handover.recovery_limit_id')) continue;
+    if (typeof row[c.ts] !== 'string') return null;
+    var ts = ah.date.parse(row[c.ts]);
     if (ts.unsure || !isFinite(ts.ms) || ts.ms > now || now - ts.ms > ah.cfgNum('ctxbudget.usage_max_stale_ms')) return null;
     var buckets = [];
     ah.cfg('codex_handover.recovery_windows').forEach(function (k) {
       var w = limits[k];
-      if (!w || typeof w.used_percent !== 'number' || w.used_percent < 0 || w.used_percent > ah.cfgNum('codex_handover.recovery_limit_percent')) return;
+      if (!w || typeof w[r.percent] !== 'number' || w[r.percent] < 0 || w[r.percent] > ah.cfgNum('codex_handover.recovery_limit_percent')) return;
       var reset = null;
-      if (typeof w.resets_at === 'number') {
-        var end = w.resets_at * 1000;
+      if (typeof w[r.resets] === 'number') {
+        var end = w[r.resets] * 1000;
         if (end <= now || !isFinite(new Date(end).getTime())) return;
         reset = new Date(end).toISOString();
       }
-      buckets.push({ name: k, pct: w.used_percent, resetsAt: reset });
+      buckets.push({ name: k, pct: w[r.percent], resetsAt: reset });
     });
     return buckets;
   }

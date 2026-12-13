@@ -338,6 +338,10 @@ function swgBudgetGates(p, home, codex) {
   var ceilOn = !codex && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
   if (!usageOn && !ceilOn) return { block: null, note: '' };
   full = swgFullest(codex ? codexBuckets(p) : swgUsageBuckets(home));
+  if (codex && usageOn && !full) {
+    usage.unjudged(ah.cfg('ctxbudget.usage_reader_codex_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket'));
+    try { ah.state.appendFile(ah.cfg('ctxbudget.codex_usage_misses'), '1'); } catch (e) { ah.unable('swarm-guard:usage_miss'); }
+  }
   var note = '';
   if (usageOn && full) {
     if (full.pct >= ah.cfgNum('spawn_usage.block_pct')) {

@@ -1242,3 +1242,20 @@ value = "Automatic clear paused. Work followed the handover. Update it with anti
 [ctxbudget.codex_patch_wrapper]
 doc = "A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed."
 value = '^\s*await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\)\s*;?\s*$'
+
+[ctxbudget.codex_fallback_limit]
+doc = "When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens."
+value = 200000
+unit = "tokens"
+
+[ctxbudget.codex_usage_misses]
+doc = "One byte per Codex spawn checked without a current usage sample. Doctor reports the count without reading any session or usage data."
+value = ".anti-hall/codex-usage-misses"
+
+[ctxbudget.usage_reader_codex_spawn]
+doc = "Reader label for Codex lead spawns in the shared usage_unjudged_total counter."
+value = "codex_spawn"
+
+[doctor_msg.codex_usage_misses]
+doc = "Cumulative count of spawn checks that could not evaluate Codex usage."
+value = "Codex usage was missing or stale for {count} spawn checks. The usage gate allowed those requests."
