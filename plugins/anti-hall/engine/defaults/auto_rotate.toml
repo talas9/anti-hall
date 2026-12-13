@@ -747,3 +747,7 @@ value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 [metric.auto_rotate_done_total]
 doc = "Done signals (`ah-engine handovers done`, GH #1442), by outcome: recorded, refused, role_mismatch, off, rechecked (the idle recheck asked for a clear from a done record)."
 value = { kind = "counter", unit = "signals", labels = ["outcome"] }
+
+[auto_rotate.codex_chat]
+doc = "Codex in an Orca chat. The first rollout record must name this thread, this client and this source. The order records the binding under prefix for handovers done when the shell lacks CODEX_THREAD_ID. Orca still proves ownership at the native clear."
+value = { originator = "orca_desktop", source = "vscode", prefix = "codex-order-" }

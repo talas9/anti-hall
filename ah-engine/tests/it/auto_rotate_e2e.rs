@@ -2094,3 +2094,70 @@ fn monitors_before_an_agent_do_not_hide_it_from_the_idle_recheck() {
     e.job(Break::None);
     assert!(!e.request_path().exists());
 }
+
+// An Orca Codex chat has a chat id but neither the structured flag nor a shell thread variable.
+impl Env {
+    fn rollout(&self, sid: &str, origin: &str, source: serde_json::Value, used: u64) -> PathBuf {
+        let path = self.dir.join(format!("rollout-{sid}.jsonl"));
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":sid,"source":source,"originator":origin,"cwd":self.repo}});
+        let usage = serde_json::json!({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":used},"total_token_usage":{"total_tokens":9999999},"model_context_window":237500}}});
+        std::fs::write(&path, format!("{meta}\n{usage}\n")).unwrap();
+        path
+    }
+
+    fn codex_hook(&self, event: &str, sid: &str, rollout: &Path, fields: serde_json::Value) -> String {
+        let mut p = serde_json::json!({"session_id":sid,"hook_event_name":event,"cwd":self.repo,"transcript_path":rollout,"source":"startup","prompt":"continue"});
+        p.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let mut c = self.cmd(&["hook", "--host", "codex", "--event", event], Break::None);
+        c.env_remove("ORCA_STRUCTURED_SESSION");
+        let (code, out, err) = self.run(c, &p.to_string());
+        assert_eq!(code, 0, "{out} {err}");
+        self.assert_no_script_error();
+        out + &err + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
+    }
+}
+
+#[test]
+fn orca_codex_uses_its_window_and_records_the_ordered_thread_without_shell_thread_env() {
+    let e = Env::on("cx-order", Surface::ChatPrimary);
+    e.unfire();
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 150_000);
+    e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
+    assert!(!e.request_path().exists());
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
+    let out = e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
+    assert!(out.contains("anti-hall-handover") && out.contains("handovers done") && out.contains("close_agent"), "{out}");
+    let h = e.own_handover();
+    std::fs::write(&h, std::fs::read(&h).unwrap()).unwrap();
+    let mut c = e.cmd(&["handovers", "done", h.to_str().unwrap(), "--role", "primary"], Break::None);
+    c.env_remove("ORCA_STRUCTURED_SESSION").current_dir(&e.repo);
+    let (code, out, err) = e.run(c, "");
+    assert_eq!(code, 0, "{out} {err}");
+    let done = e.done_record().unwrap();
+    assert_eq!(done["chatId"], ID);
+    assert_eq!(done["transcript"], path.to_str().unwrap());
+    e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    assert!(e.request_path().exists());
+    e.job(Break::None);
+    assert_eq!((e.sends().len(), e.prompts().len()), (1, 1));
+}
+
+#[test]
+fn codex_helpers_exec_and_terminals_cannot_request_or_cancel_an_orca_clear() {
+    let e = Env::on("cx-negative", Surface::ChatPrimary);
+    let foreign = || {
+        for (client, source) in [("codex_exec", "exec".into()), ("codex_cli_rs", "cli".into()), ("orca_desktop", serde_json::json!({"subagent":{"thread_spawn":{}}}))] {
+            let path = e.rollout(SID, client, source, 180_000);
+            e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+        }
+        let path = e.rollout("different", "orca_desktop", "vscode".into(), 180_000);
+        e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    };
+    foreign();
+    assert!(!e.request_path().exists() && !e.recheck_path().exists());
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
+    e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    let pending = std::fs::read(e.request_path()).unwrap();
+    foreign();
+    assert_eq!(pending, std::fs::read(e.request_path()).unwrap());
+}

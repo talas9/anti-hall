@@ -913,6 +913,11 @@ function opDone(payload) {
   if (!ah.settings.bool('auto_rotate.set_done')) { hhDoneMetric('off'); return hhOut(0, ah.cfg('auto_rotate.msg_done_off') + '\n'); }
   var sid = null, vars = ah.cfg('auto_rotate.done_session_env');
   for (var i = 0; i < vars.length && sid === null; i++) { var v = ah.env.get(vars[i]); if (v !== null && v !== '') sid = v; }
+  // Orca's Codex shell may have only a chat id. Resolve the order from that chat, never from the caller's file name.
+  var chat = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
+  var order = chat && ah.re.test(ah.cfg('auto_rotate.id_re'), '', chat) ? cb.readObj(cb.codexOrderRel(chat)) : null;
+  if (order && (order.cwd !== payload.cwd || !cb.codexLead(order) || cb.ownChat(order) !== chat || (sid && sid !== order.session_id))) order = null;
+  if (order) sid = order.session_id;
   if (sid === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_session', { vars: vars.join(' / ') }));
   var flag = ah.cfg('auto_rotate.done_role_flag'), roles = ah.cfg('auto_rotate.done_roles'), claimed = hhFlag(args, flag), given = null;
   for (var j = 1; j < args.length; j++) { if (args[j] === flag) { j++; continue; } if (given === null) given = args[j]; }
@@ -927,7 +932,7 @@ function opDone(payload) {
   var role = cb.doneRole(), outcome = 'recorded';
   if (claimed === null || roles.indexOf(claimed) < 0) note.push(hhTpl('auto_rotate.msg_done_bad_role', { roles: roles.join(', '), role: role }));
   else if (claimed !== role) { outcome = 'role_mismatch'; note.push(hhTpl('auto_rotate.msg_done_role', { claimed: claimed, role: role })); }
-  var rec = { sessionId: String(sid), chatId: cb.ownChat(), handover: real, mtimeMs: ah.fs.mtimeMs(real), role: role, claimedRole: claimed, roleMismatch: outcome === 'role_mismatch', doneAt: ah.clock.now(), cwd: cwd, transcript: hhDoneTranscript(String(sid)) };
+  var rec = { sessionId: String(sid), chatId: order ? chat : cb.ownChat(), handover: real, mtimeMs: ah.fs.mtimeMs(real), role: role, claimedRole: claimed, roleMismatch: outcome === 'role_mismatch', doneAt: ah.clock.now(), cwd: cwd, transcript: order ? order.transcript_path : hhDoneTranscript(String(sid)) };
   try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
   hhDoneMetric(outcome);
   var line = hhTpl('auto_rotate.msg_done_ok', { path: real, role: role }) + (note.length ? ' ' + note.join(' ') : '');

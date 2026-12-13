@@ -164,7 +164,7 @@ function decide(p) {
     var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null, result = tp ? cb.estimate(tp, cb.sessionTag(p), {}) : null, end = result !== null && psAtEnd(result);
     // refused before every request once the host's threshold is passed: one snapshot per interval is enough, except at the end
     var snap = psSnapshot(p, end ? 0 : ah.cfgNum('codex_handover.precompact_min_gap_ms'));
-    var id = end && cb.canClear(p) ? cb.ownChat() : null, tag = cb.sessionTag(p), saved = tag ? cb.savedHandover(p, cb.readLatch(tag)) : null, file = saved !== null ? saved.filePath : snap;
+    var id = end && cb.canClear(p) ? cb.ownChat(p) : null, tag = cb.sessionTag(p), saved = tag ? cb.savedHandover(p, cb.readLatch(tag)) : null, file = saved !== null ? saved.filePath : snap;
     if (end && file) cb.noteOwnerClear(p, file);
     if (id !== null && saved !== null) cb.askClear(p, id, saved.filePath, result, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), []);
   }

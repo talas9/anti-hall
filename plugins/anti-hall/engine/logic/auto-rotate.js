@@ -66,12 +66,12 @@ function arWaiting(id, req) {
 // auto_rotate.near_miss_pct of the threshold is counted (auto_rotate.near_miss_metric). When the reading itself is distrusted (near-miss
 // or older than the transcript), `out.fromTranscript` is set so the full path measures from the transcript, not the same reading again.
 function arUnderThreshold(p, out) {
-  if (p.stop_hook_active === true) return false;
+  if (p.stop_hook_active === true || cb.codexPayload(p)) return false;
   var cfg = cb.resolveEffective(), reading = cfg.enabled ? cb.cheapReading(p.session_id) : null;
   if (reading === null || !isFinite(reading.pct)) return false;
   var none = cb.c('ctxbudget.fresh_actions').none;
   if (cb.freshness(p, reading, cfg).action !== none) return false;
-  var own = cb.codexPayload(p) ? null : cb.ownChat();
+  var own = cb.ownChat(p);
   if (own !== null && arWaiting(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
   var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
   // a reading in the near-miss band may be one turn old and that turn may have crossed: counted, and the full path decides
@@ -95,11 +95,11 @@ function decide(p) {
   if (arUnderThreshold(p, gate)) return 'allow'; // the stored context reading is well under the threshold: the transcript is never read
   var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
-  if (arHeadless(lines)) return 'allow';
+  if (!cb.codexPayload(p) && arHeadless(lines)) return 'allow';
   // the gate distrusted the stored reading (near-miss band or older than the transcript): arRequest measures from the transcript
   var wrote = arRequest(gate.fromTranscript === true ? Object.assign({}, p, { ar_from_transcript: true }) : p, tp, lines);
   var order = wrote !== null && typeof wrote === 'object';
-  if (wrote === false || order) { var own = cb.codexPayload(p) ? null : cb.ownChat(); if (own !== null) arCancel(own, ah.clock.now()); }
+  if (wrote === false || order) { var own = cb.ownChat(p); if (own !== null) arCancel(own, ah.clock.now()); }
   return order ? wrote : 'allow';
 }
 
@@ -136,7 +136,7 @@ function arTasks(p) {
 // The order to stop that work before the clear, or null. Once for each piece of work, once more for agents that outlast their hold
 // (`late`), and auto_rotate.stop_orders_max times in all per handover order; the latch keeps the count, and an order whose count could not
 // be kept is never sent.
-function arStopOrder(sid, tag, latch, tasks, late) {
+function arStopOrder(p, tag, latch, tasks, late) {
   if (tasks === null || tasks.length === 0) return null;
   var was = latch.stopOrders && typeof latch.stopOrders === 'object' && Array.isArray(latch.stopOrders.ids) ? latch.stopOrders : { n: 0, ids: [], late: false };
   var ids = tasks.map(function (r) { return r.id; }), fresh = ids.some(function (id) { return was.ids.indexOf(id) < 0; });
@@ -150,9 +150,9 @@ function arStopOrder(sid, tag, latch, tasks, late) {
   if (tasks.length > max) names.push(text.render(arC('auto_rotate.stop_order_more'), { n: tasks.length - max }));
   var what = text.render(arC('auto_rotate.stop_order_what'), { tasks: names.join(arC('auto_rotate.stop_order_sep')) });
   var reason = text.message('order', cb.c('ctxbudget.ah_guard'), {
-    what: what, why: arC('auto_rotate.stop_order_why'), instead: text.render(arC(late ? 'auto_rotate.stop_order_late' : 'auto_rotate.stop_order_instead'), { min: cb.waitMin() }),
+    what: what, why: arC('auto_rotate.stop_order_why'), instead: cb.codexPayload(p) ? cb.stopOwn(p) : text.render(arC(late ? 'auto_rotate.stop_order_late' : 'auto_rotate.stop_order_instead'), { min: cb.waitMin() }),
     details: what.length > ah.cfgNum('auto_rotate.stop_order_what_max'), // a list too long to show is in the session's details file
-  }, sid);
+  }, p.session_id);
   return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(reason) }), err: '' } };
 }
 
@@ -192,8 +192,8 @@ function arRequest(p, tp, lines) {
   if (!cfg.enabled) return false; // the handover must be written first: no auto-handover, no clear
   var tag = cb.sessionTag(p);
   if (!tag) return false;
-  var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w, { fromTranscript: p.ar_from_transcript === true });
-  if (!result || !isFinite(result.pct)) return false;
+  var w = { latch: null, inferred: null }, result = cb.getContextPct(tp, p.session_id, w, { fromTranscript: cb.codexPayload(p) || p.ar_from_transcript === true });
+  if (!result || !isFinite(result.pct) || (cb.codexPayload(p) && cb.orcaChat(p) && result.source !== 'codex-transcript')) return false;
   var f = cb.freshness(p, result, cfg), acts = cb.c('ctxbudget.fresh_actions'); // the one point (GH #1442), the action by what the surface can do
   if (f.action === acts.none) return false;
   if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
@@ -203,9 +203,9 @@ function arRequest(p, tp, lines) {
   // past the hard stop there is no room to refresh it: a saved one that KNOWN work followed is better than a compaction; one whose
   // freshness cannot be told (no readable transcript) waits
   else if (h !== null && fresh === false && cb.past(result, f.cfg, 'hardTokens')) file = h.filePath;
-  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(), latch, tp, 'stale', result, f.cfg, tasks); return false; }
+  if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(p), latch, tp, 'stale', result, f.cfg, tasks); return false; }
   cb.noteOwnerClear(p, file);
-  var id = f.action === acts.rotate ? cb.ownChat() : null;
+  var id = f.action === acts.rotate ? cb.ownChat(p) : null;
   if (id === null) { cb.declined('skipped_surface'); return false; }
   if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg, tasks); return null; }
   // given up for this order: its owner was told what to type, and asking again would only repeat that
@@ -216,7 +216,7 @@ function arRequest(p, tp, lines) {
   // a watch or a monitor never holds the clear: only agents whose result is still to come do
   var rows = (tasks !== null ? tasks : running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
-  var order = arStopOrder(p.session_id, tag, latch, tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
+  var order = arStopOrder(p, tag, latch, tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
   if (order !== null) return order;
   // they hold it for a short time counted from the first time it was asked for, as does (only where the host gives no list) a count that
   // proves no absence or a spawn of the last minutes; at the latest rotation point nothing holds it

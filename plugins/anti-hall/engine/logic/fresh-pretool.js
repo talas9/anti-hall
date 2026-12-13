@@ -188,7 +188,7 @@ function fpBlock(p, cfg, tag, latch) {
   if (latch.fired !== true) { latch = fpLatch(result, fit.pointVia, ah.clock.now()); cb.writeLatch(tag, latch); }
   if (fpReport(p, tag, latch.firedAt)) return 'allow';
   var hp = cb.orderPath(p), saved = cb.savedHandover(p, latch), line = cb.clearLine(p, saved !== null ? saved.filePath : hp);
-  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
+  var next = child ? cb.r('ctxbudget.ah_block_next_child', { done: cb.doneCmd() }) : chat ? cb.r('ctxbudget.ah_block_next_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(saved !== null ? saved.filePath : hp, p) }) : cb.r('ctxbudget.ah_block_next_owner', { line: line });
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
     report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
@@ -196,7 +196,7 @@ function fpBlock(p, cfg, tag, latch) {
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
     why: cb.c('ctxbudget.ah_block_why'),
-    instead: chat ? cb.c('ctxbudget.ah_brief_chat') : full, extra: chat ? [full] : [], details: chat,
+    instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat,
     override: cb.c('ctxbudget.ah_block_override'),
   }, p.session_id);
   return fpRefuse(p, reason);

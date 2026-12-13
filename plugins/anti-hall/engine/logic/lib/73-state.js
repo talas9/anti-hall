@@ -466,7 +466,7 @@ var cb = {
   // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
   getContextPct: function (tp, sessionId, writes, opts) {
     var tag = cb.tagFromSessionId(sessionId);
-    if (opts && opts.fromTranscript === true) {
+    if ((opts && opts.fromTranscript === true) || (tp && cb.codexPayload({ transcript_path: tp }))) {
       var measured = cb.estimate(tp, tag, writes);
       if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
     }
@@ -588,15 +588,25 @@ var cb = {
   // Whether the session is a child workspace: a DevSwarm or an Orca child (the serving harness's role, else the DevSwarm builder variable).
   childWorkspace: function () { return spawn.childWorkspace(ah.cfg('devswarm_prompt.branch_env')); },
   // The chat id of the session's OWN Orca chat, or null when it is not on the chat surface (the harness is not Orca, no chat mark, no id).
-  ownChat: function () {
+  ownChat: function (p) {
     if (ah.harness.name() !== ah.cfg('auto_rotate.harness')) return null;
     var mark = ah.cfg('auto_rotate.structured_env');
-    if (ah.env.get(mark.name) !== mark.on) return null;
+    if (cb.codexPayload(p) ? !cb.codexLead(p) : ah.env.get(mark.name) !== mark.on) return null;
     var id = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
     return id !== null && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? id : null;
   },
-  // Whether this is a Claude chat of the Orca surface.
-  orcaChat: function (p) { return !cb.codexPayload(p) && cb.ownChat() !== null; },
+  // A shell or helper can inherit the chat id. Only the lead rollout identifies the Orca provider and the hook's own thread.
+  codexLead: function (p) {
+    if (!p.session_id || !p.transcript_path || !ah.path.isAbsolute(p.transcript_path) ||
+        ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] != null; })) return false;
+    var chat = cb.c('auto_rotate.codex_chat'), head = ah.fs.readText(p.transcript_path, cb.c('agent_tracker.limits').codex_first_line_max);
+    if (!head) return false;
+    try {
+      var row = JSON.parse(head.split('\n', 1)[0]), meta = row.payload;
+      return row.type === 'session_meta' && !!meta && meta.id === p.session_id && meta.source === chat.source && meta.originator === chat.originator;
+    } catch (e) { return false; }
+  },
+  orcaChat: function (p) { return cb.ownChat(p) !== null; },
   // Whether the selected method (auto_rotate.method) ends a chat's context without its owner.
   rotates: function () { var m = cb.c('auto_rotate.methods')[cb.c('auto_rotate.method')]; return !!m && m.via !== ''; },
   // Whether the engine can end this session's context itself: such a chat, with auto-rotate on and a way to do it (cb.rotates).
@@ -653,7 +663,7 @@ var cb = {
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).
-  ownerClearRel: function (dir, p) { return cb.rotFile('auto_rotate.owner_prefix', ah.sha1(cb.orcaChat(p) ? cb.ownChat() : dir).slice(0, 16)); },
+  ownerClearRel: function (dir, p) { return cb.rotFile('auto_rotate.owner_prefix', ah.sha1(cb.ownChat(p) || dir).slice(0, 16)); },
   noteOwnerClear: function (p, file) {
     var dir = cb.cwdOf(p);
     if (dir === null) return;
@@ -689,9 +699,13 @@ var cb = {
     return cb.r('ctxbudget.ah_child_done_cmd', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') });
   },
   // The done signal's command (ctxbudget.ah_handover_done_cmd) with the handover path when known, else a placeholder; the role is the engine's own record.
-  handoverDoneCmd: function (hp) {
+  handoverDoneCmd: function (hp, p) {
     if (!ah.settings.bool('auto_rotate.set_done')) return cb.c('ctxbudget.ah_done_off_cmd');
     var bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+    if (cb.codexPayload(p)) {
+      var id = cb.ownChat(p);
+      if (id) cb.atomic(cb.codexOrderRel(id), { session_id: p.session_id, transcript_path: p.transcript_path, cwd: cb.cwdOf(p) });
+    }
     return cb.r('ctxbudget.ah_handover_done_cmd', { bin: cb.shWord(bin), path: hp ? cb.shWord(hp) : cb.c('ctxbudget.ah_done_path_placeholder'), role: cb.doneRole() });
   },
   // The child workspace's finish order (the fire of a child session): cut scope, handover, report DONE, stop. Never compact or clear.
@@ -827,6 +841,7 @@ var cb = {
     return out;
   },
   // ---- the done signal (GH #1442): `ah-engine handovers done <path> --role <role>` ----
+  codexOrderRel: function (id) { return cb.c('auto_rotate.dir') + '/' + cb.c('auto_rotate.codex_chat').prefix + id + cb.c('auto_rotate.file_ext'); },
   doneRel: function (sid) { return cb.rotFile('auto_rotate.done_prefix', ho.sanitize(sid)); },
   // The engine's own record of this caller's role, as the handover words (auto_rotate.done_role_map): the declared role (roles.declared_env)
   // only narrows what the environment proves, as the command line's role detection does.
@@ -924,13 +939,14 @@ var cb = {
       : cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
     if (surface === s.child) return cb.childFire(what, p, hp);
     var file = hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '';
-    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(), done: cb.handoverDoneCmd(hp) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
-    var full = cb.r('ctxbudget.ah_fire_step1', { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
+    var end = surface === s.chat && cb.canClear(p) ? cb.r('ctxbudget.ah_fire_end_chat', { stop: cb.stopOwn(p), done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_fire_end_owner', { line: cb.clearLine(p, hp) });
+    var full = text.render(codex && cb.canClear(p) ? cb.c('ctxbudget.codex_chat').step : cb.c('ctxbudget.ah_fire_step1'), { skill: w.skill, file: file }) + end, chat = surface === s.chat && cb.canClear(p);
     // the details file is the session's own: it names its handover path
-    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: chat ? cb.c('ctxbudget.ah_brief_chat') : full, extra: chat ? [full] : [], details: chat }, p.session_id);
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: what, why: cb.c('ctxbudget.ah_fire_why'), instead: chat ? cb.briefChat(p) : full, extra: chat ? [full] : [], details: chat }, p.session_id);
   },
   // The stop of the session's own background work before its clear (Orca refuses to clear a chat that still has any).
-  stopOwn: function () { return cb.r('ctxbudget.ah_stop_own', { min: cb.waitMin() }); },
+  briefChat: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').brief : cb.c('ctxbudget.ah_brief_chat'); },
+  stopOwn: function (p) { return cb.codexPayload(p) ? cb.c('ctxbudget.codex_chat').stop : cb.r('ctxbudget.ah_stop_own', { min: cb.waitMin() }); },
   waitMin: function () { return Math.round(cb.n('auto_rotate.agent_wait_ms') / cb.n('ctxbudget.fresh_rt_ms_per_min')); },
   // The one line the owner gets where nothing can send the clear: the handover and the command to type.
   // In an Orca chat nothing runs after it until the next message, so its line says what to send.
@@ -970,7 +986,7 @@ var cb = {
   // ---- the pause nag and the decisive prompt (hooks/auto-handover-pause-nag.js, hooks/lib/handover-freshness.js) ----
   pause: function (pct, p, hp) {
     // a child workspace has no user to tell: its pause is the finish (GH #1356)
-    var instead = cb.finishes(p) ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.canClear(p) && ah.settings.bool('auto_rotate.set_done') ? cb.r('ctxbudget.ah_pause_instead_chat', { done: cb.handoverDoneCmd(hp) }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
+    var instead = cb.finishes(p) ? cb.r('ctxbudget.ah_pause_instead_child', { done: cb.doneCmd() }) : cb.canClear(p) && ah.settings.bool('auto_rotate.set_done') ? cb.r('ctxbudget.ah_pause_instead_chat', { done: cb.handoverDoneCmd(hp, p) }) : cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset });
     return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: instead });
   },
   // `relativeHandoverPath(payload, filePath)`: the path relative to the working directory when it lies under it.
@@ -1010,6 +1026,22 @@ var cb = {
     };
     try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
   },
+  // Translate rollout calls to the same project-write test as Claude. Outputs and billing rows are not edits.
+  rolloutUses: function (item, cx) {
+    if (!item || (item.type !== 'function_call' && item.type !== 'custom_tool_call' && item.type !== 'local_shell_call')) return [];
+    var args = item.arguments || item.action || {};
+    if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
+    if (!args || typeof args !== 'object') args = {};
+    if (item.name === cb.c('ctxbudget.fresh_block_write_tools').patch) {
+      var patch = applyPatch.parse(item.input || args.input || args.patch);
+      if (!patch.ok || !cx.cwd) return null;
+      return applyPatch.targetPaths(patch.files, cx.cwd).map(function (path) { return { name: 'Write', input: { file_path: path } }; });
+    }
+    if (item.type !== 'local_shell_call' && cb.c('agent_nudge.codex_tools')[item.name] !== 'Bash') return [];
+    var cmd = args.cmd || args.command;
+    if (Array.isArray(cmd)) cmd = cmd[cmd.length - 1];
+    return typeof cmd === 'string' ? [{ name: 'Bash', input: { command: cmd } }] : null;
+  },
   freshScan: function (lines, mtime, cx) {
     var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
     for (var i = 0; i < (lines || []).length; i++) {
@@ -1019,14 +1051,21 @@ var cb = {
       if (r.unsure) { cb.unsure('fresh_line'); return null; }
       if (r.invalid) continue;
       var e = r.v;
-      if (!e || typeof e !== 'object' || !e.message || typeof e.message !== 'object') continue;
+      if (!e || typeof e !== 'object') continue;
+      var rollout = e.type === 'response_item' && !!e.payload;
+      if (!rollout && (!e.message || typeof e.message !== 'object')) {
+        if (e.type === 'event_msg' && e.payload && e.payload.type === 'token_count') recognized = true;
+        continue;
+      }
       recognized = true;
       var ts = typeof e.timestamp === 'string' ? jx.isoMs(e.timestamp) : NaN;
       if (ts === undefined) ts = jx.dateParse(e.timestamp);
       if (ts === undefined) { cb.unsure('fresh_timestamp'); return null; }
+      if (rollout && !isFinite(ts)) return null;
       if (!isFinite(ts)) continue;
-      var uses = [];
-      cb.toolUses(e, uses);
+      var uses = rollout ? cb.rolloutUses(e.payload, cx) : [];
+      if (uses === null) { if (ts > mtime) return null; continue; }
+      if (!rollout) cb.toolUses(e, uses);
       for (var u = 0; u < uses.length; u++) {
         if ((byFiles ? wd.countedFiles(uses[u], cx) : wd.counted(uses[u], cx)) && ts > last) last = ts;
       }

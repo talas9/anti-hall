@@ -1222,3 +1222,7 @@ value = "{bin} handovers done"
 [ctxbudget.ah_pause_instead_chat]
 doc = "The pause nag's instructions in a chat the engine clears (autoRotate.enabled): the handover is saved, so run the done command and end the turn. Placeholder: {done} (ctxbudget.ah_handover_done_cmd)."
 value = "your handover is saved: run `{done}` as your last step, then do nothing else and end your turn; the chat is cleared after it and goes on from the handover."
+
+[ctxbudget.codex_chat]
+doc = "The Orca Codex handover order. Use the Codex skill, patch and helper controls. Placeholders match ah_fire_step1 and ah_stop_own."
+value = { step = "Start no new work. (1) Use {skill} yourself with apply_patch{file}. Include every open task, helper, wait, restart instruction and next action. ", stop = "end your waits and background commands, close your helpers with close_agent and record how to restart them", brief = "Use anti-hall-handover, stop your work, run the done command from the details file last and end your turn." }
