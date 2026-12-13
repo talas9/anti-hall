@@ -136,10 +136,16 @@ pub fn pristine_twin_cached(name: &str) -> Option<Arc<File>> {
     f
 }
 
+/// The fields a harness's retirement policy gained after the original schema. An installed plugin older than this engine (an update
+/// run starts on its files) ships no such table: it has nothing to upgrade.
+fn retire_upgrade(name: &str) -> Option<&'static defaults::V> {
+    defaults::raw_if_shipped("harness.retire_upgrade")?.get(name)
+}
+
 /// Upgrade only an existing retirement table, never insert an op or replace an explicit setting.
 fn retirement_fields(name: &str, doc: &mut toml::Value) -> Additions {
     let mut changed = Vec::new();
-    let Some(fields) = defaults::raw("harness.retire_upgrade").get(name).and_then(defaults::V::as_table) else { return changed };
+    let Some(fields) = retire_upgrade(name).and_then(defaults::V::as_table) else { return changed };
     let Some(ops) = doc.get_mut("ops").and_then(toml::Value::as_table_mut) else { return changed };
     for (op, val) in ops {
         let Some(retire) = val.get_mut("retire").and_then(toml::Value::as_table_mut) else { continue };
@@ -159,7 +165,7 @@ fn retirement_fields(name: &str, doc: &mut toml::Value) -> Additions {
 fn decode(name: &str, text: &str) -> Result<(File, Additions), String> {
     let file_label = format!("{name}{}", defaults::text("harness.file_ext"));
     let parse_err = |e: toml::de::Error| defaults::render("harness.err_parse", &[("file", &file_label), ("detail", &e.message())]);
-    let (f, additions) = if defaults::raw("harness.retire_upgrade").get(name).is_some() {
+    let (f, additions) = if retire_upgrade(name).is_some() {
         let mut doc: toml::Value = toml::from_str(text).map_err(parse_err)?;
         let additions = retirement_fields(name, &mut doc);
         (doc.try_into().map_err(parse_err)?, additions)
@@ -313,7 +319,7 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
         let legacy = lkg.as_ref().map(|d| d.join(&file));
         let versioned = lkg
             .as_ref()
-            .filter(|_| defaults::raw("harness.retire_upgrade").get(name).is_some())
+            .filter(|_| retire_upgrade(name).is_some())
             .map(|d| d.join(defaults::text("harness.retire_lkg_version")).join(&file));
         let picked = tried(Layer::Edited, edited_bytes)
             .or_else(|| tried(Layer::Lkg, versioned.as_ref().and_then(|p| std::fs::read(p).ok())))

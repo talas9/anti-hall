@@ -12,6 +12,7 @@ Ships engine 0.3.59.
 
 ### Workspace closing, no reuse, agent mail
 
+- A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
 - A workspace is no longer closed under a Codex run that left no end record: the close is refused with the run's name until the run ends or its process is gone. A silent long build no longer looks finished.
 
 ### Clear and hand-over fixes
