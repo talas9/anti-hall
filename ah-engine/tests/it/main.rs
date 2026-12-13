@@ -29,6 +29,7 @@ mod invisible_channel;
 mod jev_sweep_host;
 mod lane_waste;
 mod orca_child_self_id;
+mod orca_cm_worker;
 mod owner_force;
 mod procwatch_sweep;
 mod registry;

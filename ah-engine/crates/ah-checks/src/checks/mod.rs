@@ -70,7 +70,7 @@ fn run_env_unmeasured(check: &dyn Check, subject: &Subject<'_>, payload: &Value,
 
 /// Every built-in check, in a fixed order.
 pub fn registry() -> &'static [&'static dyn Check] {
-    static ALL: [&dyn Check; 93] = [
+    static ALL: [&dyn Check; 94] = [
         &scripted::GIT_GUARD,
         &scripted::MERGE_SIDE_PICK,
         &scripted::PUSH_CADENCE,
@@ -151,6 +151,7 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::DEVSWARM_PARENT_INBOX,
         &scripted::DEVSWARM_CHILD_TURN,
         &scripted::DEVSWARM_CHILD_ROLE,
+        &scripted::CM_WORKER_ROLE,
         &scripted::DEVSWARM_PARENT_GATE,
         &scripted::DEVSWARM_CHILD_GATE,
         &scripted::DEVSWARM_PARENT_REPLY_TRACKER,

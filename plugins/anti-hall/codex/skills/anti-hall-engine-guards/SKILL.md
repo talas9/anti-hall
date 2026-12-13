@@ -23,6 +23,7 @@ What the guards check and how to read a block.
 - `context-pct-writer`: UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's...
 - `fresh-pretool`: PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356)
 - `workspace-reuse-guard`: Holds a send that carries new work to a workspace whose task is done and merged (or archived);...
+- `cm-worker-role`: SessionStart: gives a Code Mode worker its instructions
 
 ## Switches
 
@@ -88,5 +89,6 @@ What the guards check and how to read a block.
 - `guards.subagentProtocolOnChange` = true: Suppress unchanged subagent advisory text; off restores the source behavior
 - `guards.usageAdvisoryOnChange` = true: Suppress unchanged usage advisory text; off restores the source behavior
 - `guards.usageAdvisoryBucketPct` = 5: Usage percentage bucket width (guards.usageAdvisoryBucketPct); changing the fullest limit,...
+- `cm.permissionMode` = "auto": SAFETY (confirm to change)
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._
