@@ -1064,7 +1064,19 @@ pub fn cm_worker_origin_from(pid: u32) -> Option<CmWorkerOrigin> {
     if crate::testkit::isolated() || !crate::defaults::has("cm.env_worker") {
         return None;
     }
-    cm_worker_origin_with(pid, &bsd, &probe, &spawn_env)
+    cm_worker_origin_with(
+        pid,
+        &bsd,
+        &|parent| {
+            let mut evidence = probe(parent)?;
+            if is_agent_process(&evidence) {
+                // probe only retains the executable and script names. The UUID is a later CLI argument.
+                evidence.argv = launch(parent, &[]).map(|l| l.argv).unwrap_or_default();
+            }
+            Some(evidence)
+        },
+        &spawn_env,
+    )
 }
 
 fn cm_worker_origin_with(

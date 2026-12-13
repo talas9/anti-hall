@@ -7,8 +7,8 @@
 # answers nothing (a Stop hook cannot send anything). The `auto_rotate` scheduler job handles each request after its delay: it
 # re-reads the live agent state, writes the rotation marker, then clears the chat; the job then runs `session.poke`, whose prompt
 # starts the new context, and handover-resume.js consumes the marker on its SessionStart. A refused clear is asked again, then shown to
-# the owner. `/clear` is never sent as text. Terminal surfaces and Codex cannot be cleared from outside: their owner gets the one command, and the clear they type
-# resumes from the noted handover. Format: see the header of engine.toml.
+# the owner. Chats never receive /clear as text. Only engine-recorded Code Mode terminals can receive the command at a verified empty Claude prompt.
+# Other terminals and Codex resume from the handover after their owner clears. Format: see the header of engine.toml.
 
 # ---- the command and the job -----------------------------------------------------------------------------------------
 
@@ -282,7 +282,7 @@ doc = "The harness identity field that names the session's OWN chat (an environm
 value = "session_id"
 
 [auto_rotate.structured_env]
-doc = "The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1."
+doc = "The environment variable and value that mark a chat (structured) session; a recorded Code Mode terminal uses its own handle instead."
 value = { name = "ORCA_STRUCTURED_SESSION", on = "1" }
 
 [auto_rotate.id_re]
@@ -310,8 +310,8 @@ doc = "How the job ends the old context: one row name of auto_rotate.methods. `o
 value = "native"
 
 [auto_rotate.methods]
-doc = "The ways a chat's context can be ended, by name. via: `socket` (Orca's own clear, auto_rotate.native), `op` (the harness op named in `op`, with its automatic-caller `kind`) or empty (the owner does it). `cli` is the official `orca agent clear` (stablyai/orca#62332): once Orca has it, give the op its argv in harness/orca.toml and select it here. `/clear` sent as a message is no method: it arrives as plain text and freezes the chat (seen on Orca 1.4.308)."
-value = { owner = { via = "", op = "", kind = "" }, native = { via = "socket", op = "", kind = "" }, cli = { via = "op", op = "session.clear", kind = "rotate" } }
+doc = "Context rotation methods. terminal is selected only by recorded Code Mode workers. via: `socket` (Orca's own clear, auto_rotate.native), `op` (the harness op named in `op`, with its automatic-caller `kind`) or empty (the owner does it). `cli` is the official `orca agent clear` (stablyai/orca#62332): once Orca has it, give the op its argv in harness/orca.toml and select it here. `/clear` sent as a message is no method: it arrives as plain text and freezes the chat (seen on Orca 1.4.308)."
+value = { terminal = { via = "terminal", op = "terminal.send", kind = "rotate" }, owner = { via = "", op = "", kind = "" }, native = { via = "socket", op = "", kind = "" }, cli = { via = "op", op = "session.clear", kind = "rotate" } }
 
 [auto_rotate.via_socket]
 doc = "The `via` word of Orca's own clear."
@@ -747,3 +747,27 @@ value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 [metric.auto_rotate_done_total]
 doc = "Done signals (`ah-engine handovers done`, GH #1442), by outcome: recorded, refused, role_mismatch, off, rechecked (the idle recheck asked for a clear from a done record)."
 value = { kind = "counter", unit = "signals", labels = ["outcome"] }
+
+[auto_rotate.terminal_method]
+doc = "Automatic method for an engine-created Claude terminal only."
+value = "terminal"
+
+[auto_rotate.terminal_clear]
+doc = "Claude command submitted only to the verified worker prompt."
+value = "/clear"
+
+[auto_rotate.terminal_resume]
+doc = "First prompt in the new worker session, with its original role."
+value = "Continue from the handover at {path}. {role}"
+
+[auto_rotate.terminal_prompt_re]
+doc = "A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation."
+value = '(?m)^[ \t]*[─━]{3,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+
+[auto_rotate.terminal_cursor]
+doc = "A later prompt invalidates an earlier blank input line in screen history."
+value = "❯"
+
+[auto_rotate.terminal_refused]
+doc = "Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt."
+value = "Worker rotation requires its completed handover, stopped work and a verified idle Claude prompt."

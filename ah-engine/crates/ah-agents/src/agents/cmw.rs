@@ -471,8 +471,14 @@ fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str) -> Result<(bool, String,
 fn terminals(h: &Harness) -> Option<Vec<Value>> {
     let env = op::lookup_env()?;
     let req = op::Request {
-        op: "terminal.list", args: Default::default(), passthrough: vec![], caller: Caller::Lookup,
-        env: &env, cwd: None, own_bin: false, known_bin_only: true,
+        op: "terminal.list",
+        args: Default::default(),
+        passthrough: vec![],
+        caller: Caller::Lookup,
+        env: &env,
+        cwd: None,
+        own_bin: false,
+        known_bin_only: true,
     };
     let out = op::run(h, &Table::current(), &req, &System::configured(), &FileSink);
     (out.ok && !out.truncated && !out.capped).then_some(out.rows)
@@ -481,8 +487,7 @@ fn terminals(h: &Harness) -> Option<Vec<Value>> {
 /// Record the initial process generation once. Later checks must match this same generation.
 fn bind_launch(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
     let h = ctx.orca()?;
-    let rows = terminals(&h)
-        .ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
+    let rows = terminals(&h).ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
     let binding = crate::meshw::cm_proof::inspect(rec, &rows).ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
     rec.process = Some(cm::Process { pid: binding.pid, start: binding.start });
     save(ctx, rec)
@@ -545,8 +550,7 @@ fn reconcile(ctx: &Ctx) -> Result<(), Failed> {
         return Ok(());
     }
     let h = ctx.orca()?;
-    let rows =
-        terminals(&h).ok_or_else(|| refuse("cm.msg_host_down", &[]))?;
+    let rows = terminals(&h).ok_or_else(|| refuse("cm.msg_host_down", &[]))?;
     for old in records {
         let Some(_lock) = cm::lock(ctx.home(), &old.id) else { continue };
         let Some(mut rec) = cm::read(ctx.home(), &old.id).filter(|r| r.state != defaults::text("cm.state_closed")) else { continue };
@@ -757,6 +761,69 @@ fn verify_target(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
         return Err(mismatch());
     }
     Ok(())
+}
+
+/// Submit only the two rotation inputs. The scheduler durably records intent in before_send.
+/// A successful /clear alone never authorizes the continuation. A different live session is required.
+pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handover: Option<&str>, before_send: impl FnOnce() -> bool) -> Result<(), String> {
+    let denied = || defaults::text("auto_rotate.terminal_refused").to_string();
+    let mut ctx = Ctx::current().map_err(|e| e.1)?;
+    if ctx.home() != home || !cm::valid_id(id) {
+        return Err(denied());
+    }
+    let _guard = cm::lock(home, id).ok_or_else(denied)?;
+    let rec = worker(home, id).ok_or_else(denied)?;
+    if rec.state != defaults::text("cm.state_running")
+        || rec.launch_stage.as_deref() != Some(defaults::text("cm.stage_ready"))
+        || rec.cwd != cwd
+        || !mailbox_matches(&ctx, &rec)
+    {
+        return Err(denied());
+    }
+    ctx.recorded = Some(rec.adapter.clone());
+    let handle = rec.handle.as_deref().ok_or_else(denied)?;
+    let method = defaults::shipped("auto_rotate.methods").get(defaults::text("auto_rotate.terminal_method")).ok_or_else(denied)?;
+    let text = match handover {
+        None => defaults::text("auto_rotate.terminal_clear").to_string(),
+        Some(path) => {
+            if path.chars().any(char::is_control) || !Path::new(path).starts_with(cwd) {
+                return Err(denied());
+            }
+            let role = role_text(&rec).split_whitespace().collect::<Vec<_>>().join(" ");
+            defaults::render("auto_rotate.terminal_resume", &[("path", &path), ("role", &role)])
+        }
+    };
+    if text.chars().any(char::is_control) {
+        return Err(denied());
+    }
+    verify_target(&ctx, &rec).map_err(|e| e.1)?;
+    let timeout = defaults::num("cm.resume_timeout_ms").to_string();
+    let wait = ctx.op("terminal.wait", &[("id", handle), ("timeout_ms", &timeout)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
+    if wait.first().and_then(|w| w.get("satisfied")).and_then(Value::as_bool) != Some(true) || field(&wait, "blockedReason").is_some_and(|why| !why.is_empty())
+    {
+        return Err(denied());
+    }
+    let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
+    let tail = screen.first().and_then(|row| row.get("tail")).ok_or_else(denied)?;
+    let lines = match tail {
+        Value::Array(lines) => lines.iter().map(Value::as_str).collect::<Option<Vec<_>>>().ok_or_else(denied)?.join("\n"),
+        Value::String(s) => s.clone(),
+        _ => return Err(denied()),
+    };
+    let prompt = regex::Regex::new(defaults::text("auto_rotate.terminal_prompt_re")).map_err(|_| denied())?;
+    let empty = prompt.find_iter(&lines).last().ok_or_else(denied)?;
+    if lines[empty.end()..].contains(defaults::text("auto_rotate.terminal_cursor")) {
+        return Err(denied());
+    }
+    let generation = rec.process.as_ref().ok_or_else(denied)?;
+    let binding = crate::meshw::cm_proof::Binding { pid: generation.pid, start: generation.start, session_uuid: rec.session_uuid.clone() };
+    let current = crate::meshw::cm_proof::current_session(&binding, &rec).ok_or_else(denied)?;
+    if (current == previous) != handover.is_none() || !before_send() {
+        return Err(denied());
+    }
+    ctx.op(method.str_field("op"), &[("id", handle), ("text", &text)], &[], Caller::Automatic(method.str_field("kind").to_string()), cwd)
+        .map(|_| ())
+        .map_err(|e| e.1)
 }
 
 /// The agent branch returns before the owner-only operation can be constructed.

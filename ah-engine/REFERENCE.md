@@ -1987,7 +1987,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `config.debounce_ms` | `300` | `AH_ENGINE_CONFIG_DEBOUNCE_MS` | ms | A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once. |
 | `config.false_tokens` | `0, off, false, no` |  |  | Words a settings.json boolean may be written as to mean false . |
-| `config.locked` | `36 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. config.toml naming one is invalid; settings.json naming one is ignored. |
+| `config.locked` | `42 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. config.toml naming one is invalid; settings.json naming one is ignored. |
 | `config.restart_only` | `11 items` |  |  | Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start. |
 | `config.retired_keys` | `devswarm_role.engine_cli, devswarm_role.engine_watcher` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
 | `config.settings_file` | `settings.json` |  |  | Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read). |
@@ -14830,7 +14830,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.marker_prefix` | `marker-` |  |  | File name start of a rotation marker (`<prefix><chat id><ext>`): Orca chat id -> handover path. |
 | `auto_rotate.max_attempts` | `10` |  |  | How many times a clear, or the prompt that starts the new context, is tried in all before it is given up and shown to the owner. Orca refuses a clear while the chat or its child work runs, so this is also how long that may take (times auto_rotate.retry_ms). |
 | `auto_rotate.method` | `native` |  |  | How the job ends the old context: one row name of auto_rotate.methods. `owner`: the engine only tells the owner what to do. |
-| `auto_rotate.methods` | `3 entries` |  |  | The ways a chat's context can be ended, by name. via: `socket` (Orca's own clear, auto_rotate.native), `op` (the harness op named in `op`, with its automatic-caller `kind`) or empty (the owner does it). `cli` is the official `orca agent clear` (stablyai/orca#62332): once Orca has it, give the op its argv in harness/orca.toml and select it here. `/clear` sent as a message is no method: it arrives as plain text and freezes the chat (seen on Orca 1.4.308). |
+| `auto_rotate.methods` | `4 entries` |  |  | Context rotation methods. terminal is selected only by recorded Code Mode workers. via: `socket` (Orca's own clear, auto_rotate.native), `op` (the harness op named in `op`, with its automatic-caller `kind`) or empty (the owner does it). `cli` is the official `orca agent clear` (stablyai/orca#62332): once Orca has it, give the op its argv in harness/orca.toml and select it here. `/clear` sent as a message is no method: it arrives as plain text and freezes the chat (seen on Orca 1.4.308). |
 | `auto_rotate.metric` | `auto_rotate_total` |  |  | The counter name (label `outcome`) of every auto-rotate step: requested, skipped_*, sent, send_failed, busy, gone, not_chat, expired, cancelled, off, marker_failed, verified, unverified. |
 | `auto_rotate.msg_action` | `auto-rotate {id}: {outcome} {detail}` |  |  | The event-log line (and the text output) of one action. Placeholders: {id}, {outcome}, {detail}. |
 | `auto_rotate.msg_busy` | `auto-rotate: another run is in progress` |  |  | Printed when another run holds the run lock. |
@@ -14919,9 +14919,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.stop_order_what_max` | `100` |  |  | A longer claim is cut in the visible message, so the whole of it is saved in the details file the message then names. |
 | `auto_rotate.stop_order_why` | `The handover is saved, and Orca refuses to clear a chat while its background ...` |  |  | Why, in the details file. |
 | `auto_rotate.stop_orders_max` | `2` |  |  | How many times in all, per handover order, a Stop tells a session to stop its own background work before its clear: once for each piece of work it was not told of, once more for agents that outlast auto_rotate.agent_wait_ms. After that the clear is requested as it is (a refused one is retried, auto_rotate.retry_outcomes). |
-| `auto_rotate.structured_env` | `2 entries` |  |  | The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1. |
+| `auto_rotate.structured_env` | `2 entries` |  |  | The environment variable and value that mark a chat (structured) session; a recorded Code Mode terminal uses its own handle instead. |
 | `auto_rotate.summary` | `Stop: when a session is at its context point and its own handover is saved an...` |  |  | One-line description of the auto-rotate check in the generated reference. |
 | `auto_rotate.task_watch_types` | `shell, monitor` |  |  | The same for the types of the host's own list of running background work (the Stop payload field stop_channel.pending_field); every other type there (subagent, workflow, teammate) is an agent. |
+| `auto_rotate.terminal_clear` | `/clear` |  |  | Claude command submitted only to the verified worker prompt. |
+| `auto_rotate.terminal_cursor` | `❯` |  |  | A later prompt invalidates an earlier blank input line in screen history. |
+| `auto_rotate.terminal_method` | `terminal` |  |  | Automatic method for an engine-created Claude terminal only. |
+| `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]{3,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
+| `auto_rotate.terminal_refused` | `Worker rotation requires its completed handover, stopped work and a verified ...` |  |  | Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt. |
+| `auto_rotate.terminal_resume` | `Continue from the handover at {path}. {role}` |  |  | First prompt in the new worker session, with its original role. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
 | `auto_rotate.via_socket` | `socket` |  |  | The `via` word of Orca's own clear. |
@@ -17407,7 +17413,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.banner` | `Code Mode (experimental) is on` |  |  | Text Claude Code shows when Code Mode is on. |
 | `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
 | `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
-| `cm.command` | `env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {mo...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
+| `cm.command` | `env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION CLAUDE_CODE_EXPERIMEN...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
 | `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
 | `cm.create_skew_ms` | `5000` |  |  | Clock slack when checking that a checkout was made by the spawn that records it (milliseconds). |
 | `cm.default_model` | `sonnet` |  |  | The model of a worker when --model is not given: the alias that always means the latest. |
@@ -17425,7 +17431,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.gate_tool` | `Agent` |  |  | The tool name in the gate payload. |
 | `cm.git_entry` | `.git` |  |  | The entry at a checkout root whose modification time dates the checkout. |
 | `cm.host` | `claude` |  |  | The CLI a worker runs. |
-| `cm.id_re` | `\A[a-f0-9]{64}\z` |  |  | Canonical worker id: lowercase SHA-256 of the workspace instance identity. Shipped validation only. |
+| `cm.id_re` | `^[a-f0-9]{64}$` |  |  | Canonical worker id: lowercase SHA-256 of the workspace instance identity. Shipped validation only. |
 | `cm.identity_fields` | `identity.key, instanceId, id` |  |  | Fields of the host's workspace record that identify one checkout instance, first match wins (the mesh id is its sha256). |
 | `cm.mail_op` | `msg.send` |  |  | The native agent-mail operation used for worker messages, with the body on stdin. |
 | `cm.mail_subject` | `anti-hall worker task` |  |  | Subject of a Code Mode worker's native agent-mail task. |

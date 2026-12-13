@@ -36,7 +36,7 @@ impl Probe for Real {
     }
 
     fn argv(&self, pid: u32) -> Option<Vec<String>> {
-        crate::procid::probe(pid).map(|p| p.argv)
+        crate::procid::launch(pid, &[]).map(|p| p.argv)
     }
 
     fn terminal(&self, pid: u32) -> Option<String> {

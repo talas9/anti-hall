@@ -153,7 +153,7 @@ value = ["identity.key", "instanceId", "id"]
 
 [cm.command]
 doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
-value = "env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
+value = "env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
 
 [cm.status_true_fields]
 doc = "Fields of the host status that must be true before a spawn."
@@ -361,7 +361,7 @@ value = "no workspace identity"
 
 [cm.id_re]
 doc = "Canonical worker id: lowercase SHA-256 of the workspace instance identity. Shipped validation only."
-value = "\\A[a-f0-9]{64}\\z"
+value = "^[a-f0-9]{64}$"
 
 [cm.session_flag]
 doc = "Claude launch argument binding an agent process to its engine-minted session."

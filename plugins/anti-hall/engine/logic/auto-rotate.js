@@ -71,7 +71,7 @@ function arUnderThreshold(p, out) {
   if (reading === null || !isFinite(reading.pct)) return false;
   var none = cb.c('ctxbudget.fresh_actions').none;
   if (cb.freshness(p, reading, cfg).action !== none) return false;
-  var own = cb.codexPayload(p) ? null : cb.ownChat();
+  var own = cb.rotationId(p);
   if (own !== null && arWaiting(own, arObject(arDir() + '/' + arC('auto_rotate.request_prefix') + own + arC('auto_rotate.file_ext')))) return false;
   var k = 100 / (100 - ah.cfgNum('auto_rotate.near_miss_pct')), near = Object.assign({}, reading, { pct: reading.pct * k, used: typeof reading.used === 'number' ? reading.used * k : reading.used });
   // a reading in the near-miss band may be one turn old and that turn may have crossed: counted, and the full path decides
@@ -95,11 +95,11 @@ function decide(p) {
   if (arUnderThreshold(p, gate)) return 'allow'; // the stored context reading is well under the threshold: the transcript is never read
   var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
   var lines = tp ? ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false) : null;
-  if (arHeadless(lines)) return 'allow';
+  if (cb.ownWorker(p) === null && arHeadless(lines)) return 'allow';
   // the gate distrusted the stored reading (near-miss band or older than the transcript): arRequest measures from the transcript
   var wrote = arRequest(gate.fromTranscript === true ? Object.assign({}, p, { ar_from_transcript: true }) : p, tp, lines);
   var order = wrote !== null && typeof wrote === 'object';
-  if (wrote === false || order) { var own = cb.codexPayload(p) ? null : cb.ownChat(); if (own !== null) arCancel(own, ah.clock.now()); }
+  if (wrote === false || order) { var own = cb.rotationId(p); if (own !== null) arCancel(own, ah.clock.now()); }
   return order ? wrote : 'allow';
 }
 
@@ -177,7 +177,7 @@ function arTaskEvidence(rec, tasks) {
 // did or did not ask; `pastHard`/`pastClear` are whether the session was past its hard stop (a handover that work overtook still counts then)
 // and its latest rotation point (nothing holds the clear then).
 function arRecheck(p, id, latch, tp, why, result, cfg, tasks) {
-  if (id === null || !ah.settings.bool('auto_rotate.set_recheck')) return;
+  if (id === null || cb.ownWorker(p) !== null || !ah.settings.bool('auto_rotate.set_recheck')) return;
   // a record needs the time of the order too (the job only looks at records that hold both times): a Stop whose order never fired leaves none
   if (typeof latch.firedAt !== 'number' || !isFinite(latch.firedAt)) return;
   var rec = { chatId: id, sessionId: String(p.session_id || ''), cwd: cb.cwdOf(p), transcript: tp, orderedAt: latch.firedAt, writtenAt: ah.clock.now(), reason: arC('auto_rotate.recheck_reasons')[why], role: cb.doneRole(), pastHard: cb.past(result, cfg, 'hardTokens') === true, pastClear: cb.past(result, cfg, 'clearTokens') === true, pct: isFinite(result.pct) ? Math.round(result.pct) : null };
@@ -205,7 +205,7 @@ function arRequest(p, tp, lines) {
   else if (h !== null && fresh === false && cb.past(result, f.cfg, 'hardTokens')) file = h.filePath;
   if (file === null) { cb.declined('skipped_stale'); if (f.action === acts.rotate) arRecheck(p, cb.ownChat(), latch, tp, 'stale', result, f.cfg, tasks); return false; }
   cb.noteOwnerClear(p, file);
-  var id = f.action === acts.rotate ? cb.ownChat() : null;
+  var id = f.action === acts.rotate ? cb.rotationId(p) : null;
   if (id === null) { cb.declined('skipped_surface'); return false; }
   if (arInFlight(id, String(p.session_id || ''), now)) { arRecheck(p, id, latch, tp, 'in_flight', result, f.cfg, tasks); return null; }
   // given up for this order: its owner was told what to type, and asking again would only repeat that
@@ -218,6 +218,12 @@ function arRequest(p, tp, lines) {
   var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
   var order = arStopOrder(p.session_id, tag, latch, tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
   if (order !== null) return order;
+  if (cb.ownWorker(p) === id) {
+    if (tasks !== null ? tasks.length > 0 : !running || !running.rows || running.rows.length || running.unsure || running.truncated || cb.recentSpawn(tag, now)) return false;
+    var completed = cb.doneHandover(p);
+    if (!completed || completed.filePath !== ah.fs.realpath(file)) return false;
+    return cb.askClear(Object.assign({}, p, { cm_work_stopped: true }), id, completed.filePath, result, delay, [], since);
+  }
   // they hold it for a short time counted from the first time it was asked for, as does (only where the host gives no list) a count that
   // proves no absence or a spawn of the last minutes; at the latest rotation point nothing holds it
   if (!cb.past(result, f.cfg, 'clearTokens')) {

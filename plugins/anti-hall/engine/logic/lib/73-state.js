@@ -595,12 +595,22 @@ var cb = {
     var id = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
     return id !== null && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? id : null;
   },
+  // A hook can request rotation only for its own recorded terminal. Rust checks the live process again at send time.
+  ownWorker: function (p) {
+    if (cb.codexPayload(p) || ah.harness.name() !== ah.cfg('auto_rotate.harness') || cb.ownChat() !== null) return null;
+    var id = ah.env.get(ah.cfg('cm.env_worker')), terminal = ah.env.get(ah.cfg('cm_proof.terminal_env'));
+    if (!terminal || !id || !ah.re.test(ah.cfg('cm.id_re'), '', id)) return null;
+    var rec = cb.readObj(cb.rel(ah.cfg('cm.state_dir'), id + ah.cfg('mesh_write.json_suffix')));
+    return rec && rec.id === id && rec.handle === terminal && rec.process && rec.state === ah.cfg('cm.state_running') &&
+      rec.launch_stage === ah.cfg('cm.stage_ready') && rec.cwd === ah.fs.realpath(cb.cwdOf(p) || '') ? id : null;
+  },
+  rotationId: function (p) { return cb.codexPayload(p) ? null : cb.ownChat() || cb.ownWorker(p); },
   // Whether this is a Claude chat of the Orca surface.
   orcaChat: function (p) { return !cb.codexPayload(p) && cb.ownChat() !== null; },
   // Whether the selected method (auto_rotate.method) ends a chat's context without its owner.
   rotates: function () { var m = cb.c('auto_rotate.methods')[cb.c('auto_rotate.method')]; return !!m && m.via !== ''; },
   // Whether the engine can end this session's context itself: such a chat, with auto-rotate on and a way to do it (cb.rotates).
-  canClear: function (p) { return cb.orcaChat(p) && ah.settings.bool('auto_rotate.set_enabled') && cb.rotates(); },
+  canClear: function (p) { return cb.rotationId(p) !== null && ah.settings.bool('auto_rotate.set_enabled') && cb.rotates(); },
   // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
   // or an Orca chat only its owner can move on; `child` for a child workspace nothing can clear (it finishes and a fresh one continues),
   // `other` for any other main session (a terminal, Codex: its owner types the one command).
@@ -647,6 +657,13 @@ var cb = {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
     var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : typeof roleOf === 'string' && roleOf !== '' ? roleOf : cb.doneRole();
     var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
+    if (cb.ownWorker(p) === id) {
+      var done = cb.doneHandover(p);
+      if (!done || done.filePath !== file || req.running.length || !p.cm_work_stopped) return false;
+      req.workerId = id;
+      req.workStopped = true;
+      req.chatId = null;
+    }
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
