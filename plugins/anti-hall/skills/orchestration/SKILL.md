@@ -91,7 +91,7 @@ A spawn of `anti-hall:AH-reviewer`, `AH-critic` or `AH-auditor` is a flagship re
 2. `ah-engine agents spawn --code-mode --task-file <file> --json`. Optional: `--name <n>`, `--model <m>` (default: the `cm.default_model` alias), `--base <git ref>` (what the checkout starts from). Keep `id` and `path` from the answer.
 3. Read `code_mode` in the answer:
    - `on`: carry on.
-   - `off`: Claude started the worker with ordinary tools, so there is no gain. Stop it (step 6) and use a subagent.
+   - `off`: Claude started the worker with ordinary tools, so there is no gain. Stop it (step 6). With the default alias this may be the alias itself (Claude's documentation asks for full model names in Code Mode; not yet proved either way): you may start one fresh worker with `--model <full model name>`, otherwise use a subagent.
    - `unknown`: no startup banner was seen. The worker runs, but the gain is not shown; do not count on it, and read `detail`.
    - `acknowledged: false` ("no heartbeat yet"): the worker has not reported ready. Do not send the task again; wait for its mail. "waiting for trust": the owner must accept the folder-trust prompt in the worker's tab.
 4. More work for the same job: `ah-engine agents send <id> --text '<message>'`. Progress: `--progress-request`; liveness only: `--ping`. A worker whose work is merged refuses new work: start a fresh one.
