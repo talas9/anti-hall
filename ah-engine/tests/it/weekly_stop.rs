@@ -248,7 +248,9 @@ fn orca_is_the_fallback_and_the_freshest_weekly_figure_wins() {
 // ---- the account-usage job -----------------------------------------------------------------------------------------------------
 
 fn orca_answer(pct: &str, resets: &str, status: &str, error: &str, updated: u64) -> String {
-    format!(r#"{{"ok":true,"result":{{"rateLimits":{{"claude":{{"status":{status},"error":{error},"updatedAt":{updated},"weekly":{{"usedPercent":{pct},"resetsAt":{resets}}}}}}}}}}}"#)
+    format!(
+        r#"{{"ok":true,"result":{{"rateLimits":{{"claude":{{"status":{status},"error":{error},"updatedAt":{updated},"weekly":{{"usedPercent":{pct},"resetsAt":{resets}}}}}}}}}}}"#
+    )
 }
 
 /// A scratch plugin copy whose Orca harness file points at a fake CLI (as `harness trust` would record it) and runs the account op for at most
@@ -264,7 +266,15 @@ impl World {
         ah_engine::defaults::init().unwrap();
         let dir = scratch(tag);
         let root = dir.join("plugin");
-        assert!(std::process::Command::new("cp").arg("-R").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")).arg(&root).status().unwrap().success());
+        assert!(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+                .arg(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
         let w = World { dir, root };
         w.fake(body);
         let (edited, _) = ah_engine::harness::load::dirs(&w.root);
@@ -486,11 +496,13 @@ fn invalid_readings_fall_through_to_the_next_source() {
         (now_ms(), json!(-1), 80.0, 2),
         (now_ms(), json!(101), 79.9, 0),
         (now_ms(), json!("90"), 80.0, 2),
-        (now_ms()+60_000, json!(99), 1.0, 0),
+        (now_ms() + 60_000, json!(99), 1.0, 0),
         (0, json!(99), 1.0, 0),
     ] {
         let mut s = json!({"data":{"weeklyPercent":pct}});
-        if ts != 0 { s["timestamp"] = json!(ts); }
+        if ts != 0 {
+            s["timestamp"] = json!(ts);
+        }
         put(&h, ORCA, &s.to_string());
         snap(&h, STATUSLINE, None, fallback, FAR, 60_000);
         assert_eq!(guard(&h, agent()).0, code, "{s}");
@@ -506,7 +518,7 @@ fn numeric_resets_and_known_resets_only_apply_to_their_account() {
         assert_eq!(guard(&h, agent()).0, if at == now || at == now / 1000 { 0 } else { 2 }, "{at}");
     }
     put(&h, STATUSLINE, &json!({"timestamp":now-10000,"accountId":"a","data":{"weeklyPercent":97,"weeklyResetsAt":now}}).to_string());
-    for (id, code) in [("a",0), ("b",2)] {
+    for (id, code) in [("a", 0), ("b", 2)] {
         put(&h, ORCA, &json!({"timestamp":now-5000,"accountId":id,"data":{"weeklyPercent":97}}).to_string());
         assert_eq!(guard(&h, agent()).0, code, "{id}");
     }
@@ -522,12 +534,72 @@ fn the_notice_keeps_the_five_hour_limit_and_snapshot_reads_are_shared() {
     assert!(!turn().contains("Usage is"));
     assert_eq!(guard(&h, agent()).0, 2);
     snap(&h, ORCA, None, 10.0, FAR, 1000);
-    put(&h, ".anti-hall/logic/swarm-guard.js", r#"
+    put(
+        &h,
+        ".anti-hall/logic/swarm-guard.js",
+        r#"
 function decide(p) {
   var count = 0, parse = usage.parse, home = hookProc.home(p);
   usage.parse = function(path) { count++; return parse(path); };
   usage.snapshot(home); usage.weekly(home, null); usage.snapshot(home); usage.weekly(home, null);
   return {exact:{code:0, out:String(count), err:''}};
-}"#);
+}"#,
+    );
     assert_eq!(guard(&h, agent()).1.trim(), "2", "one read per present file");
+}
+
+#[test]
+fn launch_verbs_and_actual_option_values_decide() {
+    let h = scratch("verbs");
+    snap(&h, STATUSLINE, None, 85.0, FAR, 1000);
+    for cmd in [
+        "orca agent launch --agent claude",
+        "env X=1 /usr/local/bin/orca terminal create --command 'claude -p hello'",
+        "orca terminal create --command=/bin/claude",
+        "ah-engine mesh spawn task",
+        "ah-hook mesh spawn task",
+        "ah-engine devswarm create task",
+        "devswarm create task",
+        "devswarm.js create task",
+        "orca worktree create -p \"--agent=codex\"",
+        "orca worktree create --prompt '--help'",
+        "orca orchestration dispatch --dry-run=false",
+        "git status && orca agent launch",
+    ] {
+        assert_eq!(guard(&h, bash(cmd)).0, 2, "{cmd}");
+    }
+}
+
+#[test]
+fn quoted_prose_and_passive_commands_do_not_start_work() {
+    let h = scratch("prose");
+    snap(&h, STATUSLINE, None, 85.0, FAR, 1000);
+    for cmd in [
+        "git commit -m \"case 1; orca worktree create\" \\\n --allow-empty",
+        "orca orchestration send --body \"case 1; orca agent launch\" \\\n --to t",
+        "orca orchestration send --body 'orca worktree create'",
+        "orca agent launch --help",
+        "orca worktree create -h",
+        "orca orchestration dispatch --dry-run",
+        "orca terminal create",
+        "orca terminal create --command 'echo claude'",
+        "orca terminal create --command 'codex exec task'",
+        "orca terminal create --command 'claude --resume abc'",
+        "orca agent launch --agent=codex",
+        "ah-hook mesh spawn -a codex",
+    ] {
+        assert_eq!(guard(&h, bash(cmd)).0, 0, "{cmd}");
+    }
+}
+
+#[test]
+fn existing_terminal_uses_only_known_provider_evidence() {
+    let h = scratch("terminal");
+    snap(&h, STATUSLINE, None, 85.0, FAR, 1000);
+    let list = json!({"ok":true,"result":{"terminals":[{"handle":"t1","agentIdentity":"claude"},{"handle":"t2","agentIdentity":"codex"}]}});
+    let msg = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r","content":list.to_string()}]}});
+    put(&h, "t.jsonl", &format!("{msg}\n"));
+    for (target, code) in [("--terminal t1", 2), ("--terminal=t2", 0), ("--terminal unknown", 0)] {
+        assert_eq!(guard(&h, bash(&format!("orca orchestration worker-start {target}"))).0, code, "{target}");
+    }
 }

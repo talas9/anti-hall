@@ -1665,6 +1665,43 @@ var shellScan = (function () {
 // Quoted text stays inside one word, so a commit message that says "cargo test" is not a cargo command. Lists and limits:
 // lane_waste.* in lane_waste.toml. Pure: no file system or process access.
 'use strict';
+// Shared by command.js and the weekly launch check. A flag consumed as a value is never an option.
+function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
+// The index after the flags (and the values of the value-taking ones) starting at i.
+function hostGuardSkipFlags(toks, i, valueFlags) {
+  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 && toks[i + 1] !== '--' ? 1 : 0);
+  return i;
+}
+function hostGuardPhrase(toks, pos, valueFlags) {
+  let i = 0;
+  for (const w of pos) {
+    i = hostGuardSkipFlags(toks, i, valueFlags);
+    if (i >= toks.length || toks[i].toLowerCase() !== w.toLowerCase()) return false;
+    i++;
+  }
+  return true;
+}
+function hostGuardHasFlag(toks, flag, valueFlags) {
+  const off = ah.cfg('command.hostcmd_false_values');
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t === '--') return false;
+    if (!hostGuardIsFlag(t)) continue;
+    const eq = t.indexOf('=');
+    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0 && toks[i + 1] !== '--') i++; continue; }
+    if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
+  }
+  return false;
+}
+function hostGuardValue(toks, flags, valueFlags) {
+  for (let i = 0; i < toks.length && toks[i] !== '--'; i++) {
+    const t = toks[i], eq = t.indexOf('='), name = eq < 0 ? t : t.slice(0, eq);
+    if (flags.indexOf(name) >= 0) return eq < 0 ? toks[i + 1] || '' : t.slice(eq + 1);
+    if (eq < 0 && valueFlags.indexOf(name) >= 0 && toks[i + 1] !== '--') i++;
+  }
+  return null;
+}
+
 var laneWaste = {
   // Simple commands of `cmd` as { words, inLoop, poll }: `words` start at the command that really runs (wrappers, assignments and shell
   // keywords removed); `inLoop` says a while/until/for loop encloses it; `poll` says one of the enclosing loops runs until a condition

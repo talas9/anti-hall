@@ -349,29 +349,53 @@ function swgWeeklyBlock(p, home) {
 // A command word, lower-cased, its directory and script extension dropped.
 function swgWord(w) { return shellScan.basename(w).toLowerCase().replace(new RegExp(ah.cfg('spawn_usage.weekly_stop_script_ext_re')), ''); }
 
-// True when the shell command starts a workspace: a program of spawn_usage.weekly_stop_programs followed (anywhere after it) by one of
-// the word pairs of weekly_stop_create_sets, next to each other, and not for the exempt agent (that agent's own quota).
-function swgCreatesWorkspace(cmd) {
-  var readings = shellScan.readings(cmd), seen = 0, max = ah.cfgNum('spawn_usage.weekly_stop_max_commands');
-  var sets = ah.cfg('spawn_usage.weekly_stop_create_sets'), progs = ah.cfg('spawn_usage.weekly_stop_programs');
-  var flags = ah.cfg('spawn_usage.weekly_stop_agent_flags'), exempt = ah.cfg('spawn_usage.weekly_stop_exempt_agent');
-  for (var ri = 0; ri < readings.length && seen < max; ri++) {
-    var cmds = laneWaste.commandsAll(roles.heredocSplit(readings[ri]).text, 0);
-    for (var ci = 0; ci < cmds.length && seen < max; ci++, seen++) {
-      var w = cmds[ci].words;
-      if (w.length === 0 || progs.indexOf(swgWord(w[0])) < 0) continue;
-      var have = w.map(swgWord), hit = sets.some(function (pair) {
-        for (var i = 0; i + 1 < have.length; i++) if (have[i] === String(pair[0]).toLowerCase() && have[i + 1] === String(pair[1]).toLowerCase()) return true;
-        return false;
-      });
-      if (!hit) continue;
-      var forExempt = w.some(function (x, i) {
-        var lx = String(x).toLowerCase();
-        return flags.some(function (f) { return lx === f && i + 1 < w.length && String(w[i + 1]).toLowerCase() === exempt; })
-          || flags.some(function (f) { return f.indexOf('--') === 0 && lx === f + '=' + exempt; });
-      });
-      if (!forExempt) return true;
+// An existing worker is work in hand unless a recent terminal listing identifies its provider.
+// Only inspect tool results already in this transcript. Never issue an Orca lookup on the hook path.
+function swgTerminalProvider(p, target) {
+  if (!target || !p.transcript_path) return null;
+  var log = ah.transcript.evidence(p.transcript_path, ah.cfgNum('spawn_ceiling.answered_window_bytes'));
+  var items = log && log.items || [];
+  for (var i = items.length - 1; i >= 0; i--) {
+    if (items[i][0] !== 'r' || items[i][1].indexOf(target) < 0) continue;
+    var reply;
+    try { reply = JSON.parse(items[i][1]); } catch (e) { continue; }
+    var terminals = reply && reply.ok && reply.result && reply.result.terminals;
+    if (!Array.isArray(terminals)) continue;
+    var row = terminals.find(function (t) { return t && t.handle === target; });
+    if (row) return row.agentIdentity;
+  }
+  return null;
+}
+
+function swgCreatesWorkspace(cmd, p) {
+  // Use only the quote-preserving reading. The more conservative readings can turn mail or commit text into commands.
+  var sets = ah.cfg('spawn_usage.weekly_stop_create_sets'), normalized = shellScan.normalize(cmd), lower = normalized.toLowerCase();
+  if (!sets.some(function (entry) { return lower.indexOf(entry.words[0]) >= 0; })) return false;
+  var cmds = laneWaste.commands(roles.heredocSplit(normalized).text, 0), opt = ah.cfg('spawn_usage.weekly_stop_options');
+  var flags = ah.cfg('spawn_usage.weekly_stop_agent_flags'), values = opt.values.concat(flags, opt.commands, opt.targets);
+  var max = ah.cfgNum('spawn_usage.weekly_stop_max_commands');
+  for (var i = 0; i < cmds.length && i < max; i++) {
+    var w = cmds[i].words.slice();
+    if (!w.length) continue;
+    w[0] = swgWord(w[0]);
+    var hit = sets.find(function (entry) { return hostGuardPhrase(w, entry.words, values); });
+    if (!hit || opt.passive.some(function (flag) { return hostGuardHasFlag(w, flag, values); })) continue;
+    var agent = hostGuardValue(w, flags, values);
+    if (hit.worker) {
+      var target = hostGuardValue(w, opt.targets, values);
+      if (target !== null) {
+        if (swgTerminalProvider(p, target) === opt.provider) return true;
+        continue;
+      }
     }
+    if (hit.terminal) {
+      var command = hostGuardValue(w, opt.commands, values);
+      if (command && laneWaste.commands(command, 0).some(function (c) {
+        return swgWord(c.words[0]) === opt.provider && !opt.resume.concat(opt.passive).some(function (f) { return hostGuardHasFlag(c.words, f, values); });
+      })) return true;
+      continue;
+    }
+    if (!agent || agent.toLowerCase() !== ah.cfg('spawn_usage.weekly_stop_exempt_agent')) return true;
   }
   return false;
 }
@@ -430,7 +454,7 @@ function decide(p) {
   var isBash = toolName === ah.cfg('spawn_usage.weekly_stop_bash_tool'), isCodex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
   if (isBash) {
     var cmd0 = p.tool_input && typeof p.tool_input === 'object' && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
-    if (cmd0 === '' || isCodex || !swgCreatesWorkspace(cmd0)) return 'allow';
+    if (cmd0 === '' || isCodex || !swgCreatesWorkspace(cmd0, p)) return 'allow';
   }
   if (!isCodex && (isBash || toolName === '' || covered.indexOf(toolName) >= 0)) {
     var wsb = swgWeeklyBlock(p, home);

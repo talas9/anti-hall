@@ -1188,33 +1188,6 @@ function hostGuardSplit(entry) {
   const words = String(entry).split(/\s+/).filter(Boolean);
   return { pos: words.filter((w) => w[0] !== '-'), flags: words.filter((w) => w[0] === '-') };
 }
-function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
-// The index after the flags (and the values of the value-taking ones) starting at i.
-function hostGuardSkipFlags(toks, i, valueFlags) {
-  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 && toks[i + 1] !== '--' ? 1 : 0);
-  return i;
-}
-function hostGuardPhrase(toks, pos, valueFlags) {
-  let i = 0;
-  for (const w of pos) {
-    i = hostGuardSkipFlags(toks, i, valueFlags);
-    if (i >= toks.length || toks[i].toLowerCase() !== w.toLowerCase()) return false;
-    i++;
-  }
-  return true;
-}
-function hostGuardHasFlag(toks, flag, valueFlags) {
-  const off = ah.cfg('command.hostcmd_false_values');
-  for (let i = 0; i < toks.length; i++) {
-    const t = toks[i];
-    if (t === '--') return false;
-    if (!hostGuardIsFlag(t)) continue;
-    const eq = t.indexOf('=');
-    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0 && toks[i + 1] !== '--') i++; continue; }
-    if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
-  }
-  return false;
-}
 // The recipient and the paired server of a typed send, '' for what is not a plain word. `verbs`: how many free words are the verb itself.
 function hostGuardSend(toks, verbs, valueFlags) {
   const toFlag = ah.cfg('command.hostcmd_typed_to_flag'), onFlag = ah.cfg('command.hostcmd_typed_server_flag');
