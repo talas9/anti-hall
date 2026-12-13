@@ -2396,6 +2396,38 @@ fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
 }
 
 #[test]
+fn orca_codex_hard_stop_allows_the_whole_own_handover_through_a_checkout_alias() {
+    use serde_json::json;
+    let e = Env::on("cx-notes", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+    let alias = e.dir.join("alias");
+    std::os::unix::fs::symlink(&e.repo, &alias).unwrap();
+    let main = e.own_handover();
+    let notes = alias.join(main.parent().unwrap().strip_prefix(&e.repo).unwrap());
+    let index = notes.parent().unwrap().parent().unwrap().join("INDEX.md");
+    std::os::unix::fs::symlink(&e.dir, notes.join("outside")).unwrap();
+    let files = ["HANDOVER.md", "state.md", "decisions.md", "trials.md", "knowledge.md"].map(|name| notes.join(name));
+    let patch = |paths: &[PathBuf]| {
+        let body: String = paths.iter().map(|file| format!("*** Add File: {}\n+note\n", file.display())).collect();
+        format!("*** Begin Patch\n{body}*** End Patch")
+    };
+    let check = |text: String, expected| {
+        let input = format!("text(await tools.apply_patch({}))", json!(text));
+        e.codex_result("PreToolUse", SID, &path, json!({"cwd":alias,"tool_name":"exec","tool_input":{"input":input}}), expected);
+    };
+    check(patch(&files), 0);
+    check(patch(&[index]), 0);
+    check(patch(&[notes.join("more.md")]), 0);
+    check(patch(&[notes.join("outside/escape.md")]), 2);
+    check(patch(&[notes.join("outside/../state.md")]), 2);
+    let foreign = notes.parent().unwrap().join("other/state.md");
+    check(patch(std::slice::from_ref(&foreign)), 2);
+    let mut mixed = files;
+    mixed[4] = foreign;
+    check(patch(&mixed), 2);
+}
+
+#[test]
 fn orca_codex_fallback_limit_real_window_and_missing_reading() {
     use serde_json::json;
     let gap = ah_engine::defaults::num("ctxbudget.handover_gap_tokens");

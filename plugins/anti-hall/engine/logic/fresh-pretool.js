@@ -187,14 +187,23 @@ function fpAllowed(p, late) {
   if (reads || wt.claude.indexOf(tool) >= 0) return under(ti.file_path);
   var wrapped = codex && tool === protocol.wrapper;
   // The hook sees the nested tool. For hosts exposing the outer call, accept just one literal and never evaluate code.
-  function ownNote(path) {
+  function ownNote(path, mainOnly) {
     var cwd = cb.cwdOf(p);
     if (!cwd || !under(path) || !ah.path.isAbsolute(path)) return false;
-    var root = cb.ownedHandover(p.session_id, cwd, path);
-    if (!root) return false;
-    // No component of an existing handover may redirect the patch outside the workspace.
-    for (var parent = path; parent.length > root.length; parent = parent.slice(0, parent.lastIndexOf('/'))) {
-      if (ah.fs.kind(parent) === 'link') return false;
+    var marker = '/' + cb.c('ctxbudget.ah_handover_dir_rel') + '/', at = path.indexOf(marker);
+    if (at < 0) return false;
+    var note = path.slice(at + marker.length), parts = note.split('/');
+    if (mainOnly || note !== cb.c('codex_handover.index_file')) {
+      if (parts.length < 3 || !ah.re.test(cb.c('handovers.date_re'), '', parts[0]) || parts[1] !== ho.sanitize(p.session_id)) return false;
+      if (mainOnly && (parts.length !== 3 || !ho.handoverRe.test(parts[2]))) return false;
+    }
+    // The checkout may itself be reached via an alias such as /tmp. Never follow a link inside the handover tree.
+    var top = path.slice(0, at), real = ah.fs.realpath(top), root = ho.sessionProjectRoot(cwd) || cwd;
+    var base = ah.fs.realpath(root);
+    if (!base || !real || (real !== base && real.indexOf(base + '/') !== 0)) return false;
+    for (var parent = path; parent.length > top.length; parent = parent.slice(0, parent.lastIndexOf('/'))) {
+      var st = ah.fs.lstat(parent);
+      if (st && (st.kind === 'link' || st.kind === 'error')) return false;
     }
     return true;
   }
@@ -202,7 +211,7 @@ function fpAllowed(p, late) {
     if (typeof command !== 'string' || !cb.cwdOf(p) || !ah.settings.bool('auto_rotate.set_done')) return false;
     var read = fpUnquote(command.trim());
     if (!read || !fpShellAllowed(command, true)) return false;
-    return read.words.some(function (word) { return ownNote(word) && command.trim() === cb.handoverDoneCmd(word); });
+    return read.words.some(function (word) { return ownNote(word, true) && command.trim() === cb.handoverDoneCmd(word); });
   }
   if (tool === wt.patch || wrapped) {
     var patch = ti.command || (cb.codexPayload(p) && (ti[protocol.input] || ti[protocol.patch] || (typeof p.tool_input === 'string' ? p.tool_input : '')));
@@ -221,8 +230,13 @@ function fpAllowed(p, late) {
     }
     var cwd = fpStr(p.cwd), parsed = applyPatch.parse(patch);
     if (!parsed.ok || cwd.charAt(0) !== '/') return false;
+    // Resolving the target erases parent steps, including a traversal through an existing link.
+    if (codex && parsed.files.some(function (f) {
+      var bad = cb.c('ctxbudget.fresh_block_path_bad_re');
+      return ah.re.test(bad, '', f.path) || (f.moveTo !== null && ah.re.test(bad, '', f.moveTo));
+    })) return false;
     var paths = applyPatch.targetPaths(parsed.files, cwd);
-    return paths.length > 0 && paths.every(codex ? ownNote : under);
+    return paths.length > 0 && paths.every(codex ? function (file) { return ownNote(file, false); } : under);
   }
   if (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0) {
     if (codex) {
