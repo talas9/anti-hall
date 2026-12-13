@@ -1,5 +1,5 @@
 //! Code Mode workers (T-325): `agents spawn --code-mode` starts a real Claude Code session in Code Mode in its own Orca
-//! worktree and a visible Orca terminal, `agents send` types a message into it, and `agents stop` asks it to stop.
+//! worktree and a visible Orca terminal, `agents send` delivers mesh mail, and `agents stop` asks it to stop.
 //!
 //! The record of a worker ([`crate::meshw::cm`]) is written only for a checkout the spawn itself made, and its id is the
 //! workspace's own mesh id, so Orca, the guards and the mesh all name the worker the same way and treat it as a child.
@@ -38,7 +38,9 @@ struct Ctx {
 
 impl Ctx {
     fn current() -> Result<Self, Failed> {
-        let env = Env::current().ok_or_else(|| refuse("act.msg_no_env", &[]))?;
+        let mut env = Env::current().ok_or_else(|| refuse("act.msg_no_env", &[]))?;
+        env.home = crate::bootstrap::owner_home().ok_or_else(|| refuse("act.msg_no_env", &[]))?;
+        env.settings.home = env.home.to_string_lossy().into_owned();
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).map_err(|e| fail("cm.msg_io", &[("error", &e)]))?;
         Ok(Self { env, map: crate::reqenv::RequestEnv::capture().to_map(), cwd })
     }
@@ -49,7 +51,20 @@ impl Ctx {
 
     /// The Orca harness file, or why this call is not served by Orca.
     fn orca(&self) -> Result<Harness, Failed> {
-        crate::meshw::hivecontrol::harness_for(&self.map).filter(|h| h.name == defaults::text("cm.adapter")).ok_or_else(|| refuse("cm.msg_not_in_host", &[]))
+        let h = crate::meshw::hivecontrol::harness_for(&self.map)
+            .filter(|h| Some(h.name.as_str()) == defaults::shipped("cm.adapter").as_str())
+            .ok_or_else(|| refuse("cm.msg_not_in_host", &[]))?;
+        if cfg!(any(test, feature = "test-hooks")) {
+            // Integration fixtures keep their fake CLI beside their isolated HOME. Refuse shipped/live locations in a test build.
+            let base = self.home().parent().and_then(|p| p.canonicalize().ok()).ok_or_else(|| refuse("cm.msg_not_in_host", &[]))?;
+            if h.file.harness.bin.known_locations.is_empty()
+                || !h.file.harness.bin.known_locations.iter().all(|p| Path::new(p).canonicalize().is_ok_and(|p| p.starts_with(&base)))
+            {
+                return Err(refuse("cm.msg_not_in_host", &[]));
+            }
+            return Ok(h);
+        }
+        crate::harness::safety::proof_harness(&h).map(std::borrow::Cow::into_owned).ok_or_else(|| refuse("cm.msg_not_in_host", &[]))
     }
 
     /// One Orca op. `lookup` asks an identity question (never served from the session cache).
@@ -63,7 +78,7 @@ impl Ctx {
             env: &self.map,
             cwd: Some(cwd.to_string()),
             own_bin: false,
-            known_bin_only: false,
+            known_bin_only: true,
         };
         let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
         if out.ok {
@@ -140,15 +155,19 @@ fn uuid4() -> Result<String, Failed> {
 
 /// A word safe to put in the worker's command line: the configured shape only, so no flag and no shell text gets through.
 fn safe_word<'a>(key: &str, value: &'a str) -> Result<&'a str, Failed> {
-    let ok = regex::Regex::new(defaults::text("cm.word_re")).is_ok_and(|re| re.is_match(value));
+    let ok = defaults::shipped("cm.word_re").as_str().and_then(|s| regex::Regex::new(s).ok()).is_some_and(|re| re.is_match(value));
     if ok { Ok(value) } else { Err(refuse("cm.msg_bad_word", &[("what", &key), ("value", &value)])) }
 }
 
 /// The permission mode of new workers: the owner's setting only, never a flag of the command or an environment variable.
 fn permission_mode(ctx: &Ctx) -> String {
-    let entry = defaults::raw("cm.permission_mode_setting");
+    let entry = defaults::shipped("cm.permission_mode_setting");
     // matched without case, answered in the host CLI's own spelling (the shared enum reader lowercases)
-    let set = crate::checks::guardkit::settings::get_string(&ctx.env.settings, entry);
+    let set = defaults::shipped("guardkit.settings_file")
+        .as_str()
+        .and_then(|path| crate::checks::guardkit::settings::read_object(&ctx.env.settings, path))
+        .and_then(|settings| settings.get(entry.str_field("section"))?.get(entry.str_field("key"))?.as_str().map(str::to_string))
+        .unwrap_or_default();
     let values = entry.get("values").map(crate::defaults::V::strings).unwrap_or_default();
     values.iter().find(|v| v.eq_ignore_ascii_case(&set)).map_or_else(|| entry.str_field("default").to_string(), |v| (*v).to_string())
 }
@@ -231,6 +250,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
         Some(n) => safe_word("name", n)?.to_string(),
         None => format!("{}{}", defaults::text("cm.name_prefix"), hex(&random_hex::<4>()?)),
     };
+    safe_word("name", &name)?;
     let model = safe_word("model", ask.model.as_deref().unwrap_or_else(|| defaults::text("cm.default_model")))?.to_string();
     let mode = permission_mode(ctx);
     spawn_gates(ctx, &name)?;
@@ -266,6 +286,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
         task_sha: None,
         caps: vec![],
         session_uuid: uuid4()?,
+        process: None,
         parent: spawner(ctx),
         seq: 0,
     };
@@ -285,9 +306,16 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
         let why: String = format!("{}{}", out.trim(), err.trim()).chars().take(defaults::num("cm.error_chars") as usize).collect();
         return Err(fail("cm.msg_left_behind", &[("path", &path), ("error", &why)]));
     }
-    let command = defaults::render(
-        "cm.command",
-        &[("env_worker", &defaults::text("cm.env_worker")), ("id", &rec.id), ("model", &model), ("uuid", &rec.session_uuid), ("name", &name), ("mode", &mode)],
+    let command = defaults::fill(
+        defaults::shipped("cm.command").as_str().unwrap_or_default(),
+        &[
+            ("env_worker", &defaults::shipped("cm.env_worker").as_str().unwrap_or_default()),
+            ("id", &rec.id),
+            ("model", &model),
+            ("uuid", &rec.session_uuid),
+            ("name", &name),
+            ("mode", &mode),
+        ],
     );
     let selector = format!("{}{path}", defaults::text("cm.path_selector"));
     let term = ctx.op("terminal.create", &[("id", &selector), ("title", &name), ("command", &command)], &[], Caller::Agent, &ctx.cwd);
@@ -313,12 +341,14 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
 fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str, task: Option<&str>) -> Result<(bool, String, Option<u64>), Failed> {
     let timeout = defaults::num("cm.start_timeout_ms").to_string();
     let rows = ctx.op("terminal.wait", &[("id", handle), ("timeout_ms", &timeout)], &[], Caller::Agent, &ctx.cwd)?;
+    let binding = bind_launch(ctx, rec);
     let blocked = field(&rows, "blockedReason").unwrap_or_default();
     if blocked == defaults::text("cm.blocked_trust") {
         rec.state = defaults::text("cm.state_waiting_trust").to_string();
         save(ctx, rec)?;
         return Ok((false, defaults::render("cm.msg_waiting_trust", &[("handle", &handle)]), None));
     }
+    binding?;
     if rows.first().and_then(|r| r.get("satisfied")).and_then(Value::as_bool) != Some(true) {
         return Ok((false, defaults::render("cm.msg_not_ready", &[("reason", &blocked)]), None));
     }
@@ -329,8 +359,8 @@ fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str, task: Option<&str>) -> R
     }
     rec.state = defaults::text("cm.state_running").to_string();
     save(ctx, rec)?;
-    let asked = crate::health::now_ms();
-    type_text(ctx, handle, &role_text(rec))?;
+    let asked = rec.created;
+
     let deadline = asked.saturating_add(defaults::num("cm.ack_timeout_ms"));
     let mut acked = false;
     while !acked && crate::health::now_ms() < deadline {
@@ -341,45 +371,39 @@ fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str, task: Option<&str>) -> R
         return Ok((false, defaults::text("cm.msg_no_ack").to_string(), None));
     }
     let seq = match task.filter(|t| !t.trim().is_empty()) {
-        Some(t) => Some(deliver(ctx, rec, t)?.0),
+        Some(t) => Some(deliver(ctx, rec, t)?["seq"].as_u64().ok_or_else(|| fail("cm.msg_no_ack", &[]))?),
         None => None,
     };
     Ok((true, defaults::text("cm.msg_started").to_string(), seq))
 }
 
-fn type_text(ctx: &Ctx, handle: &str, text: &str) -> Result<(), Failed> {
-    ctx.op("terminal.send", &[("id", handle), ("text", text)], &[], Caller::Agent, &ctx.cwd).map(|_| ())
+/// Record the initial process generation once. Later checks must match this same generation.
+fn bind_launch(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
+    let h = ctx.orca()?;
+    let rows = op::lookup_rows(&h, &Table::current(), "terminal.list", None, &System::configured(), &FileSink)
+        .ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
+    let binding = crate::meshw::cm_proof::inspect(rec, &rows).ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
+    rec.process = Some(cm::Process { pid: binding.pid, start: binding.start });
+    save(ctx, rec)
 }
 
-/// Record `text` as a mesh message to the worker, then type it into the worker's terminal as its prompt, under a header
-/// naming the sender and the sequence number. A long message is typed as its first part and the path of the whole.
-/// Returns the sequence number and the file, when one was written.
-fn deliver(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<(u64, Option<String>), Failed> {
-    let handle = rec.handle.clone().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &rec.id)]))?;
+/// Only an active worker can receive mail. Neither message bodies nor role text enter a shell or a TUI.
+fn deliver(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<Value, Failed> {
+    if rec.state != defaults::text("cm.state_running") || rec.handle.as_deref().is_none_or(str::is_empty) {
+        return Err(refuse("cm.msg_not_a_worker", &[("id", &rec.id)]));
+    }
     let argv: Vec<&str> = defaults::list("cm.mesh_send_argv").iter().map(|a| if *a == "{id}" { rec.id.as_str() } else { a }).collect();
     let (code, out, err) = engine(ctx, &argv, text)?;
-    let seq = serde_json::from_str::<Value>(out.trim()).ok().and_then(|v| v.get("seq").and_then(Value::as_u64));
-    let Some(seq) = seq.filter(|_| code == 0) else {
+    let mut mail = serde_json::from_str::<Value>(out.trim()).unwrap_or_default();
+    let Some(seq) = mail.get("seq").and_then(Value::as_u64).filter(|_| code == 0) else {
         let why: String = format!("{}{}", out.trim(), err.trim()).chars().take(defaults::num("cm.error_chars") as usize).collect();
         return Err(fail("cm.msg_mesh", &[("error", &why)]));
     };
-    let max = defaults::num("cm.message_max_chars") as usize;
-    let mut file = None;
-    let body = if text.chars().count() > max {
-        let dir = cm::records_dir(ctx.home()).join(&rec.id);
-        let path = dir.join(defaults::render("cm.message_file", &[("seq", &seq)]));
-        std::fs::create_dir_all(&dir).and_then(|()| crate::atomic::write(&path, text)).map_err(|e| fail("cm.msg_io", &[("error", &e)]))?;
-        file = Some(path.to_string_lossy().into_owned());
-        let head: String = text.chars().take(defaults::num("cm.summary_chars") as usize).collect();
-        defaults::render("cm.msg_long", &[("head", &head), ("chars", &text.chars().count()), ("path", &path.display())])
-    } else {
-        text.to_string()
-    };
-    let from = spawner(ctx).unwrap_or_else(|| defaults::text("cm.from_primary").to_string());
-    type_text(ctx, &handle, &defaults::render("cm.msg_header", &[("seq", &seq), ("from", &from), ("body", &body)]))?;
     rec.seq = seq;
     save(ctx, rec)?;
-    Ok((seq, file))
+    mail["worker"] = json!(rec.id);
+    mail["typed"] = json!(false);
+    Ok(mail)
 }
 
 /// The live worker record named `id`.
@@ -387,68 +411,65 @@ pub fn worker(home: &Path, id: &str) -> Option<cm::Record> {
     cm::read(home, id).filter(|r| cm::live(home, r, crate::health::now_ms()))
 }
 
-/// `agents send <worker>`: the message typed into the worker's terminal.
+/// `agents send <worker>`: deliver the message through agent mail.
 pub fn send(id: &str, text: &str) -> Result<Value, String> {
     let why = |e: Failed| e.1;
     let ctx = Ctx::current().map_err(why)?;
     let mut rec = worker(ctx.home(), id).ok_or_else(|| defaults::render("cm.msg_not_a_worker", &[("id", &id)]))?;
-    let (seq, file) = deliver(&ctx, &mut rec, text).map_err(why)?;
-    Ok(json!({"worker": id, "seq": seq, "typed": true, "file": file}))
+    deliver(&ctx, &mut rec, text).map_err(why)
 }
 
-/// The pids of the processes still running the worker's session.
-fn session_pids(session_uuid: &str) -> Vec<i64> {
+/// Require a current checkout instance, terminal and live Claude process. A recycled handle is insufficient.
+fn verify_target(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
+    if rec.process.is_none() {
+        return Err(refuse("cm.msg_binding", &[("id", &rec.id)]));
+    }
+    let h = ctx.orca()?;
+    let table = Table::current();
     let runner = System::configured();
-    crate::dssup::kill::session_pids(&runner, session_uuid)
+    let lookup = op::lookup_in(&h, &table, Some(&rec.cwd), &runner, &FileSink);
+    let key = defaults::list("cm.identity_fields")
+        .iter()
+        .find_map(|f| lookup("self.workspace", f).and_then(|v| v.as_str().map(str::to_owned)).filter(|s| !s.trim().is_empty()));
+    if key.is_none_or(|k| crate::harness::load::sha256_hex(k.as_bytes()) != rec.id)
+        || !op::lookup_rows(&h, &table, "terminal.list", None, &runner, &FileSink).is_some_and(|rows| crate::meshw::cm_proof::bound(rec, &rows))
+    {
+        return Err(refuse("cm.msg_binding", &[("id", &rec.id)]));
+    }
+    Ok(())
 }
 
-/// `agents stop <id>`: explicit only. The owner's run closes the terminal and confirms the process is gone; an agent's run
-/// asks the worker to finish, because closing a terminal is the owner's action (the safety table decides that, not this).
+/// The agent branch returns before the owner-only operation can be constructed.
 fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
-    let mut rec =
-        cm::read(ctx.home(), id).filter(|r| r.state != defaults::text("cm.state_closed")).ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
+    let mut rec = worker(ctx.home(), id).ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
     let owner = crate::bootstrap::owner_call();
+    verify_target(ctx, &rec)?;
+    if !owner {
+        let mail = deliver(ctx, &mut rec, defaults::text("cm.msg_stop_request"))?;
+        rec.state = defaults::text("cm.state_stopping").to_string();
+        save(ctx, &rec)?;
+        return Ok(json!({"id": id, "state": rec.state, "terminal_closed": false, "stop_request_seq": mail["seq"], "mail": mail,
+                         "detail": defaults::render("cm.msg_needs_owner", &[("id", &id)])}));
+    }
+    let handle = rec.handle.as_deref().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &id)]))?;
+    ctx.op("terminal.close", &[("id", handle)], &[], Caller::Owner, &ctx.cwd)?;
     rec.state = defaults::text("cm.state_stopping").to_string();
     save(ctx, &rec)?;
-    let caller = if owner { Caller::Owner } else { Caller::Agent };
-    let handle = rec.handle.clone().unwrap_or_default();
-    let closed = if handle.is_empty() {
-        Err((true, defaults::render("cm.msg_no_terminal", &[("id", &id)])))
-    } else {
-        ctx.op("terminal.close", &[("id", &handle)], &[], caller, &ctx.cwd)
-    };
-    match closed {
-        Ok(_) => {
-            let deadline = crate::health::now_ms().saturating_add(defaults::num("cm.stop_confirm_ms"));
-            let mut left = session_pids(&rec.session_uuid);
-            while !left.is_empty() && crate::health::now_ms() < deadline {
-                std::thread::sleep(Duration::from_millis(defaults::num("cm.poll_ms")));
-                left = session_pids(&rec.session_uuid);
-            }
-            if !left.is_empty() {
-                return Ok(
-                    json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": left, "detail": defaults::text("cm.msg_still_running")}),
-                );
-            }
+    let deadline = crate::health::now_ms().saturating_add(defaults::num("cm.stop_confirm_ms"));
+    let runner = System::configured();
+    loop {
+        let left = crate::dssup::kill::try_session_pids(&runner, &rec.session_uuid);
+        if left.as_ref().is_some_and(Vec::is_empty) {
             rec.state = defaults::text("cm.state_closed").to_string();
             save(ctx, &rec)?;
-            Ok(
+            return Ok(
                 json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": [], "detail": defaults::render("cm.msg_stopped", &[("path", &rec.cwd)])}),
-            )
+            );
         }
-        // the owner's own close failed: that error is the answer, not a request to the owner
-        Err(failed) if owner => Err(failed),
-        // not the owner: the worker is asked to finish, and the caller is told what only the owner can do
-        Err((_, why)) => {
-            let asked = deliver(ctx, &mut rec, defaults::text("cm.msg_stop_request"));
-            let (seq, detail) = match asked {
-                Ok((seq, _)) => (Some(seq), defaults::render("cm.msg_needs_owner", &[("id", &id), ("why", &why)])),
-                Err((_, e)) => (None, defaults::render("cm.msg_needs_owner", &[("id", &id), ("why", &format!("{why}; {e}"))])),
-            };
-            Ok(
-                json!({"id": id, "state": rec.state, "terminal_closed": false, "still_running": session_pids(&rec.session_uuid), "stop_request_seq": seq, "detail": detail}),
-            )
+        if crate::health::now_ms() >= deadline {
+            return Ok(json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": left, "detail": defaults::text("cm.msg_unconfirmed")}));
         }
+        std::thread::sleep(Duration::from_millis(defaults::num("cm.poll_ms")));
     }
 }
 

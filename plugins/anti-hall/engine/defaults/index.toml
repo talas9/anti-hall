@@ -141,5 +141,6 @@ files = [
     "harness.toml",
     "harness_ops.toml",
     "cm_workers.toml",
+    "cm_proof.toml",
 ]
 extra_dir = "hooks.d"

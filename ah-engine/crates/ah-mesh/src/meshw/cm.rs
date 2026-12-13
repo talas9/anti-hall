@@ -7,14 +7,24 @@
 //! and passed as `--session-id`, so the PID-safe kill path (`dssup::kill`) can match the process later.
 use crate::defaults;
 use crate::meshw::ident::{self, Env};
-use crate::meshw::idlock;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+
+/// The initial Claude process generation bound to the engine-created terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Process {
+    /// Operating-system process id.
+    pub pid: u32,
+    /// Operating-system process start identity, stable only for this generation.
+    pub start: u64,
+}
 
 /// One Code Mode worker, as stored in its record file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
-    /// The worker's mesh id (`cm-<hex>`).
+    /// The worker's mesh id (the lowercase SHA-256 of its workspace identity).
     pub id: String,
     /// The adapter host that drives the worker (`claude` or `codex`).
     pub host: String,
@@ -37,49 +47,73 @@ pub struct Record {
     pub caps: Vec<String>,
     /// The UUID minted at spawn and passed as `--session-id`, so the kill path can match the process.
     pub session_uuid: String,
+    /// Initial process generation, set once after the terminal launches.
+    #[serde(default)]
+    pub process: Option<Process>,
     /// The mesh id of the session that spawned the worker: where it replies.
     #[serde(default)]
     pub parent: Option<String>,
-    /// The sequence number of the last message typed into the worker.
+    /// The sequence number of the last message mailed to the worker.
     #[serde(default)]
     pub seq: u64,
 }
 
-/// `<home>/.anti-hall/<cm.state_dir>`.
+/// Whether an id has the canonical shape emitted by the worker launcher.
+pub fn valid_id(id: &str) -> bool {
+    let Some(pattern) = defaults::shipped("cm.id_re").as_str() else { return false };
+    regex::Regex::new(pattern).is_ok_and(|re| re.is_match(id))
+}
+
+/// `<home>/.anti-hall/<cm.state_dir>`; both components come from shipped defaults.
 pub fn records_dir(home: &Path) -> PathBuf {
-    home.join(defaults::text("mesh_write.dir_anti_hall")).join(defaults::text("cm.state_dir"))
+    home.join(defaults::shipped("mesh_write.dir_anti_hall").as_str().unwrap_or_default()).join(defaults::shipped("cm.state_dir").as_str().unwrap_or_default())
 }
 
-/// The record file of worker `id`.
-pub fn record_path(home: &Path, id: &str) -> PathBuf {
-    records_dir(home).join(format!("{id}{}", defaults::text("mesh_write.json_suffix")))
+fn real_dirs(home: &Path, dir: &Path) -> bool {
+    let Ok(tail) = dir.strip_prefix(home) else { return false };
+    let mut path = home.to_path_buf();
+    tail.components().all(|part| {
+        path.push(part);
+        std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir())
+    })
 }
 
-/// Every worker record under `home`, in unspecified order; a file that does not parse is skipped (fail-open, as the other
-/// record readers do).
+/// The record file of a validated worker id. Invalid ids never become paths.
+pub fn record_path(home: &Path, id: &str) -> Option<PathBuf> {
+    valid_id(id).then(|| records_dir(home).join(format!("{id}{}", defaults::shipped("mesh_write.json_suffix").as_str().unwrap_or_default())))
+}
+
+/// Every valid worker record under `home`; malformed names, symlinks and mismatched records are skipped.
 pub fn read_all(home: &Path) -> Vec<Record> {
-    let mut out = Vec::new();
-    let suffix = defaults::text("mesh_write.json_suffix");
-    let Ok(rd) = std::fs::read_dir(records_dir(home)) else { return out };
-    for e in rd.flatten() {
-        let name = e.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if !name.ends_with(suffix) {
-            continue;
-        }
-        if let Ok(txt) = std::fs::read_to_string(e.path())
-            && let Ok(r) = serde_json::from_str::<Record>(&txt)
-        {
-            out.push(r);
-        }
+    let dir = records_dir(home);
+    if !real_dirs(home, &dir) {
+        return vec![];
     }
-    out
+    let suffix = defaults::shipped("mesh_write.json_suffix").as_str().unwrap_or_default();
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            read(home, name.to_str()?.strip_suffix(suffix)?)
+        })
+        .collect()
 }
 
-/// The one record with this id, or `None`.
+/// The one record with this id, or `None`. Never follows a record symlink.
 pub fn read(home: &Path, id: &str) -> Option<Record> {
-    let txt = std::fs::read_to_string(record_path(home, id)).ok()?;
-    serde_json::from_str::<Record>(&txt).ok()
+    let path = record_path(home, id)?;
+    if !real_dirs(home, path.parent()?) {
+        return None;
+    }
+    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.uid() != std::fs::metadata(home).ok()?.uid() || metadata.nlink() != 1 {
+        return None;
+    }
+    let mut txt = String::new();
+    file.read_to_string(&mut txt).ok()?;
+    let rec: Record = serde_json::from_str(&txt).ok()?;
+    (rec.id == id && rec.adapter == defaults::text("cm.adapter") && rec.host == defaults::text("cm.host")).then_some(rec)
 }
 
 /// Proof that the spawn that is writing a record made the checkout itself: what the host answered, and when the spawn asked.
@@ -92,9 +126,16 @@ pub struct Created {
 }
 
 fn put(home: &Path, rec: &Record) -> std::io::Result<()> {
-    std::fs::create_dir_all(records_dir(home))?;
+    let path = record_path(home, &rec.id).ok_or_else(|| refused("cm.msg_record_missing", rec))?;
+    let dir = records_dir(home);
+    let parent = dir.parent().ok_or_else(|| refused("cm.msg_record_missing", rec))?;
+    crate::limits::ensure_private_dir(parent).map_err(|e| std::io::Error::other(e.to_string()))?;
+    crate::limits::ensure_private_dir(&dir).map_err(|e| std::io::Error::other(e.to_string()))?;
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_file()) {
+        return Err(refused("cm.msg_record_missing", rec));
+    }
     let json = serde_json::to_string(rec).map_err(std::io::Error::other)?;
-    crate::atomic::write(record_path(home, &rec.id), &json).map_err(|e| std::io::Error::other(e.to_string()))
+    crate::atomic::write(path, &json).map_err(|e| std::io::Error::other(e.to_string()))
 }
 
 fn refused(key: &str, rec: &Record) -> std::io::Error {
@@ -104,7 +145,8 @@ fn refused(key: &str, rec: &Record) -> std::io::Error {
 /// Write the FIRST record of a worker. Refused (nothing is written) unless the path is the checkout this spawn just created:
 /// a record claims its path as a child, so a record on an existing checkout or on a Primary root would demote that session.
 pub fn create(home: &Path, env: &Env, rec: &Record, made: &Created) -> std::io::Result<()> {
-    if record_path(home, &rec.id).exists() {
+    let path = record_path(home, &rec.id).ok_or_else(|| refused("cm.msg_record_missing", rec))?;
+    if std::fs::symlink_metadata(path).is_ok() {
         return Err(refused("cm.msg_record_exists", rec));
     }
     let own = |p: &str| if p.starts_with('/') { ident::realpath(p) } else { None };
@@ -134,15 +176,40 @@ pub fn create(home: &Path, env: &Env, rec: &Record, made: &Created) -> std::io::
 /// Replace the record of a worker that already has one; its path never moves.
 pub fn update(home: &Path, rec: &Record) -> std::io::Result<()> {
     match read(home, &rec.id) {
-        Some(old) if old.cwd == rec.cwd => put(home, rec),
+        Some(old)
+            if old.cwd == rec.cwd
+                && old.session_uuid == rec.session_uuid
+                && old.created == rec.created
+                && old.adapter == rec.adapter
+                && old.host == rec.host
+                && old.parent == rec.parent
+                && (old.process.is_none() || old.process == rec.process)
+                && (old.handle.is_none() || old.handle == rec.handle) =>
+        {
+            put(home, rec)
+        }
         _ => Err(refused("cm.msg_record_missing", rec)),
     }
 }
 
 /// Unix milliseconds of the last proof of life of the worker's mesh heartbeat, when it wrote one.
 pub fn heartbeat_ms(home: &Path, id: &str) -> Option<u64> {
-    let p = idlock::devswarm_root(home).join(defaults::text("mesh_write.dir_heartbeats")).join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
-    let t = std::fs::metadata(p).and_then(|m| m.modified()).ok()?;
+    if !valid_id(id) {
+        return None;
+    }
+    let p = home
+        .join(defaults::shipped("mesh_write.dir_anti_hall").as_str().unwrap_or_default())
+        .join(defaults::shipped("mesh_write.dir_devswarm").as_str().unwrap_or_default())
+        .join(defaults::shipped("mesh_write.dir_heartbeats").as_str().unwrap_or_default())
+        .join(format!("{id}{}", defaults::shipped("mesh_write.json_suffix").as_str().unwrap_or_default()));
+    if !real_dirs(home, p.parent()?) {
+        return None;
+    }
+    let m = std::fs::symlink_metadata(p).ok()?;
+    if !m.file_type().is_file() {
+        return None;
+    }
+    let t = m.modified().ok()?;
     Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
@@ -235,6 +302,7 @@ mod tests {
                 task_sha: None,
                 caps: vec![],
                 session_uuid: "00000000-0000-0000-0000-000000000000".into(),
+                process: None,
                 parent: None,
                 seq: 0,
             },
@@ -247,10 +315,13 @@ mod tests {
     #[test]
     fn a_worker_without_the_hint_var_is_a_child_not_the_primary() {
         let f = fx("rank");
-        record(&f, "cm-aaaa", "spawned");
+        record(&f, "164053e4bc0d9fdda02d567dcd0d47e15f622fc9254ba29b3df6b2a339b74468", "spawned");
         assert!(!f.env.contains_key(defaults::text("cm.env_worker")), "the hint var must be unset for this test");
         let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
-        assert_eq!((caller.identity.as_str(), caller.kind.as_str()), ("cm-aaaa", defaults::text("mesh_write.kind_child")));
+        assert_eq!(
+            (caller.identity.as_str(), caller.kind.as_str()),
+            ("164053e4bc0d9fdda02d567dcd0d47e15f622fc9254ba29b3df6b2a339b74468", defaults::text("mesh_write.kind_child"))
+        );
         assert!(!crate::meshw::wakepolicy::is_primary(&caller.identity), "a cm worker must not be a Primary id");
         assert_eq!(
             crate::meshw::senders::rank_of(Some(&caller.identity), None),
@@ -264,10 +335,10 @@ mod tests {
     #[test]
     fn the_inbox_identity_is_the_cm_id() {
         let f = fx("inbox");
-        record(&f, "cm-bbbb", "spawned");
+        record(&f, "891f943e7f8d87073a908aa2cc198a0b0a937f63d7f32f8735c7e16089526752", "spawned");
         let primary = ident::primary_workspace_id(&f.clone).unwrap();
         let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
-        assert_eq!(caller.identity, "cm-bbbb");
+        assert_eq!(caller.identity, "891f943e7f8d87073a908aa2cc198a0b0a937f63d7f32f8735c7e16089526752");
         assert_ne!(caller.identity, primary, "the worker must not read the Primary's inbox");
         // the alias the worker records maps its own clone label to its cm id
         assert_eq!(caller.mesh_id.as_deref(), Some(primary.as_str()));
@@ -281,7 +352,7 @@ mod tests {
         let before = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
         assert_eq!((before.identity.as_str(), before.kind.as_str()), (primary.as_str(), defaults::text("mesh_write.kind_resolved")));
         // a CLOSED record no longer claims the clone path
-        record(&f, "cm-cccc", defaults::text("cm.state_closed"));
+        record(&f, "a656a7fccbb14446153bdf2a54ac83d8d849f8ae8cf8eed9d18a179d6f6b2b7c", defaults::text("cm.state_closed"));
         let after = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
         assert_eq!(after.identity, primary, "a closed record must not steal the Primary's identity");
         // a stale OPEN record whose clone was torn down (cwd no longer exists) must not match this caller, and must not make
@@ -289,7 +360,7 @@ mod tests {
         put(
             &f.home,
             &Record {
-                id: "cm-dddd".into(),
+                id: "149e08c2164a3ab071ae6da2d8250beb7cdb319afd2a3b7cc287436181496fc6".into(),
                 host: "claude".into(),
                 cwd: f.home.join("gone").to_string_lossy().into_owned(),
                 handle: None,
@@ -299,6 +370,7 @@ mod tests {
                 task_sha: None,
                 caps: vec![],
                 session_uuid: "00000000-0000-0000-0000-000000000000".into(),
+                process: None,
                 parent: None,
                 seq: 0,
             },
@@ -322,6 +394,7 @@ mod tests {
                 task_sha: None,
                 caps: vec![],
                 session_uuid: "00000000-0000-0000-0000-000000000000".into(),
+                process: None,
                 parent: None,
                 seq: 0,
             },
@@ -337,7 +410,7 @@ mod tests {
         let primary = ident::primary_workspace_id(&f.clone).unwrap();
         let sub = std::path::Path::new(&f.clone).join(".scratch").join("w1");
         std::fs::create_dir_all(&sub).unwrap();
-        record_at(&f, "cm-eeee", &sub.to_string_lossy());
+        record_at(&f, "6694884bd9da8c209418702f8e012bb804d953ed7a67e93b016e71386c3776cb", &sub.to_string_lossy());
         let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
         assert_eq!((caller.identity.as_str(), caller.kind.as_str()), (primary.as_str(), defaults::text("mesh_write.kind_resolved")));
     }
@@ -352,7 +425,7 @@ mod tests {
         let up = "../".repeat(here.components().count() - 1);
         let relative = format!("{up}{}", f.clone.trim_start_matches('/'));
         assert!(std::path::Path::new(&relative).join(".git").is_dir(), "the relative path must resolve from the process cwd: {relative}");
-        record_at(&f, "cm-ffff", &relative);
+        record_at(&f, "f0e83b55307dcacf5e3f5cab1882e0852b5ee1a40adf4318ec9f6dab2ed30bea", &relative);
         let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
         assert_eq!(caller.identity, primary);
     }
@@ -363,18 +436,18 @@ mod tests {
     fn two_records_on_one_clone_need_the_hint() {
         let f = fx("ambig");
         let primary = ident::primary_workspace_id(&f.clone).unwrap();
-        record(&f, "cm-1111", "spawned");
-        record(&f, "cm-2222", "spawned");
+        record(&f, "4f8aa6db645b091000f7a929b329cb9a4d5edd1680b765c9fd7b21c3ce3fca54", "spawned");
+        record(&f, "412c13fea27b4d5362f83a7accbf76d383fa69f785bd51ae0c770ea903d6275d", "spawned");
         let none = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
         assert_eq!(none.identity, primary, "ambiguous without a hint: refuse to match");
         let key = defaults::text("cm.env_worker").to_string();
-        for want in ["cm-1111", "cm-2222"] {
+        for want in ["4f8aa6db645b091000f7a929b329cb9a4d5edd1680b765c9fd7b21c3ce3fca54", "412c13fea27b4d5362f83a7accbf76d383fa69f785bd51ae0c770ea903d6275d"] {
             let mut env = f.env.clone();
             env.insert(key.clone(), want.to_string());
             assert_eq!(ident::caller_identity_for(&env, &f.clone, &f.home).unwrap().identity, want);
         }
         let mut env = f.env.clone();
-        env.insert(key, "cm-9999".to_string());
+        env.insert(key, "340d1f29063c6a0fd9fc8e638d464427b7d997e942495c449874c446243927a4".to_string());
         assert_eq!(ident::caller_identity_for(&env, &f.clone, &f.home).unwrap().identity, primary, "a hint naming no match stays ambiguous");
     }
 
@@ -384,10 +457,10 @@ mod tests {
         let f = fx("symlink");
         let link = f.home.join("link");
         std::os::unix::fs::symlink(&f.clone, &link).unwrap();
-        record_at(&f, "cm-5555", &link.to_string_lossy());
+        record_at(&f, "8441a04cf92b1b466722e5bd312590824348ecdd9440a7cff4c0286bbe4a1e19", &link.to_string_lossy());
         assert_ne!(link.to_string_lossy(), f.clone, "the record path is the non-canonical form");
         let caller = ident::caller_identity_for(&f.env, &f.clone, &f.home).unwrap();
-        assert_eq!(caller.identity, "cm-5555");
+        assert_eq!(caller.identity, "8441a04cf92b1b466722e5bd312590824348ecdd9440a7cff4c0286bbe4a1e19");
     }
 
     /// The writer records only a linked checkout its own spawn just made: not the Primary root, not an older checkout, not a
@@ -411,25 +484,98 @@ mod tests {
             task_sha: None,
             caps: vec![],
             session_uuid: "u".into(),
+            process: None,
             parent: None,
             seq: 0,
         };
         let made = |path: &str, since_ms| Created { path: path.into(), since_ms };
-        assert!(create(&f.home, &f.env, &rec("a", &f.clone), &made(&f.clone, 0)).is_err(), "the Primary root");
-        assert!(create(&f.home, &f.env, &rec("b", &wt), &made(&f.clone, since)).is_err(), "not the path the host reported");
+        assert!(
+            create(&f.home, &f.env, &rec("ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb", &f.clone), &made(&f.clone, 0)).is_err(),
+            "the Primary root"
+        );
+        assert!(
+            create(&f.home, &f.env, &rec("3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d", &wt), &made(&f.clone, since)).is_err(),
+            "not the path the host reported"
+        );
         let later = since + defaults::num("cm.create_skew_ms") + 60_000;
-        assert!(create(&f.home, &f.env, &rec("c", &wt), &made(&wt, later)).is_err(), "a checkout older than this spawn");
+        assert!(
+            create(&f.home, &f.env, &rec("2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6", &wt), &made(&wt, later)).is_err(),
+            "a checkout older than this spawn"
+        );
         assert!(read_all(&f.home).is_empty(), "a refusal writes nothing");
-        create(&f.home, &f.env, &rec("d", &wt), &made(&wt, since)).expect("the checkout this spawn made");
-        assert!(create(&f.home, &f.env, &rec("e", &wt), &made(&wt, since)).is_err(), "a second live record on one checkout");
+        create(&f.home, &f.env, &rec("18ac3e7343f016890c510e93f935261169d9e3f565436429830faf0934f4f8e4", &wt), &made(&wt, since))
+            .expect("the checkout this spawn made");
+        assert!(
+            create(&f.home, &f.env, &rec("3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea", &wt), &made(&wt, since)).is_err(),
+            "a second live record on one checkout"
+        );
+    }
+
+    #[test]
+    fn malformed_ids_never_become_paths() {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-cm-invalid-{}", std::process::id()));
+        for id in ["", ".", "..", "../outside", "/absolute", "not-a-hash", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"] {
+            assert!(record_path(&home, id).is_none(), "{id:?}");
+            assert!(read(&home, id).is_none());
+            assert!(heartbeat_ms(&home, id).is_none());
+        }
+    }
+
+    #[test]
+    fn filename_mismatch_and_symlinks_are_rejected() {
+        let f = fx("unsafe-record");
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        record(&f, id, "spawned");
+        let source = record_path(&f.home, id).unwrap();
+        let wrong = record_path(&f.home, other).unwrap();
+        std::fs::copy(&source, &wrong).unwrap();
+        assert!(read(&f.home, other).is_none(), "record id must match filename");
+        assert_eq!(read_all(&f.home).len(), 1);
+        let link_id = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+        std::os::unix::fs::symlink(&source, record_path(&f.home, link_id).unwrap()).unwrap();
+        assert!(read(&f.home, link_id).is_none());
+        assert_eq!(read_all(&f.home).len(), 1);
+        let linked_home = f.home.join("linked-home");
+        std::fs::create_dir_all(&linked_home).unwrap();
+        std::os::unix::fs::symlink(records_dir(&f.home).parent().unwrap(), linked_home.join(defaults::text("mesh_write.dir_anti_hall"))).unwrap();
+        assert!(read(&linked_home, id).is_none(), "record directory ancestor must not be a symlink");
+        assert!(read_all(&linked_home).is_empty());
+    }
+
+    #[test]
+    fn record_update_cannot_rebind_session_terminal_or_checkout() {
+        let f = fx("immutable-record");
+        let id = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+        record(&f, id, "spawned");
+        let old = read(&f.home, id).unwrap();
+        let mut changed = old.clone();
+        changed.session_uuid.push('x');
+        assert!(update(&f.home, &changed).is_err());
+        changed = old.clone();
+        changed.cwd.push('x');
+        assert!(update(&f.home, &changed).is_err());
+        changed = old;
+        changed.handle = Some("first".into());
+        update(&f.home, &changed).unwrap();
+        changed.handle = Some("reused".into());
+        assert!(update(&f.home, &changed).is_err());
+        changed.handle = Some("first".into());
+        changed.process = Some(Process { pid: 42, start: 7 });
+        update(&f.home, &changed).unwrap();
+        changed.process = Some(Process { pid: 42, start: 8 });
+        assert!(update(&f.home, &changed).is_err());
+        changed.process = None;
+        assert!(update(&f.home, &changed).is_err());
     }
 
     /// An old record with no recent heartbeat expires and stops claiming its path.
     #[test]
     fn a_record_expires_unless_it_heartbeats() {
         let f = fx("expiry");
-        record(&f, "cm-6666", "spawned");
-        let r = read(&f.home, "cm-6666").unwrap();
+        record(&f, "8893b3dc5d912c4277a8557614a4d6abfa781ac83a953460f5f9b63293b005ee", "spawned");
+        let r = read(&f.home, "8893b3dc5d912c4277a8557614a4d6abfa781ac83a953460f5f9b63293b005ee").unwrap();
         let ttl = defaults::num("cm.record_ttl_ms");
         assert!(live(&f.home, &r, r.created + ttl));
         assert!(!live(&f.home, &r, r.created + ttl + 1), "no heartbeat: expired");

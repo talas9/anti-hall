@@ -75,8 +75,8 @@ impl Table {
         if !defaults::has("harness_ops.ops") {
             return Table::default();
         }
-        let ops = serde_json::from_value(defaults::raw("harness_ops.ops").to_json()).unwrap_or_default();
-        Table { ops, deny: defaults::list("harness_ops.deny_argv").into_iter().map(str::to_string).collect() }
+        let ops = serde_json::from_value(defaults::shipped("harness_ops.ops").to_json()).unwrap_or_default();
+        Table { ops, deny: defaults::shipped("harness_ops.deny_argv").strings().into_iter().map(str::to_string).collect() }
     }
 
     /// The row of `op`.

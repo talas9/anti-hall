@@ -1987,7 +1987,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `config.debounce_ms` | `300` | `AH_ENGINE_CONFIG_DEBOUNCE_MS` | ms | A change must stay unchanged this long before it is loaded, so a half-written or rapidly edited file is read once. |
 | `config.false_tokens` | `0, off, false, no` |  |  | Words a settings.json boolean may be written as to mean false . |
-| `config.locked` | `15 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) and the command registry (its read-only flags feed the role gate). config.toml naming one is invalid; settings.json naming one is ignored. |
+| `config.locked` | `34 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) the command registry (its read-only flags feed the role gate), and Code Mode launch, identity and harness safety policy. config.toml naming one is invalid; settings.json naming one is ignored. |
 | `config.restart_only` | `11 items` |  |  | Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start. |
 | `config.retired_keys` | `devswarm_role.engine_cli, devswarm_role.engine_watcher` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
 | `config.settings_file` | `settings.json` |  |  | Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read). |
@@ -17419,30 +17419,27 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.flag_model` | `--model` |  |  | Flag choosing the worker's model. |
 | `cm.flag_name` | `--name` |  |  | Flag naming the worker. |
 | `cm.flag_task_file` | `--task-file` |  |  | Flag naming a file holding the first task. |
-| `cm.from_primary` | `primary` |  |  | The sender word of a message from the Primary. |
 | `cm.gate_agent_type` | `code-mode-worker` |  |  | The agent type in the gate payload. |
 | `cm.gate_argv` | `check, swarm-guard` |  |  | The command that runs the Agent spawn gates (memory, usage, rate) on a payload from stdin. |
 | `cm.gate_tool` | `Agent` |  |  | The tool name in the gate payload. |
 | `cm.git_entry` | `.git` |  |  | The entry at a checkout root whose modification time dates the checkout. |
 | `cm.host` | `claude` |  |  | The CLI a worker runs. |
-| `cm.identity_fields` | `identity.key, instanceId` |  |  | Fields of the host's workspace record that identify one checkout instance, first match wins (the mesh id is its sha256). |
+| `cm.id_re` | `\A[a-f0-9]{64}\z` |  |  | Canonical worker id: lowercase SHA-256 of the workspace instance identity. Shipped validation only. |
+| `cm.identity_fields` | `identity.key, instanceId, id` |  |  | Fields of the host's workspace record that identify one checkout instance, first match wins (the mesh id is its sha256). |
 | `cm.max_workers` | `3` |  |  | The most Code Mode workers with a live record at once. |
 | `cm.mesh_register_argv` | `7 items` |  |  | The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}. |
 | `cm.mesh_send_argv` | `mesh, send, --to, {id}, --message-stdin` |  |  | The command that records a message to a worker on the message store, body on stdin. {id} is the worker. |
-| `cm.message_file` | `msg-{seq}.txt` |  |  | The file of a long message, under the worker's directory. {seq}. |
-| `cm.message_max_chars` | `2000` |  |  | A longer message is typed as a short head and the path of a file holding all of it. |
 | `cm.msg_bad_word` | `{what} {value} has characters that may not go into a worker's command line` |  |  | A --name or --model value that may not be used. {what}, {value}. |
+| `cm.msg_binding` | `Cannot verify the current Claude session and terminal for worker {id}. No act...` |  |  | The engine could not verify the session, terminal and checkout. {id}. |
 | `cm.msg_busy` | `another worker spawn is running; retry when it ends` |  |  | Refusal while another spawn holds the lock. |
 | `cm.msg_cap` | `{n} Code Mode workers are already live (cm.max_workers {max}); stop one first` |  |  | Refusal at the worker cap. {n}, {max}. |
 | `cm.msg_gate` | `refused by the spawn gates: {why}` |  |  | Refusal by the Agent spawn gates. {why}. |
-| `cm.msg_header` | `[anti-hall msg #{seq} from {from}] {body}` |  |  | A message as typed into the worker. {seq}, {from}, {body}. |
 | `cm.msg_host_down` | `Orca is not running or its runtime cannot be reached; start Orca and retry` |  |  | Refusal when Orca does not answer as running. |
 | `cm.msg_host_error` | `orca {op} failed: {error}` |  |  | A failed Orca call. {op}, {error}. |
 | `cm.msg_io` | `failed: {error}` |  |  | A file or process error. {error}. |
 | `cm.msg_left_behind` | `the worker did not start: {error}. Its checkout is left at {path}; nothing wa...` |  |  | A failure after the checkout was created. {path}, {error}. |
-| `cm.msg_long` | `{head} ... [{chars} characters; read the whole message in {path}]` |  |  | The typed form of a long message. {head}, {chars}, {path}. |
-| `cm.msg_mesh` | `the message was not recorded, so it was not typed: {error}` |  |  | The message store refused the message. {error}. |
-| `cm.msg_needs_owner` | `worker {id} was asked to finish. Closing its tab needs the owner: run `ah-eng...` |  |  | A stop that could not close the terminal. {id}, {why}. |
+| `cm.msg_mesh` | `mail delivery failed: {error}` |  |  | The message store refused the message. {error}. |
+| `cm.msg_needs_owner` | `worker {id} was asked to finish. Closing its tab needs the owner: run `ah-eng...` |  |  | A stop request that requires the owner to close the terminal. {id}. |
 | `cm.msg_no_ack` | `started and instructed, but no heartbeat from the worker yet; check the worke...` |  |  | No heartbeat from the worker in time. |
 | `cm.msg_no_banner` | `started, but the Code Mode banner was not seen; check the worker's tab before...` |  |  | No Code Mode banner on the worker's screen. |
 | `cm.msg_no_field` | `orca {op} answered without {field}` |  |  | An Orca answer lacking a field. {op}, {field}. |
@@ -17458,13 +17455,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_record_not_created` | `{path} is not a checkout this spawn created; no worker record was written` |  |  | Refusal of the record writer. {id}, {path}. |
 | `cm.msg_record_not_root` | `{path} is not the root of a checkout; no worker record was written` |  |  | Refusal of the record writer. {id}, {path}. |
 | `cm.msg_record_primary` | `{path} is a Primary checkout; a worker record there would turn the Primary in...` |  |  | Refusal of the record writer. {id}, {path}. |
-| `cm.msg_role` | `You are Code Mode worker {id}, started by anti-hall, working only in this che...` |  |  | The worker's instructions, typed at start and repeated at every session start. {id}, {reply}. |
+| `cm.msg_role` | `You are Code Mode worker {id}, started by anti-hall, working only in this che...` |  |  | The worker's SessionStart instructions. {id}, {reply}. |
 | `cm.msg_spawn_usage` | `usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF]...` |  |  | Usage of `agents spawn`. |
 | `cm.msg_started` | `started and acknowledged` |  |  | A worker that acknowledged. |
-| `cm.msg_still_running` | `the terminal is closed but the worker's process is still running; nothing was...` |  |  | The terminal closed and the process remained. |
 | `cm.msg_stop_request` | `Stop request: finish your current step, commit your work, answer with what yo...` |  |  | The message that asks a worker to finish. |
 | `cm.msg_stop_usage` | `usage: ah-engine agents stop <worker id>` |  |  | Usage of `agents stop`. |
 | `cm.msg_stopped` | `the worker's terminal is closed and its process is gone; its checkout stays a...` |  |  | A stopped worker. {path}. |
+| `cm.msg_unconfirmed` | `The terminal closed. Process exit could not be confirmed.` |  |  | No proof that the worker process exited. |
 | `cm.msg_unknown_flag` | `unknown flag {flag}; see: ah-engine agents spawn --code-mode` |  |  | A flag `agents spawn` does not know. {flag}. |
 | `cm.msg_waiting_trust` | `waiting for trust: the owner must accept the folder-trust prompt in the worke...` |  |  | The worker waits at the folder-trust prompt. {handle}. |
 | `cm.name_prefix` | `cm-` |  |  | Prefix of a generated worker name. |
@@ -17484,10 +17481,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.state_waiting_trust` | `waiting-trust` |  |  | Worker state: Claude Code waits at its folder-trust prompt for the owner. |
 | `cm.status_true_fields` | `app.running, runtime.reachable` |  |  | Fields of the host status that must be true before a spawn. |
 | `cm.stop_confirm_ms` | `15000` |  |  | How long a stop waits for the worker's process to end after its terminal closed (milliseconds). |
-| `cm.summary_chars` | `300` |  |  | How much of a long message is typed. |
 | `cm.verb_spawn` | `spawn` |  |  | The `agents` subcommand that starts a worker. |
 | `cm.verb_stop` | `stop` |  |  | The `agents` subcommand that stops a worker. |
 | `cm.word_re` | `^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$` |  |  | The shape of a --name or --model value put into the worker's command line (no flag, no shell text). |
+
+### cm_proof.toml / cm_proof
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `cm_proof.claude_entry_re` | `(^\|/)claude$\|(^\|/)@anthropic-ai/claude-code/cli\.js$` |  |  | Exact Claude entrypoint names accepted in the first two operating-system argv fields. |
+| `cm_proof.session_flags` | `--session-id, --resume` |  |  | Claude launch flags whose following argument names the recorded launch session. |
+| `cm_proof.terminal_env` | `ORCA_TERMINAL_HANDLE` |  |  | Spawn environment field binding a Claude process to its Orca terminal. |
+| `cm_proof.uuid_re` | `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$` |  |  | Canonical Claude session UUID, also used after terminal clear. |
 
 ## Messages
 

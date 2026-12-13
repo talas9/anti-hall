@@ -150,8 +150,32 @@ pub fn candidates(procs: &[Proc]) -> Vec<Candidate> {
 /// The pids of the processes whose command line carries session `uuid`, on a fresh process table: how a stop confirms a
 /// Code Mode worker is gone (#T325). Read only.
 pub fn session_pids(runner: &dyn Runner, uuid: &str) -> Vec<i64> {
+    try_session_pids(runner, uuid).unwrap_or_default()
+}
+
+/// A fresh session-process enumeration. `None` means the table was unavailable, truncated, incomplete or malformed,
+/// and must never be interpreted as proof that the session has stopped.
+pub fn try_session_pids(runner: &dyn Runner, uuid: &str) -> Option<Vec<i64>> {
     let real = Real { runner, claude: PathBuf::new(), readiness_ms: 0 };
-    candidates(&parse_ps(&real.ps())).into_iter().filter(|c| c.uuid == uuid).map(|c| c.pid).collect()
+    let text = real.probe(
+        defaults::shipped("devswarm_sup.kill_ps_bin").as_str()?,
+        defaults::shipped("devswarm_sup.kill_ps_args").strings().into_iter().map(str::to_string).collect(),
+    )?;
+    let line = Regex::new(defaults::shipped("devswarm_sup.kill_ps_line_re").as_str()?).ok()?;
+    if text.trim().is_empty() || text.lines().filter(|l| !l.trim().is_empty()).any(|l| !line.is_match(l)) {
+        return None;
+    }
+    let claude = Regex::new(defaults::shipped("devswarm_sup.kill_claude_re").as_str()?).ok()?;
+    let session = Regex::new(defaults::shipped("devswarm_sup.kill_session_re").as_str()?).ok()?;
+    Some(
+        text.lines()
+            .filter_map(|l| {
+                let c = line.captures(l)?;
+                let cmd = c.get(3)?.as_str();
+                (claude.is_match(cmd) && session.captures(cmd)?.get(1)?.as_str() == uuid).then(|| c.get(1)?.as_str().parse().ok()).flatten()
+            })
+            .collect(),
+    )
 }
 
 /// `descendantsOf`: every process transitively parented by `root` (not `root` itself).
@@ -346,7 +370,7 @@ impl Real<'_> {
             cap_bytes: defaults::num("devswarm_sup.kill_ps_cap_bytes"),
             ..RunSpec::default()
         });
-        (r.ok && !r.truncated).then_some(r.stdout)
+        (r.ok && !r.truncated && !r.unterminated && !r.timed_out).then_some(r.stdout)
     }
 }
 
@@ -453,6 +477,31 @@ pub fn find_claude(path_var: Option<&str>, home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_or_partial_process_table_does_not_prove_a_session_stopped() {
+        use crate::dsact::runner::RunResult;
+        struct Fake(RunResult);
+        impl Runner for Fake {
+            fn run(&self, _: &RunSpec) -> RunResult {
+                self.0.clone()
+            }
+        }
+        defaults::init().unwrap();
+        let uuid = "01234567-0123-4123-8123-0123456789ab";
+        let complete = RunResult { ok: true, stdout: format!("42 1 claude --session-id {uuid}\n"), ..Default::default() };
+        assert_eq!(try_session_pids(&Fake(complete.clone()), uuid), Some(vec![42]));
+        assert_eq!(try_session_pids(&Fake(RunResult { ok: true, ..Default::default() }), uuid), Some(vec![]));
+        for failed in [
+            RunResult { ok: false, ..complete.clone() },
+            RunResult { truncated: true, ..complete.clone() },
+            RunResult { unterminated: true, ..complete.clone() },
+            RunResult { timed_out: true, ..complete.clone() },
+            RunResult { stdout: "unreadable process row".into(), ..complete.clone() },
+        ] {
+            assert_eq!(try_session_pids(&Fake(failed), uuid), None);
+        }
+    }
 
     #[test]
     fn lsof_output_is_read_as_the_first_name_line() {
