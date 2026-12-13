@@ -666,6 +666,8 @@ value = [
   { id = "phase-tracker", matcher = "Agent", timeout = 10, check = "phase-tracker" },
   { id = "model-routing-guard#2", matcher = "Task", timeout = 10, check = "model-routing" },
   { id = "swarm-guard#2", matcher = "Task", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-workflow", matcher = "Workflow", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-create", matcher = "Bash", timeout = 10, check = "swarm-guard" },
   { id = "phase-tracker#2", matcher = "Task", timeout = 10, check = "phase-tracker" },
   { id = "task-pair-guard", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
   { id = "orch-on-spawn", matcher = "Agent|Task|Workflow", timeout = 10, check = "orch-on-spawn" },

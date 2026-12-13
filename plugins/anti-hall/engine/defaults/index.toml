@@ -81,6 +81,7 @@ files = [
     "script.toml",
     "script_shared.toml",
     "mcp_reaper.toml",
+    "orca_usage.toml",
     "devswarm_rt.toml",
     "host_proc.toml",
     "task_tracker.toml",

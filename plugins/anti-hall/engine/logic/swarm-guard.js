@@ -1,4 +1,5 @@
-// check = "swarm-guard" (PreToolUse on Agent and Task; the anti fork bomb). Two gates in this order: critical memory pressure
+// check = "swarm-guard" (PreToolUse on Agent and Task; the anti fork bomb; also on Workflow and on Bash, where it judges only the weekly
+// usage stop and nothing else: see swgWeeklyBlock). Two gates in this order: critical memory pressure
 // (available memory under a few percent of the total blocks the spawn) and the spawn rate (the cap per rolling window, counted
 // in ~/.anti-hall/swarm-spawns.log under the lock file the Node hook shares). An allowed spawn is recorded, a blocked one is not
 // (a blocked retry must never extend the window) but is noted in the trip log, which the decision never reads. The shared-tree
@@ -332,6 +333,50 @@ function swgCapGate(p, home) {
   return null;
 }
 
+// The weekly stop (owner 2026-12-13): the block text when the weekly usage is at or above spawn_usage.weekly_stop_pct, else null. An
+// unknown figure (no source fresh enough) is null: it never blocks. Never called for a Codex host.
+function swgWeeklyBlock(p, home) {
+  if (!ah.settings.bool('spawn_usage.setting') || ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) return null;
+  var wk = swgWeeklyStop(home);
+  if (wk === null) return null;
+  ah.advisory('flagged', 'weekly_stop_block');
+  ah.metric('weekly_stop_blocks', ['tool', swgDescribe(p)]);
+  return text.message('block', ah.cfg('spawn_usage.guard_name'), {
+    what: text.render(ah.cfg('spawn_usage.msg_weekly_what'), { limit: wk.name, pct: Math.round(wk.pct), cap: ah.cfgNum('spawn_usage.weekly_stop_pct'), resets: swgResetText(wk) }),
+    why: ah.cfg('spawn_usage.msg_weekly_why'), instead: ah.cfg('spawn_usage.msg_weekly_instead'),
+  });
+}
+
+// A command word, lower-cased, its directory and script extension dropped.
+function swgWord(w) { return shellScan.basename(w).toLowerCase().replace(new RegExp(ah.cfg('spawn_usage.weekly_stop_script_ext_re')), ''); }
+
+// True when the shell command starts a workspace: a program of spawn_usage.weekly_stop_programs followed (anywhere after it) by one of
+// the word pairs of weekly_stop_create_sets, next to each other, and not for the exempt agent (that agent's own quota).
+function swgCreatesWorkspace(cmd) {
+  var readings = shellScan.readings(cmd), seen = 0, max = ah.cfgNum('spawn_usage.weekly_stop_max_commands');
+  var sets = ah.cfg('spawn_usage.weekly_stop_create_sets'), progs = ah.cfg('spawn_usage.weekly_stop_programs');
+  var flags = ah.cfg('spawn_usage.weekly_stop_agent_flags'), exempt = ah.cfg('spawn_usage.weekly_stop_exempt_agent');
+  for (var ri = 0; ri < readings.length && seen < max; ri++) {
+    var cmds = laneWaste.commandsAll(roles.heredocSplit(readings[ri]).text, 0);
+    for (var ci = 0; ci < cmds.length && seen < max; ci++, seen++) {
+      var w = cmds[ci].words;
+      if (w.length === 0 || progs.indexOf(swgWord(w[0])) < 0) continue;
+      var have = w.map(swgWord), hit = sets.some(function (pair) {
+        for (var i = 0; i + 1 < have.length; i++) if (have[i] === String(pair[0]).toLowerCase() && have[i + 1] === String(pair[1]).toLowerCase()) return true;
+        return false;
+      });
+      if (!hit) continue;
+      var forExempt = w.some(function (x, i) {
+        var lx = String(x).toLowerCase();
+        return flags.some(function (f) { return lx === f && i + 1 < w.length && String(w[i + 1]).toLowerCase() === exempt; })
+          || flags.some(function (f) { return f.indexOf('--') === 0 && lx === f + '=' + exempt; });
+      });
+      if (!forExempt) return true;
+    }
+  }
+  return false;
+}
+
 // A block reason, an advisory line to ride an allowed spawn ('' for none).
 function swgBudgetGates(p, home, codex) {
   var full = null, usageOn = ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'));
@@ -378,7 +423,21 @@ function decide(p) {
   if (p === null || typeof p !== 'object') p = {};
   var home = hookProc.home(p);
   if (home === null) { ah.unable('swarm-guard:no_home', 'abandoned'); return 'allow'; } // no home at all: no log to count in (Node's own fail-open)
-  if (!ah.path.isAbsolute(ah.env.get(ah.cfg('env.home')) || '')) ah.unable('swarm-guard:home_resolved'); // HOME unset or relative: the passwd/stand-in home is used
+  // The weekly stop (owner 2026-12-13) comes first and covers an agent (Agent, Task), a Workflow run and a workspace creation (a
+  // shell command that creates one). A Workflow run and a creation are not agent spawns: they take no part in the rate log, the cap
+  // reservations, the memory gate or the nested-spawn rule, only the weekly stop. Everything else a shell runs (commits, handovers,
+  // messages, ...) never gets past the first check. A Codex host is never judged by Claude's figure.
+  var toolName = typeof p.tool_name === 'string' ? p.tool_name : '', covered = ah.cfg('spawn_usage.weekly_stop_tools');
+  var isBash = toolName === ah.cfg('spawn_usage.weekly_stop_bash_tool'), isCodex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
+  if (isBash) {
+    var cmd0 = p.tool_input && typeof p.tool_input === 'object' && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
+    if (cmd0 === '' || isCodex || !swgCreatesWorkspace(cmd0)) return 'allow';
+  }
+  if (!isCodex && (isBash || toolName === '' || covered.indexOf(toolName) >= 0)) {
+    var wsb = swgWeeklyBlock(p, home);
+    if (wsb !== null) return swgBlock(wsb);
+  }
+  if (isBash || toolName === ah.cfg('spawn_usage.weekly_stop_workflow_tool')) return 'allow'; // not an agent spawn: nothing else here applies
   // nested spawn: a worker (subagent or teammate) starting agents of its own; independent of the swarm-guard switch
   if (!ah.settings.bool('nested_spawn.setting') && !ah.settings.skipped(ah.cfg('nested_spawn.guard_name')) && coordinator.subagentByPayload(p)) {
     ah.advisory('flagged', 'nested_spawn_block');

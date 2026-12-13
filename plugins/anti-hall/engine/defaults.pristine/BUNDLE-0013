@@ -182,7 +182,7 @@ doc = "Ladder state failures (the ladder takes no action on that call), by op: r
 value = { kind = "counter", unit = "failures", labels = ["op"] }
 |AH-END
 |AH-ENTRY-0
-omc_coexist.toml	26161	d119f3a622ff175c6ecb3c7171b02397c3b5169399b40d3ce7500ce0d934100f
+omc_coexist.toml	26630	6e5809d7c0454319484d1967d0fc56adc9cebefd609b6284020eca8e78a9d403
 # ---- Coexistence with OMC / OMX text and plugins (GH #981) ----
 # Instruction text of another orchestration layer (OMC for Claude, OMX for Codex) can stay in a user's global instructions after its
 # plugin is switched off, and keeps steering models: handovers written to its folder, blocking questions, its usage cache, its loops.
@@ -427,6 +427,10 @@ value = "statusline"
 [ctxbudget.usage_statusline_file]
 doc = "anti-hall's usage snapshot, relative to the home directory: the host's rate limits as the statusline last saw them, in the usage-cache shape ({timestamp, source, data: {fiveHourPercent, weeklyPercent, ...}})."
 value = ".anti-hall/usage-statusline.json"
+
+[ctxbudget.usage_orca_file]
+doc = "The usage snapshot the orca_usage job writes from Orca's own rate-limit figure, relative to the home directory, in the usage-cache shape ({timestamp (Orca's update time), source, data: {weeklyPercent, weeklyResetsAt}}). It is the fallback source of the usage readers, used when the statusline and OMC snapshots are stale or missing, and one figure of the weekly stop. It holds no 5-hour figure."
+value = ".anti-hall/usage-orca.json"
 
 [ctxbudget.usage_reader_conserve]
 doc = "metric.usage_snapshot_stale reader label of limit conservation."
@@ -3089,6 +3093,149 @@ value = "Node-to-engine migration: {native} native, {partial} partial, {node} no
 [opcli.migration_line]
 doc = "Migration report: one entry. Placeholders: {kind}, {name}, {status}, {why}."
 value = "  {status}  {kind}  {name}  {why}"
+|AH-END
+|AH-ENTRY-0
+orca_usage.toml	5817	c6031619e298679eeb5902907c1d17fb6756a02c589334bb43f3ea66d169aa49
+# ah-engine shipped defaults for the scheduled job `orca_usage`: it asks Orca for the account's own rate-limit figure and keeps
+# one usage snapshot file current (in the usage-cache shape the usage readers share). Format: see the header of engine.toml.
+#
+# The usage readers (`usage` in logic/lib/73-state.js) use the file when the statusline and OMC snapshots are stale or missing,
+# and the weekly stop (swarm-guard, spawn_usage.weekly_stop_pct) reads it as one of its figures. Orca's answer is read only when
+# it is whole: status ok, no error, a numeric percent in range, a numeric reset time and update time. Anything else writes nothing.
+
+[cmd.orca-usage]
+doc = "Refresh the Orca usage snapshot once: `run` asks `orca account list --json` (bounded by orca_usage.timeout_ms) and writes ctxbudget.usage_orca_file only for a whole, ok reading, stamped with Orca's own update time. The scheduled job `orca_usage` runs it every orca_usage.job_every_ms; a failing, hanging or odd Orca writes nothing and never touches the daemon."
+value = { args = "run", read_only = false, status = "implemented" }
+
+[job.orca_usage]
+doc = "Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging Orca is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0."
+value = { kind = "engine", action = "orca_usage", every_key = "orca_usage.job_every_ms", jitter_ms = 0, timeout_ms = 30000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+
+[orca_usage.job_every_ms]
+doc = "Interval of the orca_usage job; 0 turns it off."
+value = 60000
+env = "AH_ENGINE_ORCA_USAGE_MS"
+unit = "ms"
+
+[orca_usage.timeout_ms]
+doc = "Longest one Orca call may take; the call's process group is killed at the limit and nothing is written. Shorter than the job's own timeout."
+value = 15000
+env = "AH_ENGINE_ORCA_USAGE_TIMEOUT_MS"
+min = 100
+unit = "ms"
+
+[orca_usage.sub_run]
+doc = "The subcommand that makes one refresh."
+value = "run"
+
+[orca_usage.msg_usage]
+doc = "The usage line printed for an unknown subcommand."
+value = "usage: ah-engine orca-usage run"
+
+[orca_usage.what]
+doc = "The name of the Orca call in the process runner's failure log line."
+value = "orca account list"
+
+[env.orca_usage_bin]
+doc = "The environment variable of the job's own process that names the Orca program to run instead of the known locations (the test seam; the daemon's environment, never an agent's)."
+value = "AH_ENGINE_ORCA_USAGE_BIN"
+
+[orca_usage.bin_locations]
+doc = "Known locations of the Orca command line, the first executable file is used; none found, the bare name is looked up on the path."
+value = ["/Applications/Orca.app/Contents/Resources/bin/orca"]
+
+[orca_usage.bin_name]
+doc = "The bare name of the Orca command line, looked up on the path when no known location holds it."
+value = "orca"
+
+[orca_usage.argv]
+doc = "The arguments of the Orca call that lists the managed accounts with their rate limits."
+value = ["account", "list", "--json"]
+
+[orca_usage.provider_path]
+doc = "The object keys, from the top of Orca's JSON answer, that lead to the Claude account's rate-limit record."
+value = ["result", "rateLimits", "claude"]
+
+[orca_usage.status_key]
+doc = "The key of the rate-limit record that says whether Orca could read the figure."
+value = "status"
+
+[orca_usage.status_ok]
+doc = "The status word of a reading Orca could take; anything else is unknown."
+value = "ok"
+
+[orca_usage.error_key]
+doc = "The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown."
+value = "error"
+
+[orca_usage.window_key]
+doc = "The key of the weekly window inside the rate-limit record."
+value = "weekly"
+
+[orca_usage.pct_key]
+doc = "The key of the used percent inside the window."
+value = "usedPercent"
+
+[orca_usage.resets_key]
+doc = "The key of the reset time (epoch milliseconds) inside the window."
+value = "resetsAt"
+
+[orca_usage.updated_key]
+doc = "The key of the rate-limit record's own update time (epoch milliseconds): the snapshot is stamped with it, never with the time of the run."
+value = "updatedAt"
+
+[orca_usage.pct_max]
+doc = "The highest used percent taken as a reading; more is unknown."
+value = 100
+min = 1
+
+[orca_usage.out_pct_field]
+doc = "The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct)."
+value = "weeklyPercent"
+
+[orca_usage.out_resets_field]
+doc = "The snapshot field that holds the weekly reset time as an ISO time (the usage-cache field of spawn_usage.bucket_resets)."
+value = "weeklyResetsAt"
+
+[orca_usage.out_source]
+doc = "The `source` word of the snapshot file."
+value = "orca"
+
+[orca_usage.reason_json]
+doc = "The reason word: Orca's answer is not JSON."
+value = "not_json"
+
+[orca_usage.reason_missing]
+doc = "The reason word: the Claude rate-limit record or its weekly window is missing."
+value = "missing"
+
+[orca_usage.reason_status]
+doc = "The reason word: Orca's status is not ok."
+value = "status_not_ok"
+
+[orca_usage.reason_error]
+doc = "The reason word: Orca reports an error."
+value = "error_set"
+
+[orca_usage.reason_value]
+doc = "The reason word: the percent, reset time or update time is missing, not numeric or out of range."
+value = "bad_value"
+
+[orca_usage.reason_run]
+doc = "The reason word: Orca could not be run, failed, hung past the timeout or printed too much."
+value = "run_failed"
+
+[orca_usage.reason_no_home]
+doc = "The reason word: there is no home directory to write the snapshot under."
+value = "no_home"
+
+[orca_usage.reason_same]
+doc = "The reason word: the snapshot file already holds this exact reading."
+value = "unchanged"
+
+[orca_usage.reason_write]
+doc = "The reason word: the snapshot file could not be written."
+value = "write_failed"
 |AH-END
 |AH-ENTRY-0
 overload.toml	9552	a1a90aacd44baa5174f4141f16417ccb2fbd465a5157e2a219cbedd3cba74919

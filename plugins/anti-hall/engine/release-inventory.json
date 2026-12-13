@@ -189,6 +189,7 @@
   "engine/defaults/omc_coexist.toml",
   "engine/defaults/operator.toml",
   "engine/defaults/operator_cli.toml",
+  "engine/defaults/orca_usage.toml",
   "engine/defaults/overload.toml",
   "engine/defaults/owner_approval.toml",
   "engine/defaults/owner_force.toml",

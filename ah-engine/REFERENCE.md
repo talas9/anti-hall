@@ -68,6 +68,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `afk` | `on\|off\|status` | no | implemented | AFK mode, machine-wide: `on` starts it (agents work silently and log milestone bullets to their progress files), `off` ends it, `status` shows it. Lasts until `back` / `off`. Settings: afk.*. |
 | `back` | `` | no | implemented | End AFK mode and print each session's digest: the checklist bullets after the AFK marker in its progress file, with the percentage of [x] bullets. |
 | `mcp-reaper` | `run [--dry-run]` | no | implemented | The standalone MCP orphan reaper as an engine command: `run` makes one sweep (the scheduled job `mcp_reaper` runs it every mcp_reaper.job_every_ms), `--dry-run` logs what it would reap and signals nothing. It does nothing while maintenance.mcpReaperJob is off, on auto until the Node reaper's opt-in was carried over (`ah-engine units heal`), and while a Node reaper unit is still installed, so the reaper never runs twice. Prints one JSON line. |
+| `orca-usage` | `run` | no | implemented | Refresh the Orca usage snapshot once: `run` asks `orca account list --json` (bounded by orca_usage.timeout_ms) and writes ctxbudget.usage_orca_file only for a whole, ok reading, stamped with Orca's own update time. The scheduled job `orca_usage` runs it every orca_usage.job_every_ms; a failing, hanging or odd Orca writes nothing and never touches the daemon. |
 | `refresh` | `[--force] [--home <dir>]` | no | implemented | Handle the pending session-cache refresh requests the SessionStart checks wrote (L06): the remote-latest release tag (version-alert), the Claude Code and DevSwarm CLI versions (the drift probes) and the reload repair (repair-on-reload), each as a bounded subprocess; `--force` runs every probe whether requested or not (never the repair unless requested). Prints one result per probe. The scheduler runs it every refresh.every_ms. |
 | `auto-rotate` | `[--home <dir>]` | no | implemented | Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its delay, re-check that the session's own Orca chat is idle, write the rotation marker, clear that chat (auto_rotate.method), send it one prompt to go on from the handover, and record the outcome (ledger, metric, event log); also settle or report a clear whose answer was lost. The scheduler runs it every auto_rotate.tick_ms. |
 | `engine-update` | `--from <file> [--sha256 <x>] [--yes] \| --channel <stable\|dev> \| --rollback \| --auto [--dry-run] [--no-restart]` | no | implemented | Update the engine binary: runs the thin client's updater (ah-engine update) with the given arguments (--from FILE [--sha256 X] [--yes] \| --channel stable\|dev \| --rollback \| --auto \| --dry-run). The engine itself does no network access. |
@@ -274,6 +275,9 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_NICE` | `daemon.nice` | `nice` increment applied to the daemon process. 0 (the default) = normal priority: the daemon is on the critical path of every tool call (each guard waits on its answer), so a positive value makes it lose the CPU to the very load it must stay ahead of, misses guard deadlines (deadline_cut shed and hard_deadline) and sends calls down the capacity path. Raise it only on a machine where the engine must yield to other work. |
 | `AH_ENGINE_NOFILE` | `daemon.nofile` | Open-file limit (RLIMIT_NOFILE soft limit) the daemon raises itself to at start; 0 = leave it. Never lowers it; clamped to the hard limit and on macOS to the per-process ceiling (daemon.nofile_sysctl). The engine's launchd unit and systemd service also set it (units.plist_template, units.service_template), because launchd's default is 256 and a launchd-started daemon died with EMFILE (GH #912). The result is logged at start (daemon.nofile_log_kind) and shown in status under fds.applied. |
 | `AH_ENGINE_NOSPAWN` |  | When set, the client never starts a daemon (tests, and hosts that manage the daemon themselves). |
+| `AH_ENGINE_ORCA_USAGE_BIN` |  | The environment variable of the job's own process that names the Orca program to run instead of the known locations (the test seam; the daemon's environment, never an agent's). |
+| `AH_ENGINE_ORCA_USAGE_MS` | `orca_usage.job_every_ms` | Interval of the orca_usage job; 0 turns it off. |
+| `AH_ENGINE_ORCA_USAGE_TIMEOUT_MS` | `orca_usage.timeout_ms` | Longest one Orca call may take; the call's process group is killed at the limit and nothing is written. Shorter than the job's own timeout. |
 | `AH_ENGINE_PLUGIN_ROOT` |  | Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins). |
 | `AH_ENGINE_PRIORITY_ORDER` | `dispatch.priority_order` | 1 = the hooks of an event that cannot block are combined in priority order (dispatch.context_priority, highest first, hook order among equals): the context an over-cap join keeps inline is the most important, and what goes to the spill file is the least (#311). 0 = hook order, as before. |
 | `AH_ENGINE_PROCWATCH_MS` | `schedule.procwatch_ms` | Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off. |
@@ -2188,8 +2192,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `schedule.action_args` | `6 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
-| `schedule.actions` | `21 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
+| `schedule.action_args` | `7 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
+| `schedule.actions` | `22 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
 | `schedule.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing. |
 | `schedule.backup_ms` | `0` | `AH_ENGINE_BACKUP_MS` | ms | Interval of the backup job (D27); 0 (the default) turns it off. |
 | `schedule.child_counts_env` | `AH_ENGINE_CHILD_COUNTS` |  |  | Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it. |
@@ -2204,7 +2208,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `schedule.run_wait_ms` | `5000` |  | ms | How long `schedule run <job>` waits for the run it asked for before answering that it is still running; below daemon.stuck_ms. |
 | `schedule.shadow_report_ms` | `86400000` | `AH_ENGINE_SHADOW_REPORT_MS` | ms | Interval of the daily Node-shadow agreement report job; 0 turns it off. |
 | `schedule.skip_without_work` | `gh_poll, refresh, jev_arrival, auto_rotate, workspace_orders` |  |  | Subprocess actions the scheduler skips when they have no recent session or pending-request work. The command itself still reports the skip reason for manual runs. |
-| `schedule.subprocess_actions` | `12 items` |  |  | Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started. |
+| `schedule.subprocess_actions` | `13 items` |  |  | Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started. |
 | `schedule.telemetry_rollup_ms` | `86400000` | `AH_ENGINE_TELEMETRY_ROLLUP_MS` | ms | Interval of the telemetry rollup job (D78); 0 turns it off. |
 | `schedule.test_sleep_argv` | `sleep, 3600` |  |  | Command the test-only `test_sleep` action runs (accepted only when the test-hooks variable is set), to exercise timeouts. |
 | `schedule.tick_ms` | `1000` | `AH_ENGINE_TICK_MS` | ms | Longest the ticker sleeps between checks; it wakes earlier when a job is due sooner or `schedule run` asks. |
@@ -3331,7 +3335,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_PostToolUse` | `15 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PreToolUse` | `39 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PreToolUse` | `41 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `21 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
@@ -3643,7 +3647,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `219 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `220 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -5177,8 +5181,27 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_usage.msg_soft_instead` | `use cheaper models for routine work.` |  |  | What to do instead, in the soft advice. |
 | `spawn_usage.msg_soft_what` | `the {limit} usage limit is at {pct}% ({resets}).` |  |  | What the soft advice says; {limit}, {pct} and {resets} as in msg_block_what. |
 | `spawn_usage.msg_soft_why` | `Headroom is getting short; avoid spending tokens that produce no commit, fini...` |  |  | Why the soft advice applies. |
+| `spawn_usage.msg_weekly_digest` | `At the weekly usage stop start no agents, workflows or workspaces: finish the...` |  |  | The one-line digest of the weekly stop (a skill-tier rule: guard_rules.toml). |
+| `spawn_usage.msg_weekly_instead` | `finish the step in hand, write the handover, stop; commits and messages stay ...` |  |  | What to do instead of the refused start. Under 115 characters: a longer action is replaced by a pointer to a details file. |
+| `spawn_usage.msg_weekly_what` | `new work can't start: {limit} usage is at {pct}% (stop at {cap}%, {resets}).` |  |  | What the weekly stop says: {limit} the bucket, {pct} its usage, {cap} the stop percent, {resets} the reset clause. Kept under 115 characters with the figures filled in, or the guard line cuts it. |
+| `spawn_usage.msg_weekly_why` | `The owner stops all new work at the weekly limit so the rest of the week is n...` |  |  | Why the weekly stop applies. |
 | `spawn_usage.setting` | `6 entries` |  |  | Use usage-aware dispatch. On by default; off makes usage-aware dispatch a no-op. |
 | `spawn_usage.soft_pct` | `75` |  |  | Soft threshold: at or above this usage percent a spawn is allowed with advice to use cheaper models and fewer agents. |
+| `spawn_usage.weekly_stop_agent_flags` | `-a, --agent` |  |  | The flags that name the agent a created workspace runs. |
+| `spawn_usage.weekly_stop_bash_tool` | `Bash` |  |  | The shell tool whose command is read for a workspace creation. |
+| `spawn_usage.weekly_stop_create_sets` | `worktree, create, workspace, create, devswarm, spawn, orchestration, worker-s...` |  |  | Word pairs that make a shell command a workspace creation: a command whose program is one of weekly_stop_programs and that holds the two words next to each other (ASCII case-insensitive, a script extension on a word dropped). Creating work is never a commit, a handover or a message: those words are not here. |
+| `spawn_usage.weekly_stop_exempt_agent` | `codex` |  |  | A workspace created for this agent runs on that agent's own quota, not Claude's: the weekly stop does not judge it. |
+| `spawn_usage.weekly_stop_max_age_ms` | `3600000` |  | ms | The oldest a reading may be to count for the weekly stop. Every source is read (the statusline snapshot, the OMC cache and the Orca snapshot) and the freshest one that is no older than this wins; none that fresh is an unknown figure, which never blocks and is told once per state (usage.notice). |
+| `spawn_usage.weekly_stop_max_commands` | `40` |  |  | Most commands of one shell call read for a workspace creation; the rest are not judged. |
+| `spawn_usage.weekly_stop_name` | `weekly` |  |  | The name the weekly limit has in the weekly stop's messages ({limit}). |
+| `spawn_usage.weekly_stop_pct` | `80` |  |  | The weekly stop (owner 2026-12-13, "stop all work at 80%"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. |
+| `spawn_usage.weekly_stop_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent for the weekly stop. |
+| `spawn_usage.weekly_stop_programs` | `10 items` |  |  | The programs (and the wrappers that start one) whose command line is read for a workspace creation; a word list in an echo or a grep is not a creation. |
+| `spawn_usage.weekly_stop_reader` | `weekly-stop` |  |  | metric.usage_unjudged_total reader label of the weekly stop. |
+| `spawn_usage.weekly_stop_resets_field` | `weeklyResetsAt` |  |  | The snapshot field that holds the weekly reset time (an ISO time) for the weekly stop; a reset time already passed means the window is empty. |
+| `spawn_usage.weekly_stop_script_ext_re` | `\.(?:js\|mjs\|cjs\|sh\|py)$` |  |  | A script extension dropped from a command word before it is compared (`devswarm.js` is `devswarm`). |
+| `spawn_usage.weekly_stop_tools` | `Agent, Task, Workflow` |  |  | The tools the weekly stop covers whole: an agent (Agent, Task) and a Workflow run. Every other tool call, and every Bash command that is not a workspace creation, is never judged by it. |
+| `spawn_usage.weekly_stop_workflow_tool` | `Workflow` |  |  | The tool name of a Workflow run: covered by the weekly stop but not an agent spawn, so the rate log, cap and memory gate do not apply to it. |
 
 ### spawn_guards.toml / swarm_guard
 
@@ -6797,7 +6820,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
-| `roles.matrix` | `69 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused), the read-only forms an extra role may run (`form_roles`: form -> roles; the form must be the call's only argument; `doctor --install-check` lets an unresolved caller, a human in a harness terminal outside any workspace, pass the installer's verification) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.matrix` | `70 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused), the read-only forms an extra role may run (`form_roles`: form -> roles; the form must be the call's only argument; `doctor --install-check` lets an unresolved caller, a human in a harness terminal outside any workspace, pass the installer's verification) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
 | `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
 | `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
 | `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
@@ -10022,6 +10045,52 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mcp_reaper.token_argv0_re` | `^(mcp[-_]server\|server-sequential-thinking)` |  |  | JavaScript regex source (case-insensitive) of a program name that is itself such a token. |
 | `mcp_reaper.token_re` | `(^\|[\s/])(mcp[-_]server\|server-sequential-thinking)` |  |  | JavaScript regex source (case-insensitive) of a boundary-anchored mcp-server or server-sequential-thinking token. |
 | `mcp_reaper.unsure_log_kind` | `mcp_reaper_unsure` |  |  | Engine log kind of a session-end-mcp-reaper case the engine cannot reproduce exactly, so it defers (logged, before anything is written or signalled): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), pid_range (a process id at or past hostproc.max_exact_id), ages (process ages only an ambiguous local time gives), managed (service-manager ownership the probe cannot read). |
+
+### orca_usage.toml / env
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `env.orca_usage_bin` | `AH_ENGINE_ORCA_USAGE_BIN` |  |  | The environment variable of the job's own process that names the Orca program to run instead of the known locations (the test seam; the daemon's environment, never an agent's). |
+
+### orca_usage.toml / job
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `job.orca_usage` | `11 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging Orca is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0. |
+
+### orca_usage.toml / orca_usage
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `orca_usage.argv` | `account, list, --json` |  |  | The arguments of the Orca call that lists the managed accounts with their rate limits. |
+| `orca_usage.bin_locations` | `/Applications/Orca.app/Contents/Resources/bin/orca` |  |  | Known locations of the Orca command line, the first executable file is used; none found, the bare name is looked up on the path. |
+| `orca_usage.bin_name` | `orca` |  |  | The bare name of the Orca command line, looked up on the path when no known location holds it. |
+| `orca_usage.error_key` | `error` |  |  | The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown. |
+| `orca_usage.job_every_ms` | `60000` | `AH_ENGINE_ORCA_USAGE_MS` | ms | Interval of the orca_usage job; 0 turns it off. |
+| `orca_usage.msg_usage` | `usage: ah-engine orca-usage run` |  |  | The usage line printed for an unknown subcommand. |
+| `orca_usage.out_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct). |
+| `orca_usage.out_resets_field` | `weeklyResetsAt` |  |  | The snapshot field that holds the weekly reset time as an ISO time (the usage-cache field of spawn_usage.bucket_resets). |
+| `orca_usage.out_source` | `orca` |  |  | The `source` word of the snapshot file. |
+| `orca_usage.pct_key` | `usedPercent` |  |  | The key of the used percent inside the window. |
+| `orca_usage.pct_max` | `100` |  |  | The highest used percent taken as a reading; more is unknown. |
+| `orca_usage.provider_path` | `result, rateLimits, claude` |  |  | The object keys, from the top of Orca's JSON answer, that lead to the Claude account's rate-limit record. |
+| `orca_usage.reason_error` | `error_set` |  |  | The reason word: Orca reports an error. |
+| `orca_usage.reason_json` | `not_json` |  |  | The reason word: Orca's answer is not JSON. |
+| `orca_usage.reason_missing` | `missing` |  |  | The reason word: the Claude rate-limit record or its weekly window is missing. |
+| `orca_usage.reason_no_home` | `no_home` |  |  | The reason word: there is no home directory to write the snapshot under. |
+| `orca_usage.reason_run` | `run_failed` |  |  | The reason word: Orca could not be run, failed, hung past the timeout or printed too much. |
+| `orca_usage.reason_same` | `unchanged` |  |  | The reason word: the snapshot file already holds this exact reading. |
+| `orca_usage.reason_status` | `status_not_ok` |  |  | The reason word: Orca's status is not ok. |
+| `orca_usage.reason_value` | `bad_value` |  |  | The reason word: the percent, reset time or update time is missing, not numeric or out of range. |
+| `orca_usage.reason_write` | `write_failed` |  |  | The reason word: the snapshot file could not be written. |
+| `orca_usage.resets_key` | `resetsAt` |  |  | The key of the reset time (epoch milliseconds) inside the window. |
+| `orca_usage.status_key` | `status` |  |  | The key of the rate-limit record that says whether Orca could read the figure. |
+| `orca_usage.status_ok` | `ok` |  |  | The status word of a reading Orca could take; anything else is unknown. |
+| `orca_usage.sub_run` | `run` |  |  | The subcommand that makes one refresh. |
+| `orca_usage.timeout_ms` | `15000` | `AH_ENGINE_ORCA_USAGE_TIMEOUT_MS` | ms | Longest one Orca call may take; the call's process group is killed at the limit and nothing is written. Shorter than the job's own timeout. |
+| `orca_usage.updated_key` | `updatedAt` |  |  | The key of the rate-limit record's own update time (epoch milliseconds): the snapshot is stamped with it, never with the time of the run. |
+| `orca_usage.what` | `orca account list` |  |  | The name of the Orca call in the process runner's failure log line. |
+| `orca_usage.window_key` | `weekly` |  |  | The key of the weekly window inside the rate-limit record. |
 
 ### devswarm_rt.toml / devswarm_rt
 
@@ -15650,6 +15719,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_compact_defer_omc` | `8 entries` |  |  | Defer compact advice to OMC's context guard. Switch guards.compactAdviceDeferToOmc (default on): while the OMC plugin is enabled and its Stop context guard orders /compact (the context between its threshold and its critical level, or it blocked this session within omc_coexist.guard_recent_ms), compact-advice-guard does not block a reply that recommends compacting, so the two never give contrary orders for the same Stop. Off: compact-advice-guard decides alone. |
 | `ctxbudget.set_quiet_on_omc_loop` | `8 entries` |  |  | Stay quiet about stopping points while an OMC loop runs. Switch autoHandover.quietOnOmcLoop (default on): while an OMC autonomous loop is active for the session (the loop state task-guard and tasklist-guard already defer to), auto-handover and its pause nag give no stopping-point, /compact or /clear advice (quiet mode: only the handover refresh). Off: the OMC loop is not considered. |
 | `ctxbudget.set_usage_source` | `9 entries` |  |  | Where usage readings come from. Setting limitConserve.usageSource (default auto): omc-cache reads the OMC plugin's usage cache (ctxbudget.usage_cache), statusline reads anti-hall's own snapshot of the host's rate limits (ctxbudget.usage_statusline_file, written by the statusline), auto takes the fresher of the two. Whatever the source, a snapshot older than ctxbudget.usage_max_stale_ms is unknown: limit conservation, the spawn stand-down and the small-edit relief do not act on it. |
+| `ctxbudget.usage_orca_file` | `.anti-hall/usage-orca.json` |  |  | The usage snapshot the orca_usage job writes from Orca's own rate-limit figure, relative to the home directory, in the usage-cache shape ({timestamp (Orca's update time), source, data: {weeklyPercent, weeklyResetsAt}}). It is the fallback source of the usage readers, used when the statusline and OMC snapshots are stale or missing, and one figure of the weekly stop. It holds no 5-hour figure. |
 | `ctxbudget.usage_reader_conserve` | `limit-conserve` |  |  | metric.usage_snapshot_stale reader label of limit conservation. |
 | `ctxbudget.usage_reader_edit` | `edit-guard` |  |  | metric.usage_snapshot_stale reader label of edit-guard's small-edit relief. |
 | `ctxbudget.usage_reader_spawn` | `spawn` |  |  | metric.usage_snapshot_stale reader label of the spawn stand-down and swarm-guard. |
@@ -17409,6 +17479,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
 
+### roles.toml / roles
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
+
 ## Messages
 
 Text lives in `messages.toml` (and `git.toml` for the git check's block messages); keys and what they are for:
@@ -18246,6 +18322,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `named_tree_bare` | counter | spawns |  | Spawns the shared-tree note exempted only because of a bare fresh-clone statement (guards.sharedTreeBareClone): the false-positive count of the old, narrower matcher. |
 | `spawn_reservations` | counter | spawns | outcome | Concurrent-cap reservation outcomes of allowed spawns (GH #494): reserved, foreground (allowed, no slot held), excluded_type (guards.cap_excluded_agent_types), write_failed (allowed unreserved), lock_busy (the unlocked count decided). |
 | `spawns_denied_over_cap` | counter | spawns |  | Agent spawns denied because the owner's concurrent-agent cap (guards.maxConcurrentAgents) was reached. |
+| `weekly_stop_blocks` | counter | refusals | tool | New work refused by the weekly usage stop (spawn_usage.weekly_stop_pct), by the tool that was refused (Agent, Task, Workflow, or Bash for a workspace creation). |
 | `idle_rule_age_unknown` | counter | blocks | kind | Delivered R-idle blocks whose listed tasks had no known start time (a task list read from the store carries none), so idle_slot_minutes got nothing from them. |
 | `idle_rule_fired` | counter | blocks | kind | R-idle Stop blocks delivered (guards.idleRule on), by kind (idle: the dispatch-demand block; open: the generic block). |
 | `idle_rule_hold_lapsed` | counter | tasks | reason | Task holds whose exemption lapsed after nudges.hold.hold_max_ms (the normal rule applies again), by exemption kind (owner, blocked_on, parked, clock). Counted once per Stop and task. |

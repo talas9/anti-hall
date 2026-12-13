@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	109725	f32eeff873c6742998ceb98dca9eb1c5221a549874710264573c7103e6cabe75
+dispatch.toml	109907	130e6bad8ec894e118a3efe693740344b7736abf5c7ee124be42a54fdb5fb6de
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -670,6 +670,8 @@ value = [
   { id = "phase-tracker", matcher = "Agent", timeout = 10, check = "phase-tracker" },
   { id = "model-routing-guard#2", matcher = "Task", timeout = 10, check = "model-routing" },
   { id = "swarm-guard#2", matcher = "Task", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-workflow", matcher = "Workflow", timeout = 10, check = "swarm-guard" },
+  { id = "swarm-guard-create", matcher = "Bash", timeout = 10, check = "swarm-guard" },
   { id = "phase-tracker#2", matcher = "Task", timeout = 10, check = "phase-tracker" },
   { id = "task-pair-guard", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
   { id = "orch-on-spawn", matcher = "Agent|Task|Workflow", timeout = 10, check = "orch-on-spawn" },
