@@ -707,10 +707,8 @@ min = 1
 max = 100
 
 [spawn_usage.weekly_stop_pct]
-doc = "The weekly stop (owner 2026-12-13, \"stop all work at 80%\"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off."
-value = 80
-min = 0
-max = 100
+doc = "The weekly stop (owner 2026-12-13, \"stop all work at 80%\"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it."
+value = { section = "guards", key = "weeklyStopPct", type = "number", env = "", aliases = [], option = "", default = 80, min = 0, max = 100 }
 
 [spawn_usage.weekly_stop_max_age_ms]
 doc = "The oldest a reading may be to count for the weekly stop. Every source is read (the statusline snapshot, the OMC cache and the Orca snapshot) and the freshest one that is no older than this wins; none that fresh is an unknown figure, which never blocks and is told once per state (usage.notice)."

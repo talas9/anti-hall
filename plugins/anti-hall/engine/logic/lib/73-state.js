@@ -1929,7 +1929,7 @@ function swgResetText(b) {
 // The weekly stop: {name, pct, resetsAt} when the weekly figure (the freshest of every source, usage.weekly) is at or above
 // spawn_usage.weekly_stop_pct, else null (under it, or unknown: an unknown figure never blocks; the once-per-state notice says so).
 function swgWeeklyStop(home) {
-  var cap = ah.cfgNum('spawn_usage.weekly_stop_pct');
+  var cap = ah.settings.num('spawn_usage.weekly_stop_pct');
   if (!(cap > 0)) return null;
   var w = usage.weekly(home, ah.cfg('spawn_usage.weekly_stop_reader'));
   if (w === null || w.pct < cap) return null;
@@ -3043,7 +3043,7 @@ var usage = {
     var snap = usage.snapshot(home), k = ah.cfg('usage_state.dedupe_key');
     // A snapshot fresh enough for the other readers can still be too old for the weekly stop (spawn_usage.weekly_stop_max_age_ms), or lack
     // the weekly figure: then the stop cannot judge, and that is told as a stale source, once, like any other unknown reading.
-    if (snap.state === ah.cfg('usage_state.fresh') && ah.cfgNum('spawn_usage.weekly_stop_pct') > 0 && usage.weekly(home, null) === null) {
+    if (snap.state === ah.cfg('usage_state.fresh') && ah.settings.num('spawn_usage.weekly_stop_pct') > 0 && usage.weekly(home, null) === null) {
       snap = Object.assign({}, snap, { state: ah.cfg('usage_state.stale'), reason: ah.cfg('usage_state.reason_older'), stale: true });
     }
     var key = snap.state + ':' + snap.reason;

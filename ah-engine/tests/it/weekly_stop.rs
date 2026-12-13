@@ -93,6 +93,21 @@ fn seventy_nine_passes_and_eighty_refuses_with_the_figure_the_reset_and_what_to_
 }
 
 #[test]
+fn the_owner_changes_the_limit_in_the_home_settings_and_a_project_file_cannot() {
+    let h = scratch("setting");
+    snap(&h, STATUSLINE, Some(10.0), 86.0, FAR, 1000);
+    assert_eq!(guard(&h, agent()).0, 2, "the default 80 refuses 86%");
+    put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":95}}"#);
+    assert_eq!(guard(&h, agent()).0, 0, "the owner's 95 lets 86% pass");
+    put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":0}}"#);
+    snap(&h, STATUSLINE, Some(10.0), 89.0, FAR, 1000); // under spawn_usage.block_pct (90), which stays as it was
+    assert_eq!(guard(&h, agent()).0, 0, "0 turns the weekly stop off");
+    put(&h, ".anti-hall/settings.json", "{}");
+    put(&h, ".claude/anti-hall.json", r#"{"guards":{"weeklyStopPct":100}}"#);
+    assert_eq!(guard(&h, agent()).0, 2, "a project-level value is not read: the home setting only");
+}
+
+#[test]
 fn agent_task_workflow_and_workspace_creation_are_all_refused_at_the_stop() {
     let h = scratch("cover");
     snap(&h, STATUSLINE, Some(10.0), 85.0, FAR, 1000);

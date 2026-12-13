@@ -5192,7 +5192,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_usage.weekly_stop_max_age_ms` | `3600000` |  | ms | The oldest a reading may be to count for the weekly stop. Every source is read (the statusline snapshot, the OMC cache and the Orca snapshot) and the freshest one that is no older than this wins; none that fresh is an unknown figure, which never blocks and is told once per state (usage.notice). |
 | `spawn_usage.weekly_stop_max_commands` | `40` |  |  | Most commands of one shell call read for a workspace creation; the rest are not judged. |
 | `spawn_usage.weekly_stop_name` | `weekly` |  |  | The name the weekly limit has in the weekly stop's messages ({limit}). |
-| `spawn_usage.weekly_stop_pct` | `80` |  |  | The weekly stop (owner 2026-12-13, "stop all work at 80%"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. |
+| `spawn_usage.weekly_stop_pct` | `9 entries` |  |  | The weekly stop (owner 2026-12-13, "stop all work at 80%"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it. |
 | `spawn_usage.weekly_stop_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent for the weekly stop. |
 | `spawn_usage.weekly_stop_programs` | `10 items` |  |  | The programs (and the wrappers that start one) whose command line is read for a workspace creation; a word list in an echo or a grep is not a creation. |
 | `spawn_usage.weekly_stop_reader` | `weekly-stop` |  |  | metric.usage_unjudged_total reader label of the weekly stop. |
@@ -7652,7 +7652,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `496 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `497 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -10305,7 +10305,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `516 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `517 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `25 items` |  |  | The settings sections in display order: key, label, description. |
 

@@ -342,7 +342,7 @@ function swgWeeklyBlock(p, home) {
   ah.advisory('flagged', 'weekly_stop_block');
   ah.metric('weekly_stop_blocks', ['tool', swgDescribe(p)]);
   return text.message('block', ah.cfg('spawn_usage.guard_name'), {
-    what: text.render(ah.cfg('spawn_usage.msg_weekly_what'), { limit: wk.name, pct: Math.round(wk.pct), cap: ah.cfgNum('spawn_usage.weekly_stop_pct'), resets: swgResetText(wk) }),
+    what: text.render(ah.cfg('spawn_usage.msg_weekly_what'), { limit: wk.name, pct: Math.round(wk.pct), cap: ah.settings.num('spawn_usage.weekly_stop_pct'), resets: swgResetText(wk) }),
     why: ah.cfg('spawn_usage.msg_weekly_why'), instead: ah.cfg('spawn_usage.msg_weekly_instead'),
   });
 }
