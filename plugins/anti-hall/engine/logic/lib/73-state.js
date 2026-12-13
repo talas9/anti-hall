@@ -698,15 +698,23 @@ var cb = {
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
   },
-  // The deadline survives repeated Stops and PreCompact calls, including a missing handover or a failed clear.
+  // One interval per order. A completed compaction ends it, even if the same thread stays above the point.
   codexStalled: function (p, id) {
     var rel = cb.rotFile('auto_rotate.codex_stall_prefix', id), rec = cb.readObj(rel), now = ah.clock.now();
-    if (!rec || rec.sessionId !== p.session_id || !(rec.since > 0) || rec.since > now) {
-      cb.atomic(rel, { sessionId: p.session_id, since: now, cwd: cb.cwdOf(p) });
-      rec = cb.readObj(rel);
-      if (!rec || rec.sessionId !== p.session_id || rec.since !== now) return true;
+    var latch = cb.readLatch(cb.sessionTag(p)), order = latch.fired && latch.firedAt || 0;
+    var same = rec && rec.sessionId === p.session_id && rec.since > 0 && rec.since <= now;
+    if (same && rec.orderedAt === order) {
+      if (now - rec.since < cb.n('auto_rotate.codex_stall_ms')) return false;
+      var lines = ah.fs.tailLines(p.transcript_path, cb.n('script.tail_max_bytes'), false, cb.c('auto_rotate.codex_compact_markers')) || [];
+      var compacted = lines.some(function (line) {
+        var event = cadv.classify(line);
+        return event && event.kind === 'compact' && event.at >= rec.since && event.at <= now;
+      });
+      if (!compacted) return true;
     }
-    return now - rec.since >= cb.n('auto_rotate.codex_stall_ms');
+    cb.atomic(rel, { sessionId: p.session_id, since: now, orderedAt: order, cwd: cb.cwdOf(p), workspace: cb.childWorkspace() });
+    rec = cb.readObj(rel);
+    return !rec || rec.sessionId !== p.session_id || rec.since !== now;
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).
@@ -1162,7 +1170,11 @@ var cb = {
         if (files.some(function (f) { return typeof f !== 'string' || !f; })) return null;
         return files.map(function (f) { return { name: 'Write', input: { file_path: f } }; });
       }
-      if (type !== r.command) return type === r.activity || r.harmless.indexOf(type) >= 0 ? [] : null;
+      if (type !== r.command) {
+        if (type === r.activity || r.harmless.indexOf(type) >= 0 || item[r.read_only] === true) return [];
+        // A tool with file effects can overtake a handover. Display items cannot.
+        return r.capable.indexOf(type) >= 0 || item[r.changes] || item[r.argv] || item[r.tool] ? [{ work: true }] : [];
+      }
       var argv = item[r.argv];
       if (!Array.isArray(argv) || argv.length !== 3 || r.shell_flags.indexOf(argv[1]) < 0) return null;
       cmd = argv[2];
@@ -1205,6 +1217,7 @@ var cb = {
   },
   freshScan: function (lines, mtime, cx) {
     var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
+    var terminals = cb.c('agent_tracker.codex').terminal_types;
     var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
     for (var i = 0; i < (lines || []).length; i++) {
       var line = lines[i];
@@ -1215,6 +1228,8 @@ var cb = {
       var e = r.v;
       if (!e || typeof e !== 'object') continue;
       var p = e[c.payload], event = e[c.type_key] === proto.event, kind = p && p[c.ptype];
+      // A code cell may finish with no command or patch at all. Its unresolved wrapper only holds an open turn.
+      if (event && terminals.indexOf(kind) >= 0) wrappers = Object.create(null);
       var rollout = !!p && (e[c.type_key] === c.item || (event && kind === proto.completed));
       if (!rollout && (!e.message || typeof e.message !== 'object')) {
         if (event && kind === proto.count) recognized = true;
@@ -1232,7 +1247,7 @@ var cb = {
         if ((kind === proto.custom || kind === c.call) && p[c.name] === proto.wrapper) {
           if (!p[proto.call_id]) return null;
           wrappers[p[proto.call_id]] = true;
-        } else if (kind === proto.custom_output && wrappers[p[proto.call_id]]) return null;
+        }
       }
       var uses = rollout ? cb.rolloutUses(p, cx, c, proto) : [];
       if (rollout && uses && uses.length) {
@@ -1242,6 +1257,7 @@ var cb = {
       if (uses === null) { if (ts > mtime) return null; continue; }
       if (!rollout) cb.toolUses(e, uses);
       for (var u = 0; u < uses.length; u++) {
+        if (rollout && uses[u].work) return false;
         var context = uses[u].cwd ? Object.assign({}, cx, { cwd: uses[u].cwd }) : cx;
         if ((byFiles ? wd.countedFiles(uses[u], context) : wd.counted(uses[u], context)) && ts > last) last = ts;
       }

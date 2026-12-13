@@ -3,7 +3,7 @@
 //! The order is the DevSwarm "done but open" nag (`dsact::nag`: one decision script, one cadence, one hourly cap, advice and then an order)
 //! over this host's facts, one state folder per project. A workspace is ordered closed only when every check the close itself makes passes
 //! now, so the ordered command works.
-use super::sinks::{Reminder, SessionQueue, Sink, WakeFeed, wake_armed};
+use super::sinks::{OwnerNotices, Reminder, SessionQueue, Sink, WakeFeed, wake_armed};
 use super::{Env, State, kind_name, load_state, signals};
 use crate::defaults;
 use crate::dsact::exec::Act;
@@ -118,6 +118,12 @@ struct ToPrimary<'a> {
 
 impl Notifier for ToPrimary<'_> {
     fn notify(&self, order: &str) -> Result<(), String> {
+        self.send(order, defaults::text("workspace.orders_signal"))
+    }
+}
+
+impl ToPrimary<'_> {
+    fn send(&self, order: &str, signal: &str) -> Result<(), String> {
         let st = load_state(self.env);
         let primary = st
             .agents
@@ -126,9 +132,9 @@ impl Notifier for ToPrimary<'_> {
             .max_by_key(|a| a.last_output_ms)
             .ok_or_else(|| defaults::text("workspace.orders_no_primary").to_string())?;
         let r = Reminder {
-            id: format!("{}-{}", defaults::text("workspace.orders_signal"), self.env.now_ms),
+            id: format!("{signal}-{}", self.env.now_ms),
             ts: self.env.now_ms,
-            signal: defaults::text("workspace.orders_signal").into(),
+            signal: signal.into(),
             agent: primary.id.clone(),
             text: order.to_string(),
         };
@@ -138,17 +144,20 @@ impl Notifier for ToPrimary<'_> {
 }
 
 /// Use the project's main checkout and the same Primary queue and wake feed as a close order.
-/// If that session cannot be resolved, keep a visible owner notice.
-pub fn notify_stalled(cwd: &str, message: &str) {
-    let Some(env) = Env::current() else { return };
+/// A stuck Primary also needs an owner notice, even when another main session is available.
+pub fn notify_stalled(cwd: &str, message: &str, workspace: bool) -> bool {
+    let Some(env) = Env::current() else { return false };
+    let signal = defaults::text("auto_rotate.codex_stall_signal");
     let vars = ah_core::envsnap::process_vars().collect();
     if let Some(common) = retire::project_of(&vars, &System::configured(), cwd)
         && let Some(main) = Path::new(&common).parent().and_then(Path::to_str).filter(|p| Path::new(p).is_absolute())
-        && (ToPrimary { env: &env, main }).notify(message).is_ok()
+        && (ToPrimary { env: &env, main }).send(message, signal).is_ok()
+        && workspace
     {
-        return;
+        return true;
     }
-    super::notify_coordinator(defaults::text("auto_rotate.codex_stall_signal"), message);
+    let notice = Reminder { id: format!("{signal}-{}", env.now_ms), ts: env.now_ms, signal: signal.into(), agent: String::new(), text: message.into() };
+    OwnerNotices.deliver(&env, "", &notice).is_ok()
 }
 
 /// One pass over every project of `h`.

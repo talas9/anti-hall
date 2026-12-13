@@ -4035,7 +4035,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.codex_fallback_limit` | `200000` |  | tokens | When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens. |
 | `ctxbudget.codex_interrupt_tools` | `interrupt_agent, collaborationinterrupt_agent, collaboration.interrupt_agent` |  |  | Codex helper interruption as a plain, flattened or namespaced tool. |
 | `ctxbudget.codex_limit` | `3 entries` |  |  | Where Codex keeps its own auto-compact limit (relative to the home directory), how to read it and how much of the file to read: the context point stays ctxbudget.handover_gap_tokens below it. |
-| `ctxbudget.codex_patch_wrapper` | `^await\s+tools\.apply_patch\(\s*("(?:[^"\\]\|\\.)*"\|\x60[^\x60\\]*\x60)\s*\)$` |  |  | A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed. |
+| `ctxbudget.codex_patch_wrapper` | `^await\s+tools\.apply_patch\(\s*("(?:[^"\\]\|\\.)*"\|(?:String\.raw)?\x60(?:[^\...` |  |  | A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed. |
 | `ctxbudget.codex_stale` | `Automatic clear paused. Work followed the handover. Update it with anti-hall-...` |  |  | A Codex handover must cover the last completed edit even at the hard stop. |
 | `ctxbudget.codex_text_wrapper` | `^text\(\s*([\s\S]+)\s*\)$` |  |  | The optional code-mode text result around a single awaited call. |
 | `ctxbudget.codex_uncertain` | `Automatic clear paused. The Codex rollout is incomplete or contains unrecogni...` |  |  | One Stop notice when a Codex rollout cannot prove a safe handover. |
@@ -5412,17 +5412,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `agent_nudge.helper_turn` | `5 entries` |  |  | The lead supplies the helper IDs. Look up each UUIDv7 in the rollout's date tree, allowing for the local date either side of UTC. The tracker tail and stale limits also govern helper evidence. |
-| `agent_nudge.rollout` | `42 entries` |  |  | Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. An unknown activity cannot prove an idle lead. |
+| `agent_nudge.rollout` | `45 entries` |  |  | Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. Only helper activities establish helper identities. File-changing tools can overtake a handover. |
 
 ### codex_handover.toml / auto_rotate
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `auto_rotate.codex_compact_markers` | `compacted, context_compacted` |  |  | Candidate Codex compaction rows. The event type and timestamp must confirm the boundary. |
 | `auto_rotate.codex_stall_message` | `Codex chat {chat} in {cwd} has not cleared after its handover order. Check th...` |  |  | Notice for the project's Primary when a Codex handover cannot lead to a clear. |
 | `auto_rotate.codex_stall_ms` | `300000` |  | ms | After this long without a clear, notify the Primary once and allow Codex to compact instead of repeatedly refusing the next request. |
 | `auto_rotate.codex_stall_prefix` | `codex-stall-` |  |  | Start of a Codex rotation that needs a bounded fallback. |
 | `auto_rotate.codex_stall_signal` | `codex_clear_stalled` |  |  | Stable signal for a Codex clear that has reached its compaction fallback. |
-| `auto_rotate.codex_told_prefix` | `codex-told-` |  |  | One notification receipt per chat for its last stalled thread. |
+| `auto_rotate.codex_told_prefix` | `codex-told-` |  |  | One notification receipt per chat for the last stalled interval of its thread. |
 
 ### codex_handover.toml / codex_handover
 

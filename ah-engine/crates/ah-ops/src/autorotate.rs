@@ -165,15 +165,14 @@ pub fn run(
             out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
         }
     }
-    for (id, receipt, session, cwd) in stalls(&dir, now_ms) {
-        if write_file(&receipt, &json!({"sessionId":session}).to_string()).is_err() {
-            continue;
+    for Stall { id, receipt, session, cwd, since, workspace } in stalls(&dir, now_ms) {
+        if !native::user_dir(home, base_env).is_some_and(|d| native::replaced(&d, &id, Some(&session))) {
+            let msg = defaults::render("auto_rotate.codex_stall_message", &[("chat", &id), ("cwd", &cwd)]);
+            if !crate::agents::closing::notify_stalled(&cwd, &msg, workspace) {
+                continue;
+            }
         }
-        if native::user_dir(home, base_env).is_some_and(|d| native::replaced(&d, &id, Some(&session))) {
-            continue;
-        }
-        let msg = defaults::render("auto_rotate.codex_stall_message", &[("chat", &id), ("cwd", &cwd)]);
-        crate::agents::closing::notify_stalled(&cwd, &msg);
+        crate::discard::harmless(write_file(&receipt, &json!({"sessionId":session,"since":since}).to_string())); // a missing receipt retries
     }
     if enabled && recheck.on {
         out.extend(recheck::recheck(&dir, now_ms, base_env, &handled, recheck.done));
@@ -428,8 +427,17 @@ fn in_doubt(sent: &Full) -> bool {
     !sent.call.ok && (sent.call.timed_out || sent.signal.is_some() || sent.code == Some(0) || sent.overflow)
 }
 
-// A receipt under the job lock covers repeated Stops and compaction retries for the same thread.
-fn stalls(dir: &Path, now: u64) -> Vec<(String, PathBuf, String, String)> {
+struct Stall {
+    id: String,
+    receipt: PathBuf,
+    session: String,
+    cwd: String,
+    since: u64,
+    workspace: bool,
+}
+
+// The job lock protects one receipt per interval, including repeated compactions in the same thread.
+fn stalls(dir: &Path, now: u64) -> Vec<Stall> {
     files_with(dir, "auto_rotate.codex_stall_prefix")
         .into_iter()
         .filter_map(|(id, path)| {
@@ -442,12 +450,15 @@ fn stalls(dir: &Path, now: u64) -> Vec<(String, PathBuf, String, String)> {
             }
             let receipt = dir.join(file_name("auto_rotate.codex_told_prefix", &id));
             let marker = dir.join(file_name("auto_rotate.marker_prefix", &id));
-            if read_object(&receipt).is_some_and(|r| r.get("sessionId").and_then(Value::as_str) == Some(session))
+            if read_object(&receipt).is_some_and(|r| {
+                r.get("sessionId").and_then(Value::as_str) == Some(session) && r.get("since").and_then(Value::as_u64) == Some(since)
+            })
                 || read_object(&marker).is_some_and(|m| m.get("sessionId").and_then(Value::as_str) == Some(session) && m.contains_key("clearedAt"))
             {
                 return None;
             }
-            Some((id, receipt, session.to_string(), cwd.to_string()))
+            let workspace = rec.get("workspace").and_then(Value::as_bool).unwrap_or(false);
+            Some(Stall { id, receipt, session: session.into(), cwd: cwd.into(), since, workspace })
         })
         .collect()
 }

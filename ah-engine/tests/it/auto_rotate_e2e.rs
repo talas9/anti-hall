@@ -2330,6 +2330,16 @@ fn orca_codex_stops_rollout_helpers_before_the_clear() {
     assert!(e.sends().is_empty());
 }
 
+// Completed MCP item from a rollout with identifying values and tool contents removed.
+fn codex_mcp_item(read_only: bool) -> serde_json::Value {
+    serde_json::json!({
+        "type":"McpToolCall", "id":"a", "server":"server", "tool":"tool", "arguments":{},
+        "connectorId":"connector", "linkId":"link", "appName":"app", "actionName":"action",
+        "readOnlyHint":read_only, "status":"completed", "duration":{"secs":0,"nanos":1},
+        "result":{"content":[],"structuredContent":{},"isError":false}
+    })
+}
+
 #[test]
 fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
     use serde_json::json;
@@ -2340,7 +2350,7 @@ fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
         ("command", shell("echo after > src/lib.rs"), false),
         ("edit", change("/project/src/lib.rs"), false),
         ("note", change(&format!("/project/.anti-hall/handovers/2026-12-13/{SID}/HANDOVER.md")), true),
-        ("unknown", json!({"type":"UnknownActivity"}), false),
+        ("mutating", codex_mcp_item(false), false),
         ("bad", json!({"type":"CommandExecution"}), false),
     ] {
         let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
@@ -2373,6 +2383,9 @@ fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
         ("apply_patch", json!({"command":own}), 0),
         ("exec", json!({"input":wrapper(&own)}), 0),
         ("exec", json!({"input":format!("text(await tools.apply_patch(\x60{own}\x60));")}), 0),
+        ("exec", json!({"input":format!("text(await tools.apply_patch(String.raw\x60{own}\x60))")}), 0),
+        ("exec", json!({"input":format!("text(await tools.apply_patch(\x60{}\x60))", own.replace("note", "\\\x60next\\\x60"))}), 0),
+        ("exec", json!({"input":format!("text(await tools.apply_patch(\x60{}\x60))", own.replace("note", "\x24{other}"))}), 2),
         ("exec", json!({"input":shell(&done)}), 0),
         ("Bash", json!({"command":done}), 0),
         ("Bash", json!({"command":format!("{done}; ls")}), 2),
@@ -2391,6 +2404,38 @@ fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
     ] {
         e.codex_result("PreToolUse", SID, &path, json!({"tool_name":tool,"turn_id":"t","tool_input":input}), code);
     }
+}
+
+#[test]
+fn orca_codex_hard_stop_allows_the_whole_own_handover_through_a_checkout_alias() {
+    use serde_json::json;
+    let e = Env::on("cx-notes", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+    let alias = e.dir.join("alias");
+    std::os::unix::fs::symlink(&e.repo, &alias).unwrap();
+    let main = e.own_handover();
+    let notes = alias.join(main.parent().unwrap().strip_prefix(&e.repo).unwrap());
+    let index = notes.parent().unwrap().parent().unwrap().join("INDEX.md");
+    std::os::unix::fs::symlink(&e.dir, notes.join("outside")).unwrap();
+    let files = ["HANDOVER.md", "state.md", "decisions.md", "trials.md", "knowledge.md"].map(|name| notes.join(name));
+    let patch = |paths: &[PathBuf]| {
+        let body: String = paths.iter().map(|file| format!("*** Add File: {}\n+note\n", file.display())).collect();
+        format!("*** Begin Patch\n{body}*** End Patch")
+    };
+    let check = |text: String, expected| {
+        let input = format!("text(await tools.apply_patch({}))", json!(text));
+        e.codex_result("PreToolUse", SID, &path, json!({"cwd":alias,"tool_name":"exec","tool_input":{"input":input}}), expected);
+    };
+    check(patch(&files), 0);
+    check(patch(&[index]), 0);
+    check(patch(&[notes.join("more.md")]), 0);
+    check(patch(&[notes.join("outside/escape.md")]), 2);
+    check(patch(&[notes.join("outside/../state.md")]), 2);
+    let foreign = notes.parent().unwrap().join("other/state.md");
+    check(patch(std::slice::from_ref(&foreign)), 2);
+    let mut mixed = files;
+    mixed[4] = foreign;
+    check(patch(&mixed), 2);
 }
 
 #[test]
@@ -2485,15 +2530,36 @@ fn orca_codex_unknown_helper_expires_to_compaction_and_one_notice() {
     let compact = || e.codex_hook("PreCompact", SID, &path, json!({"trigger":"auto"}));
     assert!(compact().contains(r#""continue":false"#));
     let record = e.rot_dir().join(format!("codex-stall-{ID}.json"));
-    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
-    value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
-    std::fs::write(record, value.to_string()).unwrap();
+    let expire = || {
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
+        std::fs::write(&record, value.to_string()).unwrap();
+    };
+    let notices = || std::fs::read_to_string(e.home().join(".anti-hall/agent-tracker/owner-notices.ndjson")).unwrap();
+    expire();
     assert!(!compact().contains(r#""continue":false"#));
     e.job(Break::None);
     e.job(Break::None);
-    let notices = std::fs::read_to_string(e.home().join(".anti-hall/agent-tracker/owner-notices.ndjson")).unwrap();
-    assert!(notices.contains("codex_clear_stalled"), "{notices}");
-    assert_eq!(notices.lines().count(), 1);
+    assert!(notices().contains("codex_clear_stalled"));
+    assert_eq!(notices().lines().count(), 1);
+
+    // A new order on this thread starts its own countdown and earns a new notification.
+    let mut latch = e.latch();
+    latch["firedAt"] = json!(now_ms());
+    std::fs::write(e.home().join(format!(".anti-hall/auto-handover/{SID}.json")), latch.to_string()).unwrap();
+    assert!(compact().contains(r#""continue":false"#));
+    expire();
+    assert!(!compact().contains(r#""continue":false"#));
+    e.job(Break::None);
+    e.job(Break::None);
+    assert_eq!(notices().lines().count(), 2);
+
+    // PreCompact may be retried. Only a real compacted boundary ends the interval.
+    let ts = ah_engine::checks::agent_scan::iso_utc(now_ms() as f64);
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(file, "{}", json!({"type":"compacted","timestamp":ts,"payload":{"message":"","replacement_history":[]}})).unwrap();
+    assert!(compact().contains(r#""continue":false"#));
+    assert_eq!(notices().lines().count(), 2);
     assert!(e.sends().is_empty());
 }
 
@@ -2530,5 +2596,67 @@ fn a_recorded_worker_ignores_only_monitors_when_requesting_clear() {
         if matches!(kind, "shell" | "transcript") {
             assert!(out.contains(&format!("job-{kind}")), "{out} {err}");
         }
+    }
+}
+
+#[test]
+fn orca_codex_stall_notifies_the_project_primary_and_the_owner_for_a_stuck_primary() {
+    use serde_json::json;
+    for (surface, primary) in [(Surface::ChatPrimary, true), (Surface::OrcaChild, false)] {
+        let e = Env::on("cx-notify", surface);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+        append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"unknown"}})]);
+        e.codex_hook("PreCompact", SID, &path, json!({"trigger":"auto"}));
+        assert!(!e.request_path().exists());
+        let record = e.rot_dir().join(format!("codex-stall-{ID}.json"));
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        assert_eq!(value["workspace"], !primary);
+        value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
+        std::fs::write(record, value.to_string()).unwrap();
+        let tracker = ah_engine::defaults::raw("agent_tracker.paths");
+        let dir = e.home().join(".anti-hall").join(tracker.str_field("dir"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = ah_engine::agents::Agent {
+            id: "primary-session".into(),
+            kind: ah_engine::agents::kind_name("main").into(),
+            cwd: e.repo.canonicalize().unwrap().display().to_string(),
+            pid: std::process::id(),
+            last_output_ms: 1,
+            ..Default::default()
+        };
+        let state = ah_engine::agents::State { agents: [(agent.id.clone(), agent)].into(), ..Default::default() };
+        std::fs::write(dir.join(tracker.str_field("state")), serde_json::to_string(&state).unwrap()).unwrap();
+        let queue = dir.join(tracker.str_field("reminders")).join(format!("primary-session{}", tracker.str_field("queue_ext")));
+        e.job(Break::None);
+        e.job(Break::None);
+        let rows = std::fs::read_to_string(queue).unwrap();
+        assert!(rows.contains("codex_clear_stalled"));
+        assert_eq!(rows.lines().count(), 1);
+        assert_eq!(dir.join(tracker.str_field("notices")).exists(), primary);
+    }
+}
+
+#[test]
+fn orca_codex_only_an_open_turn_holds_an_exec_without_file_activity() {
+    use serde_json::json;
+    for terminal in ["task_complete", "turn_aborted"] {
+        let e = Env::on(&format!("cx-empty-{terminal}"), Surface::ChatPrimary);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
+        append_codex(&path, &[
+            json!({"type":"task_started","turn_id":"t"}),
+            json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"text(1)"}),
+            json!({"type":"custom_tool_call_output","call_id":"a","output":"1"}),
+        ]);
+        e.codex_hook("Stop", SID, &path, json!({}));
+        assert!(!e.request_path().exists());
+        for kind in ["HookPrompt", "WebSearch", "Plan", "FutureDisplay"] {
+            append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{"type":kind}})]);
+        }
+        append_codex(&path, &[
+            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":codex_mcp_item(true)}),
+            json!({"type":terminal,"turn_id":"t"}),
+        ]);
+        e.codex_hook("Stop", SID, &path, json!({}));
+        assert!(e.request_path().exists(), "{terminal}");
     }
 }
