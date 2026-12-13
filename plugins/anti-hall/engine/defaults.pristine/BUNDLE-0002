@@ -1051,7 +1051,7 @@ doc = "Warning for the parent when a worker falls back to ordinary tools. {id}."
 value = "Worker {id} started with ordinary tools. Claude reported that Code Mode is unavailable."
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	40134	5a90a18a31e9ed1d565464aff8d54e6884a7a40c9832954a6bf5cc41ae07d087
+codex_handover.toml	40520	75e81281304707c8a0ccb0bce19026bc2f574a76e9e059eb78c2790bfc94bb0f
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1955,8 +1955,8 @@ doc = "Result fields holding the review's own text; never scanned for failure wo
 value = ["rawOutput", "reasoningSummary", "touchedFiles"]
 
 [agent_nudge.rollout]
-doc = "Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. An unknown activity cannot prove an idle lead."
-value = { event = "event_msg", completed = "item_completed", item = "item", activity = "SubAgentActivity", kind = "kind", start = "started", end = "completed", interaction = "interacted", thread = "agent_thread_id", path = "agent_path", change = "FileChange", changes = "changes", moved = "move_path", command = "CommandExecution", argv = "command", cwd = "cwd", shell_flags = ["-lc", "-c"], harmless = ["Reasoning", "CollabAgentToolCall", "AgentMessage", "UserMessage", "ContextCompaction", "ImageView", "Extension"], custom = "custom_tool_call", custom_output = "custom_tool_call_output", output = "function_call_output", call_id = "call_id", result = "output", timeout = "timed_out", input = "input", wrapper = "exec", interrupt = "interrupt_agent", spawn = "spawn_agent", task = "task_name", local_shell = "local_shell_call", action = "action", cmd = "cmd", patch = "patch", count = "token_count", source = "source", limits = "rate_limits", bucket = "limit_id", percent = "used_percent", resets = "resets_at", info = "info", window = "model_context_window", total = "total_tokens" }
+doc = "Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. Only helper activities establish helper identities. File-changing tools can overtake a handover."
+value = { event = "event_msg", completed = "item_completed", item = "item", activity = "SubAgentActivity", kind = "kind", start = "started", end = "completed", interaction = "interacted", thread = "agent_thread_id", path = "agent_path", change = "FileChange", changes = "changes", moved = "move_path", command = "CommandExecution", argv = "command", cwd = "cwd", shell_flags = ["-lc", "-c"], harmless = ["Reasoning", "CollabAgentToolCall", "AgentMessage", "UserMessage", "ContextCompaction", "ImageView", "Extension", "HookPrompt", "WebSearch", "Plan"], capable = ["McpToolCall", "DynamicToolCall", "ImageGeneration"], read_only = "readOnlyHint", tool = "tool", custom = "custom_tool_call", custom_output = "custom_tool_call_output", output = "function_call_output", call_id = "call_id", result = "output", timeout = "timed_out", input = "input", wrapper = "exec", interrupt = "interrupt_agent", spawn = "spawn_agent", task = "task_name", local_shell = "local_shell_call", action = "action", cmd = "cmd", patch = "patch", count = "token_count", source = "source", limits = "rate_limits", bucket = "limit_id", percent = "used_percent", resets = "resets_at", info = "info", window = "model_context_window", total = "total_tokens" }
 
 [agent_nudge.helper_turn]
 doc = "The lead supplies the helper IDs. Look up each UUIDv7 in the rollout's date tree, allowing for the local date either side of UTC. The tracker tail and stale limits also govern helper evidence."
@@ -1971,12 +1971,16 @@ doc = "After this long without a clear, notify the Primary once and allow Codex 
 value = 300000
 unit = "ms"
 
+[auto_rotate.codex_compact_markers]
+doc = "Candidate Codex compaction rows. The event type and timestamp must confirm the boundary."
+value = ["compacted", "context_compacted"]
+
 [auto_rotate.codex_stall_prefix]
 doc = "Start of a Codex rotation that needs a bounded fallback."
 value = "codex-stall-"
 
 [auto_rotate.codex_told_prefix]
-doc = "One notification receipt per chat for its last stalled thread."
+doc = "One notification receipt per chat for the last stalled interval of its thread."
 value = "codex-told-"
 
 [auto_rotate.codex_stall_message]
