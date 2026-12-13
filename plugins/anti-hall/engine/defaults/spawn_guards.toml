@@ -609,6 +609,10 @@ value = 30000
 doc = "Concurrent-cap reservation outcomes of allowed spawns (GH #494): reserved, foreground (allowed, no slot held), excluded_type (guards.cap_excluded_agent_types), write_failed (allowed unreserved), lock_busy (the unlocked count decided)."
 value = { kind = "counter", unit = "spawns", labels = ["outcome"] }
 
+[metric.weekly_stop_blocks]
+doc = "New work refused by the weekly usage stop (spawn_usage.weekly_stop_pct), by the tool that was refused (Agent, Task, Workflow, or Bash for a workspace creation)."
+value = { kind = "counter", unit = "refusals", labels = ["tool"] }
+
 [metric.spawns_denied_over_cap]
 doc = "Agent spawns denied because the owner's concurrent-agent cap (guards.maxConcurrentAgents) was reached."
 value = { kind = "counter", unit = "spawns", labels = [] }
@@ -702,6 +706,106 @@ value = 90
 min = 1
 max = 100
 
+[spawn_usage.weekly_stop_pct]
+doc = "The weekly stop (owner 2026-12-13, \"stop all work at 80%\"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Independent of the usage-aware dispatch switch and its skip entry. A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it."
+value = { section = "guards", key = "weeklyStopPct", type = "number", env = "", aliases = [], option = "", default = 80, min = 0, max = 100 }
+
+[spawn_usage.weekly_stop_max_age_ms]
+doc = "Maximum age of an Orca weekly reading. A matching profile takes priority. Never reuse an Orca reading from another profile."
+value = 3600000
+min = 1000
+unit = "ms"
+
+[spawn_usage.weekly_stop_fallback_ms]
+doc = "Maximum age of a statusline or OMC weekly reading when a matching Orca reading is unavailable. These files may be shared across profiles."
+value = 180000
+min = 1000
+unit = "ms"
+
+[spawn_usage.weekly_stop_pct_field]
+doc = "The snapshot field that holds the weekly percent for the weekly stop."
+value = "weeklyPercent"
+
+[spawn_usage.weekly_stop_resets_field]
+doc = "The snapshot field that holds the weekly reset time (an ISO time) for the weekly stop; a reset time already passed means the window is empty."
+value = "weeklyResetsAt"
+
+[spawn_usage.weekly_stop_name]
+doc = "The name the weekly limit has in the weekly stop's messages ({limit})."
+value = "weekly"
+
+[spawn_usage.weekly_stop_reader]
+doc = "metric.usage_unjudged_total reader label of the weekly stop."
+value = "weekly-stop"
+
+[spawn_usage.weekly_stop_tools]
+doc = "The tools the weekly stop covers whole: an agent (Agent, Task) and a Workflow run. Every other tool call, and every Bash command that is not a workspace creation, is never judged by it."
+value = ["Agent", "Task", "Workflow"]
+
+[spawn_usage.weekly_stop_workflow_tool]
+doc = "The tool name of a Workflow run: covered by the weekly stop but not an agent spawn, so the rate log, cap and memory gate do not apply to it."
+value = "Workflow"
+
+[spawn_usage.weekly_stop_bash_tool]
+doc = "The shell tool whose command is read for a workspace creation."
+value = "Bash"
+
+[spawn_usage.weekly_stop_create_sets]
+doc = "Launch commands by executable and leading subcommands. Terminal creation requires a Claude command. An existing worker requires a known Claude target."
+value = [
+  { words = ["orca", "worktree", "create"] },
+  { words = ["orca", "agent", "launch"] },
+  { words = ["orca", "terminal", "create"], terminal = true },
+  { words = ["orca", "orchestration", "worker-start"], worker = true },
+  { words = ["orca", "orchestration", "dispatch"] },
+  { words = ["hivecontrol", "workspace", "create"] },
+  { words = ["ah-engine", "devswarm", "spawn"] },
+  { words = ["ah-engine", "devswarm", "create"] },
+  { words = ["ah-engine", "mesh", "create"] },
+  { words = ["ah-engine", "mesh", "spawn"] },
+  { words = ["ah-hook", "mesh", "create"] },
+  { words = ["ah-hook", "mesh", "spawn"] },
+  { words = ["devswarm", "create"] },
+  { words = ["devswarm", "spawn"] },
+]
+
+[spawn_usage.weekly_stop_options]
+doc = "Options taking values, non-executing options, and terminal provider evidence for weekly_stop_create_sets. No host lookup on a hook."
+value = { values = ["-p", "--prompt", "--prompt-file", "--body", "--message", "--title", "--name", "--repo", "--worktree", "--cwd", "--server", "--environment", "--model", "--branch", "--base"], passive = ["--help", "-h", "--dry-run"], commands = ["--command"], targets = ["--terminal"], provider = "claude", resume = ["--resume", "-r", "--continue", "-c"] }
+
+[spawn_usage.weekly_stop_agent_flags]
+doc = "The flags that name the agent a created workspace runs."
+value = ["-a", "--agent"]
+
+[spawn_usage.weekly_stop_exempt_agent]
+doc = "A workspace created for this agent runs on that agent's own quota, not Claude's: the weekly stop does not judge it."
+value = "codex"
+
+[spawn_usage.weekly_stop_script_ext_re]
+doc = "Script extensions stripped before matching the executable name against weekly_stop_create_sets."
+value = '\.(?:js|mjs|cjs|sh|py)$'
+
+[spawn_usage.weekly_stop_max_commands]
+doc = "Most commands of one shell call read for a workspace creation; the rest are not judged."
+value = 40
+min = 1
+
+[spawn_usage.msg_weekly_what]
+doc = "What the weekly stop says: {limit} the bucket, {pct} its usage, {cap} the stop percent, {resets} the reset clause. Kept under 115 characters with the figures filled in, or the guard line cuts it."
+value = "new work can't start: {limit} usage is at {pct}% (stop at {cap}%, {resets})."
+
+[spawn_usage.msg_weekly_why]
+doc = "Why the weekly stop applies."
+value = "The owner stops all new work at the weekly limit so the rest of the week is not burned."
+
+[spawn_usage.msg_weekly_instead]
+doc = "What to do instead of the refused start. Under 115 characters: a longer action is replaced by a pointer to a details file."
+value = "finish the step in hand, write the handover, stop; commits and messages stay allowed."
+
+[spawn_usage.msg_weekly_digest]
+doc = "The one-line digest of the weekly stop (a skill-tier rule: guard_rules.toml)."
+value = "At the weekly usage stop start no agents, workflows or workspaces: finish the step in hand, write the handover, stop."
+
 [spawn_usage.bucket_pct]
 doc = "The usage-cache fields holding each bucket percent (the 5-hour and weekly limits; there is no separate Sonnet pool)."
 value = ["fiveHourPercent", "weeklyPercent"]
@@ -728,7 +832,7 @@ value = "new agents can't start: the {limit} usage limit is at {pct}% (stop at {
 
 [spawn_usage.msg_block_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "At the usage-limit cap start no agents: finish running work or wait for reset."
+value = "At the usage cap start no agents: finish running work or wait for reset."
 
 [spawn_usage.msg_block_why]
 doc = "Why the hard block applies."
@@ -770,7 +874,7 @@ value = "this agent is a worker and can't start agents of its own."
 
 [nested_spawn.msg_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Workers never spawn agents: do the task yourself and report back."
+value = "Subagents never spawn agents: do it yourself and report back."
 
 [nested_spawn.msg_why]
 doc = "Why nested spawns are blocked."

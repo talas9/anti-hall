@@ -12,7 +12,7 @@ Subagent, delegation and routing guards.
 | Verb | What it does | Roles |
 |---|---|---|
 | `ah-engine agent_tick` | `` The scheduled agent tracker tick (the `agent_tick` job): one tracker tick, the same as `agents... | main, codex |
-| `ah-engine agents` | `<status\|tick\|wake-watch\|send> [<id>] [--json]` The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and... | main, codex, workspace, subagent (owner args: tick) |
+| `ah-engine agents` | `<status\|tick\|wake-watch\|send\|spawn --code-mode\|stop> [<id>] [--json]` The agent tracker (feature 21): `status` lists every tracked agent (main sessions, subagents and... | main, codex, workspace, subagent (owner args: tick) |
 | `ah-engine afk` | `on\|off\|status` AFK mode, machine-wide: `on` starts it (agents work silently and log milestone bullets to their... | main, codex (owner args: on, off) |
 | `ah-engine back` | `` End AFK mode and print each session's digest: the checklist bullets after the AFK marker in its... | main, codex |
 

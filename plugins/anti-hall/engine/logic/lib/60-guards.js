@@ -20,6 +20,8 @@ ah.shell = {
   heredocAt: function (cmd, i) { var r = ahHost.shellHeredocAt(cmd, i); return r === undefined || r === null ? null : { end: r[0], openerLen: r[1] }; },
 };
 ah.platform = function () { return ahHost.platform(); };
+// The instructions of the Code Mode worker standing at `cwd` (JSON text; `null` for every other session): cm-worker-role.js.
+ah.cmWorkerRole = function (cwd) { return ahHost.cmWorkerRole(String(cwd)); };
 // Transcript tail, quoted-text masking and Jev (raw primitives; the questions and rules live in the check scripts).
 ah.fs.readTail = function (p, window) { return ahNull(ahHost.readTail(p, window)); };
 // The lines of that window (`split('\n')`, or `split(/\r?\n/)` with `crlf`), only those holding one of `needles` when given: null when unreadable.
@@ -574,6 +576,7 @@ ah.harness = {
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
   name: function () { var n = JSON.parse(ahHost.harnessName()); return typeof n === 'string' && n !== '' ? n : null; },
+  omitsIdentity: function (field) { return typeof ahHost.harnessOmitsIdentity === 'function' && ahHost.harnessOmitsIdentity(String(field)); },
   // Whether the serving harness's op IS this CLI run with exactly these literal args (static, no process): false when a configured probe differs.
   opIs: function (op, program, args) { return JSON.parse(ahHost.harnessOpIs(String(op), String(program), JSON.stringify(args))) === true; },
   // One identity field the serving harness's file takes from the request environment (null when none serves, the field has no environment
@@ -808,9 +811,12 @@ var tk = {
   // reads ALL of them and merges, never the first that exists. `sid` must already be a safe id.
   storeDirs: function (home, sid) {
     var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), names = ah.cfg('taskstate.store_dir_names'), dirs = [];
-    if (named !== null) return [base + named];
+    // A recorded worker owns its session list. An inherited name or shared-list pointer can belong to the Primary.
+    var worker = ah.env.get(ah.cfg('cm.env_worker')) && cb.recordedWorker();
+    if (!worker && named !== null) return [base + named];
     for (var j = 0; j < names.length; j++) {
-      var d = tk.followPointer(base, base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) }));
+      var own = base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) });
+      var d = worker ? own : tk.followPointer(base, own);
       if (dirs.indexOf(d) < 0) dirs.push(d);
     }
     return dirs;
@@ -1219,16 +1225,47 @@ var tk = {
   appDbPresent: function (home) { var p = tk.appDbPath(home); return p !== null && ah.fs.isFile(p); },
   // `devswarmChildAttended(owner)`: true only when `owner` (a workspace id, branch or title) names a workspace the app database shows
   // live. A blank, coordinator-like or unknown owner, an archived workspace and an unreadable database all answer false.
-  childAttended: function (owner) {
+  childAttended: function (owner, self) {
     var o = (owner || '').trim();
     if (!o || jx.re('task_guard.coordinator_owner_re', 'i').test(o)) return false;
     var id = o.replace(jx.re('task_guard.workspace_prefix_re', 'i'), '').trim();
+    if (tk.laneAttended(id, self)) return true;
     if (!id || !tk.appDbPresent(ah.home())) return false;
     var verdict = ah.mesh.appArchived(id, '', false).verdict; // null (no verdict, or one the host cannot give: counted) goes on to the builders list
     if (verdict === false) return true;
     if (verdict === true) return false;
     var all = tk.appBuilders();
     return all !== null && all.some(function (w) { return w.archived === false && (w.branch === id || w.label === id); });
+  },
+  // An owner that names another live session of the host's registry (agent_tracker.paths.sessions, agent_tracker.registry): an Orca lane or
+  // any workspace session. It matches the session's name, its working folder's name, the end of its working path (`repo/name`), or the first task_guard.lane_id_prefix_min characters of one of its ids (task_guard.lane_id_fields) held inside the owner, and counts
+  // only while the session's process is in the process table. A dead, unknown or unreadable lane never counts (the task stays unowned);
+  // `self` (this session's id) never counts as another lane. Off with task_guard.lane_owner = false.
+  laneAttended: function (owner, self) {
+    var o = (owner || '').trim().toLowerCase();
+    if (!o || ah.cfg('task_guard.lane_owner') !== true || o.length < ah.cfgNum('task_guard.lane_owner_min')) return false;
+    var home = ah.home();
+    if (!home) return false;
+    var dir = home + '/' + ah.cfg('agent_tracker.paths').sessions, names = ah.fs.readdir(dir), f = ah.cfg('agent_tracker.registry'), ext = ah.cfg('agent_tracker.paths').json_ext;
+    if (names === null) return false;
+    var live = null, idFields = ah.cfg('task_guard.lane_id_fields'), idMin = ah.cfgNum('task_guard.lane_id_prefix_min');
+    for (var i = 0; i < names.length; i++) {
+      if (names[i].length <= ext.length || names[i].slice(-ext.length) !== ext) continue;
+      var raw = ah.fs.readText(dir + '/' + names[i], ah.cfgNum('task_guard.lane_file_max')), v = null;
+      try { v = raw === null ? null : JSON.parse(raw); } catch (e) { v = null; }
+      if (!jx.isObj(v) || (self && String(v[f.session]) === String(self))) continue;
+      var cwd = typeof v[f.cwd] === 'string' ? v[f.cwd].replace(/\/+$/, '').toLowerCase() : '', nm = typeof v[f.name] === 'string' ? v[f.name].trim().toLowerCase() : '';
+      var named = nm === o || (cwd !== '' && (cwd === o || cwd.slice(-(o.length + 1)) === '/' + o));
+      // an owner such as `orca-lane-<first characters of an id>` holds the start of the session's id (task_guard.lane_id_fields)
+      for (var q = 0; q < idFields.length && !named; q++) {
+        var sid = typeof v[idFields[q]] === 'string' ? v[idFields[q]].toLowerCase() : '';
+        if (sid.length >= idMin && o.indexOf(sid.slice(0, idMin)) >= 0) named = true;
+      }
+      if (!named) continue;
+      if (live === null) { var pl = ah.proc.list(); live = {}; if (pl !== null && Array.isArray(pl.rows)) pl.rows.forEach(function (r) { live[String(r.pid)] = true; }); }
+      if (live[String(v[f.pid])] === true) return true;
+    }
+    return false;
   },
   // The app database's workspaces [{id, archived, branch, label}] (read once per call), or null when there is no readable database.
   appBuilders: function () {

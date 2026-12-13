@@ -95,6 +95,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("auto-rotate", crate::autorotate::run_cmd),
         ("units", crate::setup::units::cmd_units),
         ("mcp-reaper", crate::checks::mcp_reaper::run_cmd),
+        ("account-usage", crate::checks::account_usage::run_cmd),
         ("describe", crate::web::cmd_describe),
         ("query", crate::web::cmd_query),
         ("proc", crate::web::actions::run_proc),
@@ -106,8 +107,11 @@ fn handlers() -> &'static [(&'static str, Handler)] {
 
 /// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).
 fn cmd_workspace(p: &Parsed) -> i32 {
+    if p.rest.first().map(String::as_str) == Some(defaults::text("workspace.orders_verb")) {
+        return crate::agents::closing::run_cmd(p.json);
+    }
     let func = defaults::text("harness.record_derive_fn");
-    crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input))
+    crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input), &crate::agents::closing::at_work)
 }
 
 /// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).
@@ -226,7 +230,13 @@ pub fn run(args: &[String]) -> i32 {
     if hook {
         defaults::leave_after_load_to_daemon();
     }
-    if let Err(e) = defaults::init() {
+    let loaded = match defaults::init() {
+        // a new engine deploying a release that adds settings meets the installed plugin's older files first: the call starts on them
+        // (the role gate reads nothing else) and the install switches to the tree it installs, so it is not stopped here
+        Err(e) if e.code == "missing_key" && ah_ops::operator::routine::installs_a_local_tree(&p) => defaults::init_older().or(Err(e)),
+        other => other,
+    };
+    if let Err(e) = loaded {
         if p.command == "doctor" {
             // the doctor must still diagnose a plugin whose defaults cannot load; it writes nothing and hands over to the shell doctor
             return crate::doctor::degraded(&p, &e.to_string());

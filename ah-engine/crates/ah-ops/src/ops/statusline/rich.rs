@@ -404,7 +404,7 @@ fn usage_chip(data: &Option<J>, c: &Colors) -> String {
 /// the usage-cache shape the usage readers share), so limit conservation does not depend on another plugin's cache that may no longer be
 /// refreshed. Written at most every statusline.usage_snapshot_min_ms, never when limitConserve.usageSource is omc-cache, and only with at
 /// least one window present. Best effort: a failed write changes nothing on the line.
-fn usage_snapshot(home: &str, data: &Option<J>) {
+fn usage_snapshot(home: &str, data: &Option<J>, env: &BTreeMap<String, String>) {
     let source = crate::ops::settings::effective_text(defaults::text("ctxbudget.usage_source_section"), defaults::text("ctxbudget.usage_source_key"), "")
         .unwrap_or_default();
     if home.is_empty() || source == defaults::text("ctxbudget.usage_source_omc") {
@@ -424,14 +424,27 @@ fn usage_snapshot(home: &str, data: &Option<J>) {
         {
             out.insert(row.str_field("pct").to_string(), serde_json::json!(p));
         }
-        if let Some(J::Str(at)) = window.get(defaults::text("statusline.usage_resets_field")) {
+        let reset = match window.get(defaults::text("statusline.usage_resets_field")) {
+            Some(J::Str(at)) => Some(serde_json::json!(at)),
+            Some(J::Num(at)) => Some(serde_json::json!(at)),
+            _ => None,
+        };
+        if let Some(at) = reset.as_ref().and_then(crate::checks::account_usage::reset_iso) {
             out.insert(row.str_field("resets").to_string(), serde_json::json!(at));
         }
     }
     if out.is_empty() {
         return;
     }
-    let snap = serde_json::json!({"timestamp": crate::checks::jsport::date::now_ms() as i64, "source": defaults::text("statusline.usage_snapshot_source"), "data": out});
+    let mut snap = serde_json::json!({"timestamp": crate::checks::jsport::date::now_ms() as i64, "source": defaults::text("statusline.usage_snapshot_source"), "data": out});
+    if let Some(config) = env.get(defaults::text("ctxbudget.config_dir_env"))
+        && let Some(id) = jsre::compile(defaults::text("account_usage.profile_re"), false).captures(config).and_then(|c| c.get(1))
+    {
+        snap[defaults::text("account_usage.account_field")] = serde_json::json!(id.as_str());
+        if let Some(old) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            crate::checks::account_usage::keep_reset(&mut snap, &old);
+        }
+    }
     if let Some(dir) = path.parent() {
         crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: the write below reports nothing either
     }
@@ -562,7 +575,7 @@ pub fn render(cx: &Ctx, env: &BTreeMap<String, String>, root: &str, cwd: &str, i
         h.push_str(&format!("{sep}{}{}{duration}{}", c.c("cyan"), defaults::text("statusline.clock_icon"), c.c("reset")));
     }
     // the usage chip sits right before the context percentage (one segment, a gap between), each colored by its own level
-    usage_snapshot(&cx.home, &data);
+    usage_snapshot(&cx.home, &data, env);
     let usage = usage_chip(&data, &c);
     let ctx = used_pct.filter(|p| *p > 0.0).map(|p| format!("{}{}% ctx{}", level_color(p, &c), n(p), c.c("reset"))).unwrap_or_default();
     if !usage.is_empty() || !ctx.is_empty() {
@@ -622,6 +635,24 @@ fn time_clip(x: f64) -> f64 {
 #[cfg(test)]
 mod consistency_tests {
     use super::*;
+
+    #[test]
+    fn profile_snapshot_normalizes_numeric_resets_and_keeps_them_between_samples() {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-statusline-usage-{}", std::process::id()));
+        let path = home.join(defaults::text("ctxbudget.usage_statusline_file"));
+        let env = BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), "/test/orca/claude-profiles/a/home".into())]);
+        let write = |reset| {
+            let raw = serde_json::json!({"rate_limits":{"seven_day":{"used_percentage":81,"resets_at":reset}}});
+            usage_snapshot(home.to_str().unwrap(), &parse(&raw.to_string()), &env);
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let first = write(serde_json::json!(4070908800_i64));
+        assert_eq!(first["accountId"], "a");
+        assert_eq!(first["data"]["weeklyResetsAt"], "2099-01-01T00:00:00.000Z");
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(write(serde_json::Value::Null)["data"]["weeklyResetsAt"], first["data"]["weeklyResetsAt"]);
+    }
 
     #[test]
     fn one_separator_same_padding_both_sides() {

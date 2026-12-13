@@ -501,9 +501,12 @@ var spawn = {
   },
   // Whether the session carries a repository id: the serving harness's uniform field, else the legacy variable `legacyEnv` (non-blank after trimming).
   repoMarked: function (legacyEnv) {
+    // Orca declares project_repo_id, not the DevSwarm marker. Resolving all fields here would run self.workspace on ordinary commands.
+    var field = ah.cfg('harness.field_repo_id');
+    if (ah.harness && typeof ah.harness.omitsIdentity === 'function' && ah.harness.omitsIdentity(field)) return false;
     var h = spawn.harness();
     if (h === null) { var v = ah.env.get(legacyEnv); return v !== null && v.trim() !== ''; }
-    var r = h.identity[ah.cfg('harness.field_repo_id')];
+    var r = h.identity[field];
     return typeof r === 'string' && r.trim() !== '';
   },
   // A raw identity value: the serving harness's uniform field `cfgKey` (a config key naming the field) when it holds a non-blank value, null when a
@@ -1665,6 +1668,43 @@ var shellScan = (function () {
 // Quoted text stays inside one word, so a commit message that says "cargo test" is not a cargo command. Lists and limits:
 // lane_waste.* in lane_waste.toml. Pure: no file system or process access.
 'use strict';
+// Shared by command.js and the weekly launch check. A flag consumed as a value is never an option.
+function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
+// The index after the flags (and the values of the value-taking ones) starting at i.
+function hostGuardSkipFlags(toks, i, valueFlags) {
+  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 && toks[i + 1] !== '--' ? 1 : 0);
+  return i;
+}
+function hostGuardPhrase(toks, pos, valueFlags) {
+  let i = 0;
+  for (const w of pos) {
+    i = hostGuardSkipFlags(toks, i, valueFlags);
+    if (i >= toks.length || toks[i].toLowerCase() !== w.toLowerCase()) return false;
+    i++;
+  }
+  return true;
+}
+function hostGuardHasFlag(toks, flag, valueFlags) {
+  const off = ah.cfg('command.hostcmd_false_values');
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t === '--') return false;
+    if (!hostGuardIsFlag(t)) continue;
+    const eq = t.indexOf('=');
+    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0 && toks[i + 1] !== '--') i++; continue; }
+    if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
+  }
+  return false;
+}
+function hostGuardValue(toks, flags, valueFlags) {
+  for (let i = 0; i < toks.length && toks[i] !== '--'; i++) {
+    const t = toks[i], eq = t.indexOf('='), name = eq < 0 ? t : t.slice(0, eq);
+    if (flags.indexOf(name) >= 0) return eq < 0 ? toks[i + 1] || '' : t.slice(eq + 1);
+    if (eq < 0 && valueFlags.indexOf(name) >= 0 && toks[i + 1] !== '--') i++;
+  }
+  return null;
+}
+
 var laneWaste = {
   // Simple commands of `cmd` as { words, inLoop, poll }: `words` start at the command that really runs (wrappers, assignments and shell
   // keywords removed); `inLoop` says a while/until/for loop encloses it; `poll` says one of the enclosing loops runs until a condition
@@ -1698,7 +1738,7 @@ var laneWaste = {
         // a wrapper inside a loop bounds one iteration only, so it does not count
         var ownOk = !segs[s].inLoop;
         var det = laneWaste.segDetach(segs[s], pre, words, depth);
-        out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det, next: segs[s].next });
+        out.push({ words: words, raws: segs[s].raws.slice(at), inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det, next: segs[s].next });
         // `eval 'script'` runs its words as a script: read it like `sh -c`, the eval word standing for the shell
         if (ah.cfg('lane_waste.eval_words').indexOf(shellScan.basename(words[0])) >= 0 && words.length > 1) {
           var ev = laneWaste.commands(words.slice(1).join(' '), depth + 1);
@@ -2387,12 +2427,15 @@ var RX138 = /^(\s*cd\s+[^;&|\n]+?)\s*;/;
 var wideWalk = {
   // The limit (a number) of `words` (words[0] the command) per `spec`, or null when it carries none or any word is not allow-listed.
   // The last depth flag wins, as the tools do. A depth value that is not a plain number is no limit.
-  depth: function (words, spec) {
+  depth: function (words, spec, raws) {
     var depthFlags = spec.depth_flags, safe = spec.safe_flags, n = words.length, last = null, seenFlag = false, i, j;
     if (!depthFlags || depthFlags.length === 0 || !safe) return null;
     var numRe = ah.cfg('wide_search.depth_value_re'), exprStart = ah.cfg('wide_search.expr_start');
     for (i = 1; i < n; i++) {
       var w = words[i];
+      // a redirection (`>/dev/null`, `2>&1`, or `>` with its target word next) is no argument of the search
+      var rw = raws && typeof raws[i] === 'string' ? raws[i] : w; // a redirection is read as written: a quoted `>` is a plain word
+      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', rw)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', rw)) i++; continue; }
       if (w.charAt(0) !== '-' || w.length < 2) {
         // a positional: a pattern or a path; a find-style command takes none after its expression starts
         if (spec.style === 'paths-first' && (seenFlag || exprStart.indexOf(w) >= 0)) return null;
@@ -2412,6 +2455,28 @@ var wideWalk = {
       var step = wideWalk.safeStep(w, safe);
       if (step < 0) return null;
       if (step === 1) { if (i + 1 >= n) return null; i++; }
+    }
+    return last;
+  },
+  // The depth limit of a find-style command (style paths-first) whatever its other flags are, for the small limits of
+  // wide_search.depth_any_max: the last depth flag's value, or null when there is none, it is no plain number, or the command runs
+  // another command (wide_search.depth_any_blocked_flags: -exec ... could walk anywhere). The words that follow a flag of
+  // wide_search.depth_any_value_flags are values, never flags.
+  depthAny: function (words, spec, raws) {
+    var depthFlags = spec.depth_flags, n = words.length, last = null, i, j;
+    if (spec.style !== 'paths-first' || !depthFlags || depthFlags.length === 0) return null;
+    var numRe = ah.cfg('wide_search.depth_value_re'), blocked = ah.cfg('wide_search.depth_any_blocked_flags'), valued = ah.cfg('wide_search.depth_any_value_flags');
+    for (i = 1; i < n; i++) {
+      var w = words[i];
+      var rw = raws && typeof raws[i] === 'string' ? raws[i] : w; // a redirection is read as written: a quoted `>` is a plain word
+      if (ah.re.test(ah.cfg('wide_search.redirect_re'), 'r', rw)) { if (ah.re.test(ah.cfg('wide_search.redirect_bare_re'), 'r', rw)) i++; continue; }
+      if (blocked.indexOf(w) >= 0) return null;
+      if (depthFlags.indexOf(w) >= 0) {
+        if (i + 1 >= n) return null;
+        last = ah.re.test(numRe, 'r', words[++i]) ? parseInt(words[i], 10) : null;
+        continue;
+      }
+      for (j = 0; j < valued.length; j++) if (w === valued[j]) { i++; break; }
     }
     return last;
   },

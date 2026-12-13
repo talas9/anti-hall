@@ -886,7 +886,108 @@ function opAdvisory(payload) {
   return { advisory: text.advisoryJson('SessionStart', t) };
 }
 
+// ---- the done signal (GH #1442): `handovers done <path> --role <role>` ----------------------------------------------------------------
+
+function hhDoneMetric(outcome) { ah.metric(ah.cfg('auto_rotate.done_metric'), ['outcome', ah.cfg('auto_rotate.done_outcomes')[outcome]]); }
+function hhDoneRefuse(payload, text0) {
+  hhDoneMetric('refused');
+  return payload.json === true ? hhOut(1, JSON.stringify({ ok: false, error: text0 }) + '\n') : hhOut(1, '', text0 + '\n');
+}
+
+// The session's transcript in the host's store (the idle recheck needs it to see the chat is quiet), or null.
+function hhDoneTranscript(sid) {
+  var cfgDir = ah.env.get(ah.cfg('auto_rotate.done_config_env')) || (ah.home() ? ah.home() + '/' + ah.cfg('auto_rotate.done_config_default') : null);
+  if (!cfgDir) return null;
+  var root = cfgDir + '/' + ah.cfg('auto_rotate.done_transcript_dir'), names = ah.fs.readdir(root);
+  if (names === null) return null;
+  var max = ah.cfgNum('auto_rotate.done_transcript_dirs_max'), file = sid + ah.cfg('auto_rotate.done_transcript_ext');
+  for (var i = 0; i < names.length && i < max; i++) if (ah.fs.isFile(root + '/' + names[i] + '/' + file)) return root + '/' + names[i] + '/' + file;
+  return null;
+}
+
+// The agent's last step once its handover is saved. Checks the file exists, is complete (cb.complete), is one of this session's own
+// handovers in a handovers folder of its own workspace (cb.ownedHandover), then records it for the session (cb.doneRel). It never asks
+// for a clear (it runs inside the turn; the Stop check and the idle recheck do that once the turn is over).
+function opDone(payload) {
+  var args = payload.args || [], note = [];
+  if (!ah.settings.bool('auto_rotate.set_done')) { hhDoneMetric('off'); return hhOut(0, ah.cfg('auto_rotate.msg_done_off') + '\n'); }
+  var sid = null, vars = ah.cfg('auto_rotate.done_session_env');
+  for (var i = 0; i < vars.length && sid === null; i++) { var v = ah.env.get(vars[i]); if (v !== null && v !== '') sid = v; }
+  // Orca's Codex shell may have only a chat id. Resolve the order from that chat, never from the caller's file name.
+  var chat = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
+  var order = chat && ah.re.test(ah.cfg('auto_rotate.id_re'), '', chat) ? cb.readObj(cb.codexOrderRel(chat)) : null;
+  if (order && (order.cwd !== payload.cwd || !cb.codexLead(order) || cb.ownChat(order) !== chat || (sid && sid !== order.session_id))) order = null;
+  if (order) sid = order.session_id;
+  if (sid === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_session', { vars: vars.join(' / ') }));
+  var flag = ah.cfg('auto_rotate.done_role_flag'), roles = ah.cfg('auto_rotate.done_roles'), claimed = hhFlag(args, flag), given = null;
+  for (var j = 1; j < args.length; j++) { if (args[j] === flag) { j++; continue; } if (given === null) given = args[j]; }
+  var usage = hhTpl('auto_rotate.msg_done_usage', { bin: text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' }), verb: ah.cfg('auto_rotate.done_verb'), flag: flag, roles: roles.join('|') });
+  if (given === null || given === '') return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_no_path', { usage: usage }));
+  var cwd = payload.cwd, abs = ah.path.isAbsolute(given) ? given : ah.path.resolveAbs(cwd + '/' + given), real = ah.fs.realpath(abs);
+  if (real === null || !ah.fs.isFile(real)) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: abs }));
+  var want = hhTpl('auto_rotate.msg_done_want', { dir: ah.cfg('ctxbudget.ah_handover_dir_rel'), sid: ho.sanitize(sid), file: ah.cfg('auto_rotate.done_file_pattern') });
+  if (cb.ownedHandover(sid, cwd, real) === null) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_place', { path: real, want: want }));
+  var ready = ah.cfg('ctxbudget.ah_handover_ready');
+  if (!cb.complete(real)) return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_incomplete', { path: real, min: ready.min_chars, need: ready.next_re }));
+  var role = cb.doneRole(), outcome = 'recorded';
+  if (claimed === null || roles.indexOf(claimed) < 0) note.push(hhTpl('auto_rotate.msg_done_bad_role', { roles: roles.join(', '), role: role }));
+  else if (claimed !== role) { outcome = 'role_mismatch'; note.push(hhTpl('auto_rotate.msg_done_role', { claimed: claimed, role: role })); }
+  var rec = { sessionId: String(sid), chatId: order ? chat : cb.ownChat(), handover: real, mtimeMs: ah.fs.mtimeMs(real), role: role, claimedRole: claimed, roleMismatch: outcome === 'role_mismatch', doneAt: ah.clock.now(), cwd: cwd, transcript: order ? order.transcript_path : hhDoneTranscript(String(sid)) };
+  try { ah.state.writeAtomic(cb.doneRel(sid), JSON.stringify(rec)); } catch (e) { ah.unable('handovers:done_record'); return hhDoneRefuse(payload, hhTpl('auto_rotate.msg_done_missing', { path: real })); }
+  hhDoneMetric(outcome);
+  var line = hhTpl('auto_rotate.msg_done_ok', { path: real, role: role }) + (note.length ? ' ' + note.join(' ') : '');
+  return payload.json === true ? hhOut(0, JSON.stringify({ ok: true, handover: real, role: role, claimedRole: claimed, roleMismatch: rec.roleMismatch, message: line }) + '\n') : hhOut(0, line + '\n');
+}
+
 // ---- entry ------------------------------------------------------------------------------------------------------------------------
+
+// The idle recheck of one chat (GH #1442): the handover side of the Stop check, for a session that is no longer running. The auto_rotate job
+// calls it (`handovers recheck <chat id>`) only for a chat it has found idle and quiet, past its order and not in flight; the chat's recheck
+// record (auto-rotate.js arRecheck) says who it is. It answers {decision, reason}: `asked` (the request the Stop check would have written is
+// written; the job's normal path does the rest), `wait` (try again at the next interval: no complete current handover, work overtook the one
+// found, agents still inside their hold) or `end` (the record is unusable). The same finder, the same freshness and hold as the Stop check.
+function opRecheck(payload) {
+  var args = payload.args || [], id = typeof args[1] === 'string' ? args[1] : '', ans = ah.cfg('auto_rotate.recheck_answers'), why = ah.cfg('auto_rotate.recheck_why');
+  function out(decision, reason, extra) { return hhOut(0, JSON.stringify(Object.assign({ decision: ans[decision], reason: why[reason] }, extra || {})) + '\n'); }
+  // run by the auto_rotate job alone: the job's call carries the marker field, the command line never does (it builds its own payload)
+  if (payload[ah.cfg('auto_rotate.recheck_caller_field')] !== true) return hhOut(1, '', ah.cfg('auto_rotate.msg_recheck_internal') + '\n');
+  if (!ah.settings.bool('auto_rotate.set_recheck') || !ah.settings.bool('auto_rotate.set_enabled')) return out('wait', 'off');
+  var rec = ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? cb.readObj(cb.rotFile('auto_rotate.recheck_prefix', id)) : null;
+  if (rec === null || rec.chatId !== id || typeof rec.sessionId !== 'string' || rec.sessionId === '' || typeof rec.cwd !== 'string' || !ah.path.isAbsolute(rec.cwd) || typeof rec.transcript !== 'string' || !ah.path.isAbsolute(rec.transcript)) return out('end', 'invalid');
+  var p = { session_id: rec.sessionId, cwd: rec.cwd, transcript_path: rec.transcript }, tag = cb.sessionTag(p), latch = tag ? cb.readLatch(tag) : {}, now = ah.clock.now();
+  if (rec.codex === true || cb.codexPayload(p)) {
+    if (!cb.codexLead(p)) return out('end', 'invalid');
+    var current = cb.estimate(rec.transcript, tag, {});
+    if (!current || current.source !== 'codex-transcript') return out('wait', 'overtaken');
+    var cfg = cb.resolveEffective();
+    cfg.workspaceMaxTokens = rec.workspace ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0;
+    var fit = cb.fit(cfg, current, p);
+    if (!cb.overThreshold(current, fit)) return out('end', 'invalid');
+    rec.pastHard = cb.past(current, fit, 'hardTokens');
+    rec.pastClear = cb.past(current, fit, 'clearTokens');
+    rec.pct = current.pct;
+  }
+  var h = cb.savedHandover(p, latch);
+  if (h === null) return out('wait', 'no_handover');
+  // one written a moment ago may still be growing: the job asks for the clear only from a quiet file (the executor checks again before it sends)
+  if (now - h.mtimeMs < ah.cfgNum('auto_rotate.handover_quiet_ms')) return out('wait', 'writing');
+  var lines = ah.fs.tailLines(rec.transcript, cb.n('ctxbudget.tail_bytes'), false);
+  // only work KNOWN to have followed the handover may pass it past the hard stop; an unreadable transcript leaves it unknown, and that waits
+  var proof = cb.codexPayload(p) ? cb.rolloutProof(p, h.mtimeMs) : null;
+  if (cb.codexPayload(p) && (!proof || !proof.fresh || proof.tasks.length || rec.tasksTruncated || (rec.tasks && rec.tasks.length))) return out('wait', 'overtaken');
+  var fresh = proof ? true : cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd);
+  if (fresh !== true && !(fresh === false && rec.pastHard === true)) return out('wait', 'overtaken');
+  // the host's own list of background work, as the Stop check kept it in the record, decides where it was given; else the transcript is scanned
+  var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = ah.cfgNum('auto_rotate.agent_wait_ms');
+  var kinds = ah.cfg(host !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), scan = host !== null ? null : ah.transcript.agents(rec.transcript);
+  var rows = (host !== null ? host : scan && scan.rows ? scan.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
+  var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
+  if (rec.pastClear !== true && hold > 0 && now - (typeof rec.writtenAt === 'number' ? rec.writtenAt : now) < hold) return out('wait', 'agents');
+  var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
+  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role, proof)) return out('wait', 'unwritten');
+  if (viaDone) hhDoneMetric('rechecked');
+  return out('asked', 'asked', { handover: h.filePath });
+}
 
 function decide(payload, opts, event) {
   hh = { res: {} };
@@ -895,6 +996,8 @@ function decide(payload, opts, event) {
     var verbs = ah.cfg('handovers.verbs'), args = payload.args || [];
     var verb = args[0];
     if (verbs.indexOf(verb) < 0) return hhOut(64, '', ah.cfg('handovers.msg_usage') + '\n');
+    if (verb === ah.cfg('auto_rotate.done_verb')) return opDone(payload);
+    if (verb === ah.cfg('auto_rotate.recheck_verb')) return opRecheck(payload);
     if (verb === 'index') return opIndex(payload);
     if (verb === 'check') return opCheck(payload);
     return opSearch(payload);

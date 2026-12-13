@@ -610,6 +610,8 @@ impl Telemetry {
             Ok(d) => d,
             Err(e) => return json!({"error": e}),
         };
+        // one wait for the writer for the whole report (the reads below would each wait on a stalled writer)
+        let _one_wait = self.store.db().map(|d| d.read_scope());
         let mut v = crate::impact::summary(&*self.store, filter, recent);
         let net = report::net_json(self.tel.as_ref(), Some(&self.rec), days, now_ms());
         if net["routing"]["decisions"].as_u64().unwrap_or(0) > 0 {
@@ -653,6 +655,7 @@ impl Default for Telemetry {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::time::{Duration, Instant};
 
     /// Stand-in for the checks' verdict (that type lives in a higher crate; the facade's tests cover the real one).
     enum Verdict {
@@ -804,6 +807,64 @@ mod tests {
         let db = crate::db::Db::open(&d.0).unwrap();
         let t = Telemetry::with_store(Box::new(crate::storage::SqliteStore::new(db.clone())));
         (d, db, t)
+    }
+
+    /// Keeps hot.db's writer stalled while alive: another connection holds the write lock and a feeder keeps handing the
+    /// writer a write that cannot commit. Dropping it releases the lock.
+    struct StalledWriter {
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        feeder: Option<std::thread::JoinHandle<()>>,
+        held: rusqlite::Connection,
+    }
+
+    impl StalledWriter {
+        fn new(d: &crate::db::TempDir, db: &std::sync::Arc<crate::db::Db>) -> StalledWriter {
+            let held = rusqlite::Connection::open(d.0.join("hot.db")).unwrap();
+            held.execute_batch("BEGIN IMMEDIATE").unwrap();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (flag, feed) = (stop.clone(), db.clone());
+            let feeder = std::thread::spawn(move || {
+                while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    crate::discard::harmless(feed.submit(crate::db::Op::Metrics { ts_ms: 1, body: "{}".into() })); // keep: a refused write still stalls nothing more
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            });
+            std::thread::sleep(Duration::from_millis(200));
+            StalledWriter { stop, feeder: Some(feeder), held }
+        }
+    }
+
+    impl Drop for StalledWriter {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(f) = self.feeder.take() {
+                crate::discard::harmless(f.join()); // keep: the feeder only sleeps and submits
+            }
+            crate::discard::harmless(self.held.execute_batch("ROLLBACK")); // keep: the lock ends with the connection anyway
+        }
+    }
+
+    /// One control request waits on a stalled writer once (one ack timeout), not once per read: the daemon's watchdog kills a
+    /// worker that makes no progress for `daemon.stuck_ms`, and eight sequential waits outlast it.
+    #[test]
+    fn a_report_waits_for_the_writer_once() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (d, db, t) = durable("tel-one-barrier");
+        t.record_hook("Stop", Outcome::Allow, 80, 0);
+        let _stalled = StalledWriter::new(&d, &db);
+        let ack = defaults::millis("storage.ack_timeout_ms");
+        let slack = Duration::from_millis(1500);
+        let run = |name: &str, f: &dyn Fn()| {
+            let before = db.mem.barriers.load(SeqCst);
+            let t0 = Instant::now();
+            f();
+            let (took, n) = (t0.elapsed(), db.mem.barriers.load(SeqCst) - before);
+            assert_eq!(n, 1, "{name} sent {n} write barriers");
+            assert!(took < ack + slack, "{name} waited {took:?} on a stalled writer (ack timeout {ack:?})");
+        };
+        run("telemetry summary", &|| drop(t.telemetry_json("summary", "1d", "", 10)));
+        run("telemetry events", &|| drop(t.telemetry_json("events", "1d", "", 10)));
+        run("impact", &|| drop(t.impact_json_in(&ImpactFilter::default(), 5, "1d")));
     }
 
     #[test]

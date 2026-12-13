@@ -176,7 +176,30 @@ pub fn run_limited(
     grace: Duration,
     poll: Duration,
 ) -> Ran {
-    run_limited_output(argv, envs, out.map(|p| (p, None)), limit, grace, poll)
+    run_limited_output(argv, envs, out.map(|p| (p, None)), limit, grace, poll, None)
+}
+
+/// [`run_limited`] whose child may write no file larger than `fsize` bytes (the kernel's file-size limit: the child is ended by
+/// SIGXFSZ when it tries). A download program's own size flag is not a bound for every body (a chunked one has no length to check) and
+/// one of them has none: this is the limit they all share.
+pub fn run_limited_capped(
+    argv: &[String],
+    envs: &[(&str, &Path)],
+    out: Option<&Path>,
+    limit: Duration,
+    grace: Duration,
+    poll: Duration,
+    fsize: Option<u64>,
+) -> Ran {
+    run_limited_output(
+        argv,
+        envs,
+        out.map(|p| (p, None)),
+        limit,
+        grace,
+        poll,
+        fsize,
+    )
 }
 
 pub fn run_limited_split(
@@ -187,7 +210,15 @@ pub fn run_limited_split(
     grace: Duration,
     poll: Duration,
 ) -> Ran {
-    run_limited_output(argv, envs, Some((out.0, Some(out.1))), limit, grace, poll)
+    run_limited_output(
+        argv,
+        envs,
+        Some((out.0, Some(out.1))),
+        limit,
+        grace,
+        poll,
+        None,
+    )
 }
 
 fn run_limited_output(
@@ -197,12 +228,26 @@ fn run_limited_output(
     limit: Duration,
     grace: Duration,
     poll: Duration,
+    fsize: Option<u64>,
 ) -> Ran {
     let Some((prog, rest)) = argv.split_first() else {
         return Ran::CannotStart;
     };
     let mut cmd = Command::new(prog);
     cmd.args(rest).stdin(Stdio::null()).process_group(0);
+    if let Some(max) = fsize {
+        // SAFETY: the closure only calls setrlimit, which is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                let lim = libc::rlimit {
+                    rlim_cur: max as libc::rlim_t,
+                    rlim_max: max as libc::rlim_t,
+                };
+                libc::setrlimit(libc::RLIMIT_FSIZE, &lim);
+                Ok(())
+            });
+        }
+    }
     for (k, v) in envs {
         cmd.env(k, v);
     }

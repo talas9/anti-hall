@@ -33,6 +33,7 @@ value = [
   { id = "command.heavy", setting = "", tier = "skill", source = "command.msg_heavy_what" },
   { id = "command.edit", setting = "", tier = "skill", source = "command.msg_edit_what" },
   { id = "command.send", setting = "", tier = "skill", source = "command.msg_send_what" },
+  { id = "command.codex_worker_mail", setting = "", tier = "skill", source = "command.codex_worker_mail" },
   { id = "command.mailbox", setting = "", tier = "skill", source = "command.msg_mailbox_what" },
   { id = "command.stash", setting = "", tier = "skill", source = "command.msg_stash_what" },
   { id = "command.rawread_inbox", setting = "", tier = "skill", source = "command.msg_rawread_inbox_what" },
@@ -42,11 +43,10 @@ value = [
   { id = "command.hostcmd_destructive", setting = "", tier = "skill", source = "command.msg_hostcmd_destructive_what" },
   { id = "command.hostcmd_focus", setting = "", tier = "skill", source = "command.msg_hostcmd_focus_what" },
   { id = "command.hostcmd_interrupt", setting = "", tier = "skill", source = "command.msg_hostcmd_interrupt_what" },
+  { id = "command.hostcmd_typed", setting = "", tier = "skill", source = "command.msg_hostcmd_typed_what" },
   { id = "ctxbudget.lc", setting = "", tier = "skill", source = "ctxbudget.lc_what" },
-  { id = "ctxbudget.ah_tokens", setting = "", tier = "skill", source = "ctxbudget.ah_what_tokens" },
-  { id = "ctxbudget.ah_tokens_point", setting = "", tier = "skill", source = "ctxbudget.ah_what_tokens_point" },
+  { id = "ctxbudget.ah_point", setting = "", tier = "skill", source = "ctxbudget.ah_what_point" },
   { id = "ctxbudget.ah_pct", setting = "", tier = "skill", source = "ctxbudget.ah_what_pct" },
-  { id = "ctxbudget.ah_workspace", setting = "", tier = "skill", source = "ctxbudget.ah_what_workspace" },
   { id = "ctxbudget.fresh_rt", setting = "", tier = "skill", source = "ctxbudget.fresh_rt_what_warn" },
   { id = "ctxbudget.ah_nag", setting = "", tier = "skill", source = "ctxbudget.ah_nag_what" },
   { id = "ctxbudget.ah_soft", setting = "", tier = "skill", source = "ctxbudget.ah_soft_what" },
@@ -54,6 +54,8 @@ value = [
   { id = "ctxbudget.ah_gate", setting = "", tier = "skill", source = "ctxbudget.ah_gate_what" },
   { id = "ctxbudget.ah_backstop", setting = "", tier = "skill", source = "ctxbudget.ah_backstop_what" },
   { id = "ctxbudget.ah_block", setting = "", tier = "skill", source = "ctxbudget.ah_block_what" },
+  { id = "auto_rotate.stop_order", setting = "", tier = "skill", source = "auto_rotate.stop_order_what" },
+  { id = "ctxbudget.ah_agent", setting = "", tier = "skill", source = "ctxbudget.ah_agent_what" },
   { id = "ctxbudget.ca", setting = "", tier = "skill", source = "ctxbudget.ca_what" },
   { id = "ctxbudget.hb", setting = "", tier = "skill", source = "ctxbudget.hb_what" },
   { id = "devswarm_role.pg_warning", setting = "devswarm.childRole", tier = "skill", source = "devswarm_role.pg_warning_what" },
@@ -159,6 +161,7 @@ value = [
   { id = "spawn_ceiling.msg", setting = "", tier = "skill", source = "spawn_ceiling.msg_what" },
   { id = "spawn_ceiling.cap", setting = "", tier = "skill", source = "spawn_ceiling.msg_cap_what" },
   { id = "spawn_usage.block", setting = "guards.usageAwareDispatch", hosts = ["claude"], tier = "essential", source = "spawn_usage.msg_block_what" },
+  { id = "spawn_usage.weekly", setting = "guards.weeklyStopPct", hosts = ["claude"], tier = "skill", source = "spawn_usage.msg_weekly_what" },
   { id = "spawn_usage.soft", setting = "", tier = "skill", source = "spawn_usage.msg_soft_what" },
   { id = "nested_spawn.msg", setting = "guards.allowNestedSpawns", inverted = true, tier = "essential", source = "nested_spawn.msg_what" },
   { id = "task_guard.idle", setting = "guards.taskGuard", tier = "essential", source = "task_guard.idle_what" },
@@ -205,6 +208,8 @@ value = [
   { id = "pair_rule.stop", setting = "guards.pairRule", hosts = ["claude"], tier = "skill", source = "pair_rule.msg_stop_what" },
   { id = "tasklist_guard.reset", setting = "", tier = "skill", source = "tasklist_guard.what_reset" },
   { id = "rules_json.rm_rf_root", setting = "", tier = "essential", source = "guard_rules.msg_rm_rf_root" },
+  { id = "orchestration.split_first", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_split_first" },
+  { id = "orchestration.delivery", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_delivery" },
   { id = "write.no_heredoc", enforced = false, setting = "", tier = "essential", source = "guard_rules.msg_no_heredoc" },
   { id = "tasklist_guard.no_tasks", setting = "guards.tasklistGuard", tier = "essential", source = "tasklist_guard.what_no_tasks" },
   { id = "tasklist_guard.stalled", setting = "", tier = "skill", source = "tasklist_guard.what_stalled" },
@@ -235,6 +240,17 @@ value = [
   "advisor.msg_retry_what_lower",
   "advisor.msg_retry_what_unknown",
   "msg.client_what_timeout",
+  "harness.retire_what_agents",
+  "harness.retire_what_cwd",
+  "harness.retire_what_git",
+  "harness.retire_what_identity",
+  "harness.retire_what_marker",
+  "harness.retire_what_merged",
+  "harness.retire_what_path",
+  "harness.retire_what_remote",
+  "harness.retire_what_row",
+  "harness.retire_what_save",
+  "harness.retire_what_tracker",
   "jev.what_read_requests",
   "jev.what_read_texts",
   "jev.what_create_dir",
@@ -465,6 +481,14 @@ value = { deny = "anti-hall: BLOCKED. {what} {why} {instead}", warn = "anti-hall
 doc = "Rule text of the rules.json rule rm-rf-root-or-home (a warning on `rm -rf` aimed at / or the home directory); rules.json names it by message_ref."
 value = { what = "`rm -rf` on / or the home directory.", why = "Deleting data cannot be undone and needs the owner's explicit confirmation.", instead = "confirm with the owner before deleting data, and delete only the exact paths you created.", digest = "Never delete data without the owner's explicit OK; delete only paths you created." }
 
+[guard_rules.msg_split_first]
+doc = "Rule text (T-385): a lead with two or more independent pieces writes the split first and launches the independent ones together. An instruction only: the tick signal underparallel orders it when open items wait while agents run."
+value = { what = "independent pieces started one after another.", why = "Each piece run alone waits for the one before it, though nothing makes it wait.", instead = "write the split (pieces, files each owns, what waits on what), then launch every independent piece in one message; keep work that shares files or a build lock in sequence and a small job whole.", digest = "2+ independent pieces: write the split (files, order), launch them together in one message, never as one worker's job; shared files or a build lock: in sequence; small job: whole." }
+
+[guard_rules.msg_delivery]
+doc = "Rule text (owner, 2026-12): the delivery orders of an orchestrator: review once before the push and recheck only what was fixed; hand each new worker what is already known; finish before starting; use Codex for more of the work while its weekly limit has room. An instruction only, no check blocks it. No fixed usage percentage is written here: the live limit decides. The digest is a table by host (the Claude digest sends the work to Codex; the Codex digest prefers Codex workers); the skill text is host-neutral."
+value = { what = "delivery done out of order or without handing on what is known.", why = "A second review of unchanged work, a worker that learns the files again and a lane opened before the last is merged spend time and tokens on nothing new.", instead = "review once, before the push, and after that recheck only what was fixed; give each new worker the file map, the changes and the test results; finish before starting, so open a new lane only when there is room to check and merge its work; prefer Codex for reviews, investigations and well-defined fixes while its weekly limit has room.", digest = { claude = "Review once before the push, then only the fixes. Give workers the file map, changes, test results. New lane only with room to check and merge. Codex for reviews, investigations, defined fixes while its limit has room.", codex = "Review once before the push, then only the fixes. Give workers the file map, changes, test results. New lane only with room to check and merge. Prefer Codex workers for reviews, investigations, defined fixes while its limit has room." } }
+
 [guard_rules.msg_no_heredoc]
 doc = "Rule text: files are written with the edit tools, never a Bash heredoc. The git guard and the command guard read a heredoc body as shell, so a heredoc that writes a handover, ledger or progress file is blocked or misread."
 value = { what = "a file written through a Bash heredoc.", why = "The guards scan the heredoc body as shell, so file content gets blocked or misread.", instead = "write the file with the Write or Edit tool, history-ledger entries included.", digest = "Write files with the edit tools, never a Bash heredoc." }
@@ -479,7 +503,7 @@ value = [
   "command.heavy",
   "command.dsread_monitor",
   "command.dsread_rm",
-  "ctxbudget.ah_tokens",
+  "ctxbudget.ah_point",
   "ctxbudget.ah_pct",
   "edit_guard.msg",
   "inference.msg",

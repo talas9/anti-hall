@@ -94,6 +94,16 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
     ),
     (
+        "crates/ah-harness/src/harness/retire/save.rs",
+        "const OWNER_DIR: u32 = 0o700;",
+        "the POSIX permission mode of the save folder, owner only: a security mode fixed by the file-system convention, not a tunable",
+    ),
+    (
+        "crates/ah-harness/src/harness/retire/save.rs",
+        "const OWNER_FILE: u32 = 0o600;",
+        "the POSIX permission mode of a saved file, owner only: a security mode fixed by the file-system convention, not a tunable",
+    ),
+    (
         "crates/ah-scan/src/checks/guardkit/settings.rs",
         "static FILE_CACHE",
         "the thread-local per-call settings-file cache, None (off) until a script call arms it and cleared on every exit, a panic included: an initial empty state, not a tunable",
@@ -464,6 +474,16 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "src/devswarm_rt/sources.rs",
         "static WHERE",
         "a thread-local slot initialised empty (which code path and cause the probe reads of this thread are attributed to): state, not a tunable",
+    ),
+    (
+        "src/capcore.rs",
+        "static CRASHLOOP_LEFT",
+        "a thread-local slot initialised empty (the time left of the crash-loop pause the client's last call was skipped under): state, not a tunable",
+    ),
+    (
+        "src/db.rs",
+        "static READ_SCOPE",
+        "a thread-local slot initialised empty (the database whose one-wait read scope is open on this thread): state, not a tunable",
     ),
     ("src/deadline.rs", "static REQ", "a thread-local slot initialised empty (the request being served): state, not a tunable"),
     ("src/deadline.rs", "static LOAD", "a thread-local slot initialised empty (#969: the load factor the request carries): state, not a tunable"),

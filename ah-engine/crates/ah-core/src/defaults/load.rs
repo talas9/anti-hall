@@ -546,7 +546,7 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
 }
 
 /// Build the snapshot from the chosen settings and run the cross-file checks.
-fn finish(root: &Path, picks: Vec<Pick>, prev: Option<&Data>) -> Result<Data, DefaultsError> {
+fn finish(root: &Path, picks: Vec<Pick>, prev: Option<&Data>, older: bool) -> Result<Data, DefaultsError> {
     let mut entries: Vec<&'static Entry> = Vec::new();
     let mut canon: HashMap<&'static str, Print> = HashMap::new();
     for Pick { file, key, e } in picks {
@@ -575,7 +575,9 @@ fn finish(root: &Path, picks: Vec<Pick>, prev: Option<&Data>) -> Result<Data, De
     let mut index: Vec<(&'static str, &'static Entry)> = entries.iter().map(|e| (e.key, *e)).collect();
     index.sort_by(|a, b| a.0.cmp(b.0));
     for (k, _) in super::required() {
-        if index.binary_search_by(|(x, _)| (*x).cmp(k)).is_err() {
+        // `older`: the plugin is read as the older release it is (an updater's role gate), so a key only a newer release carries is not
+        // required of it; a read of such a key still aborts the process (fail closed)
+        if !older && index.binary_search_by(|(x, _)| (*x).cmp(k)).is_err() {
             return Err(DefaultsError::new(
                 "missing_key",
                 "",
@@ -597,6 +599,16 @@ pub fn load(root: &Path, prev: Option<&Data>) -> Result<Data, DefaultsError> {
 
 /// `load` with the last-known-good base directory given (`None`: no last-known-good layer).
 pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> Result<Data, DefaultsError> {
+    load_as(root, lkg_base, prev, false)
+}
+
+/// [`load_from`] for a plugin older than this build: the keys this build reads and the plugin lacks are not an error (every other
+/// check stays). Only the update command's start-up uses it ([`super::init_older`]).
+pub fn load_older(root: &Path, lkg_base: Option<&Path>) -> Result<Data, DefaultsError> {
+    load_as(root, lkg_base, None, true)
+}
+
+fn load_as(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>, older: bool) -> Result<Data, DefaultsError> {
     let print = files_print(root);
     let d = Dirs::new(root, lkg_base);
     let kinds: HashMap<&str, Kind> = super::required().iter().copied().collect();
@@ -606,7 +618,7 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> R
             continue;
         }
         let mut report = Report { stamp: d.stamp.clone(), ..Report::default() };
-        match assemble(&d, base, &kinds, &mut report).and_then(|picks| finish(root, picks, prev)) {
+        match assemble(&d, base, &kinds, &mut report).and_then(|picks| finish(root, picks, prev, older)) {
             Ok(mut data) => {
                 if let Some(e) = &first {
                     // the whole edited set was rejected: name why first

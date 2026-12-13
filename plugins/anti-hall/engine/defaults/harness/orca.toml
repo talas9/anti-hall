@@ -8,7 +8,7 @@
 #   - no priority field;
 #   - no safety class, automatic reach or deny-list here (those live in engine harness_ops.toml, §2.2);
 #   - target = "{id}" is required on targeted ops;
-#   - msg.ack and terminal.* are deferred;
+#   - msg.ack is deferred; terminal.* serves Code Mode workers only (T-325, engine/defaults/cm_workers.toml);
 #   - held = an ok outcome plus a parse warning.
 
 mailbox_identity = ["terminal_handle", "session_id"]
@@ -56,8 +56,9 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller; the daemon's hardened process proof lifts only proven_primary_verbs (a human in a plain terminal keeps them all).
 owner_agent_lock = true
-# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
-agent_owner_allow = ["devswarm archive"]
+# `devswarm archive` (mesh) keeps its state. `workspace archive` removes a checkout: the Primary may run it because the engine's own checks
+# (harness/retire.rs) refuse whatever would lose work; `worktree rm` itself stays blocked.
+agent_owner_allow = ["devswarm archive", "workspace archive"]
 # Process-based Primary proof (#1141). From the caller's REAL process chain (kernel reads; the environment plays no part):
 # nearest agent ancestor A -> parent P (Orca's per-session provider) -> parent H (the Orca app, or its headless agent host under
 # ~/Library/Application Support/orca/daemon-host, LIVE 1.4.291: chats run there, ppid 1) -> ppid(H) = proof_host_ppid.
@@ -77,7 +78,7 @@ primary_proof = "lineage"
 proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
-proven_primary_verbs = ["devswarm archive"]
+proven_primary_verbs = ["devswarm archive", "workspace archive"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
@@ -200,6 +201,43 @@ argv = ["status", "--json"]
 timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.app" }
 
+# --- Code Mode workers (T-325). Verbs and flags from `orca agent-context --json` 1.4.299, proven live 2026-12-12. ---
+[ops."host.status"]
+argv = ["status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result" }
+
+[ops."terminal.create"]
+target = "{id}"
+argv = ["terminal", "create", "--worktree", "{id}", "--title", "{title}", "--command", "{command}", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
+
+[ops."terminal.send"]
+target = "{id}"
+argv = ["terminal", "send", "--terminal", "{id}", "--text", "{text}", "--enter", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.send" }
+
+[ops."terminal.wait"]
+target = "{id}"
+argv = ["terminal", "wait", "--terminal", "{id}", "--for", "tui-idle", "--timeout-ms", "{timeout_ms}", "--json"]
+wait = { arg = "timeout_ms", unit_ms = 1 }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.wait" }
+
+[ops."terminal.read"]
+target = "{id}"
+argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
+timeout_ms = 10000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
+
+# owner_destructive (harness_ops.toml): the host guard says closing a terminal needs the owner.
+[ops."terminal.close"]
+target = "{id}"
+argv = ["terminal", "close", "--terminal", "{id}", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
+
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
@@ -214,13 +252,15 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
-# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
-# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
-# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
+# Removes a finished child checkout, keeping its Git branch, at the request of the owner or the proven Primary. Eligible: same project, agent
+# idle before and after the checks, nothing uncommitted, untracked or hidden, HEAD and every submodule ref on a remote; the board column is
+# never read. Ignored files that cannot be rebuilt are copied to save_dir first, compared, and named in the answer.
+# Never `--force`. Orca 1.4.299 refuses a checkout while <git dir>/modules or a submodule's .git exists (its source, read 2026-12-12), so
+# the checked submodules are moved to the save folder for the call, and moved back when Orca refuses.
 # The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
 argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
-retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives", save_dir = "~/.anti-hall/orca/saved", agents_op = "agent.list", list_op = "workspace.list", list_rows = "result.worktrees[]", title_field = "displayName", activity_field = "lastActivityAt" }
 timeout_ms = 60000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
@@ -263,15 +303,10 @@ argv = ["agent", "send", "{id}", "{prompt}", "--json"]
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."session.clear"]
-# T-321 auto-rotate: clear the session's OWN chat. The caller passes the full selector (`orca_session_id:<own chat id>`, prefix from
-# agent_tracker.chat_wake.chat_prefix), never another id. `/clear` is queued behind a running turn (no --now: the deny list refuses it),
-# so the engine only sends once the chat reads as idle. LIVE 2026-12-09 (Orca 1.4.299, throwaway chat): the send was accepted and a
-# SessionStart(source clear) followed with the same Orca session id; `agent wait` does NOT report it (timed_out, stage submitted).
-# Terminal agents are refused by the host (not supported).
-target = "{id}"
-argv = ["agent", "send", "{id}", "/clear", "--json"]
-timeout_ms = 15000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+# The Orca CLI cannot clear a chat (stablyai/orca#62332): `agent send "/clear"` arrives as plain text and the chat stays busy for good.
+# The engine uses Orca's own clear instead (auto_rotate.native). Give this op the argv of `orca agent clear` once it exists and set
+# auto_rotate.method = "cli".
+unavailable = true
 
 [ops."agent.wait"]
 target = "{request_id}"
@@ -286,8 +321,21 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.agents[]", truncated = "result.truncated", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt", last_message = "lastAssistantMessage" } }
 # LIVE: works from the daemon with no Orca identity.
+
+[ops."account.usage"]
+# The managed accounts with their rate limits; the first row is the Claude account's own record (status, error, updatedAt, weekly window).
+# The account_usage job keeps a usage snapshot from it. Read only, run as a known-location lookup from the daemon with no Orca identity.
+argv = ["account", "list", "--json"]
+timeout_ms = 10000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.rateLimits.claude" }
+
+[ops."terminal.list"]
+argv = ["terminal", "list", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath" } }
+# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath. Read by the workspace-reuse-guard to find the checkout of a terminal handle.
 
 # --- messaging ---
 # LIVE (2026-12-02, stripped env, cwd outside Orca):
@@ -301,7 +349,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."msg.inbox"]
 target = "{mailbox}"
 argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled" } }
 
 [ops."msg.peek"]
 target = "{mailbox}"
@@ -332,7 +380,7 @@ argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--ty
 body_via = "stdin"
 timeout_ms = 15000
 # Orca supports replay by --retry-request; the adapter does not retry sends.
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result", map = { message_id = "messageId" }, warnings = "result.warnings[]|warnings[]", held_when_warning = "recipient_delivery_held" }
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
 
@@ -365,11 +413,14 @@ destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup ru
 # from a child that cd's into the main checkout (#1141/#1173), so this relaxes only when #1141 lands: then set command.hostcmd_interrupt_roles
 # back to ["primary"] and move `terminal send --interrupt` here.
 interrupt = ["terminal send --interrupt", "orchestration send --interrupt", "agent send --now"]
+# Agents reach other chats through agent mail (`orchestration send`), not the chat box (#1450): refused with the exact mail command. Only commands
+# an agent runs are matched; the engine's own ops (workspace.poke, agent.prompt and the like) start the CLI directly and never pass here.
+typed_send = ["agent send"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.
-value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file"]
+value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file", "--id", "--text"]
 # The CLI verbs a guarded command starts with (after wrappers and path prefixes).
 cli_verbs = ["orca"]
 

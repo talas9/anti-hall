@@ -81,6 +81,7 @@ files = [
     "script.toml",
     "script_shared.toml",
     "mcp_reaper.toml",
+    "account_usage.toml",
     "devswarm_rt.toml",
     "host_proc.toml",
     "task_tracker.toml",
@@ -141,5 +142,6 @@ files = [
     "harness.toml",
     "harness_ops.toml",
     "cm_workers.toml",
+    "cm_proof.toml",
 ]
 extra_dir = "hooks.d"

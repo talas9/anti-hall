@@ -318,7 +318,16 @@ impl RtLive<'_> {
             } else {
                 None
             };
+            // the order names the archive, so a checkout the archive refuses is not clean for it (and is not ordered again and again)
+            let wt = f.get("worktreePath").and_then(Value::as_str).unwrap_or_default().to_string();
+            let refused = f["clean"] == json!(true)
+                && f["merged"]["merged"] == json!(true)
+                && crate::meshw::archiveverb::refuses(&crate::checks::git::util::Settings::from_env(&self.env), id, &wt);
             if let Some(o) = f.as_object_mut() {
+                if refused {
+                    o.insert("clean".into(), json!(false));
+                    o.insert("cleanReason".into(), json!(defaults::text("workspace.orders_unclosable")));
+                }
                 o.insert("lifecycle".into(), lifecycle);
                 if let Some(p) = pushed {
                     o.insert("pushed".into(), p);

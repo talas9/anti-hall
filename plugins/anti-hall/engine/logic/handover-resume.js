@@ -94,8 +94,8 @@ function hrStale(cand) {
 }
 
 function hrBuild(cand, outcome, prefix, freshness, writer) {
-  var md = hrC('codex_handover.md_suffix'), seqLabel = cand.seq > 1 ? hrC('codex_handover.handover_prefix') + '-' + cand.seq + md : hrC('codex_handover.handover_plain');
-  var pred = cand.seq > 1 ? (cand.seq === 2 ? hrC('codex_handover.handover_plain') : hrC('codex_handover.handover_prefix') + '-' + (cand.seq - 1) + md) : null;
+  var md = hrC('codex_handover.md_suffix'), seqLabel = cand.filePath.slice(cand.filePath.lastIndexOf('/') + 1); // a clear may resume from a PRECOMPACT snapshot
+  var pred = cand.seq > 1 && ho.handoverRe.test(seqLabel) ? (cand.seq === 2 ? hrC('codex_handover.handover_plain') : hrC('codex_handover.handover_prefix') + '-' + (cand.seq - 1) + md) : null;
   var L = [hrR('codex_handover.resume_head', { prefix: prefix, path: cand.filePath, seq_label: seqLabel, pred: pred ? hrR('codex_handover.resume_pred', { pred: pred }) : '', date: cand.date, sid: cand.sessionId, outcome: outcome ? hrR('codex_handover.resume_outcome', { outcome: outcome }) : '' })];
   if (freshness) L.push(freshness);
   if (writer) L.push(writer);
@@ -117,24 +117,56 @@ function hrOwnFresh(p, found, want, rot, cwd) {
   return fresh === true || (fresh === null && cb.codexPayload(p));
 }
 
-// auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker
+// auto-rotate (T-321): after a clear the native session or thread id changes, so "the same session's handover" names nothing. A rotation marker
 // the auto_rotate job wrote before it sent the /clear (Orca chat id -> handover path) names THE handover instead. The chat id is the session's
 // own (env, harness identity); the marker must be fresh, not failed and not used. Returns {rel, marker, cand} or null.
-function hrRotation(root, source, now) {
-  if (source !== 'clear' || ah.harness.name() !== hrC('auto_rotate.harness')) return null;
+function hrRotation(p, root, source, now, cwd) {
+  var from = hrC('auto_rotate.resume_sources');
+  if ((source !== from.clear && source !== from.startup) || ah.harness.name() !== hrC('auto_rotate.harness')) return null;
   var id = ah.harness.envIdentity(hrC('auto_rotate.identity_field'));
   if (id === null || !ah.re.test(hrC('auto_rotate.id_re'), '', id)) return null;
   var rel = hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.marker_prefix') + id + hrC('auto_rotate.file_ext'), m = null;
   try { m = JSON.parse(ah.state.readText(rel)); } catch (e) { m = null; }
   if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === hrC('auto_rotate.statuses').failed || m.consumedAt !== undefined || m.unverifiedAt !== undefined) return null;
-  if (typeof m.writtenAt !== 'number' || now - m.writtenAt > Math.min(ah.cfgNum('auto_rotate.marker_max_age_ms'), ah.settings.num('auto_rotate.set_verify_timeout_ms')) || typeof m.handoverPath !== 'string') return null;
-  var cand = ho.collect(root, ho.handoverRe, null).filter(function (x) { return x.filePath === m.handoverPath; })[0];
+  // Orca's own clear ends the process: the next message starts a fresh one (startup), and only a clear Orca completed counts there
+  if ((m.codex || cb.codexPayload(p)) && (!m.codex || !cb.codexLead(p) || m.sessionId === p.session_id || typeof m.clearedAt !== 'number')) return null;
+  if (source === from.startup && typeof m.clearedAt !== 'number') return null;
+  var since = typeof m.clearedAt === 'number' ? m.clearedAt : m.writtenAt, age = ah.cfgNum('auto_rotate.marker_max_age_ms');
+  if (typeof since !== 'number' || now - since > (since === m.clearedAt ? age : Math.min(age, ah.settings.num('auto_rotate.set_verify_timeout_ms'))) || typeof m.handoverPath !== 'string') return null;
+  var cand = hrNamed(root, m.handoverPath, cwd, m.sessionId);
   return cand ? { rel: rel, marker: m, cand: cand, id: id } : null;
+}
+
+// The handover (or the snapshot that stood in for one) a marker names.
+// The workspace's own folder is searched first. A handover the clear accepted in a submodule or nested repository lies outside it: the marker's own
+// path then counts when it is a regular file that is the marking session's own handover in a handovers folder of this workspace (cb.ownedHandover).
+function hrNamed(root, path, cwd, sid) {
+  var found = ho.collect(root, ho.handoverRe, null).concat(ho.collect(root, ho.precompactRe, null)).filter(function (x) { return x.filePath === path; })[0];
+  if (found || typeof path !== 'string' || typeof sid !== 'string' || sid === '' || typeof cwd !== 'string') return found;
+  var st = ah.fs.lstat(path), real = st && st.kind === 'file' ? ah.fs.realpath(path) : null;
+  if (real === null || cb.ownedHandover(sid, cwd, real) === null) return undefined;
+  var parts = real.split('/'), m = ho.handoverRe.exec(parts[parts.length - 1]);
+  return m ? { filePath: real, mtimeMs: ah.fs.mtimeMs(real), date: parts[parts.length - 3], sessionId: parts[parts.length - 2], seq: m[1] ? parseInt(m[1], 10) : 1 } : undefined;
+}
+
+// A /clear the owner typed at this directory (GH #1442): the file the Stop check wrote names the handover. Same shape as hrRotation, no chat id.
+function hrOwnerClear(p, root, source, now) {
+  var dir = cb.cwdOf(p), from = hrC('auto_rotate.resume_sources');
+  if (dir === null || (source !== from.clear && !(source === from.startup && cb.orcaChat(p)))) return null;
+  var rel = cb.ownerClearRel(dir, p), m = cb.readObj(rel);
+  if (m && m.sessionId === String(p.session_id || '')) return null; // the same session started again: nothing was cleared
+  if (!m || m.consumedAt !== undefined || typeof m.writtenAt !== 'number' || now - m.writtenAt > ah.cfgNum('auto_rotate.owner_max_age_ms')) return null;
+  var cand = hrNamed(root, m.handoverPath, dir, m.sessionId);
+  return cand ? { rel: rel, marker: m, cand: cand, id: null } : null;
 }
 
 // The marker is used once: it is rewritten with consumedAt (never deleted), one `verified` ledger line and the success counter record that
 // the clear the job sent has arrived as a SessionStart(source clear).
-function hrConsumeRotation(rot, now) {
+function hrConsumeRotation(p, rot, now) {
+  // the note for the owner's own clear names the same handover: used with it, so a later /clear does not resume from it again
+  var dir = cb.cwdOf(p), rel = dir === null ? null : cb.ownerClearRel(dir, p), own = rel === null ? null : cb.readObj(rel);
+  if (own && own.consumedAt === undefined) cb.atomic(rel, Object.assign({}, own, { consumedAt: now }));
+  if (rot.id === null) return;
   try {
     ah.state.writeAtomic(rot.rel, JSON.stringify(Object.assign({}, rot.marker, { status: hrC('auto_rotate.statuses').consumed, consumedAt: now })));
     ah.state.appendFile(hrC('auto_rotate.dir') + '/' + hrC('auto_rotate.ledger_file'), JSON.stringify({ ts: now, outcome: hrC('auto_rotate.outcomes').verified, chatId: rot.id, requestedAt: rot.marker.writtenAt, detail: '' }) + '\n');
@@ -157,7 +189,6 @@ function decide(p) {
   var rr = ho.repoRoot(cwd);
   if (rr === null) { ah.unable('handover-resume:repo_unsure'); rr = cwd; } // a checkout the host cannot classify is read as the directory itself
   var root = ah.path.join(rr, hrC('codex_handover.handovers_dir'));
-  if (!ah.fs.isDir(root)) return compactOrClear ? hrNegative(event) : 'allow';
   var rawSid = p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
   var want = rawSid ? ho.sanitize(rawSid) : '';
   var now = ah.clock.now(), maxAge = ah.cfgNum('codex_handover.resume_max_age_ms');
@@ -168,7 +199,7 @@ function decide(p) {
     return c[0];
   })() : null;
   if (snap && (now - snap.mtimeMs) > maxAge) snap = null;
-  var rot = hrRotation(root, source, now), found = rot ? rot.cand : ho.newestHandover(root, want);
+  var rot = hrRotation(p, root, source, now, cwd) || hrOwnerClear(p, root, source, now), found = rot ? rot.cand : ho.newestHandover(root, want);
   if (!found || (!rot && (now - found.mtimeMs) > maxAge)) {
     if (snap) {
       return { advisory: text.advisoryJson(event, text.message('order', hrC('codex_handover.resume_guard'), {
@@ -186,6 +217,11 @@ function decide(p) {
   if (rawSid && ownFresh) {
     try { ah.state.writeAtomic(hrC('codex_handover.state_dir') + '/' + hrC('codex_handover.resume_state_prefix') + ho.sanitize(rawSid) + '.json', JSON.stringify({ handoverFile: found.filePath, ts: now })); } catch (e) { /* the verification rail just stays inactive */ }
   }
-  if (rot) hrConsumeRotation(rot, now);
+  if (rot) {
+    hrConsumeRotation(p, rot, now);
+    var live = Array.isArray(rot.marker.running) ? rot.marker.running.filter(function (x) { return typeof x === 'string' && x; }) : [];
+    var orders = hrC('auto_rotate.resume_orders'), role = typeof rot.marker.role === 'string' ? rot.marker.role : '';
+    ctx += '\n\n' + (typeof orders[role] === 'string' ? text.render(orders[role], { path: found.filePath }) : hrR('auto_rotate.resume_order', { path: found.filePath })) + (live.length ? ' ' + hrR('auto_rotate.resume_running', { agents: live.join('; ') }) : '');
+  }
   return { advisory: text.advisoryJson(event, ctx) };
 }

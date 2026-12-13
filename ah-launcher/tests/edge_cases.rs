@@ -90,6 +90,29 @@ fn a_fresh_daemon_down_marker_passes_through_and_tells_the_session_once() {
     );
 }
 
+/// A crash-loop pause holds risky calls for its whole length: the call that trips the latch also leaves a short down marker (the
+/// daemon is gone), and the launcher must not pass the retry on that marker alone. It goes on to the engine, whose client holds it.
+#[test]
+fn a_down_marker_beside_a_crash_loop_pause_still_asks_the_engine() {
+    let env = Env::new("e-down-crashloop");
+    let p = engine(&env, "exit 2");
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 60_000;
+    std::fs::create_dir_all(&env.state).unwrap();
+    std::fs::write(env.state.join("daemon.down.until"), until.to_string()).unwrap();
+    std::fs::write(env.state.join("crashloop.until"), until.to_string()).unwrap();
+    let o = env.run("PreToolUse", PAYLOAD, Some(&p), &[]);
+    assert_eq!(
+        o.code, 2,
+        "the retry reaches the engine, which holds it: {}",
+        o.err
+    );
+    assert!(env.path("args").exists(), "the engine ran: {}", o.err);
+}
+
 /// #901: the slow-streak marker (a loaded daemon) skips the engine as the down marker does, but a force push is held with the
 /// reason and retry hint (dispatch.capacity_hold) and counted; a read passes. The down marker (really down) still passes the push.
 #[test]

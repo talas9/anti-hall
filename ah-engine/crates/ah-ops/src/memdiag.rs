@@ -221,6 +221,8 @@ pub struct Done {
     pub kind: String,
     /// Hook event, empty for a control request.
     pub event: String,
+    /// The control verb of a control request (never its arguments), empty for any other request.
+    pub verb: String,
     /// Requests queued or being served when it was accepted.
     pub in_flight: u64,
     /// Workers serving at the time of the line.
@@ -252,7 +254,7 @@ pub fn finish(before: Before, d: &Done) {
     let al = |x: &Option<Alloc>, f: fn(&Alloc) -> u64| x.as_ref().map_or(Value::Null, |a| json!(f(a)));
     let sy = |x: &Option<Sys>, f: fn(&Sys) -> u64| x.as_ref().map_or(Value::Null, |a| json!(f(a)));
     let line = json!({
-        "ts": crate::health::now_ms(), "kind": d.kind, "event": d.event, "checks": checks, "check_mem": check_mem,
+        "ts": crate::health::now_ms(), "kind": d.kind, "event": d.event, "verb": d.verb, "checks": checks, "check_mem": check_mem,
         "allocator": crate::memstat::active_allocator().as_str(),
         "rss_kb_before": b.rss_kb, "rss_kb_after": a.rss_kb,
         "footprint_kb_before": b.footprint_kb, "footprint_kb_after": a.footprint_kb,
@@ -568,6 +570,20 @@ fn summary_of(text: &str) -> Value {
 mod tests {
     use super::*;
 
+    /// A control request's line names its verb (and never its arguments), so the log says which verb a memory or time spike was.
+    #[test]
+    fn a_control_request_line_carries_its_verb() {
+        crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the read below fails with the missing line
+        let before = begin(true).unwrap();
+        let after = measure_after();
+        let done = Done { kind: "CTL".into(), event: String::new(), verb: "telemetry".into(), in_flight: 0, busy: 1, proc_ms: 7, after };
+        finish(before, &done);
+        let text = std::fs::read_to_string(crate::paths::dir().join(defaults::text("files.mem_log"))).unwrap();
+        let line: Value =
+            text.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["verb"] == "telemetry").expect("a line with the verb");
+        assert_eq!((line["kind"].as_str(), line["verb"].as_str(), line["proc_ms"].as_u64()), (Some("CTL"), Some("telemetry"), Some(7)));
+    }
+
     #[test]
     fn conf_value_reads_an_integer_setting_and_nothing_else() {
         let conf = "narenas:1,dirty_decay_ms:0,muzzy_decay_ms: 250 ,bad:x,neg:-1";
@@ -671,7 +687,7 @@ mod tests {
         let b = begin(true).expect("on");
         note_check("memdiag-test-check");
         note_payload(&json!({"transcript_path": "/nonexistent/t.jsonl"}));
-        let d = Done { kind: "V".into(), event: "memdiag-test-event".into(), in_flight: 1, busy: 1, proc_ms: 2, after: measure_after() };
+        let d = Done { kind: "V".into(), event: "memdiag-test-event".into(), verb: String::new(), in_flight: 1, busy: 1, proc_ms: 2, after: measure_after() };
         finish(b, &d);
         let log = std::fs::read_to_string(crate::paths::dir().join(defaults::text("files.mem_log"))).unwrap();
         let l: Value = log

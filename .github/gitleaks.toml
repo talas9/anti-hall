@@ -19,4 +19,6 @@ regexes = [
   '''^sk_live_abcdefghij12$''',
   # Fixture project id of a mesh test (a placeholder, not a credential).
   '''^proj-12345678$''',
+  # Made-up workspace id in a mesh identity unit test (meshw/cm.rs), not a credential.
+  '''^340d1f29063c6a0fd9fc8e638d464427b7d997e942495c449874c446243927a4$''',
 ]

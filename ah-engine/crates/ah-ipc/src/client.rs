@@ -694,15 +694,38 @@ fn daemon_gone(sock: &Path) -> Option<&'static str> {
     (!health::pid_alive(holder)).then_some("no_process")
 }
 
-/// #905: while the breaker is open, is a daemon process still there? The same proof as [`mark_unusable`] (`client.down_requires_gone`
-/// 0 = never: the open breaker passes everything, as before). A crash loop or the down marker still passes everything.
-/// R0 (#969 hardening review): whether a crash-loop cooldown of `cooldown` with `left` remaining still holds risky calls: the trip is
-/// younger than `client.crashloop_hold_max_ms` (0 = never hold).
-fn crashloop_holds(cooldown: Duration, left: Duration) -> bool {
-    let max = defaults::millis("client.crashloop_hold_max_ms");
-    !max.is_zero() && cooldown.saturating_sub(left) < max
+/// The cooldown time left, read once and never more than the cooldown itself ([`health::crashloop_remaining_within`]).
+fn crashloop_left(cooldown: Duration) -> Option<Duration> {
+    health::crashloop_remaining_within(cooldown)
 }
 
+/// Tell the next hold on this thread that the latch, not load, is the cause: how long until the engine resumes and until the hold
+/// lifts (the hold lasts the whole pause, so the two are the same).
+fn note_crashloop_hold(left: Duration) {
+    crate::capcore::set_crashloop_hold(Some((left, left)));
+}
+
+/// The call that trips the crash-loop latch is held as the later ones are: marked as a hold (a guard call in a hold class is held, the
+/// rest pass) and worded as the pause, not as load. Without this the tripping call passed unchecked when the daemon was gone.
+/// Called only once the latch is known to be set. A stamp that could not be written (a full disk) leaves no time left to read: the
+/// call is held for the whole cooldown all the same.
+fn hold_tripping_call(cfg: &ClientConfig) {
+    if !crashloop_holds() {
+        return;
+    }
+    LAST_SLOW.set(true);
+    note_crashloop_hold(crashloop_left(cfg.crash_cooldown).unwrap_or(cfg.crash_cooldown));
+}
+
+/// R0 (#969 hardening review): whether a crash-loop cooldown still holds risky calls: any non-zero `client.crashloop_hold_max_ms`
+/// holds for the WHOLE cooldown, whatever the value and whatever `client.crash_cooldown_s` is set to (a hold that ended before the
+/// cooldown would let a force push pass unchecked meanwhile); 0 = never hold (the cooldown passes everything).
+fn crashloop_holds() -> bool {
+    !defaults::millis("client.crashloop_hold_max_ms").is_zero()
+}
+
+/// #905: while the breaker is open, is a daemon process still there? The same proof as [`mark_unusable`] (`client.down_requires_gone`
+/// 0 = never: the open breaker passes everything, as before). A crash loop or the down marker still passes everything.
 fn breaker_daemon_there() -> bool {
     defaults::num("client.down_requires_gone") != 0
         && health::crashloop_remaining().is_none()
@@ -1150,17 +1173,20 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
     LAST_UNAVAILABLE.set(false);
+    crate::capcore::set_crashloop_hold(None);
     // #905: an open breaker with a daemon process still there (loaded, stopped) is load, as the slow marker is: risky calls are
     // held below; it passes everything only once the daemon is provably gone (a broken install must not block every push)
     let breaker_load = health::breaker_remaining().is_some() && breaker_daemon_there();
     // R0 (#969 hardening review): a crash-loop cooldown used to pass every call for client.crash_cooldown_s, so a latch was a silent
-    // guard outage. For its first client.crashloop_hold_max_ms it is treated as load: a guard call in a dispatch.capacity_hold
-    // class (a push, merge, delete, deploy) is held and anything else passes; past that backstop it passes everything, so a broken
-    // install never blocks every push for the whole cooldown.
-    let crashloop_hold = !breaker_load && health::crashloop_remaining().is_some_and(|left| crashloop_holds(cfg.crash_cooldown, left));
-    if crashloop_hold {
+    // guard outage. For client.crashloop_hold_max_ms (shipped: the whole cooldown, never shorter) it is treated as load: a guard call
+    // in a dispatch.capacity_hold class (a push, merge, delete, deploy) is held and anything else passes. A replaced engine binary or an
+    // operator reset ends the cooldown at once, so a broken install never blocks pushes for longer than that.
+    let latch_left = if breaker_load { None } else { crashloop_left(cfg.crash_cooldown) };
+    if let Some(left) = latch_left.filter(|_| crashloop_holds()) {
         note_unavailable();
         LAST_SLOW.set(true);
+        // a hold made now is the latch's, not load's: its text says the engine is paused and when it resumes
+        note_crashloop_hold(left);
         health::log_event("client_skip", "daemon", defaults::text("msg.client_skip_crashloop_hold"));
         crate::obs::counters::handback_why(
             crate::obs::counters::Handback::Abandoned,
@@ -1215,7 +1241,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             wait_marker(false);
             note_unavailable();
             // the spawn lock is taken only when no daemon holds the singleton lock: no daemon process is there, provably gone
-            let spawn = if health::crashloop_tripped(cfg) { None } else { spawn_lock_if_absent(&sock) };
+            let tripped = health::crashloop_tripped(cfg);
+            let spawn = if tripped { None } else { spawn_lock_if_absent(&sock) };
+            // the call that trips the latch is held as the later ones are, whether or not the daemon is provably gone
+            if tripped {
+                hold_tripping_call(cfg);
+            }
             let down = mark_unusable(&sock, &why, "failed", spawn.is_some().then_some("no_lock_holder"));
             if let Some(_spawn_lock) = spawn
                 && start_daemon(false, &why).is_none()
@@ -1260,8 +1291,11 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             clear_slow_streak();
             health::log_event("client_hung", "daemon", &why);
             mark_unusable(&sock, &why, "hung", None);
-            if confirmed && replace_hung_daemon(cfg, &why) {
-                clear_daemon_down_marker();
+            match confirmed.then(|| replace_hung_daemon(cfg, &why)) {
+                Some(Some(true)) => clear_daemon_down_marker(),
+                // the replacement tripped (or met) the crash-loop latch: this call is held as the later ones are, not passed
+                Some(None) => hold_tripping_call(cfg),
+                _ => {}
             }
             wait_marker(false);
             None
@@ -1270,6 +1304,7 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             if health::crashloop_tripped(cfg) {
                 wait_marker(false);
                 note_unavailable();
+                hold_tripping_call(cfg);
                 return None;
             }
             // a guard call waits only for a daemon that is really starting; with spawning disabled (no daemon will come) it keeps
@@ -1444,10 +1479,14 @@ fn absent_unguarded(sock: &Path, payload: &[u8], cfg: &ClientConfig, answer_now:
 /// executable the heartbeat recorded (the same process generation, not a reused pid). The heartbeat and the generation are
 /// read again after the process probe, immediately before the signal ([`crate::procid::signal_verified`]: a pidfd on Linux).
 /// Anything else is spared and logged. SIGKILL, because a stopped process acts on nothing else.
-fn replace_hung_daemon(cfg: &ClientConfig, why: &str) -> bool {
+fn replace_hung_daemon(cfg: &ClientConfig, why: &str) -> Option<bool> {
     if health::crashloop_tripped(cfg) {
-        return false;
+        return None;
     }
+    Some(replace_hung_daemon_inner(why))
+}
+
+fn replace_hung_daemon_inner(why: &str) -> bool {
     let Some(_spawn_lock) = spawn_lock() else { return false };
     // R0 second path: a starved machine makes a working daemon's heartbeat old too; the kill bound stretches with the load as the
     // watchdog's do, and the kill leaves a tombstone so the reap does not log it as a crash when the load caused it
@@ -1652,7 +1691,7 @@ fn run_bytes(raw: Vec<u8>, unaskable: bool, fail_closed_unavailable: bool) -> Ou
         // a daemon that was there but late (load) passes a guard call like a BUSY one: a call in a hold class is held, never let through
         if take_slow()
             && let Some(ev) = event_name.as_deref().filter(|ev| guarded(ev))
-            && crate::capcore::capacity_open()
+            && (crate::capcore::capacity_open() || crate::capcore::crashloop_paused())
             && let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::capcore::capacity_held(ev, &p))
         {
             return held;
@@ -2184,16 +2223,77 @@ mod tests {
         assert!(supervisor_unhealthy_marked(), "later calls skip the ask");
     }
 
-    /// R0 (#969 hardening review): a crash-loop cooldown holds risky calls only for its first client.crashloop_hold_max_ms.
+    /// The crash-loop hold must never end before the cooldown does: from the hold's end to the cooldown's end a force push would
+    /// pass unchecked. Any non-zero hold covers the whole cooldown whatever either value is overridden to (an old 10-minute hold, a
+    /// cooldown above the shipped hold); zero switches it off.
     #[test]
-    fn a_crash_loop_cooldown_holds_only_for_its_backstop() {
-        let max = defaults::millis("client.crashloop_hold_max_ms");
+    fn a_crash_loop_cooldown_holds_for_all_of_it() {
+        let st = KickState::new("holdall");
+        assert!(crashloop_holds(), "the shipped hold is on");
+        let var = "AH_ENGINE_CRASHLOOP_HOLD_MAX_MS";
+        for (max, on) in [("600000", true), ("1", true), ("0", false)] {
+            // SAFETY: a test-only env mutation under STATE_TURN (KickState), restored below.
+            unsafe { std::env::set_var(var, max) };
+            assert_eq!(crashloop_holds(), on, "a hold of {max} ms");
+        }
+        // SAFETY: as above.
+        unsafe { std::env::set_var(var, "600000") };
+        let cfg = ClientConfig { crash_cooldown: Duration::from_secs(3600), ..ClientConfig::from_env() };
+        std::fs::write(st.dir.join("crashloop.until"), (health::now_ms() + 3_000_000).to_string()).unwrap();
+        crate::capcore::set_crashloop_hold(None);
+        LAST_SLOW.set(false);
+        hold_tripping_call(&cfg);
+        assert!(take_slow(), "a cooldown of 3600 s under a 600 s hold override is still held");
+        // SAFETY: as above.
+        unsafe { std::env::set_var(var, "0") };
+        hold_tripping_call(&cfg);
+        assert!(!take_slow(), "0 switches the hold off");
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(var) };
+        crate::capcore::set_crashloop_hold(None);
+    }
+
+    /// The call that trips the latch is held even when the stamp could not be written (a full disk): nothing to read, the whole cooldown.
+    #[test]
+    fn the_tripping_call_is_held_when_the_stamp_was_not_written() {
+        let st = KickState::new("nostamp");
+        crate::discard::harmless(std::fs::remove_file(st.dir.join("crashloop.until"))); // keep: absent is the case under test
+        let cfg = ClientConfig::from_env();
+        LAST_SLOW.set(false);
+        hold_tripping_call(&cfg);
+        assert!(take_slow(), "held without a stamp");
+        crate::capcore::set_crashloop_hold(None);
+    }
+
+    /// A stamp further out than a cooldown can run is cut back to the cooldown (and written back), so it cannot hold risky calls longer.
+    #[test]
+    fn a_far_future_crash_loop_stamp_is_cut_back_to_the_cooldown() {
+        let st = KickState::new("clamp");
         let cooldown = defaults::secs("client.crash_cooldown_s");
-        assert!(!max.is_zero() && max < cooldown, "the shipped backstop is shorter than the cooldown");
-        assert!(crashloop_holds(cooldown, cooldown), "a trip this moment holds");
-        assert!(crashloop_holds(cooldown, cooldown - max + Duration::from_millis(1)), "just inside the backstop holds");
-        assert!(!crashloop_holds(cooldown, cooldown - max), "at the backstop it passes");
-        assert!(!crashloop_holds(cooldown, Duration::from_secs(1)), "late in the cooldown it passes");
+        std::fs::write(st.dir.join("crashloop.until"), (health::now_ms() + 100 * 86_400_000).to_string()).unwrap();
+        let left = crashloop_left(cooldown).expect("a stamp in the future is a latch");
+        assert!(left <= cooldown, "{left:?}");
+        let stamped: u64 = std::fs::read_to_string(st.dir.join("crashloop.until")).unwrap().trim().parse().unwrap();
+        assert!(stamped <= health::now_ms() + cooldown.as_millis() as u64, "written back: {stamped}");
+        assert!(health::crashloop_remaining().is_some_and(|l| l <= cooldown));
+    }
+
+    /// A stamp too far out that cannot be cut back (the state directory refuses writes) still gives the bounded cooldown, and the event
+    /// log says the stamp could not be repaired.
+    #[test]
+    fn a_far_future_crash_loop_stamp_that_cannot_be_written_back_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let st = KickState::new("unrepaired");
+        let cooldown = defaults::secs("client.crash_cooldown_s");
+        health::log_event("test", "seed", "creates the log and its lock before the directory is closed");
+        let far = (health::now_ms() + 100 * 86_400_000).to_string();
+        std::fs::write(st.dir.join("crashloop.until"), &far).unwrap();
+        std::fs::set_permissions(&st.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let left = crashloop_left(cooldown);
+        std::fs::set_permissions(&st.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(left, Some(cooldown), "the call is bounded by the cooldown");
+        assert_eq!(std::fs::read_to_string(st.dir.join("crashloop.until")).unwrap(), far, "the stamp could not be written back");
+        assert!(health::events().iter().any(|e| e.code == "crashloop_stamp_unrepaired"), "the unrepaired stamp is logged: {:?}", health::events());
     }
 
     #[test]

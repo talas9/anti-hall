@@ -120,7 +120,7 @@ fn ceiling_shrinks_near_the_limit() {
     put(&h, ".anti-hall/settings.json", NO_CAP);
     put(&h, "t.jsonl", &running(6));
     tracked(&h, 6);
-    put(&h, CACHE, &usage(10.0, 86.0)); // step 85 -> ceiling 12 - 6 = 6
+    put(&h, CACHE, &usage(86.0, 10.0)); // the 5-hour figure (a weekly 86 is now the weekly stop); step 85 -> ceiling 12 - 6 = 6
     let (code, out) = spawn(&h);
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("6 agents are running (limit 6)"), "{out}");
@@ -159,7 +159,7 @@ fn a_known_bucket_at_the_limit_blocks_while_the_others_are_missing() {
 fn switches_and_skip_lift_the_guards() {
     let h = scratch("off");
     put(&h, "t.jsonl", &running(12));
-    put(&h, CACHE, &usage(99.0, 99.0));
+    put(&h, CACHE, &usage(99.0, 10.0)); // the weekly stop is independent of the dispatch switch
     assert_eq!(spawn(&h).0, 2);
     put(&h, ".anti-hall/skip.json", r#"{"spawn-ceiling":99999999999999,"spawn-usage":99999999999999}"#);
     assert_eq!(spawn(&h).0, 0, "skip entries lift both");

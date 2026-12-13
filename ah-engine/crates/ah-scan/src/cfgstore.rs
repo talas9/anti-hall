@@ -1215,6 +1215,7 @@ mod tests {
             "statusline.total_deadline_ms", // the status line command is its own process: its overall deadline is read once per run
             "realtime.",                    // the file-watch facility's debounce and poll intervals: daemon-wide, not per request
             "script.",                      // the interpreter switch and deadline are process-wide, not per request
+            "account_usage.job_every_ms",       // the interval of the scheduled Orca usage job: the daemon's scheduler reads it, not a request
             "mcp_reaper.job_every_ms",      // the interval of the scheduled reaper job: the daemon's scheduler reads it, not a request
             "engine_update.every_ms",       // the interval of the scheduled engine-update job: the daemon's scheduler reads it, not a request
             "rollback.", // the binary roll-back and install lock: read by the integrity check and the install paths once per run, not per request
@@ -1222,6 +1223,7 @@ mod tests {
             "wire.ack",  // the hook client's opt-in to the ack protocol (client.rs): read by each client process from its own environment, never by the daemon
             "diagnostics.threads_window_ms", // the sampling window of `status --threads`: read once by that command-line run
             "auto_rotate.tick_ms", // the interval of the scheduled auto-rotate job: the daemon's scheduler reads it, not a request
+            "workspace.orders_ms", // the interval of the scheduled workspace-orders job: the daemon's scheduler reads it, not a request
         ];
         let odd: Vec<&str> = defaults::all().iter().filter(|e| e.env.is_some() && !PROCESS.iter().any(|p| e.key.starts_with(p))).map(|e| e.key).collect();
         assert!(odd.is_empty(), "env-overridable settings that are not process tunables: {odd:?}");

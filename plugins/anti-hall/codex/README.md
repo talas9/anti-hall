@@ -21,6 +21,12 @@ Dry-run:
 ~/.anti-hall/ah-engine/bin/ah-engine install-codex --dry-run
 ```
 
+### Orca chats
+
+With trusted hooks, the engine measures context from the last request and the rollout’s own window. The handover point leaves room below `model_auto_compact_token_limit`. Follow the `anti-hall-handover` order, stop helpers, run the displayed done command and end the turn. Orca clears the idle chat and resumes the lead on a new thread.
+
+Launch workers without `ORCA_AGENT_SESSION_ID`. An inherited id would send mail as the parent. A worker should return its result to the lead. Terminal sessions, helpers and `codex exec` cannot request a chat clear.
+
 ### Enable Jev
 
 <!-- jev-recommend:start -->
@@ -34,6 +40,10 @@ Dry-run:
 anti-hall writes per-project session notes under `.anti-hall/`. Add `.anti-hall/` to your project's `.gitignore` so a `git add .` can't commit them (or run `doctor --repair`, which appends it to the untracked `.git/info/exclude`). Doctor warns while it is not ignored.
 
 **Supported systems:** macOS on Apple silicon. Linux (including WSL), Apple Intel Macs and native Windows are coming soon: not currently supported or tested.
+
+## Checking hook delivery in Orca
+
+If a Codex chat receives no session instructions, review the current anti-hall commands in Codex `/hooks` and reopen the chat after review. Codex skips new or changed definitions until the owner trusts them. A count of saved approvals or a Stop completion from another client cannot establish that these commands ran. Check the source file, event, group, handler and current hash in `hooks/list`. See the [Codex hook contract](https://learn.chatgpt.com/docs/hooks).
 
 ## How the hooks run (the engine)
 

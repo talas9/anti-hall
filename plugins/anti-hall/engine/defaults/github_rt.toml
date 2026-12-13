@@ -172,8 +172,13 @@ value = 200
 min = 5
 
 [github_rt.files]
-doc = "Where GitHub realtime keeps its files, relative to the engine state directory: the recent directories, the state, the edge log, the ledger of ready notices and merges (one line per idempotency key)."
-value = { dir = "ghrt", cwds = "cwds.json", state = "state.json", edges = "edges.json", cursor_dir = "cursor", ledger = "ledger.ndjson" }
+doc = "Where GitHub realtime keeps its files, relative to the engine state directory: the recent directories, the state, the edge log, the ledger of ready notices and merges (one line per idempotency key), the finished checkouts (a branch whose pull request is merged at the checkout's own head commit; read by the workspace-reuse-guard)."
+value = { dir = "ghrt", cwds = "cwds.json", state = "state.json", edges = "edges.json", cursor_dir = "cursor", ledger = "ledger.ndjson", finished = "finished.json" }
+
+[github_rt.finished_max]
+doc = "The most finished checkouts kept in the finished record (the oldest are dropped past this)."
+value = 200
+min = 5
 
 [github_rt.git]
 doc = "The read-only git commands used ({root} is the directory; {gitdir} is added where named). toplevel: the repo root of a directory; branch: the current branch (the word HEAD when detached); sha: the head commit; remote: the origin URL; dirs: the git dir and the common git dir, one per line. timeout_ms bounds each."

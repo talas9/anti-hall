@@ -16,6 +16,9 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
+pub mod closing;
+mod codex_wait;
+pub mod cmw;
 pub mod compliance;
 pub mod ctl;
 pub mod escalate;
@@ -408,6 +411,18 @@ pub struct Agent {
     /// A Codex rollout is a one-shot run (its originator is one of `exec_originators`).
     #[serde(default)]
     pub codex_exec: bool,
+    /// The matching session metadata identifies an Orca Codex lead.
+    #[serde(default)]
+    pub codex_orca: bool,
+    /// One-shot lead eligible for a wait reminder through its actual process parent.
+    #[serde(default)]
+    pub codex_parented: bool,
+    /// Next complete line for the wait observer, independent of the nudge turn reader.
+    #[serde(default)]
+    pub codex_wait_offset: u64,
+    /// An outstanding helper wait and whether its single mail attempt was accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_wait: Option<codex_wait::Wait>,
     /// Its transcript start was checked and is not a headless run (checked once).
     #[serde(default)]
     pub interactive: bool,
@@ -900,6 +915,7 @@ pub fn save_state(env: &Env, st: &State) {
 
 /// One tick: discover, ingest, sample, evaluate, remind. Returns the state it ended with.
 pub fn tick(env: &Env, st: &mut State) -> sources::Listing {
+    cmw::reconcile_tick(env);
     let listing = sources::refresh(env, st);
     signals::evaluate_all(env, st);
     listing

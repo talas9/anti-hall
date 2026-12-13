@@ -11,6 +11,8 @@
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, agentOwnerAllow, requireResolvedLookup, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
+//! | `cmWorkerRole(cwd)` | the instructions of the Code Mode worker at `cwd` (JSON text, `null` for any other session) |
+//! | `harnessOmitsIdentity(field)` | whether a selected, nonempty identity schema omits this field: no lookup op |
 //! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
 //! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
 //! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
@@ -145,6 +147,17 @@ fn harness_name() -> rquickjs::Result<String> {
     with_settings(|st| serving_name(&crate::harness::load::current_readonly(), &st.env))
 }
 
+/// A full resolve emits exactly the declared identity keys. Leave ties, no selection and empty
+/// schemas to the normal resolver: spawn.harness may use the legacy environment in those cases.
+fn omits_identity(reg: &crate::harness::Registry, env: &std::collections::HashMap<String, String>, field: &str) -> bool {
+    let crate::harness::detect::Resolution::Use(name) = crate::harness::detect::resolve(reg, env) else { return false };
+    reg.get(&name).is_some_and(|h| !h.file.identity.is_empty() && !h.file.identity.contains_key(field))
+}
+
+fn harness_omits_identity(field: String) -> rquickjs::Result<bool> {
+    with_settings(|st| omits_identity(&crate::harness::load::current_readonly(), &st.env, &field))
+}
+
 /// `harnessEnvIdentity`: one identity field of the serving harness that its file takes from the request environment (JSON text; `null`
 /// when none serves, the field has no environment source or the variable is blank). No lookup op runs: the other fields stay unresolved.
 fn harness_env_identity(field: String) -> rquickjs::Result<String> {
@@ -154,6 +167,14 @@ fn harness_env_identity(field: String) -> rquickjs::Result<String> {
             .name
             .and_then(|n| reg.get(&n).and_then(|h| crate::harness::detect::env_identity(&h.file, &st.env, &field)));
         json!(found).to_string()
+    })
+}
+
+/// `cmWorkerRole`: the role text of the Code Mode worker standing at `cwd` (JSON text; `null` for every other session).
+fn cm_worker_role(cwd: String) -> rquickjs::Result<String> {
+    with_settings(|st| {
+        let home = st.env.get(defaults::text("env.home")).filter(|h| h.starts_with('/'));
+        json!(home.and_then(|h| crate::agents::cmw::role_at(&st.env, &cwd, std::path::Path::new(h)))).to_string()
     })
 }
 
@@ -175,6 +196,21 @@ fn timeout_ask(timeout_ms: f64) -> Option<u64> {
     Some(if timeout_ms.is_finite() && timeout_ms > 0.0 { timeout_ms as u64 } else { 0 })
 }
 
+/// The ask cut to the request's clock: while a request with a deadline is served, one lookup never takes more than a call's share of
+/// it ([`crate::deadline::share`]), whether the script asked for a time or left it to the op's own bound, so two hung lookups cannot
+/// outlast the hook and fail the whole guard event open. Outside a request, or for an ask of no time, the ask is unchanged.
+fn cut_to_request(asked: Option<u64>) -> Option<u64> {
+    if asked == Some(0) {
+        return asked;
+    }
+    let cap = crate::deadline::share(std::time::Duration::MAX);
+    if cap == std::time::Duration::MAX {
+        return asked;
+    }
+    let cap_ms = u64::try_from(cap.as_millis()).unwrap_or(u64::MAX);
+    Some(asked.map_or(cap_ms, |a| a.min(cap_ms)))
+}
+
 /// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
 /// `script.exec_max_calls` host runs. `timeout_ms`: the sentinel -1 is the script's "no ask" (the op's own bound applies); any other
 /// non-positive or non-finite value is an explicit ask for no time, so nothing starts (`scriptop::run`); see [`timeout_ask`]. `bin` (empty: none) names the declared CLI
@@ -184,7 +220,7 @@ fn harness_run(op: String, args: String, timeout_ms: f64, bin: String) -> rquick
         return Ok(json!({"served": true, "ok": false, "rows": [], "error": defaults::text("harness.err_script_budget"), "absent": false, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null}).to_string());
     }
     let started = std::time::Instant::now();
-    let asked = timeout_ask(timeout_ms);
+    let asked = cut_to_request(timeout_ask(timeout_ms));
     let out = with_settings(|st| {
         let runner = crate::harness::scriptop::ScriptRunner { env: &st.env };
         let call = crate::harness::scriptop::Call { op: &op, args: &args, timeout_ms: asked, bin: Some(bin.as_str()).filter(|b| !b.is_empty()) };
@@ -217,8 +253,10 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
+    h.set("harnessOmitsIdentity", Function::new(c.clone(), harness_omits_identity)?)?;
     h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
     h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
+    h.set("cmWorkerRole", Function::new(c.clone(), cm_worker_role)?)?;
     h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",
@@ -256,6 +294,21 @@ mod tests {
         for none in [0.0, -2.0, -0.5, f64::NEG_INFINITY, f64::INFINITY, f64::NAN, -1e9] {
             assert_eq!(timeout_ask(none), Some(0), "{none} spawns nothing");
         }
+    }
+
+    /// A lookup is cut to a call's share of the request clock (a guard event's ceiling), asked or not; an ask of no time stays no time.
+    #[test]
+    fn a_lookup_is_cut_to_the_request_clock_whether_asked_or_not() {
+        assert_eq!(cut_to_request(Some(60_000)), Some(60_000), "outside a request nothing is cut");
+        assert_eq!(cut_to_request(None), None);
+        crate::deadline::begin(std::time::Instant::now());
+        crate::deadline::set_event("PreToolUse");
+        let cap = cut_to_request(None).expect("a request has a clock");
+        assert!(cap > 0 && cap <= 2000, "a share of the guard ceiling, got {cap}");
+        assert_eq!(cut_to_request(Some(60_000)), Some(cap), "a long ask is cut");
+        assert_eq!(cut_to_request(Some(10)), Some(10), "a short ask is kept");
+        assert_eq!(cut_to_request(Some(0)), Some(0), "no time stays no time");
+        crate::deadline::end();
     }
 
     /// The seat holder is `desc.sessionId && !String(...).startsWith(...) ? String(...) : ''`: truthy `true`, arrays and objects have text.
@@ -434,8 +487,8 @@ mod tests {
             ("orca agent send orca_session_id:s-2 hi --now", Some("interrupt")),
             ("orca agent send --now --id orca_session_id:s-2 --text hi", Some("interrupt")),
             ("bash -c 'orca agent send orca_session_id:s-2 hi --now'", Some("interrupt")),
-            ("orca agent send orca_session_id:s-2 hi", None),
-            ("orca agent send orca_session_id:s-2 hi --now=false", None),
+            ("orca agent send orca_session_id:s-2 hi", Some("typed_send")),
+            ("orca agent send orca_session_id:s-2 hi --now=false", Some("typed_send")),
             ("orca orchestration send --to dispatch:d1 --subject s", None),
             ("orca orchestration send --to dispatch:d1 --subject --interrupt", None),
             ("orca agent send --help", None),
@@ -452,6 +505,20 @@ mod tests {
         assert_eq!(other[0]["kind"], "consuming_read");
         // #1260: no agent role may interrupt, the Primary included (command.hostcmd_interrupt_roles ships empty until #1141/#1173 land: a child that
         // cd's into the main checkout resolves as Primary). terminal send --interrupt is a full destructive block; the other two are the gated kind.
+        // #1444: the raw removal carries its workspace, in the form the close takes, so the block's command can be run as it is written
+        let removals = [
+            ("orca worktree rm --worktree W1", "W1"),
+            ("orca worktree rm --worktree=id:r-1::/w/a --force", "path:/w/a"),
+            ("orca worktree rm --worktree 'r-1::/w/a b'", "'path:/w/a b'"),
+            ("orca worktree rm --worktree path:/w/a", "path:/w/a"),
+            ("orca worktree rm --worktree $W", ""),
+            ("orca worktree rm", ""),
+        ];
+        let cmds: Vec<&str> = removals.iter().map(|(c, _)| *c).collect();
+        let named = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards, "name": serving.name})).expect("answered");
+        for (i, (cmd, arg)) in removals.iter().enumerate() {
+            assert_eq!(named[i]["arg"], *arg, "{cmd}");
+        }
         let interrupts = [
             ("orca terminal send --terminal term_2 --text hi --interrupt", "destructive"),
             ("orca orchestration send --to dispatch:d1 --subject s --interrupt", "interrupt"),
@@ -495,6 +562,16 @@ mod tests {
                 .into();
         reset_call();
         assert_eq!(serving_name(&live, &env), "\"orca\"");
+        let repo = defaults::text("harness.field_repo_id");
+        assert!(omits_identity(&live, &env, repo), "a DevSwarm repo check needs no Orca workspace lookup");
+        assert!(!omits_identity(&live, &env, "project_repo_id"), "declared op fields still need resolution");
+        assert!(!omits_identity(&live, &std::collections::HashMap::new(), repo), "keep the legacy fallback");
+        let orca = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        let source = orca.file.identity["project_repo_id"].clone();
+        orca.file.identity.insert(repo.to_string(), source);
+        assert!(!omits_identity(&live, &env, repo), "honor an adapter that declares the field");
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.identity.clear();
+        assert!(!omits_identity(&live, &env, repo), "an empty identity can fall back to the environment");
         assert!(INFO.with(|i| i.borrow().is_none()), "the full resolve (and its lookup ops) never ran: nothing is cached for identity()/role()");
         assert_eq!(serving_name(&live, &std::collections::HashMap::new()), "null", "no evidence: no harness");
     }

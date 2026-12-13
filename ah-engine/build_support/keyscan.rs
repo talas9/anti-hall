@@ -39,7 +39,7 @@ impl Kind {
 }
 
 /// The typed readers of `crate::defaults` and what they expect.
-const READERS: [(&str, Kind); 9] = [
+const READERS: [(&str, Kind); 10] = [
     ("num", Kind::Int),
     ("millis", Kind::Int),
     ("secs", Kind::Int),
@@ -48,6 +48,7 @@ const READERS: [(&str, Kind); 9] = [
     ("words", Kind::Str),
     ("list", Kind::List),
     ("raw", Kind::Any),
+    ("raw_if_shipped", Kind::Any),
     ("env_of", Kind::Any),
 ];
 

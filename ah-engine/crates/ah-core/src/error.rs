@@ -156,6 +156,14 @@ pub enum DbError {
         /// The newest version this build knows.
         known: usize,
     },
+    /// SQLite refused a statement and gave a result code (`rc`, the extended code: a busy lock is 5, a full disk 13); logged by code so a
+    /// stalled writer says which refusal it was without its text.
+    Sqlite {
+        /// The error text.
+        err: String,
+        /// SQLite's extended result code.
+        rc: i32,
+    },
     /// The journal mode could not be set (the file system may not support WAL).
     JournalMode(String),
     /// The writer queue is full; the client retries, then spools.
@@ -171,15 +179,26 @@ pub enum DbError {
 
 impl From<rusqlite::Error> for DbError {
     fn from(e: rusqlite::Error) -> DbError {
-        DbError::Sql(e.to_string())
+        match e.sqlite_error() {
+            Some(s) => DbError::Sqlite { err: e.to_string(), rc: s.extended_code },
+            None => DbError::Sql(e.to_string()),
+        }
     }
 }
 
 impl DbError {
+    /// SQLite's extended result code when SQLite gave one.
+    pub fn sqlite_code(&self) -> Option<i32> {
+        match self {
+            DbError::Sqlite { rc, .. } => Some(*rc),
+            _ => None,
+        }
+    }
+
     /// Stable error code for logs and the health classifier.
     pub fn code(&self) -> &'static str {
         match self {
-            DbError::Sql(_) => "db_sql",
+            DbError::Sql(_) | DbError::Sqlite { .. } => "db_sql",
             DbError::Schema { .. } => "db_schema",
             DbError::JournalMode(_) => "db_journal",
             DbError::Busy => "db_busy",
@@ -193,7 +212,7 @@ impl DbError {
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DbError::Sql(e) => f.write_str(&defaults::render("msg.err_db_sql", &[("err", e)])),
+            DbError::Sql(e) | DbError::Sqlite { err: e, .. } => f.write_str(&defaults::render("msg.err_db_sql", &[("err", e)])),
             DbError::Schema { db, found, known } => f.write_str(&defaults::render("msg.err_db_schema", &[("db", db), ("found", found), ("known", known)])),
             DbError::JournalMode(m) => f.write_str(&defaults::render("msg.err_db_journal", &[("mode", m)])),
             DbError::Busy => f.write_str(defaults::text("msg.err_db_busy")),

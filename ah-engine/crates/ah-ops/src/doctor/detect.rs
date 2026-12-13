@@ -234,6 +234,13 @@ pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
         &[("state", &defaults::text(state)), ("reason", &defaults::text(reason)), ("age", &age), ("paths", &listed)],
     );
     doc.head(defaults::text("doctor_msg.head_usage"));
+    let misses = Path::new(&ctx.home).join(defaults::text("ctxbudget.codex_usage_misses"));
+    if let Ok(meta) = std::fs::symlink_metadata(misses)
+        && meta.is_file()
+        && meta.len() > 0
+    {
+        doc.warnl(defaults::render("doctor_msg.codex_usage_misses", &[("count", &meta.len())]));
+    }
     if state == "usage_state.fresh" {
         doc.infol(line);
         return;
@@ -584,6 +591,16 @@ mod tests {
         let mut doc = Doc::default();
         usage_section(&mut doc, &ctx);
         doc
+    }
+
+    #[test]
+    fn codex_spawn_checks_without_usage_are_visible_in_doctor() {
+        let home = crate::tmpsweep::scratch("ah-usage-doc-", "codex");
+        let _doc = usage_doc(&home);
+        let counter = home.join(defaults::text("ctxbudget.codex_usage_misses"));
+        std::fs::create_dir_all(counter.parent().unwrap()).unwrap();
+        std::fs::write(&counter, "111").unwrap();
+        assert!(format!("{:?}", usage_doc(&home)).contains("missing or stale for 3 spawn checks"));
     }
 
     /// The usage source state is reported whatever it is: unavailable (no file, unreadable), stale (older than the limit) and fresh (info,

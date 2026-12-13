@@ -409,7 +409,7 @@ value = "... and {n} more (run `ah-engine handovers check`)"
 
 [handovers.verbs]
 doc = "The sub-commands of `ah-engine handovers`."
-value = ["index", "check", "search"]
+value = ["index", "check", "search", "done", "recheck"]
 
 [handovers.registered_flag]
 doc = "The flag that makes `index` walk every registered project instead of one."
@@ -452,7 +452,7 @@ min = 20
 
 [handovers.msg_usage]
 doc = "Printed for `ah-engine handovers` without a known verb."
-value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N]. Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
+value = "usage: ah-engine handovers index [--project DIR] [--registered] [--force] | check [--project DIR] | search <query> [--project DIR] [--limit N] | done <handover path> --role <primary|sub-orchestrator|teammate> (the last step after saving a handover: records it for this session). Query words must all match; filters: date:YYYY-MM[-DD] from:DATE to:DATE session:ID kind:KIND file:PATH commit:HASH decision:WORD pref:WORD."
 
 [handovers.msg_no_project]
 doc = "Printed when no handovers directory is found from the working directory upward."

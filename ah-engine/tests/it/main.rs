@@ -13,6 +13,8 @@ mod broad_kill;
 mod child_owner_broadcast;
 #[path = "../common/mod.rs"]
 mod common;
+#[cfg(unix)]
+use common::testtmp;
 mod core_upward;
 mod daemon_leak_guard;
 mod defaults_schema_keys;
@@ -29,6 +31,7 @@ mod invisible_channel;
 mod jev_sweep_host;
 mod lane_waste;
 mod orca_child_self_id;
+mod orca_cm_worker;
 mod owner_force;
 mod procwatch_sweep;
 mod registry;
@@ -40,11 +43,13 @@ mod shipped_state_dir;
 mod tasks_cache;
 mod transcript_support;
 mod uncommitted_task_nudge;
+mod update_older_plugin;
 
 mod agent_cli;
 mod agent_scan_kept;
 mod archived_children;
 mod auto_rotate_e2e;
+mod fake_orca_runtime;
 mod cascade_judge;
 mod cli_pipe;
 mod client_no_hooks;
@@ -205,4 +210,6 @@ mod task_stop_cost;
 mod task_stop_memo;
 mod tmp_leak;
 mod wakewatch_native;
+mod weekly_stop;
+mod workspace_close;
 mod workspace_reuse;

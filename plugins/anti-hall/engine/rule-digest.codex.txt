@@ -1,15 +1,17 @@
-git.setting_git_guard,git.setting_handover_guard	- Never commit a session handover: unstage it before committing.
+git.setting_git_guard,git.setting_handover_guard	- Never commit a session handover: unstage it.
 git.setting_git_guard	- Never force push (--force, -f, +ref): push normally or ask the owner.
-git.setting_git_guard	- No AI co-author or credit line in commits or PRs: remove it, then commit.
-edit_guard.setting	- The coordinator and orchestrator never edit files outside .anti-hall/**: hand the change to a worker.
-api_guard.setting	- Verify API names against the installed runtime before writing calls to them.
-speculation_guard.setting	- No unverified claims: verify with a tool or label the claim unverified.
+git.setting_git_guard	- No AI co-author or credit line in commits or PRs: remove it.
+edit_guard.setting	- The coordinator and orchestrator never edit files outside .anti-hall/**: hand it to a worker.
+api_guard.setting	- Verify API names against the installed runtime before calling them.
+speculation_guard.setting	- No unverified claims: verify with a tool or label it unverified.
 	- Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself.
-!nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
-task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
+!nested_spawn.setting	- Subagents never spawn agents: do it yourself and report back.
+task_guard.setting	- Never stop with tasks idle: assign each to an agent or say why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
+	- 2+ independent pieces: write the split (files, order), launch them together in one message, never as one worker's job; shared files or a build lock: in sequence; small job: whole.
+	- Review once before the push, then only the fixes. Give workers the file map, changes, test results. New lane only with room to check and merge. Prefer Codex workers for reviews, investigations, defined fixes while its limit has room.
 	- Write files with the edit tools, never a Bash heredoc.
-tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
+tasklist_guard.setting	- Track work in the task list and a fresh progress file, or the stop is blocked.
 --
 	- waste.msg: idle waste: ~... tokens saved in ... min by ... rules (level .../...).
 	- silent_nudge.msg: ... of your own ... have gone silent past the ...m threshold: .......
@@ -32,6 +34,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.heavy: ...... can't run in the main thread.
 	- command.edit: this shell file edit must run in a helper agent.
 	- command.send: `hivecontrol workspace ...` is blocked.
+	- command.codex_worker_mail: This Codex worker inherited an Orca chat sender.
 	- command.mailbox: a helper tried to drain the DevSwarm mailbox.
 	- command.stash: `git stash ...` is blocked for ....
 	- command.rawread_inbox: a shell read of the raw DevSwarm inbox file is blocked.
@@ -41,18 +44,19 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.hostcmd_destructive: `...` is blocked.
 	- command.hostcmd_focus: `...` is blocked.
 	- command.hostcmd_interrupt: `...` is blocked for this agent.
+	- command.hostcmd_typed: `...` types into another agent's chat; agents use agent mail.
 	- ctxbudget.lc: limit conservation is active (...).
-	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
-	- ctxbudget.ah_tokens_point: context is ~...K tokens, at this session's handover point (...K = the ...K compaction point minus a ...K gap): write a handover now.
-	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.
-	- ctxbudget.ah_workspace: finish this workspace: its context is ~...K tokens, over its ...K ceiling.
+	- ctxbudget.ah_point: context is ~...K tokens..., at the ...K point of this session (set by ...): write the ah handover and pause all actions.
+	- ctxbudget.ah_pct: context is at ~...%...: write the ah handover and pause all actions.
 	- ctxbudget.fresh_rt: this workspace session has run ... min (warn at ... min); long-running workspaces drift and are never reused
 	- ctxbudget.ah_nag: context is now ~...% (handover already saved earlier this session).
 	- ctxbudget.ah_soft: context looks high (~...%, ESTIMATED).
 	- ctxbudget.ah_pause: good stopping point: context is still ~...% and a handover is already saved.
 	- ctxbudget.ah_gate: new work exceeds the post-handover budget (...).
 	- ctxbudget.ah_backstop: context is ~...%, past the post-handover budget.
-	- ctxbudget.ah_block: this workspace is at ...% of its compaction point, past its ...% hard ceiling: ... is refused.
+	- ctxbudget.ah_block: context is ~...K tokens, past the ...K hard stop of this session: ... is refused.
+	- auto_rotate.stop_order: still running, so the chat cannot be cleared: ....
+	- ctxbudget.ah_agent: your context is ~...K tokens, close to the ...K limit of a subagent: hand back now.
 	- ctxbudget.ca: your reply recommends compacting ("...") but ....
 	- ctxbudget.hb: your reply declares ready to compact/restart ("...") but the handover is not consolidated: ....
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.

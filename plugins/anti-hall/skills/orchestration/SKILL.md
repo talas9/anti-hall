@@ -77,6 +77,31 @@ A root-cause, deploy or release, run-the-suite, or push-and-open-PR brief sent t
 
 A spawn of `anti-hall:AH-reviewer`, `AH-critic` or `AH-auditor` is a flagship review. A review on a generic agent with a non-flagship model is still blocked.
 
+## Code Mode workers (Orca only)
+
+**What.** A Claude worker in its own Orca workspace (own checkout, own terminal) that runs many tool calls in one step (Code Mode, experimental). Started with `ah-engine agents spawn --code-mode`; at most 3 live at once.
+
+**Use it for** large mechanical sweeps: many independent calls (reads, searches, the same edit in many files, long CLI chains) that need their own checkout.
+
+**Not for** small jobs (a worker uses up about a quarter of its context just starting), judgement, design or reviews, work that needs the browser or computer use, or when only speed matters. Outside tests measured 17 to 37 % fewer input tokens and no gain in speed. Our own measurement is still missing, so no figure is promised.
+
+**How** (one job per worker, never reused):
+
+1. Write the task file: the job, the files it owns, how to check it is done, "commit your work", the answer format.
+2. `ah-engine agents spawn --code-mode --task-file <file> --json`. Optional: `--name <n>`, `--model <m>` (default: the `cm.default_model` alias), `--base <git ref>` (what the checkout starts from). Keep `id` and `path` from the answer.
+3. Read `code_mode` in the answer:
+   - `on`: carry on.
+   - `off`: Claude started the worker with ordinary tools, so there is no gain. Stop it (step 6). With the default alias this may be the alias itself (Claude's documentation asks for full model names in Code Mode; not yet proved either way): you may start one fresh worker with `--model <full model name>`, otherwise use a subagent.
+   - `unknown`: no startup banner was seen. The worker runs, but the gain is not shown; do not count on it, and read `detail`.
+   - `acknowledged: false` ("no heartbeat yet"): the worker has not reported ready. Do not send the task again; wait for its mail. "waiting for trust": the owner must accept the folder-trust prompt in the worker's tab.
+4. More work for the same job: `ah-engine agents send <id> --text '<message>'`. Progress: `--progress-request`; liveness only: `--ping`. A worker whose work is merged refuses new work: start a fresh one.
+5. Replies come as mesh mail to you. Read them with the `inbox read-primary` command the unread-mail notice gives, then run the `ackCommand` it returns. Verify a worker's "done" yourself, as for any agent.
+6. Ask it to stop: `ah-engine agents stop <id>` (an agent caller sends a stop request: it finishes the step, commits, answers, waits). Closing its terminal needs the owner.
+7. Merge: review its commits in `path` (`git -C <path> log`), merge its branch (`git -C <path> branch --show-current`) by the project's usual flow.
+8. Close: `ah-engine workspace archive --id <id>`; it refuses until the checkout is clean, pushed, merged and idle, and names what is missing.
+
+**Limits.** Needs a main session inside Orca (refused elsewhere, and a worker cannot spawn workers). A refused spawn (worker cap, usage, memory or spawn-rate gate, Orca not running) is final for now: do the job with an ordinary subagent; do not retry in a loop.
+
 ## Model floors (cost-aware)
 
 Match the model to the job (resolve to the newest in each tier at runtime — use the tier
@@ -148,6 +173,15 @@ L3  Workers
 > `workspace-reuse-guard` (`guards.workspaceNoReuse`); a reply to a question the workspace asked is
 > still allowed. A workspace that runs very long is closed and respawned fresh, not kept alive.
 >
+> **Closing a finished workspace needs no owner approval.** The Primary closes it with
+> `ah-engine workspace archive --id <id>` (the raw Orca `worktree rm` stays blocked). The engine removes the
+> checkout only when it is a child of this project, clean, every commit is on a remote and merged, its
+> agent is not working, and there is no `--force`; otherwise it refuses and names the failed condition and
+> what to do. Git-ignored files that cannot be rebuilt (such as `.anti-hall/` notes) are copied to
+> `~/.anti-hall/orca/saved` first. If the state cannot be read, nothing is removed. A finished, clean
+> workspace still open is nagged, then ordered closed ("Do now: close workspace ..."), until it is.
+> Workers and other projects cannot run it.
+>
 > They **compose, they do not compete**: the Primary splits into workspace-sized chunks;
 > each child then uses subagents *inside* its own workspace (children never spawn
 > grandchildren — shallow + wide at both tiers). A **child** workspace uses the plain
@@ -161,6 +195,13 @@ isolated, fire-and-collect work.
 
 ## Discipline
 
+- **Split first (a workspace lead above all).** With two or more independent pieces, write
+  the split before the first spawn: the pieces, the files each owns, what waits on what. Then
+  launch every independent piece in ONE message. Work that shares files or a build lock stays in
+  sequence; a small job stays whole (each extra agent costs tokens). A brief that says "be lean"
+  limits how many agents, not whether independent pieces run together: when it allows two or
+  more, run them together. A review or push seat waits for the work it checks, by nature.
+- **Deliver in order.** Review once, before the push; after that recheck only what was fixed. Give each new worker what is already known: the file map, the changes and the test results. Finish before starting: open a new lane only when there is room to check and merge its work.
 - **Partition before you parallelize.** Write down which files/dirs each agent owns;
   overlapping ownership is the #1 cause of clobbered work.
 - **Don't fan out beyond the work.** A 3-file change doesn't need 10 agents. Scale the
@@ -182,6 +223,7 @@ filler. Every brief states:
 - **Context** — the why, plus the specific files/paths/symbols/branches it needs.
   Point to exact locations; don't make it re-discover what you already know.
 - **Boundaries** — what NOT to touch (its file/dir ownership), and any hard rules.
+- **Pieces** — name the independent pieces and say they run together. To save tokens cut scope or model, never "one worker" or "build it yourself".
 - **Return format** — the tight structured result you want back (a verdict, a diff
   summary, a list with `file:line` citations) — NOT a transcript.
 - **Scratchpad is volatile** — the session scratchpad (`/tmp`) does not survive a machine or session restart; anything that must outlive the session (worker reports, evidence, handoffs) goes under the repo's gitignored `.anti-hall/` directory.
@@ -204,7 +246,7 @@ spots). Good splits:
 - Review/debate: spread the seats across models (this is exactly the
   `../MODEL-POLICY.md` trio roster — Opus Reviewer + Opus Auditor + Codex Critic).
 - A second opinion on a hard diagnosis: ask both, compare.
-Balance by load (don't pile everything on one pool) and by fit. If the fact is
+Send reviews, investigations and well-defined fixes to Codex while its weekly limit has room (check the live limit; no fixed percentage). Balance by load and by fit. If the fact is
 missing/stale, fall back to the live probe in `../MODEL-POLICY.md`; if Codex is
 unavailable, fall back to Claude-only (divergent personas for adversarial roles).
 

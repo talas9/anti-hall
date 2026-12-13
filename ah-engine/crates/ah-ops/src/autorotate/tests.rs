@@ -1,19 +1,29 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test module: a panic is the failure report
 
-//! The executor of auto-rotate against a fake `orca` (ORCA_CLI_COMMAND under the temp dir) and a scratch home: exactly one send to the
-//! session's own chat when every condition holds, nothing sent when the live re-check fails, and a send no clear followed is recorded
-//! as unverified once, never retried. The Stop-side conditions (running agent, stale handover, terminal surface, cap, skip) are
-//! exercised end to end in `tests/it/auto_rotate_e2e.rs`.
+//! The executor of auto-rotate against a fake `orca` (ORCA_CLI_COMMAND under the temp dir), a fake Orca runtime (the clear) and a scratch
+//! home: exactly one clear of the session's own chat when every condition holds, nothing when the live re-check fails, then one prompt, and
+//! `resumed` only after a reply. The Stop-side conditions (running agent, stale handover, terminal surface, cap, skip) are exercised end
+//! to end in `tests/it/auto_rotate_e2e.rs`.
 
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+#[path = "../../../../tests/it/fake_orca_runtime.rs"]
+mod fake;
+
 const ID: &str = "chat-aaaa1111";
 const NOW: u64 = 10_000_000;
+
+/// The file as it was `ms` ago.
+fn age(path: &Path, ms: u64) {
+    let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_millis(ms)).unwrap();
+}
 
 struct Fixture {
     dir: PathBuf,
     home: PathBuf,
+    runtime: fake::FakeRuntime,
 }
 
 impl Fixture {
@@ -36,17 +46,16 @@ case "$1 $2" in
     case "$mode" in
       listfail) echo '{{"ok":false,"error":{{"code":"x","message":"list broke"}}}}'; exit 1;;
       absent) echo '{{"ok":true,"result":{{"agents":[]}}}}';;
+      cut) echo '{{"ok":true,"result":{{"agents":[],"truncated":true}}}}';;
       terminal) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"terminal","state":"done"}}]}}}}';;
       working) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"working"}}]}}}}';;
+      vanish) mv "$d/quiet.jsonl" "$d/moved.jsonl"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
       touch) touch "$(cat "$d/transcript")"; echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
+      replied) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","lastAssistantMessage":"on it","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       moved) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done","updatedAt":'$(cat "$d/updated")'}}]}}}}';;
       *) echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
     esac;;
   'agent send')
-    cp "$HOME/.anti-hall/auto-rotate/handled.json" "$d/handled_at_send" 2>/dev/null
-    [ "$mode" = senddoubt ] && kill -9 $$
-    [ "$mode" = sendgarbled ] && {{ echo 'not json at all'; exit 0; }}
-    [ "$mode" = sendfail ] && {{ echo '{{"ok":false,"error":{{"code":"x","message":"send broke"}}}}'; exit 1; }}
     echo '{{"ok":true,"result":{{"status":"accepted","receipt":{{"requestId":"r1"}}}}}}';;
   *) exit 3;;
 esac
@@ -55,13 +64,15 @@ esac
         )
         .unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Fixture { dir, home }
+        let runtime = fake::FakeRuntime::start(ID, "s1", &dir.join("calls"), &dir.join("mode"));
+        Fixture { dir, home, runtime }
     }
 
     fn base_env(&self) -> HashMap<String, String> {
         HashMap::from([
             ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
             ("HOME".to_string(), self.home.display().to_string()),
+            ("ORCA_USER_DATA_PATH".to_string(), self.runtime.dir.display().to_string()),
             ("ORCA_CLI_COMMAND".to_string(), self.dir.join("orca").display().to_string()),
         ])
     }
@@ -71,10 +82,22 @@ esac
         let dir = dir_of(&self.home);
         std::fs::create_dir_all(&dir).unwrap();
         let handover = self.dir.join("HANDOVER.md");
-        std::fs::write(&handover, "# handover").unwrap();
+        // complete by the Stop check's rule and quiet for a minute: the job sends only from such a file
+        std::fs::write(&handover, format!("# handover\n{}\n## Next action\ngo on with the next step\n", "what was done and what is open\n".repeat(10))).unwrap();
+        age(&handover, 60_000);
+        let transcript = self.dir.join("quiet.jsonl");
+        std::fs::File::create(&transcript).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(requested_at)).unwrap();
         let req =
-            json!({"chatId": ID, "sessionId": "s1", "handover": handover, "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
+            json!({"chatId": ID, "sessionId": "s1", "handover": handover, "transcript": self.dir.join("quiet.jsonl"), "cwd": self.dir, "pct": 96, "requestedAt": requested_at, "notBefore": requested_at});
         std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
+    }
+
+    /// The request again (a new one, as a later Stop writes it) for the handover at `handover`.
+    fn request_for(&self, handover: &Path) {
+        let dir = dir_of(&self.home);
+        let req = json!({"chatId": ID, "sessionId": "s1", "handover": handover, "transcript": self.dir.join("quiet.jsonl"), "cwd": self.dir, "pct": 96, "requestedAt": NOW - 1000, "notBefore": NOW - 1000});
+        std::fs::write(dir.join(file_name("auto_rotate.request_prefix", ID)), req.to_string()).unwrap();
+        std::fs::remove_file(dir.join(defaults::text("auto_rotate.handled_file"))).ok();
     }
 
     fn calls(&self) -> Vec<String> {
@@ -82,6 +105,11 @@ esac
     }
 
     fn sends(&self) -> Vec<String> {
+        self.calls().into_iter().filter(|c| c.starts_with("clear ")).collect()
+    }
+
+    /// The prompts sent to the chat.
+    fn prompts(&self) -> Vec<String> {
         self.calls().into_iter().filter(|c| c.starts_with("agent send")).collect()
     }
 
@@ -94,7 +122,7 @@ esac
     }
 
     fn run_cap(&self, now: u64, enabled: bool, max_per_hour: u64) -> Vec<Done> {
-        run(&self.home, now, enabled, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
+        run(&self.home, now, enabled, Recheck { on: false, done: true }, 60_000, max_per_hour, &self.base_env()).expect("the lock is free")
     }
 
     /// `n` ledger lines of `outcome_key`, written `age` ms before NOW.
@@ -111,15 +139,65 @@ fn a_due_request_for_an_idle_chat_sends_exactly_one_clear_to_its_own_id() {
     let f = Fixture::new("sent", "done");
     f.request(NOW - 1000);
     let out = f.run(NOW, true);
-    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("sent")], "{out:?}");
-    assert_eq!(f.sends(), [format!("agent send orca_session_id:{ID} /clear --json")]);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("sent"), outcome("resume_sent")], "{out:?}");
+    assert!(f.prompts().len() == 1 && f.prompts()[0].contains("Continue from the handover at"), "{:?}", f.prompts());
+    assert_eq!(f.sends(), [format!("clear {ID} 4 {}", native::fingerprint(ID))]);
     let m = f.marker().expect("the marker is written before the send");
     assert_eq!(m["chatId"], ID);
     assert_eq!(m["status"], "sent");
     assert!(m["handoverPath"].as_str().unwrap().ends_with("HANDOVER.md"));
     // handled once: a second run sends nothing more
     assert!(f.run(NOW + 1, true).is_empty());
-    assert_eq!(f.sends().len(), 1);
+    assert_eq!((f.sends().len(), f.prompts().len()), (1, 1));
+    // `resumed` only once the chat replied after the prompt
+    assert!(!f.marker().unwrap().contains_key("resumedAt"));
+    std::fs::write(f.dir.join("updated"), (NOW + 5_000).to_string()).unwrap();
+    std::fs::write(f.dir.join("mode"), "replied").unwrap();
+    assert_eq!(f.run(NOW + 6_000, true)[0].outcome, outcome("resumed"));
+    assert!(f.marker().unwrap().contains_key("resumedAt"));
+    assert!(f.run(NOW + 7_000, true).is_empty());
+}
+
+/// The fingerprint is Orca's own (the value its chat box's code gives for this chat id).
+#[test]
+fn the_fingerprint_is_orcas() {
+    assert_eq!(native::fingerprint(ID), "4f04f6463a845e8ae3579cf99cf469d0d71015bbff3ff0feae59dd6607fc6865");
+}
+
+/// Orca's access key appears in no outcome, state file or ledger, even when Orca's own error holds it; a chat that runs another session
+/// than the one that asked, and a socket in a folder others can write to, get no request at all.
+#[test]
+fn the_key_never_leaks_and_a_foreign_request_sends_nothing() {
+    let f = Fixture::new("keyleak", "rpcfail");
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out[0].outcome, outcome("send_failed"));
+    let mut text = format!("{out:?}");
+    for e in std::fs::read_dir(dir_of(&f.home)).unwrap().flatten() {
+        text += &std::fs::read_to_string(e.path()).unwrap_or_default();
+    }
+    assert!(!text.contains(fake::KEY) && text.contains(defaults::text("auto_rotate.msg_native_shape")), "{text}");
+    let g = Fixture::new("foreign", "done");
+    g.request(NOW - 1000);
+    let path = dir_of(&g.home).join(file_name("auto_rotate.request_prefix", ID));
+    std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace("\"s1\"", "\"another\"")).unwrap();
+    assert_eq!(g.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_native_owner"));
+    let h = Fixture::new("shared-dir", "done");
+    h.request(NOW - 1000);
+    std::fs::set_permissions(&h.runtime.dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(h.run(NOW, true)[0].detail, defaults::text("auto_rotate.msg_native_socket"));
+    assert!(g.calls().iter().chain(&h.calls()).all(|c| c.starts_with("agent list")), "{:?} {:?}", g.calls(), h.calls());
+}
+
+/// A clear that ran but whose answer was lost is settled from Orca's own record, not sent again.
+#[test]
+fn a_lost_answer_is_settled_from_orcas_record() {
+    let f = Fixture::new("lost", "sendlost");
+    f.request(NOW - 1000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("in_doubt"));
+    let out = f.run(NOW + 5, true);
+    assert_eq!((f.sends().len(), f.prompts().len()), (1, 1), "{out:?}");
+    assert!(f.marker().unwrap().contains_key("clearedAt"));
 }
 
 #[test]
@@ -153,7 +231,7 @@ fn a_request_with_no_handover_file_sends_nothing() {
 }
 
 #[test]
-fn a_failed_send_is_recorded_and_never_retried() {
+fn a_failed_send_is_recorded_and_not_repeated_at_once() {
     let f = Fixture::new("sendfail", "sendfail");
     f.request(NOW - 1000);
     assert_eq!(f.run(NOW, true)[0].outcome, outcome("send_failed"));
@@ -162,25 +240,74 @@ fn a_failed_send_is_recorded_and_never_retried() {
     assert_eq!(f.sends().len(), 1);
 }
 
+/// GH #1442: a chat whose clear fails is idle, so no Stop asks again: the job does, then tells its owner.
 #[test]
-fn a_send_no_clear_followed_is_unverified_once_and_is_not_retried() {
-    let f = Fixture::new("unverified", "done");
+fn a_clear_that_keeps_failing_is_retried_then_given_up_in_sight_of_the_owner() {
+    let f = Fixture::new("retry", "sendfail");
     f.request(NOW - 1000);
-    assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+    let step = defaults::num("auto_rotate.retry_ms");
+    let mut seen = vec![];
+    let tries = defaults::num("auto_rotate.max_attempts");
+    for i in 0..tries + 2 {
+        seen.extend(f.run_cap(NOW + i * step, true, 9).into_iter().map(|d| d.outcome));
+    }
+    let mut want = vec![outcome("send_failed"); tries as usize];
+    want.push(outcome("gave_up"));
+    assert_eq!(seen, want);
+    assert_eq!(f.sends().len() as u64, tries);
+    assert!(f.prompts().len() == 1 && f.prompts()[0].contains("Type /clear in this chat's box"), "{:?}", f.prompts());
+    assert!(f.marker().unwrap().contains_key("gaveUpAt"));
+    // a chat that works again on the second attempt is cleared, and so is one that was busy
+    for mode in ["sendfail", "working"] {
+        let g = Fixture::new(&format!("retry-works-{mode}"), mode);
+        g.request(NOW - 1000);
+        g.run_cap(NOW, true, 9);
+        std::fs::write(g.dir.join("mode"), "done").unwrap();
+        assert_eq!(g.run_cap(NOW + step, true, 9)[0].outcome, outcome("sent"), "{mode}");
+    }
+    // one that stays busy is given up the same way, and nothing was ever sent to clear it
+    let b = Fixture::new("retry-busy", "working");
+    b.request(NOW - 1000);
+    let seen: Vec<String> = (0..tries + 2).flat_map(|i| b.run_cap(NOW + i * step, true, 9)).map(|d| d.outcome).collect();
+    let mut want = vec![outcome("busy"); tries as usize];
+    want.push(outcome("gave_up"));
+    assert_eq!(seen, want);
+    assert!(b.sends().is_empty() && b.prompts().len() == 1 && b.marker().unwrap().contains_key("gaveUpAt"), "{:?}", b.prompts());
+}
+
+/// A request over the hourly limit waits and is sent once the hour has room, at no cost in attempts.
+#[test]
+fn a_request_over_the_hourly_limit_waits_for_room() {
+    let f = Fixture::new("cap-waits", "done");
+    f.ledger("sent", 2, 60_000);
+    f.request(NOW - 1000);
+    assert_eq!(f.run_cap(NOW, true, 2)[0].outcome, outcome("skipped_cap"));
+    let step = defaults::num("auto_rotate.retry_ms");
+    let sent = (1..70).find(|i| f.run_cap(NOW + i * step, true, 2).first().is_some_and(|d| d.outcome == outcome("sent")));
+    assert!(sent.is_some_and(|i| i >= 59), "{sent:?}");
+}
+
+#[test]
+fn a_send_no_clear_followed_is_unverified_once() {
+    let f = Fixture::new("unverified", "senddoubt");
+    f.request(NOW - 1000);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("in_doubt"));
     // the marker's sentAt is the real clock; a later "now" past the verify timeout reports it
     let later = crate::health::now_ms() + 120_000;
     let out = f.run(later, true);
     assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome("unverified")], "{out:?}");
     assert!(f.marker().unwrap().contains_key("unverifiedAt"));
-    // reported once, and no second send
+    assert_eq!(last_rotation(&f.home).map(|r| r.0), Some(outcome("unverified")));
+    // reported once; asked again only after the pause, because the chat is still idle and no turn ran
     assert!(f.run(later + 1, true).is_empty());
     assert_eq!(f.sends().len(), 1);
-    assert_eq!(last_rotation(&f.home).map(|r| r.0), Some(outcome("unverified")));
+    assert_eq!(f.run(later + defaults::num("auto_rotate.retry_ms"), true)[0].outcome, outcome("in_doubt"));
+    assert_eq!(f.sends().len(), 2);
 }
 
 #[test]
 fn a_send_still_inside_the_verify_timeout_is_not_yet_unverified() {
-    let f = Fixture::new("waiting", "done");
+    let f = Fixture::new("waiting", "senddoubt");
     f.request(NOW - 1000);
     f.run(NOW, true);
     let soon = crate::health::now_ms() + 1000;
@@ -195,6 +322,20 @@ fn request_with_transcript(f: &Fixture, requested_at: u64, transcript: &Path) {
     let mut req: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     req["transcript"] = json!(transcript);
     std::fs::write(path, req.to_string()).unwrap();
+}
+
+#[test]
+fn a_missing_transcript_cancels_at_either_check() {
+    for mode in ["done", "vanish"] {
+        let f = Fixture::new(&format!("missing-{mode}"), mode);
+        f.request(NOW - 1000);
+        if mode == "done" {
+            std::fs::rename(f.dir.join("quiet.jsonl"), f.dir.join("moved.jsonl")).unwrap();
+        }
+        assert_eq!(f.run(NOW, true)[0].outcome, outcome("cancelled"));
+        assert!(f.sends().is_empty());
+        assert_eq!(list_calls(&f), usize::from(mode == "vanish"));
+    }
 }
 
 #[test]
@@ -279,9 +420,9 @@ fn the_request_is_recorded_as_handled_before_the_clear_is_sent() {
 fn a_run_killed_after_the_send_never_sends_a_second_clear() {
     // the state a kill leaves: the clear went out (marker sent, unconsumed) and the handled record was never written
     for status in ["sent", "pending"] {
-        let f = Fixture::new(&format!("killed-{status}"), "done");
+        let f = Fixture::new(&format!("killed-{status}"), "senddoubt");
         f.request(NOW - 1000);
-        assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+        assert_eq!(f.run(NOW, true)[0].outcome, outcome("in_doubt"));
         let rec = dir_of(&f.home).join(defaults::text("auto_rotate.handled_file"));
         std::fs::remove_file(&rec).unwrap();
         let mut m = f.marker().unwrap();
@@ -308,11 +449,11 @@ fn a_send_that_died_mid_call_is_in_doubt_not_failed_and_is_still_verified() {
 }
 
 #[test]
-fn the_executor_rechecks_the_per_hour_cap_and_failed_attempts_count_toward_it() {
-    // (ledger outcome, lines, age ms, expected): sends and failed or in-doubt attempts in the window fill the cap; old ones and refusals do not
+fn the_executor_rechecks_the_per_hour_cap_and_doubtful_attempts_count_toward_it() {
+    // (ledger outcome, lines, age ms, expected): sends and in-doubt attempts in the window fill the cap; old ones and refusals do not
     for (key, n, age, expect) in [
         ("sent", 2, 60_000, "skipped_cap"),
-        ("send_failed", 2, 60_000, "skipped_cap"),
+        ("send_failed", 2, 60_000, "sent"),
         ("in_doubt", 2, 60_000, "skipped_cap"),
         ("sent", 1, 60_000, "sent"),
         ("sent", 2, 4_000_000, "sent"),
@@ -322,7 +463,7 @@ fn the_executor_rechecks_the_per_hour_cap_and_failed_attempts_count_toward_it() 
         f.ledger(key, n, age);
         f.request(NOW - 1000);
         let out = f.run_cap(NOW, true, 2);
-        assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome(expect)], "{key} x{n} {age}: {out:?}");
+        assert_eq!(out.first().map(|d| d.outcome.clone()), Some(outcome(expect)), "{key} x{n} {age}: {out:?}");
         assert_eq!(f.sends().len(), usize::from(expect == "sent"), "{key} x{n} {age}: {:?}", f.calls());
     }
 }
@@ -361,4 +502,222 @@ fn a_failed_handled_write_leaves_a_failed_marker_and_sends_nothing() {
     assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("marker_failed")], "{out:?}");
     assert_eq!(f.marker().unwrap()["status"], "failed");
     assert!(f.sends().is_empty());
+}
+
+/// A fixture whose clear and resume prompt went out at `NOW`.
+fn resumed_prompt(tag: &str) -> Fixture {
+    let f = Fixture::new(tag, "done");
+    f.request(NOW - 1000);
+    f.run(NOW, true);
+    assert_eq!(f.prompts().len(), 1);
+    f
+}
+
+const LATE: u64 = NOW + 1_200_000; // past auto_rotate.marker_max_age_ms
+
+#[test]
+fn a_first_turn_that_runs_past_the_age_limit_is_resumed_not_failed() {
+    let f = resumed_prompt("resume-working");
+    std::fs::write(f.dir.join("mode"), "working").unwrap();
+    let out = f.run(LATE, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("resumed")], "{out:?}");
+    let m = f.marker().unwrap();
+    assert!(m.contains_key("resumedAt") && !m.contains_key("gaveUpAt"), "{m:?}");
+    // nothing more: no second prompt, no further record
+    assert!(f.run(LATE + 1, true).is_empty());
+    assert_eq!(f.prompts().len(), 1);
+}
+
+#[test]
+fn an_idle_chat_updated_after_the_prompt_is_resumed() {
+    let f = resumed_prompt("resume-moved");
+    std::fs::write(f.dir.join("updated"), (NOW + 5_000).to_string()).unwrap();
+    std::fs::write(f.dir.join("mode"), "moved").unwrap();
+    assert_eq!(f.run(LATE, true)[0].outcome, outcome("resumed"));
+}
+
+#[test]
+fn a_list_that_fails_decides_nothing_and_an_idle_untouched_chat_fails_once() {
+    let f = resumed_prompt("resume-failed");
+    std::fs::write(f.dir.join("mode"), "listfail").unwrap();
+    assert!(f.run(LATE, true).is_empty());
+    let m = f.marker().unwrap();
+    assert!(!m.contains_key("gaveUpAt") && !m.contains_key("resumedAt"), "{m:?}");
+    // the chat is listed again: idle, never updated since the prompt, past the age: the one true failure
+    std::fs::write(f.dir.join("mode"), "done").unwrap();
+    let again = LATE + defaults::num("auto_rotate.reply_list_backoff_ms");
+    let out = f.run(again, true);
+    assert_eq!(out.iter().map(|d| d.outcome.as_str()).collect::<Vec<_>>(), [outcome("resume_failed")], "{out:?}");
+    assert!(f.marker().unwrap().contains_key("gaveUpAt"));
+    assert!(f.run(again + 1, true).is_empty());
+    assert_eq!(f.prompts().len(), 1, "a failed result never sends a second prompt");
+}
+
+#[test]
+fn an_idle_chat_still_inside_the_age_limit_is_left_alone() {
+    let f = resumed_prompt("resume-young");
+    assert!(f.run(NOW + 60_000, true).is_empty());
+    assert!(!f.marker().unwrap().contains_key("gaveUpAt"));
+}
+
+fn list_calls(f: &Fixture) -> usize {
+    f.calls().iter().filter(|c| c.starts_with("agent list")).count()
+}
+
+/// A chat list that keeps failing after the resume prompt is looked at once per backoff, then ends as unknown: no notice, no second prompt.
+#[test]
+fn a_chat_list_that_keeps_failing_backs_off_then_ends_as_unknown() {
+    check_reply_backoff("listfail");
+}
+
+#[test]
+fn a_truncated_reply_list_backs_off_then_ends_as_unknown() {
+    check_reply_backoff("cut");
+}
+
+fn check_reply_backoff(mode: &str) {
+    let f = resumed_prompt(&format!("resume-{mode}-forever"));
+    std::fs::write(f.dir.join("mode"), mode).unwrap();
+    let before = list_calls(&f);
+    let backoff = defaults::num("auto_rotate.reply_list_backoff_ms");
+    assert!(f.run(LATE, true).is_empty());
+    assert_eq!(list_calls(&f), before + 1);
+    // inside the backoff: no child process at all, and the job is not even due
+    for i in 1..10 {
+        assert!(f.run(LATE + i * 1000, true).is_empty());
+    }
+    assert_eq!(list_calls(&f), before + 1, "the failing list was asked for again inside its backoff");
+    assert!(!has_pending_at(&f, LATE + 5_000), "a backed-off marker still starts the job");
+    // one backoff later it looks once more; past the upper limit it ends as unknown
+    assert!(f.run(LATE + backoff, true).is_empty());
+    assert_eq!(list_calls(&f), before + 2);
+    let end = NOW + defaults::num("auto_rotate.reply_unknown_after_ms") + backoff * 2;
+    assert!(f.run(end, true).is_empty());
+    let m = f.marker().unwrap();
+    assert!(m.contains_key("unknownAt") && !m.contains_key("gaveUpAt") && !m.contains_key("resumedAt"), "{m:?}");
+    let calls = f.calls().len();
+    assert!(f.run(end + backoff * 5, true).is_empty());
+    assert_eq!((f.calls().len(), f.prompts().len()), (calls, 1), "an unknown end looked again or prompted again");
+    assert!(!has_pending_at(&f, end + backoff * 5));
+}
+
+fn has_pending_at(f: &Fixture, now: u64) -> bool {
+    let dir = dir_of(&f.home);
+    marker_files(&dir).into_iter().any(|(_, path)| reply_due(read_object(&path).as_ref(), now))
+}
+
+/// A list the host cut short never proves a chat gone.
+#[test]
+fn a_truncated_chat_list_proves_no_absence() {
+    let f = Fixture::new("cut-request", "cut");
+    f.request(NOW - 1000);
+    let out = f.run(NOW, true);
+    assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome("list_failed")], "{out:?}");
+    assert!(f.sends().is_empty());
+    // the same for a new context's reply
+    let r = resumed_prompt("cut-reply");
+    std::fs::write(r.dir.join("mode"), "cut").unwrap();
+    assert!(r.run(LATE, true).is_empty());
+    assert!(!r.marker().unwrap().contains_key("goneAt"), "a truncated list ended the reply watch");
+}
+
+/// The job writes the handover's request only from a complete, regular, quiet file.
+#[test]
+fn a_handover_still_being_written_incomplete_or_a_link_is_never_sent_from() {
+    let f = Fixture::new("unsettled", "done");
+    f.request(NOW - 1000);
+    let h = f.dir.join("HANDOVER.md");
+    let good = std::fs::read_to_string(&h).unwrap();
+    let again = |f: &Fixture, why: &str| {
+        let out = f.run(NOW, true);
+        assert_eq!(out.iter().map(|d| d.outcome.clone()).collect::<Vec<_>>(), [outcome("unsettled")], "{why}: {out:?}");
+        assert!(f.sends().is_empty() && f.marker().is_none(), "{why}: sent anyway");
+    };
+    // written a moment ago
+    age(&h, 100);
+    again(&f, "fresh write");
+    // cut short
+    std::fs::write(&h, "# handover\n## Next action\nx").unwrap();
+    age(&h, 60_000);
+    f.request_for(&h);
+    again(&f, "incomplete");
+    // a link to a complete file
+    let real = f.dir.join("other.md");
+    std::fs::write(&real, good).unwrap();
+    age(&real, 60_000);
+    std::fs::remove_file(&h).unwrap();
+    std::os::unix::fs::symlink(&real, &h).unwrap();
+    f.request_for(&h);
+    again(&f, "link");
+    // the request stands (no attempt spent): once the file is right it goes out
+    std::fs::remove_file(&h).unwrap();
+    std::fs::copy(&real, &h).unwrap();
+    age(&h, 60_000);
+    f.request_for(&h);
+    assert_eq!(f.run(NOW, true)[0].outcome, outcome("sent"));
+}
+
+/// The idle recheck notes stay small and an old done file only counts while the done signal is on.
+#[test]
+fn recheck_records_need_both_times_and_the_notes_stay_bounded() {
+    let f = Fixture::new("recheck-bounds", "done");
+    let dir = dir_of(&f.home);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = |id: &str, fields: Value| std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", id)), fields.to_string()).unwrap();
+    // no order time: never due, however often it is looked at
+    rec("chat-noorder", json!({"chatId": "chat-noorder", "writtenAt": NOW - 1000}));
+    assert!(!recheck::due(&dir, NOW));
+    rec("chat-both", json!({"chatId": "chat-both", "writtenAt": NOW - 1000, "orderedAt": NOW - 5000}));
+    assert!(recheck::due(&dir, NOW));
+    // a record past its age is not due either
+    let old = defaults::num("auto_rotate.recheck_max_age_ms");
+    assert!(!recheck::due(&dir, NOW + old + 2000));
+    // notes of chats with no record (many of them) are dropped by the next pass
+    let mut state = Map::new();
+    for i in 0..4000 {
+        state.insert(format!("chat-gone{i}"), json!({"checkedAt": 1, "endedFor": 1, "endedWhy": "gone"}));
+    }
+    let path = dir.join(defaults::text("auto_rotate.recheck_state_file"));
+    std::fs::write(&path, Value::Object(state).to_string()).unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() > defaults::num("auto_rotate.read_max_bytes"), "the fixture must be over the read limit");
+    let _ = recheck::recheck(&dir, NOW, &f.base_env(), &Map::new(), true);
+    let kept = read_object(&path).expect("the notes file must stay readable");
+    assert!(kept.keys().all(|k| !k.starts_with("chat-gone")), "{:?}", kept.keys().take(3).collect::<Vec<_>>());
+}
+
+#[test]
+fn many_live_ended_records_stay_ended() {
+    let f = Fixture::new("many-ended", "done");
+    let dir = dir_of(&f.home);
+    std::fs::create_dir_all(&dir).unwrap();
+    let tr = f.dir.join("changed.jsonl");
+    std::fs::write(&tr, "{}").unwrap();
+    let rec = json!({"writtenAt": NOW, "orderedAt": NOW - 1000, "transcript": tr}).to_string();
+    for i in 0..1000 {
+        std::fs::write(dir.join(file_name("auto_rotate.recheck_prefix", &format!("chat-ended-{i}"))), &rec).unwrap();
+    }
+    assert!(recheck::due(&dir, NOW));
+    recheck::recheck(&dir, NOW, &f.base_env(), &Map::new(), true);
+    assert!(!recheck::due(&dir, NOW + defaults::num("auto_rotate.recheck_interval_ms")));
+}
+
+#[test]
+fn an_incomplete_handover_stops_blocking_recheck() {
+    let f = Fixture::new("incomplete-timeout", "done");
+    f.request(NOW);
+    let h = f.dir.join("HANDOVER.md");
+    std::fs::write(&h, "# unfinished").unwrap();
+    age(&h, 60_000);
+    let step = defaults::num("auto_rotate.retry_ms");
+    let limit = defaults::num("auto_rotate.request_ttl_ms");
+    for i in 0..limit.div_ceil(step) {
+        assert_eq!(f.run(NOW + i * step, true)[0].outcome, outcome("unsettled"));
+    }
+    let end = NOW + limit.div_ceil(step) * step;
+    assert_eq!(f.run(end, true)[0].outcome, outcome("expired"));
+    assert!(f.run(end + step, true).is_empty());
+    assert!(f.sends().is_empty() && f.marker().is_none());
+    let dir = dir_of(&f.home);
+    let handled = read_object(&dir.join(defaults::text("auto_rotate.handled_file"))).unwrap();
+    assert_eq!(handled[ID], json!(NOW as f64));
 }

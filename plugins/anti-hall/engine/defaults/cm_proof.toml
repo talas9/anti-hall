@@ -1,0 +1,16 @@
+# Proof values are read from the shipped schema, never request or project overlays.
+[cm_proof.terminal_env]
+doc = "Spawn environment field binding a Claude process to its Orca terminal."
+value = "ORCA_TERMINAL_HANDLE"
+
+[cm_proof.claude_entry_re]
+doc = "Exact Claude entrypoint names accepted in the first two operating-system argv fields."
+value = '(^|/)claude$|(^|/)@anthropic-ai/claude-code/cli\.js$'
+
+[cm_proof.session_flags]
+doc = "Claude launch flags whose following argument names the recorded launch session."
+value = ["--session-id", "--resume"]
+
+[cm_proof.uuid_re]
+doc = "Canonical Claude session UUID, also used after terminal clear."
+value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
