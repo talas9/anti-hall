@@ -17,51 +17,70 @@ fn cfg() -> &'static V {
     defaults::raw("agent_tracker.codex_wait")
 }
 
-// Keep the beginning across timed-out polls. A result for a different call cannot release the wait.
-pub(super) fn observe(a: &mut Agent, text: &str) {
-    if !a.codex_orca || a.codex_terminal || text.is_empty() {
+// Consume each completed line once. The history of a wait is not limited to a single tail.
+pub(super) fn refresh(a: &mut Agent, size: u64) {
+    use std::io::{Read, Seek, SeekFrom};
+    if a.codex_wait_offset > size || !(a.codex_orca || a.codex_parented) || a.codex_terminal {
+        a.codex_wait = None;
+        a.codex_wait_offset = 0;
+        if a.codex_terminal || !(a.codex_orca || a.codex_parented) {
+            return;
+        }
+    }
+    let first = a.codex_wait_offset == 0;
+    let start = if first { size.saturating_sub(super::lim("first_read_bytes")) } else { a.codex_wait_offset };
+    let Ok(mut file) = std::fs::File::open(&a.path) else { return };
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.take(size - start).read_to_end(&mut bytes).is_err() {
+        return;
+    }
+    let Some(last) = bytes.iter().rposition(|b| *b == b'\n') else { return };
+    a.codex_wait_offset = start + last as u64 + 1;
+    observe(a, &String::from_utf8_lossy(&bytes[..=last]));
+}
+
+fn observe(a: &mut Agent, text: &str) {
+    if !(a.codex_orca || a.codex_parented) || a.codex_terminal {
         a.codex_wait = None;
         return;
     }
     let c = defaults::raw("agent_nudge.codex_turn");
+    let r = defaults::raw("agent_nudge.rollout");
     let names = cfg().get("calls").map(V::strings).unwrap_or_default();
-    let mut wait: Option<Wait> = None;
+    let keep = cfg().get("keep").map(V::strings).unwrap_or_default();
+    let cx = defaults::raw("agent_tracker.codex");
+    let mut wait = a.codex_wait.take();
     for line in text.lines() {
         let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
         let p = &row[c.str_field("payload")];
         let kind = p[c.str_field("ptype")].as_str().unwrap_or_default();
         if row[c.str_field("type_key")] != c.str_field("item") {
-            if defaults::raw("agent_tracker.codex").get("start_types").is_some_and(|s| s.strings().contains(&kind)) {
+            let item = &p[r.str_field("item")][c.str_field("type_key")];
+            if cx.get("start_types").is_some_and(|s| s.strings().contains(&kind))
+                || cx.get("terminal_types").is_some_and(|s| s.strings().contains(&kind))
+                || (kind == r.str_field("completed") && (item == r.str_field("change") || item == r.str_field("command")))
+            {
                 wait = None;
             }
             continue;
         }
-        let id = p["call_id"].as_str().unwrap_or_default();
-        if kind == c.str_field("call") && !id.is_empty() && p[c.str_field("name")].as_str().is_some_and(|n| names.contains(&n)) {
+        let id = p[r.str_field("call_id")].as_str().unwrap_or_default();
+        let name = p[c.str_field("name")].as_str().unwrap_or_default();
+        if kind == c.str_field("call") && !id.is_empty() && names.contains(&name) {
             let Some(ts) = row[c.str_field("ts")].as_str().and_then(|s| crate::checks::agent_scan::date_parse(s).ok()).filter(|t| t.is_finite() && *t > 0.0)
             else {
                 continue;
             };
             let w = wait.get_or_insert_with(|| Wait { since: ts as u64, call: String::new(), accepted: None });
             w.call = id.into();
-        } else if kind == cfg().str_field("output") && wait.as_ref().is_some_and(|w| w.call == id) {
-            let timeout = p["output"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).is_some_and(|v| v["timed_out"] == true);
-            if timeout {
-                if let Some(w) = &mut wait {
-                    w.call.clear();
-                }
-            } else {
+        } else if kind == r.str_field("output") && !id.is_empty() && wait.as_ref().is_some_and(|w| w.call == id) {
+            let timeout = p[r.str_field("result")].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).is_some_and(|v| v[r.str_field("timeout")] == true);
+            if !timeout {
                 wait = None;
             }
-        } else if kind == c.str_field("call") || kind == cfg().str_field("patch") {
+        } else if (kind == c.str_field("call") || kind == r.str_field("custom")) && !keep.contains(&name) {
             wait = None;
         }
-    }
-    if let (Some(old), Some(new)) = (&a.codex_wait, &mut wait)
-        && (new.since == old.since || new.call == old.call)
-    {
-        new.since = old.since;
-        new.accepted = old.accepted;
     }
     a.codex_wait = wait;
 }
@@ -69,12 +88,12 @@ pub(super) fn observe(a: &mut Agent, text: &str) {
 fn due(a: &Agent, now: u64) -> Option<&Wait> {
     let w = a.codex_wait.as_ref()?;
     let min = cfg().get("min_ms")?.as_integer()?;
-    (min > 0 && !w.call.is_empty() && a.codex_orca && !a.codex_terminal && !a.dead && !a.gone && !a.finished && now.saturating_sub(w.since) >= min as u64)
+    (min > 0 && !w.call.is_empty() && (a.codex_orca || a.codex_parented) && !a.codex_terminal && !a.dead && !a.gone && !a.finished && now.saturating_sub(w.since) >= min as u64)
         .then_some(w)
 }
 
 fn order(a: &Agent, now: u64, w: &Wait) -> String {
-    defaults::render("msg.codex_helper_wait", &[("lead", &a.id), ("age", &super::sinks::age(now.saturating_sub(w.since)))])
+    defaults::render(if a.codex_parented { "msg.codex_parent_wait" } else { "msg.codex_helper_wait" }, &[("lead", &a.id), ("age", &super::sinks::age(now.saturating_sub(w.since)))])
 }
 
 pub(super) fn flag(a: &Agent, now: u64) -> Option<Value> {
@@ -112,20 +131,26 @@ pub(super) fn tick(env: &Env, a: &mut Agent) {
     if !env.act || a.codex_wait.is_none() || !env.switch("agent_tracker.remind_setting") {
         return;
     }
-    deliver(env, a, mail);
+    deliver(env, a, mail, super::escalate::codex_parent);
 }
 
-fn deliver(env: &Env, a: &mut Agent, send: impl FnOnce(&Env, &str, &str) -> bool) {
+fn deliver(env: &Env, a: &mut Agent, send: impl FnOnce(&Env, &str, &str) -> bool, parent: impl FnOnce(&Env, &Agent) -> Option<String>) {
     let Some(w) = due(a, env.now_ms).filter(|w| w.accepted.is_none()) else { return };
-    let Some(id) = chat(env, &a.id) else { return };
-    let to = format!("{}{id}", defaults::raw("agent_tracker.chat_wake").str_field("chat_prefix"));
+    let to = if a.codex_parented {
+        let Some(parent) = parent(env, a).filter(|p| p != &a.id) else { return };
+        parent
+    } else {
+        let Some(id) = chat(env, &a.id) else { return };
+        format!("{}{id}", defaults::raw("agent_tracker.chat_wake").str_field("chat_prefix"))
+    };
     let root = env.dir().join(cfg().str_field("receipt_dir"));
     let key = crate::harness::load::sha256_hex(format!("{}:{}", a.id, w.since).as_bytes());
     // Claim before sending. A crash or an uncertain delivery must not replay the same order.
     if std::fs::create_dir_all(&root).is_err() || std::fs::File::create_new(root.join(key)).is_err() {
         return;
     }
-    let accepted = send(env, &to, &order(a, env.now_ms, w));
+    let body = order(a, env.now_ms, w);
+    let accepted = if a.codex_parented { super::nudge::helper_wait(env, a, &to, body) } else { send(env, &to, &body) };
     if let Some(w) = &mut a.codex_wait {
         w.accepted = Some(accepted);
     }
@@ -135,6 +160,77 @@ fn deliver(env: &Env, a: &mut Agent, send: impl FnOnce(&Env, &str, &str) -> bool
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn consecutive_polls_keep_the_first_wait_and_delivery_across_sliding_tails() {
+        defaults::init().unwrap();
+        let mut env = Env::current().unwrap();
+        let min = cfg().get("min_ms").unwrap().as_integer().unwrap() as u64;
+        assert!(min < 1_044_000);
+        for (origin, interval) in [("orca_desktop", 10_000_u64), ("Claude Code", 300_000)] {
+            let root = crate::tmpsweep::scratch("ah-orca-wake-", "sliding");
+            std::fs::create_dir_all(&root).unwrap();
+            env.home.clone_from(&root);
+            let path = root.join("lead.jsonl");
+            env.now_ms = crate::health::now_ms();
+            let mut a = Agent { id: "lead".into(), path: path.display().to_string(), ..Default::default() };
+            let start = env.now_ms - 18_000_000;
+            let row = |ts, payload: Value| {
+                let kind = if payload["type"] == "task_started" { "event_msg" } else { "response_item" };
+                json!({"type":kind,"timestamp":crate::checks::agent_scan::iso_utc(ts as f64),"payload":payload}).to_string() + "\n"
+            };
+            let meta = json!({"type":"session_meta","payload":{"id":"lead","source":"vscode","originator":origin}});
+            std::fs::write(&path, format!("{meta}\n")).unwrap();
+            let mut attempts = 0;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            use std::io::Write;
+            for n in 0..=18_000_000 / interval {
+                let ts = start + n * interval;
+                if n > 0 {
+                    let reply = json!({"message":"","timed_out":true});
+                    let output = json!({"type":"function_call_output","call_id":(n-1).to_string(),"output":reply.to_string()});
+                    f.write_all(row(ts, output).as_bytes()).unwrap();
+                }
+                for name in ["list_agents", "send_message", "wait_agent"] {
+                    let input = json!({"type":"function_call","name":name,"arguments":"{}","call_id":n.to_string()});
+                    f.write_all(row(ts, input).as_bytes()).unwrap();
+                }
+                if n != 0 && n % 20 == 0 {
+                    let filler = " ".repeat(super::super::lim("codex_tail_bytes") as usize);
+                    f.write_all(row(ts, json!({"type":"message","content":filler})).as_bytes()).unwrap();
+                }
+                env.now_ms = ts;
+                super::super::live::codex_state(&env, &mut a, ts);
+                assert_eq!(a.codex_parented, origin == "Claude Code");
+                assert_eq!(a.codex_wait.as_ref().unwrap().since, start);
+                if origin == "Claude Code" {
+                    deliver(&env, &mut a, |_, _, _| panic!("worker used chat mail"), |_, _| {
+                        attempts += 1;
+                        Some("parent".into())
+                    });
+                } else if let Some(w) = due(&a, ts).filter(|w| w.accepted.is_none()) {
+                    assert!(order(&a, ts, w).contains("lead"));
+                    a.codex_wait.as_mut().unwrap().accepted = Some(true);
+                    attempts += 1;
+                }
+                if n == 30 {
+                    a = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+                }
+            }
+            assert_eq!(attempts, 1);
+            if a.codex_parented {
+                let file = super::super::sinks::SessionQueue::file(&env, "parent");
+                let body = std::fs::read_to_string(file).unwrap();
+                assert_eq!(body.lines().count(), 1);
+                assert!(body.contains("lead"));
+            }
+            observe(&mut a, &row(env.now_ms, json!({"type":"task_started"})));
+            assert!(a.codex_wait.is_none());
+            observe(&mut a, &row(env.now_ms, json!({"type":"function_call","name":"wait","call_id":"cell"})));
+            assert!(a.codex_wait.is_none());
+        }
+    }
 
     #[test]
     #[allow(clippy::unwrap_used)]
@@ -179,7 +275,7 @@ echo '{"ok":true}'
         observe(&mut a, &text);
         assert!(flag(&a, env.now_ms - 1).is_none());
         assert!(flag(&a, env.now_ms).unwrap()["text"].as_str().unwrap().contains("lead-thread"));
-        deliver(&env, &mut a, |_, _, _| panic!("ambiguous target"));
+        deliver(&env, &mut a, |_, _, _| panic!("ambiguous target"), |_, _| panic!("not a worker"));
         db.execute("UPDATE agent_session_records SET adopted_native_id='different' WHERE session_id='other-chat'", []).unwrap();
         let mut stale = a.clone();
         env.act = false;
