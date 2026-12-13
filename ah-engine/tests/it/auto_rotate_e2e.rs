@@ -1743,7 +1743,7 @@ fn the_stop_check_carries_the_engines_role_to_the_request_and_the_new_context() 
 fn the_order_tells_the_session_to_run_the_done_command_last() {
     let e = Env::on("done-order", Surface::ChatPrimary);
     // no handover of the session yet and the latch not fired: the Stop side gives the order
-    let _ = std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.json")));
+    std::fs::remove_file(e.home().join(format!(".anti-hall/auto-handover/{SID}.json"))).ok();
     let out = e.stop_tasks(Break::None, false, None);
     // the visible message points at the details file, which holds the whole order
     let details = std::fs::read_to_string(e.home().join(format!(".anti-hall/block-details/auto-handover-{SID}.md"))).unwrap_or_default();
