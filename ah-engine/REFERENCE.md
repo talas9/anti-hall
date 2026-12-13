@@ -5187,17 +5187,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_usage.soft_pct` | `75` |  |  | Soft threshold: at or above this usage percent a spawn is allowed with advice to use cheaper models and fewer agents. |
 | `spawn_usage.weekly_stop_agent_flags` | `-a, --agent` |  |  | The flags that name the agent a created workspace runs. |
 | `spawn_usage.weekly_stop_bash_tool` | `Bash` |  |  | The shell tool whose command is read for a workspace creation. |
-| `spawn_usage.weekly_stop_create_sets` | `worktree, create, workspace, create, devswarm, spawn, orchestration, worker-s...` |  |  | Word pairs that make a shell command a workspace creation: a command whose program is one of weekly_stop_programs and that holds the two words next to each other (ASCII case-insensitive, a script extension on a word dropped). Creating work is never a commit, a handover or a message: those words are not here. |
+| `spawn_usage.weekly_stop_create_sets` | `14 items` |  |  | Launch commands by executable and leading subcommands. Terminal creation requires a Claude command. An existing worker requires a known Claude target. |
 | `spawn_usage.weekly_stop_exempt_agent` | `codex` |  |  | A workspace created for this agent runs on that agent's own quota, not Claude's: the weekly stop does not judge it. |
-| `spawn_usage.weekly_stop_max_age_ms` | `3600000` |  | ms | The oldest a reading may be to count for the weekly stop. Every source is read (the statusline snapshot, the OMC cache and the Orca snapshot) and the freshest one that is no older than this wins; none that fresh is an unknown figure, which never blocks and is told once per state (usage.notice). |
+| `spawn_usage.weekly_stop_fallback_ms` | `180000` |  | ms | Maximum age of a statusline or OMC weekly reading when a matching Orca reading is unavailable. These files may be shared across profiles. |
+| `spawn_usage.weekly_stop_max_age_ms` | `3600000` |  | ms | Maximum age of an Orca weekly reading. A matching profile takes priority. Never reuse an Orca reading from another profile. |
 | `spawn_usage.weekly_stop_max_commands` | `40` |  |  | Most commands of one shell call read for a workspace creation; the rest are not judged. |
 | `spawn_usage.weekly_stop_name` | `weekly` |  |  | The name the weekly limit has in the weekly stop's messages ({limit}). |
-| `spawn_usage.weekly_stop_pct` | `9 entries` |  |  | The weekly stop (owner 2026-12-13, "stop all work at 80%"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it. |
+| `spawn_usage.weekly_stop_options` | `6 entries` |  |  | Options taking values, non-executing options, and terminal provider evidence for weekly_stop_create_sets. No host lookup on a hook. |
+| `spawn_usage.weekly_stop_pct` | `9 entries` |  |  | The weekly stop (owner 2026-12-13, "stop all work at 80%"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Independent of the usage-aware dispatch switch and its skip entry. A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it. |
 | `spawn_usage.weekly_stop_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent for the weekly stop. |
-| `spawn_usage.weekly_stop_programs` | `10 items` |  |  | The programs (and the wrappers that start one) whose command line is read for a workspace creation; a word list in an echo or a grep is not a creation. |
 | `spawn_usage.weekly_stop_reader` | `weekly-stop` |  |  | metric.usage_unjudged_total reader label of the weekly stop. |
 | `spawn_usage.weekly_stop_resets_field` | `weeklyResetsAt` |  |  | The snapshot field that holds the weekly reset time (an ISO time) for the weekly stop; a reset time already passed means the window is empty. |
-| `spawn_usage.weekly_stop_script_ext_re` | `\.(?:js\|mjs\|cjs\|sh\|py)$` |  |  | A script extension dropped from a command word before it is compared (`devswarm.js` is `devswarm`). |
+| `spawn_usage.weekly_stop_script_ext_re` | `\.(?:js\|mjs\|cjs\|sh\|py)$` |  |  | Script extensions stripped before matching the executable name against weekly_stop_create_sets. |
 | `spawn_usage.weekly_stop_tools` | `Agent, Task, Workflow` |  |  | The tools the weekly stop covers whole: an agent (Agent, Task) and a Workflow run. Every other tool call, and every Bash command that is not a workspace creation, is never judged by it. |
 | `spawn_usage.weekly_stop_workflow_tool` | `Workflow` |  |  | The tool name of a Workflow run: covered by the weekly stop but not an agent spawn, so the rate log, cap and memory gate do not apply to it. |
 
@@ -10048,8 +10049,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `account_usage.account_field` | `accountId` |  |  | Optional opaque Orca profile id on a snapshot. Never copy the rest of the account metadata. |
+| `account_usage.account_pointer` | `/usageMetadata/readingAccount/accountId` |  |  | JSON pointer to the opaque profile id of the account whose limits Orca read, relative to the Claude provider record. |
+| `account_usage.epoch_ms_floor` | `100000000000` |  |  | Current epoch times below this boundary are seconds, larger values are milliseconds. |
 | `account_usage.error_key` | `error` |  |  | The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown. |
 | `account_usage.job_every_ms` | `60000` | `AH_ENGINE_ORCA_USAGE_MS` | ms | Interval of the account_usage job; 0 turns it off. |
+| `account_usage.ms_per_second` | `1000` |  |  | Milliseconds in an epoch second when normalizing usage reset times. |
 | `account_usage.msg_usage` | `usage: ah-engine account-usage run` |  |  | The usage line printed for an unknown subcommand. |
 | `account_usage.op` | `account.usage` |  |  | The harness op that lists the host's managed accounts with their rate limits (its command line and timeout are in the harness file); its first row must be the Claude account's rate-limit record. |
 | `account_usage.out_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct). |
@@ -10057,6 +10062,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `account_usage.out_source` | `orca` |  |  | The `source` word of the snapshot file. |
 | `account_usage.pct_key` | `usedPercent` |  |  | The key of the used percent inside the window. |
 | `account_usage.pct_max` | `100` |  |  | The highest used percent taken as a reading; more is unknown. |
+| `account_usage.profile_re` | `(?:^\|/)orca/claude-profiles/([^/@]+)/home/*$` |  |  | Capture the Orca account id from the session config directory. Shared by the statusline writer and the weekly reader. |
 | `account_usage.reason_error` | `error_set` |  |  | The reason word: Orca reports an error. |
 | `account_usage.reason_missing` | `missing` |  |  | The reason word: the Claude rate-limit record or its weekly window is missing. |
 | `account_usage.reason_no_home` | `no_home` |  |  | The reason word: there is no home directory to write the snapshot under. |
@@ -15778,7 +15784,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `statusline.usage_pct_field` | `used_percentage` |  |  | The field of a rate_limits window holding its used percentage. |
-| `statusline.usage_resets_field` | `resets_at` |  |  | The field of a rate_limits window holding its reset time; copied only when it is text. |
+| `statusline.usage_resets_field` | `resets_at` |  |  | The reset of a rate_limits window, normalized from ISO text or epoch seconds or milliseconds. |
 | `statusline.usage_snapshot_map` | `3 entries, 3 entries` |  |  | How the statusline's rate_limits windows map to the usage-cache fields of the snapshot: `window` (the rate_limits entry), `pct` and `resets` (the snapshot fields). |
 | `statusline.usage_snapshot_min_ms` | `60000` |  | ms | Least time between two writes of the usage snapshot by the statusline (it is drawn far more often). |
 | `statusline.usage_snapshot_source` | `statusline` |  |  | The `source` the statusline writes into the usage snapshot. |
@@ -15799,7 +15805,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `usage_state.msg_age_none` | `age unknown` |  |  | The age in the notice when no usage reading exists or its age is unknown. |
 | `usage_state.msg_form` | `{icon} {name}: {what} {why}` |  |  | The layout of the usage-source line (not the guard-message form, which cuts its claim at 115 characters: this one names the source files whole). Placeholders: {icon}, {name}, {what}, {why}. |
 | `usage_state.msg_notice` | `Usage is {state} ({reason}, reading {age}; sources: {paths}). Guards that wou...` |  |  | The notice when a guard would have acted but the usage source cannot be judged, told once per state change of a session. Placeholders: {state}, {reason}, {age}, {paths} (the source files), {guards} (the guards that cannot judge). |
-| `usage_state.msg_why` | `Nothing is blocked on an unknown reading; a refreshed source (the statusline ...` |  |  | Why the usage-source notice matters. |
+| `usage_state.msg_weekly_unknown` | `Usage is unknown for the weekly stop (spawn-usage). Other available limits st...` |  |  | Only the weekly figure is missing or too old. Other known buckets still count. |
+| `usage_state.msg_why` | `A fresh reading from Orca, the statusline or OMC restores the missing usage c...` |  |  | Why the usage-source notice matters. |
 | `usage_state.reason_missing_bucket` | `missing_bucket` |  |  | Reason of the unknown state of one bucket: the snapshot holds no percentage for it. |
 | `usage_state.reason_no_age` | `no_timestamp` |  |  | Reason of the stale state: the snapshot has neither a timestamp nor a modification time. |
 | `usage_state.reason_no_source` | `no_source_file` |  |  | Reason of the unavailable state: none of the source files exists. |

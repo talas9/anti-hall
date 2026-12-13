@@ -782,7 +782,7 @@ doc = "A workspace created for this agent runs on that agent's own quota, not Cl
 value = "codex"
 
 [spawn_usage.weekly_stop_script_ext_re]
-doc = "A script extension dropped from a command word before it is compared (`devswarm.js` is `devswarm`)."
+doc = "Script extensions stripped before matching the executable name against weekly_stop_create_sets."
 value = '\.(?:js|mjs|cjs|sh|py)$'
 
 [spawn_usage.weekly_stop_max_commands]

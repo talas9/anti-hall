@@ -301,7 +301,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	45303	eef71148d6790cfaecc035c0d98755e3eefc08600246d2735734286a1418ce8d
+spawn_guards.toml	45933	23aa2bcd7d18f6839c0370bb9e313e405dfaf20c9045d1e2aed5c6771f4bc0c1
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -1011,12 +1011,18 @@ min = 1
 max = 100
 
 [spawn_usage.weekly_stop_pct]
-doc = "The weekly stop (owner 2026-12-13, \"stop all work at 80%\"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Runs under the same switch and skip entry as spawn_usage (guards.usageAwareDispatch, skip entry spawn-usage). A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it."
+doc = "The weekly stop (owner 2026-12-13, \"stop all work at 80%\"): at or above this WEEKLY usage percent new agents (Agent, Task), Workflow runs and workspace creations are refused, whatever the 5-hour figure. Only the weekly figure counts here; spawn_usage.block_pct keeps judging the fuller of the 5-hour and weekly figures. Work in hand, commits, handovers and messages are never blocked. It ends by itself at the reset time. Independent of the usage-aware dispatch switch and its skip entry. A Codex host is judged by its own Codex figure, never by this one. 0 turns the weekly stop off. The owner's setting guards.weeklyStopPct: a locked safety setting (any change asks the owner to confirm) read from the home settings file only, never from an environment variable or a project file, so an agent cannot raise it."
 value = { section = "guards", key = "weeklyStopPct", type = "number", env = "", aliases = [], option = "", default = 80, min = 0, max = 100 }
 
 [spawn_usage.weekly_stop_max_age_ms]
-doc = "The oldest a reading may be to count for the weekly stop. Every source is read (the statusline snapshot, the OMC cache and the Orca snapshot) and the freshest one that is no older than this wins; none that fresh is an unknown figure, which never blocks and is told once per state (usage.notice)."
+doc = "Maximum age of an Orca weekly reading. A matching profile takes priority. Never reuse an Orca reading from another profile."
 value = 3600000
+min = 1000
+unit = "ms"
+
+[spawn_usage.weekly_stop_fallback_ms]
+doc = "Maximum age of a statusline or OMC weekly reading when a matching Orca reading is unavailable. These files may be shared across profiles."
+value = 180000
 min = 1000
 unit = "ms"
 
@@ -1049,12 +1055,27 @@ doc = "The shell tool whose command is read for a workspace creation."
 value = "Bash"
 
 [spawn_usage.weekly_stop_create_sets]
-doc = "Word pairs that make a shell command a workspace creation: a command whose program is one of weekly_stop_programs and that holds the two words next to each other (ASCII case-insensitive, a script extension on a word dropped). Creating work is never a commit, a handover or a message: those words are not here."
-value = [["worktree", "create"], ["workspace", "create"], ["devswarm", "spawn"], ["orchestration", "worker-start"], ["orchestration", "dispatch"]]
+doc = "Launch commands by executable and leading subcommands. Terminal creation requires a Claude command. An existing worker requires a known Claude target."
+value = [
+  { words = ["orca", "worktree", "create"] },
+  { words = ["orca", "agent", "launch"] },
+  { words = ["orca", "terminal", "create"], terminal = true },
+  { words = ["orca", "orchestration", "worker-start"], worker = true },
+  { words = ["orca", "orchestration", "dispatch"] },
+  { words = ["hivecontrol", "workspace", "create"] },
+  { words = ["ah-engine", "devswarm", "spawn"] },
+  { words = ["ah-engine", "devswarm", "create"] },
+  { words = ["ah-engine", "mesh", "create"] },
+  { words = ["ah-engine", "mesh", "spawn"] },
+  { words = ["ah-hook", "mesh", "create"] },
+  { words = ["ah-hook", "mesh", "spawn"] },
+  { words = ["devswarm", "create"] },
+  { words = ["devswarm", "spawn"] },
+]
 
-[spawn_usage.weekly_stop_programs]
-doc = "The programs (and the wrappers that start one) whose command line is read for a workspace creation; a word list in an echo or a grep is not a creation."
-value = ["orca", "hivecontrol", "ah-engine", "devswarm", "env", "nice", "command", "exec", "time", "sudo"]
+[spawn_usage.weekly_stop_options]
+doc = "Options taking values, non-executing options, and terminal provider evidence for weekly_stop_create_sets. No host lookup on a hook."
+value = { values = ["-p", "--prompt", "--prompt-file", "--body", "--message", "--title", "--name", "--repo", "--worktree", "--cwd", "--server", "--environment", "--model", "--branch", "--base"], passive = ["--help", "-h", "--dry-run"], commands = ["--command"], targets = ["--terminal"], provider = "claude", resume = ["--resume", "-r", "--continue", "-c"] }
 
 [spawn_usage.weekly_stop_agent_flags]
 doc = "The flags that name the agent a created workspace runs."
@@ -1065,7 +1086,7 @@ doc = "A workspace created for this agent runs on that agent's own quota, not Cl
 value = "codex"
 
 [spawn_usage.weekly_stop_script_ext_re]
-doc = "A script extension dropped from a command word before it is compared (`devswarm.js` is `devswarm`)."
+doc = "Script extensions stripped before matching the executable name against weekly_stop_create_sets."
 value = '\.(?:js|mjs|cjs|sh|py)$'
 
 [spawn_usage.weekly_stop_max_commands]

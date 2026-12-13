@@ -182,7 +182,7 @@ doc = "Ladder state failures (the ladder takes no action on that call), by op: r
 value = { kind = "counter", unit = "failures", labels = ["op"] }
 |AH-END
 |AH-ENTRY-0
-omc_coexist.toml	26633	219e95711bf936189b619f80356453c40a5f8fcc2f0a869f07420c6f1933e17a
+omc_coexist.toml	26824	e2ea68fd1a36cf098f64e8ac8c4f21ba4c4ff810bc4b9459aa7d68c00ef5e259
 # ---- Coexistence with OMC / OMX text and plugins (GH #981) ----
 # Instruction text of another orchestration layer (OMC for Claude, OMX for Codex) can stay in a user's global instructions after its
 # plugin is switched off, and keeps steering models: handovers written to its folder, blocking questions, its usage cache, its loops.
@@ -529,6 +529,10 @@ doc = "Name of the usage-source notice in its message."
 value = "usage-source"
 
 
+[usage_state.msg_weekly_unknown]
+doc = "Only the weekly figure is missing or too old. Other known buckets still count."
+value = "Usage is unknown for the weekly stop (spawn-usage). Other available limits still apply."
+
 [usage_state.msg_notice]
 doc = "The notice when a guard would have acted but the usage source cannot be judged, told once per state change of a session. Placeholders: {state}, {reason}, {age}, {paths} (the source files), {guards} (the guards that cannot judge)."
 value = "Usage is {state} ({reason}, reading {age}; sources: {paths}). Guards that would have acted on it ({guards}) cannot judge it, so no usage limit applies right now."
@@ -540,7 +544,7 @@ value = "{icon} {name}: {what} {why}"
 
 [usage_state.msg_why]
 doc = "Why the usage-source notice matters."
-value = "Nothing is blocked on an unknown reading; a refreshed source (the statusline or OMC usage cache) restores the limits."
+value = "A fresh reading from Orca, the statusline or OMC restores the missing usage check."
 
 
 [usage_state.msg_age]
@@ -592,7 +596,7 @@ doc = "The field of a rate_limits window holding its used percentage."
 value = "used_percentage"
 
 [statusline.usage_resets_field]
-doc = "The field of a rate_limits window holding its reset time; copied only when it is text."
+doc = "The reset of a rate_limits window, normalized from ISO text or epoch seconds or milliseconds."
 value = "resets_at"
 
 [statusline.usage_snapshot_source]
