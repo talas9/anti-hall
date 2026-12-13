@@ -66,10 +66,32 @@ fn resolve(env: &RequestEnv) -> RequestHarness {
     }
 }
 
+/// Restrictive worker evidence from the request's real sender or its explicit narrowing marker.
+/// The marker never supplies a positive mailbox identity or owner proof.
+pub fn cm_worker_restricted(env: &RequestEnv) -> bool {
+    if !defaults::has("cm.env_worker") {
+        return false;
+    }
+    let marked = defaults::shipped("cm.env_worker").as_str().is_some_and(|key| env.get(key).is_some_and(|v| !v.is_empty()));
+    marked || crate::procid::cm_worker_origin_from(env.peer_pid().unwrap_or_else(std::process::id)).is_some()
+}
+
+fn cm_worker_check(env: &RequestEnv, verb: &str, args: &[String]) -> Result<(), String> {
+    if !cm_worker_restricted(env) || help_only(args) {
+        return Ok(());
+    }
+    let spawn = defaults::shipped("cm.verb_spawn").as_str();
+    let agents = defaults::shipped("cm.agents_verb").as_str();
+    if row(verb).is_some_and(|r| owner_level(&r, args)) || (agents == Some(verb) && bare_words(args).first().copied() == spawn) {
+        return Err(defaults::text("cm.msg_restricted").to_string());
+    }
+    Ok(())
+}
+
 /// Whether the caller is inside a child workspace: the serving harness's answer, or, when no harness serves the call (none
 /// detected, switched off, a tie, nothing loaded), the legacy branch variable (kept readable: a non-empty value is a child).
 fn in_workspace(env: &RequestEnv, h: &RequestHarness) -> bool {
-    if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
+    cm_worker_restricted(env) || if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
 }
 
 /// The caller's own workspace id: the serving harness's uniform field when one serves the call (no DevSwarm builder id is
@@ -142,6 +164,9 @@ pub fn consent_refusal_with(
 
 /// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
 pub fn consent_refusal_for(env: &RequestEnv, h: &RequestHarness) -> Option<&'static str> {
+    if cm_worker_restricted(env) {
+        return Some("owner_force.reason_child");
+    }
     if env.is_incomplete() {
         return Some("owner_force.reason_unresolved");
     }
@@ -169,6 +194,9 @@ pub fn role_from_env(env: &RequestEnv) -> &'static str {
 
 /// [`role_from_env`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
 pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
+    if cm_worker_restricted(env) {
+        return defaults::shipped("cm.restricted_role").as_str().unwrap_or_else(|| defaults::text("harness.role_unresolved"));
+    }
     if h.role_unresolved {
         return h.role();
     }
@@ -218,6 +246,8 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
+    cm_worker_check(env, verb, args)?;
+    let role = if cm_worker_restricted(env) { role_for(env, h) } else { role };
     let Some(r) = row(verb) else { return Ok(()) };
     if help_only(args) {
         return Ok(());
@@ -559,7 +589,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // the process's own environment: the request one drops most markers; the ancestry walk is the kernel's answer
     let marked = defaults::list("mesh_identity.agent_env_markers").iter().any(|k| RequestEnv::process_has(k));
     let ancestry = crate::procid::agent_ancestry();
-    let walked = marked || ancestry.is_agent();
+    let walked = marked || cm_worker_restricted(&env) || ancestry.is_agent();
     let h = chain_harness(
         walked,
         resolve(&env),
@@ -678,7 +708,7 @@ pub fn chain_harness(
 /// never covers it, it asks its Primary. An unresolved caller is not a child here: its grant still needs a typed prompt of a
 /// resolved Primary under the same harness process.
 pub fn child_caller(env: &RequestEnv, h: &RequestHarness) -> bool {
-    !h.role_unresolved && (h.is_child || in_workspace(env, h))
+    cm_worker_restricted(env) || (!h.role_unresolved && (h.is_child || in_workspace(env, h)))
 }
 
 /// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a forced call that is allowed
@@ -731,6 +761,7 @@ pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarnes
 /// [`gate_for`] with the lineage Primary proof's answer (`proven`, asked only for a listed form under an active proof).
 pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), (i32, String)> {
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
+    cm_worker_check(env, verb, args).map_err(refuse)?;
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
@@ -742,4 +773,42 @@ pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &Reques
     }
     check_for(role_for(env, h), verb, args, env, h).map_err(refuse)?;
     check_agent_owner_lock_proven(verb, args, h, agent, proven).map_err(refuse)
+}
+
+#[cfg(test)]
+mod cm_worker_tests {
+    use super::*;
+
+    fn worker() -> RequestEnv {
+        defaults::init().unwrap();
+        RequestEnv::from_pairs([("HOME", "/isolated-worker"), ("AH_CM_WORKER", "forged-marker"), ("ANTIHALL_ROLE_GUARD", "0")])
+    }
+
+    #[test]
+    fn worker_marker_is_only_restrictive_even_when_role_guard_is_disabled() {
+        let env = worker();
+        let h = RequestHarness::default();
+        assert_eq!(role_for(&env, &h), "workspace");
+        assert!(child_caller(&env, &h));
+        assert_eq!(consent_refusal_for(&env, &h), Some("owner_force.reason_child"));
+        for (verb, args) in [("agents", vec!["spawn", "--code-mode"]), ("settings", vec!["set", "context.roleGuard", "false"])] {
+            let args: Vec<String> = args.into_iter().map(str::to_string).collect();
+            assert!(gate_for_proven(verb, &args, &env, &h, false, &|| true).is_err());
+        }
+        assert!(check_for("main", "settings", &["set".into()], &env, &h).is_err());
+    }
+
+    #[test]
+    fn worker_never_consumes_owner_force_grant() {
+        let env = worker();
+        let h = RequestHarness::default();
+        let consumed = std::cell::Cell::new(false);
+        let judged = gate_for_proven("settings", &["set".into()], &env, &h, false, &|| true);
+        let result = forced_gate("settings", &["set".into()], true, child_caller(&env, &h), judged, &|_, _| {
+            consumed.set(true);
+            true
+        });
+        assert!(result.is_err());
+        assert!(!consumed.get());
+    }
 }

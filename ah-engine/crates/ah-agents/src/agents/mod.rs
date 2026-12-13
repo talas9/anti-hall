@@ -902,6 +902,7 @@ pub fn save_state(env: &Env, st: &State) {
 
 /// One tick: discover, ingest, sample, evaluate, remind. Returns the state it ended with.
 pub fn tick(env: &Env, st: &mut State) -> sources::Listing {
+    cmw::reconcile_tick(env);
     let listing = sources::refresh(env, st);
     signals::evaluate_all(env, st);
     listing

@@ -34,6 +34,7 @@ struct Ctx {
     env: Env,
     map: EnvMap,
     cwd: String,
+    recorded: Option<String>,
 }
 
 impl Ctx {
@@ -42,7 +43,9 @@ impl Ctx {
         env.home = crate::bootstrap::owner_home().ok_or_else(|| refuse("act.msg_no_env", &[]))?;
         env.settings.home = env.home.to_string_lossy().into_owned();
         let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).map_err(|e| fail("cm.msg_io", &[("error", &e)]))?;
-        Ok(Self { env, map: crate::reqenv::RequestEnv::capture().to_map(), cwd })
+        let mut map = crate::reqenv::RequestEnv::capture().to_map();
+        map.insert(crate::bootstrap::HOME_ENV.to_string(), env.settings.home.clone());
+        Ok(Self { env, map, cwd, recorded: None })
     }
 
     fn home(&self) -> &Path {
@@ -51,9 +54,12 @@ impl Ctx {
 
     /// The Orca harness file, or why this call is not served by Orca.
     fn orca(&self) -> Result<Harness, Failed> {
-        let h = crate::meshw::hivecontrol::harness_for(&self.map)
-            .filter(|h| Some(h.name.as_str()) == defaults::shipped("cm.adapter").as_str())
-            .ok_or_else(|| refuse("cm.msg_not_in_host", &[]))?;
+        let h = match self.recorded.as_deref() {
+            Some(name) => crate::harness::load::current_readonly().get(name).cloned(),
+            None => crate::meshw::hivecontrol::harness_for(&self.map),
+        }
+        .filter(|h| Some(h.name.as_str()) == defaults::shipped("cm.adapter").as_str())
+        .ok_or_else(|| refuse("cm.msg_not_in_host", &[]))?;
         if cfg!(any(test, feature = "test-hooks")) {
             // Integration fixtures keep their fake CLI beside their isolated HOME. Refuse shipped/live locations in a test build.
             let base = self.home().parent().and_then(|p| p.canonicalize().ok()).ok_or_else(|| refuse("cm.msg_not_in_host", &[]))?;
@@ -87,6 +93,30 @@ impl Ctx {
         // refused by the safety table or the harness file: no process started
         let refused = out.status.is_none() && out.signal.is_none() && !out.detail.is_empty();
         Err((refused, defaults::render("cm.msg_host_error", &[("op", &op), ("error", &first_line(&out.detail, &out.stderr))])))
+    }
+
+    /// Host agent mail carries the body on stdin, including a leading slash.
+    fn mail(&self, handle: &str, text: &str) -> Result<Value, Failed> {
+        let h = self.orca()?;
+        let mail_op = defaults::shipped("cm.mail_op").as_str().unwrap_or_default();
+        let req = op::Request {
+            op: mail_op,
+            args: [("to", handle), ("subject", defaults::text("cm.mail_subject")), ("body", text)]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            passthrough: Vec::new(),
+            caller: Caller::Agent,
+            env: &self.map,
+            cwd: Some(self.cwd.clone()),
+            own_bin: false,
+            known_bin_only: true,
+        };
+        let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
+        if !out.ok {
+            return Err(fail("cm.msg_host_error", &[("op", &mail_op), ("error", &first_line(&out.detail, &out.stderr))]));
+        }
+        Ok(json!({"accepted": true, "held": out.held, "warnings": out.warnings}))
     }
 }
 
@@ -239,11 +269,28 @@ fn save(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
     cm::update(ctx.home(), rec).map_err(|e| fail("cm.msg_io", &[("error", &e)]))
 }
 
+/// Resolve the workspace through the same uncached, known-binary lookup used by role checks.
+/// Return both the instance digest used by mesh and Orca's address for that instance.
+fn workspace(h: &Harness, path: &str) -> Option<(String, String)> {
+    let table = Table::current();
+    let runner = System::configured();
+    let lookup = op::lookup_in(h, &table, Some(path), &runner, &FileSink);
+    let value = |f: &str| lookup("self.workspace", f).and_then(|v| v.as_str().map(str::to_owned)).filter(|s| !s.trim().is_empty());
+    let id = value("id")?;
+    if let Some(actual) = value("path")
+        && ident::realpath(&actual).as_deref() != Some(path)
+    {
+        return None;
+    }
+    let key = defaults::list("cm.identity_fields").iter().find_map(|f| value(f))?;
+    Some((crate::harness::load::sha256_hex(key.as_bytes()), id))
+}
+
 /// Start one worker. The order matters: every refusal comes before anything is created.
 fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     let h = ctx.orca()?;
     orca_ready(ctx)?;
-    if ident::cm_worker_id(&ctx.map, &ctx.cwd, ctx.home()).ok().flatten().is_some() {
+    if cm::restricted(&ctx.map) || !matches!(ident::cm_worker_id(&ctx.map, &ctx.cwd, ctx.home()), Ok(None)) {
         return Err(refuse("cm.msg_no_nesting", &[]));
     }
     let name = match &ask.name {
@@ -255,9 +302,11 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     let mode = permission_mode(ctx);
     spawn_gates(ctx, &name)?;
     // one spawn at a time: the count and the record it leads to are one step
-    let _lock = crate::meshw::idlock::acquire(ctx.home(), defaults::text("cm.spawn_lock")).ok_or_else(|| refuse("cm.msg_busy", &[]))?;
+    let _lock = cm::spawn_lock(ctx.home()).ok_or_else(|| refuse("cm.msg_busy", &[]))?;
+    super::closing::reconcile_workers(ctx.home());
+    reconcile(ctx)?;
     let max = defaults::num("cm.max_workers");
-    let live = cm::read_live(ctx.home()).len() as u64;
+    let live = cm::read_all(ctx.home()).into_iter().filter(|r| r.state != defaults::text("cm.state_closed")).count() as u64;
     if live >= max {
         return Err(refuse("cm.msg_cap", &[("n", &live), ("max", &max)]));
     }
@@ -270,42 +319,38 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     let path = field(&made, "path").ok_or_else(|| fail("cm.msg_no_field", &[("op", &"workspace.create"), ("field", &"path")]))?;
     let path = ident::realpath(&path).unwrap_or(path);
     // the workspace's own mesh id, asked of the host for that directory: the one identity Orca, the guards and the mesh share
-    let rows = ctx.op("self.workspace", &[], &[], Caller::Lookup, &path)?;
-    let key = defaults::list("cm.identity_fields")
-        .iter()
-        .find_map(|f| field(&rows, f))
+    let (id, _) = workspace(&h, &path)
+        .filter(|(digest, address)| {
+            field(&made, "id").as_ref() == Some(address)
+                && defaults::list("cm.identity_fields")
+                    .iter()
+                    .filter(|f| **f != "id")
+                    .find_map(|f| field(&made, f).filter(|s| !s.trim().is_empty()))
+                    .is_none_or(|key| crate::harness::load::sha256_hex(key.as_bytes()) == *digest)
+        })
         .ok_or_else(|| fail("cm.msg_left_behind", &[("path", &path), ("error", &defaults::text("cm.msg_no_identity"))]))?;
     let mut rec = cm::Record {
-        id: crate::harness::load::sha256_hex(key.as_bytes()),
+        id,
         host: defaults::text("cm.host").to_string(),
         cwd: path.clone(),
         handle: None,
         adapter: h.name.clone(),
         created: crate::health::now_ms(),
         state: defaults::text("cm.state_spawning").to_string(),
-        task_sha: None,
+        task_sha: ask.task.as_deref().map(|task| crate::harness::load::sha256_hex(task.as_bytes())),
         caps: vec![],
         session_uuid: uuid4()?,
         process: None,
         parent: spawner(ctx),
         seq: 0,
+        pending_task: ask.task.clone().filter(|t| !t.trim().is_empty()),
+        task_seq: None,
+        launch_stage: Some(defaults::text("cm.stage_reserved").to_string()),
     };
     cm::create(ctx.home(), &ctx.map, &rec, &cm::Created { path: path.clone(), since_ms: since })
         .map_err(|e| fail("cm.msg_left_behind", &[("path", &path), ("error", &e)]))?;
-    let argv: Vec<&str> = defaults::list("cm.mesh_register_argv")
-        .iter()
-        .map(|a| match *a {
-            "{id}" => rec.id.as_str(),
-            "{path}" => path.as_str(),
-            "{session}" => rec.session_uuid.as_str(),
-            other => other,
-        })
-        .collect();
-    let (code, out, err) = engine(ctx, &argv, "")?;
-    if code != 0 {
-        let why: String = format!("{}{}", out.trim(), err.trim()).chars().take(defaults::num("cm.error_chars") as usize).collect();
-        return Err(fail("cm.msg_left_behind", &[("path", &path), ("error", &why)]));
-    }
+    let _worker_lock = cm::lock(ctx.home(), &rec.id).ok_or_else(|| refuse("cm.msg_busy", &[]))?;
+    drop(_lock);
     let command = defaults::fill(
         defaults::shipped("cm.command").as_str().unwrap_or_default(),
         &[
@@ -318,19 +363,24 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
         ],
     );
     let selector = format!("{}{path}", defaults::text("cm.path_selector"));
+    rec.launch_stage = Some(defaults::text("cm.stage_terminal_requested").to_string());
+    save(ctx, &rec)?;
     let term = ctx.op("terminal.create", &[("id", &selector), ("title", &name), ("command", &command)], &[], Caller::Agent, &ctx.cwd);
     let term = term.and_then(|rows| field(&rows, "handle").ok_or_else(|| fail("cm.msg_no_field", &[("op", &"terminal.create"), ("field", &"handle")])));
     let handle = match term {
         Ok(h) => h,
-        Err((_, why)) => {
-            rec.state = defaults::text("cm.state_closed").to_string();
+        Err((refused, why)) => {
+            if refused {
+                rec.state = defaults::text("cm.state_closed").to_string();
+            }
             save(ctx, &rec)?;
             return Err(fail("cm.msg_left_behind", &[("path", &path), ("error", &why)]));
         }
     };
     rec.handle = Some(handle.clone());
+    rec.launch_stage = Some(defaults::text("cm.stage_terminal_created").to_string());
     save(ctx, &rec)?;
-    let out = start(ctx, &mut rec, &handle, ask.task.as_deref())?;
+    let out = start(ctx, &mut rec, &handle)?;
     Ok(
         json!({"id": rec.id, "name": name, "path": path, "handle": handle, "session": rec.session_uuid, "permission_mode": mode, "state": rec.state, "acknowledged": out.0, "detail": out.1, "task_seq": out.2}),
     )
@@ -338,84 +388,357 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
 
 /// Wait for the started terminal, check Code Mode, give the worker its instructions and wait for its first heartbeat.
 /// Returns `(acknowledged, detail, sequence number of the task message)`.
-fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str, task: Option<&str>) -> Result<(bool, String, Option<u64>), Failed> {
-    let timeout = defaults::num("cm.start_timeout_ms").to_string();
+fn prepare(ctx: &Ctx, rec: &mut cm::Record, handle: &str, timeout_ms: u64) -> Result<Option<String>, Failed> {
+    let timeout = timeout_ms.to_string();
     let rows = ctx.op("terminal.wait", &[("id", handle), ("timeout_ms", &timeout)], &[], Caller::Agent, &ctx.cwd)?;
     let binding = bind_launch(ctx, rec);
     let blocked = field(&rows, "blockedReason").unwrap_or_default();
     if blocked == defaults::text("cm.blocked_trust") {
         rec.state = defaults::text("cm.state_waiting_trust").to_string();
         save(ctx, rec)?;
-        return Ok((false, defaults::render("cm.msg_waiting_trust", &[("handle", &handle)]), None));
+        return Ok(Some(defaults::render("cm.msg_waiting_trust", &[("handle", &handle)])));
     }
     binding?;
     if rows.first().and_then(|r| r.get("satisfied")).and_then(Value::as_bool) != Some(true) {
-        return Ok((false, defaults::render("cm.msg_not_ready", &[("reason", &blocked)]), None));
+        return Ok(Some(defaults::render("cm.msg_not_ready", &[("reason", &blocked)])));
     }
     let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, &ctx.cwd)?;
     let screen = screen.first().and_then(|r| r.get("tail")).map(Value::to_string).unwrap_or_default();
     if !screen.contains(defaults::text("cm.banner")) {
-        return Ok((false, defaults::text("cm.msg_no_banner").to_string(), None));
+        return Ok(Some(defaults::text("cm.msg_no_banner").to_string()));
     }
+    verify_target(ctx, rec)?;
+    register(ctx, rec)?;
     rec.state = defaults::text("cm.state_running").to_string();
+    rec.launch_stage = Some(defaults::text("cm.stage_awaiting_ack").to_string());
     save(ctx, rec)?;
-    let asked = rec.created;
+    Ok(None)
+}
 
-    let deadline = asked.saturating_add(defaults::num("cm.ack_timeout_ms"));
-    let mut acked = false;
+fn acknowledged(ctx: &Ctx, rec: &cm::Record) -> bool {
+    cm::heartbeat_ms(ctx.home(), &rec.id).is_some_and(|t| t >= rec.created)
+}
+
+fn finish_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
+    if !acknowledged(ctx, rec) {
+        return Err(refuse("cm.msg_no_ack", &[]));
+    }
+    if let Some(task) = rec.pending_task.clone() {
+        if rec.task_seq.is_none() {
+            let mail = match deliver_pending(ctx, rec, &task) {
+                Ok(mail) => mail,
+                Err(error) => {
+                    // A stored mesh sequence survives an unknown native delivery result without another send attempt.
+                    if let Ok(mail) = serde_json::from_str::<Value>(&error.1)
+                        && mail["toId"].as_str() == Some(rec.id.as_str())
+                        && let Some(seq) = mail["seq"].as_u64()
+                    {
+                        rec.task_seq = Some(seq);
+                        save(ctx, rec)?;
+                    }
+                    return Err(error);
+                }
+            };
+            rec.task_seq = mail["seq"].as_u64();
+            if rec.task_seq.is_none() {
+                return Err(fail("cm.msg_no_ack", &[]));
+            }
+        }
+        rec.pending_task = None;
+    }
+    rec.launch_stage = Some(defaults::text("cm.stage_ready").to_string());
+    save(ctx, rec)
+}
+
+fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str) -> Result<(bool, String, Option<u64>), Failed> {
+    if let Some(detail) = prepare(ctx, rec, handle, defaults::num("cm.start_timeout_ms"))? {
+        return Ok((false, detail, rec.task_seq));
+    }
+    let deadline = crate::health::now_ms().saturating_add(defaults::num("cm.ack_timeout_ms"));
+    let mut acked = acknowledged(ctx, rec);
     while !acked && crate::health::now_ms() < deadline {
         std::thread::sleep(Duration::from_millis(defaults::num("cm.poll_ms")));
-        acked = cm::heartbeat_ms(ctx.home(), &rec.id).is_some_and(|t| t >= asked);
+        acked = acknowledged(ctx, rec);
     }
     if !acked {
         return Ok((false, defaults::text("cm.msg_no_ack").to_string(), None));
     }
-    let seq = match task.filter(|t| !t.trim().is_empty()) {
-        Some(t) => Some(deliver(ctx, rec, t)?["seq"].as_u64().ok_or_else(|| fail("cm.msg_no_ack", &[]))?),
-        None => None,
+    finish_initial_task(ctx, rec)?;
+    Ok((true, defaults::text("cm.msg_started").to_string(), rec.task_seq))
+}
+
+/// A partial terminal list cannot prove absence or a unique binding.
+fn terminals(h: &Harness) -> Option<Vec<Value>> {
+    let env = op::lookup_env()?;
+    let req = op::Request {
+        op: "terminal.list", args: Default::default(), passthrough: vec![], caller: Caller::Lookup,
+        env: &env, cwd: None, own_bin: false, known_bin_only: true,
     };
-    Ok((true, defaults::text("cm.msg_started").to_string(), seq))
+    let out = op::run(h, &Table::current(), &req, &System::configured(), &FileSink);
+    (out.ok && !out.truncated && !out.capped).then_some(out.rows)
 }
 
 /// Record the initial process generation once. Later checks must match this same generation.
 fn bind_launch(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
     let h = ctx.orca()?;
-    let rows = op::lookup_rows(&h, &Table::current(), "terminal.list", None, &System::configured(), &FileSink)
+    let rows = terminals(&h)
         .ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
     let binding = crate::meshw::cm_proof::inspect(rec, &rows).ok_or_else(|| refuse("cm.msg_binding", &[("id", &rec.id)]))?;
     rec.process = Some(cm::Process { pid: binding.pid, start: binding.start });
     save(ctx, rec)
 }
 
+/// Reconcile a launch without replaying a terminal-create request. Unknown host outcomes retain their reservation.
+fn reconcile_one(ctx: &Ctx, rec: &mut cm::Record, rows: &[Value]) -> Result<(), Failed> {
+    if rec.handle.is_none() {
+        let mut recovered = None;
+        for row in rows {
+            let Some(handle) = row.get("handle").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
+            let mut candidate = rec.clone();
+            candidate.handle = Some(handle.to_string());
+            if let Some(binding) = crate::meshw::cm_proof::inspect(&candidate, rows) {
+                if recovered.is_some() {
+                    return Err(refuse("cm.msg_binding", &[("id", &rec.id)]));
+                }
+                candidate.process = Some(cm::Process { pid: binding.pid, start: binding.start });
+                verify_target(ctx, &candidate)?;
+                recovered = Some(candidate);
+            }
+        }
+        if let Some(candidate) = recovered {
+            *rec = candidate;
+            rec.launch_stage = Some(defaults::text("cm.stage_terminal_created").to_string());
+            save(ctx, rec)?;
+        } else if rec.launch_stage.as_deref() == Some(defaults::text("cm.stage_reserved")) {
+            // The intent to invoke terminal.create was never published, so this reservation started no terminal.
+            rec.state = defaults::text("cm.state_closed").to_string();
+            return save(ctx, rec);
+        } else if crate::health::now_ms().saturating_sub(rec.created) >= defaults::num("cm.reconcile_grace_ms")
+            && crate::dssup::kill::try_session_pids(&System::configured(), &rec.session_uuid).is_some_and(|pids| pids.is_empty())
+        {
+            rec.state = defaults::text("cm.state_closed").to_string();
+            return save(ctx, rec);
+        } else {
+            return Ok(());
+        }
+    }
+    let present = rows.iter().any(|r| r.get("handle").and_then(Value::as_str) == rec.handle.as_deref());
+    let generation_gone = rec.process.as_ref().is_some_and(|p| {
+        crate::procid::start(p.pid).is_some_and(|start| start != p.start) || crate::dssup::liveness::pid_is_alive(f64::from(p.pid), None) == Some(false)
+    });
+    if (!present || generation_gone) && crate::dssup::kill::try_session_pids(&System::configured(), &rec.session_uuid).is_some_and(|pids| pids.is_empty()) {
+        rec.state = defaults::text("cm.state_closed").to_string();
+        return save(ctx, rec);
+    }
+    if present && rec.state != defaults::text("cm.state_stopping") {
+        // Failure leaves the persisted stage and task available for a later request.
+        if let Err(error) = resume_pending(ctx, rec) {
+            crate::health::log_event("cm", "resume_pending", &error.1);
+        }
+    }
+    Ok(())
+}
+
+fn reconcile(ctx: &Ctx) -> Result<(), Failed> {
+    let records: Vec<_> = cm::read_all(ctx.home()).into_iter().filter(|r| r.state != defaults::text("cm.state_closed")).collect();
+    if records.is_empty() {
+        return Ok(());
+    }
+    let h = ctx.orca()?;
+    let rows =
+        terminals(&h).ok_or_else(|| refuse("cm.msg_host_down", &[]))?;
+    for old in records {
+        let Some(_lock) = cm::lock(ctx.home(), &old.id) else { continue };
+        let Some(mut rec) = cm::read(ctx.home(), &old.id).filter(|r| r.state != defaults::text("cm.state_closed")) else { continue };
+        reconcile_one(ctx, &mut rec, &rows)?;
+    }
+    Ok(())
+}
+
+/// The existing agent tracker tick also resumes recorded launches after an engine restart.
+pub(super) fn reconcile_tick(env: &Env) {
+    if !env.act || !cm::read_all(&env.home).iter().any(|r| r.state != defaults::text("cm.state_closed")) {
+        return;
+    }
+    let Ok(mut ctx) = Ctx::current() else { return };
+    if ctx.home() != env.home.as_path() {
+        return;
+    }
+    ctx.recorded = Some(defaults::text("cm.adapter").to_string());
+    if let Err(error) = reconcile(&ctx) {
+        crate::health::log_event("cm", "reconcile", &error.1);
+    }
+}
+
+/// Resume a persisted initial launch under the caller's worker lock. No acknowledgment polling occurs here.
+fn resume_pending(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
+    if rec.state == defaults::text("cm.state_closed") || rec.state == defaults::text("cm.state_stopping") {
+        return Err(refuse("cm.msg_not_a_worker", &[("id", &rec.id)]));
+    }
+    if rec.launch_stage.as_deref() == Some(defaults::text("cm.stage_ready")) && rec.pending_task.is_none() {
+        return Ok(());
+    }
+    let handle = rec.handle.clone().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &rec.id)]))?;
+    if rec.state != defaults::text("cm.state_running") {
+        if let Some(detail) = prepare(ctx, rec, &handle, defaults::num("cm.resume_timeout_ms"))? {
+            return Err((true, detail));
+        }
+    }
+    verify_target(ctx, rec)?;
+    register(ctx, rec)?;
+    finish_initial_task(ctx, rec)
+}
+
+fn mailbox_matches(ctx: &Ctx, rec: &cm::Record) -> bool {
+    use crate::checks::guardkit::ojson::OVal;
+    let Some(desc) = ident::read_descriptor(ctx.home(), &rec.id) else { return false };
+    let field = |key| match desc.get(defaults::text(key)) {
+        Some(OVal::Str(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    field("mesh_write.field_mailbox_handle") == rec.handle.as_deref()
+        && field("mesh_write.field_session_id") == Some(rec.session_uuid.as_str())
+        && field("mesh_write.field_worktree_path").and_then(ident::realpath) == ident::realpath(&rec.cwd)
+}
+
+/// Register only a freshly bound terminal, with its own mailbox and working directory.
+fn register(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
+    verify_target(ctx, rec)?;
+    if ident::read_descriptor(ctx.home(), &rec.id).is_some() {
+        return if mailbox_matches(ctx, rec) { Ok(()) } else { Err(refuse("cm.msg_mailbox", &[("id", &rec.id)])) };
+    }
+    let mut worker = Ctx::current()?;
+    worker.map = ctx.map.clone();
+    for key in defaults::shipped("cm.worker_scrub_env").strings() {
+        worker.map.remove(key);
+    }
+    let terminal_env = defaults::shipped("cm_proof.terminal_env").as_str().unwrap_or_default();
+    let handle = rec.handle.as_deref().ok_or_else(|| refuse("cm.msg_mailbox", &[("id", &rec.id)]))?;
+    worker.map.insert(terminal_env.to_string(), handle.to_string());
+    worker.cwd = rec.cwd.clone();
+    worker.recorded = Some(rec.adapter.clone());
+    let argv: Vec<&str> = defaults::list("cm.mesh_register_argv")
+        .iter()
+        .map(|a| match *a {
+            "{id}" => rec.id.as_str(),
+            "{path}" => rec.cwd.as_str(),
+            "{session}" => rec.session_uuid.as_str(),
+            other => other,
+        })
+        .collect();
+    let (code, out, err) = engine(&worker, &argv, "")?;
+    if code != 0 || !mailbox_matches(ctx, rec) {
+        let why = first_line(&out, &err);
+        return Err(fail("cm.msg_mailbox", &[("id", &rec.id), ("error", &why)]));
+    }
+    Ok(())
+}
+
 /// Only an active worker can receive mail. Neither message bodies nor role text enter a shell or a TUI.
 fn deliver(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<Value, Failed> {
+    deliver_inner(ctx, rec, text, None, false)
+}
+
+fn deliver_stop(ctx: &Ctx, rec: &mut cm::Record) -> Result<Value, Failed> {
+    let mail = deliver_inner(ctx, rec, defaults::text("cm.msg_stop_request"), None, true)?;
+    if mail["agent_mail"]["accepted"] != true || mail["agent_mail"]["held"] != false {
+        return Err((false, mail.to_string()));
+    }
+    Ok(mail)
+}
+
+/// Recover a committed initial task after a caller restart before appending it again.
+fn deliver_pending(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<Value, Failed> {
+    let key = ident::repo_key_for_worktree(&rec.cwd)
+        .map_err(|e| fail("cm.msg_mesh", &[("error", &e.0)]))?
+        .ok_or_else(|| refuse("cm.msg_mailbox", &[("id", &rec.id)]))?;
+    let db = crate::meshw::union::store_dir(ctx.home(), &key).join(defaults::text("mesh_write.store_file"));
+    let mut found = None;
+    if db.try_exists().map_err(|e| fail("cm.msg_io", &[("error", &e)]))? {
+        let store = crate::meshw::store::MeshStore::open_read_only(&db).map_err(|e| fail("cm.msg_mesh", &[("error", &e)]))?;
+        let sender = ident::caller_identity_for(&ctx.map, &ctx.cwd, ctx.home()).map_err(|e| fail("cm.msg_mesh", &[("error", &e.0)]))?.identity;
+        store
+            .reader()
+            .for_each_message(&rec.id, 0, |row| {
+                if row["body"].as_str() == Some(text)
+                    && row["sender"].as_str() == Some(sender.as_str())
+                    && row["recipient"].as_str() == Some(rec.id.as_str())
+                    && row["ts"].as_u64().is_some_and(|ts| ts >= rec.created)
+                {
+                    found = Some(json!({"ok":true,"seq":row["storeSeq"],"toId":rec.id,"recovered":true}));
+                    return false;
+                }
+                true
+            })
+            .map_err(|e| fail("cm.msg_mesh", &[("error", &e)]))?;
+    }
+    deliver_inner(ctx, rec, text, found, false)
+}
+
+fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<Value>, stop: bool) -> Result<Value, Failed> {
     if rec.state != defaults::text("cm.state_running") || rec.handle.as_deref().is_none_or(str::is_empty) {
         return Err(refuse("cm.msg_not_a_worker", &[("id", &rec.id)]));
     }
-    let argv: Vec<&str> = defaults::list("cm.mesh_send_argv").iter().map(|a| if *a == "{id}" { rec.id.as_str() } else { a }).collect();
-    let (code, out, err) = engine(ctx, &argv, text)?;
+    verify_target(ctx, rec)?;
+    if !mailbox_matches(ctx, rec) {
+        return Err(refuse("cm.msg_mailbox", &[("id", &rec.id)]));
+    }
+    if !stop && crate::harness::retire::finished(&ctx.map, &System::configured(), &rec.cwd).is_some() {
+        return Err(refuse("cm.msg_finished", &[("id", &rec.id)]));
+    }
+    let (code, out, err) = if let Some(mail) = existing {
+        (0, mail.to_string(), String::new())
+    } else {
+        let argv: Vec<&str> = defaults::list("cm.mesh_send_argv").iter().map(|a| if *a == "{id}" { rec.id.as_str() } else { a }).collect();
+        engine(ctx, &argv, text)?
+    };
     let mut mail = serde_json::from_str::<Value>(out.trim()).unwrap_or_default();
     let Some(seq) = mail.get("seq").and_then(Value::as_u64).filter(|_| code == 0) else {
         let why: String = format!("{}{}", out.trim(), err.trim()).chars().take(defaults::num("cm.error_chars") as usize).collect();
         return Err(fail("cm.msg_mesh", &[("error", &why)]));
     };
-    rec.seq = seq;
-    save(ctx, rec)?;
     mail["worker"] = json!(rec.id);
     mail["typed"] = json!(false);
+    if mail.get("toId").and_then(Value::as_str) != Some(rec.id.as_str()) {
+        mail["agent_mail"] = json!({"accepted": false, "error": defaults::text("cm.msg_mail_rerouted")});
+        return Err((false, mail.to_string()));
+    }
+    // A stored sequence is attempted at most once, including an unknown host-send outcome.
+    if seq > rec.seq {
+        rec.seq = seq;
+        save(ctx, rec)?;
+        verify_target(ctx, rec)?;
+        if !mailbox_matches(ctx, rec) {
+            return Err(refuse("cm.msg_mailbox", &[("id", &rec.id)]));
+        }
+        match ctx.mail(rec.handle.as_deref().unwrap_or_default(), text) {
+            Ok(delivery) => mail["agent_mail"] = delivery,
+            Err((refused, why)) => {
+                mail["agent_mail"] = json!({"accepted": false, "error": why});
+                return Err((refused, mail.to_string()));
+            }
+        }
+    } else {
+        mail["agent_mail"] = json!({"attempted": false, "duplicate": true});
+        return Err((false, mail.to_string()));
+    }
     Ok(mail)
 }
 
 /// The live worker record named `id`.
 pub fn worker(home: &Path, id: &str) -> Option<cm::Record> {
+    super::closing::reconcile_workers(home);
     cm::read(home, id).filter(|r| cm::live(home, r, crate::health::now_ms()))
 }
 
 /// `agents send <worker>`: deliver the message through agent mail.
 pub fn send(id: &str, text: &str) -> Result<Value, String> {
     let why = |e: Failed| e.1;
-    let ctx = Ctx::current().map_err(why)?;
+    let mut ctx = Ctx::current().map_err(why)?;
+    let _lock = cm::lock(ctx.home(), id).ok_or_else(|| defaults::text("cm.msg_busy").to_string())?;
     let mut rec = worker(ctx.home(), id).ok_or_else(|| defaults::render("cm.msg_not_a_worker", &[("id", &id)]))?;
+    ctx.recorded = Some(rec.adapter.clone());
+    resume_pending(&ctx, &mut rec).map_err(why)?;
     deliver(&ctx, &mut rec, text).map_err(why)
 }
 
@@ -425,27 +748,27 @@ fn verify_target(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
         return Err(refuse("cm.msg_binding", &[("id", &rec.id)]));
     }
     let h = ctx.orca()?;
-    let table = Table::current();
-    let runner = System::configured();
-    let lookup = op::lookup_in(&h, &table, Some(&rec.cwd), &runner, &FileSink);
-    let key = defaults::list("cm.identity_fields")
-        .iter()
-        .find_map(|f| lookup("self.workspace", f).and_then(|v| v.as_str().map(str::to_owned)).filter(|s| !s.trim().is_empty()));
-    if key.is_none_or(|k| crate::harness::load::sha256_hex(k.as_bytes()) != rec.id)
-        || !op::lookup_rows(&h, &table, "terminal.list", None, &runner, &FileSink).is_some_and(|rows| crate::meshw::cm_proof::bound(rec, &rows))
+    let mismatch = || refuse("cm.msg_binding", &[("id", &rec.id)]);
+    let (_, address) = workspace(&h, &rec.cwd).filter(|(id, _)| *id == rec.id).ok_or_else(mismatch)?;
+    let rows = terminals(&h).ok_or_else(mismatch)?;
+    if !crate::meshw::cm_proof::bound(rec, &rows)
+        || !rows.iter().any(|row| row["handle"].as_str() == rec.handle.as_deref() && row["worktree_id"].as_str() == Some(address.as_str()))
     {
-        return Err(refuse("cm.msg_binding", &[("id", &rec.id)]));
+        return Err(mismatch());
     }
     Ok(())
 }
 
 /// The agent branch returns before the owner-only operation can be constructed.
-fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
+fn stop(mut ctx: Ctx, id: &str) -> Result<Value, Failed> {
+    let _lock = cm::lock(ctx.home(), id).ok_or_else(|| refuse("cm.msg_busy", &[]))?;
     let mut rec = worker(ctx.home(), id).ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
     let owner = crate::bootstrap::owner_call();
+    ctx.recorded = Some(rec.adapter.clone());
+    let ctx = &ctx;
     verify_target(ctx, &rec)?;
     if !owner {
-        let mail = deliver(ctx, &mut rec, defaults::text("cm.msg_stop_request"))?;
+        let mail = deliver_stop(ctx, &mut rec)?;
         rec.state = defaults::text("cm.state_stopping").to_string();
         save(ctx, &rec)?;
         return Ok(json!({"id": id, "state": rec.state, "terminal_closed": false, "stop_request_seq": mail["seq"], "mail": mail,
@@ -467,7 +790,7 @@ fn stop(ctx: &Ctx, id: &str) -> Result<Value, Failed> {
             );
         }
         if crate::health::now_ms() >= deadline {
-            return Ok(json!({"id": id, "state": rec.state, "terminal_closed": true, "still_running": left, "detail": defaults::text("cm.msg_unconfirmed")}));
+            return Err(fail("cm.msg_unconfirmed", &[]));
         }
         std::thread::sleep(Duration::from_millis(defaults::num("cm.poll_ms")));
     }
@@ -486,5 +809,5 @@ pub fn run_stop(p: &Parsed) -> i32 {
         println!("{}", defaults::text("cm.msg_stop_usage"));
         return 64;
     };
-    crate::obs::actproc::finish(p, "agent", "stop", id, false, Ctx::current().and_then(|ctx| stop(&ctx, id)))
+    crate::obs::actproc::finish(p, "agent", "stop", id, false, Ctx::current().and_then(|ctx| stop(ctx, id)))
 }

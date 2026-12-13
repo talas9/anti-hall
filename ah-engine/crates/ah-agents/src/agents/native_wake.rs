@@ -74,7 +74,14 @@ fn orca_wake(
                 })
         })
         .ok_or_else(|| ("chat_not_found", defaults::text("msg.chat_wake_chat_missing").to_owned()))?;
-    let sent = call(cfg.str_field("poke"), &[(cfg.str_field("target_arg"), &format!("{prefix}{chat}")), (cfg.str_field("prompt_arg"), prompt)]);
+    let sent = call(
+        cfg.str_field("poke"),
+        &[
+            (cfg.str_field("target_arg"), &format!("{prefix}{chat}")),
+            (cfg.str_field("prompt_arg"), prompt),
+            (cfg.str_field("subject_arg"), cfg.str_field("subject")),
+        ],
+    );
     if sent.call.ok { Ok(sent) } else { Err(("send_failed", why(&sent))) }
 }
 
@@ -82,6 +89,10 @@ fn orca_wake(
 /// answers `reactivate-child` only for the parent of the workspace, and the CLI finds the caller from its environment. `None`: nothing to
 /// do (not a workspace the tracker knows, still working, woken lately, or the switch is off). `Some`: what was attempted.
 pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<String, String>, cwd: Option<&str>) -> Option<Value> {
+    // Code Mode terminals receive native agent mail directly. A chat wake cannot address their mailbox.
+    if crate::bootstrap::owner_home().is_some_and(|owner| crate::meshw::cm::read_all(&owner).iter().any(|rec| rec.id == who || rec.session_uuid == who)) {
+        return None;
+    }
     // A Primary seat is the parent session itself, not a hivecontrol workspace: `workspace info` answers "Workspace not found for branch"
     // for its label every time, and a sender read that error as a failed delivery although the mail was stored and verified (#900). It
     // is not woken here (nothing to reactivate), so no `nativeWake` answer is made up for it.
@@ -187,7 +198,7 @@ mod argv_tests {
         let ps = "worktree ps --json";
         let list = "worktree list --json";
         let agents = "agent list --worktree id:repo::child --json";
-        let send = "agent send orca_session_id:chat check the mesh inbox --json";
+        let send = "orchestration send --to orca_session_id:chat --subject anti-hall inbox notification --body-file - --json";
         for (mode, expected, failure) in [
             ("wait-times-out", vec![ps, send], None),
             ("no-ps", vec![ps, list, agents, send], None),
@@ -213,8 +224,8 @@ case "$1 $2" in
   'agent list')
     case "$MODE" in missing-chat) echo '{"ok":true,"result":{"agents":[]}}';;
       *) echo '{"ok":true,"result":{"agents":[{"orcaSessionId":"chat"}]}}';; esac;;
-  'agent send')
-    [ "$#" = 5 ] && [ "$4" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
+  'orchestration send')
+    [ "$(cat)" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
     echo '{"ok":true,"result":{"status":"accepted","receipt":{"requestId":"receipt"}}}';;
   'agent wait') echo '{"status":"timed_out"}'; exit 2;;
   *) exit 3;;

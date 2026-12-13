@@ -2532,7 +2532,7 @@ doc = "Answers the verb recorded but the engine did not apply, because the child
 value = { kind = "counter", unit = "answers", labels = [] }
 |AH-END
 |AH-ENTRY-0
-agent_tracker.toml	88724	dfd06b9a09926df0181a16bf6ebdfcc70f9f43f2a10437adead24f924cc403d5
+agent_tracker.toml	88785	74e16c9f6432544e6c0ea2eaa8aef686268b8c9e3c22b5a1b62e0e33987e9e7a
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -3231,5 +3231,5 @@ value = "native wake for {id}: {reason}: {error}"
 
 [agent_tracker.chat_wake]
 doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
-value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "session.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
+value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "msg.send", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "to", prompt_arg = "body", subject_arg = "subject", subject = "anti-hall inbox notification", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
 |AH-END

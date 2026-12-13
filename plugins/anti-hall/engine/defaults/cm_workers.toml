@@ -171,6 +171,34 @@ value = "agent-trust-workspace"
 doc = "How long a spawn waits for the worker's terminal to become idle (milliseconds)."
 value = 90000
 
+[cm.resume_timeout_ms]
+doc = "Short terminal readiness probe during restart or initial-task recovery; no acknowledgment polling follows."
+value = 1000
+
+[cm.reconcile_grace_ms]
+doc = "Wait after an unknown terminal-create result before fresh terminal and process absence can retire its reservation."
+value = 90000
+
+[cm.stage_reserved]
+doc = "Durable launch stage before the terminal-create intent is published."
+value = "reserved"
+
+[cm.stage_terminal_requested]
+doc = "Durable launch stage published before terminal.create; its outcome can be unknown after interruption."
+value = "terminal-requested"
+
+[cm.stage_terminal_created]
+doc = "Durable launch stage with a recorded terminal handle."
+value = "terminal-created"
+
+[cm.stage_awaiting_ack]
+doc = "Durable launch stage after verified terminal registration while waiting for the worker's own heartbeat."
+value = "awaiting-ack"
+
+[cm.stage_ready]
+doc = "Durable launch stage after acknowledgment and recording the initial task's mesh sequence."
+value = "ready"
+
 [cm.ack_timeout_ms]
 doc = "How long a spawn waits for the worker's first heartbeat (milliseconds)."
 value = 180000
@@ -334,3 +362,51 @@ value = "no workspace identity"
 [cm.id_re]
 doc = "Canonical worker id: lowercase SHA-256 of the workspace instance identity. Shipped validation only."
 value = "\\A[a-f0-9]{64}\\z"
+
+[cm.session_flag]
+doc = "Claude launch argument binding an agent process to its engine-minted session."
+value = "--session-id"
+
+[cm.transition_lock_prefix]
+doc = "Worker transition lock prefix, distinct from the mesh mailbox lock and atomic record-write lock."
+value = "cm-transition-"
+
+[cm.write_lock_prefix]
+doc = "Short lock prefix for comparing and publishing worker record changes."
+value = "cm-record-"
+
+[cm.agents_verb]
+doc = "Top-level engine verb whose worker-spawn form is forbidden inside a worker."
+value = "agents"
+
+[cm.restricted_role]
+doc = "Role ceiling for a marked worker, independent of checkout, registry or record age."
+value = "workspace"
+
+[cm.msg_restricted]
+doc = "A marked worker cannot act as owner or spawn another worker, even with owner-force."
+value = "Code Mode workers cannot act as owner or spawn workers; ask the Primary."
+
+[cm.worker_scrub_env]
+doc = "Parent chat identity fields removed before registration from a verified Code Mode terminal."
+value = ["ORCA_AGENT_SESSION_ID", "ORCA_STRUCTURED_SESSION", "ORCA_WORKTREE_ID", "AH_CM_WORKER"]
+
+[cm.mail_subject]
+doc = "Subject of a Code Mode worker's native agent-mail task."
+value = "anti-hall worker task"
+
+[cm.msg_mailbox]
+doc = "Refusal when a worker's recorded mailbox, session or directory differs from its verified terminal. {id}, {error}."
+value = "worker {id} has no matching verified mailbox; registration or delivery refused"
+
+[cm.msg_finished]
+doc = "Refusal of new work delivered to a checkout whose committed work is already merged. {id}."
+value = "worker {id} finished its checkout; start a fresh worker for new work"
+
+[cm.msg_mail_rerouted]
+doc = "A mesh reroute cannot authorize a native send to the original worker's mailbox."
+value = "mesh delivery went to a different workspace; no native message was sent to the original worker"
+
+[cm.mail_op]
+doc = "The native agent-mail operation used for worker messages, with the body on stdin."
+value = "msg.send"

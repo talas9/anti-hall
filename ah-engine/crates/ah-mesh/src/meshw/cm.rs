@@ -56,12 +56,46 @@ pub struct Record {
     /// The sequence number of the last message mailed to the worker.
     #[serde(default)]
     pub seq: u64,
+    /// Initial task persisted before terminal creation and retained until delivered.
+    #[serde(default)]
+    pub pending_task: Option<String>,
+    /// Mesh sequence that delivered the initial task.
+    #[serde(default)]
+    pub task_seq: Option<u64>,
+    /// Last durable stage of the initial launch.
+    #[serde(default)]
+    pub launch_stage: Option<String>,
 }
 
 /// Whether an id has the canonical shape emitted by the worker launcher.
 pub fn valid_id(id: &str) -> bool {
     let Some(pattern) = defaults::shipped("cm.id_re").as_str() else { return false };
     regex::Regex::new(pattern).is_ok_and(|re| re.is_match(id))
+}
+
+/// Whether this caller is restricted as a worker. A caller marker only lowers rights, never names a mailbox.
+pub fn restricted(env: &Env) -> bool {
+    env.get(defaults::shipped("cm.env_worker").as_str().unwrap_or_default()).is_some_and(|v| !v.is_empty()) || origin(env).is_some()
+}
+
+/// A live agent ancestor's marker and session; the caller environment cannot supply positive identity evidence.
+pub fn origin(env: &Env) -> Option<crate::procid::CmWorkerOrigin> {
+    let pid = u32::try_from(ident::walk_start(env)?).ok()?;
+    crate::procid::cm_worker_origin_from(pid)
+}
+
+/// Hold the worker transition lock across one external operation. Mesh mailbox and record-write locks are distinct.
+pub fn lock(home: &Path, id: &str) -> Option<crate::meshw::idlock::IdLock> {
+    if !valid_id(id) {
+        return None;
+    }
+    let prefix = defaults::shipped("cm.transition_lock_prefix").as_str()?;
+    crate::meshw::idlock::acquire(home, &format!("{prefix}{id}"))
+}
+
+/// Hold the global spawn reservation lock. Dropping the guard releases it on every exit.
+pub fn spawn_lock(home: &Path) -> Option<crate::meshw::idlock::IdLock> {
+    crate::meshw::idlock::acquire(home, defaults::shipped("cm.spawn_lock").as_str()?)
 }
 
 /// `<home>/.anti-hall/<cm.state_dir>`; both components come from shipped defaults.
@@ -175,6 +209,11 @@ pub fn create(home: &Path, env: &Env, rec: &Record, made: &Created) -> std::io::
 
 /// Replace the record of a worker that already has one; its path never moves.
 pub fn update(home: &Path, rec: &Record) -> std::io::Result<()> {
+    if !valid_id(&rec.id) {
+        return Err(refused("cm.msg_record_missing", rec));
+    }
+    let prefix = defaults::shipped("cm.write_lock_prefix").as_str().unwrap_or_default();
+    let _lock = crate::meshw::idlock::acquire(home, &format!("{prefix}{}", rec.id)).ok_or_else(|| refused("cm.msg_busy", rec))?;
     match read(home, &rec.id) {
         Some(old)
             if old.cwd == rec.cwd
@@ -184,7 +223,10 @@ pub fn update(home: &Path, rec: &Record) -> std::io::Result<()> {
                 && old.host == rec.host
                 && old.parent == rec.parent
                 && (old.process.is_none() || old.process == rec.process)
-                && (old.handle.is_none() || old.handle == rec.handle) =>
+                && (old.handle.is_none() || old.handle == rec.handle)
+                && rec.seq >= old.seq
+                && !(old.state == defaults::text("cm.state_closed") && rec.state != old.state)
+                && !(old.state == defaults::text("cm.state_stopping") && rec.state != old.state && rec.state != defaults::text("cm.state_closed")) =>
         {
             put(home, rec)
         }
@@ -305,6 +347,9 @@ mod tests {
                 process: None,
                 parent: None,
                 seq: 0,
+                pending_task: None,
+                task_seq: None,
+                launch_stage: None,
             },
         )
         .unwrap();
@@ -373,6 +418,9 @@ mod tests {
                 process: None,
                 parent: None,
                 seq: 0,
+                pending_task: None,
+                task_seq: None,
+                launch_stage: None,
             },
         )
         .unwrap();
@@ -397,6 +445,9 @@ mod tests {
                 process: None,
                 parent: None,
                 seq: 0,
+                pending_task: None,
+                task_seq: None,
+                launch_stage: None,
             },
         )
         .unwrap();
@@ -430,10 +481,9 @@ mod tests {
         assert_eq!(caller.identity, primary);
     }
 
-    /// P3: two open records on one clone with no hint is ambiguous (directory order is unspecified): fail open to the normal
-    /// identity. The hint picks between them, and a hint naming neither stays ambiguous.
+    /// An environment hint cannot choose between two records and impersonate another worker.
     #[test]
-    fn two_records_on_one_clone_need_the_hint() {
+    fn two_records_on_one_clone_cannot_be_selected_by_an_environment_hint() {
         let f = fx("ambig");
         let primary = ident::primary_workspace_id(&f.clone).unwrap();
         record(&f, "4f8aa6db645b091000f7a929b329cb9a4d5edd1680b765c9fd7b21c3ce3fca54", "spawned");
@@ -444,11 +494,11 @@ mod tests {
         for want in ["4f8aa6db645b091000f7a929b329cb9a4d5edd1680b765c9fd7b21c3ce3fca54", "412c13fea27b4d5362f83a7accbf76d383fa69f785bd51ae0c770ea903d6275d"] {
             let mut env = f.env.clone();
             env.insert(key.clone(), want.to_string());
-            assert_eq!(ident::caller_identity_for(&env, &f.clone, &f.home).unwrap().identity, want);
+            assert!(ident::caller_identity_for(&env, &f.clone, &f.home).is_err());
         }
         let mut env = f.env.clone();
         env.insert(key, "340d1f29063c6a0fd9fc8e638d464427b7d997e942495c449874c446243927a4".to_string());
-        assert_eq!(ident::caller_identity_for(&env, &f.clone, &f.home).unwrap().identity, primary, "a hint naming no match stays ambiguous");
+        assert!(ident::caller_identity_for(&env, &f.clone, &f.home).is_err(), "a hint naming no match stays ambiguous");
     }
 
     /// A record cwd written in a non-canonical (symlinked) form still matches its clone; on macOS `/tmp` is `/private/tmp`.
@@ -487,6 +537,9 @@ mod tests {
             process: None,
             parent: None,
             seq: 0,
+            pending_task: None,
+            task_seq: None,
+            launch_stage: None,
         };
         let made = |path: &str, since_ms| Created { path: path.into(), since_ms };
         assert!(
@@ -568,6 +621,48 @@ mod tests {
         assert!(update(&f.home, &changed).is_err());
         changed.process = None;
         assert!(update(&f.home, &changed).is_err());
+    }
+
+    #[test]
+    fn a_stale_open_snapshot_cannot_reopen_a_stopped_worker() {
+        let f = fx("stale-transition");
+        let id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        record(&f, id, "spawned");
+        let stale = read(&f.home, id).unwrap();
+        let mut stopping = stale.clone();
+        stopping.state = defaults::text("cm.state_stopping").into();
+        update(&f.home, &stopping).unwrap();
+        assert!(update(&f.home, &stale).is_err());
+        stopping.state = defaults::text("cm.state_closed").into();
+        update(&f.home, &stopping).unwrap();
+        assert!(update(&f.home, &stale).is_err());
+        assert_eq!(read(&f.home, id).unwrap().state, defaults::text("cm.state_closed"));
+    }
+
+    #[test]
+    fn missing_record_marker_cannot_supply_another_mailbox_identity() {
+        let f = fx("missing-record-marker");
+        let mut env = f.env.clone();
+        env.insert(defaults::text("cm.env_worker").into(), "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".into());
+        assert!(restricted(&env));
+        assert!(ident::caller_identity_for(&env, &f.clone, &f.home).is_err());
+        assert!(ident::caller_identity_for(&env, &f.home.join("elsewhere").to_string_lossy(), &f.home).is_err());
+    }
+
+    #[test]
+    fn worker_locks_release_on_scope_exit() {
+        let f = fx("lock-release");
+        let id = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+        {
+            let _guard = lock(&f.home, id).unwrap();
+        }
+        let guard = lock(&f.home, id).expect("dropped guard releases the worker lock");
+        guard.release();
+        assert!(lock(&f.home, id).is_some());
+        {
+            let _guard = spawn_lock(&f.home).unwrap();
+        }
+        assert!(spawn_lock(&f.home).is_some());
     }
 
     /// An old record with no recent heartbeat expires and stops claiming its path.

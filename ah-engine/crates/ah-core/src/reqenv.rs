@@ -25,7 +25,11 @@ fn harness_names() -> Vec<String> {
 }
 
 fn allowed_with(name: &str, extra: &[String]) -> bool {
-    presence_only(name)
+    if defaults::shipped("request_env.peer_pid_key").as_str() == Some(name) {
+        return false;
+    }
+    (defaults::has("cm.env_worker") && defaults::shipped("cm.env_worker").as_str() == Some(name))
+        || presence_only(name)
         || extra.iter().any(|n| n == name)
         || defaults::list("request_env.allow").into_iter().any(|a| a.strip_suffix('*').map_or(a == name, |prefix| name.starts_with(prefix)))
 }
@@ -191,6 +195,16 @@ pub fn split_request(body: &str) -> (RequestEnv, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caller_cannot_forward_a_socket_peer_pid_even_via_extra_names() {
+        defaults::init().unwrap();
+        let key = defaults::shipped("request_env.peer_pid_key").as_str().unwrap();
+        assert!(!allowed_with(key, &[key.to_string()]));
+        assert_eq!(RequestEnv::from_pairs([(key, "1234")]).get(key), None);
+        let marker = defaults::shipped("cm.env_worker").as_str().unwrap();
+        assert_eq!(RequestEnv::from_pairs([(marker, "restricted")]).get(marker), Some("restricted"));
+    }
 
     #[test]
     fn only_allowlisted_names_survive() {

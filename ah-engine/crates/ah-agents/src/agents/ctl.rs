@@ -27,8 +27,8 @@ pub enum Send<'a> {
 /// Queue `what` for `session`, and a wake row when a watcher is armed.
 pub fn send(session: &str, what: Send<'_>) -> Result<Value, String> {
     let env = env()?;
-    // a Code Mode worker is reached by typing into its terminal: it has no hook queue the engine drives
-    if super::cmw::worker(&env.home, session).is_some() {
+    // Retained Code Mode records always take the guarded mail route, including closed or expired records.
+    if crate::bootstrap::owner_home().is_some_and(|home| crate::meshw::cm::read(&home, session).is_some()) {
         let text = match what {
             Send::Progress => defaults::text("agent_tracker.progress_request_text"),
             Send::Stop => defaults::text("cm.msg_stop_request"),
