@@ -429,34 +429,24 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     )
 }
 
+fn live_screen(rows: &[Value]) -> Option<&Value> {
+    let source = defaults::shipped("auto_rotate.terminal_live_source").as_str()?;
+    rows.first().filter(|row| row.get("source").and_then(Value::as_str) == Some(source))
+}
+
 /// The environment requests Code Mode. Only Claude's own startup output establishes the result.
 fn mode_evidence(ctx: &Ctx, handle: &str) -> &'static str {
-    let mut cursor = None::<String>;
-    for _ in 0..defaults::num("cm.banner_pages") {
-        let mut args = vec![("id", handle)];
-        if let Some(token) = cursor.as_deref() {
-            args.push(("cursor", token));
-        }
-        let Ok(screen) = ctx.op("terminal.read", &args, &[], Caller::Agent, &ctx.cwd) else { break };
-        let Some(row) = screen.first() else { break };
-        let tail = row["tail"].to_string();
-        if tail.contains(defaults::text("cm.banner_off")) {
-            return defaults::text("cm.mode_off");
-        }
-        if tail.contains(defaults::text("cm.banner")) {
-            return defaults::text("cm.mode_on");
-        }
-        let next = defaults::list("cm.read_cursor_fields").iter().find_map(|k| match &row[*k] {
-            Value::String(s) if !s.is_empty() => Some(s.clone()),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
-        });
-        if next.is_none() || next == cursor {
-            break;
-        }
-        cursor = next;
+    let unknown = defaults::text("cm.mode_unknown");
+    let Ok(screen) = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, &ctx.cwd) else { return unknown };
+    let Some(row) = live_screen(&screen) else { return unknown };
+    let tail = row["tail"].to_string();
+    if tail.contains(defaults::text("cm.banner_off")) {
+        defaults::text("cm.mode_off")
+    } else if tail.contains(defaults::text("cm.banner")) {
+        defaults::text("cm.mode_on")
+    } else {
+        unknown
     }
-    defaults::text("cm.mode_unknown")
 }
 
 /// Trust is a host prompt, never a reason to send a key. A busy or bannerless bound session can still receive mail.
@@ -924,10 +914,8 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         return Err(denied());
     }
     let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
-    let screen = screen.first().ok_or_else(denied)?;
-    if screen.get("source").and_then(Value::as_str) != Some(defaults::shipped("auto_rotate.terminal_live_source").as_str().ok_or_else(denied)?)
-        || screen.get("draft").is_some_and(|draft| draft.as_str() != Some(""))
-    {
+    let screen = live_screen(&screen).ok_or_else(denied)?;
+    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
         return Err(denied());
     }
     let tail = screen.get("tail").ok_or_else(denied)?;

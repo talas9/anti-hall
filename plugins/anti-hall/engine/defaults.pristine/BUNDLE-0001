@@ -2034,7 +2034,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	16951	c361932a97889c7746bf86215e8f8fd8ef443b995e4a6b6c0471009a99e48c56
+cm_workers.toml	16785	1b1ec1f36aa5d50b2a974d8a643c1af07101bc81ce8336ce704b01d0b7f00153
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -2190,7 +2190,7 @@ value = ["identity.key", "instanceId", "id"]
 
 [cm.command]
 doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
-value = "/bin/bash -p -c 'unset \"${!CLAUDE@}\" ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION && exec \"$@\"' worker /usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
+value = "/bin/bash -p -c 'for key in \"${!CLAUDE@}\"; do [[ $key == CLAUDE_CONFIG_DIR ]] || unset \"$key\" || exit 1; done; unset ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION && exec \"$@\"' worker /usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
 
 [cm.status_true_fields]
 doc = "Fields of the host status that must be true before a spawn."
@@ -2479,14 +2479,6 @@ value = "Code Mode (experimental) isn't available"
 [cm.msg_mode_off]
 doc = "Warning for the parent when a worker falls back to ordinary tools. {id}."
 value = "Worker {id} started with ordinary tools. Claude reported that Code Mode is unavailable."
-
-[cm.banner_pages]
-doc = "Maximum terminal pages inspected for Code Mode startup evidence, including the first screen."
-value = 4
-
-[cm.read_cursor_fields]
-doc = "Orca continuation fields for older terminal output."
-value = ["nextCursor", "cursor"]
 |AH-END
 |AH-ENTRY-0
 codex_handover.toml	37324	36eff7c07e1a5b855fed7c25c94cca1c47f3a3f4e1406521740e432caf16fc88

@@ -17418,10 +17418,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.agents_verb` | `agents` |  |  | Top-level engine verb whose worker-spawn form is forbidden inside a worker. |
 | `cm.banner` | `Code Mode (experimental) is on` |  |  | Text Claude Code shows when Code Mode is on. |
 | `cm.banner_off` | `Code Mode (experimental) isn't available` |  |  | Claude's fallback notice when it starts with ordinary tools. |
-| `cm.banner_pages` | `4` |  |  | Maximum terminal pages inspected for Code Mode startup evidence, including the first screen. |
 | `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
 | `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
-| `cm.command` | `/bin/bash -p -c 'unset "${!CLAUDE@}" ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SE...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
+| `cm.command` | `/bin/bash -p -c 'for key in "${!CLAUDE@}"; do [[ $key == CLAUDE_CONFIG_DIR ]]...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
 | `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
 | `cm.create_skew_ms` | `5000` |  |  | Clock slack when checking that a checkout was made by the spawn that records it (milliseconds). |
 | `cm.default_model` | `sonnet` |  |  | The model of a worker when --model is not given: the alias that always means the latest. |
@@ -17496,7 +17495,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.path_selector` | `path:` |  |  | The host's selector prefix for a checkout path. |
 | `cm.permission_mode_setting` | `7 entries` |  |  | cm.permissionMode: the --permission-mode new Code Mode workers start with. Read from settings only: no flag of the command and no environment variable, so an agent cannot choose it. |
 | `cm.poll_ms` | `500` |  |  | Pause between two checks while waiting (milliseconds). |
-| `cm.read_cursor_fields` | `nextCursor, cursor` |  |  | Orca continuation fields for older terminal output. |
 | `cm.reconcile_grace_ms` | `90000` |  |  | Wait after an unknown terminal-create result before fresh terminal and process absence can retire its reservation. |
 | `cm.record_ttl_ms` | `604800000` |  |  | A worker record with no heartbeat for this long no longer claims its checkout on the mesh (milliseconds). |
 | `cm.reply_to_id` | `ah-engine mesh send --to {parent} --message '<reply>'` |  |  | The reply command of a worker another workspace spawned. {parent}. |

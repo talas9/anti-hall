@@ -239,10 +239,6 @@ case "$1 $2" in
   if [ -f "$D/trust" ]; then ok '{"wait":{"satisfied":false,"blockedReason":"agent-trust-workspace"}}'
   else ok '{"wait":{"satisfied":true}}'; fi;;
 "terminal read")
-  if [ -f "$D/history" ] && [ "$6" != --cursor ]; then
-    ok '{"terminal":{"tail":["ready"],"nextCursor":"older"}}'
-    exit 0
-  fi
   banner="⚠ Code Mode (experimental) is on"
   if [ -f "$D/unknown" ]; then banner="ready"; fi
   if [ -f "$D/off" ]; then banner="⚠ Code Mode (experimental) isn't available: … Starting with the ordinary tools."; fi
@@ -414,14 +410,16 @@ fn spawn_requires_a_separate_child_heartbeat() {
         .env("PATH", &stub)
         .env("CLAUDECODE", "1")
         .env("CLAUDE_CODE_TASK_LIST_ID", "primary")
-        .env("CLAUDE_CONFIG_DIR", "/parent")
+        .env("CLAUDE_CONFIG_DIR", "/profile with spaces/primary account")
         .env("CLAUDE_NEW_VARIABLE", "bad")
         .env("ORCA_TERMINAL_HANDLE", "term_w")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let env = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(env.lines().filter(|l| l.starts_with("CLAUDE")).collect::<Vec<_>>(), ["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1"]);
+    let mut claude = env.lines().filter(|l| l.starts_with("CLAUDE")).collect::<Vec<_>>();
+    claude.sort_unstable();
+    assert_eq!(claude, ["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1", "CLAUDE_CONFIG_DIR=/profile with spaces/primary account"]);
     assert!(env.contains("ORCA_TERMINAL_HANDLE=term_w"));
     // the worker itself, asked who it is from its own checkout: the record's id, a child
     let (code, out) = w.run_in(
@@ -563,14 +561,15 @@ fn a_trust_prompt_reads_as_waiting_and_nothing_is_typed() {
 }
 
 #[test]
-fn a_scrolled_startup_banner_is_read_through_the_terminal_cursor() {
-    let w = World::new("cursor");
-    std::fs::write(w.dir.join("history"), "").unwrap();
+fn a_banner_from_history_is_not_live_mode_evidence() {
+    let w = World::new("history");
+    std::fs::write(w.dir.join("stale"), "").unwrap();
     let (code, out) = w.run(&SPAWN);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(result(&out)["result"]["code_mode"], "on", "{}", w.calls());
-    assert!(w.calls().contains("--cursor older"));
-    assert!(!w.calls().contains("terminal send"));
+    assert_eq!(result(&out)["result"]["code_mode"], "unknown");
+    let calls = w.calls();
+    let reads = calls.lines().filter(|l| l.starts_with("terminal read ")).collect::<Vec<_>>();
+    assert_eq!(reads, ["terminal read --terminal term_w --screen --json"]);
 }
 
 #[test]

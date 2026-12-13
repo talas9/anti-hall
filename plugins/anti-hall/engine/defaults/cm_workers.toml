@@ -153,7 +153,7 @@ value = ["identity.key", "instanceId", "id"]
 
 [cm.command]
 doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
-value = "/bin/bash -p -c 'unset \"${!CLAUDE@}\" ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION && exec \"$@\"' worker /usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
+value = "/bin/bash -p -c 'for key in \"${!CLAUDE@}\"; do [[ $key == CLAUDE_CONFIG_DIR ]] || unset \"$key\" || exit 1; done; unset ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION && exec \"$@\"' worker /usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
 
 [cm.status_true_fields]
 doc = "Fields of the host status that must be true before a spawn."
@@ -442,11 +442,3 @@ value = "Code Mode (experimental) isn't available"
 [cm.msg_mode_off]
 doc = "Warning for the parent when a worker falls back to ordinary tools. {id}."
 value = "Worker {id} started with ordinary tools. Claude reported that Code Mode is unavailable."
-
-[cm.banner_pages]
-doc = "Maximum terminal pages inspected for Code Mode startup evidence, including the first screen."
-value = 4
-
-[cm.read_cursor_fields]
-doc = "Orca continuation fields for older terminal output."
-value = ["nextCursor", "cursor"]
