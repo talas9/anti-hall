@@ -227,7 +227,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."terminal.read"]
 target = "{id}"
-argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
+argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--cursor", "{cursor?}", "--json"]
 timeout_ms = 10000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
 

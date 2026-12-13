@@ -188,11 +188,18 @@ case "$1 $2" in
   if [ -f "$D/trust" ]; then ok '{"wait":{"satisfied":false,"blockedReason":"agent-trust-workspace"}}'
   else ok '{"wait":{"satisfied":true}}'; fi;;
 "terminal read")
+  if [ -f "$D/history" ] && [ "$6" != --cursor ]; then
+    ok '{"terminal":{"tail":["ready"],"nextCursor":"older"}}'
+    exit 0
+  fi
+  banner="⚠ Code Mode (experimental) is on"
+  if [ -f "$D/unknown" ]; then banner="ready"; fi
+  if [ -f "$D/off" ]; then banner="⚠ Code Mode (experimental) isn't available: … Starting with the ordinary tools."; fi
   draft=
   if [ -f "$D/draft" ]; then draft=',"draft":"unfinished"'; fi
   status="⏵⏵ auto on · 1 monitor"
   if [ -f "$D/busy" ]; then status="esc to interrupt"; fi
-  ok '{"terminal":{"tail":["Code Mode (experimental) is on","── worker-one ──────","❯ '"$(cat "$D/input" 2>/dev/null)"'","────────────","'"$status"'"]'"$draft"'}}';;
+  ok '{"terminal":{"tail":["'"$banner"'","── worker-one ──────","❯ '"$(cat "$D/input" 2>/dev/null)"'","────────────","'"$status"'"]'"$draft"'}}';;
 "terminal send") ok '{"send":{"accepted":true}}';;
 "orchestration send")
   [ "$4" = term_w ] && [ "$8" = handoff ] || exit 2
@@ -283,6 +290,16 @@ esac
         std::fs::write(hb.join(format!("{}.json", worker_id())), "{}").unwrap();
     }
 
+    fn primary_notices(&self) -> Vec<Value> {
+        use ah_engine::meshw::{ident, store::MeshStore, union};
+        let main = self.main.to_str().unwrap();
+        let key = ident::repo_key_for_worktree(main).unwrap().unwrap();
+        let id = ident::primary_workspace_id(main).unwrap();
+        let db = union::store_dir(&self.home, &key).join(ah_engine::defaults::text("mesh_write.store_file"));
+        let store = MeshStore::open_read_only(&db).unwrap();
+        store.reader().last_messages(&id, 50).unwrap()
+    }
+
     fn mail(&self) -> String {
         std::fs::read_to_string(self.dir.join("mail")).unwrap_or_default()
     }
@@ -315,6 +332,7 @@ fn spawn_requires_a_separate_child_heartbeat() {
     assert_eq!(code, 0, "{out}\n{}", w.calls());
     let r = result(&out);
     assert_eq!((r["result"]["id"].as_str(), r["result"]["acknowledged"].as_bool()), (Some(worker_id().as_str()), Some(false)), "{out}");
+    assert_eq!(r["result"]["code_mode"], "on");
     let rec = w.record().expect("a record");
     assert_eq!((rec["state"].as_str(), rec["handle"].as_str()), (Some("spawned"), Some("term_w")));
     let calls = w.calls();
@@ -325,6 +343,27 @@ fn spawn_requires_a_separate_child_heartbeat() {
         assert!(calls.contains(part), "{part} missing in:\n{calls}");
     }
     assert!(!calls.contains("--activate") && !calls.contains("terminal close"), "{calls}");
+    // Run the actual terminal command with a fake executable, even if Orca inherits the entire parent environment.
+    let launch = calls.lines().find(|l| l.starts_with("terminal create ")).unwrap().split_once(" --command ").unwrap().1.strip_suffix(" --json").unwrap();
+    let stub = w.dir.join("bin");
+    std::fs::create_dir(&stub).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/printenv", stub.join("claude")).unwrap();
+    let output = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(launch.split_once(" --model ").unwrap().0)
+        .env_clear()
+        .env("PATH", &stub)
+        .env("CLAUDECODE", "1")
+        .env("CLAUDE_CODE_TASK_LIST_ID", "primary")
+        .env("CLAUDE_CONFIG_DIR", "/parent")
+        .env("CLAUDE_NEW_VARIABLE", "bad")
+        .env("ORCA_TERMINAL_HANDLE", "term_w")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let env = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(env.lines().filter(|l| l.starts_with("CLAUDE")).collect::<Vec<_>>(), ["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1"]);
+    assert!(env.contains("ORCA_TERMINAL_HANDLE=term_w"));
     // the worker itself, asked who it is from its own checkout: the record's id, a child
     let (code, out) = w.run_in(
         &w.dir.join("wt"),
@@ -437,8 +476,9 @@ fn a_trust_prompt_reads_as_waiting_and_nothing_is_typed() {
     let (code, out) = send(&w, "/clear");
     assert_eq!(code, 0, "{out}\n{}", w.calls());
     assert!(out.contains("Queued.") && out.contains("\"reached\":false"), "{out}");
-    assert_ne!(stop(&w, false).0, 0);
+    assert_eq!(w.record().unwrap()["code_mode"], "unknown");
     assert!(!w.calls().contains("terminal send") && !w.calls().contains("terminal close"), "{}", w.calls());
+    std::fs::write(w.dir.join("unknown"), "").unwrap();
     std::fs::remove_file(w.dir.join("trust")).unwrap();
     w.ready();
     std::fs::write(w.dir.join("read"), "msg-2").unwrap();
@@ -446,6 +486,48 @@ fn a_trust_prompt_reads_as_waiting_and_nothing_is_typed() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("\"reached\":true"), "{out}");
     assert_eq!(w.mail().matches("/clear").count(), 1);
+    assert_eq!(w.record().unwrap()["state"], "spawned");
+    assert_eq!(w.record().unwrap()["code_mode"], "unknown");
+    assert_eq!(stop(&w, false).0, 0);
+    assert!(!w.calls().contains("terminal send") && !w.calls().contains("terminal close"));
+}
+
+#[test]
+fn a_scrolled_startup_banner_is_read_through_the_terminal_cursor() {
+    let w = World::new("cursor");
+    std::fs::write(w.dir.join("history"), "").unwrap();
+    let (code, out) = w.run(&SPAWN);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(result(&out)["result"]["code_mode"], "on", "{}", w.calls());
+    assert!(w.calls().contains("--cursor older"));
+    assert!(!w.calls().contains("terminal send"));
+}
+
+#[test]
+fn an_unavailable_mode_reports_once_to_the_primary_and_stays_usable() {
+    let w = World::new("off");
+    std::fs::write(w.dir.join("off"), "").unwrap();
+    let (code, out) = w.run(&SPAWN);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(result(&out)["result"]["code_mode"], "off");
+    assert!(out.contains("ordinary tools"), "{out}");
+    w.ready();
+    assert_eq!(send(&w, "next").0, 0);
+    assert_eq!(stop(&w, false).0, 0);
+    let notices = w.primary_notices();
+    assert_eq!(notices.iter().filter(|row| row["body"].as_str().unwrap().contains("ordinary tools")).count(), 1, "{notices:?}");
+}
+
+#[test]
+fn queued_stop_at_trust_is_mail_only() {
+    let w = World::new("queued-stop");
+    std::fs::write(w.dir.join("trust"), "").unwrap();
+    assert_eq!(w.run(&SPAWN).0, 0);
+    let (code, out) = stop(&w, false);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Queued.") && out.contains("\"reached\":false"), "{out}");
+    assert!(w.mail().contains("Stop request:"));
+    assert!(!w.calls().contains("terminal send") && !w.calls().contains("terminal close"));
 }
 
 fn start(w: &World) {
@@ -470,7 +552,8 @@ fn slash_messages_and_agent_stop_are_only_mail() {
     start(&w);
     let (code, out) = send(&w, "/clear this is only mail");
     assert_eq!(code, 0, "{out}\n{}", w.calls());
-    assert!(w.mail().contains("/clear this is only mail"), "{}", w.calls());
+    let seq = w.record().unwrap()["seq"].as_u64().unwrap();
+    assert!(w.mail().contains(&format!("anti-hall mesh #{seq}\n/clear this is only mail")), "{}", w.calls());
     assert!(w.calls().contains("orchestration send --to term_w") && !w.calls().contains("/clear"));
     std::fs::write(w.home.join("config.toml"), "[harness_ops.ops.'terminal.close']\nclass='read'\n").unwrap();
     assert_ne!(w.run(&["agents", "stop", "../invalid", "--json"]).0, 0);

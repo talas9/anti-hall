@@ -39,6 +39,9 @@ pub struct Record {
     pub created: u64,
     /// Lifecycle state (`spawned`, `closed`, ...).
     pub state: String,
+    /// Startup banner evidence, independent of process identity and lifecycle.
+    #[serde(default)]
+    pub code_mode: Option<String>,
     /// The sha of the task file delivered at spawn, if any.
     #[serde(default)]
     pub task_sha: Option<String>,
@@ -345,6 +348,7 @@ mod tests {
                 created: crate::health::now_ms(),
                 state: state.into(),
                 task_sha: None,
+                code_mode: None,
                 caps: vec![],
                 session_uuid: "00000000-0000-0000-0000-000000000000".into(),
                 process: None,
@@ -417,6 +421,7 @@ mod tests {
                 created: crate::health::now_ms(),
                 state: "spawned".into(),
                 task_sha: None,
+                code_mode: None,
                 caps: vec![],
                 session_uuid: "00000000-0000-0000-0000-000000000000".into(),
                 process: None,
@@ -445,6 +450,7 @@ mod tests {
                 created: crate::health::now_ms(),
                 state: "spawned".into(),
                 task_sha: None,
+                code_mode: None,
                 caps: vec![],
                 session_uuid: "00000000-0000-0000-0000-000000000000".into(),
                 process: None,
@@ -538,6 +544,7 @@ mod tests {
             created: crate::health::now_ms(),
             state: "spawned".into(),
             task_sha: None,
+            code_mode: None,
             caps: vec![],
             session_uuid: "u".into(),
             process: None,

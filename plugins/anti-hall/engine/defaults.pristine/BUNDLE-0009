@@ -1362,7 +1362,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	29328	bf5aaa6c23f4a1fa15fba314b185cc4c21b6a1d83889148a11108a7732a5b9cc
+harness/orca.toml	29353	f63dbfd70ba0de8775338d746197bb8757e847fa45a1ece9a2ae4fc2a2ac862b
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1592,7 +1592,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."terminal.read"]
 target = "{id}"
-argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
+argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--cursor", "{cursor?}", "--json"]
 timeout_ms = 10000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
 

@@ -17414,9 +17414,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.adapter` | `orca` |  |  | The harness that serves Code Mode workers. |
 | `cm.agents_verb` | `agents` |  |  | Top-level engine verb whose worker-spawn form is forbidden inside a worker. |
 | `cm.banner` | `Code Mode (experimental) is on` |  |  | Text Claude Code shows when Code Mode is on. |
+| `cm.banner_off` | `Code Mode (experimental) isn't available` |  |  | Claude's fallback notice when it starts with ordinary tools. |
+| `cm.banner_pages` | `4` |  |  | Maximum terminal pages inspected for Code Mode startup evidence, including the first screen. |
 | `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
 | `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
-| `cm.command` | `env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION -u CLAUDE_CODE_TASK_L...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
+| `cm.command` | `/bin/bash -p -c 'unset "${!CLAUDE@}" ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SE...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
 | `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
 | `cm.create_skew_ms` | `5000` |  |  | Clock slack when checking that a checkout was made by the spawn that records it (milliseconds). |
 | `cm.default_model` | `sonnet` |  |  | The model of a worker when --model is not given: the alias that always means the latest. |
@@ -17442,6 +17444,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.max_workers` | `3` |  |  | The most Code Mode workers with a live record at once. |
 | `cm.mesh_register_argv` | `7 items` |  |  | The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}. |
 | `cm.mesh_send_argv` | `mesh, send, --to, {id}, --message-stdin` |  |  | The command that records a message to a worker on the message store, body on stdin. {id} is the worker. |
+| `cm.mode_off` | `off` |  |  | The verified worker displayed its unavailable banner. |
+| `cm.mode_on` | `on` |  |  | The verified worker displayed its enabled banner. |
+| `cm.mode_unknown` | `unknown` |  |  | No conclusive startup banner was visible. |
 | `cm.msg_bad_word` | `{what} {value} has characters that may not go into a worker's command line` |  |  | A --name or --model value that may not be used. {what}, {value}. |
 | `cm.msg_binding` | `Cannot verify the current Claude session and terminal for worker {id}. No act...` |  |  | The engine could not verify the session, terminal and checkout. {id}. |
 | `cm.msg_busy` | `another worker spawn is running; retry when it ends` |  |  | Refusal while another spawn holds the lock. |
@@ -17455,9 +17460,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_mail_rerouted` | `mesh delivery went to a different workspace; no native message was sent to th...` |  |  | A mesh reroute cannot authorize a native send to the original worker's mailbox. |
 | `cm.msg_mailbox` | `worker {id} has no matching verified mailbox; registration or delivery refused` |  |  | Refusal when a worker's recorded mailbox, session or directory differs from its verified terminal. {id}, {error}. |
 | `cm.msg_mesh` | `mail delivery failed: {error}` |  |  | The message store refused the message. {error}. |
+| `cm.msg_mode_off` | `Worker {id} started with ordinary tools. Claude reported that Code Mode is un...` |  |  | Warning for the parent when a worker falls back to ordinary tools. {id}. |
 | `cm.msg_needs_owner` | `worker {id} was asked to finish. Closing its tab needs the owner: run `ah-eng...` |  |  | A stop request that requires the owner to close the terminal. {id}. |
 | `cm.msg_no_ack` | `started and instructed, but no heartbeat from the worker yet; check the worke...` |  |  | No heartbeat from the worker in time. |
-| `cm.msg_no_banner` | `started, but the Code Mode banner was not seen; check the worker's tab before...` |  |  | No Code Mode banner on the worker's screen. |
+| `cm.msg_no_banner` | `Code Mode is unknown. No startup banner was found.` |  |  | No Code Mode banner on the worker's screen. |
 | `cm.msg_no_field` | `orca {op} answered without {field}` |  |  | An Orca answer lacking a field. {op}, {field}. |
 | `cm.msg_no_identity` | `no workspace identity` |  |  | The host named no workspace identity for the new checkout. |
 | `cm.msg_no_nesting` | `a Code Mode worker may not spawn workers` |  |  | Refusal of a spawn from inside a worker. |
@@ -17484,9 +17490,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_untrusted_root` | `Code Mode refused an unverified plugin root.` |  |  | Code Mode requires the account's verified installation. |
 | `cm.msg_waiting_trust` | `waiting for trust: the owner must accept the folder-trust prompt in the worke...` |  |  | The worker waits at the folder-trust prompt. {handle}. |
 | `cm.name_prefix` | `cm-` |  |  | Prefix of a generated worker name. |
+| `cm.order_prefix` | `anti-hall mesh #` |  |  | Start of the mesh sequence label on an Orca handoff. Only the matching stored order is a duplicate. |
 | `cm.path_selector` | `path:` |  |  | The host's selector prefix for a checkout path. |
 | `cm.permission_mode_setting` | `7 entries` |  |  | cm.permissionMode: the --permission-mode new Code Mode workers start with. Read from settings only: no flag of the command and no environment variable, so an agent cannot choose it. |
 | `cm.poll_ms` | `500` |  |  | Pause between two checks while waiting (milliseconds). |
+| `cm.read_cursor_fields` | `nextCursor, cursor` |  |  | Orca continuation fields for older terminal output. |
 | `cm.reconcile_grace_ms` | `90000` |  |  | Wait after an unknown terminal-create result before fresh terminal and process absence can retire its reservation. |
 | `cm.record_ttl_ms` | `604800000` |  |  | A worker record with no heartbeat for this long no longer claims its checkout on the mesh (milliseconds). |
 | `cm.reply_to_id` | `ah-engine mesh send --to {parent} --message '<reply>'` |  |  | The reply command of a worker another workspace spawned. {parent}. |

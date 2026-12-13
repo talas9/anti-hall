@@ -282,6 +282,29 @@ fn save(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
     cm::update(ctx.home(), rec).map_err(|e| fail("cm.msg_io", &[("error", &e)]))
 }
 
+/// Deliver a direct engine notice to this worker's recorded parent, or to its project's Primary.
+/// The event timestamp is stable across retries so the store's message hash suppresses replay.
+pub fn notify_parent(home: &Path, rec: &cm::Record, body: &str, at: i64) {
+    let write = || -> Result<(), String> {
+        let common = ident::resolve_context(&rec.cwd, false)
+            .map_err(|e| e.0)?
+            .common_dir
+            .ok_or_else(|| defaults::text("devswarm_cli.msg_send_no_primary_worktree").to_owned())?;
+        let key = ident::repo_key_for_common_dir(&common);
+        let db = crate::meshw::union::store_dir(home, &key).join(defaults::text("mesh_write.store_file"));
+        let st = crate::meshw::store::MeshStore::open(&db).map_err(|e| e.to_string())?;
+        let target = match &rec.parent {
+            Some(parent) => parent.clone(),
+            None => ident::primary_workspace_id(&ident::dirname(&common)).map_err(|e| e.0)?,
+        };
+        crate::meshw::senders::append_as_engine(&st, Some(&target), body, defaults::text("mesh_write.urgency_default"), at)?;
+        Ok(())
+    };
+    if let Err(why) = write() {
+        crate::health::log_event("cm", "notify_parent", &why);
+    }
+}
+
 /// Resolve the workspace through the same uncached, known-binary lookup used by role checks.
 /// Return both the instance digest used by mesh and Orca's address for that instance.
 fn workspace(h: &Harness, path: &str) -> Option<(String, String)> {
@@ -350,6 +373,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
         adapter: h.name.clone(),
         created: crate::health::now_ms(),
         state: defaults::text("cm.state_spawning").to_string(),
+        code_mode: Some(defaults::text("cm.mode_unknown").to_owned()),
         task_sha: ask.task.as_deref().map(|task| crate::harness::load::sha256_hex(task.as_bytes())),
         caps: vec![],
         session_uuid: uuid4()?,
@@ -394,14 +418,48 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
     rec.handle = Some(handle.clone());
     rec.launch_stage = Some(defaults::text("cm.stage_terminal_created").to_string());
     save(ctx, &rec)?;
-    let out = start(ctx, &mut rec, &handle)?;
+    let mut out = start(ctx, &mut rec, &handle)?;
+    if rec.code_mode.as_deref() == Some(defaults::text("cm.mode_unknown")) {
+        out.1 = format!("{} {}", out.1, defaults::text("cm.msg_no_banner"));
+    } else if rec.code_mode.as_deref() == Some(defaults::text("cm.mode_off")) {
+        out.1 = format!("{} {}", out.1, defaults::render("cm.msg_mode_off", &[("id", &rec.id)]));
+    }
     Ok(
-        json!({"id": rec.id, "name": name, "path": path, "handle": handle, "session": rec.session_uuid, "permission_mode": mode, "state": rec.state, "acknowledged": out.0, "detail": out.1, "task_seq": out.2}),
+        json!({"id": rec.id, "name": name, "path": path, "handle": handle, "session": rec.session_uuid, "permission_mode": mode, "code_mode": rec.code_mode, "state": rec.state, "acknowledged": out.0, "detail": out.1, "task_seq": out.2}),
     )
 }
 
-/// Wait for the started terminal, check Code Mode, give the worker its instructions and wait for its first heartbeat.
-/// Returns `(acknowledged, detail, sequence number of the task message)`.
+/// The environment requests Code Mode. Only Claude's own startup output establishes the result.
+fn mode_evidence(ctx: &Ctx, handle: &str) -> &'static str {
+    let mut cursor = None::<String>;
+    for _ in 0..defaults::num("cm.banner_pages") {
+        let mut args = vec![("id", handle)];
+        if let Some(token) = cursor.as_deref() {
+            args.push(("cursor", token));
+        }
+        let Ok(screen) = ctx.op("terminal.read", &args, &[], Caller::Agent, &ctx.cwd) else { break };
+        let Some(row) = screen.first() else { break };
+        let tail = row["tail"].to_string();
+        if tail.contains(defaults::text("cm.banner_off")) {
+            return defaults::text("cm.mode_off");
+        }
+        if tail.contains(defaults::text("cm.banner")) {
+            return defaults::text("cm.mode_on");
+        }
+        let next = defaults::list("cm.read_cursor_fields").iter().find_map(|k| match &row[*k] {
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        });
+        if next.is_none() || next == cursor {
+            break;
+        }
+        cursor = next;
+    }
+    defaults::text("cm.mode_unknown")
+}
+
+/// Trust is a host prompt, never a reason to send a key. A busy or bannerless bound session can still receive mail.
 fn prepare(ctx: &Ctx, rec: &mut cm::Record, handle: &str, timeout_ms: u64) -> Result<Option<String>, Failed> {
     let timeout = timeout_ms.to_string();
     let rows = ctx.op("terminal.wait", &[("id", handle), ("timeout_ms", &timeout)], &[], Caller::Agent, &ctx.cwd)?;
@@ -410,22 +468,22 @@ fn prepare(ctx: &Ctx, rec: &mut cm::Record, handle: &str, timeout_ms: u64) -> Re
     if blocked == defaults::text("cm.blocked_trust") {
         rec.state = defaults::text("cm.state_waiting_trust").to_string();
         save(ctx, rec)?;
+        if rec.process.is_some() {
+            binding?;
+            register(ctx, rec)?;
+        }
         return Ok(Some(defaults::render("cm.msg_waiting_trust", &[("handle", &handle)])));
     }
     binding?;
-    if rows.first().and_then(|r| r.get("satisfied")).and_then(Value::as_bool) != Some(true) {
-        return Ok(Some(defaults::render("cm.msg_not_ready", &[("reason", &blocked)])));
-    }
-    let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, &ctx.cwd)?;
-    let screen = screen.first().and_then(|r| r.get("tail")).map(Value::to_string).unwrap_or_default();
-    if !screen.contains(defaults::text("cm.banner")) {
-        return Ok(Some(defaults::text("cm.msg_no_banner").to_string()));
-    }
-    verify_target(ctx, rec)?;
     register(ctx, rec)?;
+    let mode = mode_evidence(ctx, handle);
+    rec.code_mode = Some(mode.to_owned());
     rec.state = defaults::text("cm.state_running").to_string();
     rec.launch_stage = Some(defaults::text("cm.stage_awaiting_ack").to_string());
     save(ctx, rec)?;
+    if mode == defaults::text("cm.mode_off") {
+        notify_parent(ctx.home(), rec, &defaults::render("cm.msg_mode_off", &[("id", &rec.id)]), rec.created as i64);
+    }
     Ok(None)
 }
 
@@ -491,7 +549,6 @@ fn finish_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<bool, Failed> 
 fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str) -> Result<(bool, String, Option<u64>), Failed> {
     if let Some(detail) = prepare(ctx, rec, handle, defaults::num("cm.start_timeout_ms"))? {
         if rec.state == defaults::text("cm.state_waiting_trust") && rec.process.is_some() && rec.pending_task.is_some() {
-            register(ctx, rec)?;
             queue_initial_task(ctx, rec)?;
         }
         return Ok((false, detail, rec.task_seq));
@@ -626,14 +683,14 @@ fn resume_pending(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
         return Ok(());
     }
     let handle = rec.handle.clone().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &rec.id)]))?;
-    if rec.state != defaults::text("cm.state_running")
-        && let Some(detail) = prepare(ctx, rec, &handle, defaults::num("cm.resume_timeout_ms"))?
-        && (rec.state != defaults::text("cm.state_waiting_trust") || rec.process.is_none())
+    // Both branches register only after fresh process and workspace verification.
+    if rec.state == defaults::text("cm.state_running") {
+        register(ctx, rec)?;
+    } else if let Some(detail) = prepare(ctx, rec, &handle, defaults::num("cm.resume_timeout_ms"))?
+        && rec.process.is_none()
     {
         return Err((true, detail));
     }
-    verify_target(ctx, rec)?;
-    register(ctx, rec)?;
     queue_initial_task(ctx, rec)?;
     if rec.state == defaults::text("cm.state_running") {
         finish_initial_task(ctx, rec)?;
@@ -693,7 +750,7 @@ fn deliver(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<Value, Failed>
 
 fn deliver_stop(ctx: &Ctx, rec: &mut cm::Record) -> Result<Value, Failed> {
     let mail = deliver_inner(ctx, rec, defaults::text("cm.msg_stop_request"), None, true)?;
-    if mail["agent_mail"]["accepted"] != true || mail["agent_mail"]["held"] != false {
+    if mail["agent_mail"]["accepted"] != true {
         return Err((false, mail.to_string()));
     }
     Ok(mail)
@@ -728,7 +785,7 @@ fn deliver_pending(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<Value,
 }
 
 fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<Value>, stop: bool) -> Result<Value, Failed> {
-    if (rec.state != defaults::text("cm.state_running") && (stop || rec.state != defaults::text("cm.state_waiting_trust")))
+    if (rec.state != defaults::text("cm.state_running") && rec.state != defaults::text("cm.state_waiting_trust"))
         || rec.handle.as_deref().is_none_or(str::is_empty)
     {
         return Err(refuse("cm.msg_not_a_worker", &[("id", &rec.id)]));
@@ -752,6 +809,7 @@ fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<V
         return Err(fail("cm.msg_mesh", &[("error", &why)]));
     };
     mail["worker"] = json!(rec.id);
+    mail["code_mode"] = json!(rec.code_mode.as_deref().unwrap_or(defaults::text("cm.mode_unknown")));
     mail["typed"] = json!(false);
     if mail.get("toId").and_then(Value::as_str) != Some(rec.id.as_str()) {
         mail["agent_mail"] = json!({"accepted": false, "error": defaults::text("cm.msg_mail_rerouted")});
@@ -765,7 +823,8 @@ fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<V
         if !mailbox_matches(ctx, rec) {
             return Err(refuse("cm.msg_mailbox", &[("id", &rec.id)]));
         }
-        match ctx.mail(rec.handle.as_deref().unwrap_or_default(), text) {
+        let handoff = format!("{}{seq}\n{text}", defaults::shipped("cm.order_prefix").as_str().unwrap_or_default());
+        match ctx.mail(rec.handle.as_deref().unwrap_or_default(), &handoff) {
             Ok(delivery) => mail["agent_mail"] = delivery,
             Err((refused, why)) => {
                 mail["agent_mail"] = json!({"accepted": false, "error": why});
@@ -891,8 +950,9 @@ fn stop(mut ctx: Ctx, id: &str) -> Result<Value, Failed> {
     let owner = crate::bootstrap::owner_call();
     ctx.recorded = Some(rec.adapter.clone());
     let ctx = &ctx;
-    verify_target(ctx, &rec)?;
     if !owner {
+        // Older waiting-trust records may not have a mailbox yet.
+        register(ctx, &rec)?;
         let mail = deliver_stop(ctx, &mut rec)?;
         rec.state = defaults::text("cm.state_stopping").to_string();
         save(ctx, &rec)?;
@@ -900,6 +960,7 @@ fn stop(mut ctx: Ctx, id: &str) -> Result<Value, Failed> {
                          "detail": defaults::render("cm.msg_needs_owner", &[("id", &id)])}));
     }
     let handle = rec.handle.as_deref().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &id)]))?;
+    verify_target(ctx, &rec)?;
     ctx.op("terminal.close", &[("id", handle)], &[], Caller::Owner, &ctx.cwd)?;
     rec.state = defaults::text("cm.state_stopping").to_string();
     save(ctx, &rec)?;
