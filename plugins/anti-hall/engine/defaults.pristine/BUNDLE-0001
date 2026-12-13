@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	89691	56108c517a5d990a0e6f3d05e7d0d5e32395bff120aeb7abdf3ca9069e6202a6
+agent_tracker.toml	90185	f2dcdc478273c51c0d55501094a03e9a185a975c39469073166fc22b95efd259
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -478,7 +478,7 @@ value = "unavailable, transcripts used"
 
 [msg.agent_usage]
 doc = "Usage line of `ah-engine agents`."
-value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | nudge <child> stop|msg|snooze|other ..."
+value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | spawn --code-mode [...] | stop <worker id> | nudge <child> stop|msg|snooze|other ..."
 
 [msg.agent_disabled]
 doc = "What a tick prints when the tracker switch is off."
@@ -703,12 +703,16 @@ doc = "Orca wake operations, normalized reply fields, nested ps agent identity a
 value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "session.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
 
 [agent_tracker.codex_wait]
-doc = "An Orca Codex lead still waiting on its helpers after min_ms (zero disables). One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
-value = { min_ms = 1200000, calls = ["wait_agent", "wait", "collaboration.wait_agent"], output = "function_call_output", patch = "custom_tool_call", signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
+doc = "A Codex lead still waiting on helpers after min_ms (zero disables). Fifteen minutes catches the observed 1044-second wait. One-shot runs reach their launching session through the hung-run route. One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
+value = { min_ms = 900000, calls = ["wait_agent", "collaboration.wait_agent"], keep = ["list_agents", "send_message", "collaboration.list_agents", "collaboration.send_message"], parents = { "Claude Code" = ["vscode", "exec"], codex_exec = ["exec"] }, signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
 
 [msg.codex_helper_wait]
 doc = "The tracker order to an Orca Codex lead. {lead} identifies the waiting thread and {age} is the time spent waiting."
 value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collect available results, take back unfinished work, and finish and commit the next step yourself. Report any blocker to your parent."
+
+[msg.codex_parent_wait]
+doc = "Order to the verified parent of a Codex worker waiting on helpers."
+value = "Your Codex job {lead} has waited {age} on helpers. Collect the available results now and take back the unfinished work."
 |AH-END
 |AH-ENTRY-0
 agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
@@ -857,7 +861,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	44478	4dc24d670ae296407bd98ffc83934a8fdd4fe78ada8b28ee618fc991486cf4a0
+auto_rotate.toml	46645	aebe00f4f34fd3759a4a8881fb953d519cab80803d5447afb3b9c669d49e3872
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -867,8 +871,8 @@ auto_rotate.toml	44478	4dc24d670ae296407bd98ffc83934a8fdd4fe78ada8b28ee618fc9914
 # answers nothing (a Stop hook cannot send anything). The `auto_rotate` scheduler job handles each request after its delay: it
 # re-reads the live agent state, writes the rotation marker, then clears the chat; the job then runs `session.poke`, whose prompt
 # starts the new context, and handover-resume.js consumes the marker on its SessionStart. A refused clear is asked again, then shown to
-# the owner. `/clear` is never sent as text. Orca clears both Claude and Codex chats. In a terminal the owner gets the command, and their clear
-# resumes from the noted handover. Format: see the header of engine.toml.
+# the owner. `/clear` is never sent as text. Orca clears both Claude and Codex chats. Only engine-recorded Code Mode terminals can receive the command at a verified empty Claude prompt.
+# Other terminals resume from the noted handover after their owner clears. Format: see the header of engine.toml.
 
 # ---- the command and the job -----------------------------------------------------------------------------------------
 
@@ -1142,7 +1146,7 @@ doc = "The harness identity field that names the session's OWN chat (an environm
 value = "session_id"
 
 [auto_rotate.structured_env]
-doc = "The structured chat marker for Claude. Codex uses the Orca rollout metadata in auto_rotate.codex_chat."
+doc = "The structured chat marker for Claude. Codex uses the Orca rollout metadata in auto_rotate.codex_chat. A recorded Code Mode terminal uses its own handle instead."
 value = { name = "ORCA_STRUCTURED_SESSION", on = "1" }
 
 [auto_rotate.id_re]
@@ -1170,8 +1174,8 @@ doc = "How the job ends the old context: one row name of auto_rotate.methods. `o
 value = "native"
 
 [auto_rotate.methods]
-doc = "The ways a chat's context can be ended, by name. via: `socket` (Orca's own clear, auto_rotate.native), `op` (the harness op named in `op`, with its automatic-caller `kind`) or empty (the owner does it). `cli` is the official `orca agent clear` (stablyai/orca#62332): once Orca has it, give the op its argv in harness/orca.toml and select it here. `/clear` sent as a message is no method: it arrives as plain text and freezes the chat (seen on Orca 1.4.308)."
-value = { owner = { via = "", op = "", kind = "" }, native = { via = "socket", op = "", kind = "" }, cli = { via = "op", op = "session.clear", kind = "rotate" } }
+doc = "Context rotation methods. terminal is selected only by recorded Code Mode workers. via: `socket` (Orca's own clear, auto_rotate.native), `op` (the harness op named in `op`, with its automatic-caller `kind`) or empty (the owner does it). `cli` is the official `orca agent clear` (stablyai/orca#62332): once Orca has it, give the op its argv in harness/orca.toml and select it here. `/clear` sent as a message is no method: it arrives as plain text and freezes the chat (seen on Orca 1.4.308)."
+value = { terminal = { via = "terminal", op = "terminal.send", kind = "rotate" }, owner = { via = "", op = "", kind = "" }, native = { via = "socket", op = "", kind = "" }, cli = { via = "op", op = "session.clear", kind = "rotate" } }
 
 [auto_rotate.via_socket]
 doc = "The `via` word of Orca's own clear."
@@ -1611,6 +1615,50 @@ value = { kind = "counter", unit = "signals", labels = ["outcome"] }
 [auto_rotate.codex_chat]
 doc = "Codex in an Orca chat. The first rollout record must name this thread, this client and this source. The order records the binding under prefix for handovers done when the shell lacks CODEX_THREAD_ID. Orca still proves ownership at the native clear."
 value = { originator = "orca_desktop", source = "vscode", prefix = "codex-order-" }
+
+[auto_rotate.terminal_method]
+doc = "Automatic method for an engine-created Claude terminal only."
+value = "terminal"
+
+[auto_rotate.terminal_clear]
+doc = "Claude command submitted only to the verified worker prompt."
+value = "/clear"
+
+[auto_rotate.terminal_resume]
+doc = "First prompt in the new worker session, with its original role."
+value = "Continue from the handover at {path}. {role}"
+
+[auto_rotate.terminal_prompt_re]
+doc = "A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation."
+value = '(?m)^[ \t]*[─━]{3,}(?:[ \t]*[a-zA-Z0-9][a-zA-Z0-9_.\[\] \t-]*[─━]+)?[ \t]*\r?\n[ \t]*❯[ \t\x{a0}]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+
+[auto_rotate.terminal_busy]
+doc = "A working Claude session can still have an empty input line."
+value = "esc to interrupt"
+
+[auto_rotate.terminal_cursor]
+doc = "A later prompt invalidates an earlier blank input line in screen history."
+value = "❯"
+
+[auto_rotate.terminal_refused]
+doc = "Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt."
+value = "Worker rotation requires its completed handover, stopped work and a verified idle Claude prompt."
+
+[auto_rotate.terminal_exhausted]
+doc = "Reported when a worker could not be cleared within the retry budget."
+value = "Worker clear retries exhausted. Check the terminal and completed handover before continuing."
+
+[auto_rotate.terminal_live_source]
+doc = "Only a fresh live screen is valid evidence for a worker clear or continuation."
+value = "screen"
+
+[auto_rotate.worker_monitors]
+doc = "Background monitors may stay running while a worker clears. Active shells must stop."
+value = ["monitor"]
+
+[auto_rotate.terminal_notice]
+doc = "Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}."
+value = "Worker {id} could not complete automatic clear ({outcome}). Check its terminal and handover before continuing."
 |AH-END
 |AH-ENTRY-0
 broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f
@@ -1988,7 +2036,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-channel_ratchet.toml	7417	7f41edcc08d522ba0c78bccbbd92b25b66885805d608e88a3cdc50e9d1ff44c0
+channel_ratchet.toml	7473	afde7f7169c6930133f9d3bc1284c9b96810d4ccddc4035c51485f349ba1080a
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
 # (the recorded answers of the golden corpus tests/golden/<check>.jsonl through the dispatcher's own combiner, the rule engine's
@@ -2036,6 +2084,7 @@ value = [
 doc = "Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test."
 value = [
   { check = "advisor-guard", event = "PostToolUse" },
+  { check = "cm-worker-role", event = "SessionStart" },
   { check = "advisor-guard", event = "PostToolUseFailure" },
   { check = "advisor-guard", event = "PreToolUse" },
   { check = "advisor-guard", event = "Stop" },
