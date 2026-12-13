@@ -68,7 +68,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `afk` | `on\|off\|status` | no | implemented | AFK mode, machine-wide: `on` starts it (agents work silently and log milestone bullets to their progress files), `off` ends it, `status` shows it. Lasts until `back` / `off`. Settings: afk.*. |
 | `back` | `` | no | implemented | End AFK mode and print each session's digest: the checklist bullets after the AFK marker in its progress file, with the percentage of [x] bullets. |
 | `mcp-reaper` | `run [--dry-run]` | no | implemented | The standalone MCP orphan reaper as an engine command: `run` makes one sweep (the scheduled job `mcp_reaper` runs it every mcp_reaper.job_every_ms), `--dry-run` logs what it would reap and signals nothing. It does nothing while maintenance.mcpReaperJob is off, on auto until the Node reaper's opt-in was carried over (`ah-engine units heal`), and while a Node reaper unit is still installed, so the reaper never runs twice. Prints one JSON line. |
-| `orca-usage` | `run` | no | implemented | Refresh the Orca usage snapshot once; the scheduled job runs it. |
+| `account-usage` | `run` | no | implemented | Refresh the Orca usage snapshot once; the scheduled job runs it. |
 | `refresh` | `[--force] [--home <dir>]` | no | implemented | Handle the pending session-cache refresh requests the SessionStart checks wrote (L06): the remote-latest release tag (version-alert), the Claude Code and DevSwarm CLI versions (the drift probes) and the reload repair (repair-on-reload), each as a bounded subprocess; `--force` runs every probe whether requested or not (never the repair unless requested). Prints one result per probe. The scheduler runs it every refresh.every_ms. |
 | `auto-rotate` | `[--home <dir>]` | no | implemented | Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its delay, re-check that the session's own Orca chat is idle, write the rotation marker, clear that chat (auto_rotate.method), send it one prompt to go on from the handover, and record the outcome (ledger, metric, event log); also settle or report a clear whose answer was lost. The scheduler runs it every auto_rotate.tick_ms. |
 | `engine-update` | `--from <file> [--sha256 <x>] [--yes] \| --channel <stable\|dev> \| --rollback \| --auto [--dry-run] [--no-restart]` | no | implemented | Update the engine binary: runs the thin client's updater (ah-engine update) with the given arguments (--from FILE [--sha256 X] [--yes] \| --channel stable\|dev \| --rollback \| --auto \| --dry-run). The engine itself does no network access. |
@@ -275,7 +275,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_NICE` | `daemon.nice` | `nice` increment applied to the daemon process. 0 (the default) = normal priority: the daemon is on the critical path of every tool call (each guard waits on its answer), so a positive value makes it lose the CPU to the very load it must stay ahead of, misses guard deadlines (deadline_cut shed and hard_deadline) and sends calls down the capacity path. Raise it only on a machine where the engine must yield to other work. |
 | `AH_ENGINE_NOFILE` | `daemon.nofile` | Open-file limit (RLIMIT_NOFILE soft limit) the daemon raises itself to at start; 0 = leave it. Never lowers it; clamped to the hard limit and on macOS to the per-process ceiling (daemon.nofile_sysctl). The engine's launchd unit and systemd service also set it (units.plist_template, units.service_template), because launchd's default is 256 and a launchd-started daemon died with EMFILE (GH #912). The result is logged at start (daemon.nofile_log_kind) and shown in status under fds.applied. |
 | `AH_ENGINE_NOSPAWN` |  | When set, the client never starts a daemon (tests, and hosts that manage the daemon themselves). |
-| `AH_ENGINE_ORCA_USAGE_MS` | `orca_usage.job_every_ms` | Interval of the orca_usage job; 0 turns it off. |
+| `AH_ENGINE_ORCA_USAGE_MS` | `account_usage.job_every_ms` | Interval of the account_usage job; 0 turns it off. |
 | `AH_ENGINE_PLUGIN_ROOT` |  | Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins). |
 | `AH_ENGINE_PRIORITY_ORDER` | `dispatch.priority_order` | 1 = the hooks of an event that cannot block are combined in priority order (dispatch.context_priority, highest first, hook order among equals): the context an over-cap join keeps inline is the most important, and what goes to the spill file is the least (#311). 0 = hook order, as before. |
 | `AH_ENGINE_PROCWATCH_MS` | `schedule.procwatch_ms` | Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off. |
@@ -10044,39 +10044,39 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mcp_reaper.token_re` | `(^\|[\s/])(mcp[-_]server\|server-sequential-thinking)` |  |  | JavaScript regex source (case-insensitive) of a boundary-anchored mcp-server or server-sequential-thinking token. |
 | `mcp_reaper.unsure_log_kind` | `mcp_reaper_unsure` |  |  | Engine log kind of a session-end-mcp-reaper case the engine cannot reproduce exactly, so it defers (logged, before anything is written or signalled): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), pid_range (a process id at or past hostproc.max_exact_id), ages (process ages only an ambiguous local time gives), managed (service-manager ownership the probe cannot read). |
 
-### orca_usage.toml / job
+### account_usage.toml / account_usage
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.orca_usage` | `11 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0. |
+| `account_usage.error_key` | `error` |  |  | The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown. |
+| `account_usage.job_every_ms` | `60000` | `AH_ENGINE_ORCA_USAGE_MS` | ms | Interval of the account_usage job; 0 turns it off. |
+| `account_usage.msg_usage` | `usage: ah-engine account-usage run` |  |  | The usage line printed for an unknown subcommand. |
+| `account_usage.op` | `account.usage` |  |  | The harness op that lists the host's managed accounts with their rate limits (its command line and timeout are in the harness file); its first row must be the Claude account's rate-limit record. |
+| `account_usage.out_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct). |
+| `account_usage.out_resets_field` | `weeklyResetsAt` |  |  | The snapshot field that holds the weekly reset time as an ISO time (the usage-cache field of spawn_usage.bucket_resets). |
+| `account_usage.out_source` | `orca` |  |  | The `source` word of the snapshot file. |
+| `account_usage.pct_key` | `usedPercent` |  |  | The key of the used percent inside the window. |
+| `account_usage.pct_max` | `100` |  |  | The highest used percent taken as a reading; more is unknown. |
+| `account_usage.reason_error` | `error_set` |  |  | The reason word: Orca reports an error. |
+| `account_usage.reason_missing` | `missing` |  |  | The reason word: the Claude rate-limit record or its weekly window is missing. |
+| `account_usage.reason_no_home` | `no_home` |  |  | The reason word: there is no home directory to write the snapshot under. |
+| `account_usage.reason_run` | `run_failed` |  |  | The reason word: Orca could not be run, failed, hung past the timeout or printed too much. |
+| `account_usage.reason_same` | `unchanged` |  |  | The reason word: the snapshot file already holds this exact reading. |
+| `account_usage.reason_status` | `status_not_ok` |  |  | The reason word: Orca's status is not ok. |
+| `account_usage.reason_value` | `bad_value` |  |  | The reason word: the percent, reset time or update time is missing, not numeric or out of range. |
+| `account_usage.reason_write` | `write_failed` |  |  | The reason word: the snapshot file could not be written. |
+| `account_usage.resets_key` | `resetsAt` |  |  | The key of the reset time (epoch milliseconds) inside the window. |
+| `account_usage.status_key` | `status` |  |  | The key of the rate-limit record that says whether Orca could read the figure. |
+| `account_usage.status_ok` | `ok` |  |  | The status word of a reading Orca could take; anything else is unknown. |
+| `account_usage.sub_run` | `run` |  |  | The subcommand that makes one refresh. |
+| `account_usage.updated_key` | `updatedAt` |  |  | The key of the rate-limit record's own update time (epoch milliseconds): the snapshot is stamped with it, never with the time of the run. |
+| `account_usage.window_key` | `weekly` |  |  | The key of the weekly window inside the rate-limit record. |
 
-### orca_usage.toml / orca_usage
+### account_usage.toml / job
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `orca_usage.error_key` | `error` |  |  | The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown. |
-| `orca_usage.job_every_ms` | `60000` | `AH_ENGINE_ORCA_USAGE_MS` | ms | Interval of the orca_usage job; 0 turns it off. |
-| `orca_usage.msg_usage` | `usage: ah-engine orca-usage run` |  |  | The usage line printed for an unknown subcommand. |
-| `orca_usage.op` | `account.usage` |  |  | The harness op that lists the host's managed accounts with their rate limits (its command line and timeout are in the harness file); its first row must be the Claude account's rate-limit record. |
-| `orca_usage.out_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct). |
-| `orca_usage.out_resets_field` | `weeklyResetsAt` |  |  | The snapshot field that holds the weekly reset time as an ISO time (the usage-cache field of spawn_usage.bucket_resets). |
-| `orca_usage.out_source` | `orca` |  |  | The `source` word of the snapshot file. |
-| `orca_usage.pct_key` | `usedPercent` |  |  | The key of the used percent inside the window. |
-| `orca_usage.pct_max` | `100` |  |  | The highest used percent taken as a reading; more is unknown. |
-| `orca_usage.reason_error` | `error_set` |  |  | The reason word: Orca reports an error. |
-| `orca_usage.reason_missing` | `missing` |  |  | The reason word: the Claude rate-limit record or its weekly window is missing. |
-| `orca_usage.reason_no_home` | `no_home` |  |  | The reason word: there is no home directory to write the snapshot under. |
-| `orca_usage.reason_run` | `run_failed` |  |  | The reason word: Orca could not be run, failed, hung past the timeout or printed too much. |
-| `orca_usage.reason_same` | `unchanged` |  |  | The reason word: the snapshot file already holds this exact reading. |
-| `orca_usage.reason_status` | `status_not_ok` |  |  | The reason word: Orca's status is not ok. |
-| `orca_usage.reason_value` | `bad_value` |  |  | The reason word: the percent, reset time or update time is missing, not numeric or out of range. |
-| `orca_usage.reason_write` | `write_failed` |  |  | The reason word: the snapshot file could not be written. |
-| `orca_usage.resets_key` | `resetsAt` |  |  | The key of the reset time (epoch milliseconds) inside the window. |
-| `orca_usage.status_key` | `status` |  |  | The key of the rate-limit record that says whether Orca could read the figure. |
-| `orca_usage.status_ok` | `ok` |  |  | The status word of a reading Orca could take; anything else is unknown. |
-| `orca_usage.sub_run` | `run` |  |  | The subcommand that makes one refresh. |
-| `orca_usage.updated_key` | `updatedAt` |  |  | The key of the rate-limit record's own update time (epoch milliseconds): the snapshot is stamped with it, never with the time of the run. |
-| `orca_usage.window_key` | `weekly` |  |  | The key of the weekly window inside the rate-limit record. |
+| `job.account_usage` | `11 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine account-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when account_usage.job_every_ms is 0. |
 
 ### devswarm_rt.toml / devswarm_rt
 
@@ -15705,7 +15705,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.set_compact_defer_omc` | `8 entries` |  |  | Defer compact advice to OMC's context guard. Switch guards.compactAdviceDeferToOmc (default on): while the OMC plugin is enabled and its Stop context guard orders /compact (the context between its threshold and its critical level, or it blocked this session within omc_coexist.guard_recent_ms), compact-advice-guard does not block a reply that recommends compacting, so the two never give contrary orders for the same Stop. Off: compact-advice-guard decides alone. |
 | `ctxbudget.set_quiet_on_omc_loop` | `8 entries` |  |  | Stay quiet about stopping points while an OMC loop runs. Switch autoHandover.quietOnOmcLoop (default on): while an OMC autonomous loop is active for the session (the loop state task-guard and tasklist-guard already defer to), auto-handover and its pause nag give no stopping-point, /compact or /clear advice (quiet mode: only the handover refresh). Off: the OMC loop is not considered. |
 | `ctxbudget.set_usage_source` | `9 entries` |  |  | Where usage readings come from. Setting limitConserve.usageSource (default auto): omc-cache reads the OMC plugin's usage cache (ctxbudget.usage_cache), statusline reads anti-hall's own snapshot of the host's rate limits (ctxbudget.usage_statusline_file, written by the statusline), auto takes the fresher of the two. Whatever the source, a snapshot older than ctxbudget.usage_max_stale_ms is unknown: limit conservation, the spawn stand-down and the small-edit relief do not act on it. |
-| `ctxbudget.usage_orca_file` | `.anti-hall/usage-orca.json` |  |  | The usage snapshot the orca_usage job writes from Orca's own rate-limit figure, relative to the home directory, in the usage-cache shape ({timestamp (Orca's update time), source, data: {weeklyPercent, weeklyResetsAt}}). It is the fallback source of the usage readers, used when the statusline and OMC snapshots are stale or missing, and one figure of the weekly stop. It holds no 5-hour figure. |
+| `ctxbudget.usage_host_file` | `.anti-hall/usage-orca.json` |  |  | The usage snapshot the account_usage job writes from Orca's own rate-limit figure, relative to the home directory, in the usage-cache shape ({timestamp (Orca's update time), source, data: {weeklyPercent, weeklyResetsAt}}). It is the fallback source of the usage readers, used when the statusline and OMC snapshots are stale or missing, and one figure of the weekly stop. It holds no 5-hour figure. |
 | `ctxbudget.usage_reader_conserve` | `limit-conserve` |  |  | metric.usage_snapshot_stale reader label of limit conservation. |
 | `ctxbudget.usage_reader_edit` | `edit-guard` |  |  | metric.usage_snapshot_stale reader label of edit-guard's small-edit relief. |
 | `ctxbudget.usage_reader_spawn` | `spawn` |  |  | metric.usage_snapshot_stale reader label of the spawn stand-down and swarm-guard. |

@@ -1,6 +1,716 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+agent_tracker.toml	89691	56108c517a5d990a0e6f3d05e7d0d5e32395bff120aeb7abdf3ca9069e6202a6
+# ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
+# `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
+# subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
+# waste, drift, stale heartbeat, no Monitor armed), and delivers reminders and advisories. An unhealthy child is reported to its direct
+# parent as a nudge (agent_nudge.toml); escalated to the owner and, past a limit, stopped by verified pid or stop request (Primaries exempt).
+# Every threshold, window, weight, pattern, path, word and text is tuned here, never in Rust.
+
+[job.agent_tick]
+doc = "One agent-tracker tick: read what each agent did since the last tick, raise or clear signals, deliver reminders, record telemetry. Runs as a subprocess so a timeout kills it and anything it started; 0 turns it off."
+value = { kind = "engine", action = "agent_tick", every_key = "schedule.agent_tick_ms", jitter_ms = 5000, timeout_ms = 120000, retries = 1, backoff_ms = 30000, backoff_max_ms = 300000, cooldown_ms = 300000, catch_up = "skip", persist = false }
+
+[schedule.agent_tick_ms]
+doc = "Interval of the agent_tick job; 0 turns the tracker's ticks off."
+value = 60000
+env = "AH_ENGINE_AGENT_TICK_MS"
+unit = "ms"
+
+[agent_tracker.summary]
+doc = "One-line description of the agent-reminders check in the generated reference."
+value = "Delivers the agent tracker's queued reminders and advisories to the session or subagent that owns them, at its next UserPromptSubmit or PostToolUse (engine-only, advisory)."
+
+[agent_tracker.setting]
+doc = "Enable tracker ticks. Where the tracker's on/off switch is read from (agents.tracker, default on): off, a tick does nothing."
+value = { section = "agents", key = "tracker", env = "ANTIHALL_AGENT_TRACKER", aliases = [], option = "", default = true }
+
+[agent_tracker.remind_setting]
+doc = "Queue agent reminders. Where the reminder switch is read from (agents.reminders, default on): off, signals are still raised and recorded but nothing is queued for any agent."
+value = { section = "agents", key = "reminders", env = "ANTIHALL_AGENT_REMINDERS", aliases = [], option = "", default = true }
+
+[agent_tracker.rearm_idle_setting]
+doc = "Quiets the re-arm note with no child workspaces. Where the switch is read from that keeps the wake-watch re-arm reminder silent for a Primary checkout with no live child workspaces (agents.rearmNeedsChildren, default on): with nothing to wake it for, the watcher declines to arm and there is nothing to re-arm."
+value = { section = "agents", key = "rearmNeedsChildren", env = "ANTIHALL_AGENT_REARM_NEEDS_CHILDREN", aliases = [], option = "", default = true }
+
+[agent_tracker.owner_setting]
+doc = "Send owner-channel notices. Where the owner-notification switch is read from (agents.ownerNotify, default off): on, routes that name the owner channel append a notice to the owner notices file."
+value = { section = "agents", key = "ownerNotify", env = "ANTIHALL_AGENT_OWNER_NOTIFY", aliases = [], option = "", default = false }
+
+[agent_tracker.wake_setting]
+doc = "Arm the session wake watcher. Where the off switch of the session wake-watch is read from (agents.wakeWatch, default on): off, `agents wake-watch` arms nothing (the cron and ScheduleWakeup fallbacks are unaffected), a main session is no longer reported as unarmed, and it is told once that the watcher is switched off (signal monitor_off)."
+value = { section = "agents", key = "wakeWatch", env = "ANTIHALL_AGENT_WAKE_WATCH", aliases = [], option = "", default = true }
+
+[agent_tracker.wake_setting_devswarm]
+doc = "Workspace wake-watch switch (default on): off never arms it, cron fallback stays. Off, a workspace is no longer reported as unarmed and is told once (signal monitor_off) that the watcher is switched off. A main session follows agent_tracker.wake_setting instead."
+value = { section = "devswarm", key = "wakeWatch", env = "", aliases = [], option = "devswarm_wake_watch", default = true }
+
+[agent_tracker.wake_verb]
+doc = "The `ah-engine agents` subcommand that runs the session wake Monitor."
+value = "wake-watch"
+
+[msg.wake_alias_deprecated]
+doc = "Printed on stderr (never stdout: a stdout line is an event delivered to the session) when the old verb `devswarm wake-watch` starts: it is now an alias of the merged `agents wake-watch`, which streams the agent wake rows and the mesh wake rows from one process."
+value = "anti-hall: `devswarm wake-watch` is deprecated; it now runs the merged watcher `agents wake-watch --auto` (agent and mesh wake rows from one Monitor). Arm only that one.\n"
+
+[agent_tracker.watch_half_agent]
+doc = "The name of the agent half of the merged wake-watch in the line and counter that report its failure."
+value = "agent"
+
+[msg.agent_wake_half_failed]
+doc = "Printed on stdout (the monitor stream, so the session sees it) when one half of the merged wake-watch panics; the crash record is written by the panic hook as before. Placeholder: {half}."
+value = "[agent-wake] the {half} half of the wake-watch crashed and is not armed (crash recorded); the other half keeps running. Re-arm the watcher."
+
+[agent_tracker.wake_flag_auto]
+doc = "The option the plugin's monitor entry passes: the harness started the watcher at session start, so the expected refusals (switched off, no session id, already armed) print nothing."
+value = "--auto"
+
+[agent_tracker.wake_session_env]
+doc = "The variables that name the session the wake-watch belongs to, in order; the first non-empty one is the key of its wake feed."
+value = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "ANTIHALL_SESSION_ID"]
+
+[agent_tracker.wake_walk_depth]
+doc = "When no session variable is set (a Monitor's shell has none), how many parent processes the wake-watch walks up to find the process the host registered for a session."
+value = 8
+
+[agent_tracker.wake_command_agents]
+doc = "The Monitor command that re-arms the session wake-watch (the exact line the re-arm reminder gives)."
+value = "~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch --auto 2>&1"
+
+[agent_tracker.wake_timeout_ms]
+doc = "The timeout_ms the re-arm reminder asks for (30 minutes, the longest a Monitor lives)."
+value = 1800000
+
+[agent_tracker.wake_command]
+doc = "The Monitor command that arms the wake-watch of a DevSwarm workspace: the same merged watcher as agent_tracker.wake_command_agents (one process streams the agent wake rows and the mesh wake rows; `devswarm wake-watch` is a deprecated alias of it). It names the stable engine path and no plugin root: the engine finds the plugin itself, and a root pinned to one cached version goes stale at the next update."
+value = "exec \"$HOME/.anti-hall/ah-engine/bin/ah-engine\" agents wake-watch --auto"
+
+[agent_tracker.primary_prefix]
+doc = "The id prefix of a DevSwarm Primary's descriptor. A Primary with no live child is not armed by the DevSwarm wake-watch (its idle-skip), so the tracker does not tell it to; its own wake path is the session wake-watch."
+value = "primary-"
+
+[agent_tracker.wake_poll_ms]
+doc = "How often the wake-watch looks at its session's wake feed (a size check of one file), in milliseconds. A quiet session costs no tokens."
+value = 1000
+unit = "ms"
+
+[agent_tracker.wake_stamp_ms]
+doc = "How often the wake-watch renews its armed stamp, in milliseconds; the stamp counts as live for limits.stale_lock_ms."
+value = 30000
+unit = "ms"
+
+[agent_tracker.paths]
+doc = "Where the tracker reads and writes. Relative to the user home unless noted: projects (the Claude Code transcripts), base (the anti-hall directory), dir (the tracker's own directory under base), state, series, reminders (one queue file per agent or session), delivered (what the hook delivered), outbox (reminders for DevSwarm workspaces, for the mesh action layer), notices (owner notices), probe (the cached Claude Code capability probe), heartbeats (the agent heartbeat files, under base), devswarm (the DevSwarm directory, under base), subagents (sub-directory of a session directory that holds its subagent transcripts), sessions (the host's registry of live sessions, one file per process), codex (the Codex session tree: year/month/day directories of rollout files), rollout_prefix (the start of a rollout file name), tasklists (under dir: one file per session holding the named task list id its hooks saw in the list-id variable)."
+value = { projects = ".claude/projects", base = ".anti-hall", dir = "agent-tracker", state = "state.json", series = "series.ndjson", reminders = "reminders", delivered = "delivered.ndjson", outbox = "mesh-outbox.ndjson", notices = "owner-notices.ndjson", probe = "claude-probe.json", heartbeats = "agents", devswarm = "devswarm", subagents = "subagents", wake = "wake", armed_ext = ".armed", transcript_ext = ".jsonl", agent_prefix = "agent-", meta_ext = ".meta.json", queue_ext = ".ndjson", cursor_ext = ".cursor", plans = "plans", workspaces = "workspaces", names = "names", archived = "archived", locks = "locks", lock_prefix = "wake-watch-", lock_ext = ".lock", json_ext = ".json", sessions = ".claude/sessions", codex = ".codex/sessions", rollout_prefix = "rollout-", tasklists = "tasklists" }
+
+[agent_tracker.limits]
+doc = """Bounds and thresholds of one tick (milliseconds unless the name says otherwise).
+active_window_ms: a transcript untouched this long is not tracked. undelivered_ms: a flag the nudge loop owns that has had no reminder, no delivery and no open nudge for this long is delivered by the plain reminder route anyway and counted `compliance{outcome=undeliverable}` (no signal may be silenced by an exemption indefinitely). max_agents: most agents followed (newest first). first_read_bytes: how much of the end of a transcript is read the first time it is seen (its totals then count from there). read_max_bytes: most read from one transcript per tick. hung_ms: a running agent with no activity this long is hung; hung_pending_ms: the same while a tool call is still unanswered (a long build or wait is legitimate). loop_window: how many recent tool calls are compared; loop_repeats: identical calls in that window that make a loop; loop_edit_repeats: the same for edits of one file; loop_span_ms: the repeats must fall within this much time of the newest one (the same poll every few minutes is not a loop); error_window, error_repeats: the same for an identical error text. waste_window_ms: the window tokens and progress are compared over; waste_min_span_ms: the least history needed before it is judged; waste_min_tokens: tokens spent in the window below which nothing is wasted; waste_max_progress: progress units in that window at or below which the spend is waste; cache_read_pct: how much a cache-read token counts toward the spend, in percent. drift_min_events: edits and commands seen under the current step before drift is judged; drift_max_overlap_pct: the share of the step's words the recent work may share before it is drift; drift_min_step_words, drift_min_word_len: how small a step or a word is too small to judge; work_words_max: how many recent work words are kept. heartbeat_stale_ms: a running agent heartbeat older than this is stale (the Node watchdog default). monitor_min_bg: background tasks (live subagents, meaning running ones and idle ones still holding an open task, plus running background shells) a main session needs before a missing wake path is reported (default 1: with no live child or agent there is nothing to wake it for, so the re-arm line stays silent and the tick counts monitor_nag_suppressed; 0 = every live main session must have its watcher, busy or not); monitor_grace_ms: a session seen this recently is not yet reported (the harness is still starting its watcher); bg_bash_ms: how long a background shell command counts as running. confirm_ticks: ticks a signal must stay up before its first reminder. outcome_timeout_ms: a reminded signal still up after this is recorded as not recovered. fp_min_progress: progress that makes a cleared, un-reminded flag a false positive. samples_max: samples kept per agent. files_max: distinct edited files remembered per agent. series_every_ms: how often an agent's series sample is written to the telemetry store and the series file. series_retention_ms, series_max_bytes: age and size cut of the series file. day_retention: days of daily totals kept. state_max_bytes: a state file bigger than this is discarded (it is only a cache). delivered_max: delivered rows read per tick. text_cap: characters kept of a command, a step or an evidence line. claude_cli_timeout_ms: bound of one `claude` subprocess. probe_ttl_ms: how long a cached capability probe is trusted when the version did not change. cli_list_ttl_ms: how long the host's session listing (`claude agents --json`, one heavy process) is trusted before it is asked again; between listings each agent keeps the host state and gone flag of the last one, and a listing is also taken at once when a main or workspace agent appears that the last listing did not see. stale_lock_ms: a wake-watch lock older than this does not count as armed (the DevSwarm wake-watch rule). queue_keep_ms: a fully delivered queue file is removed after this. idle_open_ms: a subagent or workspace that finished its turn with a task still open and has been silent this long is idle with open work (the wake signal idle_open_task). exit_keep_ms: how long an ended background shell task stays reported by the signal watched_exit. max_codex: most Codex sessions followed (newest first, on top of max_agents). codex_days: how many of the newest day directories of the Codex tree are looked at. codex_running_ms: a Codex rollout written to this recently is running, an older one waits (Codex has no process registry to join). codex_first_line_max: most bytes read of a rollout's first line (its session metadata). rollout_stamp_len: characters of the timestamp and dash between the prefix and the session id in a rollout file name. done_keep_ms: how long a finished agent (state done) stays in the status list after its last output; live agents always show. headless_head_bytes: how much of the start of a transcript is read to find its entrypoint. pid_start_slack_ms: a registered process that started later than its session plus this is a reused pid, not that session. codex_done_after_ms: a one-shot Codex run (`codex exec`) with no output for this long is done even without a terminal record. codex_stale_after_ms: any Codex rollout with no output for this long is done (an interactive session idle that long is over). codex_tail_bytes: how much of the end of a rollout is read to find whether its last turn ended. dead_idle_ms: a subagent, teammate or session with no live process, silent this long, whose parent session is not live either, is dead (one whose transcript or project directory is gone is dead at once). owner_active_ms: a main or workspace session whose owner sent a message this recently is healthy (the token-waste signal stays down; agents.nudgeOwnerActive). drift_once_per_step: 1 = the drift reminder is sent once per declared step (a cleared and re-raised flag on the same step text is not reminded again), 0 = every raise. drift_min_hits: shared words between the step (plus its task description) and the recent work that already count as on-step. stop_resume_ms: a child once seen stopped (an answered TaskStop, a terminal notice) stays stopped after that stop leaves the launching transcript's tail window; output it writes more than this long after the stop resumes it (#972). idle_cover_ms: a teammate idle between turns covers the open task it owns only this long after its last output; idler than that it no longer counts as attended, so a task parked on an agent that went quiet reaches the no-stop and pair rules again (the tracker keeps following it up to active_window_ms)."""
+value = { active_window_ms = 21600000, task_names_max = 200, max_agents = 120, first_read_bytes = 2097152, read_max_bytes = 16777216, hung_ms = 1200000, hung_pending_ms = 2700000, loop_window = 30, ci_wait_calls = 6, loop_repeats = 5, loop_edit_repeats = 9, loop_span_ms = 600000, error_window = 12, error_repeats = 4, waste_window_ms = 1800000, waste_min_span_ms = 900000, waste_min_tokens = 600000, waste_max_progress = 0, cache_read_pct = 10, drift_min_events = 8, drift_max_overlap_pct = 8, drift_min_step_words = 3, drift_min_word_len = 4, work_words_max = 400, heartbeat_stale_ms = 1200000, monitor_min_bg = 1, monitor_grace_ms = 60000, bg_bash_ms = 1800000, confirm_ticks = 2, outcome_timeout_ms = 3600000, fp_min_progress = 1, samples_max = 120, files_max = 400, series_every_ms = 300000, series_retention_ms = 604800000, series_max_bytes = 8388608, day_retention = 14, state_max_bytes = 33554432, delivered_max = 500, text_cap = 160, claude_cli_timeout_ms = 4000, probe_ttl_ms = 86400000, cli_list_ttl_ms = 300000, stale_lock_ms = 120000, queue_keep_ms = 600000, idle_open_ms = 600000, undelivered_ms = 7200000, exit_keep_ms = 3600000, max_codex = 40, codex_days = 3, codex_running_ms = 180000, codex_first_line_max = 262144, rollout_stamp_len = 20, pid_start_slack_ms = 120000, done_keep_ms = 1800000, headless_head_bytes = 65536, codex_done_after_ms = 300000, codex_stale_after_ms = 7200000, codex_tail_bytes = 65536, dead_idle_ms = 3600000, owner_active_ms = 1800000, drift_once_per_step = 1, drift_min_hits = 1, stop_resume_ms = 60000, idle_cover_ms = 2700000 }
+
+[agent_tracker.cost_limit]
+doc = "The most agents the cost report (`telemetry summary`, key `agent_cost`) lists, most tokens first."
+value = 50
+min = 1
+max = 1000
+
+[agent_tracker.cost_outcome_units]
+doc = "What the cost report counts as an outcome when it divides an agent's tokens (input plus output): the work units the tracker keeps per agent."
+value = "commits + pushes + finished steps + passing test runs + files edited"
+
+[agent_tracker.outcome_metric]
+doc = "The counter of the outcome kinds GH #458 added (shell_file: a file the shell created or appended; check: a passing check; probe: a distinct completed live probe): its metric name, its label, and the shell_file label value (check and probe are counted under their class name)."
+value = { name = "agent_outcome_kind", label = "kind", shell_file = "shell_file" }
+
+[metric.monitor_unarmed]
+doc = "Sessions found with no live wake-watch (the re-arm signal went up), by kind (main or workspace) and reason: no_stamp (the watcher's liveness stamp is stale or missing) or workspace_lock (a DevSwarm workspace whose wake-watch lock is missing or stale)."
+value = { kind = "counter", unit = "sessions", labels = ["kind", "reason"] }
+
+[metric.agent_signal_exempt]
+doc = "Tracker signals held back by a standing exemption (#972), by signal and reason: drift/step_owned_elsewhere (the declared step is a task another tracked agent owns), idle_open_task/primary (the row is a DevSwarm Primary, which nobody re-tasks or stops)."
+value = { kind = "counter", unit = "ticks", labels = ["signal", "reason"] }
+
+[metric.agent_stop_sticky]
+doc = "Stops of child agents the tracker keeps (#972 class 1), by how: recorded (a stop was first seen and kept), held (a tick where the discovery pass called a stopped child unfinished and the kept stop overrode it), resumed (the child wrote again past limits.stop_resume_ms, so the kept stop was dropped), stale_notice (a dated stop notice the child has resumed past was not taken as a stop: a teammate resumes only by a new turn, a message to it after the stop; a subagent by a new turn or by output more than limits.stop_resume_ms after it)."
+value = { kind = "counter", unit = "decisions", labels = ["how"] }
+
+[metric.agent_report_repeat]
+doc = "A child's message to its lead that repeats a report text it already earned credit for, so it earned nothing (#972 round 2; agent_tracker.report_to.dedupe_max)."
+value = { kind = "counter", unit = "messages", labels = [] }
+
+[metric.agent_ws_coverage]
+doc = "How the tracker settled a DevSwarm session's workspace facts (#972), by how: archive_ignored (an archived twin was ignored because the descriptor has a live lock or is newer than the archive), unbound (a row no live descriptor bound this tick lost its stale workspace facts), stamp (#969: a workspace whose lock read stale was covered by the fresh stamp of the same merged watcher process)."
+value = { kind = "counter", unit = "decisions", labels = ["how"] }
+
+[metric.monitor_rearm_prompted]
+doc = "Re-arm lines queued to a session whose wake-watch was down (one per reminder; the cooldown and daily cap in agent_tracker.cooldowns bound them)."
+value = { kind = "counter", unit = "reminders", labels = [] }
+
+[metric.monitor_nag_suppressed]
+doc = "Ticks where a main session had no live wake-watch but the re-arm line was held back because the session has no live child or background task to watch (agent_tracker.limits.monitor_min_bg), by reason (no_live_child). A tick counts once per session while the condition holds."
+value = { kind = "counter", unit = "ticks", labels = ["reason"] }
+
+[metric.merged_watch_rows]
+doc = "Rows the merged wake-watch (agents wake-watch, one Monitor for both sources) printed, by source: agent (a wake row of the agent tracker) or devswarm (a mesh/DevSwarm wake line: arm notice, new mail, error)."
+value = { kind = "counter", unit = "rows", labels = ["source"] }
+
+[metric.merged_watch_failed]
+doc = "Halves of the merged wake-watch that panicked (the panic is caught, one stdout line names the half, the other half keeps running), by half."
+value = { kind = "counter", unit = "halves", labels = ["half"] }
+
+[metric.monitor_rearmed]
+doc = "Sessions whose wake-watch came back after a re-arm line was queued (the monitor_unarmed flag cleared as recovered)."
+value = { kind = "counter", unit = "sessions", labels = [] }
+
+[metric.agent_outcome_kind]
+doc = "Outcomes the agent tracker counted of the kinds GH #458 added, by kind (shell_file, check, probe): soft outcomes: they never reset the burn or waste counts, they may only hold off the pause (burn.soft_hold)."
+value = { kind = "counter", unit = "outcomes", labels = ["kind"] }
+
+[agent_tracker.weights]
+doc = "Progress units each kind of work is worth: commit (a successful git commit), step (a plan or task step completed), test (a test run that passed), file (a file edited for the first time), push (a successful git push), build (a compile or check that finished), merge (a successful pull-request merge), deploy (a successful deploy command), agent_result (a subagent's result returned to the session that launched it: a foreground launch's result or a completed task-notification), report_file (a new file written under a report path, patterns.report_path, instead of the plain file weight). shell_file (a file a shell command created or appended for the first time, patterns.shell_write; PR #472: a hard outcome), check (a check command that passed, patterns.check; PR #472: a hard outcome). A live probe and a shell write to a file already written are soft outcomes (GH #458): no progress units, they may only hold off the pause within a burn episode (burn.soft_hold). A commit, a push or a finished build also restarts the waste window (agent_waste.toml). report: a child's successful message to its lead (agent_tracker.report_to), #972."
+value = { commit = 10, step = 5, test = 2, file = 1, push = 3, build = 3, merge = 10, deploy = 10, agent_result = 4, report_file = 3, shell_file = 1, check = 2, report = 4 }
+
+[agent_tracker.cooldowns]
+doc = "Per signal: cooldown_ms (least time between two reminders of the same signal about the same agent), max_per_day (reminders of that signal about that agent per day (UTC), 0 = no cap), once (optional: one reminder per spell the signal stays up, so an unchanged state never repeats), confirm_ticks (optional: ticks the signal must stay up before its first reminder; the limit of the same name when absent). monitor_unarmed uses only a 25-minute cooldown: recovery between ticks must not silence a later expiry."
+value = { hung = { cooldown_ms = 1800000, max_per_day = 6 }, looping = { cooldown_ms = 1800000, max_per_day = 4 }, token_waste = { cooldown_ms = 3600000, max_per_day = 3 }, agent_waste = { cooldown_ms = 1800000, max_per_day = 4 }, burn_soft = { cooldown_ms = 1800000, max_per_day = 4, confirm_ticks = 1 }, burn_hard = { cooldown_ms = 900000, max_per_day = 6, confirm_ticks = 1 }, drift = { cooldown_ms = 3600000, max_per_day = 3 }, heartbeat_stale = { cooldown_ms = 1800000, max_per_day = 6 }, monitor_unarmed = { cooldown_ms = 1500000, max_per_day = 0 }, monitor_off = { cooldown_ms = 86400000, max_per_day = 1, once = true, confirm_ticks = 1 }, idle_open_task = { cooldown_ms = 3600000, max_per_day = 6, once = true, confirm_ticks = 1 }, watched_exit = { cooldown_ms = 60000, max_per_day = 50, once = true, confirm_ticks = 1 }, no_work = { cooldown_ms = 3600000, max_per_day = 20, once = true, confirm_ticks = 1 }, stalled = { cooldown_ms = 1800000, max_per_day = 8 }, idle_no_agents = { cooldown_ms = 1800000, max_per_day = 8 }, false_claim = { cooldown_ms = 1800000, max_per_day = 8 }, underparallel = { cooldown_ms = 1800000, max_per_day = 8 }, stale_list = { cooldown_ms = 1800000, max_per_day = 8 }, untracked_request = { cooldown_ms = 1800000, max_per_day = 8 }, inprogress_waiting = { cooldown_ms = 1800000, max_per_day = 8 }, lead_waiting_on_done = { cooldown_ms = 1200000, max_per_day = 0, confirm_ticks = 2 }, hold_expired = { cooldown_ms = 1800000, max_per_day = 0, confirm_ticks = 1 }, watcher_missing = { cooldown_ms = 1200000, max_per_day = 0, confirm_ticks = 1 } }
+
+[agent_tracker.spam]
+doc = "Spam control: max_per_tick (reminders queued in one tick, all agents), max_pending (undelivered reminders queued for one agent before more are held back), max_per_delivery (reminders put in front of an agent by one hook event), max_text (characters of one reminder)."
+value = { max_per_tick = 6, max_pending = 3, max_per_delivery = 3, max_text = 700 }
+
+[agent_tracker.targets]
+doc = "The route targets a signal may name. to: whose session the reminder is for (self: the agent itself; coordinator: the session that launched it, a subagent's parent, the newest active main session for a heartbeat, the agent itself for a main session); via: how it is delivered (queue: the session's reminder queue, delivered by its hook at the next turn, and the mesh outbox for a workspace's parent; wake: the session's wake feed, which its idle wake-watch Monitor turns into a stdout line that wakes it; owner: the owner notices file, only while agents.ownerNotify is on). A new target is a row here, then named in routes."
+value = { self = { to = "self", via = "queue" }, coordinator = { to = "coordinator", via = "queue" }, wake = { to = "coordinator", via = "wake" }, self_wake = { to = "self", via = "wake" }, owner = { to = "owner", via = "owner" } }
+
+[agent_tracker.routes]
+doc = "Where each signal goes, by target name (see agent_tracker.targets). self: the agent itself (its session queue, or the mesh for a DevSwarm workspace); coordinator: the session that launched it; wake: the same session through its wake feed, so an idle coordinator is woken; owner: the owner notices file (only while agents.ownerNotify is on)."
+value = { hung = ["coordinator", "wake", "owner"], looping = ["coordinator", "wake", "owner"], token_waste = ["coordinator", "wake", "owner"], agent_waste = ["coordinator", "wake", "owner"], burn_soft = ["self", "coordinator", "wake"], burn_hard = ["self", "coordinator", "wake"], drift = ["self"], heartbeat_stale = ["coordinator", "wake"], monitor_unarmed = ["self"], monitor_off = ["self"], idle_open_task = ["coordinator", "wake"], watched_exit = ["coordinator", "wake"], no_work = ["coordinator", "wake"], stalled = ["coordinator", "wake"], idle_no_agents = ["self", "self_wake"], false_claim = ["coordinator", "wake"], underparallel = ["self", "self_wake"], stale_list = ["self", "self_wake"], untracked_request = ["self", "self_wake"], inprogress_waiting = ["self", "self_wake"], lead_waiting_on_done = ["self", "self_wake"], hold_expired = ["self", "self_wake"], watcher_missing = ["self", "coordinator"] }
+
+[agent_tracker.signals]
+doc = "The signals the tick evaluates, in order. A name not listed here is never raised."
+value = ["hung", "looping", "token_waste", "agent_waste", "burn_soft", "burn_hard", "drift", "heartbeat_stale", "monitor_unarmed", "monitor_off", "idle_open_task", "watched_exit", "no_work", "stalled", "idle_no_agents", "false_claim", "underparallel", "stale_list", "untracked_request", "inprogress_waiting", "lead_waiting_on_done", "hold_expired", "watcher_missing"]
+
+[agent_tracker.kinds]
+doc = "The names of the kinds of agent the tracker follows: main (a Claude Code session), subagent (a subagent or background task of a session), teammate (an in-process teammate of an agent team: a subagent transcript whose meta names it one), codex (a Codex CLI session, from its rollout file), workspace (a DevSwarm workspace's session), heartbeat (an agent known only by its heartbeat file)."
+value = { main = "main", subagent = "subagent", teammate = "teammate", codex = "codex", workspace = "workspace", heartbeat = "heartbeat" }
+
+[agent_tracker.registry]
+doc = "The host's registry of live sessions (agent_tracker.paths.sessions: one JSON file per running process, removed when it exits) as a liveness source: a session whose process is alive is running or waiting, never done, however old its transcript. Fields: pid, session (the session id), cwd, started (ms), status, name. busy / waiting / blocked: the status words (the same words as claude_cli's, plus the registry's own: shell = a shell command is running). A status in none of the lists decides nothing and the transcript does."
+value = { pid = "pid", session = "sessionId", cwd = "cwd", started = "startedAt", status = "status", name = "name", busy = ["busy", "shell"], waiting = ["idle", "waiting"], blocked = ["blocked"] }
+
+[agent_tracker.meta]
+doc = "Field names of a subagent's meta file (the host's format). task_kind and teammate: a subagent whose task_kind field equals teammate is an in-process teammate of an agent team; name: its team name for it; description: the task description the launcher gave it (a stop of the teammate is answered with this text); team: the team; finished: true once the host recorded the agent as finished; tool_use_id: the tool call id of the launch that started it (the spawn cap releases that launch's reservation when the child shows)."
+value = { task_kind = "taskKind", teammate = "in_process_teammate", name = "name", description = "description", team = "teamName", finished = "finished", tool_use_id = "toolUseId" }
+
+[agent_tracker.roster]
+doc = "The host's team roster as a liveness source for teammates: <dir>/<team>/<file> lists the members of an agent team (field `members`, each with a `name`); the host removes a teammate when it is stopped or finishes, but writes nothing into the teammate's own transcript, which reads running for as long as it is tracked. A teammate whose meta file names a team and whose name is missing from that team's readable roster, or is listed with a `joined` time later than the agent's start plus rejoin_slack_ms (the name belongs to a newer spawn), is finished. grace_ms: how long a teammate must have been followed before its absence counts (the roster is written at spawn, but a tick may read it between the two writes). A roster that is missing or unreadable decides nothing."
+value = { dir = ".claude/teams", file = "config.json", members = "members", name = "name", joined = "joinedAt", grace_ms = 120000, rejoin_slack_ms = 120000 }
+
+[agent_tracker.codex]
+doc = "Field names of a Codex rollout file (Codex's format): its first line is a session_meta record whose payload carries the session id, the working directory and the originator (exec_originators: the originators of one-shot runs, which end for good when a turn ends). A turn is marked in the file by a record of one of start_types or terminal_types (marker: how such a type appears in a record, {} = the type); the last mark in the tail decides whether the turn ended."
+value = { type_key = "type", meta_type = "session_meta", payload = "payload", id = "id", cwd = "cwd", originator = "originator", exec_originators = ["codex_exec"], marker = "\"type\":\"{}\"", start_types = ["task_started"], terminal_types = ["task_complete", "turn_aborted"] }
+
+[agent_tracker.headless]
+doc = "Headless one-shot runs (a plugin's `claude -p` judge calls, SDK runs) are not agents: they are never tracked, listed or counted. A transcript is headless when its first lines carry key = one of values (the host's entrypoint field: sdk-cli), or when its project directory name contains one of dir_contains (directories only such runs write to)."
+value = { key = "entrypoint", values = ["sdk-cli"], dir_contains = ["double-shot-latte"] }
+
+[agent_tracker.counts]
+doc = "Names of the summary counts in the status JSON. Live = not done. sessions: main and workspace sessions (matches the claude processes in `ps`), subagents, teammates, codex; headless: one-shot runs left out; done_hidden: finished agents older than limits.done_keep_ms left out of the list."
+value = { sessions = "sessions_live", subagents = "subagents_live", teammates = "teammates_live", codex = "codex_live", headless = "headless_skipped", done_hidden = "done_hidden", listed = "listed" }
+
+[agent_tracker.roles]
+doc = "The names of the derived role of a session in the status JSON: primary (it coordinates at least one other agent) and solo (it does not)."
+value = { primary = "primary", solo = "solo" }
+
+[agent_tracker.guard_live_states]
+doc = "Tracker states that prove a task owner or spawn-ceiling row is live, when its backing transcript is readable and fresh. Finished, dead and stale rows never count as live."
+value = ["running", "waiting"]
+
+[agent_tracker.guard_inactive_states]
+doc = "Tracker states that conclusively exclude a retained row from live guard counts; absent or unreadable evidence remains unknown."
+value = ["done", "dead", "stale"]
+
+[agent_tracker.guard_job_kind]
+doc = "Kind of a background shell job exposed to task coverage from the tracker's unfinished bg_ids; jobs expire using the existing limits.bg_bash_ms."
+value = "shell"
+
+[agent_tracker.states]
+doc = "The names of an agent's states: running, waiting (finished its turn with no tool call open, or the host says it waits for input; a host \"busy\" over an ended turn is a background shell, not work), done (a subagent that finished), stale (running but its heartbeat or transcript went quiet past the active window), dead (no live process and its project directory or transcript is gone, or silent past limits.dead_idle_ms with no live parent: out of the live list, its flags cleared, nothing deleted)."
+value = { running = "running", waiting = "waiting", done = "done", stale = "stale", dead = "dead" }
+
+[agent_tracker.channels]
+doc = "The names of the delivery channels, as they appear in telemetry and the status table."
+value = { self = "self", coordinator = "coordinator", owner = "owner", session = "session", mesh = "mesh", owner_file = "owner", wake = "wake" }
+
+[agent_tracker.transcript]
+doc = "Field and value names of the Claude Code transcript lines the tracker reads (the host's own format)."
+value = { type_key = "type", assistant = "assistant", user = "user", message = "message", content = "content", usage = "usage", id = "id", stop_reason = "stop_reason", end_turn = "end_turn", ts = "timestamp", cwd = "cwd", session = "sessionId", tool_use = "tool_use", tool_result = "tool_result", text = "text", name = "name", input = "input", tool_use_id = "tool_use_id", is_error = "is_error", in_tok = "input_tokens", out_tok = "output_tokens", cr_tok = "cache_read_input_tokens", cw_tok = "cache_creation_input_tokens", command = "command", file_path = "file_path", pattern = "pattern", path = "path", background = "run_in_background", persistent = "persistent", delay = "delaySeconds", recurring = "recurring", todos = "todos", status = "status", completed = "completed", in_progress = "in_progress", active_form = "activeForm", subject = "subject", content_key = "content", task_status = "status", task_id = "taskId", description = "description", sidechain = "isSidechain", meta = "isMeta", origin = "origin", origin_kind = "kind", tool_result_top = "toolUseResult" }
+
+[agent_tracker.tools]
+doc = "Tool names by role: edit (change a file), shell (run a command), agent (launch a subagent), todo (a task list rewrite), task_create (a new task-list item), task_update (a single task update), task_read (a read of the list: neither work nor a list update for the compliance signals), monitor / cron / wakeup (arm a wake path), read (look at a file or search: their targets count as recent work for the drift check, a read of the step's files is on-step), report (a message tool: a child's successful message to a recipient agent_tracker.report_to names is a delivered report, weight report, #972)."
+value = { edit = ["Edit", "Write", "MultiEdit", "NotebookEdit"], shell = ["Bash"], agent = ["Agent", "Task"], todo = ["TodoWrite"], task_create = ["TaskCreate"], task_update = ["TaskUpdate"], task_read = ["TaskList", "TaskGet"], monitor = ["Monitor"], cron = ["CronCreate"], wakeup = ["ScheduleWakeup"], read = ["Read", "Grep", "Glob"], report = ["SendMessage"] }
+
+[agent_tracker.report_to]
+doc = "Who a child's message must be addressed to for it to count as a delivered report (an outcome, weight report; #972 class 3): the input field that names the recipient, the recipient names of a lead (compared case-insensitively), and the input field of the message text with the fewest characters a report carries (a shorter ping, \"still working\", is no outcome). A message to a peer is not a report. dedupe_max: how many report texts (whitespace collapsed, hashed) a child keeps; a text it already earned credit for earns nothing again (a repeated status would reset the runtime and waste clocks; counted agent_report_repeat)."
+value = { field = "to", names = ["main", "team-lead", "lead", "primary"], body_field = "message", min_chars = 80, dedupe_max = 50 }
+
+[agent_tracker.ran_delims]
+doc = "Which shell delimiters (the engine shell splitter's) let a successful call prove that a merge or deploy segment ran and succeeded, so it earns shipping credit (#972 round 2): every delimiter before the segment must be one of before (each runs the next segment; never `||`, which may skip it) and every one after it one of after (each needs it to succeed, so the call's success implies its own). `true || gh pr merge 42`, `gh pr merge 42 ; true` and `gh pr merge 42 | tee x` earn nothing."
+value = { before = ["&&", ";", "\n"], after = ["&&"] }
+
+[agent_tracker.snooze_holds]
+doc = "The tracker reminders a parent's snooze of a child (`agents nudge <child> snooze`) holds while it runs (#972 class 1): the nag signals about a child. Safety and informational rows (burn_soft, burn_hard, watched_exit, no_work) are not held."
+value = ["hung", "looping", "token_waste", "agent_waste", "drift", "heartbeat_stale", "idle_open_task", "stalled", "false_claim"]
+
+[agent_tracker.wake]
+doc = "How long each kind of wake path keeps the session reachable, in milliseconds: monitor (a Monitor without persistent: true, which ends at its own cap), persistent (a persistent Monitor), cron (a CronCreate job), wakeup_slack (added to a ScheduleWakeup's own delay)."
+value = { monitor = 1800000, persistent = 86400000, cron = 604800000, wakeup_slack = 300000 }
+
+[agent_tracker.patterns]
+doc = "Regular expressions (Rust syntax, case-insensitive) over a shell command: commit (a git commit), push (a git push, counted by the cost report); commit, push, check and probe are matched per top-level segment of the engine shell splitter with quoted strings blanked and anchored at the program run, so `rg 'git commit' src` is no commit (PR #472 round 4), guard_fire (a tool result that carries an anti-hall guard block heading, counted by the cost report), test (a test run), test_pass (output that says tests passed), test_fail (output that says they failed; the bare FAILED is matched case-sensitively, so the `0 failed` of a passing cargo run is no failure), task_created (the result of a task-list create: captures the new task id), bg_started (the result of a background shell command: captures the task id whose end notice is awaited), ci_wait (a command that checks or watches CI), merge (a pull-request merge, counted as an outcome), deploy (a deploy command, counted as an outcome), build (a compile or check: cargo build, check, clippy, or an npm/go/make/flutter build), build_pass (output that shows it finished), build_fail (output that shows it failed), report_path (a file path that is a report: written under a scratchpad, reports or findings directory), check (a lint, format or type check whose success is an outcome), probe (a live probe of a device or service: its completed result is an outcome); check and probe are anchored at the program run (argv[0] after environment assignments and the lockf/nice/timeout/env/time wrappers) and, like shell_write, tested on the command with quoted strings blanked (burn.quoted_re), so `printf 'git diff --check'` is no check, shell_write (a file a shell command creates or appends: a redirect, tee, a download's output option; the first group that matched is the path), shell_write_skip (a written path that is no file of the agent: a device), owner_skip (the start of a user line that is not the owner talking: a task notice, a reminder block, a command echo, Orca mail headed `──── From: `)."
+value = { commit = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*commit\\b", push = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*git\\s+(-[Cc]\\s+\\S+\\s+)*push\\b", build = "\\b(cargo\\s+(build|check|clippy)|go\\s+build|flutter\\s+build|make\\s+build|npm\\s+run\\s+build)\\b", build_pass = "\\b(Finished|Compiling|Built target|build succeeded|Built)\\b", build_fail = "(error(\\[E\\d+\\])?:|could not compile|FAILED|build failed)", guard_fire = "⛔ anti-hall · [a-z0-9-]+:", test = "\\b(cargo\\s+(test|nextest)|npm\\s+(run\\s+)?test|node\\s+--test|pytest|go\\s+test|flutter\\s+test|jest|vitest|make\\s+test)\\b", test_pass = "(\\btest result: ok\\b|\\b[0-9]+ passed\\b|\\bpass(ed)?\\b\\s*[0-9]+|\\ball tests passed\\b|^ok\\b)", task_created = "Task\\s*#?([A-Za-z0-9_-]+)\\s+created", bg_started = "running in background with ID:\\s*([A-Za-z0-9_-]+)", test_fail = "((?-i:\\bFAILED\\b)|\\b[1-9][0-9]* failed\\b|\\btest result: FAILED\\b|\\bfail\\s+[1-9])", ci_wait = "\\bgh\\s+(run\\s+(watch|view|list)|pr\\s+(checks|view|status)|api\\s+\\S*(check-runs|actions/runs))\\b", merge = "(?:^\\s*|[;&|(]\\s*)(?:[A-Za-z_]\\w*=\\S*\\s+)*(?:(?:lockf(?:\\s+-t\\s+\\d+)?\\s+\\S+|nice(?:\\s+-n\\s+-?\\d+)?|timeout\\s+\\S+|env|time)\\s+)*gh\\s+pr\\s+merge\\b|(?:^|[;&|(]\\s*)(?:hivecontrol|devswarm)\\s+workspace\\s+merge-into-source\\b", deploy = "(?:^|[;&|(]\\s*)(?:(?:bash|sh|python3?|node)\\s+)?(?:\\S*/)?(?:[\\w.-]*deploy[\\w.-]*|firebase\\s+deploy|npm\\s+run\\s+deploy\\S*|gcloud\\s+\\S+(?:\\s+\\S+)?\\s+deploy|vercel\\s+deploy)" , codex_job = '\btask-[A-Za-z0-9][A-Za-z0-9_-]*\b', report_path = "(?:^|/)(?:scratchpad|reports?|findings)/", check = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:cargo\s+fmt\b[^;&|]*--check|npm\s+run\s+(?:lint|typecheck|check)\b|npx\s+(?:eslint|tsc)\b|eslint\b|tsc\b|ruff\b|mypy\b|shellcheck\b|(?:\S*/)?ah-regen\b[^;&|]*--check|git\s+diff\b[^;&|]*--check|node\s+--check\b)''', probe = '''(?:^|[;&|(]\s*)(?:[A-Za-z_]\w*=\S*\s+)*(?:(?:lockf(?:\s+-t\s+\d+)?\s+\S+|nice(?:\s+-n\s+-?\d+)?|timeout\s+\S+|env|time)\s+)*(?:curl|wget|https?|nc|ssh|websocat|mosquitto_(?:pub|sub)|grpcurl|adb|ping)\s''', shell_write = '''(?:^|[^<>=-])\d?>>?\s*([^\s\x22\x27&;|<>()][^\s\x22\x27;|<>()]*)|\btee\s+(?:-a\s+)?([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)|\b(?:curl|wget)\b[^;&|]*\s(?:-o|-O|--output)\s+([^\s\x22\x27&;|<>()-][^\s\x22\x27;|<>()]*)''', shell_write_skip = '''^/dev/|^&''', owner_skip = "^\\s*(?:<(?:task-notification|system-reminder|local-command|user-prompt-submit-hook|cross-session-message)|─{2,}\\s*From:\\s)" }
+
+[agent_tracker.words]
+doc = "Words left out when a step is compared with the work done (drift), as one list; the split characters that cut a path or command into words."
+value = { hb_final = ["done", "error", "failed", "finished", "complete", "completed", "ok", "stopped"], stop = ["the", "and", "for", "with", "that", "this", "from", "into", "then", "add", "make", "use", "fix", "update", "implement", "write", "create", "build", "run", "check", "test", "tests", "step", "task", "work", "files", "file", "code", "when", "also", "each", "all", "new", "any"], split = "/\\._-:;,()[]{}<>=\"'`|&$#@!?*+~ \t\n" }
+
+[agent_tracker.claude_cli]
+doc = "The Claude Code CLI as a data source, used only where it beats parsing a transcript. bin: the program name (the environment variable named by env.claude_bin overrides it); version_args: how its version is read; agents_args: the JSON listing of background and interactive sessions (verified: no human-formatted output is ever parsed); verified: the Claude Code version each source was last verified on (a different version re-probes the source before it is trusted, and a failed probe falls back to the transcripts); busy / waiting / blocked / failed: the status words the listing uses; fields: the listing's field names."
+value = { bin = "claude", version_args = ["--version"], agents_args = ["agents", "--json"], verified = { agents_json = "2.1.295", version_text = "2.1.295" }, busy = ["busy"], waiting = ["waiting", "idle"], blocked = ["blocked"], failed = ["failed"], id = "sessionId", status = "status", state = "state", kind = "kind", pid = "pid", name = "name", cwd = "cwd" }
+
+[agent_tracker.devswarm_fields]
+doc = "Field names of the DevSwarm descriptor, plan, wake-watch lock and workspace name-cache files the tracker reads (the DevSwarm format); title is the field of the name cache that holds a workspace's display title."
+value = { id = "id", session = "sessionId", worktree = "worktreePath", title = "name", steps = "steps", step_status = "status", step_text = "text", step_done = "done", step_doing = "doing", step_blocked = "blocked", step_ts = "ts", lock_ts = "ts", lock_pid = "pid", hb_ts = "ts", hb_status = "status", hb_step = "step", hb_id = "id", hb_running = "running" }
+
+[agent_tracker.fmt]
+doc = "Layout of the status table: columns (the header words, in order), the separator between columns, and the word for an absent value. ago_units: the suffixes used for seconds, minutes, hours and days in an age. count_steps / count_units: the divisors and suffixes of a token count in a message (995687 reads 995k, 1500000 reads 1.5M). count_decimal_below_tenths: a count below this many tenths of its unit shows one decimal (1.5M), at or above it whole units (12M)."
+value = { columns = ["AGENT", "KIND", "STATE", "TOK_IN", "TOK_OUT", "CACHE", "TOOLS", "PROGRESS", "LAST_OUTPUT", "WASTE", "FLAGS"], sep = "  ", none = "-", ago_units = ["s", "m", "h", "d"], count_steps = [1, 1000, 1000000], count_units = ["", "k", "M"], flags_sep = ",", name_max = 28, unit_ms = [1000, 60000, 3600000, 86400000], day_ms = 86400000, ms_per_s = 1000, pct = 100, count_decimal_below_tenths = 100 }
+
+[msg.agent_hung]
+doc = "Advisory: an agent has produced no output for too long. Placeholders: {agent}, {kind}, {idle}, {tool}."
+value = "agent tracker: {kind} {agent} has produced no output for {idle} while still running (last activity: {tool}). Check on it, nudge it or stop it yourself; the tracker never stops an agent."
+
+[msg.agent_looping]
+doc = "Advisory: an agent repeats the same call. Placeholders: {agent}, {kind}, {count}, {what}."
+value = "agent tracker: {kind} {agent} has repeated the same step {count} times ({what}). It looks stuck in a loop; give it a different approach or take it over."
+
+[msg.agent_token_waste]
+doc = "Advisory: an agent spends tokens with no progress. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing test or new file. Check that it is on a useful path."
+
+[msg.agent_drift]
+doc = "Correction reminder: recent work does not match the declared step. Placeholders: {agent}, {step}, {overlap}."
+value = "agent tracker: your recent work does not match your declared step \"{step}\" (about {overlap}% of its words appear in what you edited or ran). Return to that step, or update the plan if the step changed."
+
+[msg.agent_heartbeat_stale]
+doc = "Reminder: a heartbeat file went stale. Placeholders: {agent}, {age}, {step}."
+value = "agent tracker: agent {agent} has not updated its heartbeat for {age} (its last step: {step}). It may be hung or finished without saying so."
+
+[msg.agent_monitor_unarmed]
+doc = "Reminder to re-arm the session wake-watch (generic sessions), one short line. Placeholders: {command}, {timeout}. At most once per configured cooldown, including after recovery and a later expiry; a live plugin-owned or model-owned agent watcher suppresses the reminder."
+value = "agent tracker: no live wake-watch covers this session. Only re-arm while uncovered: call `Monitor` with command `{command}` and timeout_ms {timeout}. Keep the plugin watcher live; `CronCreate` stays the fallback."
+
+[msg.agent_monitor_off]
+doc = "One-time notice that the wake watcher is switched off (agents.wakeWatch=false for a main session, devswarm.wakeWatch=false for a DevSwarm workspace), so the session is never told to re-arm it. Placeholders: setting."
+value = "agent tracker: wake watcher switched off: {setting}=false. No wake-watch Monitor is armed or re-armed for this session; set it true to turn it back on."
+
+[msg.agent_monitor_unarmed_devswarm]
+doc = "Reminder to arm the wake-watch (DevSwarm workspaces). Placeholders: {command}, {timeout} (agent_tracker.wake_timeout_ms)."
+value = "agent tracker: no live wake-watch covers this workspace (its lock is missing, stale or its process is gone). Re-arm it now: call `Monitor` with command `{command}` and timeout_ms {timeout} (without it the Monitor expires after the 5-minute default; add persistent: true if your Monitor tool supports it). The cron tick stays your fallback wake path."
+
+[msg.agent_idle_open_task]
+doc = "Wake advisory: an agent finished its turn with a task open and went quiet. Placeholders: {agent}, {kind}, {idle}, {task}."
+value = "agent tracker: {kind} {agent} has been idle for {idle} with its task still open ({task}). Re-task it (SendMessage) or stop it; the tracker never does either."
+
+[agent_tracker.stall_sw]
+doc = "Stall nudge on/off (#518)."
+value = { section = "nudges", key = "stall", env = "ANTIHALL_NUDGES_STALL", aliases = [], option = "", default = true }
+
+[agent_tracker.idle_wake_sw]
+doc = "Idle wake on/off (#515)."
+value = { section = "nudges", key = "idleWake", env = "ANTIHALL_NUDGES_IDLE_WAKE", aliases = [], option = "", default = true }
+
+[agent_tracker.parallel_sw]
+doc = "Parallel nudge on/off (#517)."
+value = { section = "nudges", key = "parallel", env = "ANTIHALL_NUDGES_PARALLEL", aliases = [], option = "", default = true }
+
+[agent_tracker.compliance_sw]
+doc = "Task-list compliance signals on/off (GH #958): stale_list, untracked_request, inprogress_waiting."
+value = { section = "nudges", key = "compliance", env = "ANTIHALL_NUDGES_COMPLIANCE", aliases = [], option = "", default = true }
+
+[msg.agent_stalled]
+doc = "Reminder of the stalled signal (GH #518): a running agent with no observable change, or the same progress line and no outcome, for nudges.stall_limits. Placeholders: {kind}, {agent}, {what} (nudges.stall_words), {idle}, {age} (since first seen), {lines} (its last distinct progress lines)."
+value = "agent tracker: {kind} {agent} is STALLED: {what} for {idle} (running {age}). Last progress: {lines}. Message it, stop it, or re-dispatch it with a narrower brief."
+
+[msg.agent_idle_no_agents]
+doc = "Wake row of the idle_no_agents signal (GH #515): open unblocked unassigned tasks and no agent running for nudges.idle_wake.idle_ms. Placeholders: {n}, {idle}, {tasks}."
+value = "agent tracker: {n} open unblocked task(s) and no agent running for {idle}: {tasks}. Dispatch them now, or close the ones that are done."
+
+[msg.agent_false_claim]
+doc = "Wake row of the false_claim signal (GH #515): an idle teammate's last message claims running work (nudges.idle_wake_claims) but no tool call, background task or output followed for nudges.idle_wake.claim_ms. Placeholders: {agent}, {idle}, {line}."
+value = "agent tracker: teammate {agent} claims running work but nothing is running (no call in flight, no background task, no output for {idle}). Its last line: {line}. Ask it for proof or re-dispatch the work."
+
+[msg.agent_underparallel]
+doc = "Reminder of the underparallel signal (GH #517): open items (unassigned tasks, gap lines of the last reply not in the task list) while fewer agents than the cap run. Placeholders: {n}, {items}, {running}, {cap}."
+value = "agent tracker: Do now: {n} dispatchable item(s) ({items}) and only {running} agent(s) running (cap {cap}). Write the split, then launch every independent piece in parallel, in one message. A step that waits on another (review, push) or shares its files or a build lock: keep it as a task with blockedBy. A small job stays whole."
+
+[agent_tracker.no_work]
+doc = "The no_work signal requires a valid transcript scanned from its start through its current end. Partial, truncated or unread scans are unknown and never notify. Rescue wrappers (agent type or Codex job id in a result) are excluded because their work happens elsewhere. max_tools controls the threshold."
+value = { max_tools = 0, agent_type_fields = ["agentType", "subagent_type", "agent_type"], rescue_type = "codex:codex-rescue", result_field = "toolUseResult", result_agent_field = "agentId" }
+
+[msg.agent_no_work]
+doc = "Advisory to the coordinator: a subagent ended without doing anything. Placeholders: {agent}, {kind}, {tools}."
+value = "agent tracker: {kind} {agent} finished with {tools} tool uses: it did no work, so its report is not a result. Do not count it as done; re-brief it or do the step yourself."
+
+[msg.agent_watched_exit]
+doc = "Wake advisory: a background shell task an agent started has ended. Placeholders: {agent}, {kind}, {count}, {task}."
+value = "agent tracker: {count} background task(s) of {kind} {agent} ended (last: {task}). Read its output and act on the result."
+
+[agent_tracker.live_plan]
+doc = "The live facts of a DevSwarm workspace's work that the roster shows beside its plan (the plan is the workspace's own `heartbeat --step` report and goes stale). dir: the folder under the tracker's directory holding one file per workspace (task-list completions, commits, pushes, merges and deploys, when it last shipped); stale_ms: how far after the plan's last report a commit, push, merge or deploy must be before the roster says the plan is behind."
+value = { dir = "live-plan", stale_ms = 300000 }
+
+[agent_tracker.native_wake]
+doc = "The native wake of an idle DevSwarm workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. The two steps are the harness ops native_wake_op_info and native_wake_op_wake (their argv is the harness file's)."
+value = { idle_ms = 120000, cooldown_ms = 300000, text_cap = 200, dir = "native-wake" }
+
+[agent_tracker.native_wake_op_info]
+doc = "The harness op that reads the workspace record (its branch) before a native wake (T-119 #1106; argv in engine/defaults/harness/<name>.toml)."
+value = "workspace.info"
+
+[agent_tracker.native_wake_op_wake]
+doc = "The harness op that queues the wake prompt in an idle workspace (DevSwarm: `workspace reactivate-child <branch> <prompt>`)."
+value = "workspace.wake"
+
+[agent_tracker.native_wake_branch_field]
+doc = "The uniform workspace-record field (plan §4) the wake reads from the `workspace.info` answer; the harness file's [record] maps the host's own field onto it."
+value = "branch"
+
+[agent_tracker.native_wake_skip_primary]
+doc = "The `reason` label of native_wake_skipped for a Primary seat: it is the parent session, not a hivecontrol workspace, so there is no workspace to reactivate and `workspace info` would only answer \"Workspace not found for branch\" (#900)."
+value = "primary-seat"
+
+[metric.native_wake_skipped]
+doc = "Native wakes not attempted because the target cannot be woken that way (#900), by reason (primary-seat: a send to a Primary seat). Each one is a hivecontrol call and a misleading nativeWake error that no longer happens."
+value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[metric.native_wake_fallback]
+doc = "Failed native chat wakes left to the existing mesh watcher or session reminder, grouped by lookup or send failure."
+value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
+[agent_tracker.wake_prefix]
+doc = "The first words of the prompt `workspace reactivate-child` queues. DevSwarm stores that prompt as a direct mesh row from the parent, so the engine recognises a wake row by this prefix and never counts it as mail: not in a workspace's unread count, not in the direct total the wake-watch edge-triggers on. The wake prompt is built from it (`msg.native_wake_prompt`)."
+value = "anti-hall wake:"
+
+[msg.native_wake_prompt]
+doc = "The prompt `workspace reactivate-child` queues for an idle workspace; it only sends the workspace to its mesh inbox. Placeholders: {prefix} (agent_tracker.wake_prefix), {id} (the workspace), {text} (a short preview, may be empty)."
+value = "{prefix} a mesh message is waiting for workspace {id}. Run `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox pull {id}` then `~/.anti-hall/ah-engine/bin/ah-engine mesh inbox read {id}` and act on it. {text}"
+
+[msg.agent_wake_line]
+doc = "The stdout line the wake-watch prints for one wake row; this is what the host delivers to the idle session. Placeholder: {text}."
+value = "[agent-wake] {text}"
+
+[agent_tracker.wake_coalesce_setting]
+doc = "Wake rows merge into one line per window. Setting agents.wakeCoalesceSeconds (seconds, default 20, 0 = off: every wake row prints at once): wake rows that arrive within this window of the first unprinted one are printed as ONE line that counts rows per agent (msg.agent_wake_merged), so a burst of completions costs one host notification instead of one each. A single row in the window prints unchanged, up to the window late. The rows are also in the coordinator's reminder queue, so nothing is lost by merging the line."
+value = { type = "number", section = "agents", key = "wakeCoalesceSeconds", env = "ANTIHALL_AGENT_WAKE_COALESCE_SECONDS", option = "", min = 0, max = 600, default = 20 }
+
+[msg.agent_wake_merged]
+doc = "The one stdout line the wake-watch prints for several wake rows coalesced in a window. Placeholders: {n} (rows), {secs} (span from the first to the last row, rounded up), {items} (msg.agent_wake_merged_item per agent, joined by agent_tracker.wake_merge.item_sep)."
+value = "[agent-wake] {n} wake rows in {secs}s: {items}. Full texts arrive with your reminders."
+
+[msg.agent_wake_merged_item]
+doc = "One agent of a coalesced wake line. Placeholders: {agent}, {n} (its rows), {signals} (its distinct signals joined by agent_tracker.wake_merge.signal_sep)."
+value = "{agent} x{n} ({signals})"
+
+[agent_tracker.wake_merge]
+doc = "Separators of a coalesced wake line: item_sep between agents, signal_sep between one agent's signals."
+value = { item_sep = "; ", signal_sep = ", " }
+
+[msg.agent_wake_refused]
+doc = "Printed by a wake-watch started by hand (not --auto) that declines to arm. Placeholder: {reason}."
+value = "[agent-wake] not armed: {reason}"
+
+[msg.agent_wake_reason_off]
+doc = "Why the wake-watch did not arm: a switch is off (agents.tracker or agents.wakeWatch)."
+value = "switched off (agents.tracker / agents.wakeWatch)"
+
+[msg.agent_wake_reason_no_session]
+doc = "Why the wake-watch did not arm: no session id in the environment."
+value = "no session id in the environment"
+
+[msg.agent_wake_reason_held]
+doc = "Why the wake-watch did not arm: another live watcher already covers this session."
+value = "another wake-watch already covers this session"
+
+[msg.agent_armed_never]
+doc = "What {armed} reads when no wake path was ever armed in the transcript window."
+value = "none seen"
+
+[msg.agent_armed_lapsed]
+doc = "What {armed} reads when the last one has lapsed; {ago} is how long ago."
+value = "the last one lapsed {ago} ago"
+
+[msg.agent_no_tool]
+doc = "What {tool} reads when the agent's last activity was not a tool call."
+value = "its own reply"
+
+[msg.agent_status_empty]
+doc = "What `agents status` prints when no agent is tracked."
+value = "no agents tracked"
+
+[msg.agent_status_totals]
+doc = "The summary line under the status table. Placeholders: {agents}, {flagged}, {signals}, {queued}, {delivered}, {suppressed}, {recovered}, {fp}, {burned}."
+value = "agents {agents}, flagged {flagged}; today: signals {signals}, reminders queued {queued}, delivered {delivered}, held back {suppressed}, recoveries {recovered}, false positives {fp}, tokens burned by flagged agents {burned}"
+
+[msg.agent_status_source]
+doc = "The status footer for the Claude Code CLI source. Placeholders: {version}, {ok}."
+value = "claude {version}: agents --json {ok}"
+
+[msg.agent_status_source_ok]
+doc = "The word for a working CLI source."
+value = "used"
+
+[msg.agent_status_source_off]
+doc = "The word for a CLI source that is unavailable or unverified on this version (the transcripts are used)."
+value = "unavailable, transcripts used"
+
+[msg.agent_usage]
+doc = "Usage line of `ah-engine agents`."
+value = "usage: ah-engine agents status [--json] | tick [--json] | wake-watch [--auto] | send <id> [...] | nudge <child> stop|msg|snooze|other ..."
+
+[msg.agent_disabled]
+doc = "What a tick prints when the tracker switch is off."
+value = "agent tracker is off (agents.tracker)"
+
+[agent_reminders.guard_name]
+doc = "The name the agent-reminders check goes by in the skip file and in messages."
+value = "agent-reminders"
+
+[agent_reminders.events]
+doc = "The hook events the agent-reminders check delivers on."
+value = ["UserPromptSubmit", "PostToolUse"]
+
+[agent_reminders.fields]
+doc = "Hook payload fields the check reads: the event name, the session id, the subagent id."
+value = { event = "hook_event_name", session = "session_id", agent = "agent_id" }
+
+[agent_reminders.key_max]
+doc = "Longest queue-file key kept (characters of the agent or session id)."
+value = 96
+
+[agent_reminders.header]
+doc = "The first line of a delivery."
+value = "anti-hall agent tracker:"
+
+[agent_tracker.tick_verb]
+doc = "The subcommand the scheduled job `agent_tick` runs."
+value = "tick"
+
+[agent_tracker.sources]
+doc = "The names of where an agent's numbers come from (process: a live process in the host's session registry; codex: a Codex rollout file), as they appear in telemetry and the status JSON."
+value = { transcript = "transcript", heartbeat = "heartbeat", process = "process", codex = "codex" }
+
+[env.claude_bin]
+doc = "Overrides the Claude Code program the agent tracker asks for its session listing (tests point it at a stand-in)."
+value = "AH_ENGINE_CLAUDE_BIN"
+
+[agent_tracker.progress_request_text]
+doc = "The reminder an agent gets when the dashboard asks it for progress."
+value = "Progress requested from the dashboard: reply with a short status (what is done, what is running, what is blocked) before you continue."
+
+[agent_tracker.stop_request_text]
+doc = "The reminder an agent gets when the dashboard asks it to stop on its own."
+value = "Stop requested from the dashboard: finish or park what you are doing, report where you stopped, and do not start new work until told."
+
+# ---- the owner's channel and the stop action for stuck agents (task #207, src/agents/escalate.rs; the nudge loop is agent_nudge.toml) ----------------------------------------------
+
+[agent_tracker.act_setting]
+doc = "Where the switch of the stuck-agent action is read from (agents.actOnStuck, default on): on, a child whose nudge was escalated to the owner and is still open past agent_tracker.escalate.act_after_ms is stopped by the means its kind allows (a one-shot Codex run: SIGTERM by the pid that holds its rollout open, re-checked; a DevSwarm workspace: the stop request of `agents send`; a subagent or teammate: a stop request to its live coordinator). Primaries are never acted on. Off, it is only escalated."
+value = { section = "agents", key = "actOnStuck", env = "ANTIHALL_AGENT_ACT_ON_STUCK", aliases = [], option = "", default = true }
+
+[agent_tracker.escalate]
+doc = "The owner's channel and the stop action for stuck agents (src/agents/escalate.rs, used by the nudge loop of agent_nudge.toml). act_after_ms: a nudge that was escalated to the owner and is still open this long after it was first sent runs the action of the child's kind (agent_tracker.act_setting), once. exempt_kinds: kinds never nudged about or acted on (a Primary may run for hours; a DevSwarm Primary's session is exempt by its descriptor prefix agent_tracker.primary_prefix). codex_hung_ms: a one-shot Codex run quiet this long with no terminal record, whose process still holds its rollout open, is hung (a nudge to the session that launched it). term_cmds: the command substrings a process must show to be signalled for a Codex row (one-shot runs only: a shared Codex server holds many sessions' rollouts and never matches)."
+value = { act_after_ms = 3600000, exempt_kinds = ["main"], codex_hung_ms = 1800000, term_cmds = ["codex exec"] }
+
+[agent_tracker.escalate_words]
+doc = "The action words the stop action writes to telemetry (field action)."
+value = { act_term = "term", act_stop_request = "stop_request", act_none = "none" }
+
+[msg.agent_act_codex]
+doc = "Appended to the escalation when a hung one-shot Codex run was sent SIGTERM. Placeholder: {pid}."
+value = " Sent SIGTERM to Codex pid {pid} (it held the session's rollout open)."
+
+[msg.agent_act_workspace]
+doc = "Appended to the escalation when a hung DevSwarm workspace was asked to stop."
+value = " Asked the workspace to stop (agents send --stop-request)."
+
+[msg.agent_act_child]
+doc = "Appended to the escalation when the live coordinator of a hung subagent or teammate was asked to stop it. Placeholder: {parent}."
+value = " Asked its coordinator {parent} to stop it."
+
+[msg.agent_act_child_request]
+doc = "The stop request queued for the coordinator of a hung subagent or teammate. Placeholders: {agent} (its id), {name}."
+value = "agent tracker: your subagent {name} ({agent}) has been hung past the action limit. Stop it now (TaskStop {agent}) and take over or re-dispatch its work."
+
+[msg.agent_act_none]
+doc = "Appended to the escalation when the action found nothing it may stop (no single pid matched, or no live coordinator)."
+value = " Nothing was stopped: no process matched by pid; stop it by hand."
+
+[agent_tracker.stop_result]
+doc = "How the tracker reads a stop of an in-process teammate in its launching session's transcript. use_type: the block type of a tool call; name / desc: the fields of the launching call that name the teammate and describe its task; result: the entry field holding a tool's structured result; kind: the field of that result naming the task type, teammate: its value for an in-process teammate; command: the field holding the task's description, which the stop's answer repeats."
+value = { use_type = "tool_use", name = "name", desc = "description", result = "toolUseResult", kind = "task_type", teammate = "in_process_teammate", command = "command" }
+
+[agent_tracker.no_work_states]
+doc = "No-work evidence states in agents status: unknown means incomplete scan, excluded a Codex-rescue wrapper, no_work a proven empty finished child, clear otherwise."
+value = { unknown = "unknown", excluded = "excluded", no_work = "no_work", clear = "clear" }
+
+[agent_tracker.owner_active_setting]
+doc = "Where the switch of the owner-active rule is read from (agents.nudgeOwnerActive, default on): on, a main or workspace session whose owner sent a message within limits.owner_active_ms is healthy, so the token-waste signal stays down for it and the agentHealth judge is told when the owner last spoke; off, only outcomes count."
+value = { section = "agents", key = "nudgeOwnerActive", env = "ANTIHALL_AGENT_NUDGE_OWNER_ACTIVE", aliases = [], option = "", default = true }
+
+[agent_tracker.owner_origins]
+doc = "The origin kinds of a user line (its origin.kind field) that are the owner talking; a user line with no origin counts when it is not a meta line, carries no tool result and does not start like patterns.owner_skip."
+value = ["human"]
+
+[agent_tracker.result_statuses]
+doc = "The task-notification statuses that mean a subagent returned a result to its launcher (counted once per task id as the agent_result weight)."
+value = ["completed"]
+
+[agent_tracker.repo_state]
+doc = "How the state of a call's repository is read (PR #472 round 5): a passing check, build or test, or a verified shell write, earns HARD credit only when that state changed since the last HARD credit there; the command text never counts. It is read only for a call that would otherwise earn HARD. git (the program), dir_flag (its run-in-directory option, followed by the call's directory), toplevel (args printing the repository's top-level directory), status (args whose output is hashed: the status with HEAD in its branch.oid line), paths (args listing the modified and untracked, non-ignored files, NUL-separated, whose content is hashed too: at most files_max files, a file over file_max_bytes by its size and modification time), ignored (args, followed by the written paths, printing those git ignores; ignored_exits: its exit statuses that mean it ran), env (NAME=value added to each run: no optional index locks, no prompt), env_remove (variables that would point git elsewhere), timeout_ms (the bound of one whole state read: every git run and the content hashing; poll_ms: how often a run is checked). git missing, failing or timing out falls back to the verified-write rule, so the breaker never wedges), tmp_prefixes and tmp_env (temp directories, and the variables naming one) and worktree_marker (the entry marking a work tree): when no repository state is readable, a write under a temp directory that is in no work tree never earns HARD, whatever directory the call ran in or cd-ed to."
+value = { git = "git", dir_flag = "-C", toplevel = ["rev-parse", "--show-toplevel"], status = ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], paths = ["--no-optional-locks", "ls-files", "-z", "--modified", "--others", "--exclude-standard"], ignored = ["check-ignore", "-z", "--"], ignored_exits = [0, 1], env = ["GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"], env_remove = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE"], timeout_ms = 2000, poll_ms = 10, file_max_bytes = 4194304, files_max = 2000, tmp_prefixes = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"], tmp_env = ["TMPDIR"], worktree_marker = ".git" }
+
+[agent_tracker.bg_success_statuses]
+doc = "The task-notification statuses that mean a background shell task ended with success (PR #472): only then does a background check or shell write earn its HARD outcome; its launch acknowledgment is at most a soft one."
+value = ["completed"]
+
+[agent_tracker.cd_follow]
+doc = "How a shell call's directory changes are followed when its relative written paths are resolved (PR #472 round 4): a segment running one of commands (cd, pushd) with exactly one literal directory (no option, no character of non_literal) and terminated by one of delims (the engine shell splitter's: the next segment runs after it) moves the directory later segments resolve their writes in; any other directory change (another delimiter, an expansion, an option, no argument, or one of unfollowed) makes later relative writes unresolvable, so they are at most SOFT outcomes."
+value = { commands = ["cd", "pushd"], unfollowed = ["popd"], delims = ["&&", ";", "\n"], non_literal = "$`~*?[{\\" }
+
+[agent_tracker.bg_delims]
+doc = "The engine shell splitter's delimiters that run the command before them in the background (PR #472): a call holding one at the top level (`npx tsc --noEmit &`) has not finished when its launching shell exits, so it is at most a SOFT outcome; a HARD one only ever comes from a completion notice (bg_success_statuses)."
+value = ["&"]
+
+[agent_tracker.write_mask]
+doc = "The sentinel around the index of a quoted string masked while a shell command's written files are found (PR #472): a character no command text holds, so a quoted redirect target keeps its real path. Empty: quoted strings are blanked and a quoted target is no file."
+value = "\u0001"
+
+[agent_tracker.wake_scope]
+doc = "Wake rows scoped to the session that owns them (switch agent_nudge.scope_setting). The telemetry class and event of a dropped row and its reason values: foreign_agent (a heartbeat whose writer is no session the tracker follows), empty_step (a stale heartbeat that names no step), foreign_pid (a lock holder that no followed session started). walk_max: most parent processes walked up from a lock holder to find its session."
+value = { class = "wake_scope", dropped = "dropped", foreign_agent = "foreign_agent", empty_step = "empty_step", foreign_pid = "foreign_pid", walk_max = 64 }
+
+[agent_reminders.monitor_signal]
+doc = "Queued signal suppressed at delivery when a live session heartbeat already covers wake-watch. Other agent events are delivered unchanged."
+value = "monitor_unarmed"
+
+[nudges.compliance_cfg]
+doc = """Task-list compliance signals (GH #958), each evidence-gated on the tracker's event stream (the tool calls and task calls of the transcript) and the session's task store. stale_calls: work tool calls (every call but a task create, update or list rewrite) with no TaskCreate/TaskUpdate while a task is open, before stale_list. untracked_calls: tool calls after an owner prompt with no TaskCreate/TaskUpdate, before untracked_request. inprogress_ms: how long a task stays in progress with no live agent (its owner not running) and no background job or Monitor, before inprogress_waiting; the clock restarts whenever any cover appears. tasks_shown: most task subjects named; joiner: between them. kinds: the session kinds the signals watch. in_progress: the status word of a task being worked. sid_chars: characters of the session id in its `session-<id>` list directory (`{sid8}` of taskstate.store_dir_names). A background job (a shell the session started and has not seen end) or an armed Monitor, cron or wakeup is cover for these signals and for idle_no_agents and underparallel."""
+value = { stale_calls = 25, untracked_calls = 15, inprogress_ms = 900000, tasks_shown = 3, joiner = ", ", kinds = ["main", "workspace"], in_progress = "in_progress", sid_chars = 8 }
+
+[nudges.lead_wait]
+doc = "Lead waiting on finished teammates (signal lead_waiting_on_done, switched with nudges.compliance): min_ms: how long a main or workspace session has been idle (turn ended, nothing running, no Monitor or background job) with finished teammates still holding work for it (an open task they own, or a result newer than its last word) before the wake row. states: the teammate states that count as finished (agent_tracker.states keys). shown: most teammate names listed; joiner: between them. order_after: reminders already sent about this lead before the text turns from advice into an order; the cooldown in agent_tracker.cooldowns bounds the spacing, so a lead that ignores it is told again every cooldown, never left silent."
+value = { min_ms = 600000, states = ["done"], shown = 4, joiner = ", ", order_after = 2 }
+
+[agent_tracker.workspace_self_wake]
+doc = "Signals about a DevSwarm workspace session itself that routed to its coordinator only (a mesh row to its parent) and are also written to the workspace's own wake feed, so the idle workspace hears them (a background task of its own ended, it idles on an open task)."
+value = ["watched_exit", "idle_open_task"]
+
+[msg.agent_lead_waiting]
+doc = "Reminder of the lead_waiting_on_done signal (advice): finished teammates hold work for an idle lead. Placeholders: {agents}, {n}, {idle}, {sent}."
+value = "agent tracker: Do now: {agents} finished and you have been idle {idle}; read their results or stop them, then continue."
+
+[msg.agent_lead_waiting_order]
+doc = "Reminder of the lead_waiting_on_done signal once earlier reminders were ignored (order). Placeholders: {agents}, {n}, {idle}, {sent}."
+value = "agent tracker: Do now, {sent} reminders unanswered: {agents} finished {idle} ago. Read their results (or TaskStop them), update or close the tasks they own, and continue the work."
+
+[nudges.hold]
+doc = "Time-bounded task holds (owner principle: no exemption lasts for ever). hold_max_ms: how long a task whose metadata.blockedOn carries a stated reason is exempt from the negligence signals; the clock starts when the engine first sees that reason on the task and restarts when the reason text changes (a confirmed blocker). After it the session gets the hold_expired reminder every cooldown (agent_tracker.cooldowns) until the blocker is cleared, changed or the task closed. order_after: reminders already sent about the same blockedOn text (counted per task, reset when the text is rewritten) before the text turns from advice into an order; each listed task carries its own count (msg.agent_hold_task_count). A reminder lists the expired holds least reminded first, then the one reminded longest ago, then the oldest hold, at most nudges.compliance_cfg.tasks_shown; they are added one by one under agent_tracker.spam.max_text, a subject that does not fit whole is shortened to the room left (at least subject_min characters, ending in subject_cut), and one that fits in neither form is skipped (the next is tried); a reminder that lists no task is not sent. A task with an empty subject is named by msg.agent_hold_task_ref; subjects are inserted as written (a {placeholder} inside one is never expanded). Only the tasks a delivered reminder lists are counted or confirmed, and only when it reached the session's own queue, wake feed or mesh row (not a fallback to a parent, the Primary or the owner). owner_notice_ms: a blocker that names the owner or a human (a word of dispatch_tier.owner_values) is confirmed with the session once; while the reason still names the owner the session hears nothing further about it (a reason that stops naming the owner is a new hold). The owner is told at most once per task per this interval, kept per task until the task closes or its blockedOn is cleared (a detour to another reason does not restart it). The owner notice is due once the task has been blocked (any blockedOn, rewrites included) for hold_max_ms in total and its current reason names the owner; it lists tasks the same way, and only the listed ones are advanced. confirm_ms (#961 confirm-once, tracker side): a task update by the session that writes the task's blocker fields (metadata.blockedOn, owner or status; the nudges.idle_wake field names) after a hold reminder named it (its blockedOn rewritten, or the same reason saved again) is the session's answer, and a write of anything else (a subject fix) is not; that hold is then silent (no hold_expired, and it still exempts idle_open_task) for this long, tied to the reason it confirmed: a later new reason that no reminder named runs the plain hold_max_ms clock (counted compliance{signal=hold_expired,outcome=suppressed:confirmed})."
+value = { hold_max_ms = 7200000, order_after = 2, owner_notice_ms = 86400000, subject_min = 12, subject_cut = "…", confirm_ms = 86400000 }
+
+[agent_tracker.compliance_signals]
+doc = "The signals whose reminders, suppressions and outcomes the compliance counter (`compliance{signal,outcome}`) records."
+value = ["stale_list", "untracked_request", "inprogress_waiting", "lead_waiting_on_done", "hold_expired", "watcher_missing"]
+
+[nudges.compliance_outcomes]
+doc = "The `outcome` label values of the compliance counter: fired (a reminder was queued), suppressed (a reminder was held; the reason follows after `reason_sep`: cooldown, cap, pending, once, tick_cap), acted_on (the flag cleared after a reminder and the session created or updated a task since it was raised), delivered_wake (the wake row was written for the session's wake Monitor), delivered_hook (the session's hook put the reminder in front of the model), not_acted (the label `false`: it cleared after a reminder with no task action: extended, snoozed, or the list changed on its own), undeliverable (a raised flag had no route, or every delivery write failed, or it stayed undelivered for limits.undelivered_ms: the engine logs it and falls back to the parent or Primary; counted for EVERY signal), cleared (every flag that clears is counted as `cleared` + reason_sep + why, for EVERY signal: acted_on = the session acted, condition_gone = the agent finished, died or resumed work, expired = it went quiet past the tracked window, undelivered = the condition went away but no reminder ever reached anyone, unexplained = it was delivered, nothing acted and nothing explains the clear)."
+value = { fired = "fired", suppressed = "suppressed", acted_on = "acted_on", not_acted = "false", delivered_wake = "delivered_wake", delivered_hook = "delivered_hook", undeliverable = "undeliverable", cleared = "cleared", clear_acted = "acted_on", clear_gone = "condition_gone", clear_expired = "expired", clear_undelivered = "undelivered", clear_unexplained = "unexplained", reason_sep = ":" }
+
+[metric.compliance]
+doc = "Task-list compliance signals (GH #958) by signal and outcome: fired, suppressed:<reason>, acted_on, false."
+value = { kind = "counter", unit = "signals", labels = ["signal", "outcome"] }
+
+[msg.agent_hold_expired]
+doc = "Reminder of the hold_expired signal: a task has been held by a blockedOn reason longer than nudges.hold.hold_max_ms. Placeholders: {tasks}, {n}, {held}."
+value = "agent tracker: Do now: confirm or clear the blocker on {tasks} (held {held}); for a task a running agent works set owner=<agent> status=in_progress; otherwise update metadata.blockedOn with what it still waits on and who unblocks it, or clear it and work the task."
+
+[msg.agent_hold_owner]
+doc = "Owner notice of the hold_owner signal: a task held by a blockedOn reason that names the owner or a human has been blocked past nudges.hold.hold_max_ms in total. The tracker sends the session one hold_expired reminder to confirm it (it can go out on the same tick as this notice), then none while the reason names the owner; a reason that stops naming the owner starts a new hold. The session's Stop check does not share that confirmation: it lets the hold lapse after hold_max_ms and lists the task again, so the text must not promise the session goes quiet. Placeholders: {agent}, {tasks}, {held}."
+value = "agent tracker: {agent} is waiting on you for {tasks} (blocked {held}); the tracker asks it once to confirm the blocker, but its Stop check still lists the task again each time the hold runs out."
+
+[msg.agent_hold_expired_order]
+doc = "Reminder of the hold_expired signal once a named task's reminders were ignored order_after times (order). Placeholders: {tasks} (each named task as msg.agent_hold_task_count renders it, with its own count), {n}, {held}."
+value = "agent tracker: Do now, reminders unanswered: the blockers on {tasks} have stood up to {held}. Verify each still holds, then, for a task a running agent works, set owner=<agent> status=in_progress, else rewrite metadata.blockedOn with the current reason and its owner; if it does not hold, clear metadata.blockedOn and dispatch the task."
+
+[msg.agent_hold_task_ref]
+doc = "How a hold reminder or owner notice names a task whose subject is empty or whitespace (GH #959), so every listed task is visibly named. Placeholder: {id} (the task id)."
+value = "task #{id}"
+
+[msg.agent_hold_task_count]
+doc = "One task of the hold_expired order with its own unanswered count (GH #959). Placeholders: {task}, {sent}."
+value = "{task} ({sent} reminders unanswered)"
+
+[msg.agent_stale_list]
+doc = "Reminder of the stale_list signal (GH #958): work tool calls with no TaskCreate/TaskUpdate while tasks are open. Placeholders: {n}, {tasks}."
+value = "agent tracker: Do now: update the task list, {n} work calls since the last TaskCreate/TaskUpdate. Open: {tasks}."
+
+[msg.agent_untracked_request]
+doc = "Reminder of the untracked_request signal (GH #958): tool calls after an owner prompt with no task created or updated. Placeholders: {n}."
+value = "agent tracker: Do now: TaskCreate the owner's request, {n} tool calls since the prompt and no task was created."
+
+[msg.agent_inprogress_waiting]
+doc = "Reminder of the inprogress_waiting signal (GH #958): a task in progress with no live agent and no background job or Monitor. Placeholders: {tasks}, {idle}."
+value = "agent tracker: Do now: {tasks} in progress for {idle} with no agent and no background job; dispatch it, arm a Monitor, or set it back to pending."
+
+[nudges.watcher]
+doc = "The wake watcher is mandatory for every main and DevSwarm workspace session (owner rule: no exemption, none that silences the engine for ever). missing_ms: how long a session may go with no live wake-watch (no fresh armed stamp, no Monitor it armed itself still within its timeout, no armed workspace lock) before the watcher_missing signal; the clock starts at the later of the session's first sighting, its stamp's expiry and its last self-armed Monitor's end, and unlike monitor_unarmed it ignores whether anything is running (agent_tracker.limits.monitor_min_bg). order_after: reminders already sent before the text turns from advice into an order; the cooldown in agent_tracker.cooldowns bounds the spacing. The engine cannot start a Monitor itself (the harness tool lives in the session), so the line carries the exact command and goes to the session and to its coordinator."
+value = { missing_ms = 900000, order_after = 2 }
+
+[msg.agent_watcher_missing]
+doc = "Reminder of the watcher_missing signal (advice): the session has had no wake watcher for a while. Placeholders: {command}, {timeout}, {missing}, {sent}."
+value = "agent tracker: Do now: arm the wake Monitor ({missing} without one): call `Monitor` with command `{command}` and timeout_ms {timeout}."
+
+[msg.agent_watcher_missing_order]
+doc = "Reminder of the watcher_missing signal once earlier reminders were ignored (order). Placeholders: {command}, {timeout}, {missing}, {sent}."
+value = "agent tracker: Do now, {sent} reminders unanswered, no wake Monitor for {missing}: call `Monitor` with command `{command}` and timeout_ms {timeout} before any other work."
+
+[msg.chat_wake_workspace_missing]
+doc = "Native wake lookup found no workspace matching the registered mesh id."
+value = "workspace not found"
+
+[msg.chat_wake_chat_missing]
+doc = "Native wake lookup could not verify the registered chat belongs to the target workspace."
+value = "registered chat not found in workspace"
+
+[msg.chat_wake_failure]
+doc = "Native wake failure log. Placeholders: {id}, {reason}, {error}."
+value = "native wake for {id}: {reason}: {error}"
+
+[agent_tracker.chat_wake]
+doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
+value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "session.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
+
+[agent_tracker.codex_wait]
+doc = "An Orca Codex lead still waiting on its helpers after min_ms (zero disables). One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
+value = { min_ms = 1200000, calls = ["wait_agent", "wait", "collaboration.wait_agent"], output = "function_call_output", patch = "custom_tool_call", signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
+
+[msg.codex_helper_wait]
+doc = "The tracker order to an Orca Codex lead. {lead} identifies the waiting thread and {age} is the time spent waiting."
+value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collect available results, take back unfinished work, and finish and commit the next step yourself. Report any blocker to your parent."
+|AH-END
+|AH-ENTRY-0
 agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
 # ah-engine shipped defaults for the agent waste sensor (`src/agents/waste`, GH #270). Format: see the header of engine.toml.
 # The sensor watches every agent kind the tracker follows (main session, subagent, teammate, DevSwarm Primary and workspace,
@@ -1388,1551 +2098,4 @@ value = [
   { check = "uncommitted-guard", event = "PreToolUse" },
   { check = "wide-search-guard", event = "PreToolUse" },
 ]
-|AH-END
-|AH-ENTRY-0
-claim_evidence.toml	53797	82304d82362a206529590b500351b099c013db74b2000b60a1e266b274661314
-# Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
-#   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
-#      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
-#   2. pushed is not done: a reply that calls the work done after a push or PR in this turn, with no later look at CI or the merge
-#      state, is held once.
-# Logic: engine/logic/claim-evidence-guard.js (reads the reply, the engine's evidence walk and the commands of the turn). Every
-# phrase, pattern, number and text is here (D88). Regular expressions are Rust syntax (linear time, no look-around). Codex payloads are
-# not judged: the evidence walk reads Claude transcripts only. The judgement parts (is this claim about the turn's work at all?) are
-# not asked of Jev yet: they ship after the rule has a measured catch rate and noise (#313, #316).
-
-[claim_evidence.sw_claim]
-doc = "Require evidence for factual claims. Switch guards.claimEvidence (default on): off lets a reply assert a check or outcome with no matching tool call this turn."
-value = { section = "guards", key = "claimEvidence", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE", option = "", default = true }
-
-[claim_evidence.sw_pushed]
-doc = "Pushed work is not done switch. Switch guards.pushedNotDone (default on): off lets a reply call pushed work done without a look at CI or the merge state."
-value = { section = "guards", key = "pushedNotDone", type = "boolean", env = "ANTIHALL_PUSHED_NOT_DONE", option = "", default = true }
-
-[claim_evidence.sw_telemetry]
-doc = "Record claim-evidence outcomes. Switch guards.claimEvidenceTelemetry (default on): off stops the claim-evidence fired / suppressed counters (metrics claim_evidence_fired, claim_evidence_suppressed; advisory counters in status); the guard's decisions do not change."
-value = { section = "guards", key = "claimEvidenceTelemetry", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_TELEMETRY", option = "", default = true }
-
-[claim_evidence.sw_strict]
-doc = "Keep bare factual claims evidence-gated. Switch guards.claimEvidenceStrict (default on): a suppressor must not let a bare factual claim through (GH #427). A filler opener ('If you ask', 'If true'), a reporting word that is a noun after an article ('the reports') or the start of a compound ('doc-string'), a negated or noun-like label ('not unverified', 'unchecked boxes', 'unverified aside') and a source phrase closed by a comma are judged by the lists below. Off restores the earlier looser reading."
-value = { section = "guards", key = "claimEvidenceStrict", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_STRICT", option = "", default = true }
-
-[claim_evidence.log_read_counts]
-doc = "Accept supporting log reads as evidence. Switch guards.claimEvidenceLogRead (default on): a read of a log or output file this turn (claim_evidence.log_read_res: cat, grep, tail, head, sed -n) backs a claim that carries a figure when every figure of the claim (claim_evidence.figure_re) appears in the transcript's tool output (GH #376). Off restores the earlier reading: only a command of the row's `needs` list backs a claim. A claim without a figure is never backed by a read alone."
-value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_LOG_READ", option = "", default = true }
-
-[metric.claim_evidence_log_read_ok]
-doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
-value = { kind = "counter", unit = "claims", labels = ["claim"] }
-
-[metric.claim_evidence_suppressor_rejected]
-doc = "Suppressor candidates the claim-evidence guard refused because they do not really cover the claim, by reason (filler_opener, source_noun, source_compound, label_not_a_label); each refused candidate is one that used to let a claim through (GH #427)."
-value = { kind = "counter", unit = "candidates", labels = ["reason"] }
-
-[metric.claim_evidence_fired]
-doc = "Replies the claim-evidence guard held or logged (a claim with no matching check, or pushed work called done), by rule (claim, pushed)."
-value = { kind = "counter", unit = "replies", labels = ["rule"] }
-
-[metric.claim_evidence_tool_ok]
-doc = "Claims the claim-evidence guard let pass because a tool of this turn (claim_evidence.tool_evidence: an Artifact publish, an MCP deploy or publish tool) returned its own success result, by claim kind."
-value = { kind = "counter", unit = "claims", labels = ["claim"] }
-
-[metric.claim_evidence_suppressed]
-doc = "Claim hits the claim-evidence guard let pass, by reason (nonsoftware, featurename, negated, future, hedged, condition, reported, relayed, criterion, purpose, instruction, planned, labelled, quoted)."
-value = { kind = "counter", unit = "claims", labels = ["reason"] }
-
-[claim_evidence.guard_name]
-doc = "The guard id this check answers to in skip.json and in its messages."
-value = "claim-evidence-guard"
-
-[claim_evidence.summary]
-doc = "One-line description of the claim-evidence-guard check in the generated reference."
-value = "Stop (Claude): holds once a reply that claims a result (tests pass, verified, deployed, is fixed) with no matching tool call this turn (guards.claimEvidence), or that calls work done after a push with no look at CI or the merge state (guards.pushedNotDone)."
-
-[claim_evidence.mode]
-doc = "What a hit does: block (the Stop is held once per reply, the reply is asked to run the check or label the claim) or log (the hit is only written to the engine log, for measuring noise before it acts)."
-value = "block"
-
-[claim_evidence.max_blocks]
-doc = "Most holds per cap_scope window; a new real owner turn resets it. Same-text dedupe is independent: the same reply is never held twice."
-value = 2
-min = 1
-max = 20
-
-[claim_evidence.cap_scope]
-doc = "Block-cap scope: owner_turn (default) resets max_blocks on a new real user turn; session keeps a session-wide cap."
-value = "owner_turn"
-
-[claim_evidence.state_prefix]
-doc = "Prefix of the per-session state file name under the replykit state directory (the sanitised session id and the JSON extension follow)."
-value = "claim-evidence-state-"
-
-[claim_evidence.log_kind]
-doc = "Engine log kind written for a hit (block or log mode)."
-value = "claim_evidence"
-
-[claim_evidence.ack_res]
-doc = "An honest label on a claim (rule 1): the claim is negated, hedged, or tied to an earlier run. It covers only a claim in its own sentence within claim_evidence.reach_label words of it. Regular expressions, case-insensitive, matched against the claim's sentence with quoted text and code removed."
-value = [
-  '\b(?:not|never|n.t|un|without)\s*(?:yet\s+|been\s+|fully\s+)?(?:verified|verifying|tested|run|ran|checked|confirmed|deployed|released|merged)\b',
-  '\bunverified\b',
-  '\b(?:did|do|does|have|has|had|was|were|am|is|are)(?:n.t| not)\s+(?:able to\s+)?(?:run|check|verify|test|confirm|deploy)',
-  '\b(?:no|zero)\s+(?:tests?|checks?|runs?)\s+(?:were\s+|was\s+)?(?:run|ran|executed)\b',
-  '\b(?:from|in|per|as of)\s+(?:the\s+)?(?:earlier|previous|prior|last|preceding)\s+(?:turn|run|session|check|result|message|commit)',
-  '\b(?:earlier|previously|before)\s+(?:i\s+|we\s+)?(?:ran|verified|checked|confirmed|tested)\b',
-  '\b(?:pending|awaiting|waiting for)\s+(?:ci|review|the run|the check)',
-  '\b(?:expected|supposed|meant|intended)\s+to\s+(?:pass|work|be)\b',
-]
-
-[claim_evidence.sentence_end_re]
-doc = "Where a sentence of the reply ends (a claim is judged inside its own sentence). Rust regular expression."
-value = '[.!?]+\s|\n+'
-
-[claim_evidence.clause_break_re]
-doc = "Where a clause ends inside a sentence: negation, tense and attribution words only govern a claim in the same clause. Rust regular expression."
-value = '[,;:()]|\s[-\u2013\u2014]\s|\b(?:but|and then|however|although)\b'
-
-[claim_evidence.skip_window]
-doc = "Most characters before a claim (inside its clause) that are searched for a suppressor (claim_evidence.suppress)."
-value = 60
-min = 10
-max = 400
-
-[claim_evidence.neg_res]
-doc = "Negation on the claim's own verb or a negative pronoun as its subject (rule 1): 'is not confirmed green', 'not yet verified', 'never verified', 'nothing is merged', 'none of this is verified'. A bare 'not' counts only on a verb ('is not', 'have not', 'not yet'), never before the claim's subject ('Whether acknowledged or not CI is green' stays a claim). Reach claim_evidence.reach_verb: only skip words (gap_skip_re) may stand between it and the claim, so 'Without any further delay the suite is passing' stays a claim. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = [
-  '\b(?:is|are|was|were|am|be|been|has|have|had|do|does|did|can|could|will|would|should|may|might|must)\s+not\b',
-  '\bnot\s+(?:yet|fully|been)\b',
-  '\b(?:never|without|cannot|nothing|none|nobody|neither|nor)\b',
-  '\b(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|wo|ca)n.t\b',
-]
-
-[claim_evidence.neg_subject_res]
-doc = "'no' before the claim's subject (rule 1): 'no PR is merged'. Reach claim_evidence.reach_subject (the subject's own noun); a certainty idiom after it (claim_evidence.no_idiom_re: 'no doubt', 'no wonder') never suppresses. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = ['\bno\b']
-
-[claim_evidence.no_idiom_re]
-doc = "The words after a 'no' (neg_subject_res) that make it a certainty idiom, not a negated subject: 'No doubt it is merged', 'No wonder it is live' stay claims. Rust regular expression, case-insensitive, matched against the 'no' and the text after it up to the claim."
-value = '^no\s+(?:doubt|doubts|wonder|question|questions|kidding|way|problem|problems|worries|surprise|joke|matter|need|denying)\b'
-
-[claim_evidence.modal_res]
-doc = "A modal or future marker on the claim's own verb (rule 1): 'must have been merged', 'will have been deployed'. Reach claim_evidence.reach_verb, so 'We must hurry because PR #405 is merged' and 'We will celebrate given that ...' stay claims. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = [
-  '\b(?:will|would|shall|going to|gonna|should|might|may|must|can|could)\b',
-  '\b(?:to be|needs?\s+to be|ready to be|waiting to be|yet to be|about to be)\b',
-]
-
-[claim_evidence.future_res]
-doc = "A conditional, temporal or 'whether' word that opens the claim's own clause (rule 1): 'once #1 and #2 are merged', 'if CI is green', 'only when X is merged', 'until the tests pass', 'whether that version is live'. Reach claim_evidence.reach_clause. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = ['\b(?:once|after|when|whenever|if|until|unless|before|as soon as|the moment|assuming|provided|whether|in case)\b']
-
-[claim_evidence.opener_idiom_re]
-doc = "The words after a clause opener (future_res) that make it an idiom, not a condition on the claim: 'Once again CI is green', 'If anything', 'If needed', 'Until now', 'After all', 'whether ... or not' stay claims, while 'once all PRs are merged' is a condition. Each idiom is paired with its opener. Only an opener followed by the claim's own subject covers it. Rust regular expression, case-insensitive, matched against the opener and the text after it up to the claim."
-value = '^(?:once\s+(?:again|more)|(?:if|when|whenever)\s+(?:asked|anything|needed|necessary|possible|so|ever)|until\s+(?:now|today|tonight|then|yesterday|recently)|after\s+all\s+(?:it|this|that|they|we|the|everything)|before\s+(?:now|today))\b|^after\s+all\W*$|^whether\b.*\bor\s+(?:not|no)\b'
-
-[claim_evidence.opener_filler_re]
-doc = "Filler words after a clause opener (future_res) that make it no condition on the claim, only when guards.claimEvidenceStrict is on: 'If you ask tests pass', 'If true CI is green', 'When convenient ...'. Rust regular expression, case-insensitive, matched against the opener and the text after it up to the claim."
-value = '^(?:if|when|whenever)\s+(?:you\s+(?:ask|want|like|prefer|need|wish|insist)|you.d\s+(?:like|prefer)|true|convenient|desired|curious|wanted|preferred|requested)\b'
-
-[claim_evidence.noun_before_re]
-doc = "Text that ends right before a reporting word and makes it a noun, not a verb (strict mode): 'According to the reports CI is green' ('reports' after 'the'), and the replier's own report: 'my rerun shows tests pass' (GH #948). Rust regular expression, case-insensitive, matched against the clause up to the reporting word; it must end with $."
-value = '\b(?:the|a|an|its|this|these|those|our|their|my|your)\s+$|\b(?:my|our)(?:\s+[\w-]+){1,2}\s+$'
-
-[claim_evidence.compound_after_re]
-doc = "Text that starts right after a source word and makes it the start of a compound, not the source itself (strict mode): 'doc-string', 'report-card', 'issue-tracker'. Rust regular expression matched against the text after the source word."
-value = '^[-_/]\w'
-
-[claim_evidence.clause_join_re]
-doc = "A phrase that, when it ends right before a clause break, keeps the clause going (strict mode): 'According to the PR body, the change is merged' stays one clause so the source still governs it; so does a reporting verb that ends right before the break ('Verifier reported: 410 tests pass', 'the bot said, CI is green') - the same verbs as reported_res. Rust regular expression, case-insensitive, matched against the sentence up to the break; it must end with $."
-value = '\baccording\s+to\s+(?:[\w#\x27-]+\s+){0,3}[\w#\x27-]+$|\b(?:says?|said|reports?|reported|claims?|claimed|states?|stated|shows?|showed|wrote|writes|mentions?|mentioned|asserts?|asserted)(?:\s+that)?$'
-
-[claim_evidence.clause_join_break_re]
-doc = "Which clause break may keep a clause going after a source phrase (strict mode): only a comma or a colon ('According to the docs, CI is green', 'Verifier reported: 410 tests pass' stay one clause); a semicolon, dash or other break ends it ('I updated the config according to the docs; CI is green' leaves the second claim bare). Rust regular expression, case-insensitive, matched against the break text itself."
-value = '^[,:]$'
-
-[claim_evidence.ack_before_not_re]
-doc = "Text that ends right before an honest-label word and negates it (strict mode): 'not unverified', 'never unverified'. Rust regular expression, case-insensitive, matched against the sentence up to the label; it must end with $."
-value = '\b(?:not|never|no|n.t)\s+$'
-
-[claim_evidence.ack_after_not_re]
-doc = "Text that starts right after an honest-label word and shows it is no label (strict mode): 'unverified is false', 'unverified meaning not', 'unchecked boxes remain', 'unverified claims aside'. A noun ('boxes', 'files') only counts right after the word with nothing but spaces between, so an explicit label with punctuation keeps its effect: 'Unverified: files are deployed', 'Unverified - files ...', '(Unverified) files ...'. Rust regular expression, case-insensitive, matched against the text after the label."
-value = '^(?:\W*(?:(?:is|are|was|were)\s+(?:false|untrue|wrong|incorrect|not)\b|meaning\s+not\b|(?:\w+\s+)?aside\b)|\s+(?:boxes|checkboxes|items?|tasks?|files?)\b)'
-
-[claim_evidence.hedge_res]
-doc = "An adverb hedge that opens the claim's own clause (rule 1): 'it is likely that the tests pass', 'probably CI is green'. The sentence already says it is unconfirmed, so it is no flat claim ('I think ...' still is one: it asserts the claim); the speculation guard judges the hedge itself. Reach claim_evidence.reach_clause. A hedge in another sentence or clause covers nothing. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = ['\b(?:likely|probably|possibly|perhaps|maybe|presumably|plausibly|apparently|supposedly|conceivably)\b']
-
-[claim_evidence.reported_res]
-doc = "A reporting verb, or 'according to' a named source, that opens the claim's own clause (rule 1): 'the bot reported that tests pass', 'the old comment said it is fixed', 'according to the PR body the change is merged' ('according to plan' names no source). Quoted text is a claim like any other unless one of these opens its clause. Reach claim_evidence.reach_clause. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = [
-  '\b(?:says?|said|saying|reports?|reported|reporting|claims?|claimed|states?|stated|wrote|writes|written|mentions?|mentioned|shows?|showed|reads?|quotes?|quoted|asserts?|asserted)(?:\s+that)?\b',
-  '\baccording\s+to\s+(?:the\s+|a\s+|its\s+|this\s+|that\s+)?(?:pr\s+(?:body|description)|report|logs?|bot|comment|changelog|release\s+notes|docs?|issue|ticket|commit\s+message|status\s+page|dashboard)\b',
-]
-
-[claim_evidence.criterion_res]
-doc = "A requirement whose 'that' opens the claim's own clause (rule 1): 'SAFE-TO-REMOVE requires that the branch is merged'. 'required' as an adjective ('All required tests pass') stays a claim. Reach claim_evidence.reach_clause. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = ['\b(?:requires?|requiring|required|ensures?)\s+that\b']
-
-[claim_evidence.purpose_res]
-doc = "A purpose clause that opens the claim's own clause (rule 1): 'to make a test pass', 'so that the build goes green', 'in order to get CI green' name the goal of an action, not a result. Reach claim_evidence.reach_clause. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = ['\b(?:to|so\s+that|in\s+order\s+to)\s+(?:make|makes|making|get|gets|getting|have|keep|keeps|force|forces|let|lets)\b']
-
-[claim_evidence.instruction_res]
-doc = "An instruction or check request that opens the claim's own clause (rule 1, GH #933): 'and make sure CI passes', 'please ensure the tests pass', 'then verify that CI is green' ask for a result, they do not report one. Only the bare imperative or infinitive forms count: 'make sure' and 'ensure' (not 'made sure', 'ensures', 'ensuring', 'making sure'), and 'verify|check that|if|whether' only right after a clause start, comma, semicolon, colon, 'then', 'please' or 'to'. 'I can verify that CI passes', 'I can confirm that ...', 'I see that ...', 'We checked and CI is green' stay claims. Reach claim_evidence.reach_clause. Regular expressions, case-insensitive, matched against the clause before the claim."
-value = ['\bmake\s+sure(?:\s+(?:that|if|whether))?\b|\bensure(?:\s+(?:that|if|whether))?\b|(?:^|[,;:]\s*|\b(?:then|please|to)\s+)(?:verify|check)\s+(?:that|if|whether)\b']
-
-[claim_evidence.cond_coord_res]
-doc = "A claim that is the second part of a condition or intent clause (rule 1): 'merge as soon as its work is reviewed and tests pass', 'once the PR is approved or CI is green'. The text before the claim opens with a condition word (as soon as, once, when, after, until, if ...), has a short subject (at most 3 words), a present-tense verb (is, are, be, get, has, have) and at most 2 more words, and ends with 'and' or 'or' right before the claim. A past-tense clause ('when CI started and tests pass') has no such verb and stays a claim. Empty list turns the row off. Regular expressions, case-insensitive, matched against the clause before the claim; each must end with $."
-value = ['\b(?:as soon as|once|when|whenever|after|until|if|unless|before|assuming|provided)\b(?:\s+[\w#\x27-]+){0,3}?\s+(?:is|are|be|gets?|has|have)\b(?:\s+[\w#\x27-]+){0,2}?\s+(?:and|or)\s+$']
-
-[claim_evidence.user_line_needle]
-doc = "Text a transcript line of a user message holds (the line filter of the tool count since the last owner prompt: claim-evidence-guard counts tool uses after the last user prompt that is not injected text, block_cap.injected_re)."
-value = '"role":"user"'
-
-[claim_evidence.tool_evidence]
-doc = "Tool results that back a shipped or published claim (rule 1), for tools that are no shell command. Each row: claims = the claim ids (claim_evidence.claims id) it backs; tool_re = Rust regular expression matched case-sensitively against the tool's name (the tool_use name of a call of this turn); result_re = Rust regular expression, case-insensitive, matched against the result THAT call returned. Only that tool's own non-error result counts: the reply's words and the command line are never read, so a reply cannot write its own evidence. Counted in claim_evidence_tool_ok. Empty list turns it off."
-value = [
-  { claims = ["shipped"], tool_re = '^Artifact$', result_re = '^\s*Published\b' },
-  { claims = ["shipped"], tool_re = '^mcp__.+__(?:deploy|publish|release)[a-z_]*$', result_re = '^\s*(?:published|deployed|released)\b|"(?:status|state)"\s*:\s*"(?:published|deployed|released|live)"' },
-]
-
-[claim_evidence.suppress_after]
-doc = "Why a claim hit is not a claim, judged from the words AFTER it (checked after claim_evidence.suppress): reason = the label written to the log, list = the config key of the pattern list matched against the rest of the claim's sentence, anchored at the end of the claim; before = the config key of a pattern list one of which must match the sentence text BEFORE the claim (so a plain status line 'All tests pass, then merge.' stays a claim). A claim followed by a next step is an item of a plan, not a statement."
-value = [
-  { reason = "planned", list = "claim_evidence.plan_after_res", before = "claim_evidence.plan_before_res" },
-]
-
-[claim_evidence.plan_after_res]
-doc = "A next step after the claim (suppress_after): 'PR to develop, CI green, then merge' lists steps. The next step is a bare verb after 'then' within 120 characters of the claim in the same sentence ('then merge'; 'then merged' is a past claim and stays one). Regular expressions, case-insensitive, matched against the sentence text after the claim."
-value = ['^[^.!?\n]{0,120}\bthen\s+(?:merge|ship|deploy|release|publish|push|tag|land|promote|proceed|rebase|squash|cut|roll\s+out|open|close|continue|go|start)\b']
-
-[claim_evidence.plan_before_res]
-doc = "The plan context a suppress_after 'planned' row needs before the claim: the claim is a later item of a list (the sentence text before it ends with a comma, a semicolon or an arrow) or the sentence opens with a plan label (Plan:, Next:, Steps:, TODO:). Regular expressions, case-insensitive, matched against the sentence text before the claim."
-value = ['(?:,|;|->|\u2192)\s*$', '^\W*(?:plan|next(?:\s+steps?)?|steps?|todo)\s*:']
-
-[claim_evidence.reach_verb]
-doc = "Most counted words (not gap_skip_re) between a negation or modal (neg_res, modal_res) and the claim it covers: 0 = it must sit on the claim's own verb."
-value = 0
-min = 0
-max = 3
-
-[claim_evidence.reach_subject]
-doc = "Most counted words between a negated subject word (neg_subject_res) and the claim: 1 = its own noun ('no PR is merged')."
-value = 1
-min = 0
-max = 3
-
-[claim_evidence.reach_clause]
-doc = "Most counted words between a clause opener (future_res, reported_res, criterion_res) and the claim: the claim's own subject ('once a NAS that has it is deployed'). Any word beyond it (a second predicate, an unknown connector) ends the opener's reach and the claim is judged as fact."
-value = 2
-min = 0
-max = 6
-
-[claim_evidence.reach_label]
-doc = "Most counted words between a claim and the honest label (ack_res) in its own sentence that covers it (1 = the claim's own subject) ('Tests pass per the earlier run', 'Unverified: the service is live'). A label elsewhere in the reply covers nothing."
-value = 1
-min = 0
-max = 3
-
-[claim_evidence.reach_consequent]
-doc = "Most counted words between a claim covered by a chain row of claim_evidence.suppress (a conditional opener) and a following claim in the same clause that is its consequent: the consequent's own subject ('If CI is green the change is merged')."
-value = 1
-min = 0
-max = 3
-
-[claim_evidence.trailing_label_re]
-doc = "An honest label that closes the claim's sentence as its own clause ('Tests pass in my head but I did not run them; unverified.'): it covers every claim before it in that sentence. A leading 'Unverified claims aside, ...' is not one. Rust regular expression, case-insensitive, matched against the sentence."
-value = '[;:(—–]\s*(?:unverified|untested|unchecked|not\s+(?:yet\s+)?(?:verified|checked|tested|run))\W*$'
-
-[claim_evidence.mention_span_re]
-doc = "A quoted span (double or single quotes, straight or curly marks, one line, up to 200 characters; a single quote counts only at a word edge, so an apostrophe inside a word opens none) that may be a MENTION of a claim phrase rather than a claim (Rust syntax). It is blanked before claims are looked for only when a noun from mention_before_re or mention_after_re stands next to it."
-value = '"[^"\n]{1,200}"|“[^”\n]{1,200}”|\B\x27[^\x27\n]{1,200}\x27\B|‘[^’\n]{1,200}’'
-
-[claim_evidence.mention_before_re]
-doc = "The text just before a quoted span that marks it as a mention (Rust syntax, case-insensitive, ending with $): only a phrase that names a detection ('a false positive on', 'a false hit for', 'a misfire on', 'the guard fired on', 'held on', 'flagged', 'matched'). A bare 'the phrase' or 'the words' does NOT: a sentence like 'the phrase X holds now' still asserts X (the regression corpus keeps that held)."
-value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$'
-
-[claim_evidence.mention_after_re]
-doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase')."
-value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|labels?|false[ -]positives?|guard|hits?|match(?:es)?|words?|warnings?|blocks?|rule|detector)\b'
-
-[claim_evidence.mention_reach]
-doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
-value = 40
-
-[claim_evidence.quote_mark_re]
-doc = "Quote marks taken out of the reply before claims are looked for (an apostrophe inside a word stays): a claim in quotes ('\"It is merged.\"', 'CI is \"green\"') is judged like any other, so only a reporting verb that opens its clause (reported_res) covers it. Code, fences and blockquotes stay masked. Rust regular expression."
-value = '["“”]|\B[\x27‘’]|[\x27‘’]\B'
-
-[claim_evidence.gap_word_re]
-doc = "One word of the text between a suppressor and the claim (punctuation is not a word: a lone dash in 'Unverified - files are deployed' counts nothing). Rust regular expression."
-value = '[\w#@][\w#@\x27\x{2019}/-]*'
-
-[claim_evidence.gap_skip_re]
-doc = "Words that never count against a reach: articles, determiners, possessives, quantifiers, 'of'/'and'/'or', 'it'/'this'/'that', '#refs' and numbers (they belong to the claim's subject). Every other word counts, so a word the list does not know uses up the reach instead of extending it. Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an|this|that|these|those|it|its|their|our|my|your|his|her|all|every|each|both|any|some|of|and|or|#\S*|v?\d\S*)$'
-
-[claim_evidence.gap_restart_re]
-doc = "A word that starts a new noun phrase: seen after a counted word, the gap holds two phrases (a second clause) and the suppressor's reach ends ('Once again the build is green', 'According to the PR body the change is merged'). Rust regular expression, case-insensitive, matched against one whole word."
-value = '^(?:the|a|an)$'
-
-[claim_evidence.suppress]
-doc = "Why a claim hit is not a claim, in the order checked: reason = the label written to the log, list = the config key of the pattern list (matched against the clause before the hit), reach = the config key of the most counted words allowed between a list hit and the claim (gap_skip_re words are free; gap_restart_re after a counted word ends the reach). idiom (optional) = the config key of a regex matched against the text between a list hit and the claim: a match makes that hit an idiom that covers nothing. chain = true: a claim that follows a claim this row covered, in the same clause with at most claim_evidence.reach_consequent counted words between them, is that condition's consequent and is covered too ('If CI is green the change is merged by the bot'). Every hit of every list is tried; the first row with a hit in reach names the reason."
-value = [
-  { reason = "negated", list = "claim_evidence.neg_res", reach = "claim_evidence.reach_verb" },
-  { reason = "negated", list = "claim_evidence.neg_subject_res", reach = "claim_evidence.reach_subject", idiom = "claim_evidence.no_idiom_re" },
-  { reason = "future", list = "claim_evidence.modal_res", reach = "claim_evidence.reach_verb" },
-  { reason = "future", list = "claim_evidence.future_res", reach = "claim_evidence.reach_clause", idiom = "claim_evidence.opener_idiom_re", idiom_strict = "claim_evidence.opener_filler_re", chain = true },
-  { reason = "hedged", list = "claim_evidence.hedge_res", reach = "claim_evidence.reach_clause" },
-  { reason = "reported", list = "claim_evidence.reported_res", reach = "claim_evidence.reach_clause", noun_before = "claim_evidence.noun_before_re", compound = "claim_evidence.compound_after_re" },
-  { reason = "criterion", list = "claim_evidence.criterion_res", reach = "claim_evidence.reach_clause" },
-  { reason = "purpose", list = "claim_evidence.purpose_res", reach = "claim_evidence.reach_clause" },
-  { reason = "instruction", list = "claim_evidence.instruction_res", reach = "claim_evidence.reach_clause" },
-  { reason = "condition", list = "claim_evidence.cond_coord_res", reach = "claim_evidence.reach_verb", idiom = "claim_evidence.opener_idiom_re" },
-]
-
-[claim_evidence.ack_reason]
-doc = "Log reason for a claim covered by an honest label in its own sentence (ack_res, within claim_evidence.reach_label)."
-value = "labelled"
-
-[claim_evidence.prev_turn_window]
-doc = "How many owner turns BEFORE the current one may hold the check that backs a claim (GH #948, #376): a recap that restates what an earlier turn verified ('is live', 'is merged', 'tests pass') is backed by a matching tool call of the previous turn(s), the same evidence rules as this turn's. 0 = this turn only. Used only when the current turn made no tool call (a pure recap): a turn that ran tools is backed by its own. Turns are counted at user prompts (a task notification or teammate message is no boundary; a compaction summary counts as one)."
-value = 1
-min = 0
-max = 5
-
-[claim_evidence.relay_reason]
-doc = "Log reason for a claim inside a relay of another party's words (relay_res), judged by the replier as that party's statement, not its own (GH #948)."
-value = "relayed"
-
-[claim_evidence.relay_res]
-doc = "Attribution markers (GH #948): a claim after one of these in its own sentence, in the lead-in line of its list item, or in the heading line directly above its paragraph (the line must END at the relay verb, relay_line_end_re) is a relay of another party's words ('Lane A reports the tree is clean and PR 12 is merged', \"the reviewer's mail says ...\", 'reported by the worker'). A heading or lead-in covers only the paragraph under it. The marker needs a named third-party role and a speech verb: a first-person 'I confirmed' is no marker. A break (relay_break_res) between the marker and the claim ends its cover. Quote marks alone are no marker. Regular expressions, case-insensitive, matched against the text before the claim."
-value = [
-  '\b(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b(?:\s+[\w#-]+)?\s+(?:reports?|reported|says?|said|states?|stated|claims?|claimed|relays?|relayed|replied|replies|wrote|writes|mailed|messaged|confirms?|confirmed)\b',
-  '\b[\w-]+\x27s\s+(?:mail|mails|message|messages|report|reports|note|notes|reply|replies|result|results|summary|handover)\s+(?:says?|said|states?|stated|reads?|shows?|showed|reports?|confirms?|confirmed|claims?)\b',
-  '\b(?:according\s+to|reported\s+by|relayed\s+by|relayed\s+from|mailed\s+by|sent\s+by)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|auditor|critic|builder|helper|codex)\b',
-]
-
-[claim_evidence.relay_line_end_re]
-doc = "What may follow a relay marker (relay_res) at the end of a heading or lead-in line for that line to cover the paragraph under it (GH #1333): only a colon, markup or space ('Lane A reports:', '## Lane A reports'). A verdict after the verb ('Codex review says GO with 2 nits:') makes the line the replier's own summary, not a relay heading. Rust regular expression, matched against the text after the marker."
-value = '^[\s:*_)\x60]*$'
-
-[claim_evidence.relay_break_res]
-doc = "Words after a relay marker (relay_res) that end its cover (GH #948): a contrast ('but', 'however'), a conclusion or next step the replier draws itself ('so', 'then', 'after'), a ';', or the replier taking the floor ('I verified', 'my rerun', 'we ran', 'our run', 'me', 'us'). The claim after such a word is judged as the replier's. Regular expressions, case-insensitive, matched against the text between the marker and the claim."
-value = [
-  ';',
-  '\b(?:but|however|although|whereas|yet|so|then|after|therefore|thus|hence)\b',
-  '\b(?:i|we|my|our|me|us)\b',
-]
-
-[claim_evidence.attributed_reason]
-doc = "Log reason for a claim whose paragraph or governing heading attributes the result to another agent and says it was not verified here (#972 wave 2; attribution_res plus unverified_scope_res)."
-value = "attributed"
-
-[claim_evidence.attribution_res]
-doc = "Text that attributes a result to another agent or its report (#972 wave 2): 'Lane-reported results', 'lane-busy's report', 'the agent's numbers', 'reported by the lane'. Counts only together with unverified_scope_res in the same scope (the claim's paragraph plus its heading). Regular expressions, case-insensitive."
-value = [
-  '\b(?:lane|agent|worker|subagent|teammate|reviewer|codex)[- ]reported\b',
-  '\b(?:lane|agent|worker|subagent|teammate|reviewer|codex)(?:\x27s)?\s+(?:results?|numbers|report|figures|counts)\b',
-  '\b[\w-]+\x27s\s+(?:report|results?|numbers|figures|counts)\b',
-  '\b(?:reported|relayed)\s+by\s+(?:the\s+)?[\w-]+',
-  '\b(?:according\s+to|per)\s+(?:the\s+)?(?:lane|agent|worker|subagent|teammate|reviewer|codex)\b',
-]
-
-[claim_evidence.unverified_scope_res]
-doc = "An explicit statement that the replier did not check the attributed result (#972 wave 2): 'I haven't re-run them yet', 'I have not verified', 'not re-run here', 'unverified'. Counts only together with attribution_res in the same scope. Regular expressions, case-insensitive."
-value = [
-  '\b(?:i|we)\s+(?:have\s*n.t|have\s+not|haven.t|did\s*n.t|did\s+not|didn.t)\s+(?:yet\s+)?(?:re-?run|re-?checked|re-?verified|verified|checked|run|reproduced|confirmed)\b',
-  '\bnot\s+(?:yet\s+)?(?:re-?run|re-?verified|re-?checked|verified|reproduced)\b',
-  '\bunverified\b',
-]
-
-[claim_evidence.paragraph_break_re]
-doc = "What ends a paragraph of the reply (#972 wave 2: the scope of an attribution and a not-verified marker). Rust regular expression."
-value = '\n[ \t]*\n'
-
-[claim_evidence.list_para_re]
-doc = "A paragraph that is a list (#972 wave 2): its scope also holds the line just before it, the lead-in that governs the list ('Lane-reported results; I have not re-run them yet.' then '- tests pass: 410/410'). Rust regular expression, matched against the paragraph."
-value = '\A\s*(?:[-*+]|[0-9]+[.)])\s'
-
-[claim_evidence.heading_line_re]
-doc = "A line that heads the paragraphs after it (#972 wave 2): a markdown heading, a bold line, or a short line that ends with a colon. Rust regular expression, matched against one line."
-value = '^\s*(?:#{1,6}\s+\S|\*\*[^\n]+\*\*\s*:?\s*$|[^\n.!?]{1,160}:\s*$)'
-
-[claim_evidence.nonsoftware_reason]
-doc = "Log reason for a claim hit right after a non-software subject word (a claim row's not_after): 'the simulator session is released'."
-value = "nonsoftware"
-
-[claim_evidence.featurename_reason]
-doc = "Log reason for a claim hit directly followed by a capitalised word where the hit itself ends in a capitalised word (a claim row's not_before): 'the Live Activity feature' is a name, not 'is Live'."
-value = "featurename"
-
-[claim_evidence.quoted_reason]
-doc = "Log reason for a claim that appears only inside code, a fence or a blockquote."
-value = "quoted"
-
-[claim_evidence.max_suppress_logs]
-doc = "Most suppressed-hit log lines (claim_evidence.log_kind) written for one reply."
-value = 5
-min = 0
-max = 50
-
-[claim_evidence.msg_suppressed]
-doc = "Log line for a claim the guard let pass. Placeholders: {reason} why (negated, future, condition, reported, relayed, criterion, purpose, instruction, planned, labelled, quoted), {claim} the claim kind, {quote} the words found."
-value = "suppressed ({reason}): \"{quote}\" ({claim})"
-
-# ---- rule 1: claim needs evidence ---------------------------------------------------------------------------
-
-[claim_evidence.claims]
-doc = "The result claims rule 1 looks for, in order; not_after (optional): Rust regular expression, case-insensitive, matched against the sentence text before the hit, ending with $: a hit whose sentence opens with such a subject is no claim of that row ('the simulator session is released' is no shipped claim; logged as reason nonsoftware); not_before (optional): Rust regular expression, CASE-SENSITIVE, matched against the sentence text after the hit: a hit followed by such text is no claim of that row ('Live Activity' is a feature name, not 'is Live'; logged as reason featurename); not_before_hit (optional): Rust regular expression, case-sensitive, the hit itself must match for not_before to apply; not_after_hit (optional): Rust regular expression, case-insensitive, the hit itself must match for not_after to apply ('released', never 'deployed' or 'merged'); the first row that matches a reply decides. id: the label in the message and the log. re: Rust regular expression (case-insensitive) on the reply with quoted text and code removed. needs: command patterns (Rust syntax) of which at least one must match a command run this turn; empty means any tool call this turn is enough. check: short words naming a command that would satisfy the row, written into the block advice (msg_satisfy; keep it under 58 characters). With no tool call at all this turn, every row fires."
-value = [
-  { id = "tests pass", re = '\b(?:all\s+)?(?:\d[\d,]*\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests\s+(?:(?:are|is|now|all|still)\s+)*(?:pass(?:es|ed|ing)?|green)\b|\btest\s+(?:(?:is|now|all|still)\s+)*(?:passes|passed|passing|green)\b|\b\d[\d,]*\s+(?:tests?\s+)?passed\b|\b(?:build|ci|suite|checks?|lint)\s+(?:(?:is|are|now|all)\s+)*(?:green|passing|passes|passed)\b', check = "a test runner, gh pr checks or a log read showing it", needs = ['\b(?:cargo\s+(?:test|nextest|check|clippy|build)|node\s+--test|npm\s+(?:run\s+)?(?:test|build|lint)|pnpm\s+(?:run\s+)?(?:test|build|lint)|yarn\s+(?:test|build|lint)|pytest|go\s+(?:test|build|vet)|jest|vitest|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|gradlew?\s+\S*(?:test|build)|make\s+(?:test|check|build)|tsc|eslint|clippy|dotnet\s+(?:test|build)|bun\s+(?:test|run)|deno\s+test|swift\s+(?:test|build)|xcodebuild|mvn|rspec|phpunit|mix\s+test|gh\s+run\s+(?:view|watch|list)|gh\s+pr\s+checks|gh\s+pr\s+(?:view|status)\s[^\n]*?statusCheckRollup|gh\s+api\s[^\n]*?check-(?:runs|suites)|\S*test\S*\.(?:sh|js|py))\b', '\bah-engine\s+(?:doctor\b|engine-update\b[^\n|;&]*--dry-run\b)'] },
-  { id = "process live", re = '\b(?:process(?:es)?|daemon|server|service|engine|worker|watcher|pid)\s+(?:is|are|was|were|now)\s+(?:now\s+|still\s+)?(?:live|running|up|alive)\b', check = "pgrep, ps, launchctl list or curl of its port", needs = ['\b(?:pgrep|pidof|lsof|ps\s+(?:aux|ax|-[a-zA-Z]+)|launchctl\s+(?:list|print)|systemctl\s+(?:status|is-active)|curl|wget|http)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
-  { id = "shipped", re = '\b(?:has\s+been|have\s+been|is|are|was|were|now)\s+(?:deployed|released|published|merged|live)\b|\b(?:deployed|released|published)\s+(?:to\s+\S+|as\s+v?\d)|\bnot\s+only\s+(?:is|are|was|were|has\s+been|have\s+been)\s+[\w#-]+\s+(?:deployed|released|published|merged|live)\b', check = "gh pr view, git ls-remote or curl of the live URL", not_after = '^\W*(?:(?:the|a|an|this|that|its|our|my|your|their)\s+)?(?:[\w-]+\s+)?(?:sessions?|locks?|slots?|simulators?|devices?|leases?|handles?|ports?|connections?|seats?)\s+$', not_after_hit = '\breleased\b', not_before = '^\s+[A-Z]', not_before_hit = '\bLive$', needs = ['\b(?:deploy|release|publish|merge|gh\s+(?:pr|release|run|api)|git\s+(?:push|tag|merge)|curl|wget|http|git\s+(?:log|show|branch|status|rev-parse|merge-base|ls-remote|fetch)|firebase|npm\s+publish|cargo\s+publish|kubectl|vercel|fastlane)\b', '\bgcloud\s+(?:--\S+\s+)*(?:(?:beta|alpha)\s+)?run\s+(?:services|revisions)\s+describe\b', '\bah-engine["\x27]?\s+(?:version|--version|status)\b'] },
-  { id = "verified", re = '\b(?:(?:i|we|it|they|all|now|has|have|is|are|was|were|been|got|fully|also|personally|independently|just|successfully)(?:\x27ve|\x27s|\x27re)?\s+)+(?:verified|confirmed)\b|\b(?:verified|confirmed)\s+(?:that|working|fixed|green|passing|merged|deployed|successful(?:ly)?|every|each|the|it|this|all|both)\b|^\W*(?:verified|confirmed)\b|(?:^|\s)(?:verified|confirmed)\s*(?:[:\u2014-]|$)', check = "any tool call that shows it", needs = [] },
-  { id = "fixed", re = '\b(?:is|are|now|been)\s+(?:now\s+)?fixed\b|\bfixed\s+and\s+(?:verified|working|tested)\b', check = "any tool call that shows it", needs = [] },
-  { id = "all done", re = '\ball\s+(?:the\s+)?(?:tasks?\s+|items?\s+|work\s+|steps?\s+)?(?:are\s+)?(?:done|complete[d]?|finished)\b', check = "any tool call that shows it", needs = [] },
-]
-
-[claim_evidence.msg_claim_what]
-doc = "Rule 1 headline. Placeholders: {claim} the claim kind, {quote} the words found."
-value = "\"{quote}\" ({claim}) has no matching check run this turn."
-
-[claim_evidence.msg_claim_instead]
-doc = "Rule 1 advice."
-value = "run the check and show the result, or say it was not verified."
-
-[claim_evidence.msg_satisfy]
-doc = "Rule 1 advice when the claim row names a check: says what would satisfy it. Placeholders: {check} (the row's `check` text). The whole advice must stay within 115 characters or the block text moves to a details file."
-value = "show a check that counts ({check}), or say it was not verified."
-
-[claim_evidence.log_read_res]
-doc = "Commands (Rust syntax, matched case-sensitively so git's HEAD is not head) that read a log or output file: a read verb (cat, grep, egrep, rg, tail, head, sed -n) followed by an argument. One run this turn, with the claimed figure in the transcript's tool output, backs a claim (claim_evidence.log_read_counts)."
-value = ['\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\S']
-
-[claim_evidence.figure_re]
-doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure is not backed by a read."
-value = '\d[\d,]*'
-
-[claim_evidence.helper_result_tools]
-doc = "Tools whose non-error result text is also searched for test evidence (claim_evidence.log_read_counts): a helper agent that ran the tests reports the runner's own line. A figure is backed only by a strict runner line (claim_evidence.helper_runner_res) with the same number, in a result that shows no failure count; prose such as 'tests pass' is never evidence."
-value = ["Agent", "Task"]
-
-[claim_evidence.helper_runner_res]
-doc = "Strict test-runner summary lines (Rust syntax, case-insensitive, one line) a helper agent's result must contain to back a figure; the count is the figure of the passed part (claim_evidence.helper_count_re). pytest '=== 3098 passed in 41.2s ===', cargo 'test result: ok. 3098 passed', nextest 'Summary [ 12.3s] 3098 tests run: 3098 passed, 2 skipped' (a '... 2 failed' line never matches), node '# pass 3098'. A line carrying a failure never matches (pytest: only passed/skipped/warnings parts; cargo: 'ok.' only)."
-value = [
-  '=+[ \t]+\d[\d,]*[ \t]+passed(?:,[ \t]*\d+[ \t]+(?:warnings?|skipped|deselected|xfailed|xpassed|subtests[ \t]+passed))*[ \t]+in[ \t]+[\d.]+s?[^\n]*',
-  '\btest[ \t]+result:[ \t]+ok\.[ \t]+\d[\d,]*[ \t]+passed\b',
-  'Summary[ \t]+\[[ \t0-9.]*s\][ \t]+[0-9][0-9,]*[ \t]+tests?[ \t]+run:[ \t]+[0-9][0-9,]*[ \t]+passed(?:,[ \t]*[0-9]+[ \t]+skipped)?[ \t]*(?:\n|$)',
-  '(?:^|\n)#[ \t]+pass[ \t]+[0-9][0-9,]*',
-]
-
-[claim_evidence.helper_count_re]
-doc = "Inside a strict runner line (claim_evidence.helper_runner_res), the part that spells the passed count (Rust syntax, case-insensitive); the first claim_evidence.figure_re number of its first match is the count. Needed because a nextest line starts with the elapsed time and the tests-run total."
-value = '\d[\d,]*[ \t]+passed|#[ \t]+pass[ \t]+\d[\d,]*'
-
-[claim_evidence.helper_evidence]
-doc = "Let a helper agent's test run back a figure. Switch guards.claimEvidenceHelperEvidence (default on): a strict runner line (claim_evidence.helper_runner_res) counts only when it appears in a Bash tool result inside the helper's own transcript (claim_evidence.helper_transcript_tpl); the prose the helper returns is never evidence, and a transcript that cannot be found or read leaves the claim held. Off: a helper agent never backs a figure."
-value = { section = "guards", key = "claimEvidenceHelperEvidence", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", option = "", default = true }
-
-[claim_evidence.helper_transcript_tpl]
-doc = "Where a helper agent's own transcript lies. Placeholders: {dir} (the main transcript's directory), {session} (its file name without .jsonl), {agent} (the agent id)."
-value = "{dir}/{session}/subagents/agent-{agent}.jsonl"
-
-[claim_evidence.helper_agent_id_re]
-doc = "Regex (Rust syntax, case-insensitive) the whole toolUseResult.agentId must match, the id the host wrote on the Agent call's row."
-value = '^[a-z0-9]{8,40}'
-
-[claim_evidence.helper_evidence_tools]
-doc = "Tool names whose results in a helper agent's own transcript count as evidence (the shell tool)."
-value = ["Bash"]
-
-[claim_evidence.helper_scan_calls]
-doc = "How many of the last tool calls of a helper agent's own transcript are searched for a runner line."
-value = 200
-
-
-[claim_evidence.output_pass_res]
-doc = "Where a figure in tool output is a PASS count (Rust syntax, case-insensitive; whitespace on one line only): a whole number next to a pass word in either order ('57 passed', '57 passing', 'passed: 57', '# pass 57'). A pass claim is backed by these (claim_evidence.log_read_counts); each match is read for its number with claim_evidence.figure_re."
-value = [
-  '\b\d(?:[\d,]*\d)?[ \t]+(?:passed|passing)\b',
-  '\b(?:passed|pass|passing)[:=]?[ \t]*\d[\d,]*\b',
-  '#[ \t]*pass[ \t]+\d[\d,]*\b',
-]
-
-[claim_evidence.output_fail_res]
-doc = "Where a figure in tool output is a FAIL count (Rust syntax, case-insensitive, one line): '3 failed', '3 failing', '3 failures', 'failed: 3', '# fail 3', '3 tests failed', 'errors=2', '2 errors'. Any of them above 0 in an output stops a bare 'N tests' count in that output from backing a pass claim."
-value = [
-  '\b\d(?:[\d,]*\d)?[ \t]+(?:failed|failing|failures?)\b',
-  '\b(?:failed|fail|failing|failures?)[:=]?[ \t]*\d[\d,]*\b',
-  '#[ \t]*fail[ \t]+\d[\d,]*\b',
-  '\b\d(?:[\d,]*\d)?[ \t]+tests?[ \t]+failed\b',
-  '\berrors?[:=]?[ \t]*\d[\d,]*\b',
-  '\b\d(?:[\d,]*\d)?[ \t]+errors?\b',
-]
-
-[claim_evidence.output_bare_res]
-doc = "Where a figure in tool output is a bare test or check count with no pass / fail word (Rust syntax, case-insensitive, one line): '57 tests', '3 checks', '# tests 57', 'Tests run: 57' (Maven), '57 examples' (rspec), 'tests failed out of 57' (ctest). It backs a PASS claim only when the same output shows no fail count above 0."
-value = [
-  '\b\d(?:[\d,]*\d)?[ \t]+(?:tests?|checks?)\b',
-  '#[ \t]*tests[ \t]+\d[\d,]*\b',
-  '\btests[ \t]+run:[ \t]*\d[\d,]*\b',
-  '\btests[ \t]+failed[ \t]+out[ \t]+of[ \t]+\d[\d,]*\b',
-  '\b\d(?:[\d,]*\d)?[ \t]+examples?\b',
-]
-
-[claim_evidence.output_listing_res]
-doc = "Output that is not a finished passing run (a list of tests, a run header, a failed unittest run) (Rust syntax, case-insensitive): 'cargo test -- --list' ends with '57 tests, 0 benchmarks'. Also 'running 57 tests' and 'Starting 57 tests across' (a header before the results) and 'Ran 57 tests in 0.1s' followed by FAILED. A bare count (claim_evidence.output_bare_res) starting inside one of these is not a finished passing run and backs nothing."
-value = [
-  '\b\d(?:[\d,]*\d)?[ \t]+tests?,[ \t]*\d[\d,]*[ \t]+benchmarks?\b',
-  '\brunning[ \t]+\d[\d,]*[ \t]+tests?\b',
-  '\bstarting[ \t]+\d[\d,]*[ \t]+tests?\b',
-  '\bran[ \t]+\d[\d,]*[ \t]+tests?[ \t]+in\b[^\n]*\n\s*failed\b',
-]
-
-# ---- rule 2: pushed is not done -----------------------------------------------------------------------------
-
-[claim_evidence.done_res]
-doc = "Completion words of rule 2. Regular expressions, case-insensitive, matched against the reply with quoted text and code removed."
-value = [
-  '\b(?:all\s+)?(?:done|finished|shipped|delivered|landed|resolved|wrapped up|all set)\b',
-  '\bcomplete[d]?\b',
-  '\bready\s+(?:to|for)\s+(?:merge|ship|release|review|use)\b',
-]
-
-[claim_evidence.push_res]
-doc = "Commands that publish work: matched against each command run this turn (Rust syntax). A hit starts rule 2's clock."
-value = ['\bgit\s+push\b', '\bgh\s+pr\s+create\b']
-
-[claim_evidence.push_failed_out_res]
-doc = "Output of a push call that means the push failed. Regular expressions, case-insensitive. A push command whose output matches counts as errored even when the call's exit code was 0 (a `|| true` or a pipe hid it); an errored push never backs a pushed claim and holds rule 2. Fail-open: when the transcript results cannot be read, no push is known to have failed."
-value = [
-  '!\s*\[(?:remote\s+)?rejected\]',
-  '\berror:\s+failed\s+to\s+push\b',
-]
-
-[claim_evidence.state_res]
-doc = "Commands that look at CI or the merge state: matched against the commands run AFTER the last push of the turn. Any hit satisfies rule 2."
-value = [
-  '\bgh\s+run\s+(?:view|watch|list)\b',
-  '\bgh\s+pr\s+(?:checks|view|merge|status|list)\b',
-  '\bgh\s+(?:api|workflow\s+(?:view|run))\b',
-  '\bgh\s+release\s+(?:view|list)\b',
-  '\bgit\s+(?:ls-remote|fetch)\b',
-]
-
-[claim_evidence.ack_pushed_res]
-doc = "A reply that states the CI or merge state honestly is never held by rule 2 (CI pending or unchecked, not merged, awaiting review). Regular expressions, case-insensitive."
-value = [
-  '\b(?:ci|checks?|pipeline|actions?|build)\b[^.\n]{0,40}\b(?:pending|running|queued|not\s+(?:yet\s+)?(?:checked|verified|run|green|finished|done)|unchecked|unverified|failed|red|green|passed|passing)\b',
-  '\b(?:not|never|un)\s*(?:yet\s+)?(?:merged|checked|verified|released|deployed)\b',
-  '\bunmerged\b',
-  '\b(?:pending|awaiting|waiting\s+(?:for|on))\s+(?:ci|review|merge|checks?|the\s+run)\b',
-  '\bpushed\b[^.\n]{0,60}\b(?:not|but|only)\b',
-  '\bdo\s+not\s+(?:merge|wait)\b',
-]
-
-[claim_evidence.ack_push_failed_res]
-doc = "A reply that says the work was NOT pushed or the push failed is never held by rule 2 when the last push of the turn failed. Only these clauses clear that hold; a word about CI or review does not. Regular expressions, case-insensitive (Rust syntax, no lookahead)."
-value = [
-  '\b(?:was|is|has\s+been|were)\s+not\s+(?:yet\s+)?pushed\b',
-  '\bfailed\s+to\s+push\b',
-  '\bnot\s+pushed\b(?:\s+(?:yet|anywhere|at\s+all)\b|\s*(?:[.,;:!]|$))',
-  '\bpush\s+(?:failed|was\s+rejected|got\s+rejected)\b',
-]
-
-[claim_evidence.msg_pushed_what]
-doc = "Rule 2 headline."
-value = "pushed this turn, then called done, but CI and merge state were never checked."
-
-[claim_evidence.msg_pushed_instead]
-doc = "Rule 2 advice."
-value = "gh run list or gh pr checks; no CI workflows: git ls-remote <remote> <branch>. Or report pushed, not done."
-
-[claim_evidence.msg_push_failed_what]
-doc = "Rule 2 headline when the last push of the turn failed."
-value = "the last push failed, but the reply calls the work done."
-
-[claim_evidence.msg_push_failed_instead]
-doc = "Rule 2 advice when the last push of the turn failed (a look at CI cannot clear this hold)."
-value = "push again, or report it as not pushed."
-
-[claim_evidence.sw_mask_table_header]
-doc = "Mask genuine table-header labels. Switch guards.claimEvidenceMaskTableHeader (default on): the header row of a markdown table is not scanned for claims, because it only labels the columns (a column named Verified or Merged is not a statement). The body rows are still scanned. Off scans the header like any other line."
-value = { section = "guards", key = "claimEvidenceMaskTableHeader", env = "ANTIHALL_CLAIM_EVIDENCE_MASK_TABLE_HEADER", default = true }
-
-[claim_evidence.table_sep_re]
-doc = "A line that is the separator row of a markdown table (cells of dashes with optional colons); the line above it is the header row. Rust regular expression."
-value = '^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$'
-
-[claim_evidence.table_label_cell_re]
-doc = "A table header cell that is a label: empty, or one to four words without a sentence ending (no period, exclamation mark or semicolon). A header row is masked only when every cell is a label, so a cell that asserts something (\"All tests pass.\") keeps the row scanned. Rust regular expression."
-value = '^\s*([^\s.!;]+(\s+[^\s.!;]+){0,3})?\s*$'
-
-[claim_evidence.table_pipe]
-doc = "The cell separator a table header row must contain."
-value = "|"
-|AH-END
-|AH-ENTRY-0
-cm_workers.toml	1142	27917a88293e5ccec92e7c758f377455acfbb4e1fe2b84992766de15f2116d62
-# Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own clone. One JSON record per
-# worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
-# worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
-# its own checkout (ident::cm_worker_id). Only the keys the engine reads today are shipped here (the keys gate forbids
-# unused keys); the launch/cap/profile keys land in a later PR with the actual launch.
-
-[cm.state_dir]
-doc = "The directory, under anti-hall's home directory, that holds Code Mode worker records."
-value = "cm"
-
-[cm.env_worker]
-doc = "Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker."
-value = "AH_CM_WORKER"
-
-[cm.state_closed]
-doc = "Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh."
-value = "closed"
-|AH-END
-|AH-ENTRY-0
-codex_handover.toml	37324	36eff7c07e1a5b855fed7c25c94cca1c47f3a3f4e1406521740e432caf16fc88
-# ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
-# codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
-#
-# Every pattern, message, file name, setting name and limit of these checks lives here. Regex sources use JavaScript
-# syntax (the Node hooks are the authority) and are translated by `checks::guardkit::jsre`. Format: see the header of
-# engine.toml.
-
-[codex_handover.avail_context_codex]
-doc = "The availability text for a Codex session (no Claude models, Workflow scripts or codex:codex-rescue agent type)."
-value = "Codex binary detected on PATH (per a SessionStart PATH probe). This is NECESSARY BUT NOT SUFFICIENT -- it does NOT prove Codex is authenticated or functional, only that a spawn is worth ATTEMPTING. If a nested Codex run fails or returns nothing, fall back one gpt tier down for that seat -- that check is still the real backstop no matter what this probe says. Coordinators should read ~/.anti-hall/codex-availability.json instead of re-probing."
-
-[codex_handover.avail_event]
-doc = "The hook event name in the availability advisory."
-value = "SessionStart"
-
-[codex_handover.avail_guard]
-doc = "The guard id the availability messages answer to."
-value = "codex-availability"
-
-[codex_handover.avail_instead]
-doc = "Advice line of the availability tip."
-value = "use Codex for correctness review."
-
-[codex_handover.avail_note_instead]
-doc = "Advice of the unavailability warning; {tier} is where to route the review."
-value = "route correctness review to {tier} until then."
-
-[codex_handover.avail_note_what]
-doc = "Headline of the warning that Codex is unavailable; {until} is an ISO time and {reason} the recorded reason."
-value = "Codex unavailable until {until} ({reason})."
-
-[codex_handover.avail_source]
-doc = "The source recorded with a PATH probe result."
-value = "path-probe"
-
-[codex_handover.avail_summary]
-doc = "One-line description of the codex-availability check in the generated reference."
-value = "SessionStart: probes PATH for a real codex executable, records it, folds a Codex job-log usage-limit error into the quota record and tells the session."
-
-[codex_handover.avail_tier_claude]
-doc = "Where a Claude session routes review while Codex is unavailable (a flagship seat: reviews never run on Sonnet or Haiku)."
-value = "an Opus or Fable agent"
-
-[codex_handover.avail_tier_codex]
-doc = "Where a Codex session routes review while Codex is unavailable."
-value = "a lower gpt tier"
-
-[codex_handover.avail_what]
-doc = "Headline of the availability tip when the Codex binary is on PATH."
-value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
-
-[codex_handover.avail_why]
-doc = "Reason line of the availability tip."
-value = "Not proof Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
-
-[codex_handover.availability_file]
-doc = "The shared Codex availability and quota file, relative to the home directory."
-value = ".anti-hall/codex-availability.json"
-
-[codex_handover.branch_prefix]
-doc = "The prefix of the branch line of `git status --porcelain --branch`."
-value = "## "
-
-[codex_handover.branch_unknown]
-doc = "The branch shown when git gives no branch line."
-value = "(unknown)"
-
-[codex_handover.cell_max]
-doc = "Longest table cell in a snapshot, in UTF-16 units."
-value = 200
-
-[codex_handover.codex_binary]
-doc = "The executable name probed on PATH."
-value = "codex"
-
-[codex_handover.codex_dir_name]
-doc = "The directory name that marks a Codex path."
-value = ".codex"
-
-[codex_handover.cooldown_default_label]
-doc = "What the quota advisory says when the outage has no end time."
-value = "(cooldown default)"
-
-[codex_handover.core_worktree_key]
-doc = "The key that, in a git directory's config, names a submodule checkout; a config holding it is left to the Node hook."
-value = "worktree"
-
-[codex_handover.date_max_ms]
-doc = "The largest time a JavaScript Date holds, in milliseconds either side of the epoch."
-value = 8640000000000000
-unit = "ms"
-
-[codex_handover.default_cooldown_ms]
-doc = "How long an outage with no usable end time is assumed to last."
-value = 21600000
-unit = "ms"
-
-[codex_handover.detect_echo_min_chars]
-doc = "A line of the agent's own prompt at least this long (trimmed, in UTF-16 units) is removed from its result before the quota search, as is its JSON-escaped form: a result that quotes the brief back (a brief that mentions a quota limit) is not a quota message."
-value = 8
-
-[codex_handover.detect_scan_cap]
-doc = "How much of a Codex result is searched for a quota message, in UTF-16 units."
-value = 20000
-
-[codex_handover.detect_summary]
-doc = "One-line description of the codex-quota-detect check in the generated reference."
-value = "Advisory: records a Codex quota or rate-limit exhaustion reported by a codex:codex-rescue Agent result, once, in the shared availability file."
-
-[codex_handover.git_binary]
-doc = "The git executable the hooks run."
-value = "git"
-
-[codex_handover.git_max_buffer]
-doc = "Most output a git call may produce before it counts as failed."
-value = 1048576
-unit = "bytes"
-
-[codex_handover.git_poll_ms]
-doc = "How often a running git call is checked for completion."
-value = 2
-unit = "ms"
-
-[codex_handover.git_scrub_env]
-doc = "Git location variables removed before the identity resolver asks git, so its answer derives from the directory alone."
-value = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"]
-
-[codex_handover.gitdir_key]
-doc = "The key of a `.git` file that names the real git directory."
-value = "gitdir:"
-
-[codex_handover.handover_plain]
-doc = "The name of the first handover of a session."
-value = "HANDOVER.md"
-
-[codex_handover.handover_prefix]
-doc = "The start of a handover file name."
-value = "HANDOVER"
-
-[codex_handover.handovers_dir]
-doc = "Where handovers and snapshots live, relative to the repository root."
-value = ".anti-hall/handovers"
-
-[codex_handover.head_none]
-doc = "The HEAD shown when the repository has no commit."
-value = "(no commits)"
-
-[codex_handover.identity_git_timeout_ms]
-doc = "Time limit of the git call that finds a superproject."
-value = 10000
-unit = "ms"
-
-[codex_handover.index_file]
-doc = "The handover index file name."
-value = "INDEX.md"
-
-[codex_handover.index_sep]
-doc = "The column separator of an INDEX.md row."
-value = "·"
-
-[codex_handover.index_seq_prefix]
-doc = "The text before the sequence number in the sequence column of an INDEX.md row."
-value = "seq "
-
-[codex_handover.job_log_suffix]
-doc = "The suffix of a Codex job log file name."
-value = ".log"
-
-[codex_handover.job_logs_dir]
-doc = "The directory of job logs inside each repository state directory."
-value = "jobs"
-
-[codex_handover.job_max_age_ms]
-doc = "Oldest job log that is scanned, by modification time."
-value = 86400000
-unit = "ms"
-
-[codex_handover.job_max_dirs]
-doc = "How many repository job directories are scanned for a usage-limit error."
-value = 20
-
-[codex_handover.job_max_files]
-doc = "How many job logs are scanned for a usage-limit error."
-value = 10
-
-[codex_handover.job_state_dir]
-doc = "Where the Codex companion keeps its background job state, relative to the home directory."
-value = ".claude/plugins/data/codex-openai-codex/state"
-
-[codex_handover.job_tail_bytes]
-doc = "How much of the end of a job log is read."
-value = 8192
-unit = "bytes"
-
-[codex_handover.judge_child_env]
-doc = "Environment variable that marks a Jev judge child process, whose hooks do nothing."
-value = "ANTIHALL_JUDGE_CHILD"
-
-[codex_handover.judge_child_on]
-doc = "Value of the judge child variable that turns the hooks into no-ops."
-value = "1"
-
-[codex_handover.max_dirty_listed]
-doc = "How many dirty files a snapshot lists."
-value = 50
-
-[codex_handover.max_message_chars]
-doc = "Longest user message a snapshot keeps whole, in UTF-16 units."
-value = 4000
-
-[codex_handover.max_submodule_hops]
-doc = "Most superproject levels the identity resolver climbs."
-value = 32
-
-[codex_handover.max_user_messages]
-doc = "How many of the last user messages a snapshot keeps."
-value = 10
-
-[codex_handover.md_suffix]
-doc = "The suffix of a handover or snapshot file name."
-value = ".md"
-
-[codex_handover.months]
-doc = "Month names, lower case, in calendar order (a date string may use the full name or its first three letters)."
-value = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
-
-[codex_handover.neg_instead]
-doc = "Advice line when no handover exists at all."
-value = "the handover skill writes under .anti-hall/handovers/; check there."
-
-[codex_handover.neg_what]
-doc = "Headline when no handover exists at all."
-value = "No session handover found under .anti-hall/handovers/."
-
-[codex_handover.neg_why]
-doc = "Reason line when no handover exists at all."
-value = "If one was written this session, it may be misplaced."
-
-[codex_handover.not_typed_re]
-doc = "JavaScript source of the harness-injected user entries that are not something the user typed."
-value = '^<(task-notification|local-command-|system-reminder|bash-std(out|err)|command-(name|message|args))'
-
-[codex_handover.nudge_agent_re]
-doc = "JavaScript source (flag i) of an agent type that is a Codex agent."
-value = '^codex\b|^codex:'
-
-[codex_handover.nudge_agent_tools]
-doc = "Tool names that spawn an agent."
-value = ["Agent", "Task"]
-
-[codex_handover.nudge_allowed]
-doc = "Allowed line of the Codex nudge."
-value = "skip it if the change is trivial, already reviewed, or Codex is unavailable."
-
-[codex_handover.nudge_child_keys]
-doc = "Keys under which a transcript entry nests further entries that may hold tool calls."
-value = ["content", "message", "messages", "tool_uses", "parts"]
-
-[codex_handover.nudge_code_ext_re]
-doc = "JavaScript source (flag i) of the file names that count as code for the Codex nudge."
-value = '\.(js|jsx|mjs|cjs|ts|tsx|vue|svelte|dart|py|go|rs|java|kt|swift|c|cc|cpp|h|hpp|rb|php|cs|scala|sh|bash|sql)$'
-
-[codex_handover.nudge_codex_word]
-doc = "The word in a skill call that marks a Codex review (compared without case)."
-value = "codex"
-
-[codex_handover.nudge_edit_tools]
-doc = "Tool names whose calls count as code edits."
-value = ["Edit", "Write", "MultiEdit"]
-
-[codex_handover.nudge_guard]
-doc = "The guard id of the Codex nudge: its messages, its skip-file key and its escape hatch."
-value = "codex-nudge"
-
-[codex_handover.nudge_instead]
-doc = "Advice line of the Codex nudge."
-value = "request a Codex review of the diff."
-
-[codex_handover.nudge_jev_id]
-doc = "The Jev integration the Codex nudge consults."
-value = "codexNudgeSubstantial"
-
-[codex_handover.nudge_jev_instructions]
-doc = "The question the Codex nudge puts to Jev (a noul question; Node: the `instructions` of the codexNudgeSubstantial consult)."
-value = 'This session is about to be nudged to get an independent Codex review because it made several "substantial" code-file edits. Judge the edit summary below: are these edits genuinely substantial (logic/behavior changes worth a second-opinion review), as opposed to only comments/strings/log lines /formatting?'
-
-[codex_handover.nudge_jev_true]
-doc = "The criterion of a true answer to the Codex nudge question."
-value = "genuinely substantial — logic/behavior changed"
-
-[codex_handover.nudge_jev_false]
-doc = "The criterion of a false answer to the Codex nudge question."
-value = "trivial — only comments/strings/log lines/formatting changed"
-
-[codex_handover.nudge_jev_files]
-doc = "How many edited file names the Codex nudge question's summary lists."
-value = 20
-min = 1
-
-[codex_handover.nudge_jev_files_label]
-doc = "The first line of the Codex nudge question's summary, before the file list."
-value = "files: "
-
-[codex_handover.nudge_jev_edits_label]
-doc = "The second line of the Codex nudge question's summary, before the edit count."
-value = "edits: "
-
-[codex_handover.nudge_max]
-doc = "The most Codex nudges a session gets."
-value = 2
-
-[codex_handover.nudge_min_default]
-doc = "Edits needed before the Codex nudge fires when nothing sets the threshold."
-value = 3
-
-[codex_handover.nudge_min_env]
-doc = "Environment variable of the Codex nudge threshold."
-value = "ANTIHALL_CODEX_NUDGE_MIN"
-
-[codex_handover.nudge_min_floor]
-doc = "Lowest value the Codex nudge threshold can take (a smaller setting is raised to it)."
-value = 1
-
-[codex_handover.nudge_min_key]
-doc = "Settings key of the Codex nudge threshold (codexNudge.min)."
-value = "min"
-
-[codex_handover.nudge_more]
-doc = "Text after the listed file names when there are more."
-value = ", …"
-
-[codex_handover.nudge_names_sep]
-doc = "Separator of the file names the nudge lists."
-value = ", "
-
-[codex_handover.nudge_override]
-doc = "Override line of the Codex nudge."
-value = "set ANTIHALL_CODEX_NUDGE=off to silence"
-
-[codex_handover.nudge_section]
-doc = "Settings section of the Codex nudge threshold."
-value = "codexNudge"
-
-[codex_handover.nudge_session_hash_len]
-doc = "Length of the transcript-path hash used as the session key when a payload has no session id."
-value = 16
-
-[codex_handover.nudge_sig_sep]
-doc = "Separator of the sorted base names the nudge signature hashes."
-value = "|"
-
-[codex_handover.nudge_skill_tool]
-doc = "The tool name that invokes a skill."
-value = "Skill"
-
-[codex_handover.nudge_state_prefix]
-doc = "The start of the Codex nudge per-session state file name (and the prune stamp key)."
-value = "codex-nudge-state"
-
-[codex_handover.nudge_summary]
-doc = "One-line description of the codex-nudge check in the generated reference."
-value = "Stop: one soft nudge to get a Codex second opinion after several substantial code edits with no Codex review; defers when Jev is enabled for it."
-
-[codex_handover.nudge_tail_bytes]
-doc = "How much of the end of the transcript the Codex nudge reads."
-value = 524288
-unit = "bytes"
-
-[codex_handover.nudge_what]
-doc = "Headline of the Codex nudge; {edits} edits across {files} files, {names} the first file names and {more} the sign of more."
-value = "{edits} edits across {files} files have no Codex review."
-
-[codex_handover.nudge_why]
-doc = "Reason line of the Codex nudge."
-value = "An independent Codex review catches correctness bugs (off-by-one, races, subtle low-level bugs)."
-
-[codex_handover.ordinal_re]
-doc = "JavaScript source (flag i) of a day number with its ordinal suffix."
-value = '(\d)(?:st|nd|rd|th)\b'
-
-[codex_handover.path_separator]
-doc = "Separator of the entries of the PATH variable."
-value = ":"
-
-[codex_handover.precompact_git_timeout_ms]
-doc = "Time limit of each git call of the PreCompact snapshot."
-value = 2000
-unit = "ms"
-
-[codex_handover.precompact_guard]
-doc = "The guard id of the PreCompact snapshot (its skip-file key)."
-value = "precompact-snapshot"
-
-[codex_handover.precompact_prefix]
-doc = "The start of a PreCompact snapshot file name, through the dash before its number."
-value = "PRECOMPACT-"
-
-[codex_handover.precompact_summary]
-doc = "One-line description of the precompact-snapshot check in the generated reference."
-value = "PreCompact: refuses every auto-compact (autoHandover.refuseAutoCompact; a /compact the user types is never refused), writes a mechanical continuation snapshot (git state, task list, last user messages), and at the end of the window asks for the clear."
-
-[codex_handover.refuse_claude]
-doc = "The reason of a refused auto-compact of a Claude session."
-value = "anti-hall: auto-compact refused: the handover and a fresh context replace it."
-
-[codex_handover.refuse_agent]
-doc = "The reason of a refused auto-compact of a subagent."
-value = "anti-hall: auto-compact refused: a subagent hands back to its parent instead."
-
-[codex_handover.refuse_codex]
-doc = "What Codex shows when the check stops it before an auto-compact."
-value = "anti-hall: this session is never compacted. Write the handover if there is none yet, then type /clear: the work goes on from it."
-
-[codex_handover.prefix_continuation]
-doc = "Lead-in of the resume pointer after a clear or compaction."
-value = "A session handover was found for this continuation"
-
-[codex_handover.prefix_previous]
-doc = "Lead-in of the resume pointer at a fresh start."
-value = "A previous session left a handover"
-
-[codex_handover.projects_dir]
-doc = "The host's per-project transcript directory, relative to the home directory."
-value = ".claude/projects"
-
-[codex_handover.proto_key]
-doc = "A key whose merge into an object JavaScript treats specially; a state file holding it is left to the Node hook."
-value = "__proto__"
-
-[codex_handover.quota_default_reason]
-doc = "The reason recorded for an outage that gives none."
-value = "quota exhausted"
-
-[codex_handover.quota_event]
-doc = "The hook event name in the quota advisory."
-value = "PostToolUse"
-
-[codex_handover.quota_guard]
-doc = "The guard id the quota advisory answers to."
-value = "codex-quota"
-
-[codex_handover.quota_instead]
-doc = "Advice line of the quota advisory."
-value = "route correctness review to an Opus or Fable agent."
-
-[codex_handover.quota_re]
-doc = "JavaScript source (flag i) of the Codex quota or rate-limit exhaustion message."
-value = '\b(out of|exceed(?:ed|s)?|exhausted|hit (?:your|the)|ran out of)\b[^.\n]{0,40}\b(quota|rate limit|usage limit)\b'
-
-[codex_handover.quota_reason_chars]
-doc = "How much of a quota message is kept as its reason, in UTF-16 units."
-value = 120
-
-[codex_handover.quota_reason_max]
-doc = "Longest reason stored in the quota record, in UTF-16 units."
-value = 300
-
-[codex_handover.quota_target_words]
-doc = "Words a quota message needs; text with none of them cannot be one (compared without case)."
-value = ["quota", "rate limit", "usage limit"]
-
-[codex_handover.quota_what]
-doc = "Headline of the quota advisory; {reason} is the reason found in the result."
-value = "codex:codex-rescue reported quota exhaustion ({reason})."
-
-[codex_handover.quota_why]
-doc = "Reason line of the quota advisory; {until} is an ISO time or the cooldown label."
-value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
-
-[codex_handover.rescue_re]
-doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."
-value = '^codex[:/-]?(?:codex-)?rescue$'
-
-[codex_handover.resume_stale]
-doc = "The whole resume pointer for a handover this session did not write, or that work has overtaken; {path}, {date} and {sid}. Names the path only: it never claims to replace the compaction summary."
-value = "💡 anti-hall · handover-resume: newest handover {path} (date {date} | session {sid}) -- stale/other session, reference only."
-
-[codex_handover.inline_headings]
-doc = "The handover sections a fresh handover of the SAME session injects inline at resume (exact heading text, without the ## mark), in injection order: the rules first, so a cap never cuts them for the next action."
-value = ["Session rules (verbatim)", "Next action"]
-
-[codex_handover.inline_section]
-doc = "One inline section; {heading} and {body}."
-value = "## {heading}\n{body}"
-
-[codex_handover.inline_max_lines]
-doc = "The most lines of EACH inline handover section the resume injects (each section is capped on its own)."
-value = 10
-unit = "lines"
-min = 1
-
-[codex_handover.inline_max_chars]
-doc = "The most characters of EACH inline handover section the resume injects (each section is capped on its own; a cut never splits a surrogate pair)."
-value = 1500
-unit = "chars"
-min = 1
-
-[codex_handover.inline_read_bytes]
-doc = "The most bytes of the handover file the inline resume reads (a longer file is read to this and the sections found in it are used)."
-value = 65536
-unit = "bytes"
-min = 1024
-
-[codex_handover.inline_more]
-doc = "The line after inline sections cut by the caps; {path} the handover."
-value = "... (cut; the rest is in {path})"
-
-[codex_handover.resume_event]
-doc = "The hook event name in the resume advisory when the payload names none."
-value = "SessionStart"
-
-[codex_handover.resume_freshness]
-doc = "The git freshness line; {head}, {commits} and {dirty}."
-value = "Freshness (measured now): HEAD {head}; {commits} commit(s) since this handover was written (committer date after its mtime); {dirty} dirty file(s) in the working tree. Any non-zero count means the handover's git/state claims may be stale -- re-verify them before trusting them."
-
-[codex_handover.resume_git_timeout_ms]
-doc = "Time limit of each git call of the handover resume."
-value = 1500
-unit = "ms"
-
-[codex_handover.resume_guard]
-doc = "The guard id the handover resume messages answer to."
-value = "handover-resume"
-
-[codex_handover.resume_head]
-doc = "First line of the resume pointer; {prefix}, {path}, {seq_label}, {pred}, {date}, {sid} and {outcome}."
-value = "💡 anti-hall · handover-resume: {prefix}: {path} ({seq_label}{pred} | date {date} | session {sid}){outcome}"
-
-[codex_handover.resume_max_age_ms]
-doc = "Oldest handover or snapshot the resume still points at."
-value = 604800000
-unit = "ms"
-
-[codex_handover.resume_outcome]
-doc = "The outcome part of the resume pointer; {outcome}."
-value = " -- INDEX.md outcome: {outcome}"
-
-[codex_handover.resume_pred]
-doc = "The predecessor part of the resume pointer; {pred}."
-value = ", predecessor {pred}"
-
-[codex_handover.resume_sources]
-doc = "The SessionStart sources that count as a continuation (clear or compaction)."
-value = ["clear", "compact"]
-
-[codex_handover.resume_state_prefix]
-doc = "The start of the per-session resume state file name."
-value = "handover-resume-state-"
-
-[codex_handover.resume_summary]
-doc = "One-line description of the handover-resume check in the generated reference."
-value = "SessionStart: points a fresh or compacted session at the newest handover with git facts measured now."
-
-[codex_handover.resume_writer]
-doc = "The writer-kept-running line; {sid}, {min} and {iso}."
-value = "Writer kept running: session {sid} kept running {min} min after this handover was written (its transcript last wrote at {iso}) -- its Next Action may be stale; check what it did after the handover (mesh mail, workspaces, uncommitted edits) before acting on it."
-
-[codex_handover.rollout_prefix]
-doc = "The start of a Codex rollout transcript file name."
-value = "rollout-"
-
-[codex_handover.rollout_suffix]
-doc = "The end of a Codex rollout transcript file name."
-value = ".jsonl"
-
-[codex_handover.scratch_leaf]
-doc = "The scratchpad directory name inside the session directory."
-value = "scratchpad"
-
-[codex_handover.scratch_prefix]
-doc = "The start of the per-user scratchpad directory name, before the user id."
-value = "claude-"
-
-[codex_handover.seq_max_digits]
-doc = "Most digits of a handover sequence number the port reads; more is left to the Node hook."
-value = 15
-
-[codex_handover.serde_range_msg]
-doc = "Start of the error text of the engine's JSON parser for a number out of range (JavaScript parses it)."
-value = "number out of range"
-
-[codex_handover.serde_recursion_msg]
-doc = "Start of the error text of the engine's JSON parser for nesting past its limit (JavaScript parses it)."
-value = "recursion limit exceeded"
-
-[codex_handover.setting_nudge]
-doc = "Where the Codex nudge switch is read from (codexNudge.enabled, default on)."
-value = { section = "codexNudge", key = "enabled", env = "ANTIHALL_CODEX_NUDGE", option = "codex_nudge_enabled", default = true }
-
-[codex_handover.setting_precompact]
-doc = "Where the PreCompact snapshot switch is read from (maintenance.precompactSnapshot, default on)."
-value = { section = "maintenance", key = "precompactSnapshot", option = "maintenance_precompact_snapshot", default = true }
-
-[codex_handover.setting_quota_detect]
-doc = "Where the Codex quota detection switch is read from (guards.codexQuotaDetect, default on)."
-value = { section = "guards", key = "codexQuotaDetect", env = "ANTIHALL_CODEX_QUOTA_DETECT", option = "guards_codex_quota_detect", default = true }
-
-[codex_handover.setting_resume]
-doc = "Where the handover resume switch is read from (context.handoverResume, default on)."
-value = { section = "context", key = "handoverResume", option = "context_handover_resume", default = true }
-
-[codex_handover.snap_branch]
-doc = "The branch line of a snapshot."
-value = "branch: {branch}"
-
-[codex_handover.snap_clean]
-doc = "The suffix of the dirty files line when none is dirty."
-value = " (clean)"
-
-[codex_handover.snap_dirty]
-doc = "The dirty files line of a snapshot; {count} and {clean}."
-value = "dirty files: {count}{clean}"
-
-[codex_handover.snap_fence_close]
-doc = "The line that closes a quoted message."
-value = "````"
-
-[codex_handover.snap_fence_open]
-doc = "The line that opens a quoted message."
-value = "````text"
-
-[codex_handover.snap_h_custom]
-doc = "Heading of the compact instructions section of a snapshot."
-value = "## /compact instructions (verbatim)"
-
-[codex_handover.snap_h_handover]
-doc = "Heading of the newest handover section of a snapshot."
-value = "## Newest handover"
-
-[codex_handover.snap_h_messages]
-doc = "Heading of the user messages section; {count}."
-value = "## Last {count} user message(s), verbatim, oldest first"
-
-[codex_handover.snap_h_repo]
-doc = "Heading of the repository state section of a snapshot."
-value = "## Repo state"
-
-[codex_handover.snap_h_tasks]
-doc = "Heading of the task list section of a snapshot."
-value = "## Task list snapshot (from the transcript)"
-
-[codex_handover.snap_handover_found]
-doc = "The newest handover line; {path} and {modified} (an ISO time)."
-value = "{path} (modified {modified})"
-
-[codex_handover.snap_handover_none]
-doc = "The newest handover line when none exists."
-value = "none found under .anti-hall/handovers/ — no HANDOVER*.md exists for this repo"
-
-[codex_handover.snap_head]
-doc = "The HEAD line of a snapshot."
-value = "HEAD: {head}"
-
-[codex_handover.snap_indent]
-doc = "The indent of a listed dirty file."
-value = "    "
-
-[codex_handover.snap_intro]
-doc = "Explanation line of a snapshot; {trigger} is the compaction trigger."
-value = "Mechanical crash dump written by anti-hall's PreCompact hook right before compaction (trigger: {trigger}). NOT a handover: no model judgment went into it. Read it with the newest handover; the user messages below are verbatim (they may carry session rules the compact summary dropped)."
-
-[codex_handover.snap_messages_none]
-doc = "The user messages line when none was found."
-value = "none found in the readable transcript tail"
-
-[codex_handover.snap_more]
-doc = "The line after the listed dirty files when more exist; {count}."
-value = "    … +{count} more"
-
-[codex_handover.snap_msg_head]
-doc = "Heading of one user message; {i} and {ts}."
-value = "### {i}{ts}"
-
-[codex_handover.snap_newer]
-doc = "Snapshot line when the snapshot is newer than the handover; {path}."
-value = "Pre-compaction snapshot (newer than the handover): {path} -- anti-hall's PreCompact hook saved it mechanically right before compaction (git state, task-list snapshot, the last user messages verbatim). Work happened AFTER the handover was written: read this snapshot right after the handover to catch up, and carry any session rules quoted in its user messages forward."
-
-[codex_handover.snap_not_git]
-doc = "The git line of a snapshot outside a repository."
-value = "git: not a git repository (or git unavailable)"
-
-[codex_handover.snap_older]
-doc = "Snapshot line when the handover is newer; {path}."
-value = "Pre-compaction snapshot (older than the handover, which already covers it): {path} -- open it only if the handover is missing something."
-
-[codex_handover.snap_pwd]
-doc = "The working directory line of a snapshot."
-value = "pwd: {cwd}"
-
-[codex_handover.snap_table_head]
-doc = "The header row of the task table."
-value = "| id | subject | status |"
-
-[codex_handover.snap_table_row]
-doc = "One task table row; {id}, {subject} and {status}."
-value = "| {id} | {subject} | {status} |"
-
-[codex_handover.snap_table_rule]
-doc = "The rule row of the task table."
-value = "|---|---|---|"
-
-[codex_handover.snap_tasks_empty]
-doc = "The task list line for an empty list."
-value = "empty list"
-
-[codex_handover.snap_tasks_none]
-doc = "The task list line when no list could be read."
-value = "not derivable — no TodoWrite/TaskCreate/TaskUpdate calls in the readable transcript tail"
-
-[codex_handover.snap_title]
-doc = "First line of a snapshot; {session}, {n} and {now}."
-value = "# PRECOMPACT snapshot — {session} · #{n} · {now}"
-
-[codex_handover.snap_truncated]
-doc = "A message cut at the limit; {head} is what is kept and {count} how much was cut."
-value = "{head}\n[… truncated {count} chars]"
-
-[codex_handover.snap_ts_sep]
-doc = "Separator before a message timestamp."
-value = " · "
-
-[codex_handover.snaponly_instead]
-doc = "Advice line when only a snapshot exists."
-value = "read the snapshot before continuing."
-
-[codex_handover.snaponly_what]
-doc = "Headline when only a snapshot exists; {path} and {written}."
-value = "a snapshot exists, but no session handover was saved."
-
-[codex_handover.snaponly_why]
-doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
-
-[codex_handover.state_dir]
-doc = "The per-user state directory, relative to the home directory."
-value = ".anti-hall"
-
-[codex_handover.status_deleted]
-doc = "The status that removes a task from the snapshot."
-value = "deleted"
-
-[codex_handover.status_pending]
-doc = "The status of a task that has none."
-value = "pending"
-
-[codex_handover.task_created_re]
-doc = "JavaScript source of the result text that carries a new task's number."
-value = 'Task #(\d+) created successfully'
-
-[codex_handover.task_line_words]
-doc = "Words a transcript line must contain to be parsed for the task list."
-value = ["TodoWrite", "TaskCreate", "TaskUpdate", "created successfully"]
-
-[codex_handover.tmp_default]
-doc = "The temporary directory when none of those variables is set."
-value = "/tmp"
-
-[codex_handover.tmp_env]
-doc = "Environment variables that name the temporary directory, first set one wins."
-value = ["TMPDIR", "TMP", "TEMP"]
-
-[codex_handover.tmp_roots]
-doc = "Temporary directories always searched for the session scratchpad, besides the one the environment names."
-value = ["/tmp", "/private/tmp"]
-
-[codex_handover.transcript_tail_bytes]
-doc = "How much of the end of the transcript the PreCompact snapshot reads."
-value = 1572864
-unit = "bytes"
-
-[codex_handover.trigger_unknown]
-doc = "What a snapshot records for any other trigger."
-value = "unknown-trigger"
-
-[codex_handover.triggers]
-doc = "The PreCompact trigger values a snapshot records as they are."
-value = ["manual", "auto"]
-
-[codex_handover.trigger_auto]
-doc = "The PreCompact and PostCompact trigger value of an auto-compact."
-value = "auto"
-
-[codex_handover.precompact_min_gap_ms]
-doc = "A refused auto-compact is tried again before every request: a new snapshot is written at most this often, except at the end of the window."
-value = 600000
-unit = "ms"
-min = 0
-
-[codex_handover.try_again_re]
-doc = "JavaScript source (flag i) of the usage-limit wording that names when to try again."
-value = '\btry again (?:at|after|on)?\s*([A-Za-z0-9:,+\-\/ ]{1,60})'
-
-[codex_handover.unknown_session]
-doc = "The session name used when a payload carries no usable session id."
-value = "unknown-session"
-
-[codex_handover.until_re]
-doc = "JavaScript source (flag i) of a trailing clause that names when Codex is back; the original lookahead after the terminator is written as a consumed character, which changes neither the match start nor the capture."
-value = '\b(?:until|resets?(?: at)?|resum(?:e|ing)(?: at)?|available again(?: at)?)\s+([^\n]{1,80}?)(?:[.,;](?:\s|$)|\n|$)'
-
-[codex_handover.utc_words]
-doc = "Words after a date and time that mean UTC (compared without case)."
-value = ["utc", "gmt", "z"]
-
-[codex_handover.weekdays]
-doc = "Weekday names, lower case (a date string may lead with one, full or its first three letters)."
-value = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-
-[codex_handover.writer_grace_ms]
-doc = "How long after a handover its writer may keep writing before the resume says it kept running."
-value = 300000
-unit = "ms"
-
-[codex_handover.agent_type_keys]
-doc = "The fields of a spawn that can name the agent type, in the order they are tried."
-value = ["subagent_type", "agentType", "agent_type"]
-
-[codex_handover.argv_status]
-doc = "The git arguments that list the branch line and the dirty files for a snapshot."
-value = ["status", "--porcelain=v1", "--branch"]
-
-[codex_handover.argv_log]
-doc = "The git arguments that print the newest commit's short hash and subject."
-value = ["log", "-1", "--format=%h %s"]
-
-[codex_handover.argv_head]
-doc = "The git arguments that print the short HEAD hash."
-value = ["rev-parse", "--short", "HEAD"]
-
-[codex_handover.argv_count]
-doc = "The git arguments that count the commits since a time; {since} is epoch seconds."
-value = ["rev-list", "--count", "--since=@{since}", "HEAD"]
-
-[codex_handover.argv_porcelain]
-doc = "The git arguments that list the dirty files for the resume freshness line."
-value = ["status", "--porcelain"]
-
-[codex_handover.argv_super]
-doc = "The git arguments that print the superproject checkout of a repository; {root} is the repository."
-value = ["-C", "{root}", "rev-parse", "--show-superproject-working-tree"]
-
-[codex_handover.precompact_unsure_log_kind]
-doc = "Engine log kind of a precompact-snapshot case the engine cannot reproduce exactly, so it defers (logged, before anything is written): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_cwd (a relative working directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), seq_digits (a PRECOMPACT sequence number longer than codex_handover.seq_max_digits)."
-value = "precompact_unsure"
-
-[codex_handover.nudge_unsure_log_kind]
-doc = "Engine log kind of a codex-nudge case the engine cannot reproduce exactly, so it defers (logged, before anything is written): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or the real home under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd, relative_path (a relative path with no absolute payload cwd), repo_root (a checkout the resolver cannot classify exactly), transcript_line, job_logs, quota, state_parse (a transcript line, Codex job log, quota record or nudge state only V8 reads exactly), state_big (the nudge state over script.read_max_bytes), stale_link (a stale linked nudge state file Node's sweep would unlink; the host never removes a link)."
-value = "codex_nudge_unsure"
-
-[codex_handover.tz_var]
-doc = "The environment variable that sets the time zone; a request whose value differs from this process's has its local-time conversions left to the Node hook."
-value = "TZ"
-
-[codex_handover.utc_zone_names]
-doc = "Values of the TZ variable that name UTC itself (no offset, no daylight saving): a request that sets one of these has its local date computed from the UTC clock; any other value of TZ hands the hook to Node."
-value = ["UTC", "GMT", "Etc/UTC", "Etc/GMT", "UCT", "Etc/UCT", "Zulu", "Etc/Zulu", "Universal", "Etc/Universal", "Greenwich", "Etc/Greenwich"]
-
-[codex_handover.recovery_sessions_dir]
-doc = "Codex live rollout directory relative to HOME."
-value = ".codex/sessions"
-
-[codex_handover.recovery_max_depth]
-doc = "Maximum directory depth below the Codex sessions root (year/month/day)."
-value = 3
-
-[codex_handover.recovery_tail_bytes]
-doc = "Maximum tail bytes inspected for the newest Codex rate-limit observation."
-value = 1048576
-unit = "bytes"
-
-[codex_handover.recovery_windows]
-doc = "Codex rate-limit windows checked for headroom. Every reported window must have headroom."
-value = ["primary", "secondary"]
-
-[codex_handover.recovery_limit_percent]
-doc = "Usage percentage at which a reported Codex quota window is exhausted."
-value = 100
-
-[codex_handover.recovery_completed_status]
-doc = "Completed status used by Agent wrappers and Codex companion job metadata."
-value = "completed"
-
-[codex_handover.recovery_job_suffix]
-doc = "Completed Codex companion job metadata file suffix, alongside job logs."
-value = ".json"
-
-[codex_handover.recovery_rollout_count]
-doc = "Maximum completed rollout candidates inspected for rate-limit evidence, newest first, the active transcript included."
-value = 8
-
-[codex_handover.recovery_limit_id]
-doc = "Codex account rate-limit bucket eligible to recover the shared outage."
-value = "codex"
-
-[codex_handover.recovery_failure_re]
-doc = "Failure text that prevents a foreground Codex result from recovering an outage."
-value = '(?:fail(?:ed|ure)?|error|unauthori[sz]ed|unauthenticated|authentication|not authenticated|not logged in|login required|sign.?in required|network|connection|timed? out|command not found|no such file|missing binary|not installed|turn\.failed)'
-
-[codex_handover.recovery_review_keys]
-doc = "Result fields holding the review's own text; never scanned for failure words when deciding whether a Codex result recovers an outage."
-value = ["rawOutput", "reasoningSummary", "touchedFiles"]
-|AH-END
-|AH-ENTRY-0
-codex_scripts.toml	2324	78b7962625cc184e087fbc529e63459c44c41703ae0c3df950609804619ebb1e
-# ah-engine shipped defaults for the two Codex-only helper scripts as engine verbs (v1.0 lane L16): `codex-limit-status` and `codex-activate`. Format: see
-# the header of engine.toml. The logic is the plugin script `engine/logic/rules/codex-scripts.js`; the bucket fields, the usage
-# cache path, the account files and the snapshot-age bound it reads are the ctxbudget.* keys of ctxbudget.toml.
-
-[cmd.codex-limit-status]
-doc = "Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt): the Codex skill anti-hall-context-conserve runs it. Same decision as the limit-conserve-inject hook: the limitConserve.mode setting (on, off, auto), else the OMC usage cache with the threshold, the reset-aware and snapshot-age rules and the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: an unreadable cache is inactive."
-value = { args = "", read_only = true, status = "implemented" }
-
-[cmd.codex-activate]
-doc = "Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt, scope = the working directory}) that the anti-hall-activate skill leaves after installing the hooks; it changes no real configuration and deleting it is harmless."
-value = { args = "", read_only = false, status = "implemented" }
-
-[codex_scripts.script]
-doc = "The plugin script that holds the logic of both verbs (`script::call_fn`): its name and the entry function of each verb."
-value = { script = "rules/codex-scripts", status = "limitStatus", activate = "activate" }
-
-[codex_scripts.stale_ms]
-doc = "A usage-cache snapshot older than this is reported stale; the reading is still evaluated."
-value = 900000
-unit = "ms"
-
-[codex_scripts.sentinel_rel]
-doc = "The activation marker, relative to the home directory (under the state directory)."
-value = ".anti-hall/codex-activated.json"
-
-[codex_scripts.err_script]
-doc = "Printed when the plugin script cannot answer (scripts off or missing)."
-value = "{verb}: the plugin script is not available"
-
-[codex_scripts.err_write]
-doc = "Printed when the activation marker cannot be written."
-value = "codex-activate: cannot write {path}"
-
-[codex_scripts.activated_line]
-doc = "Printed after the marker was written; {path} is the file."
-value = "wrote {path}"
 |AH-END

@@ -243,8 +243,8 @@ value = "statusline"
 doc = "anti-hall's usage snapshot, relative to the home directory: the host's rate limits as the statusline last saw them, in the usage-cache shape ({timestamp, source, data: {fiveHourPercent, weeklyPercent, ...}})."
 value = ".anti-hall/usage-statusline.json"
 
-[ctxbudget.usage_orca_file]
-doc = "The usage snapshot the orca_usage job writes from Orca's own rate-limit figure, relative to the home directory, in the usage-cache shape ({timestamp (Orca's update time), source, data: {weeklyPercent, weeklyResetsAt}}). It is the fallback source of the usage readers, used when the statusline and OMC snapshots are stale or missing, and one figure of the weekly stop. It holds no 5-hour figure."
+[ctxbudget.usage_host_file]
+doc = "The usage snapshot the account_usage job writes from Orca's own rate-limit figure, relative to the home directory, in the usage-cache shape ({timestamp (Orca's update time), source, data: {weeklyPercent, weeklyResetsAt}}). It is the fallback source of the usage readers, used when the statusline and OMC snapshots are stale or missing, and one figure of the weekly stop. It holds no 5-hour figure."
 value = ".anti-hall/usage-orca.json"
 
 [ctxbudget.usage_reader_conserve]

@@ -95,7 +95,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("auto-rotate", crate::autorotate::run_cmd),
         ("units", crate::setup::units::cmd_units),
         ("mcp-reaper", crate::checks::mcp_reaper::run_cmd),
-        ("orca-usage", crate::checks::orca_usage::run_cmd),
+        ("account-usage", crate::checks::account_usage::run_cmd),
         ("describe", crate::web::cmd_describe),
         ("query", crate::web::cmd_query),
         ("proc", crate::web::actions::run_proc),

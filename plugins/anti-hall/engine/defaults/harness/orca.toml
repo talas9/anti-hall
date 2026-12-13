@@ -289,7 +289,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."account.usage"]
 # The managed accounts with their rate limits; the first row is the Claude account's own record (status, error, updatedAt, weekly window).
-# The orca_usage job keeps a usage snapshot from it. Read only, run as a known-location lookup from the daemon with no Orca identity.
+# The account_usage job keeps a usage snapshot from it. Read only, run as a known-location lookup from the daemon with no Orca identity.
 argv = ["account", "list", "--json"]
 timeout_ms = 10000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.rateLimits.claude" }

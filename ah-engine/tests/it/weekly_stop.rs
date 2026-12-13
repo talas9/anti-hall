@@ -1,5 +1,5 @@
 //! The weekly stop (owner 2026-12-13, "stop all work at 80%"): swarm-guard refuses new agents, Workflow runs and workspace creations at
-//! or above `spawn_usage.weekly_stop_pct` of the WEEKLY usage, and the `orca-usage` job keeps the Orca snapshot it may read. Both run as the
+//! or above `spawn_usage.weekly_stop_pct` of the WEEKLY usage, and the `account-usage` job keeps the Orca snapshot it may read. Both run as the
 //! real binary in a scratch HOME (a fake `orca` for the job); nothing here touches the real home or the running engine.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 use serde_json::{Value, json};
@@ -225,7 +225,7 @@ fn orca_is_the_fallback_and_the_freshest_weekly_figure_wins() {
     assert!(out.contains("5-hour"), "{out}");
 }
 
-// ---- the orca-usage job -----------------------------------------------------------------------------------------------------
+// ---- the account-usage job -----------------------------------------------------------------------------------------------------
 
 fn orca_answer(pct: &str, resets: &str, status: &str, error: &str, updated: u64) -> String {
     format!(r#"{{"ok":true,"result":{{"rateLimits":{{"claude":{{"status":{status},"error":{error},"updatedAt":{updated},"weekly":{{"usedPercent":{pct},"resetsAt":{resets}}}}}}}}}}}"#)
@@ -285,7 +285,7 @@ impl World {
     fn run(&self) -> (i32, Value, std::time::Duration) {
         let t = std::time::Instant::now();
         let o = crate::common::engine_command(BIN)
-            .arg("orca-usage")
+            .arg("account-usage")
             .arg("run")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -363,11 +363,11 @@ fn a_hanging_orca_is_cut_at_its_timeout_and_writes_nothing() {
 fn the_job_is_scheduled_as_its_own_subprocess_bounded_below_its_own_timeout() {
     ah_engine::init();
     ah_engine::defaults::init().unwrap();
-    assert!(ah_engine::defaults::list("schedule.subprocess_actions").contains(&"orca_usage"), "a subprocess job: a hang is killed with its group");
-    assert!(ah_engine::defaults::list("schedule.actions").contains(&"orca_usage"));
-    assert!(ah_engine::defaults::has("job.orca_usage"));
+    assert!(ah_engine::defaults::list("schedule.subprocess_actions").contains(&"account_usage"), "a subprocess job: a hang is killed with its group");
+    assert!(ah_engine::defaults::list("schedule.actions").contains(&"account_usage"));
+    assert!(ah_engine::defaults::has("job.account_usage"));
     let reg = ah_engine::harness::load::current_readonly();
-    let op = reg.get("orca").unwrap().file.ops.get(ah_engine::defaults::text("orca_usage.op")).expect("the harness offers the op");
-    let job_timeout = ah_engine::defaults::raw("job.orca_usage").get("timeout_ms").and_then(|v| v.as_integer()).unwrap();
+    let op = reg.get("orca").unwrap().file.ops.get(ah_engine::defaults::text("account_usage.op")).expect("the harness offers the op");
+    let job_timeout = ah_engine::defaults::raw("job.account_usage").get("timeout_ms").and_then(|v| v.as_integer()).unwrap();
     assert!((op.timeout_ms.unwrap_or(0) as i64) < job_timeout, "the host call ends before the scheduler gives up on the job");
 }

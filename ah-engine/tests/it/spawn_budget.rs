@@ -120,7 +120,7 @@ fn ceiling_shrinks_near_the_limit() {
     put(&h, ".anti-hall/settings.json", NO_CAP);
     put(&h, "t.jsonl", &running(6));
     tracked(&h, 6);
-    put(&h, CACHE, &usage(10.0, 86.0)); // step 85 -> ceiling 12 - 6 = 6
+    put(&h, CACHE, &usage(86.0, 10.0)); // the 5-hour figure (a weekly 86 is now the weekly stop); step 85 -> ceiling 12 - 6 = 6
     let (code, out) = spawn(&h);
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("6 agents are running (limit 6)"), "{out}");

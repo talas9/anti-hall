@@ -19,7 +19,7 @@ pub use ah_scan::checks::guardkit;
 pub mod idle_agent_sweep;
 pub use ah_scan::checks::jsport;
 pub mod mcp_reaper;
-pub mod orca_usage;
+pub mod account_usage;
 pub use ah_scan::checks::replykit;
 pub mod scripted;
 pub use ah_scan::checks::session;

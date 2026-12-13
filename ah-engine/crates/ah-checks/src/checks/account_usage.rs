@@ -1,9 +1,9 @@
-//! `ah-engine orca-usage run`: the scheduled job `orca_usage` that keeps one usage snapshot file current from the host's own figure
-//! (the harness op `orca_usage.op`, which lists the managed accounts with their rate limits). The usage readers (`usage` in
+//! `ah-engine account-usage run`: the scheduled job `account_usage` that keeps one usage snapshot file current from the host's own figure
+//! (the harness op `account_usage.op`, which lists the managed accounts with their rate limits). The usage readers (`usage` in
 //! logic/lib/73-state.js) use that file when the statusline and cache snapshots are stale or missing, and the weekly stop reads it too.
 //!
 //! This file names no host and holds no decision value: the op, its command line and its timeout are in the harness file, the field
-//! names, the word that means "ok", the output names and the file in `engine/defaults/orca_usage.toml`. The op runs through the
+//! names, the word that means "ok", the output names and the file in `engine/defaults/account_usage.toml`. The op runs through the
 //! harness seam as a read-only lookup on the known-location CLI (never an override variable, a saved path or the path an agent can
 //! set), killed with its process group at its timeout. The snapshot is written only for a complete, numeric reading the host itself
 //! calls ok; anything else (a missing or failing program, a timeout, odd JSON, a status that is not ok, an error, a non-numeric or
@@ -20,8 +20,8 @@ use std::time::Instant;
 /// The verb's handler.
 pub fn run_cmd(p: &Parsed) -> i32 {
     let sub = p.rest.iter().find(|a| !a.starts_with("--")).map_or("", String::as_str);
-    if sub != defaults::text("orca_usage.sub_run") {
-        eprintln!("{}", defaults::text("orca_usage.msg_usage"));
+    if sub != defaults::text("account_usage.sub_run") {
+        eprintln!("{}", defaults::text("account_usage.msg_usage"));
         return 64;
     }
     let started = Instant::now();
@@ -34,31 +34,31 @@ pub fn run_cmd(p: &Parsed) -> i32 {
 /// The snapshot `{timestamp, source, data}` a rate-limit record holds, or the reason there is none.
 ///
 /// # Errors
-/// The reason, a word from `orca_usage.reason_*`, when the record is unknown.
+/// The reason, a word from `account_usage.reason_*`, when the record is unknown.
 pub fn snapshot_of(provider: &Value) -> Result<Value, &'static str> {
-    if provider.get(defaults::text("orca_usage.status_key")).and_then(Value::as_str) != Some(defaults::text("orca_usage.status_ok")) {
-        return Err(defaults::text("orca_usage.reason_status"));
+    if provider.get(defaults::text("account_usage.status_key")).and_then(Value::as_str) != Some(defaults::text("account_usage.status_ok")) {
+        return Err(defaults::text("account_usage.reason_status"));
     }
-    if provider.get(defaults::text("orca_usage.error_key")).is_some_and(|e| !e.is_null()) {
-        return Err(defaults::text("orca_usage.reason_error"));
+    if provider.get(defaults::text("account_usage.error_key")).is_some_and(|e| !e.is_null()) {
+        return Err(defaults::text("account_usage.reason_error"));
     }
-    let window = provider.get(defaults::text("orca_usage.window_key")).ok_or(defaults::text("orca_usage.reason_missing"))?;
+    let window = provider.get(defaults::text("account_usage.window_key")).ok_or(defaults::text("account_usage.reason_missing"))?;
     let number = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite());
-    let pct = number(window.get(defaults::text("orca_usage.pct_key"))).ok_or(defaults::text("orca_usage.reason_value"))?;
-    let resets = number(window.get(defaults::text("orca_usage.resets_key"))).filter(|n| *n > 0.0).ok_or(defaults::text("orca_usage.reason_value"))?;
-    let updated = number(provider.get(defaults::text("orca_usage.updated_key"))).filter(|n| *n > 0.0).ok_or(defaults::text("orca_usage.reason_value"))?;
-    if !(0.0..=defaults::num("orca_usage.pct_max") as f64).contains(&pct) {
-        return Err(defaults::text("orca_usage.reason_value"));
+    let pct = number(window.get(defaults::text("account_usage.pct_key"))).ok_or(defaults::text("account_usage.reason_value"))?;
+    let resets = number(window.get(defaults::text("account_usage.resets_key"))).filter(|n| *n > 0.0).ok_or(defaults::text("account_usage.reason_value"))?;
+    let updated = number(provider.get(defaults::text("account_usage.updated_key"))).filter(|n| *n > 0.0).ok_or(defaults::text("account_usage.reason_value"))?;
+    if !(0.0..=defaults::num("account_usage.pct_max") as f64).contains(&pct) {
+        return Err(defaults::text("account_usage.reason_value"));
     }
     let mut data = serde_json::Map::new();
-    data.insert(defaults::text("orca_usage.out_pct_field").into(), json!(pct));
-    data.insert(defaults::text("orca_usage.out_resets_field").into(), json!(crate::isotime::iso(resets as i64)));
-    Ok(json!({"timestamp": updated as i64, "source": defaults::text("orca_usage.out_source"), "data": data}))
+    data.insert(defaults::text("account_usage.out_pct_field").into(), json!(pct));
+    data.insert(defaults::text("account_usage.out_resets_field").into(), json!(crate::isotime::iso(resets as i64)));
+    Ok(json!({"timestamp": updated as i64, "source": defaults::text("account_usage.out_source"), "data": data}))
 }
 
 /// The rate-limit record of the first active harness that offers the op and answers it, or the reason there is none.
 fn ask() -> Result<Value, &'static str> {
-    let name = defaults::text("orca_usage.op");
+    let name = defaults::text("account_usage.op");
     let reg = load::current_readonly();
     for h in reg.harnesses.iter().filter(|h| h.file.harness.active && h.file.ops.contains_key(name)) {
         if let Some(rows) = op::lookup_rows(h, &Table::current(), name, None, &System::configured(), &FileSink)
@@ -67,7 +67,7 @@ fn ask() -> Result<Value, &'static str> {
             return Ok(row.clone());
         }
     }
-    Err(defaults::text("orca_usage.reason_run"))
+    Err(defaults::text("account_usage.reason_run"))
 }
 
 /// One run: ask the host, write the snapshot when the answer is a whole reading. Returns (exit code, the JSON answer). `home` is the
@@ -78,20 +78,20 @@ pub fn sweep(home: Option<PathBuf>) -> (i32, Value) {
         Ok(s) => s,
         Err(why) => return unknown(why),
     };
-    let Some(home) = home.or_else(|| defaults::env_var("home").map(PathBuf::from)) else { return unknown(defaults::text("orca_usage.reason_no_home")) };
-    let path = home.join(defaults::text("ctxbudget.usage_orca_file"));
+    let Some(home) = home.or_else(|| defaults::env_var("home").map(PathBuf::from)) else { return unknown(defaults::text("account_usage.reason_no_home")) };
+    let path = home.join(defaults::text("ctxbudget.usage_host_file"));
     let body = snap.to_string();
     if std::fs::read_to_string(&path).is_ok_and(|old| old == body) {
-        return (0, json!({"written": false, "reason": defaults::text("orca_usage.reason_same")}));
+        return (0, json!({"written": false, "reason": defaults::text("account_usage.reason_same")}));
     }
     if let Some(dir) = path.parent()
         && std::fs::create_dir_all(dir).is_err()
     {
-        return (1, json!({"written": false, "reason": defaults::text("orca_usage.reason_write")}));
+        return (1, json!({"written": false, "reason": defaults::text("account_usage.reason_write")}));
     }
     match crate::atomic::write(&path, body.as_bytes()) {
         Ok(()) => (0, json!({"written": true, "timestamp": snap["timestamp"]})),
-        Err(_) => (1, json!({"written": false, "reason": defaults::text("orca_usage.reason_write")})),
+        Err(_) => (1, json!({"written": false, "reason": defaults::text("account_usage.reason_write")})),
     }
 }
 

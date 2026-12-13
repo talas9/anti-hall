@@ -2989,8 +2989,8 @@ var usage = {
     }
     return out;
   },
-  // The snapshot Orca's own figure is kept in (written by the orca_usage job): the fallback of snapshot() and one figure of weekly().
-  orcaPath: function (home) { return ah.path.join(home, ah.cfg('ctxbudget.usage_orca_file')); },
+  // The snapshot Orca's own figure is kept in (written by the account_usage job): the fallback of snapshot() and one figure of weekly().
+  orcaPath: function (home) { return ah.path.join(home, ah.cfg('ctxbudget.usage_host_file')); },
   // The weekly figure for the weekly stop: {pct, resetsAt, ts, path} or null (unknown: counted, never 0%). Unlike snapshot(), which
   // takes the first fresh source, this takes the FRESHEST reading of every source that carries the weekly percent and is no older than
   // spawn_usage.weekly_stop_max_age_ms: the statusline and OMC snapshots can be hours old while Orca's figure is current, and a
