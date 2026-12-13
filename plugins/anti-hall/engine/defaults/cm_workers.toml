@@ -153,7 +153,7 @@ value = ["identity.key", "instanceId", "id"]
 
 [cm.command]
 doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
-value = "env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
+value = "env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION -u CLAUDE_CODE_TASK_LIST_ID CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
 
 [cm.status_true_fields]
 doc = "Fields of the host status that must be true before a spawn."
@@ -406,6 +406,14 @@ value = "worker {id} finished its checkout; start a fresh worker for new work"
 [cm.msg_mail_rerouted]
 doc = "A mesh reroute cannot authorize a native send to the original worker's mailbox."
 value = "mesh delivery went to a different workspace; no native message was sent to the original worker"
+
+[cm.mail_type]
+doc = "Orca wakes an idle terminal for a handoff. A status update does not wake it."
+value = "handoff"
+
+[cm.msg_unread]
+doc = "The worker has not yet read its initial task."
+value = "Initial task queued. Waiting for the worker to read it."
 
 [cm.mail_op]
 doc = "The native agent-mail operation used for worker messages, with the body on stdin."

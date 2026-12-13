@@ -342,7 +342,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."msg.inbox"]
 target = "{mailbox}"
 argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled" } }
 
 [ops."msg.peek"]
 target = "{mailbox}"
@@ -373,7 +373,7 @@ argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--ty
 body_via = "stdin"
 timeout_ms = 15000
 # Orca supports replay by --retry-request; the adapter does not retry sends.
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result", map = { message_id = "messageId" }, warnings = "result.warnings[]|warnings[]", held_when_warning = "recipient_delivery_held" }
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
 

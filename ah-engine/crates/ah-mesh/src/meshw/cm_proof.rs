@@ -104,8 +104,13 @@ pub fn current_session(binding: &Binding, rec: &cm::Record) -> Option<String> {
     {
         return None;
     }
-    let home = crate::bootstrap::owner_home()?;
-    let path = home.join(defaults::shipped("mesh_write.claude_dir").as_str()?).join(defaults::shipped("mesh_write.sessions_dir").as_str()?).join(format!(
+    // The scheduler's profile may be different from the one that started the terminal.
+    let config = match crate::procid::spawn_env(binding.pid, defaults::shipped("auto_rotate.done_config_env").as_str()?) {
+        Some(dir) if std::path::Path::new(&dir).is_absolute() => std::path::PathBuf::from(dir),
+        Some(_) => return None,
+        None => crate::bootstrap::owner_home()?.join(defaults::shipped("mesh_write.claude_dir").as_str()?),
+    };
+    let path = config.join(defaults::shipped("mesh_write.sessions_dir").as_str()?).join(format!(
         "{}{}",
         binding.pid,
         defaults::shipped("mesh_write.json_suffix").as_str()?

@@ -762,7 +762,11 @@ value = "Continue from the handover at {path}. {role}"
 
 [auto_rotate.terminal_prompt_re]
 doc = "A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation."
-value = '(?m)^[ \t]*[─━]{3,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+value = '(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+
+[auto_rotate.terminal_busy]
+doc = "A working Claude session can still have an empty input line."
+value = "esc to interrupt"
 
 [auto_rotate.terminal_cursor]
 doc = "A later prompt invalidates an earlier blank input line in screen history."

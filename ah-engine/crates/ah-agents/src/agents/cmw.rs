@@ -108,10 +108,15 @@ impl Ctx {
         let mail_op = defaults::shipped("cm.mail_op").as_str().unwrap_or_default();
         let req = op::Request {
             op: mail_op,
-            args: [("to", handle), ("subject", defaults::text("cm.mail_subject")), ("body", text)]
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
+            args: [
+                ("to", handle),
+                ("type", defaults::shipped("cm.mail_type").as_str().unwrap_or_default()),
+                ("subject", defaults::text("cm.mail_subject")),
+                ("body", text),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
             passthrough: Vec::new(),
             caller: Caller::Agent,
             env: &self.map,
@@ -123,7 +128,8 @@ impl Ctx {
         if !out.ok {
             return Err(fail("cm.msg_host_error", &[("op", &mail_op), ("error", &first_line(&out.detail, &out.stderr))]));
         }
-        Ok(json!({"accepted": true, "held": out.held, "warnings": out.warnings}))
+        let id = field(&out.rows, "message_id").filter(|s| !s.is_empty());
+        Ok(json!({"accepted": id.is_some(), "messageId":id, "held":out.held || !out.warnings.is_empty(), "warnings":out.warnings}))
     }
 }
 
@@ -352,6 +358,7 @@ fn spawn(ctx: &Ctx, ask: &Ask) -> Result<Value, Failed> {
         seq: 0,
         pending_task: ask.task.clone().filter(|t| !t.trim().is_empty()),
         task_seq: None,
+        task_message_id: None,
         launch_stage: Some(defaults::text("cm.stage_reserved").to_string()),
     };
     cm::create(ctx.home(), &ctx.map, &rec, &cm::Created { path: path.clone(), since_ms: since })
@@ -426,51 +433,80 @@ fn acknowledged(ctx: &Ctx, rec: &cm::Record) -> bool {
     cm::heartbeat_ms(ctx.home(), &rec.id).is_some_and(|t| t >= rec.created)
 }
 
-fn finish_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
-    if !acknowledged(ctx, rec) {
-        return Err(refuse("cm.msg_no_ack", &[]));
-    }
-    if let Some(task) = rec.pending_task.clone() {
-        if rec.task_seq.is_none() {
-            let mail = match deliver_pending(ctx, rec, &task) {
-                Ok(mail) => mail,
-                Err(error) => {
-                    // A stored mesh sequence survives an unknown native delivery result without another send attempt.
-                    if let Ok(mail) = serde_json::from_str::<Value>(&error.1)
-                        && mail["toId"].as_str() == Some(rec.id.as_str())
-                        && let Some(seq) = mail["seq"].as_u64()
-                    {
-                        rec.task_seq = Some(seq);
-                        save(ctx, rec)?;
-                    }
-                    return Err(error);
+fn queue_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
+    if let Some(task) = rec.pending_task.clone()
+        && rec.task_seq.is_none()
+    {
+        let mail = match deliver_pending(ctx, rec, &task) {
+            Ok(mail) => mail,
+            Err(error) => {
+                // A stored mesh sequence survives an unknown native delivery result without another send attempt.
+                if let Ok(mail) = serde_json::from_str::<Value>(&error.1)
+                    && mail["toId"].as_str() == Some(rec.id.as_str())
+                    && let Some(seq) = mail["seq"].as_u64()
+                {
+                    rec.task_seq = Some(seq);
+                    save(ctx, rec)?;
                 }
-            };
-            rec.task_seq = mail["seq"].as_u64();
-            if rec.task_seq.is_none() {
-                return Err(fail("cm.msg_no_ack", &[]));
+                return Err(error);
             }
-        }
-        rec.pending_task = None;
+        };
+        rec.task_seq = mail["seq"].as_u64();
+        rec.task_message_id = mail["agent_mail"]["messageId"].as_str().map(str::to_owned);
+        save(ctx, rec)?;
     }
+    Ok(())
+}
+
+// A receipt must name this exact handoff in this worker's own mailbox. Neither a missing
+// message nor an empty inbox proves consumption. The mesh reader's cursor is independent evidence.
+fn read_by_worker(ctx: &Ctx, rec: &cm::Record, seq: u64, message: Option<&str>) -> bool {
+    if !mailbox_matches(ctx, rec) {
+        return false;
+    }
+    if let Some(id) = message
+        && let Some(handle) = rec.handle.as_deref()
+        && let Ok(rows) =
+            ctx.op(defaults::shipped("devswarm_gates.cg_inbox_op").as_str().unwrap_or_default(), &[("mailbox", handle)], &[], Caller::Agent, &rec.cwd)
+        && rows.iter().any(|row| row["id"].as_str() == Some(id) && row["read"] == true)
+    {
+        return true;
+    }
+    let Ok(Some(key)) = ident::repo_key_for_worktree(&rec.cwd) else { return false };
+    let db = crate::meshw::union::store_dir(ctx.home(), &key).join(defaults::text("mesh_write.store_file"));
+    seq > 0
+        && crate::meshw::store::MeshStore::open_read_only(&db).ok().and_then(|store| store.reader().cursor(&rec.id).ok()).is_some_and(|cursor| cursor >= seq)
+}
+
+fn finish_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<bool, Failed> {
+    if !acknowledged(ctx, rec) || rec.pending_task.is_some() && !rec.task_seq.is_some_and(|seq| read_by_worker(ctx, rec, seq, rec.task_message_id.as_deref())) {
+        return Ok(false);
+    }
+    rec.pending_task = None;
     rec.launch_stage = Some(defaults::text("cm.stage_ready").to_string());
-    save(ctx, rec)
+    save(ctx, rec)?;
+    Ok(true)
 }
 
 fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str) -> Result<(bool, String, Option<u64>), Failed> {
     if let Some(detail) = prepare(ctx, rec, handle, defaults::num("cm.start_timeout_ms"))? {
+        if rec.state == defaults::text("cm.state_waiting_trust") && rec.process.is_some() && rec.pending_task.is_some() {
+            register(ctx, rec)?;
+            queue_initial_task(ctx, rec)?;
+        }
         return Ok((false, detail, rec.task_seq));
     }
+    queue_initial_task(ctx, rec)?;
     let deadline = crate::health::now_ms().saturating_add(defaults::num("cm.ack_timeout_ms"));
     let mut acked = acknowledged(ctx, rec);
     while !acked && crate::health::now_ms() < deadline {
         std::thread::sleep(Duration::from_millis(defaults::num("cm.poll_ms")));
         acked = acknowledged(ctx, rec);
     }
-    if !acked {
-        return Ok((false, defaults::text("cm.msg_no_ack").to_string(), None));
+    if !finish_initial_task(ctx, rec)? {
+        let key = if acked { "cm.msg_unread" } else { "cm.msg_no_ack" };
+        return Ok((false, defaults::text(key).to_string(), rec.task_seq));
     }
-    finish_initial_task(ctx, rec)?;
     Ok((true, defaults::text("cm.msg_started").to_string(), rec.task_seq))
 }
 
@@ -593,11 +629,17 @@ fn resume_pending(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
     if rec.state != defaults::text("cm.state_running")
         && let Some(detail) = prepare(ctx, rec, &handle, defaults::num("cm.resume_timeout_ms"))?
     {
-        return Err((true, detail));
+        if rec.state != defaults::text("cm.state_waiting_trust") || rec.process.is_none() {
+            return Err((true, detail));
+        }
     }
     verify_target(ctx, rec)?;
     register(ctx, rec)?;
-    finish_initial_task(ctx, rec)
+    queue_initial_task(ctx, rec)?;
+    if rec.state == defaults::text("cm.state_running") {
+        finish_initial_task(ctx, rec)?;
+    }
+    Ok(())
 }
 
 fn mailbox_matches(ctx: &Ctx, rec: &cm::Record) -> bool {
@@ -687,7 +729,9 @@ fn deliver_pending(ctx: &Ctx, rec: &mut cm::Record, text: &str) -> Result<Value,
 }
 
 fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<Value>, stop: bool) -> Result<Value, Failed> {
-    if rec.state != defaults::text("cm.state_running") || rec.handle.as_deref().is_none_or(str::is_empty) {
+    if (rec.state != defaults::text("cm.state_running") && (stop || rec.state != defaults::text("cm.state_waiting_trust")))
+        || rec.handle.as_deref().is_none_or(str::is_empty)
+    {
         return Err(refuse("cm.msg_not_a_worker", &[("id", &rec.id)]));
     }
     verify_target(ctx, rec)?;
@@ -733,6 +777,7 @@ fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<V
         mail["agent_mail"] = json!({"attempted": false, "duplicate": true});
         return Err((false, mail.to_string()));
     }
+    mail["reached"] = json!(read_by_worker(ctx, rec, seq, mail["agent_mail"]["messageId"].as_str()));
     Ok(mail)
 }
 
@@ -811,7 +856,11 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         return Err(denied());
     }
     let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
-    let tail = screen.first().and_then(|row| row.get("tail")).ok_or_else(denied)?;
+    let screen = screen.first().ok_or_else(denied)?;
+    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
+        return Err(denied());
+    }
+    let tail = screen.get("tail").ok_or_else(denied)?;
     let lines = match tail {
         Value::Array(lines) => lines.iter().map(Value::as_str).collect::<Option<Vec<_>>>().ok_or_else(denied)?.join("\n"),
         Value::String(s) => s.clone(),
@@ -819,7 +868,8 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
     };
     let prompt = regex::Regex::new(defaults::text("auto_rotate.terminal_prompt_re")).map_err(|_| denied())?;
     let empty = prompt.find_iter(&lines).last().ok_or_else(denied)?;
-    if lines[empty.end()..].contains(defaults::text("auto_rotate.terminal_cursor")) {
+    let status = &lines[empty.end()..];
+    if status.contains(defaults::text("auto_rotate.terminal_cursor")) || status.contains(defaults::text("auto_rotate.terminal_busy")) {
         return Err(denied());
     }
     let generation = rec.process.as_ref().ok_or_else(denied)?;

@@ -74,14 +74,7 @@ fn orca_wake(
                 })
         })
         .ok_or_else(|| ("chat_not_found", defaults::text("msg.chat_wake_chat_missing").to_owned()))?;
-    let sent = call(
-        cfg.str_field("poke"),
-        &[
-            (cfg.str_field("target_arg"), &format!("{prefix}{chat}")),
-            (cfg.str_field("prompt_arg"), prompt),
-            (cfg.str_field("subject_arg"), cfg.str_field("subject")),
-        ],
-    );
+    let sent = call(cfg.str_field("poke"), &[(cfg.str_field("target_arg"), &format!("{prefix}{chat}")), (cfg.str_field("prompt_arg"), prompt)]);
     if sent.call.ok { Ok(sent) } else { Err(("send_failed", why(&sent))) }
 }
 
@@ -198,7 +191,7 @@ mod argv_tests {
         let ps = "worktree ps --json";
         let list = "worktree list --json";
         let agents = "agent list --worktree id:repo::child --json";
-        let send = "orchestration send --to orca_session_id:chat --subject anti-hall inbox notification --body-file - --json";
+        let send = "agent send orca_session_id:chat check the mesh inbox --json";
         for (mode, expected, failure) in [
             ("wait-times-out", vec![ps, send], None),
             ("no-ps", vec![ps, list, agents, send], None),
@@ -224,8 +217,8 @@ case "$1 $2" in
   'agent list')
     case "$MODE" in missing-chat) echo '{"ok":true,"result":{"agents":[]}}';;
       *) echo '{"ok":true,"result":{"agents":[{"orcaSessionId":"chat"}]}}';; esac;;
-  'orchestration send')
-    [ "$(cat)" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
+  'agent send')
+    [ "$#" = 5 ] && [ "$4" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
     echo '{"ok":true,"result":{"status":"accepted","receipt":{"requestId":"receipt"}}}';;
   'agent wait') echo '{"status":"timed_out"}'; exit 2;;
   *) exit 3;;

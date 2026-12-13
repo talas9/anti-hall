@@ -30,7 +30,7 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
     let sid = rec["session_uuid"].as_str().unwrap();
     let pid = rec["process"]["pid"].as_u64().unwrap();
     let wt = w.dir.join("wt");
-    let sessions = w.home.join(".claude/sessions");
+    let sessions = w.dir.join("profile/sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let session = |s: &str| std::fs::write(sessions.join(format!("{pid}.json")), json!({"sessionId":s,"pid":pid,"cwd":wt}).to_string()).unwrap();
     session(sid);
@@ -61,6 +61,12 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
     request(true);
     assert!(!w.calls().contains("terminal send"));
     std::fs::remove_file(w.dir.join("draft")).unwrap();
+    for marker in ["input", "busy"] {
+        std::fs::write(w.dir.join(marker), "unfinished").unwrap();
+        request(true);
+        assert!(!w.calls().contains("terminal send"));
+        std::fs::remove_file(w.dir.join(marker)).unwrap();
+    }
     let out = request(true);
     assert!(w.calls().contains("terminal send --terminal term_w --text /clear --enter"), "{out}\n{}", w.calls());
     job();
@@ -151,7 +157,7 @@ case "$1 $2" in
 "terminal create")
   cd "$D/wt" || exit 1
   sid=$(printf '%s' "$*" | sed -n 's/.*--session-id \([^ ]*\).*/\1/p')
-  env -i HOME="$D/home" PATH=/usr/bin:/bin ORCA_TERMINAL_HANDLE=term_w AH_CM_WORKER=@ID@ "$(command -v bash)" "$D/claude" --session-id "$sid" </dev/null >/dev/null 2>&1 &
+  env -i HOME="$D/home" CLAUDE_CONFIG_DIR="$D/profile" PATH=/usr/bin:/bin ORCA_TERMINAL_HANDLE=term_w AH_CM_WORKER=@ID@ "$(command -v bash)" "$D/claude" --session-id "$sid" </dev/null >/dev/null 2>&1 &
   # A created terminal must actually exist before the fake can report it idle.
   n=0
   while [ ! -s "$D/pid" ]; do
@@ -167,12 +173,26 @@ case "$1 $2" in
 "terminal wait")
   if [ -f "$D/trust" ]; then ok '{"wait":{"satisfied":false,"blockedReason":"agent-trust-workspace"}}'
   else ok '{"wait":{"satisfied":true}}'; fi;;
-"terminal read") ok '{"terminal":{"tail":["Code Mode (experimental) is on","────────────","❯ '"$(cat "$D/draft" 2>/dev/null)"'","────────────"]}}';;
+"terminal read")
+  draft=
+  if [ -f "$D/draft" ]; then draft=',"draft":"unfinished"'; fi
+  status="⏵⏵ auto on · 1 monitor"
+  if [ -f "$D/busy" ]; then status="esc to interrupt"; fi
+  ok '{"terminal":{"tail":["Code Mode (experimental) is on","── worker-one ──────","❯ '"$(cat "$D/input" 2>/dev/null)"'","────────────","'"$status"'"]'"$draft"'}}';;
 "terminal send") ok '{"send":{"accepted":true}}';;
 "orchestration send")
+  [ "$4" = term_w ] && [ "$8" = handoff ] || exit 2
   cat >> "$D/mail"
   [ ! -e "$D/mail-fail" ] || exit 1
-  ok '{}';;
+  [ -n "$ORCA_AGENT_SESSION_ID" ] || touch "$D/without-chat"
+  id=$(grep -c '^orchestration send ' "$D/calls.log")
+  warnings='[]'
+  if [ -f "$D/trust" ]; then warnings='["Queued. Terminal has not settled at its prompt"]'; fi
+  ok '{"messageId":"msg-'"$id"'","warnings":'"$warnings"'}';;
+"orchestration inbox")
+  [ "$4" = term_w ] || exit 2
+  read_id=$(cat "$D/read" 2>/dev/null || echo other)
+  ok '{"messages":[{"id":"'"$read_id"'","handled":true}]}';;
 "terminal close") touch "$D/quit"; ok '{}';;
 *) exit 2;;
 esac
@@ -400,9 +420,18 @@ fn a_trust_prompt_reads_as_waiting_and_nothing_is_typed() {
     assert_eq!(code, 0, "{out}");
     let r = result(&out);
     assert_eq!((r["result"]["state"].as_str(), r["result"]["acknowledged"].as_bool()), (Some("waiting-trust"), Some(false)), "{out}");
-    assert_ne!(send(&w, "/clear").0, 0);
+    let (code, out) = send(&w, "/clear");
+    assert_eq!(code, 0, "{out}\n{}", w.calls());
+    assert!(out.contains("Queued.") && out.contains("\"reached\":false"), "{out}");
     assert_ne!(stop(&w, false).0, 0);
-    assert!(!w.calls().contains("orchestration send") && !w.calls().contains("terminal send") && !w.calls().contains("terminal close"), "{}", w.calls());
+    assert!(!w.calls().contains("terminal send") && !w.calls().contains("terminal close"), "{}", w.calls());
+    std::fs::remove_file(w.dir.join("trust")).unwrap();
+    w.ready();
+    std::fs::write(w.dir.join("read"), "msg-2").unwrap();
+    let (code, out) = send(&w, "after trust");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("\"reached\":true"), "{out}");
+    assert_eq!(w.mail().matches("/clear").count(), 1);
 }
 
 fn start(w: &World) {
@@ -479,6 +508,11 @@ fn interrupted_spawn_recovers_once_on_restart() {
         let (code, out) = w.run_in(&w.main, &["agents", "tick", "--json"], &[("ORCA_AGENT_SESSION_ID", "")]);
         assert_eq!(code, 0, "{out}");
     }
+    assert!(w.dir.join("without-chat").exists(), "{}", w.calls());
+    assert_eq!(w.record().unwrap()["launch_stage"], "awaiting-ack", "{}", w.calls());
+    std::fs::write(w.dir.join("read"), "msg-1").unwrap();
+    let (code, out) = w.run_in(&w.main, &["agents", "tick", "--json"], &[("ORCA_AGENT_SESSION_ID", "")]);
+    assert_eq!(code, 0, "{out}");
     assert_eq!(w.record().unwrap()["launch_stage"], "ready", "{}", w.calls());
     assert_eq!(w.mail().matches("first-task").count(), 1);
     assert_eq!(w.calls().matches("terminal create").count(), 1);

@@ -11559,7 +11559,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `agent_tracker.bg_success_statuses` | `completed` |  |  | The task-notification statuses that mean a background shell task ended with success (PR #472): only then does a background check or shell write earn its HARD outcome; its launch acknowledgment is at most a soft one. |
 | `agent_tracker.cd_follow` | `4 entries` |  |  | How a shell call's directory changes are followed when its relative written paths are resolved (PR #472 round 4): a segment running one of commands (cd, pushd) with exactly one literal directory (no option, no character of non_literal) and terminated by one of delims (the engine shell splitter's: the next segment runs after it) moves the directory later segments resolve their writes in; any other directory change (another delimiter, an expansion, an option, no argument, or one of unfollowed) makes later relative writes unresolvable, so they are at most SOFT outcomes. |
 | `agent_tracker.channels` | `7 entries` |  |  | The names of the delivery channels, as they appear in telemetry and the status table. |
-| `agent_tracker.chat_wake` | `15 entries` |  |  | Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list. |
+| `agent_tracker.chat_wake` | `13 entries` |  |  | Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list. |
 | `agent_tracker.claude_cli` | `15 entries` |  |  | The Claude Code CLI as a data source, used only where it beats parsing a transcript. bin: the program name (the environment variable named by env.claude_bin overrides it); version_args: how its version is read; agents_args: the JSON listing of background and interactive sessions (verified: no human-formatted output is ever parsed); verified: the Claude Code version each source was last verified on (a different version re-probes the source before it is trusted, and a failed probe falls back to the transcripts); busy / waiting / blocked / failed: the status words the listing uses; fields: the listing's field names. |
 | `agent_tracker.codex` | `10 entries` |  |  | Field names of a Codex rollout file (Codex's format): its first line is a session_meta record whose payload carries the session id, the working directory and the originator (exec_originators: the originators of one-shot runs, which end for good when a turn ends). A turn is marked in the file by a record of one of start_types or terminal_types (marker: how such a type appears in a record, {} = the type); the last mark in the tail decides whether the turn ended. |
 | `agent_tracker.compliance_signals` | `stale_list, untracked_request, inprogress_waiting, lead_waiting_on_done, hold...` |  |  | The signals whose reminders, suppressions and outcomes the compliance counter (`compliance{signal,outcome}`) records. |
@@ -14923,10 +14923,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.structured_env` | `2 entries` |  |  | The environment variable and value that mark a chat (structured) session; a recorded Code Mode terminal uses its own handle instead. |
 | `auto_rotate.summary` | `Stop: when a session is at its context point and its own handover is saved an...` |  |  | One-line description of the auto-rotate check in the generated reference. |
 | `auto_rotate.task_watch_types` | `shell, monitor` |  |  | The same for the types of the host's own list of running background work (the Stop payload field stop_channel.pending_field); every other type there (subagent, workflow, teammate) is an agent. |
+| `auto_rotate.terminal_busy` | `esc to interrupt` |  |  | A working Claude session can still have an empty input line. |
 | `auto_rotate.terminal_clear` | `/clear` |  |  | Claude command submitted only to the verified worker prompt. |
 | `auto_rotate.terminal_cursor` | `❯` |  |  | A later prompt invalidates an earlier blank input line in screen history. |
 | `auto_rotate.terminal_method` | `terminal` |  |  | Automatic method for an engine-created Claude terminal only. |
-| `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]{3,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
+| `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]...` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
 | `auto_rotate.terminal_refused` | `Worker rotation requires its completed handover, stopped work and a verified ...` |  |  | Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt. |
 | `auto_rotate.terminal_resume` | `Continue from the handover at {path}. {role}` |  |  | First prompt in the new worker session, with its original role. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
@@ -17414,7 +17415,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.banner` | `Code Mode (experimental) is on` |  |  | Text Claude Code shows when Code Mode is on. |
 | `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
 | `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
-| `cm.command` | `env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION CLAUDE_CODE_EXPERIMEN...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
+| `cm.command` | `env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION -u CLAUDE_CODE_TASK_L...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
 | `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
 | `cm.create_skew_ms` | `5000` |  |  | Clock slack when checking that a checkout was made by the spawn that records it (milliseconds). |
 | `cm.default_model` | `sonnet` |  |  | The model of a worker when --model is not given: the alias that always means the latest. |
@@ -17436,6 +17437,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.identity_fields` | `identity.key, instanceId, id` |  |  | Fields of the host's workspace record that identify one checkout instance, first match wins (the mesh id is its sha256). |
 | `cm.mail_op` | `msg.send` |  |  | The native agent-mail operation used for worker messages, with the body on stdin. |
 | `cm.mail_subject` | `anti-hall worker task` |  |  | Subject of a Code Mode worker's native agent-mail task. |
+| `cm.mail_type` | `handoff` |  |  | Orca wakes an idle terminal for a handoff. A status update does not wake it. |
 | `cm.max_workers` | `3` |  |  | The most Code Mode workers with a live record at once. |
 | `cm.mesh_register_argv` | `7 items` |  |  | The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}. |
 | `cm.mesh_send_argv` | `mesh, send, --to, {id}, --message-stdin` |  |  | The command that records a message to a worker on the message store, body on stdin. {id} is the worker. |
@@ -17477,6 +17479,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_stopped` | `the worker's terminal is closed and its process is gone; its checkout stays a...` |  |  | A stopped worker. {path}. |
 | `cm.msg_unconfirmed` | `The terminal closed. Process exit could not be confirmed.` |  |  | No proof that the worker process exited. |
 | `cm.msg_unknown_flag` | `unknown flag {flag}; see: ah-engine agents spawn --code-mode` |  |  | A flag `agents spawn` does not know. {flag}. |
+| `cm.msg_unread` | `Initial task queued. Waiting for the worker to read it.` |  |  | The worker has not yet read its initial task. |
 | `cm.msg_untrusted_root` | `Code Mode refused an unverified plugin root.` |  |  | Code Mode requires the account's verified installation. |
 | `cm.msg_waiting_trust` | `waiting for trust: the owner must accept the folder-trust prompt in the worke...` |  |  | The worker waits at the folder-trust prompt. {handle}. |
 | `cm.name_prefix` | `cm-` |  |  | Prefix of a generated worker name. |

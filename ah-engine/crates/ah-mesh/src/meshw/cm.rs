@@ -62,6 +62,9 @@ pub struct Record {
     /// Mesh sequence that delivered the initial task.
     #[serde(default)]
     pub task_seq: Option<u64>,
+    /// Orca receipt for the initial task. A successful send alone is not a read.
+    #[serde(default)]
+    pub task_message_id: Option<String>,
     /// Last durable stage of the initial launch.
     #[serde(default)]
     pub launch_stage: Option<String>,
@@ -349,6 +352,7 @@ mod tests {
                 seq: 0,
                 pending_task: None,
                 task_seq: None,
+                task_message_id: None,
                 launch_stage: None,
             },
         )
@@ -420,6 +424,7 @@ mod tests {
                 seq: 0,
                 pending_task: None,
                 task_seq: None,
+                task_message_id: None,
                 launch_stage: None,
             },
         )
@@ -447,6 +452,7 @@ mod tests {
                 seq: 0,
                 pending_task: None,
                 task_seq: None,
+                task_message_id: None,
                 launch_stage: None,
             },
         )
@@ -539,6 +545,7 @@ mod tests {
             seq: 0,
             pending_task: None,
             task_seq: None,
+            task_message_id: None,
             launch_stage: None,
         };
         let made = |path: &str, since_ms| Created { path: path.into(), since_ms };

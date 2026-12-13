@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	45314	e7557f75b78d03e602ce99789c85595ef719b63dad2d56c5f98c72a2824c8aab
+auto_rotate.toml	45489	30d268eec1d08f9d1c6a2a73c0e29f1cf2fb80d138c57562b000353f7e1792b8
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -912,7 +912,11 @@ value = "Continue from the handover at {path}. {role}"
 
 [auto_rotate.terminal_prompt_re]
 doc = "A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation."
-value = '(?m)^[ \t]*[─━]{3,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+value = '(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+
+[auto_rotate.terminal_busy]
+doc = "A working Claude session can still have an empty input line."
+value = "esc to interrupt"
 
 [auto_rotate.terminal_cursor]
 doc = "A later prompt invalidates an earlier blank input line in screen history."
@@ -2014,7 +2018,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	15657	9957af8ca521674985304ed86e15582bef4aaf93ef9519b7bac1b2171ff173ff
+cm_workers.toml	15941	0f4a1bdfd246f93c53cbe808829b12c5347bcb3d42a61ce5ad5b2d7e75fc9ecd
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -2170,7 +2174,7 @@ value = ["identity.key", "instanceId", "id"]
 
 [cm.command]
 doc = "The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}."
-value = "env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
+value = "env -u ORCA_AGENT_SESSION_ID -u ORCA_STRUCTURED_SESSION -u CLAUDE_CODE_TASK_LIST_ID CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 {env_worker}={id} claude --model {model} --session-id {uuid} -n {name} --permission-mode {mode} 'Follow your Code Mode worker instructions. Report ready by heartbeat and check your mesh inbox.'"
 
 [cm.status_true_fields]
 doc = "Fields of the host status that must be true before a spawn."
@@ -2423,6 +2427,14 @@ value = "worker {id} finished its checkout; start a fresh worker for new work"
 [cm.msg_mail_rerouted]
 doc = "A mesh reroute cannot authorize a native send to the original worker's mailbox."
 value = "mesh delivery went to a different workspace; no native message was sent to the original worker"
+
+[cm.mail_type]
+doc = "Orca wakes an idle terminal for a handoff. A status update does not wake it."
+value = "handoff"
+
+[cm.msg_unread]
+doc = "The worker has not yet read its initial task."
+value = "Initial task queued. Waiting for the worker to read it."
 
 [cm.mail_op]
 doc = "The native agent-mail operation used for worker messages, with the body on stdin."
