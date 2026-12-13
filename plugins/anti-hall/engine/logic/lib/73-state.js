@@ -675,15 +675,23 @@ var cb = {
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
   },
-  // The deadline survives repeated Stops and PreCompact calls, including a missing handover or a failed clear.
+  // One interval per order. A completed compaction ends it, even if the same thread stays above the point.
   codexStalled: function (p, id) {
     var rel = cb.rotFile('auto_rotate.codex_stall_prefix', id), rec = cb.readObj(rel), now = ah.clock.now();
-    if (!rec || rec.sessionId !== p.session_id || !(rec.since > 0) || rec.since > now) {
-      cb.atomic(rel, { sessionId: p.session_id, since: now, cwd: cb.cwdOf(p) });
-      rec = cb.readObj(rel);
-      if (!rec || rec.sessionId !== p.session_id || rec.since !== now) return true;
+    var latch = cb.readLatch(cb.sessionTag(p)), order = latch.fired && latch.firedAt || 0;
+    var same = rec && rec.sessionId === p.session_id && rec.since > 0 && rec.since <= now;
+    if (same && rec.orderedAt === order) {
+      if (now - rec.since < cb.n('auto_rotate.codex_stall_ms')) return false;
+      var lines = ah.fs.tailLines(p.transcript_path, cb.n('script.tail_max_bytes'), false, cb.c('auto_rotate.codex_compact_markers')) || [];
+      var compacted = lines.some(function (line) {
+        var event = cadv.classify(line);
+        return event && event.kind === 'compact' && event.at >= rec.since && event.at <= now;
+      });
+      if (!compacted) return true;
     }
-    return now - rec.since >= cb.n('auto_rotate.codex_stall_ms');
+    cb.atomic(rel, { sessionId: p.session_id, since: now, orderedAt: order, cwd: cb.cwdOf(p), workspace: cb.childWorkspace() });
+    rec = cb.readObj(rel);
+    return !rec || rec.sessionId !== p.session_id || rec.since !== now;
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).

@@ -917,12 +917,16 @@ doc = "After this long without a clear, notify the Primary once and allow Codex 
 value = 300000
 unit = "ms"
 
+[auto_rotate.codex_compact_markers]
+doc = "Candidate Codex compaction rows. The event type and timestamp must confirm the boundary."
+value = ["compacted", "context_compacted"]
+
 [auto_rotate.codex_stall_prefix]
 doc = "Start of a Codex rotation that needs a bounded fallback."
 value = "codex-stall-"
 
 [auto_rotate.codex_told_prefix]
-doc = "One notification receipt per chat for its last stalled thread."
+doc = "One notification receipt per chat for the last stalled interval of its thread."
 value = "codex-told-"
 
 [auto_rotate.codex_stall_message]

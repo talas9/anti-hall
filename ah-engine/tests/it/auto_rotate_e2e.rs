@@ -2519,16 +2519,74 @@ fn orca_codex_unknown_helper_expires_to_compaction_and_one_notice() {
     let compact = || e.codex_hook("PreCompact", SID, &path, json!({"trigger":"auto"}));
     assert!(compact().contains(r#""continue":false"#));
     let record = e.rot_dir().join(format!("codex-stall-{ID}.json"));
-    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
-    value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
-    std::fs::write(record, value.to_string()).unwrap();
+    let expire = || {
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
+        std::fs::write(&record, value.to_string()).unwrap();
+    };
+    let notices = || std::fs::read_to_string(e.home().join(".anti-hall/agent-tracker/owner-notices.ndjson")).unwrap();
+    expire();
     assert!(!compact().contains(r#""continue":false"#));
     e.job(Break::None);
     e.job(Break::None);
-    let notices = std::fs::read_to_string(e.home().join(".anti-hall/agent-tracker/owner-notices.ndjson")).unwrap();
-    assert!(notices.contains("codex_clear_stalled"), "{notices}");
-    assert_eq!(notices.lines().count(), 1);
+    assert!(notices().contains("codex_clear_stalled"));
+    assert_eq!(notices().lines().count(), 1);
+
+    // A new order on this thread starts its own countdown and earns a new notification.
+    let mut latch = e.latch();
+    latch["firedAt"] = json!(now_ms());
+    std::fs::write(e.home().join(format!(".anti-hall/auto-handover/{SID}.json")), latch.to_string()).unwrap();
+    assert!(compact().contains(r#""continue":false"#));
+    expire();
+    assert!(!compact().contains(r#""continue":false"#));
+    e.job(Break::None);
+    e.job(Break::None);
+    assert_eq!(notices().lines().count(), 2);
+
+    // PreCompact may be retried. Only a real compacted boundary ends the interval.
+    let ts = ah_engine::checks::agent_scan::iso_utc(now_ms() as f64);
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(file, "{}", json!({"type":"compacted","timestamp":ts,"payload":{"message":"","replacement_history":[]}})).unwrap();
+    assert!(compact().contains(r#""continue":false"#));
+    assert_eq!(notices().lines().count(), 2);
     assert!(e.sends().is_empty());
+}
+
+#[test]
+fn orca_codex_stall_notifies_the_project_primary_and_the_owner_for_a_stuck_primary() {
+    use serde_json::json;
+    for (surface, primary) in [(Surface::ChatPrimary, true), (Surface::OrcaChild, false)] {
+        let e = Env::on("cx-notify", surface);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+        append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"unknown"}})]);
+        e.codex_hook("PreCompact", SID, &path, json!({"trigger":"auto"}));
+        assert!(!e.request_path().exists());
+        let record = e.rot_dir().join(format!("codex-stall-{ID}.json"));
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        assert_eq!(value["workspace"], !primary);
+        value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
+        std::fs::write(record, value.to_string()).unwrap();
+        let tracker = ah_engine::defaults::raw("agent_tracker.paths");
+        let dir = e.home().join(".anti-hall").join(tracker.str_field("dir"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = ah_engine::agents::Agent {
+            id: "primary-session".into(),
+            kind: ah_engine::agents::kind_name("main").into(),
+            cwd: e.repo.canonicalize().unwrap().display().to_string(),
+            pid: std::process::id(),
+            last_output_ms: 1,
+            ..Default::default()
+        };
+        let state = ah_engine::agents::State { agents: [(agent.id.clone(), agent)].into(), ..Default::default() };
+        std::fs::write(dir.join(tracker.str_field("state")), serde_json::to_string(&state).unwrap()).unwrap();
+        let queue = dir.join(tracker.str_field("reminders")).join(format!("primary-session{}", tracker.str_field("queue_ext")));
+        e.job(Break::None);
+        e.job(Break::None);
+        let rows = std::fs::read_to_string(queue).unwrap();
+        assert!(rows.contains("codex_clear_stalled"));
+        assert_eq!(rows.lines().count(), 1);
+        assert_eq!(dir.join(tracker.str_field("notices")).exists(), primary);
+    }
 }
 
 #[test]
