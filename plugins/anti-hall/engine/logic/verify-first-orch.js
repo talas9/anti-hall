@@ -48,9 +48,12 @@ function vfoCompact(spawnDelivery, root) {
 }
 
 // ORCH_FULL, or ORCH_FULL_PRIMARY (rule W after the header line) for a DevSwarm Primary.
-function vfoFull(codex, primary) {
+// A main session (never a child workspace or a subagent) also gets the Code Mode worker line `cm_line` (empty = off).
+function vfoFull(codex, primary, cm) {
   var lines = ah.cfg(codex ? 'verify_first_orch.full_lines_codex' : 'verify_first_orch.full_lines').slice();
   if (primary) lines.splice(1, 0, ah.cfg('verify_first_orch.primary_rule'));
+  var line = cm ? ah.cfg('verify_first_orch.cm_line') : '';
+  if (line !== '') lines.push(line);
   return lines.join('\n');
 }
 
@@ -88,6 +91,7 @@ function vfoDecide(p, opts, claudeHost) {
   }
   if (!ah.settings.bool('orch_state.setting')) { writeNone(); return null; }
   var codex = vf.codexPayload(p);
+  var mainRole = roles.detect(p, codex ? 'codex' : 'claude'), cm = mainRole === 'main' || mainRole === 'codex';
   // `primaryTierTextOn(env, cwd)`: null = the answer needs what the engine does not reproduce, so Node decides (nothing written yet).
   var primary = vf.tierTextOn(p);
   if (primary === null) { ah.unable('verify-first-orch:tier_text_unsure'); primary = false; } // a layout the host cannot classify: not a Primary
@@ -100,11 +104,12 @@ function vfoDecide(p, opts, claudeHost) {
     if (root === null) { ah.unable('verify-first-orch:no_plugin_root'); return emit(fullText); }
     var t = kind === 'resend' ? vfoCompact(false, root) : ah.cfg('verify_first_orch.repeat_line').split(ah.cfg('verify_first_orch.root_placeholder')).join(root);
     if (kind === 'resend' && primary) t += '\n' + ah.cfg('verify_first_orch.primary_rule_short');
+    if (kind === 'resend' && cm && ah.cfg('verify_first_orch.cm_line_short') !== '') t += '\n' + ah.cfg('verify_first_orch.cm_line_short');
     return emit(vf.capBytes(t, ah.cfgNum('verify_first_orch.resend_max_bytes')));
   }
   var isFullLevel = ah.settings.enum('orch_state.protocol_setting') === ah.cfg('orch_state.full_level');
-  if (isFullLevel) { writeNone(); return emit(vfoFull(codex, primary)); }
-  if (primary) { writeNone(); return once(vfoFull(codex, primary), vf.deliveryKind(p, 'verify_first_orch.delivery_dir', 'verify_first_orch.delivery_prefix')); }
+  if (isFullLevel) { writeNone(); return emit(vfoFull(codex, primary, cm)); }
+  if (primary) { writeNone(); return once(vfoFull(codex, primary, cm), vf.deliveryKind(p, 'verify_first_orch.delivery_dir', 'verify_first_orch.delivery_prefix')); }
   var mode = ah.settings.enum('orch_state.orch_full_on_setting');
   if (mode === 'auto') mode = ah.cfg('orch_state.auto_mode');
   if (mode === 'spawn' && !confident) mode = 'session';
@@ -121,7 +126,7 @@ function vfoDecide(p, opts, claudeHost) {
     if (state.ok !== undefined && sid !== null && vfoWriteMarker(sid, pending)) return emit(vfoCompact(true, root));
   }
   writeNone();
-  return once(vfoFull(codex), vf.deliveryKind(p, 'verify_first_orch.delivery_dir', 'verify_first_orch.delivery_prefix'));
+  return once(vfoFull(codex, false, cm), vf.deliveryKind(p, 'verify_first_orch.delivery_dir', 'verify_first_orch.delivery_prefix'));
 }
 
 function decide(p, opts) { return vfoDecide(p, opts, true); }

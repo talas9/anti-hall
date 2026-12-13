@@ -95,7 +95,8 @@ function decide(p) {
 
   var event = typeof p.hook_event_name === 'string' && p.hook_event_name ? p.hook_event_name : ah.cfg('orch_on_spawn.default_event');
   var codex = new RegExp(ah.cfg('orch_on_spawn.codex_tool_suffix')).test(String(p.tool_name)) || vf.codexPayload(p);
-  var rules = vfoFull(codex);
+  var role = roles.detect(p, codex ? 'codex' : 'claude');
+  var rules = vfoFull(codex, false, role === 'main' || role === 'codex'); // the same text, Code Mode worker line included, as the session start sent
   // A new context needs the rules again. The retry slot already proved the previous attempt was not delivered;
   // its advisory fingerprint records only an attempt, so it cannot veto that recovery.
   if (!retry && !dedupe.advisory(p, 'orchestration', { rules: rules, epochId: m.epochId }, rules)) return 'allow';

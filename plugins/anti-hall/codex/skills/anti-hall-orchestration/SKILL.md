@@ -32,6 +32,31 @@ Codex model distribution:
 
 Where the anti-hall Codex agents are installed (`ah-engine install-codex`), pick one by role: `AH-worker` (code edits), `AH-mechanic` (mechanical or docs edits), `AH-reviewer`, `AH-critic` or `AH-auditor` (read-only review seats), `AH-pr-babysitter` (shepherd one PR to merge), `AH-investigator` (read-only root cause), `AH-verifier` (run one check, report raw output), `AH-shipper` (push, open PR, never merge), `AH-deployer` (a named deploy or release via the project runbook). If they are not installed, use the categories above.
 
+## Code Mode workers (Orca only)
+
+**What.** A Claude worker in its own Orca workspace (own checkout, own terminal) that runs many tool calls in one step (Code Mode, experimental). Started with `ah-engine agents spawn --code-mode`; at most 3 live at once.
+
+**Use it for** large mechanical sweeps: many independent calls (reads, searches, the same edit in many files, long CLI chains) that need their own checkout.
+
+**Not for** small jobs (a worker uses up about a quarter of its context just starting), judgement, design or reviews, work that needs the browser or computer use, or when only speed matters. Outside tests measured 17 to 37 % fewer input tokens and no gain in speed. Our own measurement is still missing, so no figure is promised.
+
+**How** (one job per worker, never reused):
+
+1. Write the task file: the job, the files it owns, how to check it is done, "commit your work", the answer format.
+2. `ah-engine agents spawn --code-mode --task-file <file> --json`. Optional: `--name <n>`, `--model <m>` (default: the `cm.default_model` alias), `--base <git ref>` (what the checkout starts from). Keep `id` and `path` from the answer.
+3. Read `code_mode` in the answer:
+   - `on`: carry on.
+   - `off`: Claude started the worker with ordinary tools, so there is no gain. Stop it (step 6) and use a subagent.
+   - `unknown`: no startup banner was seen. The worker runs, but the gain is not shown; do not count on it, and read `detail`.
+   - `acknowledged: false` ("no heartbeat yet"): the worker has not reported ready. Do not send the task again; wait for its mail. "waiting for trust": the owner must accept the folder-trust prompt in the worker's tab.
+4. More work for the same job: `ah-engine agents send <id> --text '<message>'`. Progress: `--progress-request`; liveness only: `--ping`. A worker whose work is merged refuses new work: start a fresh one.
+5. Replies come as mesh mail to you. Read them with the `inbox read-primary` command the unread-mail notice gives, then run the `ackCommand` it returns. Verify a worker's "done" yourself, as for any agent.
+6. Ask it to stop: `ah-engine agents stop <id>` (an agent caller sends a stop request: it finishes the step, commits, answers, waits). Closing its terminal needs the owner.
+7. Merge: review its commits in `path` (`git -C <path> log`), merge its branch (`git -C <path> branch --show-current`) by the project's usual flow.
+8. Close: `ah-engine workspace archive --id <id>`; it refuses until the checkout is clean, pushed, merged and idle, and names what is missing.
+
+**Limits.** Needs a main session inside Orca (refused elsewhere, and a worker cannot spawn workers). From a Codex session the verb is open to the `codex` role (roles matrix) and still starts a Claude worker, but it has not been tried from Codex: if the engine refuses it, use `spawn_agent`. A refused spawn (worker cap, usage, memory or spawn-rate gate, Orca not running) is final for now: do the job with an ordinary subagent; do not retry in a loop.
+
 Codex does not have Claude Workflow JS. For 3+ parallel/nested work units, use a flat Codex orchestration plan: dispatch independent agents where available, write progress to a durable file, then synthesize and verify.
 
 ## Split first
