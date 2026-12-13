@@ -545,13 +545,13 @@ fn a_fifo_body_is_unreadable_without_waiting_for_a_writer() {
     assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
-        let _ = tx.send(run(&fx, "orca orchestration send --to W1 --body-file body"));
+        tx.send(run(&fx, "orca orchestration send --to W1 --body-file body")).ok();
     });
     let result = rx.recv_timeout(std::time::Duration::from_secs(5));
     if result.is_err() {
         // Unstick a regressed blocking open so the test itself always finishes.
         use std::os::unix::fs::OpenOptionsExt;
-        let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(path);
+        std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(path).ok();
     }
     assert!(held(&result.unwrap()));
     reader.join().unwrap();

@@ -56,13 +56,14 @@ fn inspect_with(rec: &cm::Record, rows: &[Value], sys: &dyn Probe) -> Option<Bin
         return None;
     }
     let entry = regex::Regex::new(defaults::shipped("cm_proof.claude_entry_re").as_str()?).ok()?;
+    let entry_args = usize::try_from(defaults::shipped("mesh_identity.agent_ancestor_argv_count").as_integer()?).ok()?;
     let flags = defaults::shipped("cm_proof.session_flags").strings();
     let mut found = None;
     for pid in sys.pids(&rec.session_uuid)? {
-        let Some(pid) = u32::try_from(pid).ok().filter(|p| *p > 0) else { return None };
-        let Some(start) = sys.start(pid) else { return None };
-        let Some(argv) = sys.argv(pid) else { return None };
-        if !argv.iter().take(2).any(|a| entry.is_match(a)) {
+        let pid = u32::try_from(pid).ok().filter(|p| *p > 0)?;
+        let start = sys.start(pid)?;
+        let argv = sys.argv(pid)?;
+        if !argv.iter().take(entry_args).any(|a| entry.is_match(a)) {
             continue; // A shell wrapper may contain the command but is never the Claude process.
         }
         if !argv.windows(2).any(|a| flags.contains(&a[0].as_str()) && a[1] == rec.session_uuid)

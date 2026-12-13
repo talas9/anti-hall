@@ -583,10 +583,10 @@ fn resume_pending(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
         return Ok(());
     }
     let handle = rec.handle.clone().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &rec.id)]))?;
-    if rec.state != defaults::text("cm.state_running") {
-        if let Some(detail) = prepare(ctx, rec, &handle, defaults::num("cm.resume_timeout_ms"))? {
-            return Err((true, detail));
-        }
+    if rec.state != defaults::text("cm.state_running")
+        && let Some(detail) = prepare(ctx, rec, &handle, defaults::num("cm.resume_timeout_ms"))?
+    {
+        return Err((true, detail));
     }
     verify_target(ctx, rec)?;
     register(ctx, rec)?;

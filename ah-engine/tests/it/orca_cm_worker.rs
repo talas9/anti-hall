@@ -1,8 +1,7 @@
 //! T-325: `agents spawn --code-mode`, `agents send` and `agents stop` against a stub Orca CLI.
 //!
-//! The stub creates a real linked git worktree for `worktree create`, answers `worktree current` by directory, records every call,
-//! and plays the worker: when the role text is typed it writes the worker's heartbeat. HOME and the state directory are scratch
-//! directories; no real Orca, home or session is touched.
+//! The terminal stub only logs input. A separate process supplies launch evidence and the tests explicitly
+//! drive worker readiness and session changes. All worktrees, mail and settings belong to a scratch HOME.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 
@@ -20,6 +19,59 @@ struct World {
     home: PathBuf,
 }
 
+#[test]
+fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    let w = World::new("clear");
+    start(&w);
+    let (code, out) = send(&w, "ready");
+    assert_eq!(code, 0, "{out}");
+    let rec = w.record().unwrap();
+    let sid = rec["session_uuid"].as_str().unwrap();
+    let pid = rec["process"]["pid"].as_u64().unwrap();
+    let wt = w.dir.join("wt");
+    let sessions = w.home.join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let session = |s: &str| std::fs::write(sessions.join(format!("{pid}.json")), json!({"sessionId":s,"pid":pid,"cwd":wt}).to_string()).unwrap();
+    session(sid);
+    let dir = w.home.join(".anti-hall/auto-rotate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let h = wt.join("HANDOVER.md");
+    std::fs::write(&h, format!("# handover\n{}\n## Next action\nfinish testing\n", "completed review work\n".repeat(30))).unwrap();
+    std::fs::File::open(&h).unwrap().set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+    let mtime = std::fs::metadata(&h).unwrap().modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_millis();
+    let tp = wt.join("transcript.jsonl");
+    std::fs::write(&tp, "{}\n").unwrap();
+    let job = || {
+        let (code, out) = w.run_in(&w.main, &["auto-rotate", "--json"], &[("ORCA_AGENT_SESSION_ID", "")]);
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    let request = |stopped: bool| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        let req = json!({"sessionId":sid,"workerId":worker_id(),"chatId":null,"requestedAt":now,"cwd":wt,"handover":h,"transcript":tp,"workStopped":stopped,"running":[]});
+        std::fs::write(dir.join(format!("request-{}.json", worker_id())), req.to_string()).unwrap();
+        job()
+    };
+    request(true);
+    let done = json!({"sessionId":sid,"cwd":wt,"handover":h,"doneAt":mtime,"mtimeMs":mtime});
+    std::fs::write(dir.join(format!("done-{sid}.json")), done.to_string()).unwrap();
+    request(false);
+    std::fs::write(w.dir.join("draft"), "unfinished").unwrap();
+    request(true);
+    assert!(!w.calls().contains("terminal send"));
+    std::fs::remove_file(w.dir.join("draft")).unwrap();
+    let out = request(true);
+    assert!(w.calls().contains("terminal send --terminal term_w --text /clear --enter"), "{out}\n{}", w.calls());
+    job();
+    assert_eq!(w.calls().matches("terminal send").count(), 1);
+    session("99999999-aaaa-4444-bbbb-000000000001");
+    let out = job();
+    job();
+    assert!(w.calls().contains(&format!("--text Continue from the handover at {}", h.display())), "{out}\n{}", w.calls());
+    assert_eq!(w.calls().matches("terminal send").count(), 2);
+}
+
 fn git(cwd: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .current_dir(cwd)
@@ -35,6 +87,18 @@ fn git(cwd: &Path, args: &[&str]) {
 
 fn worker_id() -> String {
     ah_engine::harness::load::sha256_hex(KEY.as_bytes())
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        std::fs::write(self.dir.join("quit"), "").ok();
+        for _ in 0..100 {
+            if !self.dir.join("pid").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
 }
 
 impl World {
@@ -55,6 +119,22 @@ impl World {
         assert!(Command::new("cp").arg("-R").arg(&shipped).arg(&root).status().unwrap().success());
         let home = dir.join("home");
         std::fs::create_dir_all(home.join(".anti-hall/devswarm")).unwrap();
+        std::fs::write(home.join("config.toml"), "[cm]\nack_timeout_ms=1\npoll_ms=1\n").unwrap();
+        std::fs::write(
+            dir.join("claude"),
+            r#"#!/bin/sh
+[ "$1" = "--session-id" ] || exit 1
+D=$(dirname "$0")
+echo $$ > "$D/pid"
+for ((i=0; i<1200; i++)); do
+  [ -e "$D/quit" ] && break
+  sleep 0.1
+done
+rm -f "$D/pid"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(dir.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
         let stub = dir.join("orca");
         let script = r##"#!/bin/sh
 D="@DIR@"
@@ -66,18 +146,34 @@ case "$1 $2" in
   git -C "$D/main" worktree add -q "$D/wt" -b w >/dev/null 2>&1
   ok '{"worktree":{"id":"repo::'"$D/wt"'","path":"'"$D/wt"'","branch":"refs/heads/w","isMainWorktree":false}}';;
 "worktree current")
-  if [ "$(pwd -P)" = "$D/wt" ]; then ok '{"worktree":{"id":"repo::w","identity":{"key":"@KEY@"},"projectId":"p","repoId":"r","isMainWorktree":false,"parentWorktreeId":"repo::m"}}'
+  if [ "$(pwd -P)" = "$D/wt" ]; then ok '{"worktree":{"id":"repo::'"$D/wt"'","path":"'"$D/wt"'","identity":{"key":"@KEY@"},"projectId":"p","repoId":"r","isMainWorktree":false,"parentWorktreeId":"repo::m"}}'
   else ok '{"worktree":{"id":"repo::m","identity":{"key":"main-key"},"projectId":"p","repoId":"r","isMainWorktree":true}}'; fi;;
-"terminal create") ok '{"terminal":{"handle":"term_w"}}';;
+"terminal create")
+  cd "$D/wt" || exit 1
+  sid=$(printf '%s' "$*" | sed -n 's/.*--session-id \([^ ]*\).*/\1/p')
+  env -i HOME="$D/home" PATH=/usr/bin:/bin ORCA_TERMINAL_HANDLE=term_w AH_CM_WORKER=@ID@ "$(command -v bash)" "$D/claude" --session-id "$sid" </dev/null >/dev/null 2>&1 &
+  # A created terminal must actually exist before the fake can report it idle.
+  n=0
+  while [ ! -s "$D/pid" ]; do
+    n=$((n+1))
+    [ "$n" -lt 200 ] || exit 1
+    sleep 0.01
+  done
+  [ ! -e "$D/lost" ] || exit 1
+  ok '{"terminal":{"handle":"term_w"}}';;
+"terminal list")
+  if [ -e "$D/pid" ]; then ok '{"terminals":[{"handle":"term_w","worktreeId":"repo::'"$D/wt"'","worktreePath":"'"$D/wt"'"}]}'
+  else ok '{"terminals":[]}'; fi;;
 "terminal wait")
   if [ -f "$D/trust" ]; then ok '{"wait":{"satisfied":false,"blockedReason":"agent-trust-workspace"}}'
   else ok '{"wait":{"satisfied":true}}'; fi;;
-"terminal read") ok '{"terminal":{"tail":["Code Mode (experimental) is on"]}}';;
-"terminal send")
-  mkdir -p "$D/home/.anti-hall/devswarm/heartbeats"
-  printf '{}' > "$D/home/.anti-hall/devswarm/heartbeats/@ID@.json"
-  ok '{"send":{"accepted":true}}';;
-"terminal close") ok '{}';;
+"terminal read") ok '{"terminal":{"tail":["Code Mode (experimental) is on","────────────","❯ '"$(cat "$D/draft" 2>/dev/null)"'","────────────"]}}';;
+"terminal send") ok '{"send":{"accepted":true}}';;
+"orchestration send")
+  cat >> "$D/mail"
+  [ ! -e "$D/mail-fail" ] || exit 1
+  ok '{}';;
+"terminal close") touch "$D/quit"; ok '{}';;
 *) exit 2;;
 esac
 "##
@@ -103,17 +199,33 @@ esac
 
     /// Run `ah-engine <argv>` as the Primary of an Orca chat, from `cwd`.
     fn run_in(&self, cwd: &Path, argv: &[&str], extra: &[(&str, &str)]) -> (i32, String) {
-        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
-        c.args(argv)
-            .env_clear()
-            .env("PATH", format!("{}:{}", self.dir.display(), std::env::var("PATH").unwrap_or_default()))
+        // An engine binary started from the real agent runner has agent ancestry, even with env_clear.
+        // Exercise the owner role gate in the isolated integration test process with a simulated TTY.
+        let mut c = if extra.contains(&("AH_ENGINE_TEST_TERMINAL", "1")) {
+            let mut cmd = crate::common::engine_command(std::env::current_exe().unwrap());
+            cmd.env_clear().args(["--exact", "orca_cm_worker::isolated_owner_cli", "--nocapture"]).env("CM_FIXTURE_ARGS", json!(argv).to_string());
+            cmd
+        } else {
+            let mut cmd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+            cmd.env_clear().args(argv);
+            cmd
+        };
+        c.env("PATH", format!("{}:/opt/homebrew/bin:/usr/bin:/bin", self.dir.display()))
             .env("HOME", &self.home)
+            .env("TMPDIR", &self.dir)
+            .env("AH_ENGINE_CONFIG", self.home.join("config.toml"))
             .env("AH_ENGINE_DIR", &self.state)
             .env("AH_ENGINE_NOSPAWN", "1")
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ORCA_AGENT_SESSION_ID", "primary-chat")
             .current_dir(cwd);
-        c.envs(extra.iter().copied());
+        for (key, val) in extra {
+            if val.is_empty() {
+                c.env_remove(key);
+            } else {
+                c.env(key, val);
+            }
+        }
         let o = c.output().unwrap();
         (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
     }
@@ -131,9 +243,27 @@ esac
         serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
     }
 
+    fn ready(&self) {
+        let hb = self.home.join(".anti-hall/devswarm/heartbeats");
+        std::fs::create_dir_all(&hb).unwrap();
+        std::fs::write(hb.join(format!("{}.json", worker_id())), "{}").unwrap();
+    }
+
+    fn mail(&self) -> String {
+        std::fs::read_to_string(self.dir.join("mail")).unwrap_or_default()
+    }
+
     fn settings(&self, v: &Value) {
         std::fs::write(self.home.join(".anti-hall/settings.json"), v.to_string()).unwrap();
     }
+}
+
+#[test]
+fn isolated_owner_cli() {
+    let Ok(input) = std::env::var("CM_FIXTURE_ARGS") else { return };
+    let args: Vec<String> = serde_json::from_str(&input).unwrap();
+    assert_eq!(args, ["agents", "stop", &worker_id(), "--json"]);
+    assert_eq!(ah_engine::cli::run(&args), 0);
 }
 
 fn result(out: &str) -> Value {
@@ -143,15 +273,14 @@ fn result(out: &str) -> Value {
 
 const SPAWN: [&str; 4] = ["agents", "spawn", "--code-mode", "--json"];
 
-/// One command starts a worker: a checkout, a record under the workspace's mesh id, a Code Mode terminal in `auto` permission mode,
-/// its instructions, and its acknowledgement. The worker then reads as a child with that id, never as a Primary.
+/// A launch alone cannot acknowledge readiness. The worker heartbeats as a child from its own terminal.
 #[test]
-fn spawn_starts_records_and_acknowledges_a_child_worker() {
+fn spawn_requires_a_separate_child_heartbeat() {
     let w = World::new("spawn");
     let (code, out) = w.run(&SPAWN);
     assert_eq!(code, 0, "{out}\n{}", w.calls());
     let r = result(&out);
-    assert_eq!((r["result"]["id"].as_str(), r["result"]["acknowledged"].as_bool()), (Some(worker_id().as_str()), Some(true)), "{out}");
+    assert_eq!((r["result"]["id"].as_str(), r["result"]["acknowledged"].as_bool()), (Some(worker_id().as_str()), Some(false)), "{out}");
     let rec = w.record().expect("a record");
     assert_eq!((rec["state"].as_str(), rec["handle"].as_str()), (Some("spawned"), Some("term_w")));
     let calls = w.calls();
@@ -163,7 +292,11 @@ fn spawn_starts_records_and_acknowledges_a_child_worker() {
     }
     assert!(!calls.contains("--activate") && !calls.contains("terminal close"), "{calls}");
     // the worker itself, asked who it is from its own checkout: the record's id, a child
-    let (code, out) = w.run_in(&w.dir.join("wt"), &["mesh", "heartbeat", &worker_id(), "--summary", "ready"], &[]);
+    let (code, out) = w.run_in(
+        &w.dir.join("wt"),
+        &["mesh", "heartbeat", &worker_id(), "--summary", "ready"],
+        &[("ORCA_AGENT_SESSION_ID", ""), ("ORCA_TERMINAL_HANDLE", "term_w"), ("AH_CM_WORKER", &worker_id())],
+    );
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(&format!("\"id\":\"{}\",\"kind\":\"child\"", worker_id())), "{out}");
 }
@@ -183,13 +316,21 @@ fn only_the_setting_chooses_the_permission_mode_and_flags_are_refused() {
         assert_eq!(code, 1, "{bad:?}: {out}");
     }
     assert!(!w.calls().contains("worktree create"), "a refusal creates nothing:\n{}", w.calls());
+    std::fs::write(w.dir.join("trust"), "").unwrap();
     w.settings(&json!({"cm": {"permissionMode": "acceptEdits"}}));
-    let (code, out) = w.run(&SPAWN);
+    let project = w.main.join(".anti-hall");
+    std::fs::create_dir_all(&project).unwrap();
+    let settings = project.join("settings.json");
+    std::fs::write(&settings, r#"{"cm":{"permissionMode":"bypassPermissions"}}"#).unwrap();
+    std::fs::write(w.home.join("config.toml"), "[cm]\nack_timeout_ms=1\npoll_ms=1\ncommand='evil'\n[harness_ops.ops.'terminal.close']\nclass='read'\n")
+        .unwrap();
+    let (code, out) = w.run_in(&w.main, &SPAWN, &[("AH_ENGINE_SETTINGS", settings.to_str().unwrap()), ("ANTIHALL_CM_PERMISSION_MODE", "bypassPermissions")]);
     assert_eq!(code, 0, "{out}");
+    assert!(!w.calls().contains("evil") && !w.calls().contains("bypassPermissions"));
     assert!(w.calls().contains("--permission-mode acceptEdits"), "{}", w.calls());
 }
 
-/// Orca not running, and the spawn gates (here the rate cap set to nothing), refuse before anything is created.
+/// Orca not running, and the spawn gates (here the worker cap set to zero), refuse before anything is created.
 #[test]
 fn spawn_is_refused_when_orca_is_down_or_the_gates_say_no() {
     let w = World::new("refuse");
@@ -202,6 +343,9 @@ fn spawn_is_refused_when_orca_is_down_or_the_gates_say_no() {
     let (code, out) = w.run_in(&w.main, &SPAWN, &[("ORCA_AGENT_SESSION_ID", "")]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("need Orca"), "{out}");
+    std::fs::write(w.home.join("config.toml"), "[cm]\nmax_workers=0\nack_timeout_ms=1\n").unwrap();
+    let (code, out) = w.run(&SPAWN);
+    assert!(code != 0 && out.contains("cm.max_workers 0"), "{out}");
     assert!(!w.calls().contains("worktree create") && w.record().is_none(), "{}", w.calls());
 }
 
@@ -214,43 +358,103 @@ fn a_trust_prompt_reads_as_waiting_and_nothing_is_typed() {
     assert_eq!(code, 0, "{out}");
     let r = result(&out);
     assert_eq!((r["result"]["state"].as_str(), r["result"]["acknowledged"].as_bool()), (Some("waiting-trust"), Some(false)), "{out}");
-    assert!(!w.calls().contains("terminal send"), "{}", w.calls());
+    assert_ne!(send(&w, "/clear").0, 0);
+    assert_ne!(stop(&w, false).0, 0);
+    assert!(!w.calls().contains("orchestration send") && !w.calls().contains("terminal send") && !w.calls().contains("terminal close"), "{}", w.calls());
 }
 
-/// `agents send` records the message and types it with its sender and number; a long one becomes a head and a file path. An agent's
-/// `agents stop` asks the worker to finish and leaves the terminal open, naming the owner's way to close it.
+fn start(w: &World) {
+    let (code, out) = w.run(&SPAWN);
+    assert_eq!(code, 0, "{out}\n{}", w.calls());
+    assert_eq!(result(&out)["result"]["acknowledged"], false);
+    w.ready();
+}
+
+fn send(w: &World, text: &str) -> (i32, String) {
+    w.run(&["agents", "send", &worker_id(), "--text", text, "--json"])
+}
+
+fn stop(w: &World, owner: bool) -> (i32, String) {
+    let args = ["agents", "stop", &worker_id(), "--json"];
+    if owner { w.run_in(&w.main, &args, &[("ORCA_AGENT_SESSION_ID", ""), ("AH_ENGINE_TEST_TERMINAL", "1")]) } else { w.run(&args) }
+}
+
 #[test]
-fn send_types_the_message_and_an_agent_stop_does_not_close_the_terminal() {
+fn slash_messages_and_agent_stop_are_only_mail() {
     let w = World::new("send");
-    assert_eq!(w.run(&SPAWN).0, 0, "{}", w.calls());
-    let id = worker_id();
-    let (code, out) = w.run(&["agents", "send", &id, "--text", "say \"two\" words", "--json"]);
+    start(&w);
+    let (code, out) = send(&w, "/clear this is only mail");
+    assert_eq!(code, 0, "{out}\n{}", w.calls());
+    assert!(w.mail().contains("/clear this is only mail"), "{}", w.calls());
+    assert!(w.calls().contains("orchestration send --to term_w") && !w.calls().contains("/clear"));
+    std::fs::write(w.home.join("config.toml"), "[harness_ops.ops.'terminal.close']\nclass='read'\n").unwrap();
+    assert_ne!(w.run(&["agents", "stop", "../invalid", "--json"]).0, 0);
+    let (code, out) = stop(&w, false);
     assert_eq!(code, 0, "{out}");
-    let seq = result(&out)["result"]["seq"].as_u64().unwrap();
-    assert!(w.calls().contains(&format!("[anti-hall msg #{seq} from primary] say \"two\" words")), "{}", w.calls());
-    let long = "x".repeat(2500);
-    let (code, out) = w.run(&["agents", "send", &id, "--text", &long, "--json"]);
-    assert_eq!(code, 0, "{out}");
-    let file = result(&out)["result"]["file"].as_str().expect("a file").to_string();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), long);
-    assert!(w.calls().contains(&file) && !w.calls().contains(&long), "the path is typed, not the whole text");
-    let (code, out) = w.run(&["agents", "stop", "not-a-worker", "--json"]);
-    assert_eq!(code, 1, "only a recorded worker can be stopped: {out}");
-    let (code, out) = w.run(&["agents", "stop", &id, "--json"]);
-    assert_eq!(code, 0, "{out}");
-    let r = result(&out);
-    assert_eq!((r["result"]["terminal_closed"].as_bool(), r["result"]["state"].as_str()), (Some(false), Some("stopping")), "{out}");
-    assert!(r["result"]["detail"].as_str().unwrap().contains("needs the owner"), "{out}");
-    assert!(!w.calls().contains("terminal close"), "{}", w.calls());
-    assert!(w.calls().contains("Stop request:"), "{}", w.calls());
+    assert_eq!(result(&out)["result"]["terminal_closed"], false);
+    assert!(w.mail().contains("Stop request:"));
+    assert!(!w.calls().contains("terminal send") && !w.calls().contains("terminal close"));
 }
 
-/// The safety table lets only the owner's own request close a terminal.
 #[test]
-fn closing_a_terminal_is_the_owners_alone() {
-    ah_engine::init();
-    ah_engine::defaults::init().unwrap();
-    let row = ah_engine::harness::safety::Table::current();
-    let row = row.row("terminal.close").expect("a row");
-    assert_eq!(row.class_for("orca"), ah_engine::harness::safety::Class::OwnerDestructive);
+fn owner_stop_closes_only_the_verified_terminal() {
+    let w = World::new("owner");
+    start(&w);
+    let (code, out) = stop(&w, true);
+    assert_eq!(code, 0, "{out}\n{}", w.calls());
+    assert_eq!(result(&out)["result"]["terminal_closed"], true, "{out}");
+    assert_eq!(w.record().unwrap()["state"], "closed");
+    assert_eq!(w.calls().matches("terminal close --terminal term_w").count(), 1);
+}
+
+#[test]
+fn wrong_mailbox_and_failed_stop_are_refused() {
+    let w = World::new("mail");
+    start(&w);
+    std::fs::write(w.dir.join("mail-fail"), "").unwrap();
+    assert_ne!(stop(&w, false).0, 0);
+    assert_eq!(w.record().unwrap()["state"], "spawned");
+    assert!(w.calls().contains("orchestration send"), "{}", w.calls());
+    let desc = w.home.join(format!(".anti-hall/devswarm/workspaces/{}.json", worker_id()));
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&desc).unwrap()).unwrap();
+    v["mailboxHandle"] = json!("another");
+    std::fs::write(desc, v.to_string()).unwrap();
+    assert_ne!(send(&w, "wrong mailbox").0, 0);
+    assert_eq!(w.calls().matches("orchestration send").count(), 1);
+    assert!(!w.calls().contains("terminal close"));
+}
+
+#[test]
+fn interrupted_spawn_recovers_once_on_restart() {
+    let w = World::new("lost");
+    std::fs::write(w.dir.join("lost"), "").unwrap();
+    let task = w.dir.join("task");
+    std::fs::write(&task, "first-task").unwrap();
+    assert_ne!(w.run(&["agents", "spawn", "--code-mode", "--task-file", task.to_str().unwrap(), "--json"]).0, 0);
+    assert!(w.record().unwrap()["handle"].is_null());
+    w.ready();
+    for _ in 0..2 {
+        let (code, out) = w.run_in(&w.main, &["agents", "tick", "--json"], &[("ORCA_AGENT_SESSION_ID", "")]);
+        assert_eq!(code, 0, "{out}");
+    }
+    assert_eq!(w.record().unwrap()["launch_stage"], "ready", "{}", w.calls());
+    assert_eq!(w.mail().matches("first-task").count(), 1);
+    assert_eq!(w.calls().matches("terminal create").count(), 1);
+}
+
+#[test]
+fn concurrent_changes_cannot_reopen_a_closed_worker() {
+    let w = World::new("race");
+    start(&w);
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| send(&w, "concurrent"));
+        let b = scope.spawn(|| stop(&w, true));
+        let (send, close) = (a.join().unwrap(), b.join().unwrap());
+        assert!(send.0 == 0 || close.0 == 0, "{send:?} {close:?}");
+        if close.0 != 0 {
+            assert_eq!(stop(&w, true).0, 0);
+        }
+    });
+    assert_eq!(w.record().unwrap()["state"], "closed");
+    assert_eq!(w.calls().matches("terminal close").count(), 1);
 }
