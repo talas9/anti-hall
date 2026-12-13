@@ -5388,7 +5388,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `agent_nudge.helper_turn` | `5 entries` |  |  | The lead supplies the helper IDs. Look up each UUIDv7 in the rollout's date tree, allowing for the local date either side of UTC. The tracker tail and stale limits also govern helper evidence. |
-| `agent_nudge.rollout` | `42 entries` |  |  | Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. An unknown activity cannot prove an idle lead. |
+| `agent_nudge.rollout` | `45 entries` |  |  | Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. Only helper activities establish helper identities. File-changing tools can overtake a handover. |
 
 ### codex_handover.toml / auto_rotate
 

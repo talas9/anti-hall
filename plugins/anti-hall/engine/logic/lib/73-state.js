@@ -1139,7 +1139,11 @@ var cb = {
         if (files.some(function (f) { return typeof f !== 'string' || !f; })) return null;
         return files.map(function (f) { return { name: 'Write', input: { file_path: f } }; });
       }
-      if (type !== r.command) return type === r.activity || r.harmless.indexOf(type) >= 0 ? [] : null;
+      if (type !== r.command) {
+        if (type === r.activity || r.harmless.indexOf(type) >= 0 || item[r.read_only] === true) return [];
+        // A tool with file effects can overtake a handover. Display items cannot.
+        return r.capable.indexOf(type) >= 0 || item[r.changes] || item[r.argv] || item[r.tool] ? [{ work: true }] : [];
+      }
       var argv = item[r.argv];
       if (!Array.isArray(argv) || argv.length !== 3 || r.shell_flags.indexOf(argv[1]) < 0) return null;
       cmd = argv[2];
@@ -1182,6 +1186,7 @@ var cb = {
   },
   freshScan: function (lines, mtime, cx) {
     var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
+    var terminals = cb.c('agent_tracker.codex').terminal_types;
     var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
     for (var i = 0; i < (lines || []).length; i++) {
       var line = lines[i];
@@ -1192,6 +1197,8 @@ var cb = {
       var e = r.v;
       if (!e || typeof e !== 'object') continue;
       var p = e[c.payload], event = e[c.type_key] === proto.event, kind = p && p[c.ptype];
+      // A code cell may finish with no command or patch at all. Its unresolved wrapper only holds an open turn.
+      if (event && terminals.indexOf(kind) >= 0) wrappers = Object.create(null);
       var rollout = !!p && (e[c.type_key] === c.item || (event && kind === proto.completed));
       if (!rollout && (!e.message || typeof e.message !== 'object')) {
         if (event && kind === proto.count) recognized = true;
@@ -1209,7 +1216,7 @@ var cb = {
         if ((kind === proto.custom || kind === c.call) && p[c.name] === proto.wrapper) {
           if (!p[proto.call_id]) return null;
           wrappers[p[proto.call_id]] = true;
-        } else if (kind === proto.custom_output && wrappers[p[proto.call_id]]) return null;
+        }
       }
       var uses = rollout ? cb.rolloutUses(p, cx, c, proto) : [];
       if (rollout && uses && uses.length) {
@@ -1219,6 +1226,7 @@ var cb = {
       if (uses === null) { if (ts > mtime) return null; continue; }
       if (!rollout) cb.toolUses(e, uses);
       for (var u = 0; u < uses.length; u++) {
+        if (rollout && uses[u].work) return false;
         var context = uses[u].cwd ? Object.assign({}, cx, { cwd: uses[u].cwd }) : cx;
         if ((byFiles ? wd.countedFiles(uses[u], context) : wd.counted(uses[u], context)) && ts > last) last = ts;
       }

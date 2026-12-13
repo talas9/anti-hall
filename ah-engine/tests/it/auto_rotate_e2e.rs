@@ -2339,7 +2339,7 @@ fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
         ("command", shell("echo after > src/lib.rs"), false),
         ("edit", change("/project/src/lib.rs"), false),
         ("note", change(&format!("/project/.anti-hall/handovers/2026-12-13/{SID}/HANDOVER.md")), true),
-        ("unknown", json!({"type":"UnknownActivity"}), false),
+        ("mutating", json!({"type":"McpToolCall","tool":"write","read_only_hint":false}), false),
         ("bad", json!({"type":"CommandExecution"}), false),
     ] {
         let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
@@ -2494,4 +2494,29 @@ fn orca_codex_unknown_helper_expires_to_compaction_and_one_notice() {
     assert!(notices.contains("codex_clear_stalled"), "{notices}");
     assert_eq!(notices.lines().count(), 1);
     assert!(e.sends().is_empty());
+}
+
+#[test]
+fn orca_codex_only_an_open_turn_holds_an_exec_without_file_activity() {
+    use serde_json::json;
+    for terminal in ["task_complete", "turn_aborted"] {
+        let e = Env::on(&format!("cx-empty-{terminal}"), Surface::ChatPrimary);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
+        append_codex(&path, &[
+            json!({"type":"task_started","turn_id":"t"}),
+            json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"text(1)"}),
+            json!({"type":"custom_tool_call_output","call_id":"a","output":"1"}),
+        ]);
+        e.codex_hook("Stop", SID, &path, json!({}));
+        assert!(!e.request_path().exists());
+        for kind in ["HookPrompt", "WebSearch", "Plan", "FutureDisplay"] {
+            append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{"type":kind}})]);
+        }
+        append_codex(&path, &[
+            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{"type":"McpToolCall","tool":"read","read_only_hint":true}}),
+            json!({"type":terminal,"turn_id":"t"}),
+        ]);
+        e.codex_hook("Stop", SID, &path, json!({}));
+        assert!(e.request_path().exists(), "{terminal}");
+    }
 }
