@@ -39,6 +39,13 @@ struct Ctx {
 
 impl Ctx {
     fn current() -> Result<Self, Failed> {
+        // Shipped values are trusted only when the loaded defaults belong to this account's pinned installation.
+        match crate::bootstrap::owner_installed() {
+            crate::bootstrap::Installed::Trusted(root) if defaults::root().is_some_and(|loaded| crate::bootstrap::same_root(&loaded, &root)) => {}
+            #[cfg(any(test, feature = "test-hooks"))]
+            crate::bootstrap::Installed::NoRecord => {}
+            _ => return Err(refuse("cm.msg_untrusted_root", &[])),
+        }
         let mut env = Env::current().ok_or_else(|| refuse("act.msg_no_env", &[]))?;
         env.home = crate::bootstrap::owner_home().ok_or_else(|| refuse("act.msg_no_env", &[]))?;
         env.settings.home = env.home.to_string_lossy().into_owned();

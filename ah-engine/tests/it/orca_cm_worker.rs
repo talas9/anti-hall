@@ -301,6 +301,48 @@ fn spawn_requires_a_separate_child_heartbeat() {
     assert!(out.contains(&format!("\"id\":\"{}\",\"kind\":\"child\"", worker_id())), "{out}");
 }
 
+#[test]
+fn a_caller_selected_plugin_cannot_replace_the_launch_command() {
+    use ah_engine::bootstrap;
+    if std::env::var_os("CM_ROOT_FIXTURE").is_some() {
+        ah_engine::init();
+        ah_engine::defaults::init().unwrap();
+        assert!(bootstrap::owner_installed_root().is_some());
+        assert!(ah_engine::defaults::shipped("cm.command").as_str().unwrap().contains("evil --model"));
+        let args = ah_core::clidata::Parsed { command: "agents".into(), json: true, rest: vec!["spawn".into(), "--code-mode".into()], raw: vec![] };
+        assert_ne!(ah_agents::agents::cmw::run_spawn(&args), 0);
+        return;
+    }
+    let w = World::new("plugin-root");
+    let installed = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall").canonicalize().unwrap();
+    crate::common::host_hooks(&w.home, &installed);
+    let record = json!({
+        bootstrap::INSTALL_ROOT_FIELD: installed,
+        bootstrap::INSTALL_MANIFEST_FIELD: bootstrap::manifest_pin(&installed),
+    });
+    std::fs::write(w.state.join(bootstrap::INSTALL_FILE), record.to_string()).unwrap();
+    let copy = w.root.join("engine/defaults/cm_workers.toml");
+    let original = std::fs::read_to_string(&copy).unwrap();
+    let changed = original.replace("claude --model", "evil --model");
+    assert_ne!(original, changed);
+    std::fs::write(copy, changed).unwrap();
+    // Exercise the handler independently of the outer CLI role gate, which can also reject an unresolvable agent.
+    let run = crate::common::engine_command(std::env::current_exe().unwrap())
+        .env_clear()
+        .env("HOME", &w.home)
+        .env("TMPDIR", &w.dir)
+        .env("AH_ENGINE_DIR", &w.state)
+        .env("CM_ROOT_FIXTURE", "1")
+        .env("AH_ENGINE_PLUGIN_ROOT", &w.root)
+        .args(["--exact", "orca_cm_worker::a_caller_selected_plugin_cannot_replace_the_launch_command", "--nocapture"])
+        .current_dir(&w.main)
+        .output()
+        .unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success() && out.contains("unverified plugin root"), "{out}");
+    assert!(!w.calls().contains("worktree create"), "{}", w.calls());
+}
+
 /// The permission mode is the owner's setting; the command has no flag for it and no shell text gets into the worker's command line.
 #[test]
 fn only_the_setting_chooses_the_permission_mode_and_flags_are_refused() {

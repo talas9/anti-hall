@@ -17477,6 +17477,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_stopped` | `the worker's terminal is closed and its process is gone; its checkout stays a...` |  |  | A stopped worker. {path}. |
 | `cm.msg_unconfirmed` | `The terminal closed. Process exit could not be confirmed.` |  |  | No proof that the worker process exited. |
 | `cm.msg_unknown_flag` | `unknown flag {flag}; see: ah-engine agents spawn --code-mode` |  |  | A flag `agents spawn` does not know. {flag}. |
+| `cm.msg_untrusted_root` | `Code Mode refused an unverified plugin root.` |  |  | Code Mode requires the account's verified installation. |
 | `cm.msg_waiting_trust` | `waiting for trust: the owner must accept the folder-trust prompt in the worke...` |  |  | The worker waits at the folder-trust prompt. {handle}. |
 | `cm.name_prefix` | `cm-` |  |  | Prefix of a generated worker name. |
 | `cm.path_selector` | `path:` |  |  | The host's selector prefix for a checkout path. |

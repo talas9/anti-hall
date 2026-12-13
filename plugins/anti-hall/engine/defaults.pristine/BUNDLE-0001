@@ -2014,7 +2014,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	15513	3c7ee5c915e227528fa05ba78db5499d4d2739eb21fcb171ede69aca1a216e07
+cm_workers.toml	15657	9957af8ca521674985304ed86e15582bef4aaf93ef9519b7bac1b2171ff173ff
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -2427,6 +2427,10 @@ value = "mesh delivery went to a different workspace; no native message was sent
 [cm.mail_op]
 doc = "The native agent-mail operation used for worker messages, with the body on stdin."
 value = "msg.send"
+
+[cm.msg_untrusted_root]
+doc = "Code Mode requires the account's verified installation."
+value = "Code Mode refused an unverified plugin root."
 |AH-END
 |AH-ENTRY-0
 codex_handover.toml	37324	36eff7c07e1a5b855fed7c25c94cca1c47f3a3f4e1406521740e432caf16fc88

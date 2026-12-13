@@ -410,3 +410,7 @@ value = "mesh delivery went to a different workspace; no native message was sent
 [cm.mail_op]
 doc = "The native agent-mail operation used for worker messages, with the body on stdin."
 value = "msg.send"
+
+[cm.msg_untrusted_root]
+doc = "Code Mode requires the account's verified installation."
+value = "Code Mode refused an unverified plugin root."
