@@ -699,9 +699,13 @@ doc = "Orca wake operations, normalized reply fields, nested ps agent identity a
 value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "session.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
 
 [agent_tracker.codex_wait]
-doc = "An Orca Codex lead still waiting on its helpers after min_ms (zero disables). One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
-value = { min_ms = 1200000, calls = ["wait_agent", "wait", "collaboration.wait_agent"], output = "function_call_output", patch = "custom_tool_call", signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
+doc = "A Codex lead still waiting on helpers after min_ms (zero disables). Fifteen minutes catches the observed 1044-second wait. One-shot runs reach their launching session through the hung-run route. One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
+value = { min_ms = 900000, calls = ["wait_agent", "collaboration.wait_agent"], keep = ["list_agents", "send_message", "collaboration.list_agents", "collaboration.send_message"], parents = { "Claude Code" = ["vscode", "exec"], codex_exec = ["exec"] }, signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
 
 [msg.codex_helper_wait]
 doc = "The tracker order to an Orca Codex lead. {lead} identifies the waiting thread and {age} is the time spent waiting."
 value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collect available results, take back unfinished work, and finish and commit the next step yourself. Report any blocker to your parent."
+
+[msg.codex_parent_wait]
+doc = "Order to the verified parent of a Codex worker waiting on helpers."
+value = "Your Codex job {lead} has waited {age} on helpers. Collect the available results now and take back the unfinished work."

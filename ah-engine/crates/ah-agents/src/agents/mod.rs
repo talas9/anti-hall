@@ -413,6 +413,12 @@ pub struct Agent {
     /// The matching session metadata identifies an Orca Codex lead.
     #[serde(default)]
     pub codex_orca: bool,
+    /// One-shot lead eligible for a wait reminder through its actual process parent.
+    #[serde(default)]
+    pub codex_parented: bool,
+    /// Next complete line for the wait observer, independent of the nudge turn reader.
+    #[serde(default)]
+    pub codex_wait_offset: u64,
     /// An outstanding helper wait and whether its single mail attempt was accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_wait: Option<codex_wait::Wait>,

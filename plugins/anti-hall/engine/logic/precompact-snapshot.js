@@ -159,6 +159,10 @@ function decide(p) {
   if (!psAdopt(p)) return 'allow';
   if (!psRefuses(p)) { psSnapshot(p); return 'allow'; }
   var agent = ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; }), codex = cb.codexPayload(p);
+  if (codex && !agent && cb.orcaChat(p) && cb.codexStalled(p, cb.ownChat(p))) {
+    psSnapshot(p);
+    return 'allow';
+  }
   ah.metric('auto_compact_total', ['outcome', agent ? 'refused_agent' : 'refused']);
   if (!agent) {
     var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null, result = tp ? cb.estimate(tp, cb.sessionTag(p), {}) : null, end = result !== null && psAtEnd(result);
@@ -166,7 +170,10 @@ function decide(p) {
     var snap = psSnapshot(p, end ? 0 : ah.cfgNum('codex_handover.precompact_min_gap_ms'));
     var id = end && cb.canClear(p) ? cb.ownChat(p) : null, tag = cb.sessionTag(p), saved = tag ? cb.savedHandover(p, cb.readLatch(tag)) : null, file = saved !== null ? saved.filePath : snap;
     if (end && file) cb.noteOwnerClear(p, file);
-    if (id !== null && saved !== null) cb.askClear(p, id, saved.filePath, result, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), []);
+    if (id !== null && saved !== null && (!codex || result.source === 'codex-transcript')) {
+      var proof = codex ? cb.rolloutProof(p, saved.mtimeMs) : null;
+      cb.askClear(p, id, saved.filePath, result, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), codex && p[ah.cfg('stop_channel.pending_field')] || [], undefined, null, proof);
+    }
   }
   var reason = ah.cfg(agent ? 'codex_handover.refuse_agent' : codex ? 'codex_handover.refuse_codex' : 'codex_handover.refuse_claude');
   return codex ? { exact: { code: 0, out: JSON.stringify({ 'continue': false, stopReason: reason }) + '\n', err: '' } } : { exact: { code: 2, out: '', err: reason + '\n' } };

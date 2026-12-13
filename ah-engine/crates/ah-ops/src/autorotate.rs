@@ -151,6 +151,16 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck: Recheck, verify_ms:
             out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
         }
     }
+    for (id, receipt, session, cwd) in stalls(&dir, now_ms) {
+        if write_file(&receipt, &json!({"sessionId":session}).to_string()).is_err() {
+            continue;
+        }
+        if native::user_dir(home, base_env).is_some_and(|d| native::replaced(&d, &id, Some(&session))) {
+            continue;
+        }
+        let msg = defaults::render("auto_rotate.codex_stall_message", &[("chat", &id), ("cwd", &cwd)]);
+        crate::agents::closing::notify_stalled(&cwd, &msg);
+    }
     if enabled && recheck.on {
         out.extend(recheck::recheck(&dir, now_ms, base_env, &handled, recheck.done));
     }
@@ -385,6 +395,30 @@ fn in_doubt(sent: &Full) -> bool {
     !sent.call.ok && (sent.call.timed_out || sent.signal.is_some() || sent.code == Some(0) || sent.overflow)
 }
 
+// A receipt under the job lock covers repeated Stops and compaction retries for the same thread.
+fn stalls(dir: &Path, now: u64) -> Vec<(String, PathBuf, String, String)> {
+    files_with(dir, "auto_rotate.codex_stall_prefix")
+        .into_iter()
+        .filter_map(|(id, path)| {
+            let rec = read_object(&path)?;
+            let since = rec.get("since")?.as_u64()?;
+            let session = rec.get("sessionId")?.as_str()?;
+            let cwd = rec.get("cwd")?.as_str()?;
+            if now.saturating_sub(since) < defaults::num("auto_rotate.codex_stall_ms") as u64 || !Path::new(cwd).is_absolute() {
+                return None;
+            }
+            let receipt = dir.join(file_name("auto_rotate.codex_told_prefix", &id));
+            let marker = dir.join(file_name("auto_rotate.marker_prefix", &id));
+            if read_object(&receipt).is_some_and(|r| r.get("sessionId").and_then(Value::as_str) == Some(session))
+                || read_object(&marker).is_some_and(|m| m.get("sessionId").and_then(Value::as_str) == Some(session) && m.contains_key("clearedAt"))
+            {
+                return None;
+            }
+            Some((id, receipt, session.to_string(), cwd.to_string()))
+        })
+        .collect()
+}
+
 /// True when a request is not yet handled or a sent rotation is still unconfirmed (the scheduler starts the job only then).
 pub fn has_pending(home: &Path) -> bool {
     let dir = dir_of(home);
@@ -395,6 +429,7 @@ pub fn has_pending(home: &Path) -> bool {
     });
     let now_ms = crate::health::now_ms();
     request
+        || !stalls(&dir, now_ms).is_empty()
         || (recheck::due(&dir, now_ms) && crate::agents::Env::current().is_some_and(|e| e.switch("auto_rotate.set_recheck") && e.switch("auto_rotate.set_enabled")))
         || marker_files(&dir).into_iter().any(|(_, path)| {
             let m = read_object(&path);
@@ -444,7 +479,7 @@ fn handle(
     if req.get("cancelledAt").and_then(Value::as_f64).is_some_and(|c| c.is_finite()) {
         return done("cancelled", String::new());
     }
-    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_none_or(|m| m > at + slack) {
+    if transcript_changed(req, at, slack) {
         return done("cancelled", String::new());
     }
     // the per-hour cap again, at send time (a failed attempt counts too): the Stop check's count may be stale by now
@@ -514,7 +549,7 @@ fn handle(
         return done("marker_failed", defaults::text("auto_rotate.msg_handled_unwritten").to_string());
     }
     // the transcript again, just before the send: a turn that began since the first check abandons the request (nothing is sent)
-    if req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_none_or(|m| m > at + slack) {
+    if transcript_changed(req, at, slack) {
         set(&mut marker, "status", json!(status("failed")));
         crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: an unwritten marker ages out
         return done("cancelled", String::new());
@@ -584,6 +619,21 @@ fn attempts_in_window(dir: &Path, id: &str, now_ms: u64) -> u64 {
         .filter(|v| v.get("outcome").and_then(Value::as_str).is_some_and(|o| counted.iter().any(|c| c == o)))
         .filter(|v| v.get("ts").and_then(Value::as_u64).is_some_and(|ts| now_ms.saturating_sub(ts) < window))
         .count() as u64
+}
+
+// Codex may append a helper start or edit inside the ordinary timestamp slack.
+fn transcript_changed(req: &Map<String, Value>, at: f64, slack: f64) -> bool {
+    let Some(path) = req.get("transcript").and_then(Value::as_str) else { return true };
+    let changed = |path: &str, size: Option<u64>| size.is_none_or(|n| std::fs::metadata(path).map_or(true, |m| m.len() != n));
+    if req.get("codex") == Some(&Value::Bool(true))
+        && (changed(path, req.get("rolloutBytes").and_then(Value::as_u64))
+            || req.get("helperFiles").and_then(Value::as_array).is_none_or(|files| {
+                files.iter().any(|f| f["path"].as_str().is_none_or(|p| changed(p, f["size"].as_u64())))
+            }))
+    {
+        return true;
+    }
+    mtime_ms(path).is_none_or(|m| m > at + slack)
 }
 
 /// The modification time of a file in ms since the epoch.

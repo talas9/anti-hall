@@ -441,19 +441,20 @@ var cb = {
     return null;
   },
   lastCodex: function (lines) {
+    var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
     for (var i = lines.length - 1; i >= 0; i--) {
       var line = lines[i];
       if (!line || line.indexOf(cb.c('ctxbudget.token_count_marker')) === -1) continue;
       var e;
       try { e = JSON.parse(line); } catch (x) { continue; }
-      if (!e || e.type !== 'event_msg') continue;
-      var pl = e.payload;
-      if (!pl || pl.type !== 'token_count') continue;
-      var info = pl.info;
+      if (!e || e[c.type_key] !== r.event) continue;
+      var pl = e[c.payload];
+      if (!pl || pl[c.ptype] !== r.count) continue;
+      var info = pl[r.info];
       if (!info || typeof info !== 'object') continue;
       var lastKey = cb.c('ctxbudget.codex_usage_key'), last = info[lastKey]; // the last request's usage is the context; total_token_usage is the session's cumulative billing total
-      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : null; // no fallback to total_token_usage: that cumulative billing total is not the context, so the row is skipped
-      var max = typeof info.model_context_window === 'number' ? info.model_context_window : null;
+      var used = last && typeof last[r.total] === 'number' ? last[r.total] : null; // no fallback to total_token_usage: that cumulative billing total is not the context, so the row is skipped
+      var max = typeof info[r.window] === 'number' ? info[r.window] : null;
       if (used === null || max === null || max <= 0) continue;
       return { used: used, max: max };
     }
@@ -466,8 +467,10 @@ var cb = {
   // measure has no known window (the same window the stored reading carries: readSticky, the env or the inferred mark).
   getContextPct: function (tp, sessionId, writes, opts) {
     var tag = cb.tagFromSessionId(sessionId);
-    if ((opts && opts.fromTranscript === true) || (tp && cb.codexPayload({ transcript_path: tp }))) {
+    var codex = tp && cb.codexPayload({ transcript_path: tp });
+    if ((opts && opts.fromTranscript === true) || codex) {
       var measured = cb.estimate(tp, tag, writes);
+      if (codex && (!measured || measured.source !== 'codex-transcript')) return null;
       if (measured && isFinite(measured.pct) && measured.windowKnown !== false) return measured;
     }
     if (tag) {
@@ -565,7 +568,10 @@ var cb = {
   fit: function (cfg, result, p) {
     if (!cfg || !cfg.enabled) return cfg;
     var max = result && result.windowKnown !== false && result.max > 0 && isFinite(result.max) ? result.max : null, at = [];
-    var limit = cb.codexPayload(p) ? cb.codexLimit() : null, host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
+    // Only a rollout supplies the live window. A stored child reading must not invent a late rotation that forbids reads.
+    var limit = cb.codexPayload(p) ? cb.codexLimit() : null;
+    if (limit === null && result && result.source === 'codex-transcript' && cb.codexPayload(p)) limit = cb.n('ctxbudget.codex_fallback_limit');
+    var host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
     if (cfg.workspaceMaxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_workspace'), n: cfg.workspaceMaxTokens });
     if (max !== null) at.push({ via: cb.c('ctxbudget.ah_via_pct'), n: Math.floor((max * cfg.pct) / 100) });
     if (cfg.maxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_tokens'), n: cfg.maxTokens });
@@ -604,8 +610,8 @@ var cb = {
     var chat = cb.c('auto_rotate.codex_chat'), head = ah.fs.readText(p.transcript_path, cb.c('agent_tracker.limits').codex_first_line_max);
     if (!head) return false;
     try {
-      var row = JSON.parse(head.split('\n', 1)[0]), meta = row.payload;
-      return row.type === 'session_meta' && !!meta && meta.id === p.session_id && meta.source === chat.source && meta.originator === chat.originator;
+      var c = cb.c('agent_tracker.codex'), row = JSON.parse(head.split('\n', 1)[0]), meta = row[c.payload];
+      return row[c.type_key] === c.meta_type && !!meta && meta[c.id] === p.session_id && meta[cb.c('agent_nudge.rollout').source] === chat.source && meta[c.originator] === chat.originator;
     } catch (e) { return false; }
   },
   orcaChat: function (p) { return cb.ownChat(p) !== null; },
@@ -655,17 +661,29 @@ var cb = {
   // the request could not be written.
   // `since`: when this clear was first asked for, so a renewed request never holds longer than one. `roleOf`: the role word the engine had on
   // record when the Stop check saw the session (the idle recheck runs outside the session's environment), used when no done record names one.
-  askClear: function (p, id, file, result, wait, running, since, roleOf) {
+  askClear: function (p, id, file, result, wait, running, since, roleOf, proof) {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
     var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : typeof roleOf === 'string' && roleOf !== '' ? roleOf : cb.doneRole();
     var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
     if (cb.codexPayload(p)) {
-      if (!cb.codexLead(p)) return false;
+      if (!cb.codexLead(p) || !proof || !proof.fresh || proof.tasks.length || req.running.length || ah.fs.size(tp) !== proof.size) return false;
       req.codex = true;
+      req.rolloutBytes = proof.size;
+      req.helperFiles = proof.files;
     }
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
+  },
+  // The deadline survives repeated Stops and PreCompact calls, including a missing handover or a failed clear.
+  codexStalled: function (p, id) {
+    var rel = cb.rotFile('auto_rotate.codex_stall_prefix', id), rec = cb.readObj(rel), now = ah.clock.now();
+    if (!rec || rec.sessionId !== p.session_id || !(rec.since > 0) || rec.since > now) {
+      cb.atomic(rel, { sessionId: p.session_id, since: now, cwd: cb.cwdOf(p) });
+      rec = cb.readObj(rel);
+      if (!rec || rec.sessionId !== p.session_id || rec.since !== now) return true;
+    }
+    return now - rec.since >= cb.n('auto_rotate.codex_stall_ms');
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).
@@ -1032,49 +1050,138 @@ var cb = {
     };
     try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
   },
-  // Codex Stop may omit background_tasks. Account for helpers this lead spawned and has not closed.
-  rolloutHelpers: function (lines) {
-    var calls = Object.create(null), open = Object.create(null);
-    var parse = function (s) { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
-    var spawnName = cb.c('idle_sweep.codex_spawn_call'), closeName = cb.c('idle_sweep.codex_close_call');
-    (lines || []).forEach(function (line) {
-      if (!line || line.indexOf('function_call') < 0) return;
-      var row = parse(line), item = row.payload;
-      if (row.type !== 'response_item' || !item || !item.call_id) return;
-      if (item.type === 'function_call') {
-        var name = String(item.name || '').split('.').pop();
-        if (name === spawnName || name === closeName) calls[item.call_id] = item;
-      } else if (item.type === 'function_call_output' && calls[item.call_id]) {
-        var call = calls[item.call_id], out = parse(item.output);
-        if (out.error || out.success === false) return;
-        if (call.name.split('.').pop() === spawnName) {
-          if (typeof out.agent_id === 'string' && ah.re.test(cb.c('idle_sweep.re_codex_id'), 'i', out.agent_id)) open[out.agent_id] = true;
-        } else if (Object.keys(out).length) {
-          var args = parse(call.arguments), ids = args[cb.c('idle_sweep.codex_arg_list_key')];
-          cb.c('idle_sweep.codex_arg_keys').forEach(function (key) { delete open[args[key]]; });
-          if (Array.isArray(ids)) ids.forEach(function (id) { delete open[id]; });
-        }
-      }
-    });
-    return Object.keys(open).map(function (id) { return { id: id }; });
-  },
-  // Translate rollout calls to the same project-write test as Claude. Outputs and billing rows are not edits.
-  rolloutUses: function (item, cx) {
-    if (!item || (item.type !== 'function_call' && item.type !== 'custom_tool_call' && item.type !== 'local_shell_call')) return [];
-    var args = item.arguments || item.action || {};
-    if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
-    if (!args || typeof args !== 'object') args = {};
-    if (item.name === cb.c('ctxbudget.fresh_block_write_tools').patch) {
-      var patch = applyPatch.parse(item.input || args.input || args.patch);
-      if (!patch.ok || !cx.cwd) return null;
-      return applyPatch.targetPaths(patch.files, cx.cwd).map(function (path) { return { name: 'Write', input: { file_path: path } }; });
+  // The UUID timestamp gives the rollout date, not the lead's date. Use the same sessions tree even with a custom CODEX_HOME.
+  helperTurn: function (path, id, dirs, c, r) {
+    var cfg = cb.c('agent_nudge.helper_turn'), paths = cb.c('agent_tracker.paths'), limits = cb.c('agent_tracker.limits');
+    var dir = path.slice(0, path.lastIndexOf('/')), tree = dir.replace(new RegExp(cfg.tree), ''), days = [dir];
+    if (tree !== dir) {
+      var stamp = parseInt(id.replace(/-/g, '').slice(0, 12), 16);
+      days = cfg.offsets.map(function (offset) {
+        var date = new Date(stamp);
+        date.setUTCDate(date.getUTCDate() + offset);
+        return tree + '/' + date.toISOString().slice(0, 10).replace(/-/g, '/');
+      });
     }
-    if (item.type !== 'local_shell_call' && cb.c('agent_nudge.codex_tools')[item.name] !== 'Bash') return [];
-    var cmd = args.cmd || args.command;
-    if (Array.isArray(cmd)) cmd = cmd[cmd.length - 1];
-    return typeof cmd === 'string' ? [{ name: 'Bash', input: { command: cmd } }] : null;
+    var file = null, suffix = '-' + id + paths.transcript_ext;
+    for (var i = 0; i < days.length && !file; i++) {
+      var day = days[i];
+      if (!dirs[day]) dirs[day] = ah.fs.readdir(day) || [];
+      var matches = dirs[day].filter(function (name) { return name.indexOf(paths.rollout_prefix) === 0 && name.endsWith(suffix); });
+      if (matches.length > 1) return null;
+      if (matches.length) file = day + '/' + matches[0];
+    }
+    if (!file) return { inactive: true };
+    var size = ah.fs.size(file), time = ah.fs.mtimeMs(file), tail = ah.fs.readEnd(file, limits.codex_tail_bytes);
+    if (size === null || time === null || tail === null || size !== ah.fs.size(file)) return null;
+    var lines = tail.split('\n'), turn = cb.c('agent_tracker.codex');
+    for (var j = lines.length - 1; j >= 0; j--) {
+      if (!lines[j]) continue;
+      var row;
+      try { row = JSON.parse(lines[j]); } catch (e) { if (j === 0 && size > limits.codex_tail_bytes) break; return null; }
+      if (!row || row[c.type_key] !== r.event || !row[c.payload]) continue;
+      var kind = row[c.payload][c.ptype];
+      if (turn.terminal_types.indexOf(kind) >= 0) return { file: file, size: size };
+      if (turn.start_types.indexOf(kind) >= 0) break;
+    }
+    // A long open turn can push its start outside the bounded tail.
+    return ah.clock.now() - time >= limits.codex_stale_after_ms ? { inactive: true, file: file, size: size } : { running: true };
+  },
+  rolloutHelpers: function (rows, c, r, path) {
+    var ids = Object.create(null), pending = Object.create(null), dirs = Object.create(null), cfg = cb.c('agent_nudge.helper_turn');
+    var result = { tasks: [], inactive: [], files: [], known: true, spawns: 0, starts: 0 };
+    rows.forEach(function (row) {
+      var p = row[c.payload], kind = p[c.ptype];
+      if (row[c.type_key] === c.item && kind === c.call && p[c.name] === r.spawn) {
+        result.spawns++;
+        pending[p[r.call_id]] = true;
+      }
+      if (kind === r.output && pending[p[r.call_id]]) {
+        delete pending[p[r.call_id]];
+        // Successful replies name a task. A failure without a started activity creates no helper.
+        var reply;
+        try { reply = JSON.parse(p[r.result]); } catch (e) { reply = null; }
+        if (!reply || !reply[r.task]) result.spawns--;
+      }
+      if (kind !== r.completed || !p[r.item] || p[r.item][c.type_key] !== r.activity) return;
+      var item = p[r.item], id = item[r.thread], action = item[r.kind];
+      if (typeof id !== 'string' || !ah.re.test(cfg.uuid, '', id)) { result.known = false; return; }
+      if (action === r.start) {
+        result.starts++;
+        ids[id] = item[r.path];
+      } else if (action !== r.end && action !== cfg.interrupted && action !== r.interaction) result.known = false;
+    });
+    var keys = Object.keys(ids);
+    if (result.spawns > result.starts || Object.keys(pending).length || keys.length > cfg.max_helpers) result.known = false;
+    if (result.known) keys.forEach(function (id) {
+      var turn = cb.helperTurn(path, id, dirs, c, r);
+      if (!turn) { result.known = false; return; }
+      if (turn.file) result.files.push({ path: turn.file, size: turn.size });
+      if (turn.inactive) result.inactive.push(id);
+      if (turn.running) result.tasks.push({ id: id, description: ids[id] });
+    });
+    return result;
+  },
+  // Completed activities, not the number of outer JavaScript calls, identify writes.
+  rolloutUses: function (p, cx, c, r) {
+    var kind = p[c.ptype], item = p[r.item], cmd, cwd = cx.cwd;
+    if (kind === r.completed) {
+      if (!item) return null;
+      var type = item[c.type_key];
+      if (type === r.change) {
+        var changes = item[r.changes];
+        if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) return null;
+        var files = Object.keys(changes);
+        for (var i = 0, count = files.length; i < count; i++) {
+          var change = changes[files[i]];
+          if (!change || !files[i] || typeof change !== 'object') return null;
+          if (change[r.moved]) files.push(change[r.moved]);
+        }
+        if (files.some(function (f) { return typeof f !== 'string' || !f; })) return null;
+        return files.map(function (f) { return { name: 'Write', input: { file_path: f } }; });
+      }
+      if (type !== r.command) return type === r.activity || r.harmless.indexOf(type) >= 0 ? [] : null;
+      var argv = item[r.argv];
+      if (!Array.isArray(argv) || argv.length !== 3 || r.shell_flags.indexOf(argv[1]) < 0) return null;
+      cmd = argv[2];
+      cwd = item[r.cwd] || cwd;
+    } else {
+      if (kind !== c.call && kind !== r.custom && kind !== r.local_shell) return [];
+      var args = p[c.args] || p[r.action] || {};
+      if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
+      if (!args || typeof args !== 'object') args = {};
+      if (p[c.name] === cb.c('ctxbudget.fresh_block_write_tools').patch) {
+        var patch = applyPatch.parse(p[r.input] || args[r.input] || args[r.patch]);
+        if (!patch.ok || !cwd) return null;
+        return applyPatch.targetPaths(patch.files, cwd).map(function (path) { return { name: 'Write', input: { file_path: path } }; });
+      }
+      if (p[c.name] === r.wrapper) return [];
+      if (kind !== r.local_shell && cb.c('agent_nudge.codex_tools')[p[c.name]] !== 'Bash') return kind === r.custom ? null : [];
+      cmd = args[r.cmd] || args[r.argv];
+      if (Array.isArray(cmd)) cmd = cmd[cmd.length - 1];
+    }
+    return typeof cmd === 'string' && cmd.trim() ? [{ name: 'Bash', input: { command: cmd }, cwd: cwd }] : null;
+  },
+  // Read from the beginning. A tail without its start cannot rule out a still running helper.
+  rolloutProof: function (p, mtime) {
+    var path = p.transcript_path, size = ah.fs.size(path), c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+    var lines = size && size <= cb.n('script.tail_max_bytes') ? ah.fs.tailLines(path, size, false) : null;
+    if (!lines || !lines.length || size !== ah.fs.size(path)) return null;
+    var rows = [];
+    try {
+      for (var i = 0; i < lines.length; i++) {
+        if (!lines[i]) continue;
+        var row = JSON.parse(lines[i]);
+        if (!row || !row[c.payload] || !row[c.type_key]) return null;
+        if (row[c.type_key] === r.event || row[c.type_key] === c.item) rows.push(row);
+      }
+    } catch (e) { return null; }
+    var helpers = cb.rolloutHelpers(rows, c, r, path);
+    if (!helpers.known) return null;
+    var cwd = cb.cwdOf(p), fresh = cb.isFresh(lines, mtime, cwd && (ah.fs.realpath(cwd) || cwd));
+    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, inactive: helpers.inactive, files: helpers.files, size: size };
   },
   freshScan: function (lines, mtime, cx) {
+    var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
     var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
     for (var i = 0; i < (lines || []).length; i++) {
       var line = lines[i];
@@ -1084,25 +1191,40 @@ var cb = {
       if (r.invalid) continue;
       var e = r.v;
       if (!e || typeof e !== 'object') continue;
-      var rollout = e.type === 'response_item' && !!e.payload;
+      var p = e[c.payload], event = e[c.type_key] === proto.event, kind = p && p[c.ptype];
+      var rollout = !!p && (e[c.type_key] === c.item || (event && kind === proto.completed));
       if (!rollout && (!e.message || typeof e.message !== 'object')) {
-        if (e.type === 'event_msg' && e.payload && e.payload.type === 'token_count') recognized = true;
+        if (event && kind === proto.count) recognized = true;
         continue;
       }
       recognized = true;
-      var ts = typeof e.timestamp === 'string' ? jx.isoMs(e.timestamp) : NaN;
-      if (ts === undefined) ts = jx.dateParse(e.timestamp);
+      var ts = typeof e[c.ts] === 'string' ? jx.isoMs(e[c.ts]) : NaN;
+      if (ts === undefined) ts = jx.dateParse(e[c.ts]);
       if (ts === undefined) { cb.unsure('fresh_timestamp'); return null; }
       if (rollout && !isFinite(ts)) return null;
       if (!isFinite(ts)) continue;
-      var uses = rollout ? cb.rolloutUses(e.payload, cx) : [];
+      if (rollout) {
+        codex = true;
+        if (ts <= mtime) continue;
+        if ((kind === proto.custom || kind === c.call) && p[c.name] === proto.wrapper) {
+          if (!p[proto.call_id]) return null;
+          wrappers[p[proto.call_id]] = true;
+        } else if (kind === proto.custom_output && wrappers[p[proto.call_id]]) return null;
+      }
+      var uses = rollout ? cb.rolloutUses(p, cx, c, proto) : [];
+      if (rollout && uses && uses.length) {
+        var pending = Object.keys(wrappers);
+        if (pending.length === 1) delete wrappers[pending[0]];
+      }
       if (uses === null) { if (ts > mtime) return null; continue; }
       if (!rollout) cb.toolUses(e, uses);
       for (var u = 0; u < uses.length; u++) {
-        if ((byFiles ? wd.countedFiles(uses[u], cx) : wd.counted(uses[u], cx)) && ts > last) last = ts;
+        var context = uses[u].cwd ? Object.assign({}, cx, { cwd: uses[u].cwd }) : cx;
+        if ((byFiles ? wd.countedFiles(uses[u], context) : wd.counted(uses[u], context)) && ts > last) last = ts;
       }
     }
-    return recognized ? last <= mtime + cb.n('ctxbudget.ah_freshness_grace_ms') : null;
+    if (Object.keys(wrappers).length) return null;
+    return recognized ? last <= mtime + (codex ? 0 : cb.n('ctxbudget.ah_freshness_grace_ms')) : null;
   },
   extractSection: function (t, heading) {
     var escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2304,31 +2426,32 @@ function lcAdopt(p) {
 
 // A Codex chat has its own account windows. A stale or missing sample never borrows Claude's usage.
 function codexBuckets(p) {
+  var c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
   var path = p.transcript_path && hookProc.open(p, p.transcript_path);
   var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'));
   if (!tail) return null;
   var lines = tail.split('\n'), now = ah.clock.now();
   for (var i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].indexOf('rate_limits') < 0) continue;
+    if (lines[i].indexOf(r.limits) < 0) continue;
     var row;
     try { row = JSON.parse(lines[i]); } catch (e) { continue; }
-    if (!row || row.type !== 'event_msg' || !row.payload || row.payload.type !== 'token_count') continue;
-    var limits = row.payload.rate_limits;
-    if (!limits || limits.limit_id !== ah.cfg('codex_handover.recovery_limit_id')) continue;
-    if (typeof row.timestamp !== 'string') return null;
-    var ts = ah.date.parse(row.timestamp);
+    if (!row || row[c.type_key] !== r.event || !row[c.payload] || row[c.payload][c.ptype] !== r.count) continue;
+    var limits = row[c.payload][r.limits];
+    if (!limits || limits[r.bucket] !== ah.cfg('codex_handover.recovery_limit_id')) continue;
+    if (typeof row[c.ts] !== 'string') return null;
+    var ts = ah.date.parse(row[c.ts]);
     if (ts.unsure || !isFinite(ts.ms) || ts.ms > now || now - ts.ms > ah.cfgNum('ctxbudget.usage_max_stale_ms')) return null;
     var buckets = [];
     ah.cfg('codex_handover.recovery_windows').forEach(function (k) {
       var w = limits[k];
-      if (!w || typeof w.used_percent !== 'number' || w.used_percent < 0 || w.used_percent > ah.cfgNum('codex_handover.recovery_limit_percent')) return;
+      if (!w || typeof w[r.percent] !== 'number' || w[r.percent] < 0 || w[r.percent] > ah.cfgNum('codex_handover.recovery_limit_percent')) return;
       var reset = null;
-      if (typeof w.resets_at === 'number') {
-        var end = w.resets_at * 1000;
+      if (typeof w[r.resets] === 'number') {
+        var end = w[r.resets] * 1000;
         if (end <= now || !isFinite(new Date(end).getTime())) return;
         reset = new Date(end).toISOString();
       }
-      buckets.push({ name: k, pct: w.used_percent, resetsAt: reset });
+      buckets.push({ name: k, pct: w[r.percent], resetsAt: reset });
     });
     return buckets;
   }

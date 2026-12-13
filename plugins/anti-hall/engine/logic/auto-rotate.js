@@ -199,11 +199,26 @@ function arRequest(p, tp, lines) {
   if (f.action === acts.none) return false;
   if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
   var latch = cb.readLatch(tag), now = ah.clock.now(), dir = cb.cwdOf(p), file = null, h = cb.savedHandover(p, latch);
-  var fresh = h === null ? null : cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir), tasks = arTasks(p);
-  if (cb.codexPayload(p) && f.action === acts.rotate && (!tasks || !tasks.length)) {
-    var helpers = cb.rolloutHelpers(lines);
-    if (helpers.length) tasks = helpers;
+  var codex = cb.codexPayload(p) && f.action === acts.rotate, tasks = arTasks(p), proof;
+  if (codex) cb.codexStalled(p, cb.ownChat(p));
+  if (codex && h !== null) {
+    proof = cb.rolloutProof(p, h.mtimeMs);
+    var inactive = proof && proof.inactive.length && !latch.inactiveNotice;
+    if (!proof || !proof.fresh || proof.tasks.length || inactive) arRecheck(p, cb.ownChat(p), latch, tp, 'stale', result, f.cfg, tasks || []);
+    if (!proof || !proof.fresh) {
+      var notice = proof ? 'ctxbudget.codex_stale' : 'ctxbudget.codex_uncertain';
+      if (latch.rolloutNotice === notice) return false;
+      cb.writeLatch(tag, Object.assign({}, latch, { rolloutNotice: notice }));
+      return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(cb.c(notice)) }), err: '' } };
+    }
+    if (inactive && !proof.tasks.length) {
+      cb.writeLatch(tag, Object.assign({}, latch, { inactiveNotice: true }));
+      var line = cb.r('ctxbudget.codex_inactive', { ids: proof.inactive.slice(0, arC('auto_rotate.stop_order_list_max')).join(arC('auto_rotate.stop_order_sep')) });
+      return { exact: { code: 0, out: text.render(cb.c('ctxbudget.stop_block_line'), { reason: JSON.stringify(line) }), err: '' } };
+    }
+    tasks = (tasks || []).concat(proof.tasks);
   }
+  var fresh = h === null ? null : codex ? proof.fresh : cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir);
   if (h !== null && fresh === true) file = h.filePath;
   // past the hard stop there is no room to refresh it: a saved one that KNOWN work followed is better than a compaction; one whose
   // freshness cannot be told (no readable transcript) waits
@@ -223,13 +238,14 @@ function arRequest(p, tp, lines) {
   var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
   var order = arStopOrder(p, tag, latch, tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
   if (order !== null) return order;
+  if (codex && rows.length) return false;
   // they hold it for a short time counted from the first time it was asked for, as does (only where the host gives no list) a count that
   // proves no absence or a spawn of the last minutes; at the latest rotation point nothing holds it
   if (!cb.past(result, f.cfg, 'clearTokens')) {
     if (rows.length > 0) { hold = ah.cfgNum('auto_rotate.agent_wait_ms'); cb.declined('waiting_agents'); }
     else if (tasks === null && (!running || running.unsure || running.truncated === true || cb.recentSpawn(tag, now))) hold = Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), ah.cfgNum('auto_rotate.agent_wait_ms'));
   }
-  var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since);
+  var asked = cb.askClear(p, id, file, result, Math.max(delay, since + hold - now), rows.map(arAgent), since, null, proof);
   if (asked) arRecheck(p, id, latch, tp, 'asked', result, f.cfg, tasks);
   return asked;
 }

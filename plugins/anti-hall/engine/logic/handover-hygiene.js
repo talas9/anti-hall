@@ -973,7 +973,9 @@ function opRecheck(payload) {
   if (now - h.mtimeMs < ah.cfgNum('auto_rotate.handover_quiet_ms')) return out('wait', 'writing');
   var lines = ah.fs.tailLines(rec.transcript, cb.n('ctxbudget.tail_bytes'), false);
   // only work KNOWN to have followed the handover may pass it past the hard stop; an unreadable transcript leaves it unknown, and that waits
-  var fresh = cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd);
+  var proof = cb.codexPayload(p) ? cb.rolloutProof(p, h.mtimeMs) : null;
+  if (cb.codexPayload(p) && (!proof || !proof.fresh || proof.tasks.length || rec.tasksTruncated || (rec.tasks && rec.tasks.length))) return out('wait', 'overtaken');
+  var fresh = proof ? true : cb.isFresh(lines, h.mtimeMs, ah.fs.realpath(rec.cwd) || rec.cwd);
   if (fresh !== true && !(fresh === false && rec.pastHard === true)) return out('wait', 'overtaken');
   // the host's own list of background work, as the Stop check kept it in the record, decides where it was given; else the transcript is scanned
   var host = Array.isArray(rec.tasks) ? rec.tasks : null, wait = ah.cfgNum('auto_rotate.agent_wait_ms');
@@ -982,7 +984,7 @@ function opRecheck(payload) {
   var hold = rows.length > 0 || rec.tasksTruncated === true ? wait : host === null && (!scan || scan.unsure || scan.truncated === true || cb.recentSpawn(tag, now)) ? Math.min(cb.n('ctxbudget.ah_spawn_activity_ms'), wait) : 0;
   if (rec.pastClear !== true && hold > 0 && now - (typeof rec.writtenAt === 'number' ? rec.writtenAt : now) < hold) return out('wait', 'agents');
   var viaDone = cb.doneHandover(p) !== null && cb.doneHandover(p).filePath === h.filePath;
-  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role)) return out('wait', 'unwritten');
+  if (!cb.askClear(p, id, h.filePath, { pct: typeof rec.pct === 'number' ? rec.pct : NaN }, Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), rows.map(cb.agentLine), now, rec.role, proof)) return out('wait', 'unwritten');
   if (viaDone) hhDoneMetric('rechecked');
   return out('asked', 'asked', { handover: h.filePath });
 }

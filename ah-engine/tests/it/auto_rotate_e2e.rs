@@ -2131,7 +2131,7 @@ fn orca_codex_uses_its_window_and_records_the_ordered_thread_without_shell_threa
     assert!(!e.request_path().exists());
     let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
     let out = e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
-    assert!(out.contains("anti-hall-handover") && out.contains("handovers done") && out.contains("close_agent"), "{out}");
+    assert!(out.contains("anti-hall-handover") && out.contains("handovers done") && out.contains("interrupt_agent"), "{out}");
     let h = e.own_handover();
     std::fs::write(&h, std::fs::read(&h).unwrap()).unwrap();
     let mut c = e.cmd(&["handovers", "done", h.to_str().unwrap(), "--role", "primary"], Break::None);
@@ -2255,6 +2255,8 @@ fn orca_codex_usage_is_local_to_the_account_and_window() {
         let decision = e.codex_result("PreToolUse", SID, &path, spawn, if expected { 2 } else { 0 });
         assert_eq!(decision.contains("secondary usage limit"), expected, "{decision}");
     }
+    let counter = e.home().join(ah_engine::defaults::text("ctxbudget.codex_usage_misses"));
+    assert_eq!(std::fs::metadata(counter).unwrap().len(), 3);
 }
 
 #[test]
@@ -2280,26 +2282,216 @@ fn orca_codex_mid_turn_handover_uses_live_rollout() {
     assert!(out.contains("anti-hall-handover") && out.contains("handovers done"), "{out}");
 }
 
+// Redacted 0.177.3 rows. Activity ids, timestamps, commands and file names are local fixtures.
+fn append_codex(path: &Path, rows: &[serde_json::Value]) {
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    for payload in rows {
+        let ts = ah_engine::checks::agent_scan::iso_utc((now_ms() + 10) as f64);
+        let kind = match payload["type"].as_str() {
+            Some("item_completed" | "task_started" | "task_complete" | "turn_aborted") => "event_msg",
+            _ => "response_item",
+        };
+        writeln!(file, "{}", serde_json::json!({"type":kind,"timestamp":ts,"payload":payload})).unwrap();
+    }
+}
+
 #[test]
 fn orca_codex_stops_rollout_helpers_before_the_clear() {
+    use serde_json::json;
     let e = Env::on("cx-helper", Surface::ChatPrimary);
-    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 190_000);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
     let id = "11111111-2222-3333-4444-555555555555";
-    let append = |name: &str, args: serde_json::Value, out: serde_json::Value| {
-        let ts = ah_engine::checks::agent_scan::iso_utc(now_ms() as f64);
-        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-        for payload in [
-            serde_json::json!({"type":"function_call","name":name,"call_id":name,"arguments":args.to_string()}),
-            serde_json::json!({"type":"function_call_output","call_id":name,"output":out.to_string()}),
-        ] {
-            writeln!(file, "{}", serde_json::json!({"type":"response_item","timestamp":ts,"payload":payload})).unwrap();
-        }
-    };
-    append("spawn_agent", serde_json::json!({}), serde_json::json!({"agent_id":id}));
-    let out = e.codex_hook("Stop", SID, &path, serde_json::json!({}));
-    assert!(!e.request_path().exists() && out.contains(id) && out.contains("close_agent"), "{out}");
-    e.codex_hook("PreToolUse", SID, &path, serde_json::json!({"tool_name":"close_agent","turn_id":"turn","tool_input":{"targets":[id]}}));
-    append("close_agent", serde_json::json!({"targets":[id]}), serde_json::json!({"success":true}));
-    e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    let child = e.rollout(id, "orca_desktop", json!({"subagent":{"thread_spawn":{"parent_thread_id":SID}}}), 0);
+    let start = json!({"type":"task_started","turn_id":"helper-turn","model_context_window":237500});
+    let end = json!({"type":"task_complete","turn_id":"helper-turn","last_agent_message":null});
+    append_codex(&child, &[start.clone(), end.clone(), start.clone()]);
+    let activity = |kind| json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{
+        "type":"SubAgentActivity","id":"item","kind":kind,"agent_thread_id":id,"agent_path":"/root/x"}});
+    append_codex(&path, &[
+        json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
+        activity("started"),
+        json!({"type":"function_call_output","call_id":"a","output":r#"{"task_name":"/root/x"}"#}),
+        activity("completed"),
+        json!({"type":"function_call","name":"followup_task","call_id":"b","arguments":r#"{"target":"/root/x"}"#}),
+        activity("interacted"),
+    ]);
+    let out = e.codex_hook("Stop", SID, &path, json!({"background_tasks":[]}));
+    assert!(!e.request_path().exists() && out.contains(id) && out.contains("interrupt_agent"), "{out}");
+    e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(!e.request_path().exists());
+    e.codex_hook("PreToolUse", SID, &path, json!({"tool_name":"interrupt_agent","turn_id":"turn","tool_input":{"target":"/root/x"}}));
+    append_codex(&path, &[activity("interrupted")]);
+    append_codex(&child, &[json!({"type":"turn_aborted","turn_id":"helper-turn","reason":"interrupted"})]);
+    e.codex_hook("Stop", SID, &path, json!({}));
     assert!(e.request_path().exists());
+    append_codex(&child, &[start]);
+    e.job(Break::None);
+    assert!(e.sends().is_empty());
+}
+
+#[test]
+fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
+    use serde_json::json;
+    let shell = |cmd| json!({"type":"CommandExecution","command":["/bin/zsh","-lc",cmd],"cwd":"/project","status":"completed","exit_code":0});
+    let change = |file: &str| json!({"type":"FileChange","changes":{(file):{"type":"update","unified_diff":"","move_path":null}},"status":"completed"});
+    for (name, item, safe) in [
+        ("read", shell("cat src/lib.rs"), true),
+        ("command", shell("echo after > src/lib.rs"), false),
+        ("edit", change("/project/src/lib.rs"), false),
+        ("note", change(&format!("/project/.anti-hall/handovers/2026-12-13/{SID}/HANDOVER.md")), true),
+        ("unknown", json!({"type":"UnknownActivity"}), false),
+        ("bad", json!({"type":"CommandExecution"}), false),
+    ] {
+        let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 225_000);
+        append_codex(&path, &[
+            json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"..."}),
+            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":item}),
+            json!({"type":"custom_tool_call_output","call_id":"a","output":"..."}),
+        ]);
+        let out = e.codex_hook("Stop", SID, &path, json!({}));
+        assert_eq!(e.request_path().exists(), safe, "{name} {out}");
+        if !safe {
+            assert!(out.contains("Automatic clear paused"), "{name} {out}");
+            assert!(!e.codex_hook("Stop", SID, &path, json!({})).contains("Automatic clear paused"));
+        }
+    }
+}
+
+#[test]
+fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
+    use serde_json::json;
+    let e = Env::on("cx-exec", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+    let patch = |file: &str| format!("*** Begin Patch\n*** Add File: {file}\n+note\n*** End Patch");
+    let own = patch(e.own_handover().to_str().unwrap());
+    let wrapper = |s: &str| format!("text(await tools.apply_patch({}))", json!(s));
+    let done = format!("{}/.anti-hall/ah-engine/bin/ah-engine handovers done {} --role primary", e.home().display(), e.own_handover().display());
+    let shell = |s: &str| format!("text(await tools.exec_command({{cmd:{}}}))", json!(s));
+    for (tool, input, code) in [
+        ("apply_patch", json!({"command":own}), 0),
+        ("exec", json!({"input":wrapper(&own)}), 0),
+        ("exec", json!({"input":format!("text(await tools.apply_patch(\x60{own}\x60));")}), 0),
+        ("exec", json!({"input":shell(&done)}), 0),
+        ("Bash", json!({"command":done}), 0),
+        ("Bash", json!({"command":format!("{done}; ls")}), 2),
+        ("Bash", json!({"command":done.replace(SID, "foreign")}), 2),
+        ("interrupt_agent", json!({"target":"/root/x"}), 0),
+        ("collaborationinterrupt_agent", json!({"target":"/root/x"}), 0),
+        ("collaboration.interrupt_agent", json!({"target":"/root/x"}), 0),
+        ("exec", json!({"input":shell(&format!("{done}; ls"))}), 2),
+        ("exec", json!({"input":format!("{}; text(1)",shell(&done))}), 2),
+        ("exec", json!({"input":shell("git status")}), 2),
+        ("exec", json!({"input":wrapper(&patch(".anti-hall/progress/x.md"))}), 2),
+        ("apply_patch", json!({"command":patch(&format!("/elsewhere/.anti-hall/handovers/2026-01-01/{SID}/HANDOVER.md"))}), 2),
+        ("exec", json!({"input":wrapper(&patch(".anti-hall/handovers/2026-12-13/other/HANDOVER.md"))}), 2),
+        ("exec", json!({"input":wrapper(&patch("src/lib.rs"))}), 2),
+        ("exec", json!({"input":format!("{}; await tools.exec_command({{}})",wrapper(&own))}), 2),
+    ] {
+        e.codex_result("PreToolUse", SID, &path, json!({"tool_name":tool,"turn_id":"t","tool_input":input}), code);
+    }
+}
+
+#[test]
+fn orca_codex_fallback_limit_real_window_and_missing_reading() {
+    use serde_json::json;
+    let gap = ah_engine::defaults::num("ctxbudget.handover_gap_tokens");
+    let fallback = ah_engine::defaults::num("ctxbudget.codex_fallback_limit");
+    for (name, configured, limit) in [("unset", None, fallback), ("above", Some(400_000), 237_500)] {
+        let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
+        e.unfire();
+        std::fs::write(e.home().join(".anti-hall/settings.json"), r#"{"autoRotate":{"enabled":true},"autoHandover":{"pct":93}}"#).unwrap();
+        if let Some(n) = configured {
+            std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+            std::fs::write(e.home().join(".codex/config.toml"), format!("model_auto_compact_token_limit = {n}\n")).unwrap();
+        }
+        for used in [limit - gap - 1, limit - gap] {
+            let path = e.rollout(SID, "orca_desktop", "vscode".into(), used);
+            let out = e.codex_hook("UserPromptSubmit", SID, &path, json!({}));
+            assert_eq!(out.contains("handovers done"), used == limit - gap, "{name} {used} {out}");
+        }
+    }
+    let e = Env::on("cx-no-usage", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 222_000);
+    let meta = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{}\n",meta.lines().next().unwrap())).unwrap();
+    e.ctx(220_000);
+    e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(!e.request_path().exists() && !e.recheck_path().exists());
+}
+
+#[test]
+fn orca_codex_uses_the_forwarded_codex_home_for_the_limit() {
+    let e = Env::on("cx-custom-home", Surface::ChatPrimary);
+    e.unfire();
+    let dir = e.home().join("custom");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "model_auto_compact_token_limit = 160000\n").unwrap();
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 120_000);
+    let mut c = e.cmd(&["hook", "--host", "codex", "--event", "UserPromptSubmit"], Break::None);
+    c.env_remove("ORCA_STRUCTURED_SESSION").env("CODEX_HOME", dir);
+    let p = serde_json::json!({"session_id":SID,"cwd":e.repo,"transcript_path":path,"hook_event_name":"UserPromptSubmit","prompt":"continue"});
+    let (code, out, err) = e.run(c, &p.to_string());
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("anti-hall-handover"), "{out} {err}");
+    e.assert_no_script_error();
+}
+
+#[test]
+fn orca_codex_failed_spawn_and_aborted_helper_do_not_hold_the_chat() {
+    use serde_json::json;
+    let e = Env::on("cx-failed", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
+    let id = "11111111-2222-7333-8444-555555555555";
+    let child = e.rollout(id, "orca_desktop", json!({"subagent":{"thread_spawn":{"parent_thread_id":SID}}}), 0);
+    append_codex(&child, &[json!({"type":"task_started","turn_id":"c"}), json!({"type":"turn_aborted","reason":"interrupted","turn_id":"c"})]);
+    append_codex(&path, &[
+        json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
+        json!({"type":"function_call_output","call_id":"a","output":"collab spawn failed: agent thread limit reached"}),
+        json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id,"agent_path":"/root/x"}}),
+        json!({"type":"turn_aborted","turn_id":"t","reason":"interrupted"}),
+    ]);
+    e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(e.request_path().exists());
+}
+
+#[test]
+fn orca_codex_missing_or_stale_helper_is_named_once_then_released() {
+    use serde_json::json;
+    let e = Env::on("cx-missing", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
+    let stale = "11111111-2222-7333-8444-555555555555";
+    let missing = "11111111-2222-7333-8444-555555555556";
+    let child = e.rollout(stale, "orca_desktop", json!({"subagent":{}}), 0);
+    append_codex(&child, &[json!({"type":"task_started","turn_id":"h"})]);
+    std::fs::File::open(child).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86400)).unwrap();
+    for id in [stale, missing] {
+        append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id}})]);
+    }
+    let first = e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(first.contains(missing) && first.contains(stale), "{first}");
+    assert!(!e.codex_hook("Stop", SID, &path, json!({})).contains(missing));
+    assert!(e.request_path().exists());
+}
+
+#[test]
+fn orca_codex_unknown_helper_expires_to_compaction_and_one_notice() {
+    use serde_json::json;
+    let e = Env::on("cx-stuck", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+    append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"unknown"}})]);
+    assert!(e.codex_hook("Stop", SID, &path, json!({})).contains("Automatic clear paused"));
+    let compact = || e.codex_hook("PreCompact", SID, &path, json!({"trigger":"auto"}));
+    assert!(compact().contains(r#""continue":false"#));
+    let record = e.rot_dir().join(format!("codex-stall-{ID}.json"));
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
+    std::fs::write(record, value.to_string()).unwrap();
+    assert!(!compact().contains(r#""continue":false"#));
+    e.job(Break::None);
+    e.job(Break::None);
+    let notices = std::fs::read_to_string(e.home().join(".anti-hall/agent-tracker/owner-notices.ndjson")).unwrap();
+    assert!(notices.contains("codex_clear_stalled"), "{notices}");
+    assert_eq!(notices.lines().count(), 1);
+    assert!(e.sends().is_empty());
 }
