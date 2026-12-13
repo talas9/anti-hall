@@ -2972,10 +2972,11 @@ var usage = {
     if (typeof ts !== 'number' || !(ts > 0 && ts <= ah.clock.now())) return null;
     var id = parsed[ah.cfg('account_usage.account_field')], profile = usage.profile();
     if (profile && id && id !== profile) return null;
-    var data = parsed.data, max = ah.cfgNum('account_usage.pct_max');
-    ah.cfg('spawn_usage.bucket_pct').forEach(function (k) {
+    var data = parsed.data, max = ah.cfgNum('account_usage.pct_max'), buckets = ah.cfg('spawn_usage.bucket_pct');
+    buckets.forEach(function (k) {
       if (typeof data[k] !== 'number' || !(data[k] >= 0 && data[k] <= max)) delete data[k];
     });
+    if (!buckets.some(function (k) { return data[k] !== undefined; })) return null;
     ah.cfg('spawn_usage.bucket_resets').forEach(function (k) {
       if (data[k] !== undefined) data[k] = usage.reset(data[k]);
     });
@@ -3027,11 +3028,11 @@ var usage = {
   weekly: function (home, tag) {
     var now = ah.clock.now(), profile = usage.profile(), orca = usage.orcaPath(home);
     var pf = ah.cfg('spawn_usage.weekly_stop_pct_field'), rf = ah.cfg('spawn_usage.weekly_stop_resets_field');
-    var best = null, reset = null, seen = false;
+    var best = null, resets = new Map(), seen = false;
     usage.paths(home).concat([orca]).forEach(function (path) {
       var s = usage.readOne(path), host = path === orca;
       if (!s || (host && profile && s.id !== profile)) return;
-      if (s.id && s.parsed.data[rf] && (!reset || s.ts > reset.ts)) reset = s;
+      if (s.id && s.parsed.data[rf] && (!resets.has(s.id) || s.ts > resets.get(s.id).ts)) resets.set(s.id, s);
       if (s.parsed.data[pf] === undefined) return;
       seen = true;
       if (now - s.ts > (host ? ah.cfgNum('spawn_usage.weekly_stop_max_age_ms') : ah.cfgNum('spawn_usage.weekly_stop_fallback_ms'))) return;
@@ -3041,8 +3042,8 @@ var usage = {
       if (tag) usage.unjudged(tag, ah.cfg(seen ? 'usage_state.stale' : 'usage_state.unavailable'), ah.cfg(seen ? 'usage_state.reason_older' : 'usage_state.reason_no_source'));
       return null;
     }
-    var at = best.parsed.data[rf] || null;
-    if (!at && reset && reset.id === best.id && Date.parse(reset.parsed.data[rf]) >= best.ts) at = reset.parsed.data[rf];
+    var at = best.parsed.data[rf] || null, reset = resets.get(best.id);
+    if (!at && reset && Date.parse(reset.parsed.data[rf]) >= best.ts) at = reset.parsed.data[rf];
     return { pct: at && Date.parse(at) <= now ? 0 : best.parsed.data[pf], resetsAt: at, ts: best.ts, path: best.path };
   },
   // A reader that could not judge (state, reason): counted by reader. It never changes a decision.

@@ -637,6 +637,24 @@ mod consistency_tests {
     use super::*;
 
     #[test]
+    fn profile_snapshot_normalizes_numeric_resets_and_keeps_them_between_samples() {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-statusline-usage-{}", std::process::id()));
+        let path = home.join(defaults::text("ctxbudget.usage_statusline_file"));
+        let env = BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), "/test/orca/claude-profiles/a/home".into())]);
+        let write = |reset| {
+            let raw = serde_json::json!({"rate_limits":{"seven_day":{"used_percentage":81,"resets_at":reset}}});
+            usage_snapshot(home.to_str().unwrap(), &parse(&raw.to_string()), &env);
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let first = write(serde_json::json!(4070908800_i64));
+        assert_eq!(first["accountId"], "a");
+        assert_eq!(first["data"]["weeklyResetsAt"], "2099-01-01T00:00:00.000Z");
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        assert_eq!(write(serde_json::Value::Null)["data"]["weeklyResetsAt"], first["data"]["weeklyResetsAt"]);
+    }
+
+    #[test]
     fn one_separator_same_padding_both_sides() {
         let s = sep_str(&Colors { on: false });
         assert_eq!(s, " │ ");

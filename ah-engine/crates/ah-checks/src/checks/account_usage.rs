@@ -12,7 +12,7 @@
 //! figure can never look fresh.
 use crate::clidata::Parsed;
 use crate::defaults;
-use crate::harness::{load, op, scriptop::ScriptRunner, safety::Table, tele::FileSink};
+use crate::harness::{load, op, safety::Table, scriptop::ScriptRunner, tele::FileSink};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -49,7 +49,9 @@ pub fn keep_reset(snap: &mut Value, old: &Value) {
         return;
     }
     if let (Some(prev), Some(next), Some(at)) = (old["timestamp"].as_i64(), snap["timestamp"].as_i64(), reset_iso(&old["data"][reset]))
-        && prev > 0 && prev <= next && crate::isotime::iso_ms(&at).is_some_and(|ms| ms >= next as f64)
+        && prev > 0
+        && prev <= next
+        && crate::isotime::iso_ms(&at).is_some_and(|ms| ms >= next as f64)
     {
         snap["data"][reset] = json!(at);
     }
@@ -81,7 +83,8 @@ pub fn snapshot_of(provider: &Value) -> Result<Value, &'static str> {
     }
     let mut snap = json!({"timestamp": updated as i64, "source": defaults::text("account_usage.out_source"), "data": data});
     if let Some(id) = provider.pointer(defaults::text("account_usage.account_pointer")).and_then(Value::as_str)
-        && !id.is_empty() && !id.contains(['@', '/'])
+        && !id.is_empty()
+        && !id.contains(['@', '/'])
     {
         snap[defaults::text("account_usage.account_field")] = json!(id);
     }
@@ -140,7 +143,10 @@ mod tests {
     use super::*;
 
     fn record(pct: &str, resets: &str, status: &str, error: &str) -> Value {
-        serde_json::from_str(&format!(r#"{{"status":{status},"error":{error},"updatedAt":1797150455507,"weekly":{{"usedPercent":{pct},"resetsAt":{resets}}}}}"#)).unwrap()
+        serde_json::from_str(&format!(
+            r#"{{"status":{status},"error":{error},"updatedAt":1797150455507,"weekly":{{"usedPercent":{pct},"resetsAt":{resets}}}}}"#
+        ))
+        .unwrap()
     }
 
     #[test]
