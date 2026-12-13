@@ -2106,7 +2106,8 @@ impl Env {
     }
 
     fn codex_hook(&self, event: &str, sid: &str, rollout: &Path, fields: serde_json::Value) -> String {
-        let mut p = serde_json::json!({"session_id":sid,"hook_event_name":event,"cwd":self.repo,"transcript_path":rollout,"source":"startup","prompt":"continue"});
+        let mut p =
+            serde_json::json!({"session_id":sid,"hook_event_name":event,"cwd":self.repo,"transcript_path":rollout,"source":"startup","prompt":"continue"});
         p.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
         let mut c = self.cmd(&["hook", "--host", "codex", "--event", event], Break::None);
         c.env_remove("ORCA_STRUCTURED_SESSION");
@@ -2146,7 +2147,9 @@ fn orca_codex_uses_its_window_and_records_the_ordered_thread_without_shell_threa
 fn codex_helpers_exec_and_terminals_cannot_request_or_cancel_an_orca_clear() {
     let e = Env::on("cx-negative", Surface::ChatPrimary);
     let foreign = || {
-        for (client, source) in [("codex_exec", "exec".into()), ("codex_cli_rs", "cli".into()), ("orca_desktop", serde_json::json!({"subagent":{"thread_spawn":{}}}))] {
+        for (client, source) in
+            [("codex_exec", "exec".into()), ("codex_cli_rs", "cli".into()), ("orca_desktop", serde_json::json!({"subagent":{"thread_spawn":{}}}))]
+        {
             let path = e.rollout(SID, client, source, 180_000);
             e.codex_hook("Stop", SID, &path, serde_json::json!({}));
         }
@@ -2160,4 +2163,74 @@ fn codex_helpers_exec_and_terminals_cannot_request_or_cancel_an_orca_clear() {
     let pending = std::fs::read(e.request_path()).unwrap();
     foreign();
     assert_eq!(pending, std::fs::read(e.request_path()).unwrap());
+}
+
+#[test]
+fn orca_codex_idle_recheck_and_only_a_replacement_lead_resumes() {
+    let e = Env::on("cx-recheck", Surface::OrcaChild);
+    std::fs::write(e.home().join(".anti-hall/settings.json"), r#"{"autoRotate":{"enabled":true},"autoHandover":{"pct":93,"workspaceMaxTokens":150000}}"#)
+        .unwrap();
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 160_000);
+    let h = e.own_handover();
+    let body = std::fs::read(&h).unwrap();
+    std::fs::remove_file(&h).unwrap();
+    e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    assert!(!e.request_path().exists(), "unexpected request");
+    assert!(e.recheck_path().exists(), "no recheck {:?}", walk(&e.rot_dir()));
+    std::fs::write(&h, body).unwrap();
+    std::fs::File::open(&path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(600)).unwrap();
+    e.job(Break::None);
+    assert_eq!(e.ledger_count("rechecked"), 1);
+    e.job(Break::None);
+    assert_eq!((e.sends().len(), e.prompts().len()), (1, 1));
+    assert!(e.prompts()[0].contains("sub-orchestrator") && e.prompts()[0].contains("HANDOVER.md"), "{:?}", e.prompts());
+    e.quiet_orca("working");
+    e.job(Break::None);
+    assert_eq!(e.ledger_count("resumed"), 0);
+    let marker = e.rot_dir().join(format!("marker-{ID}.json"));
+    let before = std::fs::read(&marker).unwrap();
+    e.codex_hook("SessionStart", SID, &path, serde_json::json!({}));
+    let helper = e.rollout("side", "codex_exec", "exec".into(), 0);
+    e.codex_hook("SessionStart", "side", &helper, serde_json::json!({}));
+    assert_eq!(before, std::fs::read(&marker).unwrap());
+    let db = rusqlite::Connection::open(e.runtime.dir.join("agent-session-domain.db")).unwrap();
+    db.execute("UPDATE agent_session_records SET adopted_native_id='new-thread' WHERE session_id=?1", [ID]).unwrap();
+    let new = e.rollout("new-thread", "orca_desktop", "vscode".into(), 0);
+    let out = e.codex_hook("SessionStart", "new-thread", &new, serde_json::json!({}));
+    assert!(out.contains("HANDOVER.md"), "{out}");
+    let m: serde_json::Value = serde_json::from_slice(&std::fs::read(marker).unwrap()).unwrap();
+    assert!(m["consumedAt"].is_number(), "{m}");
+    e.job(Break::None);
+    assert_eq!((e.ledger_count("resumed"), e.prompts().len()), (1, 1));
+}
+
+#[test]
+fn orca_codex_order_precedes_the_configured_compaction_with_the_shipped_gap() {
+    for limit in [200_000_u64, 180_000] {
+        let e = Env::on(&format!("cx-limit-{limit}"), Surface::ChatPrimary);
+        e.unfire();
+        std::fs::create_dir_all(e.home().join(".codex")).unwrap();
+        std::fs::write(e.home().join(".codex/config.toml"), format!("model_auto_compact_token_limit = {limit}\n")).unwrap();
+        std::fs::write(e.home().join(".anti-hall/settings.json"), r#"{"autoRotate":{"enabled":true},"autoHandover":{"pct":93}}"#).unwrap();
+        let point = limit - ah_engine::defaults::num("ctxbudget.handover_gap_tokens");
+        assert!(point < limit && limit < 237_500 * 93 / 100);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), point - 1);
+        e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
+        assert!(!e.home().join(format!(".anti-hall/auto-rotate/codex-order-{ID}.json")).exists());
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), point);
+        let out = e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
+        assert!(out.contains("handovers done"), "{point} {out}");
+    }
+}
+
+#[test]
+fn orca_codex_refuses_to_clear_after_orca_has_adopted_another_thread() {
+    let e = Env::on("cx-wrong-native", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
+    e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    assert!(e.request_path().exists());
+    let db = rusqlite::Connection::open(e.runtime.dir.join("agent-session-domain.db")).unwrap();
+    db.execute("UPDATE agent_session_records SET adopted_native_id='foreign' WHERE session_id=?1", [ID]).unwrap();
+    e.job(Break::None);
+    assert!(e.sends().is_empty() && e.prompts().is_empty());
 }

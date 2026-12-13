@@ -83,7 +83,12 @@ fn scrub(text: &str, key: &str) -> String {
     if !key.is_empty() && text.contains(key) { defaults::text("auto_rotate.msg_native_shape").to_string() } else { text.to_string() }
 }
 
-/// Clear chat `id`, which must still run the Claude session `native` (Orca's own record says so): the request that names a chat proves
+/// The host has adopted a different thread since the clear.
+pub fn replaced(dir: &Path, id: &str, previous: Option<&str>) -> bool {
+    matches!(query(dir, cfg("record_query"), &[id]), Ok(Some((Some(owner), Some(_)))) if !owner.is_empty() && previous.is_some_and(|old| !old.is_empty() && old != owner))
+}
+
+/// Clear chat `id`, which must still run the native session `native` (Orca's own record says so): the request that names a chat proves
 /// with it that it came from that chat.
 pub fn clear(dir: &Path, id: &str, native: &str, op: &str) -> Reply {
     let shape = || defaults::text("auto_rotate.msg_native_shape").to_string();

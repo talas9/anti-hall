@@ -955,6 +955,18 @@ function opRecheck(payload) {
   var rec = ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? cb.readObj(cb.rotFile('auto_rotate.recheck_prefix', id)) : null;
   if (rec === null || rec.chatId !== id || typeof rec.sessionId !== 'string' || rec.sessionId === '' || typeof rec.cwd !== 'string' || !ah.path.isAbsolute(rec.cwd) || typeof rec.transcript !== 'string' || !ah.path.isAbsolute(rec.transcript)) return out('end', 'invalid');
   var p = { session_id: rec.sessionId, cwd: rec.cwd, transcript_path: rec.transcript }, tag = cb.sessionTag(p), latch = tag ? cb.readLatch(tag) : {}, now = ah.clock.now();
+  if (rec.codex === true || cb.codexPayload(p)) {
+    if (!cb.codexLead(p)) return out('end', 'invalid');
+    var current = cb.estimate(rec.transcript, tag, {});
+    if (!current || current.source !== 'codex-transcript') return out('wait', 'overtaken');
+    var cfg = cb.resolveEffective();
+    cfg.workspaceMaxTokens = rec.workspace ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0;
+    var fit = cb.fit(cfg, current, p);
+    if (!cb.overThreshold(current, fit)) return out('end', 'invalid');
+    rec.pastHard = cb.past(current, fit, 'hardTokens');
+    rec.pastClear = cb.past(current, fit, 'clearTokens');
+    rec.pct = current.pct;
+  }
   var h = cb.savedHandover(p, latch);
   if (h === null) return out('wait', 'no_handover');
   // one written a moment ago may still be growing: the job asks for the clear only from a quiet file (the executor checks again before it sends)

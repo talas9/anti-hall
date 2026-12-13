@@ -155,7 +155,7 @@ pub fn run(home: &Path, now_ms: u64, enabled: bool, recheck: Recheck, verify_ms:
         out.extend(recheck::recheck(&dir, now_ms, base_env, &handled, recheck.done));
     }
     if enabled {
-        out.extend(replies(&dir, now_ms, base_env));
+        out.extend(replies(home, &dir, now_ms, base_env));
         out.extend(resume(&dir, now_ms, base_env));
     }
     crate::discard::harmless(write_file(&handled_path, &Value::Object(handled).to_string())); // keep: an unwritten record only repeats a skipped request
@@ -310,7 +310,7 @@ fn reply_due(m: Option<&Map<String, Value>>, now_ms: u64) -> bool {
 /// owner) only when the list answered, the chat is there, it is idle, nothing moved since the prompt and `auto_rotate.marker_max_age_ms`
 /// passed; a list that failed decides nothing (the next tick looks again). A chat no longer listed is closed after that age without a word
 /// (`goneAt`): nothing is left to resume.
-fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
+fn replies(home: &Path, dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<Done> {
     let mut out = vec![];
     for (id, path) in marker_files(dir) {
         let Some(m) = read_object(&path).filter(|m| reply_due(Some(m), now_ms)) else { continue };
@@ -331,7 +331,10 @@ fn replies(dir: &Path, now_ms: u64, base_env: &HashMap<String, String>) -> Vec<D
             Some(r) => {
                 let idle = defaults::list("auto_rotate.idle_states").contains(&r.get("state").and_then(Value::as_str).unwrap_or_default());
                 let moved = r.get("updated_at").and_then(time_ms).is_some_and(|u| u > poked as f64);
-                if !idle || moved {
+                // Activity on the old thread does not acknowledge a Codex resume.
+                let replaced = m.get("codex") != Some(&Value::Bool(true))
+                    || native::user_dir(home, base_env).is_some_and(|d| native::replaced(&d, &id, m.get("sessionId").and_then(Value::as_str)));
+                if (!idle || moved) && replaced {
                     ("resumed", "resumedAt")
                 } else if aged {
                     ("resume_failed", "gaveUpAt")
@@ -426,6 +429,10 @@ fn handle(
     }
     // the owner ends the context themselves: nothing is sent, whatever an older request says
     let Some(way) = method().filter(|m| !m.str_field("via").is_empty()) else { return done("clear_off", String::new()) };
+    // Only the native method verifies Orca's current adopted thread before clearing.
+    if req.get("codex") == Some(&Value::Bool(true)) && way.str_field("via") != defaults::text("auto_rotate.via_socket") {
+        return done("clear_off", String::new());
+    }
     // counted from when it was due: a request may wait for a running agent or for its next attempt
     let due = req.get("notBefore").and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(at, |d| d.max(at));
     if (now_ms as f64) - due > defaults::num("auto_rotate.request_ttl_ms") as f64 {
@@ -491,6 +498,9 @@ fn handle(
     let mut marker = json!({"chatId": id, "handoverPath": handover, "writtenAt": now_ms, "status": status("pending"),
         "sessionId": req.get("sessionId").cloned().unwrap_or(Value::Null), "role": req.get("role").cloned().unwrap_or(Value::Null), "cwd": req.get("cwd").cloned().unwrap_or(Value::Null),
         "running": req.get("running").cloned().unwrap_or(Value::Null)});
+    if req.get("codex") == Some(&Value::Bool(true)) {
+        set(&mut marker, "codex", json!(true));
+    }
     if write_file(&marker_path, &marker.to_string()).is_err() {
         return done("marker_failed", defaults::text("auto_rotate.msg_marker_unwritten").to_string());
     }

@@ -542,7 +542,9 @@ var cb = {
   },
   // Codex's own compaction limit when its config states one (ctxbudget.codex_limit), else null.
   codexLimit: function () {
-    var c = cb.c('ctxbudget.codex_limit'), t = ah.home() ? ah.fs.readText(ah.home() + '/' + c.file, c.max_bytes) : null;
+    var c = cb.c('ctxbudget.codex_limit'), home = ah.env.get(cb.c('omc_coexist.omx_home_env'));
+    var path = home && ah.path.isAbsolute(home) ? home + '/' + cb.c('omc_coexist.omx_config_file') : ah.home() && ah.home() + '/' + c.file;
+    var t = path ? ah.fs.readText(path, c.max_bytes) : null;
     var m = t === null ? null : new RegExp(c.re, 'm').exec(t), n = m ? parseInt(m[1], 10) : NaN;
     return isFinite(n) && n > 0 ? n : null;
   },
@@ -563,7 +565,7 @@ var cb = {
   fit: function (cfg, result, p) {
     if (!cfg || !cfg.enabled) return cfg;
     var max = result && result.windowKnown !== false && result.max > 0 && isFinite(result.max) ? result.max : null, at = [];
-    var limit = cb.codexPayload(p) ? cb.codexLimit() : null, host = limit !== null ? { at: limit, stated: true } : cb.compactPoint(result, p);
+    var limit = cb.codexPayload(p) ? cb.codexLimit() : null, host = limit !== null ? { at: max === null ? limit : Math.min(limit, max), stated: true } : cb.compactPoint(result, p);
     if (cfg.workspaceMaxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_workspace'), n: cfg.workspaceMaxTokens });
     if (max !== null) at.push({ via: cb.c('ctxbudget.ah_via_pct'), n: Math.floor((max * cfg.pct) / 100) });
     if (cfg.maxTokens > 0) at.push({ via: cb.c('ctxbudget.ah_via_tokens'), n: cfg.maxTokens });
@@ -657,6 +659,10 @@ var cb = {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
     var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : typeof roleOf === 'string' && roleOf !== '' ? roleOf : cb.doneRole();
     var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
+    if (cb.codexPayload(p)) {
+      if (!cb.codexLead(p)) return false;
+      req.codex = true;
+    }
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;

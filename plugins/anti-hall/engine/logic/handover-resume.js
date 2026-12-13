@@ -120,7 +120,7 @@ function hrOwnFresh(p, found, want, rot, cwd) {
 // auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker
 // the auto_rotate job wrote before it sent the /clear (Orca chat id -> handover path) names THE handover instead. The chat id is the session's
 // own (env, harness identity); the marker must be fresh, not failed and not used. Returns {rel, marker, cand} or null.
-function hrRotation(root, source, now, cwd) {
+function hrRotation(p, root, source, now, cwd) {
   var from = hrC('auto_rotate.resume_sources');
   if ((source !== from.clear && source !== from.startup) || ah.harness.name() !== hrC('auto_rotate.harness')) return null;
   var id = ah.harness.envIdentity(hrC('auto_rotate.identity_field'));
@@ -129,6 +129,7 @@ function hrRotation(root, source, now, cwd) {
   try { m = JSON.parse(ah.state.readText(rel)); } catch (e) { m = null; }
   if (!m || typeof m !== 'object' || Array.isArray(m) || m.chatId !== id || m.status === hrC('auto_rotate.statuses').failed || m.consumedAt !== undefined || m.unverifiedAt !== undefined) return null;
   // Orca's own clear ends the process: the next message starts a fresh one (startup), and only a clear Orca completed counts there
+  if ((m.codex || cb.codexPayload(p)) && (!m.codex || !cb.codexLead(p) || m.sessionId === p.session_id || typeof m.clearedAt !== 'number')) return null;
   if (source === from.startup && typeof m.clearedAt !== 'number') return null;
   var since = typeof m.clearedAt === 'number' ? m.clearedAt : m.writtenAt, age = ah.cfgNum('auto_rotate.marker_max_age_ms');
   if (typeof since !== 'number' || now - since > (since === m.clearedAt ? age : Math.min(age, ah.settings.num('auto_rotate.set_verify_timeout_ms'))) || typeof m.handoverPath !== 'string') return null;
@@ -198,7 +199,7 @@ function decide(p) {
     return c[0];
   })() : null;
   if (snap && (now - snap.mtimeMs) > maxAge) snap = null;
-  var rot = hrRotation(root, source, now, cwd) || hrOwnerClear(p, root, source, now), found = rot ? rot.cand : ho.newestHandover(root, want);
+  var rot = hrRotation(p, root, source, now, cwd) || hrOwnerClear(p, root, source, now), found = rot ? rot.cand : ho.newestHandover(root, want);
   if (!found || (!rot && (now - found.mtimeMs) > maxAge)) {
     if (snap) {
       return { advisory: text.advisoryJson(event, text.message('order', hrC('codex_handover.resume_guard'), {
