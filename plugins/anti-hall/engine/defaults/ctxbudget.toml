@@ -1241,7 +1241,19 @@ value = "Automatic clear paused. Work followed the handover. Update it with anti
 
 [ctxbudget.codex_patch_wrapper]
 doc = "A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed."
-value = '^\s*await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\)\s*;?\s*$'
+value = '^await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\)$'
+
+[ctxbudget.codex_text_wrapper]
+doc = "The optional code-mode text result around a single awaited call."
+value = '^text\(\s*([\s\S]+)\s*\)$'
+
+[ctxbudget.codex_done_wrapper]
+doc = "Only a literal command argument. The hard stop also checks it against the exact handover done command."
+value = '^await\s+tools\.exec_command\(\s*\{\s*(?:"cmd"|cmd)\s*:\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\}\s*\)$'
+
+[ctxbudget.codex_interrupt_tools]
+doc = "Codex helper interruption as a plain, flattened or namespaced tool."
+value = ["interrupt_agent", "collaborationinterrupt_agent", "collaboration.interrupt_agent"]
 
 [ctxbudget.codex_fallback_limit]
 doc = "When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens."

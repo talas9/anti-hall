@@ -2365,10 +2365,26 @@ fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
     let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
     let patch = |file: &str| format!("*** Begin Patch\n*** Add File: {file}\n+note\n*** End Patch");
     let own = patch(e.own_handover().to_str().unwrap());
-    let wrapper = |s: &str| format!("await tools.apply_patch({})",json!(s));
+    let wrapper = |s: &str| format!("text(await tools.apply_patch({}))", json!(s));
+    let done = format!("{}/.anti-hall/ah-engine/bin/ah-engine handovers done {} --role primary", e.home().display(), e.own_handover().display());
+    let shell = |s: &str| format!("text(await tools.exec_command({{cmd:{}}}))", json!(s));
     for (tool, input, code) in [
         ("apply_patch", json!({"command":own}), 0),
         ("exec", json!({"input":wrapper(&own)}), 0),
+        ("exec", json!({"input":format!("text(await tools.apply_patch(\x60{own}\x60));")}), 0),
+        ("exec", json!({"input":shell(&done)}), 0),
+        ("Bash", json!({"command":done}), 0),
+        ("Bash", json!({"command":format!("{done}; ls")}), 2),
+        ("Bash", json!({"command":done.replace(SID, "foreign")}), 2),
+        ("interrupt_agent", json!({"target":"/root/x"}), 0),
+        ("collaborationinterrupt_agent", json!({"target":"/root/x"}), 0),
+        ("collaboration.interrupt_agent", json!({"target":"/root/x"}), 0),
+        ("exec", json!({"input":shell(&format!("{done}; ls"))}), 2),
+        ("exec", json!({"input":format!("{}; text(1)",shell(&done))}), 2),
+        ("exec", json!({"input":shell("git status")}), 2),
+        ("exec", json!({"input":wrapper(&patch(".anti-hall/progress/x.md"))}), 2),
+        ("apply_patch", json!({"command":patch(&format!("/elsewhere/.anti-hall/handovers/2026-01-01/{SID}/HANDOVER.md"))}), 2),
+        ("exec", json!({"input":wrapper(&patch(".anti-hall/handovers/2026-12-13/other/HANDOVER.md"))}), 2),
         ("exec", json!({"input":wrapper(&patch("src/lib.rs"))}), 2),
         ("exec", json!({"input":format!("{}; await tools.exec_command({{}})",wrapper(&own))}), 2),
     ] {
