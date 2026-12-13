@@ -12,7 +12,7 @@
 //! figure can never look fresh.
 use crate::clidata::Parsed;
 use crate::defaults;
-use crate::harness::{load, op, runner::System, safety::Table, tele::FileSink};
+use crate::harness::{load, op, scriptop::ScriptRunner, safety::Table, tele::FileSink};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -31,6 +31,30 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     code
 }
 
+/// Normalize a host reset in epoch seconds, epoch milliseconds or ISO text.
+pub fn reset_iso(value: &Value) -> Option<String> {
+    let ms = if let Some(n) = value.as_f64() {
+        if n < defaults::num("account_usage.epoch_ms_floor") as f64 { n * defaults::num("account_usage.ms_per_second") as f64 } else { n }
+    } else {
+        crate::isotime::iso_ms(value.as_str()?)?
+    };
+    (ms.is_finite() && ms > 0.0).then(|| crate::isotime::iso(ms as i64))
+}
+
+/// Keep a known reset across updates of the same profile, never across profiles or into a new window.
+pub fn keep_reset(snap: &mut Value, old: &Value) {
+    let id = defaults::text("account_usage.account_field");
+    let reset = defaults::text("account_usage.out_resets_field");
+    if snap["data"].get(reset).is_some() || snap[id].as_str().is_none() || snap[id] != old[id] {
+        return;
+    }
+    if let (Some(prev), Some(next), Some(at)) = (old["timestamp"].as_i64(), snap["timestamp"].as_i64(), reset_iso(&old["data"][reset]))
+        && prev > 0 && prev <= next && crate::isotime::iso_ms(&at).is_some_and(|ms| ms >= next as f64)
+    {
+        snap["data"][reset] = json!(at);
+    }
+}
+
 /// The snapshot `{timestamp, source, data}` a rate-limit record holds, or the reason there is none.
 ///
 /// # Errors
@@ -45,23 +69,32 @@ pub fn snapshot_of(provider: &Value) -> Result<Value, &'static str> {
     let window = provider.get(defaults::text("account_usage.window_key")).ok_or(defaults::text("account_usage.reason_missing"))?;
     let number = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite());
     let pct = number(window.get(defaults::text("account_usage.pct_key"))).ok_or(defaults::text("account_usage.reason_value"))?;
-    let resets = number(window.get(defaults::text("account_usage.resets_key"))).filter(|n| *n > 0.0).ok_or(defaults::text("account_usage.reason_value"))?;
+    let resets = window.get(defaults::text("account_usage.resets_key")).filter(|v| !v.is_null());
     let updated = number(provider.get(defaults::text("account_usage.updated_key"))).filter(|n| *n > 0.0).ok_or(defaults::text("account_usage.reason_value"))?;
-    if !(0.0..=defaults::num("account_usage.pct_max") as f64).contains(&pct) {
+    if updated > crate::checks::jsport::date::now_ms() || !(0.0..=defaults::num("account_usage.pct_max") as f64).contains(&pct) {
         return Err(defaults::text("account_usage.reason_value"));
     }
     let mut data = serde_json::Map::new();
     data.insert(defaults::text("account_usage.out_pct_field").into(), json!(pct));
-    data.insert(defaults::text("account_usage.out_resets_field").into(), json!(crate::isotime::iso(resets as i64)));
-    Ok(json!({"timestamp": updated as i64, "source": defaults::text("account_usage.out_source"), "data": data}))
+    if let Some(at) = resets {
+        data.insert(defaults::text("account_usage.out_resets_field").into(), json!(reset_iso(at).ok_or(defaults::text("account_usage.reason_value"))?));
+    }
+    let mut snap = json!({"timestamp": updated as i64, "source": defaults::text("account_usage.out_source"), "data": data});
+    if let Some(id) = provider.pointer(defaults::text("account_usage.account_pointer")).and_then(Value::as_str)
+        && !id.is_empty() && !id.contains(['@', '/'])
+    {
+        snap[defaults::text("account_usage.account_field")] = json!(id);
+    }
+    Ok(snap)
 }
 
 /// The rate-limit record of the first active harness that offers the op and answers it, or the reason there is none.
 fn ask() -> Result<Value, &'static str> {
     let name = defaults::text("account_usage.op");
     let reg = load::current_readonly();
+    let env = op::lookup_env().ok_or(defaults::text("account_usage.reason_run"))?;
     for h in reg.harnesses.iter().filter(|h| h.file.harness.active && h.file.ops.contains_key(name)) {
-        if let Some(rows) = op::lookup_rows(h, &Table::current(), name, None, &System::configured(), &FileSink)
+        if let Some(rows) = op::lookup_rows(h, &Table::current(), name, None, &ScriptRunner { env: &env }, &FileSink)
             && let [row] = rows.as_slice()
         {
             return Ok(row.clone());
@@ -74,14 +107,21 @@ fn ask() -> Result<Value, &'static str> {
 /// home directory to write under (the process's own when `None`).
 pub fn sweep(home: Option<PathBuf>) -> (i32, Value) {
     let unknown = |why: &str| (0, json!({"written": false, "reason": why}));
-    let snap = match ask().and_then(|row| snapshot_of(&row)) {
+    let mut snap = match ask().and_then(|row| snapshot_of(&row)) {
         Ok(s) => s,
         Err(why) => return unknown(why),
     };
     let Some(home) = home.or_else(|| defaults::env_var("home").map(PathBuf::from)) else { return unknown(defaults::text("account_usage.reason_no_home")) };
     let path = home.join(defaults::text("ctxbudget.usage_host_file"));
+    let old = std::fs::read_to_string(&path).ok();
+    if let Some(previous) = old.as_deref().and_then(|s| serde_json::from_str(s).ok()) {
+        keep_reset(&mut snap, &previous);
+    }
+    if snap["data"].get(defaults::text("account_usage.out_resets_field")).is_none() {
+        return unknown(defaults::text("account_usage.reason_missing"));
+    }
     let body = snap.to_string();
-    if std::fs::read_to_string(&path).is_ok_and(|old| old == body) {
+    if old.as_ref() == Some(&body) {
         return (0, json!({"written": false, "reason": defaults::text("account_usage.reason_same")}));
     }
     if let Some(dir) = path.parent()
@@ -120,7 +160,7 @@ mod tests {
             record("57", "1797404400351", r#""ok""#, r#""boom""#),
             record("null", "1797404400351", r#""ok""#, "null"),
             record(r#""57""#, "1797404400351", r#""ok""#, "null"),
-            record("57", "null", r#""ok""#, "null"),
+            record("57", r#""bad reset""#, r#""ok""#, "null"),
             record("101", "1797404400351", r#""ok""#, "null"),
             record("-1", "1797404400351", r#""ok""#, "null"),
             json!({}),

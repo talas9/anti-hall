@@ -109,3 +109,23 @@ value = "unchanged"
 [account_usage.reason_write]
 doc = "The reason word: the snapshot file could not be written."
 value = "write_failed"
+
+[account_usage.account_pointer]
+doc = "JSON pointer to the opaque profile id of the account whose limits Orca read, relative to the Claude provider record."
+value = "/usageMetadata/readingAccount/accountId"
+
+[account_usage.account_field]
+doc = "Optional opaque Orca profile id on a snapshot. Never copy the rest of the account metadata."
+value = "accountId"
+
+[account_usage.profile_re]
+doc = "Capture the Orca account id from the session config directory. Shared by the statusline writer and the weekly reader."
+value = '(?:^|/)orca/claude-profiles/([^/@]+)/home/*$'
+
+[account_usage.epoch_ms_floor]
+doc = "Current epoch times below this boundary are seconds, larger values are milliseconds."
+value = 100000000000
+
+[account_usage.ms_per_second]
+doc = "Milliseconds in an epoch second when normalizing usage reset times."
+value = 1000

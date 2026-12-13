@@ -305,6 +305,8 @@ impl World {
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.home())
+            .env("TMPDIR", self.home())
+            .current_dir(self.home())
             .env("AH_ENGINE_DIR", self.dir.join("state"))
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("AH_ENGINE_NOSPAWN", "1")
@@ -365,12 +367,17 @@ fn a_failing_or_odd_orca_writes_nothing_and_leaves_an_old_file_alone() {
 
 #[test]
 fn a_hanging_orca_is_cut_at_its_timeout_and_writes_nothing() {
-    let w = World::new("job-hang", "sleep 60", 400);
+    let w = World::new("job-hang", "exit 1", 500);
+    let marker = w.dir.join("child-completed");
+    w.fake(&format!("touch started; (sleep 1; echo escaped > '{}') & wait", marker.display()));
     let old = r#"{"timestamp":1,"data":{"weeklyPercent":1}}"#;
     put(&w.home(), ORCA, old);
     let (code, v, took) = w.run();
     assert_eq!((code, v["written"].clone()), (0, json!(false)), "{v}");
     assert!(took < std::time::Duration::from_secs(20), "cut at the op's timeout, not left to hang: {took:?}");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(w.dir.join("started").exists(), "the fake ran");
+    assert!(!marker.exists(), "Orca's helper survived the deadline");
     assert_eq!(std::fs::read_to_string(w.home().join(ORCA)).unwrap(), old);
 }
 
@@ -385,4 +392,35 @@ fn the_job_is_scheduled_as_its_own_subprocess_bounded_below_its_own_timeout() {
     let op = reg.get("orca").unwrap().file.ops.get(ah_engine::defaults::text("account_usage.op")).expect("the harness offers the op");
     let job_timeout = ah_engine::defaults::raw("job.account_usage").get("timeout_ms").and_then(|v| v.as_integer()).unwrap();
     assert!((op.timeout_ms.unwrap_or(0) as i64) < job_timeout, "the host call ends before the scheduler gives up on the job");
+}
+
+#[test]
+fn the_job_keeps_only_the_profile_id_and_the_reset_of_that_account() {
+    let w = World::new("profile", "exit 1", 10_000);
+    let mut ans: Value = serde_json::from_str(&orca_answer("81", "4070908800", r#""ok""#, "null", now_ms() - 1000)).unwrap();
+    let provider = "/result/rateLimits/claude";
+    ans.pointer_mut(provider).unwrap()["usageMetadata"] = json!({"readingAccount":{"accountId":"account-a","email":"private@example.org"}});
+    w.prints(&ans.to_string());
+    assert_eq!(w.run().1["written"], true);
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(w.home().join(ORCA)).unwrap()).unwrap();
+    let first = read();
+    assert_eq!(first["accountId"], "account-a");
+    assert!(!first.to_string().contains("private"));
+    assert_eq!(first["data"]["weeklyResetsAt"], "2099-01-01T00:00:00.000Z");
+    let row = ans.pointer_mut(provider).unwrap();
+    row["weekly"]["resetsAt"] = Value::Null;
+    row["updatedAt"] = json!(now_ms());
+    w.prints(&ans.to_string());
+    assert_eq!(w.run().1["written"], true);
+    assert_eq!(read()["data"]["weeklyResetsAt"], first["data"]["weeklyResetsAt"]);
+    ans.pointer_mut(provider).unwrap()["usageMetadata"]["readingAccount"]["accountId"] = json!("account-b");
+    w.prints(&ans.to_string());
+    assert_eq!(w.run().1["written"], false);
+    ans.pointer_mut(provider).unwrap()["weekly"]["resetsAt"] = json!(FAR);
+    w.prints(&ans.to_string());
+    assert_eq!(w.run().1["written"], true);
+    assert_eq!(read()["data"]["weeklyResetsAt"], FAR);
+    ans.pointer_mut(provider).unwrap()["updatedAt"] = json!(now_ms() + 60_000);
+    w.prints(&ans.to_string());
+    assert_eq!(w.run().1["reason"], "bad_value");
 }
