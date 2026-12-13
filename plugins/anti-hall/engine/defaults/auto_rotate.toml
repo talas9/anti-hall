@@ -775,3 +775,7 @@ value = "❯"
 [auto_rotate.terminal_refused]
 doc = "Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt."
 value = "Worker rotation requires its completed handover, stopped work and a verified idle Claude prompt."
+
+[auto_rotate.terminal_exhausted]
+doc = "Reported when a worker could not be cleared within the retry budget."
+value = "Worker clear retries exhausted. Check the terminal and completed handover before continuing."

@@ -14926,6 +14926,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.terminal_busy` | `esc to interrupt` |  |  | A working Claude session can still have an empty input line. |
 | `auto_rotate.terminal_clear` | `/clear` |  |  | Claude command submitted only to the verified worker prompt. |
 | `auto_rotate.terminal_cursor` | `❯` |  |  | A later prompt invalidates an earlier blank input line in screen history. |
+| `auto_rotate.terminal_exhausted` | `Worker clear retries exhausted. Check the terminal and completed handover bef...` |  |  | Reported when a worker could not be cleared within the retry budget. |
 | `auto_rotate.terminal_method` | `terminal` |  |  | Automatic method for an engine-created Claude terminal only. |
 | `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]...` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
 | `auto_rotate.terminal_refused` | `Worker rotation requires its completed handover, stopped work and a verified ...` |  |  | Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt. |

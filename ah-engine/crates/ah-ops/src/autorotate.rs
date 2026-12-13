@@ -205,7 +205,7 @@ fn complete(path: &str) -> bool {
 /// Ask a failed or unconfirmed clear again while attempts are left and no turn ran since; else give it up, where its owner sees it.
 fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut Map<String, Value>, base_env: &HashMap<String, String>) -> Option<Done> {
     let req = read_object(path)?;
-    if req.contains_key("workerId") {
+    if req.get("requestedAt").and_then(Value::as_f64) != Some(at) {
         return None;
     }
     let moved = req.get("transcript").and_then(Value::as_str).and_then(mtime_ms).is_some_and(|m| m > at + defaults::num("auto_rotate.cancel_slack_ms") as f64);
@@ -220,6 +220,12 @@ fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut 
     let mut marker = Value::Object(read_object(&marker_path).unwrap_or_default());
     set(&mut marker, "gaveUpAt", json!(now_ms));
     crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: the ledger line below still tells doctor
+    if req.contains_key("workerId") {
+        // No chat prompt or terminal input on failure. Report exhaustion in the job, ledger and health log.
+        let d = Done { id: id.to_string(), outcome: outcome("gave_up"), detail: defaults::text("auto_rotate.terminal_exhausted").to_owned() };
+        record(dir, &d, at, now_ms);
+        return Some(d);
+    }
     // the chat is idle, so nothing would say it: one prompt makes the session tell its owner what to do
     let handover = req.get("handover").and_then(Value::as_str).unwrap_or_default();
     let told = prompt(id, &defaults::render("auto_rotate.owner_prompt", &[("path", &handover)]), base_env);

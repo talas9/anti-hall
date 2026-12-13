@@ -60,6 +60,16 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
     std::fs::write(w.dir.join("draft"), "unfinished").unwrap();
     request(true);
     assert!(!w.calls().contains("terminal send"));
+    let path = dir.join(format!("request-{}.json", worker_id()));
+    let mut retry: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(retry["attempts"], 1);
+    assert!(retry["notBefore"].as_u64() > retry["requestedAt"].as_u64());
+    retry["notBefore"] = json!(0);
+    retry["attempts"] = json!(ah_engine::defaults::num("auto_rotate.max_attempts") - 1);
+    std::fs::write(&path, retry.to_string()).unwrap();
+    let exhausted = job();
+    assert!(exhausted.contains("gave_up") && exhausted.contains("Worker clear retries exhausted"), "{exhausted}");
+    assert!(!w.calls().contains("agent send"));
     std::fs::remove_file(w.dir.join("draft")).unwrap();
     for marker in ["input", "busy"] {
         std::fs::write(w.dir.join(marker), "unfinished").unwrap();
@@ -67,7 +77,11 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
         assert!(!w.calls().contains("terminal send"));
         std::fs::remove_file(w.dir.join(marker)).unwrap();
     }
-    let out = request(true);
+    let mut retry: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(retry["attempts"], 1);
+    retry["notBefore"] = json!(0);
+    std::fs::write(&path, retry.to_string()).unwrap();
+    let out = job();
     assert!(w.calls().contains("terminal send --terminal term_w --text /clear --enter"), "{out}\n{}", w.calls());
     job();
     assert_eq!(w.calls().matches("terminal send").count(), 1);

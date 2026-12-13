@@ -781,18 +781,22 @@ fn deliver_inner(ctx: &Ctx, rec: &mut cm::Record, text: &str, existing: Option<V
     Ok(mail)
 }
 
-/// The live worker record named `id`.
-pub fn worker(home: &Path, id: &str) -> Option<cm::Record> {
+/// Retirement reconciliation takes the same lock. Finish it before locking and re-read the record under lock.
+fn locked_worker(home: &Path, id: &str) -> Result<(crate::meshw::idlock::IdLock, cm::Record), Failed> {
+    if !cm::valid_id(id) {
+        return Err(refuse("cm.msg_not_a_worker", &[("id", &id)]));
+    }
     super::closing::reconcile_workers(home);
-    cm::read(home, id).filter(|r| cm::live(home, r, crate::health::now_ms()))
+    let lock = cm::lock(home, id).ok_or_else(|| refuse("cm.msg_busy", &[]))?;
+    let rec = cm::read(home, id).filter(|r| cm::live(home, r, crate::health::now_ms())).ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
+    Ok((lock, rec))
 }
 
 /// `agents send <worker>`: deliver the message through agent mail.
 pub fn send(id: &str, text: &str) -> Result<Value, String> {
     let why = |e: Failed| e.1;
     let mut ctx = Ctx::current().map_err(why)?;
-    let _lock = cm::lock(ctx.home(), id).ok_or_else(|| defaults::text("cm.msg_busy").to_string())?;
-    let mut rec = worker(ctx.home(), id).ok_or_else(|| defaults::render("cm.msg_not_a_worker", &[("id", &id)]))?;
+    let (_lock, mut rec) = locked_worker(ctx.home(), id).map_err(why)?;
     ctx.recorded = Some(rec.adapter.clone());
     resume_pending(&ctx, &mut rec).map_err(why)?;
     deliver(&ctx, &mut rec, text).map_err(why)
@@ -823,8 +827,7 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
     if ctx.home() != home || !cm::valid_id(id) {
         return Err(denied());
     }
-    let _guard = cm::lock(home, id).ok_or_else(denied)?;
-    let rec = worker(home, id).ok_or_else(denied)?;
+    let (_guard, rec) = locked_worker(home, id).map_err(|e| e.1)?;
     if rec.state != defaults::text("cm.state_running")
         || rec.launch_stage.as_deref() != Some(defaults::text("cm.stage_ready"))
         || rec.cwd != cwd
@@ -885,8 +888,7 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
 
 /// The agent branch returns before the owner-only operation can be constructed.
 fn stop(mut ctx: Ctx, id: &str) -> Result<Value, Failed> {
-    let _lock = cm::lock(ctx.home(), id).ok_or_else(|| refuse("cm.msg_busy", &[]))?;
-    let mut rec = worker(ctx.home(), id).ok_or_else(|| refuse("cm.msg_not_a_worker", &[("id", &id)]))?;
+    let (_lock, mut rec) = locked_worker(ctx.home(), id)?;
     let owner = crate::bootstrap::owner_call();
     ctx.recorded = Some(rec.adapter.clone());
     let ctx = &ctx;

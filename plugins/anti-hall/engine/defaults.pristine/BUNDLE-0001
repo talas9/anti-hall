@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	45489	30d268eec1d08f9d1c6a2a73c0e29f1cf2fb80d138c57562b000353f7e1792b8
+auto_rotate.toml	45703	a019f4608b1fcf7e8732f41d65d6328b65c5804a706df7d398585b6802e822e6
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -925,6 +925,10 @@ value = "❯"
 [auto_rotate.terminal_refused]
 doc = "Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt."
 value = "Worker rotation requires its completed handover, stopped work and a verified idle Claude prompt."
+
+[auto_rotate.terminal_exhausted]
+doc = "Reported when a worker could not be cleared within the retry budget."
+value = "Worker clear retries exhausted. Check the terminal and completed handover before continuing."
 |AH-END
 |AH-ENTRY-0
 broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f

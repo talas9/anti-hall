@@ -76,8 +76,8 @@ pub fn cm_worker_restricted(env: &RequestEnv) -> bool {
     marked || crate::procid::cm_worker_origin_from(env.peer_pid().unwrap_or_else(std::process::id)).is_some()
 }
 
-fn cm_worker_check(env: &RequestEnv, verb: &str, args: &[String]) -> Result<(), String> {
-    if !cm_worker_restricted(env) || help_only(args) {
+fn cm_worker_check(worker: bool, verb: &str, args: &[String]) -> Result<(), String> {
+    if !worker || help_only(args) {
         return Ok(());
     }
     let spawn = defaults::shipped("cm.verb_spawn").as_str();
@@ -91,7 +91,7 @@ fn cm_worker_check(env: &RequestEnv, verb: &str, args: &[String]) -> Result<(), 
 /// Whether the caller is inside a child workspace: the serving harness's answer, or, when no harness serves the call (none
 /// detected, switched off, a tie, nothing loaded), the legacy branch variable (kept readable: a non-empty value is a child).
 fn in_workspace(env: &RequestEnv, h: &RequestHarness) -> bool {
-    cm_worker_restricted(env) || if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
+    if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
 }
 
 /// The caller's own workspace id: the serving harness's uniform field when one serves the call (no DevSwarm builder id is
@@ -181,7 +181,7 @@ pub fn consent_refusal_for(env: &RequestEnv, h: &RequestHarness) -> Option<&'sta
     if h.is_child || in_workspace(env, h) {
         return Some("owner_force.reason_child");
     }
-    if !defaults::list("roles.owner_roles").contains(&role_for(env, h)) {
+    if !defaults::list("roles.owner_roles").contains(&resolved_role(env, h, false)) {
         return Some("owner_force.reason_not_primary");
     }
     None
@@ -194,7 +194,11 @@ pub fn role_from_env(env: &RequestEnv) -> &'static str {
 
 /// [`role_from_env`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
 pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
-    if cm_worker_restricted(env) {
+    resolved_role(env, h, cm_worker_restricted(env))
+}
+
+fn resolved_role(env: &RequestEnv, h: &RequestHarness, worker: bool) -> &'static str {
+    if worker {
         return defaults::shipped("cm.restricted_role").as_str().unwrap_or_else(|| defaults::text("harness.role_unresolved"));
     }
     if h.role_unresolved {
@@ -246,8 +250,13 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
-    cm_worker_check(env, verb, args)?;
-    let role = if cm_worker_restricted(env) { role_for(env, h) } else { role };
+    let worker = cm_worker_restricted(env);
+    cm_worker_check(worker, verb, args)?;
+    let role = if worker { resolved_role(env, h, worker) } else { role };
+    check_role(role, verb, args, env, h)
+}
+
+fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
     if help_only(args) {
         return Ok(());
@@ -589,7 +598,8 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     // the process's own environment: the request one drops most markers; the ancestry walk is the kernel's answer
     let marked = defaults::list("mesh_identity.agent_env_markers").iter().any(|k| RequestEnv::process_has(k));
     let ancestry = crate::procid::agent_ancestry();
-    let walked = marked || cm_worker_restricted(&env) || ancestry.is_agent();
+    let worker = cm_worker_restricted(&env);
+    let walked = marked || worker || ancestry.is_agent();
     let h = chain_harness(
         walked,
         resolve(&env),
@@ -613,7 +623,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
-    let judged = gate_for_proven(verb, &args, &env, &h, agent, &proven).and_then(|()| {
+    let judged = gate_resolved(verb, &args, &env, &h, agent, &proven, worker).and_then(|()| {
         check_agent_owner_form_in(verb, &args, walked, &cwd_writes_owner_home, trust != Trust::Untrusted)
             .map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
     });
@@ -626,7 +636,7 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
         granted.set(ok);
         ok
     };
-    let verdict = forced_gate(verb, &args, forced, child_caller(&env, &h), judged, &consume_noting);
+    let verdict = forced_gate(verb, &args, forced, worker || in_resolved_child(&env, &h), judged, &consume_noting);
     crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get(), has_terminal()));
     verdict
 }
@@ -708,7 +718,11 @@ pub fn chain_harness(
 /// never covers it, it asks its Primary. An unresolved caller is not a child here: its grant still needs a typed prompt of a
 /// resolved Primary under the same harness process.
 pub fn child_caller(env: &RequestEnv, h: &RequestHarness) -> bool {
-    cm_worker_restricted(env) || (!h.role_unresolved && (h.is_child || in_workspace(env, h)))
+    cm_worker_restricted(env) || in_resolved_child(env, h)
+}
+
+fn in_resolved_child(env: &RequestEnv, h: &RequestHarness) -> bool {
+    !h.role_unresolved && (h.is_child || in_workspace(env, h))
 }
 
 /// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a forced call that is allowed
@@ -760,8 +774,20 @@ pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarnes
 
 /// [`gate_for`] with the lineage Primary proof's answer (`proven`, asked only for a listed form under an active proof).
 pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, proven: &dyn Fn() -> bool) -> Result<(), (i32, String)> {
+    gate_resolved(verb, args, env, h, agent, proven, cm_worker_restricted(env))
+}
+
+fn gate_resolved(
+    verb: &str,
+    args: &[String],
+    env: &RequestEnv,
+    h: &RequestHarness,
+    agent: bool,
+    proven: &dyn Fn() -> bool,
+    worker: bool,
+) -> Result<(), (i32, String)> {
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
-    cm_worker_check(env, verb, args).map_err(refuse)?;
+    cm_worker_check(worker, verb, args).map_err(refuse)?;
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
@@ -771,7 +797,7 @@ pub fn gate_for_proven(verb: &str, args: &[String], env: &RequestEnv, h: &Reques
     {
         return Ok(());
     }
-    check_for(role_for(env, h), verb, args, env, h).map_err(refuse)?;
+    check_role(resolved_role(env, h, worker), verb, args, env, h).map_err(refuse)?;
     check_agent_owner_lock_proven(verb, args, h, agent, proven).map_err(refuse)
 }
 

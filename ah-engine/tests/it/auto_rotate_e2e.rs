@@ -2095,3 +2095,28 @@ fn monitors_before_an_agent_do_not_hide_it_from_the_idle_recheck() {
     e.job(Break::None);
     assert!(!e.request_path().exists());
 }
+
+#[test]
+fn a_recorded_worker_ignores_only_monitors_when_requesting_clear() {
+    let e = Env::on("worker-monitor", Surface::OrcaChild);
+    let id = "a".repeat(64);
+    let dir = e.home().join(".anti-hall/cm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = serde_json::json!({"id": id,"handle":"term_w","state":"spawned","launch_stage":"ready","cwd":e.repo,"process":{"pid":123,"start":456}});
+    std::fs::write(dir.join(format!("{id}.json")), rec.to_string()).unwrap();
+    let done = serde_json::json!({"sessionId": SID, "cwd":e.repo, "handover":e.own_handover()});
+    std::fs::write(e.rot_dir().join(format!("done-{SID}.json")), done.to_string()).unwrap();
+    let map = e.dir.join("map.json");
+    let entries: serde_json::Map<String, serde_json::Value> =
+        ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| (x.id, "true".into())).collect();
+    std::fs::write(&map, serde_json::json!({"Stop":entries}).to_string()).unwrap();
+    let request = e.rot_dir().join(format!("request-{id}.json"));
+    for (kind, allow) in [("subagent", false), ("monitor", true)] {
+        let mut c = e.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::TerminalSurface);
+        c.env("AH_CM_WORKER", &id).env("ORCA_TERMINAL_HANDLE", "term_w");
+        let payload = serde_json::json!({"session_id":SID,"hook_event_name":"Stop","cwd":e.repo,"transcript_path":e.dir.join("tr.jsonl"),"background_tasks":[{"id":"wake-watch","type":kind}]});
+        let (code, out, err) = e.run(c, &payload.to_string());
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(request.is_file(), allow, "{kind}: {out} {err}");
+    }
+}

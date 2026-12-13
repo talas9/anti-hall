@@ -216,10 +216,11 @@ function arRequest(p, tp, lines) {
   // a watch or a monitor never holds the clear: only agents whose result is still to come do
   var rows = (tasks !== null ? tasks : running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
-  var order = arStopOrder(p.session_id, tag, latch, tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
+  var worker = cb.ownWorker(p) === id;
+  var order = arStopOrder(p.session_id, tag, latch, worker && tasks !== null ? rows : tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
   if (order !== null) return order;
-  if (cb.ownWorker(p) === id) {
-    if (tasks !== null ? tasks.length > 0 : !running || !running.rows || running.rows.length || running.unsure || running.truncated || cb.recentSpawn(tag, now)) return false;
+  if (worker) {
+    if (rows.length || (tasks === null && (!running || !running.rows || running.unsure || running.truncated || cb.recentSpawn(tag, now)))) return false;
     var completed = cb.doneHandover(p);
     if (!completed || completed.filePath !== ah.fs.realpath(file)) return false;
     return cb.askClear(Object.assign({}, p, { cm_work_stopped: true }), id, completed.filePath, result, delay, [], since);
