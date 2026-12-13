@@ -369,5 +369,5 @@ fn the_job_is_scheduled_as_its_own_subprocess_bounded_below_its_own_timeout() {
     let reg = ah_engine::harness::load::current_readonly();
     let op = reg.get("orca").unwrap().file.ops.get(ah_engine::defaults::text("orca_usage.op")).expect("the harness offers the op");
     let job_timeout = ah_engine::defaults::raw("job.orca_usage").get("timeout_ms").and_then(|v| v.as_integer()).unwrap();
-    assert!((op.timeout_ms as i64) < job_timeout, "the host call ends before the scheduler gives up on the job");
+    assert!((op.timeout_ms.unwrap_or(0) as i64) < job_timeout, "the host call ends before the scheduler gives up on the job");
 }

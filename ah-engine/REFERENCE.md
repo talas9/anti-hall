@@ -68,7 +68,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `afk` | `on\|off\|status` | no | implemented | AFK mode, machine-wide: `on` starts it (agents work silently and log milestone bullets to their progress files), `off` ends it, `status` shows it. Lasts until `back` / `off`. Settings: afk.*. |
 | `back` | `` | no | implemented | End AFK mode and print each session's digest: the checklist bullets after the AFK marker in its progress file, with the percentage of [x] bullets. |
 | `mcp-reaper` | `run [--dry-run]` | no | implemented | The standalone MCP orphan reaper as an engine command: `run` makes one sweep (the scheduled job `mcp_reaper` runs it every mcp_reaper.job_every_ms), `--dry-run` logs what it would reap and signals nothing. It does nothing while maintenance.mcpReaperJob is off, on auto until the Node reaper's opt-in was carried over (`ah-engine units heal`), and while a Node reaper unit is still installed, so the reaper never runs twice. Prints one JSON line. |
-| `orca-usage` | `run` | no | implemented | Refresh the Orca usage snapshot once: `run` asks `orca account list --json` (bounded by orca_usage.timeout_ms) and writes ctxbudget.usage_orca_file only for a whole, ok reading, stamped with Orca's own update time. The scheduled job `orca_usage` runs it every orca_usage.job_every_ms; a failing, hanging or odd Orca writes nothing and never touches the daemon. |
+| `orca-usage` | `run` | no | implemented | Refresh the Orca usage snapshot once; the scheduled job runs it. |
 | `refresh` | `[--force] [--home <dir>]` | no | implemented | Handle the pending session-cache refresh requests the SessionStart checks wrote (L06): the remote-latest release tag (version-alert), the Claude Code and DevSwarm CLI versions (the drift probes) and the reload repair (repair-on-reload), each as a bounded subprocess; `--force` runs every probe whether requested or not (never the repair unless requested). Prints one result per probe. The scheduler runs it every refresh.every_ms. |
 | `auto-rotate` | `[--home <dir>]` | no | implemented | Handle the pending auto-rotate requests the Stop check wrote (T-321): for each request past its delay, re-check that the session's own Orca chat is idle, write the rotation marker, clear that chat (auto_rotate.method), send it one prompt to go on from the handover, and record the outcome (ledger, metric, event log); also settle or report a clear whose answer was lost. The scheduler runs it every auto_rotate.tick_ms. |
 | `engine-update` | `--from <file> [--sha256 <x>] [--yes] \| --channel <stable\|dev> \| --rollback \| --auto [--dry-run] [--no-restart]` | no | implemented | Update the engine binary: runs the thin client's updater (ah-engine update) with the given arguments (--from FILE [--sha256 X] [--yes] \| --channel stable\|dev \| --rollback \| --auto \| --dry-run). The engine itself does no network access. |
@@ -275,9 +275,7 @@ Every `AH_ENGINE_*` variable the engine or its wrappers read. A variable that ov
 | `AH_ENGINE_NICE` | `daemon.nice` | `nice` increment applied to the daemon process. 0 (the default) = normal priority: the daemon is on the critical path of every tool call (each guard waits on its answer), so a positive value makes it lose the CPU to the very load it must stay ahead of, misses guard deadlines (deadline_cut shed and hard_deadline) and sends calls down the capacity path. Raise it only on a machine where the engine must yield to other work. |
 | `AH_ENGINE_NOFILE` | `daemon.nofile` | Open-file limit (RLIMIT_NOFILE soft limit) the daemon raises itself to at start; 0 = leave it. Never lowers it; clamped to the hard limit and on macOS to the per-process ceiling (daemon.nofile_sysctl). The engine's launchd unit and systemd service also set it (units.plist_template, units.service_template), because launchd's default is 256 and a launchd-started daemon died with EMFILE (GH #912). The result is logged at start (daemon.nofile_log_kind) and shown in status under fds.applied. |
 | `AH_ENGINE_NOSPAWN` |  | When set, the client never starts a daemon (tests, and hosts that manage the daemon themselves). |
-| `AH_ENGINE_ORCA_USAGE_BIN` |  | The environment variable of the job's own process that names the Orca program to run instead of the known locations (the test seam; the daemon's environment, never an agent's). |
 | `AH_ENGINE_ORCA_USAGE_MS` | `orca_usage.job_every_ms` | Interval of the orca_usage job; 0 turns it off. |
-| `AH_ENGINE_ORCA_USAGE_TIMEOUT_MS` | `orca_usage.timeout_ms` | Longest one Orca call may take; the call's process group is killed at the limit and nothing is written. Shorter than the job's own timeout. |
 | `AH_ENGINE_PLUGIN_ROOT` |  | Plugin install directory, used by built-in checks that build override commands (a rule's `options.plugin_root` wins). |
 | `AH_ENGINE_PRIORITY_ORDER` | `dispatch.priority_order` | 1 = the hooks of an event that cannot block are combined in priority order (dispatch.context_priority, highest first, hook order among equals): the context an over-cap join keeps inline is the most important, and what goes to the spill file is the least (#311). 0 = hook order, as before. |
 | `AH_ENGINE_PROCWATCH_MS` | `schedule.procwatch_ms` | Interval of the process watch job (resource sampling; orphan scans run every procwatch.scan_every_s); 0 turns it off. |
@@ -10046,36 +10044,26 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mcp_reaper.token_re` | `(^\|[\s/])(mcp[-_]server\|server-sequential-thinking)` |  |  | JavaScript regex source (case-insensitive) of a boundary-anchored mcp-server or server-sequential-thinking token. |
 | `mcp_reaper.unsure_log_kind` | `mcp_reaper_unsure` |  |  | Engine log kind of a session-end-mcp-reaper case the engine cannot reproduce exactly, so it defers (logged, before anything is written or signalled): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), pid_range (a process id at or past hostproc.max_exact_id), ages (process ages only an ambiguous local time gives), managed (service-manager ownership the probe cannot read). |
 
-### orca_usage.toml / env
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `env.orca_usage_bin` | `AH_ENGINE_ORCA_USAGE_BIN` |  |  | The environment variable of the job's own process that names the Orca program to run instead of the known locations (the test seam; the daemon's environment, never an agent's). |
-
 ### orca_usage.toml / job
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `job.orca_usage` | `11 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging Orca is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0. |
+| `job.orca_usage` | `11 entries` |  |  | Keep the Orca usage snapshot current: one `ah-engine orca-usage run` per interval, as a subprocess in its own process group, so a hanging host CLI is killed with its group and never blocks the daemon. Off when orca_usage.job_every_ms is 0. |
 
 ### orca_usage.toml / orca_usage
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `orca_usage.argv` | `account, list, --json` |  |  | The arguments of the Orca call that lists the managed accounts with their rate limits. |
-| `orca_usage.bin_locations` | `/Applications/Orca.app/Contents/Resources/bin/orca` |  |  | Known locations of the Orca command line, the first executable file is used; none found, the bare name is looked up on the path. |
-| `orca_usage.bin_name` | `orca` |  |  | The bare name of the Orca command line, looked up on the path when no known location holds it. |
 | `orca_usage.error_key` | `error` |  |  | The key of the rate-limit record that holds Orca's error; a non-null value makes the reading unknown. |
 | `orca_usage.job_every_ms` | `60000` | `AH_ENGINE_ORCA_USAGE_MS` | ms | Interval of the orca_usage job; 0 turns it off. |
 | `orca_usage.msg_usage` | `usage: ah-engine orca-usage run` |  |  | The usage line printed for an unknown subcommand. |
+| `orca_usage.op` | `account.usage` |  |  | The harness op that lists the host's managed accounts with their rate limits (its command line and timeout are in the harness file); its first row must be the Claude account's rate-limit record. |
 | `orca_usage.out_pct_field` | `weeklyPercent` |  |  | The snapshot field that holds the weekly percent (the usage-cache field of spawn_usage.bucket_pct). |
 | `orca_usage.out_resets_field` | `weeklyResetsAt` |  |  | The snapshot field that holds the weekly reset time as an ISO time (the usage-cache field of spawn_usage.bucket_resets). |
 | `orca_usage.out_source` | `orca` |  |  | The `source` word of the snapshot file. |
 | `orca_usage.pct_key` | `usedPercent` |  |  | The key of the used percent inside the window. |
 | `orca_usage.pct_max` | `100` |  |  | The highest used percent taken as a reading; more is unknown. |
-| `orca_usage.provider_path` | `result, rateLimits, claude` |  |  | The object keys, from the top of Orca's JSON answer, that lead to the Claude account's rate-limit record. |
 | `orca_usage.reason_error` | `error_set` |  |  | The reason word: Orca reports an error. |
-| `orca_usage.reason_json` | `not_json` |  |  | The reason word: Orca's answer is not JSON. |
 | `orca_usage.reason_missing` | `missing` |  |  | The reason word: the Claude rate-limit record or its weekly window is missing. |
 | `orca_usage.reason_no_home` | `no_home` |  |  | The reason word: there is no home directory to write the snapshot under. |
 | `orca_usage.reason_run` | `run_failed` |  |  | The reason word: Orca could not be run, failed, hung past the timeout or printed too much. |
@@ -10087,9 +10075,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `orca_usage.status_key` | `status` |  |  | The key of the rate-limit record that says whether Orca could read the figure. |
 | `orca_usage.status_ok` | `ok` |  |  | The status word of a reading Orca could take; anything else is unknown. |
 | `orca_usage.sub_run` | `run` |  |  | The subcommand that makes one refresh. |
-| `orca_usage.timeout_ms` | `15000` | `AH_ENGINE_ORCA_USAGE_TIMEOUT_MS` | ms | Longest one Orca call may take; the call's process group is killed at the limit and nothing is written. Shorter than the job's own timeout. |
 | `orca_usage.updated_key` | `updatedAt` |  |  | The key of the rate-limit record's own update time (epoch milliseconds): the snapshot is stamped with it, never with the time of the run. |
-| `orca_usage.what` | `orca account list` |  |  | The name of the Orca call in the process runner's failure log line. |
 | `orca_usage.window_key` | `weekly` |  |  | The key of the weekly window inside the rate-limit record. |
 
 ### devswarm_rt.toml / devswarm_rt
@@ -17469,7 +17455,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `7 items` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `29 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `30 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ### cm_workers.toml / cm
 
@@ -17478,12 +17464,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.env_worker` | `AH_CM_WORKER` |  |  | Environment variable naming the Code Mode worker id of the current process. A HINT only: it orders which record is preferred, but the record's real clone path must still match the caller's worktree, so it can never raise rank or impersonate another worker. |
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
-
-### roles.toml / roles
-
-| Key | Default | Env override | Unit | What it is |
-|---|---|---|---|---|
-| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
 
 ## Messages
 
