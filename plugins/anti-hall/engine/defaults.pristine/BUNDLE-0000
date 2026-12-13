@@ -2532,7 +2532,7 @@ doc = "Answers the verb recorded but the engine did not apply, because the child
 value = { kind = "counter", unit = "answers", labels = [] }
 |AH-END
 |AH-ENTRY-0
-agent_tracker.toml	88679	339a93eabee28757ff311fd04d2be69dff9490431f4cb9e1deeefb0d551b0e37
+agent_tracker.toml	89691	56108c517a5d990a0e6f3d05e7d0d5e32395bff120aeb7abdf3ca9069e6202a6
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -3232,4 +3232,12 @@ value = "native wake for {id}: {reason}: {error}"
 [agent_tracker.chat_wake]
 doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
 value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "session.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
+
+[agent_tracker.codex_wait]
+doc = "An Orca Codex lead still waiting on its helpers after min_ms (zero disables). One agent mail attempt per continuous wait, including repeated timed out polls. Match exactly one adopted thread. No inherited chat or terminal sender."
+value = { min_ms = 1200000, calls = ["wait_agent", "wait", "collaboration.wait_agent"], output = "function_call_output", patch = "custom_tool_call", signal = "codex_helper_wait", query = "SELECT session_id FROM agent_session_records WHERE adopted_native_id = ?1 LIMIT 2", op = "msg.send", caller = "poke", subject = "Helper wait exceeded its limit", receipt_dir = "codex-helper-orders" }
+
+[msg.codex_helper_wait]
+doc = "The tracker order to an Orca Codex lead. {lead} identifies the waiting thread and {age} is the time spent waiting."
+value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collect available results, take back unfinished work, and finish and commit the next step yourself. Report any blocker to your parent."
 |AH-END

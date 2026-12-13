@@ -333,11 +333,11 @@ function swgCapGate(p, home) {
 }
 
 // A block reason, an advisory line to ride an allowed spawn ('' for none).
-function swgBudgetGates(p, home) {
+function swgBudgetGates(p, home, codex) {
   var full = null, usageOn = ah.settings.bool('spawn_usage.setting') && !ah.settings.skipped(ah.cfg('spawn_usage.guard_name'));
-  var ceilOn = ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
+  var ceilOn = !codex && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'));
   if (!usageOn && !ceilOn) return { block: null, note: '' };
-  full = swgFullest(swgUsageBuckets(home));
+  full = swgFullest(codex ? codexBuckets(p) : swgUsageBuckets(home));
   var note = '';
   if (usageOn && full) {
     if (full.pct >= ah.cfgNum('spawn_usage.block_pct')) {
@@ -388,9 +388,15 @@ function decide(p) {
     // Codex reads the reason from stderr on exit 2; Claude's block keeps its empty stderr
     return coordinator.isCodexPayload(p) ? { exact: { code: 2, out: text.blockJson(nested), err: nested + '\n' } } : swgBlock(nested);
   }
-  if (coordinator.isCodexPayload(p)) return 'allow'; // the rate and budget gates below count Claude's Agent and Task spawns
+  var codex = coordinator.isCodexPayload(p) || cb.codexPayload(p);
   if (!ah.settings.bool('swarm_guard.setting')) return 'allow';
   if (ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) return 'allow';
+  if (codex) {
+    if (!cb.codexPayload(p) || !cb.orcaChat(p)) return 'allow';
+    var gate = swgBudgetGates(p, home, true);
+    if (gate.block !== null) return { exact: { code: 2, out: text.blockJson(gate.block), err: gate.block + '\n' } };
+    return gate.note ? { advisory: text.advisoryJson(ah.cfg('standdown.pre_event'), gate.note) } : 'allow';
+  }
   var now = Date.now(), label = swgDescribe(p);
 
   var mem = ah.sys.memory();

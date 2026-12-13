@@ -155,6 +155,7 @@ function fpReport(p, tag, at) {
 // (except its own handover) and the shell only saves work (ctxbudget.fresh_block_late_shell).
 function fpAllowed(p, late) {
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
+  if (cb.codexPayload(p) && tool.split('.').pop() === cb.c('idle_sweep.codex_close_call')) return true;
   var reads = cb.c('ctxbudget.fresh_block_read_tools').indexOf(tool) >= 0;
   if ((reads && !late) || cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0) return true;
   var wt = cb.c('ctxbudget.fresh_block_write_tools');

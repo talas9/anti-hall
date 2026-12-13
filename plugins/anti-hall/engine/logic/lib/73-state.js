@@ -615,7 +615,7 @@ var cb = {
   canClear: function (p) { return cb.orcaChat(p) && ah.settings.bool('auto_rotate.set_enabled') && cb.rotates(); },
   // The session's surface (ctxbudget.fresh_surfaces): `chat` when the engine can clear it, main session or workspace lead alike (GH #1442),
   // or an Orca chat only its owner can move on; `child` for a child workspace nothing can clear (it finishes and a fresh one continues),
-  // `other` for any other main session (a terminal, Codex: its owner types the one command).
+  // `other` for any other main session (for example, a plain terminal).
   surface: function (p) {
     var s = cb.c('ctxbudget.fresh_surfaces');
     return cb.canClear(p) ? s.chat : cb.childWorkspace() ? s.child : cb.orcaChat(p) ? s.chat : s.other;
@@ -754,7 +754,7 @@ var cb = {
     var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
     return /(^|[\\/])rollout-[^\\/]*\.jsonl$/.test(tp) || /[\\/]\.codex[\\/]/.test(tp);
   },
-  // A child workspace is never compacted or cleared (GH #1356): its reset words name the finish (report DONE, a fresh workspace replaces it).
+  // A child workspace without automatic clear finishes (GH #1356): its reset words name the finish (report DONE, a fresh workspace replaces it).
   words: function (p) {
     var codex = cb.codexPayload(p), w = codex ? { skill: cb.c('ctxbudget.ah_skill_codex'), reset: cb.c('ctxbudget.ah_reset_codex') } : { skill: cb.c('ctxbudget.ah_skill_claude'), reset: cb.c('ctxbudget.ah_reset_claude') };
     if (cb.finishes(p)) w.reset = cb.c('ctxbudget.ah_reset_child');
@@ -1031,6 +1031,32 @@ var cb = {
       return wd.isUnder(ah.path.resolveAbs(q.charAt(0) === '/' ? q : base + '/' + q), c.tmp);
     };
     try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
+  },
+  // Codex Stop may omit background_tasks. Account for helpers this lead spawned and has not closed.
+  rolloutHelpers: function (lines) {
+    var calls = Object.create(null), open = Object.create(null);
+    var parse = function (s) { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
+    var spawnName = cb.c('idle_sweep.codex_spawn_call'), closeName = cb.c('idle_sweep.codex_close_call');
+    (lines || []).forEach(function (line) {
+      if (!line || line.indexOf('function_call') < 0) return;
+      var row = parse(line), item = row.payload;
+      if (row.type !== 'response_item' || !item || !item.call_id) return;
+      if (item.type === 'function_call') {
+        var name = String(item.name || '').split('.').pop();
+        if (name === spawnName || name === closeName) calls[item.call_id] = item;
+      } else if (item.type === 'function_call_output' && calls[item.call_id]) {
+        var call = calls[item.call_id], out = parse(item.output);
+        if (out.error || out.success === false) return;
+        if (call.name.split('.').pop() === spawnName) {
+          if (typeof out.agent_id === 'string' && ah.re.test(cb.c('idle_sweep.re_codex_id'), 'i', out.agent_id)) open[out.agent_id] = true;
+        } else if (Object.keys(out).length) {
+          var args = parse(call.arguments), ids = args[cb.c('idle_sweep.codex_arg_list_key')];
+          cb.c('idle_sweep.codex_arg_keys').forEach(function (key) { delete open[args[key]]; });
+          if (Array.isArray(ids)) ids.forEach(function (id) { delete open[id]; });
+        }
+      }
+    });
+    return Object.keys(open).map(function (id) { return { id: id }; });
   },
   // Translate rollout calls to the same project-write test as Claude. Outputs and billing rows are not edits.
   rolloutUses: function (item, cx) {
@@ -2059,10 +2085,11 @@ var sd = {
     var stop = available ? null : { kind: 'host', host: host };
     if (stop === null && !ah.settings.bool('nested_spawn.setting') && !ah.settings.skipped(ah.cfg('nested_spawn.guard_name')) && coordinator.subagentByPayload(p)) stop = { kind: 'nested' };
     if (stop === null && bbMarker(p) !== null) stop = { kind: 'burn' };
-    // Claude's budget gates are inside swarm-guard's switch; Codex spawns currently bypass these gates.
-    if (stop === null && host !== ah.cfg('standdown.codex_host') && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
+    // Both leads stop delegating at their own usage cap. The fan-out count is Claude-specific.
+    var codex = host === ah.cfg('standdown.codex_host');
+    if (stop === null && (!codex || (cb.codexPayload(p) && cb.orcaChat(p))) && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
       stop = sd.spawnStop(p);
-      if (stop === null && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
+      if (!codex && stop === null && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
         var home = hookProc.home(p), run = swgRunning(p);
         if (home !== null && run !== null) {
           var ceiling = swgCeiling(swgFullest(swgUsageBuckets(home)));
@@ -2079,7 +2106,7 @@ var sd = {
     if (!ah.settings.bool('spawn_usage.setting') || ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) return null;
     var home = hookProc.home(p);
     if (home === null) return null;
-    var full = swgFullest(swgUsageBuckets(home));
+    var full = swgFullest(cb.codexPayload(p) ? codexBuckets(p) : swgUsageBuckets(home));
     if (full === null || full.pct < ah.cfgNum('spawn_usage.block_pct')) return null;
     return { kind: 'usage', name: full.name, pct: Math.round(full.pct), resets: swgResetText(full) };
   },
@@ -2256,11 +2283,11 @@ function lcAdopt(p) {
 }
 
 // A Codex chat has its own account windows. A stale or missing sample never borrows Claude's usage.
-function lcCodex(p) {
+function codexBuckets(p) {
   var path = p.transcript_path && hookProc.open(p, p.transcript_path);
   var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'));
   if (!tail) return null;
-  var lines = tail.split('\n'), now = ah.clock.now(), threshold = ah.settings.num('ctxbudget.set_limit_threshold');
+  var lines = tail.split('\n'), now = ah.clock.now();
   for (var i = lines.length - 1; i >= 0; i--) {
     if (lines[i].indexOf('rate_limits') < 0) continue;
     var row;
@@ -2271,17 +2298,19 @@ function lcCodex(p) {
     if (typeof row.timestamp !== 'string') return null;
     var ts = ah.date.parse(row.timestamp);
     if (ts.unsure || !isFinite(ts.ms) || ts.ms > now || now - ts.ms > ah.cfgNum('ctxbudget.usage_max_stale_ms')) return null;
-    var reset = null, trips = ah.cfg('codex_handover.recovery_windows').filter(function (k) {
+    var buckets = [];
+    ah.cfg('codex_handover.recovery_windows').forEach(function (k) {
       var w = limits[k];
-      if (!w || typeof w.used_percent !== 'number' || w.used_percent < threshold) return false;
+      if (!w || typeof w.used_percent !== 'number' || w.used_percent < 0 || w.used_percent > ah.cfgNum('codex_handover.recovery_limit_percent')) return;
+      var reset = null;
       if (typeof w.resets_at === 'number') {
         var end = w.resets_at * 1000;
-        if (end <= now || !isFinite(new Date(end).getTime())) return false;
-        if (reset === null || end < reset) reset = end;
+        if (end <= now || !isFinite(new Date(end).getTime())) return;
+        reset = new Date(end).toISOString();
       }
-      return true;
+      buckets.push({ name: k, pct: w.used_percent, resetsAt: reset });
     });
-    return trips.length ? { reason: trips.join('+'), resetsAt: reset === null ? null : new Date(reset).toISOString() } : null;
+    return buckets;
   }
   return null;
 }
@@ -2289,7 +2318,11 @@ function lcCodex(p) {
 function lcSessionConserving(p, pend) {
   if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on') || !lcAdopt(p)) return null;
   if (ah.settings.skipped(ah.cfg('ctxbudget.skip_limit_conserve'))) return null;
-  if (cb.codexPayload(p) && ah.settings.enum('ctxbudget.set_limit_mode') === 'auto') return lcCodex(p);
+  if (cb.codexPayload(p) && ah.settings.enum('ctxbudget.set_limit_mode') === 'auto') {
+    var threshold = ah.settings.num('ctxbudget.set_limit_threshold'), trips = (codexBuckets(p) || []).filter(function (b) { return b.pct >= threshold; });
+    var resets = trips.map(function (b) { return b.resetsAt; }).filter(Boolean).sort();
+    return trips.length ? { reason: trips.map(function (b) { return b.name; }).join('+'), resetsAt: resets[0] || null } : null;
+  }
   return lcConserving(ah.home(), pend);
 }
 

@@ -33,6 +33,7 @@ value = [
   { id = "command.heavy", setting = "", tier = "skill", source = "command.msg_heavy_what" },
   { id = "command.edit", setting = "", tier = "skill", source = "command.msg_edit_what" },
   { id = "command.send", setting = "", tier = "skill", source = "command.msg_send_what" },
+  { id = "command.codex_worker_mail", setting = "", tier = "skill", source = "command.codex_worker_mail" },
   { id = "command.mailbox", setting = "", tier = "skill", source = "command.msg_mailbox_what" },
   { id = "command.stash", setting = "", tier = "skill", source = "command.msg_stash_what" },
   { id = "command.rawread_inbox", setting = "", tier = "skill", source = "command.msg_rawread_inbox_what" },

@@ -6,7 +6,7 @@
 // Open tasks never hold the clear: they are in the handover. Agents still running hold it for auto_rotate.agent_wait_ms at most (their
 // result starts a turn, and that turn's Stop asks again); past it they are named to the new context. Orca refuses to clear a chat with any
 // background work, so a Stop that finds some orders the session to stop it, by name, a bounded number of times (arStopOrder).
-// A session the engine cannot clear (a terminal, Codex, auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
+// A session the engine cannot clear (a terminal or auto-rotate off) only gets its handover noted, so the owner's own /clear resumes from it; a child workspace nothing
 // can clear got the finish order (cb.freshness). Every decline of a session at its point is counted and kept for `doctor` (cb.declined).
 // Keys and texts: auto_rotate.toml (auto_rotate.*).
 'use strict';
@@ -200,6 +200,10 @@ function arRequest(p, tp, lines) {
   if (f.action === acts.finish) { arChildFinish(tag); return false; } // nothing can clear this child: its fire ordered handover + DONE
   var latch = cb.readLatch(tag), now = ah.clock.now(), dir = cb.cwdOf(p), file = null, h = cb.savedHandover(p, latch);
   var fresh = h === null ? null : cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir), tasks = arTasks(p);
+  if (cb.codexPayload(p) && f.action === acts.rotate && (!tasks || !tasks.length)) {
+    var helpers = cb.rolloutHelpers(lines);
+    if (helpers.length) tasks = helpers;
+  }
   if (h !== null && fresh === true) file = h.filePath;
   // past the hard stop there is no room to refresh it: a saved one that KNOWN work followed is better than a compaction; one whose
   // freshness cannot be told (no readable transcript) waits

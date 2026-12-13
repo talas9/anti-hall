@@ -132,12 +132,12 @@ fn deliver(env: &Env, a: &mut Agent, send: impl FnOnce(&Env, &str, &str) -> bool
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
+    #[allow(clippy::unwrap_used)]
     fn helper_wait_routes_once_to_the_adopted_lead_and_never_borrows_a_sender() {
         defaults::init().unwrap();
         let mut env = Env::current().unwrap();

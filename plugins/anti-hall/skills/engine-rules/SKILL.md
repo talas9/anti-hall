@@ -37,6 +37,7 @@ Essential rules are in the session-start digest. The setting beside a tier switc
 - `command.heavy` (skill): ...... can't run in the main thread. Why: Its raw output would flood the main conversation.
 - `command.edit` (skill): this shell file edit must run in a helper agent. Why: Hands-on edits belong to a worker, which reports back a short summary. Instead: spawn ... to make the edit and report a short summary.
 - `command.send` (skill): `hivecontrol workspace ...` is blocked. Why: anti-hall's shared mesh store is the only agent-initiated messaging transport. Instead: send the message through the DevSwarm mesh.
+- `command.codex_worker_mail` (skill): This Codex worker inherited an Orca chat sender. Why: Mail would appear under the launching chat’s identity. Instead: Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender.
 - `command.mailbox` (skill): a helper tried to drain the DevSwarm mailbox. Why: A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail. Instead: report back so the main agent can drain it.
 - `command.stash` (skill): `git stash ...` is blocked for .... Why: A stash can swallow another agent's protected WIP (defect b08b26566b92). Instead: save the work in a WIP commit.
 - `command.rawread_inbox` (skill): a shell read of the raw DevSwarm inbox file is blocked. Why: It bypasses the durable cursor, so messages get re-processed or skipped. Instead: read the inbox through the mesh CLI.

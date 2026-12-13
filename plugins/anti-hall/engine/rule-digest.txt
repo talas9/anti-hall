@@ -47,6 +47,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.heavy: ...... can't run in the main thread.
 	- command.edit: this shell file edit must run in a helper agent.
 	- command.send: `hivecontrol workspace ...` is blocked.
+	- command.codex_worker_mail: This Codex worker inherited an Orca chat sender.
 	- command.mailbox: a helper tried to drain the DevSwarm mailbox.
 	- command.stash: `git stash ...` is blocked for ....
 	- command.rawread_inbox: a shell read of the raw DevSwarm inbox file is blocked.

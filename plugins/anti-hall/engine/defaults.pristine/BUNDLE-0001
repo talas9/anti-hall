@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	44180	db85ebb290fa448ffbd71c93e358520f42bdcc284e4d05c58043cdc5ab8bed09
+auto_rotate.toml	44478	4dc24d670ae296407bd98ffc83934a8fdd4fe78ada8b28ee618fc991486cf4a0
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -157,7 +157,7 @@ auto_rotate.toml	44180	db85ebb290fa448ffbd71c93e358520f42bdcc284e4d05c58043cdc5a
 # answers nothing (a Stop hook cannot send anything). The `auto_rotate` scheduler job handles each request after its delay: it
 # re-reads the live agent state, writes the rotation marker, then clears the chat; the job then runs `session.poke`, whose prompt
 # starts the new context, and handover-resume.js consumes the marker on its SessionStart. A refused clear is asked again, then shown to
-# the owner. `/clear` is never sent as text. Terminal surfaces and Codex cannot be cleared from outside: their owner gets the one command, and the clear they type
+# the owner. `/clear` is never sent as text. Orca clears both Claude and Codex chats. In a terminal the owner gets the command, and their clear
 # resumes from the noted handover. Format: see the header of engine.toml.
 
 # ---- the command and the job -----------------------------------------------------------------------------------------
@@ -180,7 +180,7 @@ min = 0
 # ---- settings (autoRotate.*) --------------------------------------------------------------------------------------------
 
 [auto_rotate.set_enabled]
-doc = "The autoRotate.enabled setting: once a session at its context point has saved its handover and ended its turn, clear it and let it go on from the handover. Default ON. Acts on a Claude chat of the Orca surface, main session or workspace lead; every other session gets the one command for its owner."
+doc = "The autoRotate.enabled setting: once a session at its context point has saved its handover and ended its turn, clear it and let it go on from the handover. Default ON. Orca supports Claude and Codex chats, including workspace leads. Terminal users get the command to run."
 value = { section = "autoRotate", key = "enabled", kind = "bool", env = "ANTIHALL_AUTO_ROTATE", aliases = [], option = "", manifest_default = "true", default = true }
 
 [auto_rotate.set_delay_ms]
@@ -432,7 +432,7 @@ doc = "The harness identity field that names the session's OWN chat (an environm
 value = "session_id"
 
 [auto_rotate.structured_env]
-doc = "The environment variable and value that mark a chat (structured) session; a terminal agent has no such mark and is not supported in v1."
+doc = "The structured chat marker for Claude. Codex uses the Orca rollout metadata in auto_rotate.codex_chat."
 value = { name = "ORCA_STRUCTURED_SESSION", on = "1" }
 
 [auto_rotate.id_re]
@@ -468,7 +468,7 @@ doc = "The `via` word of Orca's own clear."
 value = "socket"
 
 [auto_rotate.native]
-doc = "Orca's own clear, the one call its chat box makes for /clear (seen on Orca 1.4.308; nothing else is ever called). dir_env: the variable naming Orca's user-data directory; runtime_file and db_file: its runtime file and session store there (read only); key_field, runtime_field, transports_field, transport_field, transport_kind: the fields of the runtime file (the access key is read at call time, put into this one request and never logged, stored or printed); keepalive_field: the lines to pass over; method and command: the call; record_query: ?1 the chat id, gives the Claude session it runs and its runtime fence; confirm_query: ?1 the chat id, ?2 the operation id, gives the state of that clear; done_state: the state of a completed one. A missing file, field or row sends nothing."
+doc = "Orca's own clear, the one call its chat box makes for /clear (seen on Orca 1.4.308; nothing else is ever called). dir_env: the variable naming Orca's user-data directory; runtime_file and db_file: its runtime file and session store there (read only); key_field, runtime_field, transports_field, transport_field, transport_kind: the fields of the runtime file (the access key is read at call time, put into this one request and never logged, stored or printed); keepalive_field: the lines to pass over; method and command: the call; record_query: ?1 the chat id, gives the native session or thread it runs and its runtime fence; confirm_query: ?1 the chat id, ?2 the operation id, gives the state of that clear; done_state: the state of a completed one. A missing file, field or row sends nothing."
 value = { dir_env = "ORCA_USER_DATA_PATH", runtime_file = "orca-runtime.json", db_file = "agent-session-domain.db", key_field = "authToken", runtime_field = "runtimeId", transports_field = "transports", transport_field = "transport", transport_kind = "unix", keepalive_field = "_keepalive", method = "agentSession.conversationCommand", command = "clear", record_query = "SELECT adopted_native_id, json_extract(record_json, '$.lease.runtimeFence') FROM agent_session_records WHERE session_id = ?1", confirm_query = "SELECT json_extract(record_json, '$.conversationCommand.state'), 0 FROM agent_session_records WHERE session_id = ?1 AND json_extract(record_json, '$.conversationCommand.operationId') = ?2", done_state = "completed" }
 
 [auto_rotate.native_dirs]
@@ -897,6 +897,10 @@ value = { kind = "counter", unit = "steps", labels = ["outcome"] }
 [metric.auto_rotate_done_total]
 doc = "Done signals (`ah-engine handovers done`, GH #1442), by outcome: recorded, refused, role_mismatch, off, rechecked (the idle recheck asked for a clear from a done record)."
 value = { kind = "counter", unit = "signals", labels = ["outcome"] }
+
+[auto_rotate.codex_chat]
+doc = "Codex in an Orca chat. The first rollout record must name this thread, this client and this source. The order records the binding under prefix for handovers done when the shell lacks CODEX_THREAD_ID. Orca still proves ownership at the native clear."
+value = { originator = "orca_desktop", source = "vscode", prefix = "codex-order-" }
 |AH-END
 |AH-ENTRY-0
 broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f

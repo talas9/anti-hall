@@ -1815,7 +1815,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	47358	5ea9f34b7f24448998bb10be4322af02d7df2001238e6b24185497313fc1170f
+guard_rules.toml	47466	d3f7eaaed12fd43061921f80d21fe1d355378079b4fa959e282b05de941b8e37
 [guard_rules.rules]
 doc = "Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -1851,6 +1851,7 @@ value = [
   { id = "command.heavy", setting = "", tier = "skill", source = "command.msg_heavy_what" },
   { id = "command.edit", setting = "", tier = "skill", source = "command.msg_edit_what" },
   { id = "command.send", setting = "", tier = "skill", source = "command.msg_send_what" },
+  { id = "command.codex_worker_mail", setting = "", tier = "skill", source = "command.codex_worker_mail" },
   { id = "command.mailbox", setting = "", tier = "skill", source = "command.msg_mailbox_what" },
   { id = "command.stash", setting = "", tier = "skill", source = "command.msg_stash_what" },
   { id = "command.rawread_inbox", setting = "", tier = "skill", source = "command.msg_rawread_inbox_what" },

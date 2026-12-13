@@ -124,7 +124,7 @@ doc = "The iteration kinds whose last member is the real context size of the ses
 value = ["message"]
 
 [ctxbudget.codex_usage_key]
-doc = "The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is read only when this key is absent."
+doc = "The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is never used to measure context."
 value = "last_token_usage"
 
 # ---- limit-conserve-inject -------------------------
@@ -306,7 +306,7 @@ doc = "The autoHandover.contextPctFromHooks setting (GH #1310): keep the session
 value = { section = "autoHandover", key = "contextPctFromHooks", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
 
 [ctxbudget.set_ah_pretool]
-doc = "The autoHandover.preToolCheck setting (GH #1356 slice 2): the freshness check on every tool call (fresh-pretool, PreToolUse, Claude and Codex). It reads only the session's small context file (context-pct/<session>.json, kept current by the statusline or context-pct-writer) and the shared latch, never the transcript, at most once per ctxbudget.fresh_pretool_interval_ms; over the shared threshold a child workspace gets its finish order and an Orca chat Primary its handover order mid-turn, before the auto-compact, once per arm (the same latch as auto-handover and auto-handover-pause-nag, so it is never sent twice). Other main sessions get their order at the next prompt or Stop."
+doc = "The autoHandover.preToolCheck setting enables a mid-turn check at ctxbudget.fresh_pretool_interval_ms. Orca Codex leads use their rollout. Other sessions use the stored context reading. The prompt, tool and Stop checks share one handover latch."
 value = { section = "autoHandover", key = "preToolCheck", kind = "bool", env = "ANTIHALL_AUTO_HANDOVER_PRETOOL", aliases = [], option = "", manifest_default = "true", default = true }
 
 [ctxbudget.set_ah_pretool_block]
@@ -583,7 +583,7 @@ doc = "The command that starts a fresh session on Claude."
 value = "/clear"
 
 [ctxbudget.ah_clear_codex]
-doc = "The command the owner of a Codex session types after the handover (Codex SessionStart has a `clear` source, which resumes from it)."
+doc = "The command for a manual Codex clear after the handover (Codex SessionStart has a `clear` source, which resumes from it)."
 value = "/clear"
 
 [ctxbudget.ah_suffix_no_path]
@@ -723,7 +723,7 @@ doc = "The firedVia word of a workspace context-ceiling crossing (autoHandover.w
 value = "workspace"
 
 [ctxbudget.fresh_surfaces]
-doc = "GH #1356, workspace freshness: the surface words of the one shared decision (cb.freshness). child: a DevSwarm or Orca child workspace (any harness, Claude or Codex); chat: a Claude main session on the Orca chat surface (auto-rotate can clear it); other: any other main session (a terminal or Codex: nothing can clear it)."
+doc = "The chat surface covers Claude and Codex main sessions and rotating workspace leads in Orca. A child without automatic clear finishes its work. Other main sessions get manual instructions."
 value = { child = "child", chat = "chat", other = "other" }
 
 [ctxbudget.fresh_actions]
@@ -1000,7 +1000,7 @@ doc = "The actions (ctxbudget.fresh_actions) whose order is given mid-turn: all 
 value = ["finish", "rotate", "advise"]
 
 [ctxbudget.fresh_pretool_codex_context]
-doc = "GH #1356 slice 2: whether Codex is known to deliver the context a PreToolUse hook adds. Until a lab test proves it, false: fresh-pretool gives a Codex session no mid-turn order and arms no latch, so its prompt and Stop sides deliver the order (the hard-ceiling block still applies once they have)."
+doc = "Whether Codex delivers advisory context on PreToolUse. When false, an Orca Codex lead receives the order as a refusal if preToolBlock is enabled. Other Codex sessions keep the prompt and Stop orders and hard ceiling."
 value = false
 
 [ctxbudget.fresh_pretool_claim_suffix]

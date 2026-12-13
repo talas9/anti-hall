@@ -214,6 +214,10 @@ function egCapUsage(p) {
   var home = hookProc.home(p);
   if (home === null) return null;
   var now = ah.clock.now(), hard = ah.cfgNum('spawn_usage.block_pct'), spawnNames = ah.cfg('spawn_usage.bucket_names');
+  if (cb.codexPayload(p) && cb.orcaChat(p)) {
+    var bucket = swgFullest(codexBuckets(p));
+    return bucket && bucket.pct >= ah.cfgNum('edit_guard.cap_edit_pct') ? Object.assign(bucket, { hard: bucket.pct >= hard }) : null;
+  }
   var cur = egCapBuckets(home) || [], mem = egCapState(), st = mem.st, dirty = false, seen = {}, cand = [];
   cur.forEach(function (b) {
     if (b.pct === null) return;

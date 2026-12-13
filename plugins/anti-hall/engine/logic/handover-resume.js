@@ -117,7 +117,7 @@ function hrOwnFresh(p, found, want, rot, cwd) {
   return fresh === true || (fresh === null && cb.codexPayload(p));
 }
 
-// auto-rotate (T-321): after a /clear the Claude session id is a NEW one, so "the same session's handover" names nothing. A rotation marker
+// auto-rotate (T-321): after a clear the native session or thread id changes, so "the same session's handover" names nothing. A rotation marker
 // the auto_rotate job wrote before it sent the /clear (Orca chat id -> handover path) names THE handover instead. The chat id is the session's
 // own (env, harness identity); the marker must be fresh, not failed and not used. Returns {rel, marker, cand} or null.
 function hrRotation(p, root, source, now, cwd) {

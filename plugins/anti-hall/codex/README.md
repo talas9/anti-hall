@@ -21,6 +21,12 @@ Dry-run:
 ~/.anti-hall/ah-engine/bin/ah-engine install-codex --dry-run
 ```
 
+### Orca chats
+
+With trusted hooks, the engine measures context from the last request and the rollout’s own window. The handover point leaves room below `model_auto_compact_token_limit`. Follow the `anti-hall-handover` order, stop helpers, run the displayed done command and end the turn. Orca clears the idle chat and resumes the lead on a new thread.
+
+Launch workers without `ORCA_AGENT_SESSION_ID`. An inherited id would send mail as the parent. A worker should return its result to the lead. Terminal sessions, helpers and `codex exec` cannot request a chat clear.
+
 ### Enable Jev
 
 <!-- jev-recommend:start -->
