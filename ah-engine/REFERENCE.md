@@ -4031,7 +4031,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.codex_fallback_limit` | `200000` |  | tokens | When Codex gives no explicit compaction limit, cap the handover calculation at this many tokens or the real window if smaller, before subtracting handover_gap_tokens. |
 | `ctxbudget.codex_interrupt_tools` | `interrupt_agent, collaborationinterrupt_agent, collaboration.interrupt_agent` |  |  | Codex helper interruption as a plain, flattened or namespaced tool. |
 | `ctxbudget.codex_limit` | `3 entries` |  |  | Where Codex keeps its own auto-compact limit (relative to the home directory), how to read it and how much of the file to read: the context point stays ctxbudget.handover_gap_tokens below it. |
-| `ctxbudget.codex_patch_wrapper` | `^await\s+tools\.apply_patch\(\s*("(?:[^"\\]\|\\.)*"\|\x60[^\x60\\]*\x60)\s*\)$` |  |  | A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed. |
+| `ctxbudget.codex_patch_wrapper` | `^await\s+tools\.apply_patch\(\s*("(?:[^"\\]\|\\.)*"\|(?:String\.raw)?\x60(?:[^\...` |  |  | A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed. |
 | `ctxbudget.codex_stale` | `Automatic clear paused. Work followed the handover. Update it with anti-hall-...` |  |  | A Codex handover must cover the last completed edit even at the hard stop. |
 | `ctxbudget.codex_text_wrapper` | `^text\(\s*([\s\S]+)\s*\)$` |  |  | The optional code-mode text result around a single awaited call. |
 | `ctxbudget.codex_uncertain` | `Automatic clear paused. The Codex rollout is incomplete or contains unrecogni...` |  |  | One Stop notice when a Codex rollout cannot prove a safe handover. |

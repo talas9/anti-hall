@@ -1241,7 +1241,7 @@ value = "Automatic clear paused. Work followed the handover. Update it with anti
 
 [ctxbudget.codex_patch_wrapper]
 doc = "A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed."
-value = '^await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\)$'
+value = '^await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|(?:String\.raw)?\x60(?:[^\x60\\]|\\[\s\S])*\x60)\s*\)$'
 
 [ctxbudget.codex_text_wrapper]
 doc = "The optional code-mode text result around a single awaited call."

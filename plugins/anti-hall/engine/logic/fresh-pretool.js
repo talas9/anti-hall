@@ -151,6 +151,25 @@ function fpReport(p, tag, at) {
   return true;
 }
 
+// Decode literal Markdown only. Refuse interpolation and escapes we cannot reproduce exactly.
+function fpCodexLiteral(literal) {
+  if (literal[0] === '"') {
+    try { return JSON.parse(literal); } catch (e) { return null; }
+  }
+  var at = literal.indexOf('\x60'), body = literal.slice(at + 1, -1), out = '';
+  var escapes = { '\\': '\\', '\x60': '\x60', '$': '$', n: '\n', r: '\r', t: '\t' };
+  for (var i = 0; i < body.length; i++) {
+    var ch = body[i];
+    if (ch === '$' && body[i + 1] === '{') return null;
+    if (ch !== '\\') { out += ch; continue; }
+    var next = body[++i];
+    if (at > 0) out += ch + next; // String.raw
+    else if (escapes[next] !== undefined) out += escapes[next];
+    else return null;
+  }
+  return out;
+}
+
 // Whether the call is one a session past its hard stop may still make. `late`: past the latest rotation point, where reading is refused too
 // (except its own handover) and the shell only saves work (ctxbudget.fresh_block_late_shell).
 function fpAllowed(p, late) {
@@ -196,10 +215,8 @@ function fpAllowed(p, late) {
       var shell = !match && new RegExp(cb.c('ctxbudget.codex_done_wrapper')).exec(code);
       if (shell) match = shell;
       if (!match) return false;
-      if (match[1][0] === '`') {
-        if (match[1].indexOf('${') >= 0) return false;
-        patch = match[1].slice(1, -1);
-      } else { try { patch = JSON.parse(match[1]); } catch (e) { return false; } }
+      patch = fpCodexLiteral(match[1]);
+      if (patch === null) return false;
       if (shell) return done(patch);
     }
     var cwd = fpStr(p.cwd), parsed = applyPatch.parse(patch);

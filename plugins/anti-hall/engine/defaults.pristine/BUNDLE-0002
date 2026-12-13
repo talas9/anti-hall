@@ -1714,7 +1714,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	80786	b1950f1a1890ff956a3a931b06d43d6b04d97f5dc484c76b9e27ee2f8e1a27ba
+ctxbudget.toml	80815	9f6d8475392370a4be099ac15732d18ea1d63da216928b874365ee90c6a8f9fe
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -2958,7 +2958,7 @@ value = "Automatic clear paused. Work followed the handover. Update it with anti
 
 [ctxbudget.codex_patch_wrapper]
 doc = "A single literal apply_patch call inside exec. No code or interpolation is evaluated or allowed."
-value = '^await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|\x60[^\x60\\]*\x60)\s*\)$'
+value = '^await\s+tools\.apply_patch\(\s*("(?:[^"\\]|\\.)*"|(?:String\.raw)?\x60(?:[^\x60\\]|\\[\s\S])*\x60)\s*\)$'
 
 [ctxbudget.codex_text_wrapper]
 doc = "The optional code-mode text result around a single awaited call."
