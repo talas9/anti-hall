@@ -159,7 +159,7 @@ fn a_known_bucket_at_the_limit_blocks_while_the_others_are_missing() {
 fn switches_and_skip_lift_the_guards() {
     let h = scratch("off");
     put(&h, "t.jsonl", &running(12));
-    put(&h, CACHE, &usage(99.0, 99.0));
+    put(&h, CACHE, &usage(99.0, 10.0)); // the weekly stop is independent of the dispatch switch
     assert_eq!(spawn(&h).0, 2);
     put(&h, ".anti-hall/skip.json", r#"{"spawn-ceiling":99999999999999,"spawn-usage":99999999999999}"#);
     assert_eq!(spawn(&h).0, 0, "skip entries lift both");

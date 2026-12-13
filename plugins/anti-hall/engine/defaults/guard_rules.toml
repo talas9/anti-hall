@@ -161,7 +161,7 @@ value = [
   { id = "spawn_ceiling.msg", setting = "", tier = "skill", source = "spawn_ceiling.msg_what" },
   { id = "spawn_ceiling.cap", setting = "", tier = "skill", source = "spawn_ceiling.msg_cap_what" },
   { id = "spawn_usage.block", setting = "guards.usageAwareDispatch", hosts = ["claude"], tier = "essential", source = "spawn_usage.msg_block_what" },
-  { id = "spawn_usage.weekly", setting = "guards.usageAwareDispatch", hosts = ["claude"], tier = "skill", source = "spawn_usage.msg_weekly_what" },
+  { id = "spawn_usage.weekly", setting = "guards.weeklyStopPct", hosts = ["claude"], tier = "skill", source = "spawn_usage.msg_weekly_what" },
   { id = "spawn_usage.soft", setting = "", tier = "skill", source = "spawn_usage.msg_soft_what" },
   { id = "nested_spawn.msg", setting = "guards.allowNestedSpawns", inverted = true, tier = "essential", source = "nested_spawn.msg_what" },
   { id = "task_guard.idle", setting = "guards.taskGuard", tier = "essential", source = "task_guard.idle_what" },

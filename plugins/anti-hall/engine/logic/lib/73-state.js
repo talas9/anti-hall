@@ -1906,8 +1906,14 @@ function swgUsageBuckets(home) {
   var pcts = ah.cfg('spawn_usage.bucket_pct'), resets = ah.cfg('spawn_usage.bucket_resets'), names = ah.cfg('spawn_usage.bucket_names'), out = [];
   for (var i = 0; i < pcts.length; i++) {
     var at = typeof d[resets[i]] === 'string' ? d[resets[i]] : null, pct = typeof d[pcts[i]] === 'number' ? d[pcts[i]] : null;
+    // The older ceiling must not reinstate another account's weekly stop. Keep its five-hour source unchanged.
+    if (pcts[i] === ah.cfg('spawn_usage.weekly_stop_pct_field')) {
+      var weekly = usage.weekly(home, null);
+      at = weekly && weekly.resetsAt;
+      pct = weekly && weekly.pct;
+    }
     if (pct === null) { usage.unjudged(ah.cfg('ctxbudget.usage_reader_spawn'), ah.cfg('usage_state.unknown'), ah.cfg('usage_state.reason_missing_bucket')); out.push({ name: names[i], pct: null, resetsAt: at, unknown: true }); continue; } // a missing bucket is unknown, never 0%
-    if (at) { var rt = new Date(at).getTime(); if (isFinite(rt) && rt < now) pct = 0; } // a window that already reset counts as empty
+    if (at) { var rt = new Date(at).getTime(); if (isFinite(rt) && rt <= now) pct = 0; } // a window that already reset counts as empty
     else if (ts > 0 && (now - ts) > ah.cfgNum('ctxbudget.usage_max_stale_ms')) pct = 0; // a stale reading with no reset time
     out.push({ name: names[i], pct: pct, resetsAt: at });
   }
@@ -1926,7 +1932,7 @@ function swgResetText(b) {
   return isFinite(t) ? text.render(ah.cfg('spawn_usage.msg_resets_at'), { at: new Date(t).toISOString().slice(0, 16) + 'Z' }) : ah.cfg('spawn_usage.msg_resets_unknown');
 }
 
-// The weekly stop: {name, pct, resetsAt} when the weekly figure (the freshest of every source, usage.weekly) is at or above
+// The weekly stop: {name, pct, resetsAt} when the weekly figure (the profile-aware reading from usage.weekly) is at or above
 // spawn_usage.weekly_stop_pct, else null (under it, or unknown: an unknown figure never blocks; the once-per-state notice says so).
 function swgWeeklyStop(home) {
   var cap = ah.settings.num('spawn_usage.weekly_stop_pct');
@@ -2113,13 +2119,13 @@ var sd = {
   // The usage hard stop for this call as {name, pct, resets}, or null when spawning is allowed (the guard is off or skipped, no
   // reading, or the fullest bucket is under spawn_usage.block_pct).
   spawnStop: function (p) {
-    if (!ah.settings.bool('spawn_usage.setting') || ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) return null;
     var home = hookProc.home(p);
     if (home === null) return null;
     if (!cb.codexPayload(p)) { // the weekly stop (Claude's own figure; a Codex host is never judged by it)
       var wk = swgWeeklyStop(home);
       if (wk !== null) return { kind: 'usage', name: wk.name, pct: Math.round(wk.pct), resets: swgResetText(wk) };
     }
+    if (!ah.settings.bool('spawn_usage.setting') || ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) return null;
     var full = swgFullest(cb.codexPayload(p) ? codexBuckets(p) : swgUsageBuckets(home));
     if (full === null || full.pct < ah.cfgNum('spawn_usage.block_pct')) return null;
     return { kind: 'usage', name: full.name, pct: Math.round(full.pct), resets: swgResetText(full) };
@@ -2259,7 +2265,7 @@ function lcConserving(home, pend) {
   var effective = function (pct, resetsAt) {
     if (resetsAt && typeof resetsAt === 'string') {
       var rt = new Date(resetsAt).getTime();
-      if (isFinite(rt) && rt < now) return 0;
+      if (isFinite(rt) && rt <= now) return 0;
     } else if (ts > 0 && (now - ts) > ah.cfgNum('ctxbudget.usage_max_stale_ms')) return 0;
     return typeof pct === 'number' ? pct : 0;
   };
@@ -2937,18 +2943,43 @@ var omcx = {
 // or auto (the fresher of the two). A snapshot older than ctxbudget.usage_max_stale_ms is UNKNOWN, whatever its reset times say: a cache
 // nothing refreshes any more must not keep a 70% weekly reading alive for days. Keys: ctxbudget.toml, omc_coexist.toml.
 'use strict';
+// A check may consult the same files for stand-down, conservation and the notice.
+// Cache misses too. The engine replaces ah.request before the next check.
+var usageMemo = { req: null, files: new Map() };
 var usage = {
-  // {path, parsed, ts} of one snapshot file, or null (absent, too big, not JSON, no data object). ts: its timestamp, else the file's mtime.
+  reset: function (v) {
+    var t = typeof v === 'number' ? v * (v < ah.cfgNum('account_usage.epoch_ms_floor') ? ah.cfgNum('account_usage.ms_per_second') : 1) :
+      typeof v === 'string' ? Date.parse(v) : NaN;
+    return isFinite(t) && t > 0 && isFinite(new Date(t).getTime()) ? new Date(t).toISOString() : null;
+  },
+  profile: function () {
+    var match = new RegExp(ah.cfg('account_usage.profile_re')).exec(ah.env.get(ah.cfg('ctxbudget.config_dir_env')) || '');
+    return match ? match[1] : null;
+  },
   readOne: function (path) {
-    var size = ah.fs.size(path);
-    if (size === null || size > ah.cfgNum('script.read_max_bytes')) return null;
-    var raw = ah.fs.readText(path);
-    if (raw === null) return null;
+    if (usageMemo.req !== ah.request) usageMemo = { req: ah.request, files: new Map() };
+    if (!usageMemo.files.has(path)) {
+      var size = ah.fs.size(path);
+      usageMemo.files.set(path, { present: size !== null, snap: size === null || size > ah.cfgNum('script.read_max_bytes') ? null : usage.parse(path) });
+    }
+    return usageMemo.files.get(path).snap;
+  },
+  parse: function (path) {
     var parsed;
-    try { parsed = JSON.parse(raw); } catch (e) { return null; }
-    if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') return null;
-    var ts = typeof parsed.timestamp === 'number' && isFinite(parsed.timestamp) && parsed.timestamp > 0 ? parsed.timestamp : ah.fs.mtimeMs(path);
-    return { path: path, parsed: parsed, ts: ts === null ? 0 : ts };
+    try { parsed = JSON.parse(ah.fs.readText(path)); } catch (e) { return null; }
+    if (!jx.isObj(parsed) || !jx.isObj(parsed.data)) return null;
+    var ts = parsed.timestamp;
+    if (typeof ts !== 'number' || !(ts > 0 && ts <= ah.clock.now())) return null;
+    var id = parsed[ah.cfg('account_usage.account_field')], profile = usage.profile();
+    if (profile && id && id !== profile) return null;
+    var data = parsed.data, max = ah.cfgNum('account_usage.pct_max');
+    ah.cfg('spawn_usage.bucket_pct').forEach(function (k) {
+      if (typeof data[k] !== 'number' || !(data[k] >= 0 && data[k] <= max)) delete data[k];
+    });
+    ah.cfg('spawn_usage.bucket_resets').forEach(function (k) {
+      if (data[k] !== undefined) data[k] = usage.reset(data[k]);
+    });
+    return { path: path, parsed: parsed, ts: ts, id: typeof id === 'string' && id ? id : null };
   },
   // The snapshot files of the configured source, in preference order.
   paths: function (home) {
@@ -2968,7 +2999,7 @@ var usage = {
     var best = null, paths = usage.paths(home), present = 0;
     paths.forEach(function (p) {
       var s = usage.readOne(p);
-      if (ah.fs.size(p) !== null) present++;
+      if (usageMemo.files.get(p).present) present++;
       if (s !== null && (best === null || s.ts > best.ts)) best = s;
     });
     var orca = usage.orcaPath(home);
@@ -2982,7 +3013,7 @@ var usage = {
     }
     if (out.stale) { // the Orca snapshot is the fallback: used only when no other source gives a fresh reading
       var os = usage.readOne(orca), oage = os === null ? 0 : ah.clock.now() - os.ts;
-      if (os !== null && os.ts > 0 && oage <= ah.cfgNum('ctxbudget.usage_max_stale_ms')) {
+      if (os !== null && (!usage.profile() || os.id === usage.profile()) && oage <= ah.cfgNum('ctxbudget.usage_max_stale_ms')) {
         out.path = os.path; out.parsed = os.parsed; out.ts = os.ts; out.ageMs = oage;
         out.state = ah.cfg('usage_state.fresh'); out.reason = ah.cfg('usage_state.reason_ok'); out.stale = false;
       }
@@ -2991,24 +3022,28 @@ var usage = {
   },
   // The snapshot Orca's own figure is kept in (written by the account_usage job): the fallback of snapshot() and one figure of weekly().
   orcaPath: function (home) { return ah.path.join(home, ah.cfg('ctxbudget.usage_host_file')); },
-  // The weekly figure for the weekly stop: {pct, resetsAt, ts, path} or null (unknown: counted, never 0%). Unlike snapshot(), which
-  // takes the first fresh source, this takes the FRESHEST reading of every source that carries the weekly percent and is no older than
-  // spawn_usage.weekly_stop_max_age_ms: the statusline and OMC snapshots can be hours old while Orca's figure is current, and a
-  // weekly stop must act on the newest figure there is. A window whose reset time has passed counts as empty.
+  // A current profile match is authoritative. With no profile, compare by update time.
+  // Never infer an account match from the shared home or from a file modification time.
   weekly: function (home, tag) {
-    var now = ah.clock.now(), max = ah.cfgNum('spawn_usage.weekly_stop_max_age_ms'), pf = ah.cfg('spawn_usage.weekly_stop_pct_field'), rf = ah.cfg('spawn_usage.weekly_stop_resets_field');
-    var best = null, seen = 0;
-    usage.paths(home).concat([usage.orcaPath(home)]).forEach(function (path) {
-      var s = usage.readOne(path);
-      if (s === null || typeof s.parsed.data[pf] !== 'number' || !isFinite(s.parsed.data[pf])) return;
-      seen++;
-      if (!(s.ts > 0) || now - s.ts > max) return;
-      if (best === null || s.ts > best.ts) best = s;
+    var now = ah.clock.now(), profile = usage.profile(), orca = usage.orcaPath(home);
+    var pf = ah.cfg('spawn_usage.weekly_stop_pct_field'), rf = ah.cfg('spawn_usage.weekly_stop_resets_field');
+    var best = null, reset = null, seen = false;
+    usage.paths(home).concat([orca]).forEach(function (path) {
+      var s = usage.readOne(path), host = path === orca;
+      if (!s || (host && profile && s.id !== profile)) return;
+      if (s.id && s.parsed.data[rf] && (!reset || s.ts > reset.ts)) reset = s;
+      if (s.parsed.data[pf] === undefined) return;
+      seen = true;
+      if (now - s.ts > (host ? ah.cfgNum('spawn_usage.weekly_stop_max_age_ms') : ah.cfgNum('spawn_usage.weekly_stop_fallback_ms'))) return;
+      if (!best || (host && profile) || s.ts > best.ts) best = s;
     });
-    if (best === null) { if (tag) usage.unjudged(tag, ah.cfg(seen > 0 ? 'usage_state.stale' : 'usage_state.unavailable'), ah.cfg(seen > 0 ? 'usage_state.reason_older' : 'usage_state.reason_no_source')); return null; }
-    var d = best.parsed.data, at = typeof d[rf] === 'string' ? d[rf] : null, pct = d[pf];
-    if (at) { var rt = new Date(at).getTime(); if (isFinite(rt) && rt < now) pct = 0; }
-    return { pct: pct, resetsAt: at, ts: best.ts, path: best.path };
+    if (!best) {
+      if (tag) usage.unjudged(tag, ah.cfg(seen ? 'usage_state.stale' : 'usage_state.unavailable'), ah.cfg(seen ? 'usage_state.reason_older' : 'usage_state.reason_no_source'));
+      return null;
+    }
+    var at = best.parsed.data[rf] || null;
+    if (!at && reset && reset.id === best.id && Date.parse(reset.parsed.data[rf]) >= best.ts) at = reset.parsed.data[rf];
+    return { pct: at && Date.parse(at) <= now ? 0 : best.parsed.data[pf], resetsAt: at, ts: best.ts, path: best.path };
   },
   // A reader that could not judge (state, reason): counted by reader. It never changes a decision.
   unjudged: function (tag, state, reason) {
@@ -3041,23 +3076,21 @@ var usage = {
   notice: function (sid, home, p, pend) {
     if (typeof sid !== 'string' || sid === '' || dedupe.disabled() || spawn.osHome() === null) return '';
     var snap = usage.snapshot(home), k = ah.cfg('usage_state.dedupe_key');
-    // A snapshot fresh enough for the other readers can still be too old for the weekly stop (spawn_usage.weekly_stop_max_age_ms), or lack
-    // the weekly figure: then the stop cannot judge, and that is told as a stale source, once, like any other unknown reading.
-    if (snap.state === ah.cfg('usage_state.fresh') && ah.settings.num('spawn_usage.weekly_stop_pct') > 0 && usage.weekly(home, null) === null) {
-      snap = Object.assign({}, snap, { state: ah.cfg('usage_state.stale'), reason: ah.cfg('usage_state.reason_older'), stale: true });
-    }
-    var key = snap.state + ':' + snap.reason;
+    var weeklyOnly = snap.state === ah.cfg('usage_state.fresh') && !coordinator.isCodexPayload(p) && !cb.codexPayload(p) &&
+      ah.settings.num('spawn_usage.weekly_stop_pct') > 0 && usage.weekly(home, null) === null;
+    var key = weeklyOnly ? ah.cfg('spawn_usage.weekly_stop_reader') : snap.state + ':' + snap.reason;
     var prev = dedupe.readState(dedupe.stateRel(sid))[k], prevKey = prev && typeof prev.key === 'string' ? prev.key : '', told = prev && typeof prev.told === 'string' ? prev.told : '', n = prev && typeof prev.n === 'number' && isFinite(prev.n) && prev.n > 0 ? prev.n : 0;
     if (key !== prevKey) { try { ah.metric('usage_state_total', ['state', snap.state, 'reason', snap.reason]); } catch (e) { /* counting never fails a hook */ } }
-    var guards = snap.state === ah.cfg('usage_state.fresh') ? [] : usage.actors(p);
+    var guards = weeklyOnly ? [ah.cfg('spawn_usage.weekly_stop_reader')] : snap.state === ah.cfg('usage_state.fresh') ? [] : usage.actors(p);
     var say = guards.length > 0 && told !== key && n < ah.cfgNum('usage_state.max_notices');
-    var nextTold = snap.state === ah.cfg('usage_state.fresh') ? '' : (say ? key : told);
+    var nextTold = !weeklyOnly && snap.state === ah.cfg('usage_state.fresh') ? '' : (say ? key : told);
     if (key !== prevKey || nextTold !== told) {
       var now = ah.clock.now(), entry = { key: key, told: nextTold, n: say ? n + 1 : n, hash: '', lastEmittedAt: now, lastSeenAt: now, sessionOnly: true };
       var write = function () { dedupe.writeEntry(sid, k, entry, now); };
       if (pend) pend.w = write; else write();
     }
     if (!say) return '';
+    if (weeklyOnly) return ah.cfg('usage_state.msg_weekly_unknown');
     var unit = ah.cfgNum('usage_state.age_unit_ms');
     return text.render(ah.cfg('usage_state.msg_notice'), {
       state: snap.state, reason: snap.reason, guards: guards.join(ah.cfg('usage_state.join')), paths: snap.paths.join(ah.cfg('usage_state.join')),

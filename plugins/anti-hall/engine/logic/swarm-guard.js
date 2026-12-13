@@ -336,7 +336,6 @@ function swgCapGate(p, home) {
 // The weekly stop (owner 2026-12-13): the block text when the weekly usage is at or above spawn_usage.weekly_stop_pct, else null. An
 // unknown figure (no source fresh enough) is null: it never blocks. Never called for a Codex host.
 function swgWeeklyBlock(p, home) {
-  if (!ah.settings.bool('spawn_usage.setting') || ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) return null;
   var wk = swgWeeklyStop(home);
   if (wk === null) return null;
   ah.advisory('flagged', 'weekly_stop_block');

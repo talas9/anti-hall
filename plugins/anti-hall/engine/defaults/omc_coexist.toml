@@ -344,6 +344,10 @@ doc = "Name of the usage-source notice in its message."
 value = "usage-source"
 
 
+[usage_state.msg_weekly_unknown]
+doc = "Only the weekly figure is missing or too old. Other known buckets still count."
+value = "Usage is unknown for the weekly stop (spawn-usage). Other available limits still apply."
+
 [usage_state.msg_notice]
 doc = "The notice when a guard would have acted but the usage source cannot be judged, told once per state change of a session. Placeholders: {state}, {reason}, {age}, {paths} (the source files), {guards} (the guards that cannot judge)."
 value = "Usage is {state} ({reason}, reading {age}; sources: {paths}). Guards that would have acted on it ({guards}) cannot judge it, so no usage limit applies right now."
@@ -355,7 +359,7 @@ value = "{icon} {name}: {what} {why}"
 
 [usage_state.msg_why]
 doc = "Why the usage-source notice matters."
-value = "Nothing is blocked on an unknown reading; a refreshed source (the statusline or OMC usage cache) restores the limits."
+value = "A fresh reading from Orca, the statusline or OMC restores the missing usage check."
 
 
 [usage_state.msg_age]
@@ -407,7 +411,7 @@ doc = "The field of a rate_limits window holding its used percentage."
 value = "used_percentage"
 
 [statusline.usage_resets_field]
-doc = "The field of a rate_limits window holding its reset time; copied only when it is text."
+doc = "The reset of a rate_limits window, normalized from ISO text or epoch seconds or milliseconds."
 value = "resets_at"
 
 [statusline.usage_snapshot_source]

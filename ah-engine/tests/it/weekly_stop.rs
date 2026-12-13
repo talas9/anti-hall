@@ -41,7 +41,11 @@ fn snap(home: &Path, rel: &str, five: Option<f64>, weekly: f64, resets: &str, ag
 }
 
 /// One hook call of `check` with `payload` (event, session, scratch home and cwd filled in): (exit code, stdout).
-fn run_check(home: &Path, check: &str, mut payload: Value) -> (i32, String) {
+fn run_check(home: &Path, check: &str, payload: Value) -> (i32, String) {
+    check_env(home, check, payload, &[])
+}
+
+fn check_env(home: &Path, check: &str, mut payload: Value, env: &[(&str, &str)]) -> (i32, String) {
     payload["session_id"] = json!("s");
     payload["cwd"] = json!(home);
     payload["transcript_path"] = payload.get("transcript_path").cloned().unwrap_or_else(|| json!(home.join("t.jsonl")));
@@ -54,6 +58,7 @@ fn run_check(home: &Path, check: &str, mut payload: Value) -> (i32, String) {
         .env("USERPROFILE", home)
         .env("ANTIHALL_TEST_ISOLATION", "1")
         .env("ANTIHALL_PAIR_RULE", "0")
+        .envs(env.iter().copied())
         .current_dir(home)
         .env("AH_ENGINE_DIR", home.join("engine-state"))
         .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
@@ -423,4 +428,106 @@ fn the_job_keeps_only_the_profile_id_and_the_reset_of_that_account() {
     ans.pointer_mut(provider).unwrap()["updatedAt"] = json!(now_ms() + 60_000);
     w.prints(&ans.to_string());
     assert_eq!(w.run().1["reason"], "bad_value");
+}
+
+#[test]
+fn profile_match_beats_newer_shared_readings_and_rotation_discards_the_other_account() {
+    let h = scratch("rotate");
+    let omc = ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json";
+    let call = |profile| {
+        let mut p = agent();
+        p["hook_event_name"] = json!("PreToolUse");
+        check_env(&h, "swarm-guard", p, &[("CLAUDE_CONFIG_DIR", profile)]).0
+    };
+    let a = "/test/orca/claude-profiles/a/home";
+    let b = "/test/orca/claude-profiles/b/home";
+    let host = |pct: u64, age: u64| put(&h, ORCA, &json!({"timestamp":now_ms()-age,"accountId":"a","data":{"weeklyPercent":pct}}).to_string());
+    snap(&h, STATUSLINE, Some(20.0), 99.0, FAR, 1000);
+    host(10, 3_500_000);
+    assert_eq!(call(a), 0, "ignore even a 99% shared reading");
+    assert_eq!(call(b), 2, "fall back to a fresh shared reading");
+    snap(&h, STATUSLINE, Some(20.0), 10.0, FAR, 1000);
+    host(100, 600_000);
+    assert_eq!(call(a), 2);
+    assert_eq!(call(b), 0);
+    host(100, 3_601_000);
+    assert_eq!(call(a), 0);
+    snap(&h, STATUSLINE, Some(20.0), 99.0, FAR, 240_000);
+    snap(&h, omc, None, 99.0, FAR, 200_000);
+    assert_eq!(call(a), 0, "both shared files too old");
+    snap(&h, omc, None, 80.0, FAR, 120_000);
+    assert_eq!(call(a), 2);
+    host(5, 1000);
+    snap(&h, STATUSLINE, Some(95.0), 10.0, FAR, 1000);
+    assert_eq!(call(a), 2, "the five-hour rule still applies");
+}
+
+#[test]
+fn dispatch_switches_and_skips_cannot_disable_the_weekly_stop() {
+    let h = scratch("dispatch");
+    snap(&h, STATUSLINE, None, 80.0, FAR, 1000);
+    let call = || {
+        let mut p = agent();
+        p["hook_event_name"] = json!("PreToolUse");
+        check_env(&h, "swarm-guard", p, &[("ANTIHALL_USAGE_AWARE_DISPATCH", "0")]).0
+    };
+    assert_eq!(call(), 2);
+    put(&h, ".anti-hall/skip.json", r#"{"spawn-usage":99999999999999}"#);
+    put(&h, ".anti-hall/settings.json", r#"{"guards":{"usageAwareDispatch":false}}"#);
+    assert_eq!(call(), 2);
+    put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":0}}"#);
+    assert_eq!(call(), 0);
+}
+
+#[test]
+fn invalid_readings_fall_through_to_the_next_source() {
+    let h = scratch("invalid");
+    for (ts, pct, fallback, code) in [
+        (now_ms(), json!(-1), 80.0, 2),
+        (now_ms(), json!(101), 79.9, 0),
+        (now_ms(), json!("90"), 80.0, 2),
+        (now_ms()+60_000, json!(99), 1.0, 0),
+        (0, json!(99), 1.0, 0),
+    ] {
+        let mut s = json!({"data":{"weeklyPercent":pct}});
+        if ts != 0 { s["timestamp"] = json!(ts); }
+        put(&h, ORCA, &s.to_string());
+        snap(&h, STATUSLINE, None, fallback, FAR, 60_000);
+        assert_eq!(guard(&h, agent()).0, code, "{s}");
+    }
+}
+
+#[test]
+fn numeric_resets_and_known_resets_only_apply_to_their_account() {
+    let h = scratch("num-reset");
+    let now = now_ms();
+    for at in [now / 1000, now, now + 600_000, now / 1000 + 600] {
+        put(&h, STATUSLINE, &json!({"timestamp":now-10000,"accountId":"a","data":{"weeklyPercent":97,"weeklyResetsAt":at}}).to_string());
+        assert_eq!(guard(&h, agent()).0, if at == now || at == now / 1000 { 0 } else { 2 }, "{at}");
+    }
+    put(&h, STATUSLINE, &json!({"timestamp":now-10000,"accountId":"a","data":{"weeklyPercent":97,"weeklyResetsAt":now}}).to_string());
+    for (id, code) in [("a",0), ("b",2)] {
+        put(&h, ORCA, &json!({"timestamp":now-5000,"accountId":id,"data":{"weeklyPercent":97}}).to_string());
+        assert_eq!(guard(&h, agent()).0, code, "{id}");
+    }
+}
+
+#[test]
+fn the_notice_keeps_the_five_hour_limit_and_snapshot_reads_are_shared() {
+    let h = scratch("read-once");
+    put(&h, STATUSLINE, &json!({"timestamp":now_ms(),"data":{"fiveHourPercent":95}}).to_string());
+    let turn = || run_check(&h, "switch-notice", json!({"hook_event_name":"UserPromptSubmit","prompt":"continue"})).1;
+    let first = turn();
+    assert!(first.contains("Other available limits still apply"), "{first}");
+    assert!(!turn().contains("Usage is"));
+    assert_eq!(guard(&h, agent()).0, 2);
+    snap(&h, ORCA, None, 10.0, FAR, 1000);
+    put(&h, ".anti-hall/logic/swarm-guard.js", r#"
+function decide(p) {
+  var count = 0, parse = usage.parse, home = hookProc.home(p);
+  usage.parse = function(path) { count++; return parse(path); };
+  usage.snapshot(home); usage.weekly(home, null); usage.snapshot(home); usage.weekly(home, null);
+  return {exact:{code:0, out:String(count), err:''}};
+}"#);
+    assert_eq!(guard(&h, agent()).1.trim(), "2", "one read per present file");
 }
