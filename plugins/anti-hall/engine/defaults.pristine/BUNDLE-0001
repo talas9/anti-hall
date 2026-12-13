@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-auto_rotate.toml	45703	a019f4608b1fcf7e8732f41d65d6328b65c5804a706df7d398585b6802e822e6
+auto_rotate.toml	46233	f61f49ab892dc5a1a87b80a4d34ae9b4628c310fa5e9003099d34b0a11d890e2
 # ah-engine shipped defaults for auto-rotate (T-321, GH #1442): no session is ever compacted. At its one context point
 # (autoHandover.maxTokens or autoHandover.pct of its real window, whichever is lower) a session writes its handover; once the turn ends,
 # the engine clears the session's OWN chat the way its chat box does (auto_rotate.method), then sends it one prompt to continue from that
@@ -912,7 +912,7 @@ value = "Continue from the handover at {path}. {role}"
 
 [auto_rotate.terminal_prompt_re]
 doc = "A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation."
-value = '(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+value = '(?m)^[ \t]*[─━]{3,}(?:[ \t]*[a-zA-Z0-9][a-zA-Z0-9_.\[\] \t-]*[─━]+)?[ \t]*\r?\n[ \t]*❯[ \t\x{a0}]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
 
 [auto_rotate.terminal_busy]
 doc = "A working Claude session can still have an empty input line."
@@ -929,6 +929,18 @@ value = "Worker rotation requires its completed handover, stopped work and a ver
 [auto_rotate.terminal_exhausted]
 doc = "Reported when a worker could not be cleared within the retry budget."
 value = "Worker clear retries exhausted. Check the terminal and completed handover before continuing."
+
+[auto_rotate.terminal_live_source]
+doc = "Only a fresh live screen is valid evidence for a worker clear or continuation."
+value = "screen"
+
+[auto_rotate.worker_monitors]
+doc = "Background monitors may stay running while a worker clears. Active shells must stop."
+value = ["monitor"]
+
+[auto_rotate.terminal_notice]
+doc = "Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}."
+value = "Worker {id} could not complete automatic clear ({outcome}). Check its terminal and handover before continuing."
 |AH-END
 |AH-ENTRY-0
 broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f
@@ -2022,7 +2034,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	17031	277e5a5dccc7aa5aa17106ca6ae0ef3c6dec82c0035a65c7d026362889a555ef
+cm_workers.toml	17123	8de333786cf7755e2dfc4b021bce97fbffe6c294effc08540111c38b641009c6
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -2446,7 +2458,7 @@ value = "msg.send"
 
 [cm.msg_untrusted_root]
 doc = "Code Mode requires the account's verified installation."
-value = "Code Mode refused an unverified plugin root."
+value = "Code Mode refused an unverified plugin root. Ask the account owner to run the plugin install or update again to refresh the pinned root."
 
 [cm.order_prefix]
 doc = "Start of the mesh sequence label on an Orca handoff. Only the matching stored order is a duplicate."

@@ -21,8 +21,23 @@ struct World {
 
 #[test]
 fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
+    check_rotation("clear");
+}
+
+#[test]
+fn a_missing_new_session_reports_once() {
+    check_rotation("unverified");
+}
+
+#[test]
+fn a_failed_continuation_reports_once() {
+    check_rotation("resume_failed");
+}
+
+fn check_rotation(case: &str) {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    let w = World::new("clear");
+    let w = World::new(case);
+    std::fs::write(w.dir.join("unknown"), "").unwrap();
     start(&w);
     let (code, out) = send(&w, "ready");
     assert_eq!(code, 0, "{out}");
@@ -53,11 +68,41 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
         std::fs::write(dir.join(format!("request-{}.json", worker_id())), req.to_string()).unwrap();
         job()
     };
-    request(true);
+    if case == "clear" {
+        request(true);
+        assert!(!w.calls().contains("terminal send"));
+    }
+    let notices = |reason: &str| {
+        let rows = w.primary_notices();
+        assert_eq!(
+            rows.iter().filter(|r| r["body"].as_str().unwrap().contains(reason) && r["body"].as_str().unwrap().contains(&worker_id())).count(),
+            1,
+            "{rows:?}"
+        );
+    };
     let done = json!({"sessionId":sid,"cwd":wt,"handover":h,"doneAt":mtime,"mtimeMs":mtime});
     std::fs::write(dir.join(format!("done-{sid}.json")), done.to_string()).unwrap();
+    if case != "clear" {
+        let out = request(true);
+        assert!(w.calls().contains("--text /clear --enter"), "{out}");
+        if case == "unverified" {
+            let path = dir.join(format!("marker-{}.json", worker_id()));
+            let mut marker: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            marker["sentAt"] = json!(0);
+            std::fs::write(path, marker.to_string()).unwrap();
+        } else {
+            session("99999999-aaaa-4444-bbbb-000000000001");
+            std::fs::write(w.dir.join("send-fail"), "").unwrap();
+        }
+        let out = job();
+        assert!(out.contains(case), "{out}");
+        job();
+        notices(case);
+        assert_eq!(w.calls().matches("terminal send").count(), if case == "unverified" { 1 } else { 2 });
+        return;
+    }
     request(false);
-    std::fs::write(w.dir.join("draft"), "unfinished").unwrap();
+    std::fs::write(w.dir.join("suggestion"), "").unwrap();
     request(true);
     assert!(!w.calls().contains("terminal send"));
     let path = dir.join(format!("request-{}.json", worker_id()));
@@ -70,8 +115,10 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
     let exhausted = job();
     assert!(exhausted.contains("gave_up") && exhausted.contains("Worker clear retries exhausted"), "{exhausted}");
     assert!(!w.calls().contains("agent send"));
-    std::fs::remove_file(w.dir.join("draft")).unwrap();
-    for marker in ["input", "busy"] {
+    job();
+    notices("gave_up");
+    std::fs::remove_file(w.dir.join("suggestion")).unwrap();
+    for marker in ["input", "draft", "stale", "no-source", "busy"] {
         std::fs::write(w.dir.join(marker), "unfinished").unwrap();
         request(true);
         assert!(!w.calls().contains("terminal send"));
@@ -86,6 +133,10 @@ fn terminal_clear_waits_for_done_an_empty_prompt_and_a_new_session() {
     job();
     assert_eq!(w.calls().matches("terminal send").count(), 1);
     session("99999999-aaaa-4444-bbbb-000000000001");
+    std::fs::write(w.dir.join("stale"), "").unwrap();
+    job();
+    assert_eq!(w.calls().matches("terminal send").count(), 1);
+    std::fs::remove_file(w.dir.join("stale")).unwrap();
     let out = job();
     job();
     assert!(w.calls().contains(&format!("--text Continue from the handover at {}", h.display())), "{out}\n{}", w.calls());
@@ -197,10 +248,18 @@ case "$1 $2" in
   if [ -f "$D/off" ]; then banner="⚠ Code Mode (experimental) isn't available: … Starting with the ordinary tools."; fi
   draft=
   if [ -f "$D/draft" ]; then draft=',"draft":"unfinished"'; fi
-  status="⏵⏵ auto on · 1 monitor"
+  status="  ⏵⏵ bypass permissions on (shift+tab to cycle) · ctrl+t to hide tasks"
   if [ -f "$D/busy" ]; then status="esc to interrupt"; fi
-  ok '{"terminal":{"tail":["'"$banner"'","── worker-one ──────","❯ '"$(cat "$D/input" 2>/dev/null)"'","────────────","'"$status"'"]'"$draft"'}}';;
-"terminal send") ok '{"send":{"accepted":true}}';;
+  source='"source":"screen",'
+  if [ -f "$D/stale" ]; then source='"source":"history",'; fi
+  if [ -f "$D/no-source" ]; then source=; fi
+  prompt="❯ "
+  if [ -f "$D/input" ]; then prompt="❯ half typed"; fi
+  if [ -f "$D/suggestion" ]; then prompt='❯ Try \"edit <filepath> to…\"'; fi
+  ok '{"terminal":{'"$source"'"tail":["'"$banner"'","──────────────────────────────────────────────────────────────────────────────────────────────────────────── cm-worker_1 [T-325] ─","'"$prompt"'","──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────","","'"$status"'"]'"$draft"'}}';;
+"terminal send")
+  [ ! -f "$D/send-fail" ] || exit 1
+  ok '{"send":{"accepted":true}}';;
 "orchestration send")
   [ "$4" = term_w ] && [ "$8" = handoff ] || exit 2
   cat >> "$D/mail"
@@ -384,9 +443,20 @@ fn a_caller_selected_plugin_cannot_replace_the_launch_command() {
         assert!(ah_engine::defaults::shipped("cm.command").as_str().unwrap().contains("evil --model"));
         let args = ah_core::clidata::Parsed { command: "agents".into(), json: true, rest: vec!["spawn".into(), "--code-mode".into()], raw: vec![] };
         assert_ne!(ah_agents::agents::cmw::run_spawn(&args), 0);
+        let mut env = ah_agents::agents::Env::current().unwrap();
+        env.use_cli = false;
+        let mut state = ah_agents::agents::load_state(&env);
+        for _ in 0..2 {
+            ah_agents::agents::tick(&env, &mut state);
+        }
+        ah_core::health::flush_log();
+        let log = ah_core::health::events();
+        assert_eq!(log.iter().filter(|e| e.code == "reconcile_refused" && e.detail.contains("account owner")).count(), 1);
         return;
     }
     let w = World::new("plugin-root");
+    start(&w);
+    let calls = w.calls();
     let installed = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall").canonicalize().unwrap();
     crate::common::host_hooks(&w.home, &installed);
     let record = json!({
@@ -413,7 +483,7 @@ fn a_caller_selected_plugin_cannot_replace_the_launch_command() {
         .unwrap();
     let out = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
     assert!(run.status.success() && out.contains("unverified plugin root"), "{out}");
-    assert!(!w.calls().contains("worktree create"), "{}", w.calls());
+    assert_eq!(w.calls(), calls);
 }
 
 /// The permission mode is the owner's setting; the command has no flag for it and no shell text gets into the worker's command line.

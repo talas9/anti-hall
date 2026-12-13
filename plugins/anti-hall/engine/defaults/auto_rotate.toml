@@ -762,7 +762,7 @@ value = "Continue from the handover at {path}. {role}"
 
 [auto_rotate.terminal_prompt_re]
 doc = "A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation."
-value = '(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]*❯[ \t]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
+value = '(?m)^[ \t]*[─━]{3,}(?:[ \t]*[a-zA-Z0-9][a-zA-Z0-9_.\[\] \t-]*[─━]+)?[ \t]*\r?\n[ \t]*❯[ \t\x{a0}]*\r?\n[ \t]*[─━]{3,}[ \t]*\r?$'
 
 [auto_rotate.terminal_busy]
 doc = "A working Claude session can still have an empty input line."
@@ -779,3 +779,15 @@ value = "Worker rotation requires its completed handover, stopped work and a ver
 [auto_rotate.terminal_exhausted]
 doc = "Reported when a worker could not be cleared within the retry budget."
 value = "Worker clear retries exhausted. Check the terminal and completed handover before continuing."
+
+[auto_rotate.terminal_live_source]
+doc = "Only a fresh live screen is valid evidence for a worker clear or continuation."
+value = "screen"
+
+[auto_rotate.worker_monitors]
+doc = "Background monitors may stay running while a worker clears. Active shells must stop."
+value = ["monitor"]
+
+[auto_rotate.terminal_notice]
+doc = "Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}."
+value = "Worker {id} could not complete automatic clear ({outcome}). Check its terminal and handover before continuing."

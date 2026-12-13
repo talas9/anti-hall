@@ -664,7 +664,14 @@ pub(super) fn reconcile_tick(env: &Env) {
     if !env.act || !cm::read_all(&env.home).iter().any(|r| r.state != defaults::text("cm.state_closed")) {
         return;
     }
-    let Ok(mut ctx) = Ctx::current() else { return };
+    static REFUSAL: std::sync::Once = std::sync::Once::new();
+    let mut ctx = match Ctx::current() {
+        Ok(ctx) => ctx,
+        Err((_, detail)) => {
+            REFUSAL.call_once(|| crate::health::log_event("cm", "reconcile_refused", &detail));
+            return;
+        }
+    };
     if ctx.home() != env.home.as_path() {
         return;
     }
@@ -918,7 +925,9 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
     }
     let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, cwd).map_err(|e| e.1)?;
     let screen = screen.first().ok_or_else(denied)?;
-    if screen.get("draft").is_some_and(|draft| draft.as_str() != Some("")) {
+    if screen.get("source").and_then(Value::as_str) != Some(defaults::shipped("auto_rotate.terminal_live_source").as_str().ok_or_else(denied)?)
+        || screen.get("draft").is_some_and(|draft| draft.as_str() != Some(""))
+    {
         return Err(denied());
     }
     let tail = screen.get("tail").ok_or_else(denied)?;
@@ -927,7 +936,7 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         Value::String(s) => s.clone(),
         _ => return Err(denied()),
     };
-    let prompt = regex::Regex::new(defaults::text("auto_rotate.terminal_prompt_re")).map_err(|_| denied())?;
+    let prompt = regex::Regex::new(defaults::shipped("auto_rotate.terminal_prompt_re").as_str().ok_or_else(denied)?).map_err(|_| denied())?;
     let empty = prompt.find_iter(&lines).last().ok_or_else(denied)?;
     let status = &lines[empty.end()..];
     if status.contains(defaults::text("auto_rotate.terminal_cursor")) || status.contains(defaults::text("auto_rotate.terminal_busy")) {

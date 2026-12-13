@@ -421,7 +421,7 @@ value = "msg.send"
 
 [cm.msg_untrusted_root]
 doc = "Code Mode requires the account's verified installation."
-value = "Code Mode refused an unverified plugin root."
+value = "Code Mode refused an unverified plugin root. Ask the account owner to run the plugin install or update again to refresh the pinned root."
 
 [cm.order_prefix]
 doc = "Start of the mesh sequence label on an Orca handoff. Only the matching stored order is a duplicate."

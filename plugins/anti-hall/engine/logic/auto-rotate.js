@@ -212,12 +212,12 @@ function arRequest(p, tp, lines) {
   var mark = arObject(cb.rotFile('auto_rotate.marker_prefix', id));
   if (mark !== null && mark.gaveUpAt >= latch.firedAt) { cb.declined('gave_up'); return false; }
   // the host's own list of background work decides where it is given; else the transcript is scanned for running agents
-  var running = tasks !== null ? null : ah.transcript.agents(tp), kinds = arC(tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
-  // a watch or a monitor never holds the clear: only agents whose result is still to come do
+  var worker = cb.ownWorker(p) === id, running = tasks !== null ? null : ah.transcript.agents(tp);
+  var kinds = arC(worker ? 'auto_rotate.worker_monitors' : tasks !== null ? 'auto_rotate.task_watch_types' : 'auto_rotate.watch_kinds'), delay = Math.floor(ah.settings.num('auto_rotate.set_delay_ms')), hold = 0;
+  // A worker must also stop its background shells. Monitors may stay running.
   var rows = (tasks !== null ? tasks : running && running.rows ? running.rows : []).filter(function (r) { return kinds.indexOf(r.type) < 0 && kinds.indexOf(r.taskType) < 0 && kinds.indexOf(r.shellKind) < 0; });
   var before = arObject(cb.rotFile('auto_rotate.request_prefix', id)), since = before !== null && before.sessionId === String(p.session_id || '') && before.askedAt >= latch.firedAt && before.askedAt <= now ? before.askedAt : now;
-  var worker = cb.ownWorker(p) === id;
-  var order = arStopOrder(p.session_id, tag, latch, worker && tasks !== null ? rows : tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
+  var order = arStopOrder(p.session_id, tag, latch, worker ? rows : tasks, rows.length > 0 && now - since >= ah.cfgNum('auto_rotate.agent_wait_ms'));
   if (order !== null) return order;
   if (worker) {
     if (rows.length || (tasks === null && (!running || !running.rows || running.unsure || running.truncated || cb.recentSpawn(tag, now)))) return false;

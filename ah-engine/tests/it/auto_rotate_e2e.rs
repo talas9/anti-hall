@@ -2111,12 +2111,23 @@ fn a_recorded_worker_ignores_only_monitors_when_requesting_clear() {
         ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| (x.id, "true".into())).collect();
     std::fs::write(&map, serde_json::json!({"Stop":entries}).to_string()).unwrap();
     let request = e.rot_dir().join(format!("request-{id}.json"));
-    for (kind, allow) in [("subagent", false), ("monitor", true)] {
+    for (kind, allow) in [("shell", false), ("transcript", false), ("subagent", false), ("monitor", true)] {
         let mut c = e.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::TerminalSurface);
         c.env("AH_CM_WORKER", &id).env("ORCA_TERMINAL_HANDLE", "term_w");
-        let payload = serde_json::json!({"session_id":SID,"hook_event_name":"Stop","cwd":e.repo,"transcript_path":e.dir.join("tr.jsonl"),"background_tasks":[{"id":"wake-watch","type":kind}]});
+        let tr = e.dir.join("tr.jsonl");
+        let mut payload = serde_json::json!({"session_id":SID,"hook_event_name":"Stop","cwd":e.repo,"transcript_path":tr});
+        if kind == "transcript" {
+            let ts = ah_engine::checks::agent_scan::iso_utc((now_ms() - 60_000) as f64);
+            let build = serde_json::json!({"type":"attachment","timestamp":ts,"attachment":{"type":"task_status","status":"running","taskId":"job-transcript","taskType":"local_bash","shell":{"kind":"bash"}}});
+            std::fs::write(&tr, format!("{build}\n{}", std::fs::read_to_string(&tr).unwrap())).unwrap();
+        } else {
+            payload["background_tasks"] = serde_json::json!([{"id":format!("job-{kind}"),"type":kind}]);
+        }
         let (code, out, err) = e.run(c, &payload.to_string());
         assert_eq!(code, 0, "{err}");
         assert_eq!(request.is_file(), allow, "{kind}: {out} {err}");
+        if matches!(kind, "shell" | "transcript") {
+            assert!(out.contains(&format!("job-{kind}")), "{out} {err}");
+        }
     }
 }

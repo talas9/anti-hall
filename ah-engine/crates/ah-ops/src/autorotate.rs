@@ -147,8 +147,11 @@ pub fn run(
         handled.insert(id.clone(), json!(at));
         let retry = defaults::list("auto_rotate.retry_outcomes").iter().any(|k| outcome(k) == done.outcome);
         out.push(done);
-        if retry {
-            out.extend(again(&dir, &id, &path, at, now_ms, &mut handled, base_env));
+        if retry && let Some(failure) = again(&dir, &id, &path, at, now_ms, &mut handled, base_env) {
+            if req.get("workerId").and_then(Value::as_str) == Some(&id) {
+                worker_notice(home, &failure, at);
+            }
+            out.push(failure);
         }
     }
     if enabled && recheck.done && method().is_some_and(|m| !m.str_field("via").is_empty()) {
@@ -221,7 +224,7 @@ fn again(dir: &Path, id: &str, path: &Path, at: f64, now_ms: u64, handled: &mut 
     set(&mut marker, "gaveUpAt", json!(now_ms));
     crate::discard::harmless(write_file(&marker_path, &marker.to_string())); // keep: the ledger line below still tells doctor
     if req.contains_key("workerId") {
-        // No chat prompt or terminal input on failure. Report exhaustion in the job, ledger and health log.
+        // The caller notifies the parent through the mesh. Never type into the terminal on failure.
         let d = Done { id: id.to_string(), outcome: outcome("gave_up"), detail: defaults::text("auto_rotate.terminal_exhausted").to_owned() };
         record(dir, &d, at, now_ms);
         return Some(d);
@@ -626,6 +629,13 @@ fn terminal_handover<'a>(dir: &Path, id: &str, req: &'a Map<String, Value>, path
     .then_some(sid)
 }
 
+fn worker_notice(home: &Path, failure: &Done, requested_at: f64) {
+    if let Some(rec) = crate::meshw::cm::read(home, &failure.id) {
+        let body = defaults::render("auto_rotate.terminal_notice", &[("id", &failure.id), ("outcome", &failure.outcome)]);
+        crate::agents::cmw::notify_parent(home, &rec, &body, requested_at as i64);
+    }
+}
+
 /// A terminal marker stays pending until the same process shows a new Claude session at a blank prompt.
 /// Mark an attempted continuation before sending so a restart never replays terminal input.
 fn resume_terminals(home: &Path, dir: &Path, now: u64, timeout: u64) -> Vec<Done> {
@@ -669,6 +679,9 @@ fn resume_terminals(home: &Path, dir: &Path, now: u64, timeout: u64) -> Vec<Done
         }
         let done = Done { id, outcome: outcome(key), detail };
         record(dir, &done, at, now);
+        if key == "unverified" || key == "resume_failed" {
+            worker_notice(home, &done, at);
+        }
         out.push(done);
     }
     out

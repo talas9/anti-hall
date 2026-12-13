@@ -14927,14 +14927,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `auto_rotate.terminal_clear` | `/clear` |  |  | Claude command submitted only to the verified worker prompt. |
 | `auto_rotate.terminal_cursor` | `❯` |  |  | A later prompt invalidates an earlier blank input line in screen history. |
 | `auto_rotate.terminal_exhausted` | `Worker clear retries exhausted. Check the terminal and completed handover bef...` |  |  | Reported when a worker could not be cleared within the retry budget. |
+| `auto_rotate.terminal_live_source` | `screen` |  |  | Only a fresh live screen is valid evidence for a worker clear or continuation. |
 | `auto_rotate.terminal_method` | `terminal` |  |  | Automatic method for an engine-created Claude terminal only. |
-| `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]+(?:[ \t]*[a-zA-Z0-9_.-]+[ \t]*[─━]+)?[─━]{2,}[ \t]*\r?\n[ \t]...` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
+| `auto_rotate.terminal_notice` | `Worker {id} could not complete automatic clear ({outcome}). Check its termina...` |  |  | Direct engine notice after an unsuccessful worker rotation. {id}, {outcome}. |
+| `auto_rotate.terminal_prompt_re` | `(?m)^[ \t]*[─━]{3,}(?:[ \t]*[a-zA-Z0-9][a-zA-Z0-9_.\[\] \t-]*[─━]+)?[ \t]*\r?...` |  |  | A blank Claude input line between its horizontal rules. Any draft or extra input line blocks automation. |
 | `auto_rotate.terminal_refused` | `Worker rotation requires its completed handover, stopped work and a verified ...` |  |  | Missing proof of terminal ownership, session, handover, stopped work or an empty idle prompt. |
 | `auto_rotate.terminal_resume` | `Continue from the handover at {path}. {role}` |  |  | First prompt in the new worker session, with its original role. |
 | `auto_rotate.tick_ms` | `5000` | `AH_ENGINE_AUTO_ROTATE_MS` | ms | How often the auto-rotate job looks for requests; 0 turns the job off. A request waits at most this long past its delay. |
 | `auto_rotate.unable_site` | `auto-rotate:unverified` |  |  | The ah.unable site word of a rotation no SessionStart(clear) confirmed. |
 | `auto_rotate.via_socket` | `socket` |  |  | The `via` word of Orca's own clear. |
 | `auto_rotate.watch_kinds` | `local_bash, bash, monitor` |  |  | The kinds of a running row (its taskType or shellKind, ah.transcript.agents) that are a watch, a monitor or a background command, not an agent: they never hold the clear and are not named to the new context. |
+| `auto_rotate.worker_monitors` | `monitor` |  |  | Background monitors may stay running while a worker clears. Active shells must stop. |
 
 ### auto_rotate.toml / job
 
@@ -17487,7 +17490,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_unconfirmed` | `The terminal closed. Process exit could not be confirmed.` |  |  | No proof that the worker process exited. |
 | `cm.msg_unknown_flag` | `unknown flag {flag}; see: ah-engine agents spawn --code-mode` |  |  | A flag `agents spawn` does not know. {flag}. |
 | `cm.msg_unread` | `Initial task queued. Waiting for the worker to read it.` |  |  | The worker has not yet read its initial task. |
-| `cm.msg_untrusted_root` | `Code Mode refused an unverified plugin root.` |  |  | Code Mode requires the account's verified installation. |
+| `cm.msg_untrusted_root` | `Code Mode refused an unverified plugin root. Ask the account owner to run the...` |  |  | Code Mode requires the account's verified installation. |
 | `cm.msg_waiting_trust` | `waiting for trust: the owner must accept the folder-trust prompt in the worke...` |  |  | The worker waits at the folder-trust prompt. {handle}. |
 | `cm.name_prefix` | `cm-` |  |  | Prefix of a generated worker name. |
 | `cm.order_prefix` | `anti-hall mesh #` |  |  | Start of the mesh sequence label on an Orca handoff. Only the matching stored order is a duplicate. |
