@@ -548,3 +548,58 @@ fn concurrent_changes_cannot_reopen_a_closed_worker() {
     assert_eq!(w.record().unwrap()["state"], "closed");
     assert_eq!(w.calls().matches("terminal close").count(), 1);
 }
+
+#[test]
+fn worker_stop_uses_its_own_tasks_even_with_a_primary_list_in_the_environment() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let w = World::new("worker-stop");
+    start(&w);
+    let sid = w.record().unwrap()["session_uuid"].as_str().unwrap().to_owned();
+    let wt = w.dir.join("wt");
+    let tasks = w.home.join(".claude/tasks");
+    let own = tasks.join(&sid);
+    let primary = tasks.join("primary");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(&primary).unwrap();
+    let task = |subject: &str| json!({"id":"1","subject":subject,"status":"pending","blocks":[],"blockedBy":[]}).to_string();
+    std::fs::write(primary.join("1.json"), task("primary-only")).unwrap();
+    std::fs::write(own.join(".session-list"), "primary").unwrap();
+    let transcript = w.dir.join("transcript.jsonl");
+    std::fs::write(&transcript, "{}\n").unwrap();
+    let map = w.dir.join("stop-map.json");
+    let entries: serde_json::Map<String, Value> = ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| (x.id, "true".into())).collect();
+    std::fs::write(&map, json!({"Stop":entries}).to_string()).unwrap();
+    let stop_hook = || {
+        let mut child = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
+            .args(["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()])
+            .env_clear()
+            .env("HOME", &w.home)
+            .env("TMPDIR", &w.dir)
+            .env("PATH", format!("{}:/usr/bin:/bin", w.dir.display()))
+            .env("AH_ENGINE_DIR", &w.state)
+            .env("AH_ENGINE_DISPATCH_IN_PROCESS", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", &w.root)
+            .env("CLAUDE_CODE_TASK_LIST_ID", "primary")
+            .env("ORCA_TERMINAL_HANDLE", "term_w")
+            .env("AH_CM_WORKER", worker_id())
+            .current_dir(&wt)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let p = json!({"hook_event_name":"Stop","session_id":sid,"cwd":wt,"transcript_path":transcript});
+        child.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // The independent workspace-duty guard may still ask for a heartbeat or inbox report.
+    let state = w.home.join(format!(".anti-hall/last-stop-taskset-{sid}"));
+    let out = stop_hook();
+    assert!(!state.exists() && !out.contains("idle tasks check"), "{out}");
+    std::fs::write(own.join("1.json"), task("worker-only")).unwrap();
+    let out = stop_hook();
+    assert!(state.exists() && out.contains("idle tasks check") && !out.contains("primary-only"), "{out}");
+}

@@ -595,14 +595,19 @@ var cb = {
     var id = ah.harness.envIdentity(ah.cfg('auto_rotate.identity_field'));
     return id !== null && ah.re.test(ah.cfg('auto_rotate.id_re'), '', id) ? id : null;
   },
-  // A hook can request rotation only for its own recorded terminal. Rust checks the live process again at send time.
-  ownWorker: function (p) {
-    if (cb.codexPayload(p) || ah.harness.name() !== ah.cfg('auto_rotate.harness') || cb.ownChat() !== null) return null;
+  // A worker marker alone is insufficient. Match the engine record and this terminal too.
+  recordedWorker: function () {
     var id = ah.env.get(ah.cfg('cm.env_worker')), terminal = ah.env.get(ah.cfg('cm_proof.terminal_env'));
     if (!terminal || !id || !ah.re.test(ah.cfg('cm.id_re'), '', id)) return null;
     var rec = cb.readObj(cb.rel(ah.cfg('cm.state_dir'), id + ah.cfg('mesh_write.json_suffix')));
-    return rec && rec.id === id && rec.handle === terminal && rec.process && rec.state === ah.cfg('cm.state_running') &&
-      rec.launch_stage === ah.cfg('cm.stage_ready') && rec.cwd === ah.fs.realpath(cb.cwdOf(p) || '') ? id : null;
+    return rec && rec.id === id && rec.handle === terminal && rec.process && rec.state !== ah.cfg('cm.state_closed') ? rec : null;
+  },
+  // A hook can request rotation only for its own recorded terminal. Rust checks the live process again at send time.
+  ownWorker: function (p) {
+    if (cb.codexPayload(p) || ah.harness.name() !== ah.cfg('auto_rotate.harness') || cb.ownChat() !== null) return null;
+    var rec = cb.recordedWorker();
+    return rec && rec.state === ah.cfg('cm.state_running') &&
+      rec.launch_stage === ah.cfg('cm.stage_ready') && rec.cwd === ah.fs.realpath(cb.cwdOf(p) || '') ? rec.id : null;
   },
   rotationId: function (p) { return cb.codexPayload(p) ? null : cb.ownChat() || cb.ownWorker(p); },
   // Whether this is a Claude chat of the Orca surface.
