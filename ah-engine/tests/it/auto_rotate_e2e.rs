@@ -2131,7 +2131,7 @@ fn orca_codex_uses_its_window_and_records_the_ordered_thread_without_shell_threa
     assert!(!e.request_path().exists());
     let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
     let out = e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
-    assert!(out.contains("anti-hall-handover") && out.contains("handovers done") && out.contains("close_agent"), "{out}");
+    assert!(out.contains("anti-hall-handover") && out.contains("handovers done") && out.contains("interrupt_agent"), "{out}");
     let h = e.own_handover();
     std::fs::write(&h, std::fs::read(&h).unwrap()).unwrap();
     let mut c = e.cmd(&["handovers", "done", h.to_str().unwrap(), "--role", "primary"], Break::None);
@@ -2280,26 +2280,86 @@ fn orca_codex_mid_turn_handover_uses_live_rollout() {
     assert!(out.contains("anti-hall-handover") && out.contains("handovers done"), "{out}");
 }
 
+// Redacted 0.177.3 rows. Activity ids, timestamps, commands and file names are local fixtures.
+fn append_codex(path: &Path, rows: &[serde_json::Value]) {
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    for payload in rows {
+        let ts = ah_engine::checks::agent_scan::iso_utc((now_ms() + 10) as f64);
+        let kind = if payload["type"] == "item_completed" { "event_msg" } else { "response_item" };
+        writeln!(file, "{}", serde_json::json!({"type":kind,"timestamp":ts,"payload":payload})).unwrap();
+    }
+}
+
 #[test]
 fn orca_codex_stops_rollout_helpers_before_the_clear() {
+    use serde_json::json;
     let e = Env::on("cx-helper", Surface::ChatPrimary);
-    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 190_000);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
     let id = "11111111-2222-3333-4444-555555555555";
-    let append = |name: &str, args: serde_json::Value, out: serde_json::Value| {
-        let ts = ah_engine::checks::agent_scan::iso_utc(now_ms() as f64);
-        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-        for payload in [
-            serde_json::json!({"type":"function_call","name":name,"call_id":name,"arguments":args.to_string()}),
-            serde_json::json!({"type":"function_call_output","call_id":name,"output":out.to_string()}),
-        ] {
-            writeln!(file, "{}", serde_json::json!({"type":"response_item","timestamp":ts,"payload":payload})).unwrap();
-        }
-    };
-    append("spawn_agent", serde_json::json!({}), serde_json::json!({"agent_id":id}));
-    let out = e.codex_hook("Stop", SID, &path, serde_json::json!({}));
-    assert!(!e.request_path().exists() && out.contains(id) && out.contains("close_agent"), "{out}");
-    e.codex_hook("PreToolUse", SID, &path, serde_json::json!({"tool_name":"close_agent","turn_id":"turn","tool_input":{"targets":[id]}}));
-    append("close_agent", serde_json::json!({"targets":[id]}), serde_json::json!({"success":true}));
-    e.codex_hook("Stop", SID, &path, serde_json::json!({}));
+    let activity = |kind| json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{
+        "type":"SubAgentActivity","id":"item","kind":kind,"agent_thread_id":id,"agent_path":"/root/x"}});
+    append_codex(&path, &[
+        json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
+        activity("started"),
+        json!({"type":"function_call_output","call_id":"a","output":r#"{"task_name":"/root/x"}"#}),
+        activity("interacted"),
+    ]);
+    let out = e.codex_hook("Stop", SID, &path, json!({"background_tasks":[]}));
+    assert!(!e.request_path().exists() && out.contains(id) && out.contains("interrupt_agent"), "{out}");
+    e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(!e.request_path().exists());
+    e.codex_hook("PreToolUse", SID, &path, json!({"tool_name":"interrupt_agent","turn_id":"turn","tool_input":{"target":"/root/x"}}));
+    append_codex(&path, &[activity("completed")]);
+    e.codex_hook("Stop", SID, &path, json!({}));
     assert!(e.request_path().exists());
+    append_codex(&path, &[activity("started")]);
+    e.job(Break::None);
+    assert!(e.sends().is_empty());
+}
+
+#[test]
+fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
+    use serde_json::json;
+    let shell = |cmd| json!({"type":"CommandExecution","command":["/bin/zsh","-lc",cmd],"cwd":"/project","status":"completed","exit_code":0});
+    let change = |file: &str| json!({"type":"FileChange","changes":{(file):{"type":"update","unified_diff":"","move_path":null}},"status":"completed"});
+    for (name, item, safe) in [
+        ("read", shell("cat src/lib.rs"), true),
+        ("command", shell("echo after > src/lib.rs"), false),
+        ("edit", change("/project/src/lib.rs"), false),
+        ("note", change(&format!("/project/.anti-hall/handovers/2026-12-13/{SID}/HANDOVER.md")), true),
+        ("unknown", json!({"type":"UnknownActivity"}), false),
+        ("bad", json!({"type":"CommandExecution"}), false),
+    ] {
+        let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 225_000);
+        append_codex(&path, &[
+            json!({"type":"custom_tool_call","name":"exec","call_id":"a","input":"..."}),
+            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":item}),
+            json!({"type":"custom_tool_call_output","call_id":"a","output":"..."}),
+        ]);
+        let out = e.codex_hook("Stop", SID, &path, json!({}));
+        assert_eq!(e.request_path().exists(), safe, "{name} {out}");
+        if !safe {
+            assert!(out.contains("Automatic clear paused"), "{name} {out}");
+            assert!(!e.codex_hook("Stop", SID, &path, json!({})).contains("Automatic clear paused"));
+        }
+    }
+}
+
+#[test]
+fn orca_codex_allows_only_own_handover_patch_at_hard_stop() {
+    use serde_json::json;
+    let e = Env::on("cx-exec", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+    let patch = |file: &str| format!("*** Begin Patch\n*** Add File: {file}\n+note\n*** End Patch");
+    let own = patch(e.own_handover().to_str().unwrap());
+    let wrapper = |s: &str| format!("await tools.apply_patch({})",json!(s));
+    for (tool, input, code) in [
+        ("apply_patch", json!({"command":own}), 0),
+        ("exec", json!({"input":wrapper(&own)}), 0),
+        ("exec", json!({"input":wrapper(&patch("src/lib.rs"))}), 2),
+        ("exec", json!({"input":format!("{}; await tools.exec_command({{}})",wrapper(&own))}), 2),
+    ] {
+        e.codex_result("PreToolUse", SID, &path, json!({"tool_name":tool,"turn_id":"t","tool_input":input}), code);
+    }
 }

@@ -604,8 +604,8 @@ var cb = {
     var chat = cb.c('auto_rotate.codex_chat'), head = ah.fs.readText(p.transcript_path, cb.c('agent_tracker.limits').codex_first_line_max);
     if (!head) return false;
     try {
-      var row = JSON.parse(head.split('\n', 1)[0]), meta = row.payload;
-      return row.type === 'session_meta' && !!meta && meta.id === p.session_id && meta.source === chat.source && meta.originator === chat.originator;
+      var c = cb.c('agent_tracker.codex'), row = JSON.parse(head.split('\n', 1)[0]), meta = row[c.payload];
+      return row[c.type_key] === c.meta_type && !!meta && meta[c.id] === p.session_id && meta[cb.c('agent_nudge.rollout').source] === chat.source && meta[c.originator] === chat.originator;
     } catch (e) { return false; }
   },
   orcaChat: function (p) { return cb.ownChat(p) !== null; },
@@ -655,13 +655,14 @@ var cb = {
   // the request could not be written.
   // `since`: when this clear was first asked for, so a renewed request never holds longer than one. `roleOf`: the role word the engine had on
   // record when the Stop check saw the session (the idle recheck runs outside the session's environment), used when no done record names one.
-  askClear: function (p, id, file, result, wait, running, since, roleOf) {
+  askClear: function (p, id, file, result, wait, running, since, roleOf, proof) {
     var now = ah.clock.now(), tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null;
     var rec = cb.doneHandover(p), role = rec !== null && typeof rec.role === 'string' ? rec.role : typeof roleOf === 'string' && roleOf !== '' ? roleOf : cb.doneRole();
     var req = { chatId: id, sessionId: String(p.session_id || ''), handover: file, role: role, cwd: cb.cwdOf(p), transcript: tp, pct: result && isFinite(result.pct) ? Math.round(result.pct) : null, running: running || [], requestedAt: now, askedAt: since === undefined ? now : since, notBefore: now + wait };
     if (cb.codexPayload(p)) {
-      if (!cb.codexLead(p)) return false;
+      if (!cb.codexLead(p) || !proof || !proof.fresh || proof.tasks.length || req.running.length || ah.fs.size(tp) !== proof.size) return false;
       req.codex = true;
+      req.rolloutBytes = proof.size;
     }
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
@@ -1032,49 +1033,97 @@ var cb = {
     };
     try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
   },
-  // Codex Stop may omit background_tasks. Account for helpers this lead spawned and has not closed.
-  rolloutHelpers: function (lines) {
-    var calls = Object.create(null), open = Object.create(null);
-    var parse = function (s) { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
-    var spawnName = cb.c('idle_sweep.codex_spawn_call'), closeName = cb.c('idle_sweep.codex_close_call');
-    (lines || []).forEach(function (line) {
-      if (!line || line.indexOf('function_call') < 0) return;
-      var row = parse(line), item = row.payload;
-      if (row.type !== 'response_item' || !item || !item.call_id) return;
-      if (item.type === 'function_call') {
-        var name = String(item.name || '').split('.').pop();
-        if (name === spawnName || name === closeName) calls[item.call_id] = item;
-      } else if (item.type === 'function_call_output' && calls[item.call_id]) {
-        var call = calls[item.call_id], out = parse(item.output);
-        if (out.error || out.success === false) return;
-        if (call.name.split('.').pop() === spawnName) {
-          if (typeof out.agent_id === 'string' && ah.re.test(cb.c('idle_sweep.re_codex_id'), 'i', out.agent_id)) open[out.agent_id] = true;
-        } else if (Object.keys(out).length) {
-          var args = parse(call.arguments), ids = args[cb.c('idle_sweep.codex_arg_list_key')];
-          cb.c('idle_sweep.codex_arg_keys').forEach(function (key) { delete open[args[key]]; });
-          if (Array.isArray(ids)) ids.forEach(function (id) { delete open[id]; });
-        }
+  // The task_name reply is not a thread id. Only lifecycle rows prove a helper has stopped.
+  rolloutHelpers: function (rows, c, r) {
+    var open = Object.create(null), pending = Object.create(null), starts = 0, spawns = 0, known = true;
+    rows.forEach(function (row) {
+      var p = row[c.payload], kind = p[c.ptype];
+      if (row[c.type_key] === c.item && kind === c.call && p[c.name] === r.spawn) {
+        spawns++;
+        pending[p[r.call_id]] = true;
       }
+      if (kind === r.output && pending[p[r.call_id]]) {
+        delete pending[p[r.call_id]];
+        try { if (!JSON.parse(p[r.result])[r.task]) known = false; } catch (e) { known = false; }
+      }
+      if (kind !== r.completed) return;
+      var item = p[r.item];
+      if (!item || !item[c.type_key]) { known = false; return; }
+      if (item[c.type_key] !== r.activity) {
+        if (item[c.type_key] !== r.change && item[c.type_key] !== r.command && r.harmless.indexOf(item[c.type_key]) < 0) known = false;
+        return;
+      }
+      var id = item[r.thread], action = item[r.kind];
+      if (typeof id !== 'string' || !id) { known = false; return; }
+      if (action === r.start) {
+        starts++;
+        open[id] = { id: id, description: item[r.path] };
+      } else if (action === r.end) delete open[id];
+      else if (action !== r.interaction) known = false;
     });
-    return Object.keys(open).map(function (id) { return { id: id }; });
+    return { tasks: Object.keys(open).map(function (id) { return open[id]; }), known: known && spawns <= starts && !Object.keys(pending).length, spawns: spawns, starts: starts };
   },
-  // Translate rollout calls to the same project-write test as Claude. Outputs and billing rows are not edits.
-  rolloutUses: function (item, cx) {
-    if (!item || (item.type !== 'function_call' && item.type !== 'custom_tool_call' && item.type !== 'local_shell_call')) return [];
-    var args = item.arguments || item.action || {};
-    if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
-    if (!args || typeof args !== 'object') args = {};
-    if (item.name === cb.c('ctxbudget.fresh_block_write_tools').patch) {
-      var patch = applyPatch.parse(item.input || args.input || args.patch);
-      if (!patch.ok || !cx.cwd) return null;
-      return applyPatch.targetPaths(patch.files, cx.cwd).map(function (path) { return { name: 'Write', input: { file_path: path } }; });
+  // Completed activities, not the number of outer JavaScript calls, identify writes.
+  rolloutUses: function (p, cx, c, r) {
+    var kind = p[c.ptype], item = p[r.item], cmd, cwd = cx.cwd;
+    if (kind === r.completed) {
+      if (!item) return null;
+      var type = item[c.type_key];
+      if (type === r.change) {
+        var changes = item[r.changes];
+        if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) return null;
+        var files = Object.keys(changes);
+        for (var i = 0, count = files.length; i < count; i++) {
+          var change = changes[files[i]];
+          if (!change || !files[i] || typeof change !== 'object') return null;
+          if (change[r.moved]) files.push(change[r.moved]);
+        }
+        if (files.some(function (f) { return typeof f !== 'string' || !f; })) return null;
+        return files.map(function (f) { return { name: 'Write', input: { file_path: f } }; });
+      }
+      if (type !== r.command) return type === r.activity || r.harmless.indexOf(type) >= 0 ? [] : null;
+      var argv = item[r.argv];
+      if (!Array.isArray(argv) || argv.length !== 3 || r.shell_flags.indexOf(argv[1]) < 0) return null;
+      cmd = argv[2];
+      cwd = item[r.cwd] || cwd;
+    } else {
+      if (kind !== c.call && kind !== r.custom && kind !== r.local_shell) return [];
+      var args = p[c.args] || p[r.action] || {};
+      if (typeof args === 'string') { try { args = JSON.parse(args); } catch (e) { args = {}; } }
+      if (!args || typeof args !== 'object') args = {};
+      if (p[c.name] === cb.c('ctxbudget.fresh_block_write_tools').patch) {
+        var patch = applyPatch.parse(p[r.input] || args[r.input] || args[r.patch]);
+        if (!patch.ok || !cwd) return null;
+        return applyPatch.targetPaths(patch.files, cwd).map(function (path) { return { name: 'Write', input: { file_path: path } }; });
+      }
+      if (p[c.name] === r.wrapper) return [];
+      if (kind !== r.local_shell && cb.c('agent_nudge.codex_tools')[p[c.name]] !== 'Bash') return kind === r.custom ? null : [];
+      cmd = args[r.cmd] || args[r.argv];
+      if (Array.isArray(cmd)) cmd = cmd[cmd.length - 1];
     }
-    if (item.type !== 'local_shell_call' && cb.c('agent_nudge.codex_tools')[item.name] !== 'Bash') return [];
-    var cmd = args.cmd || args.command;
-    if (Array.isArray(cmd)) cmd = cmd[cmd.length - 1];
-    return typeof cmd === 'string' ? [{ name: 'Bash', input: { command: cmd } }] : null;
+    return typeof cmd === 'string' && cmd.trim() ? [{ name: 'Bash', input: { command: cmd }, cwd: cwd }] : null;
+  },
+  // Read from the beginning. A tail without its start cannot rule out a still running helper.
+  rolloutProof: function (p, mtime) {
+    var path = p.transcript_path, size = ah.fs.size(path), c = cb.c('agent_nudge.codex_turn'), r = cb.c('agent_nudge.rollout');
+    var lines = size && size <= cb.n('script.tail_max_bytes') ? ah.fs.tailLines(path, size, false) : null;
+    if (!lines || !lines.length || size !== ah.fs.size(path)) return null;
+    var rows = [];
+    try {
+      for (var i = 0; i < lines.length; i++) {
+        if (!lines[i]) continue;
+        var row = JSON.parse(lines[i]);
+        if (!row || !row[c.payload] || !row[c.type_key]) return null;
+        if (row[c.type_key] === r.event || row[c.type_key] === c.item) rows.push(row);
+      }
+    } catch (e) { return null; }
+    var helpers = cb.rolloutHelpers(rows, c, r);
+    if (!helpers.known) return null;
+    var cwd = cb.cwdOf(p), fresh = cb.isFresh(lines, mtime, cwd && (ah.fs.realpath(cwd) || cwd));
+    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, size: size };
   },
   freshScan: function (lines, mtime, cx) {
+    var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;
     var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
     for (var i = 0; i < (lines || []).length; i++) {
       var line = lines[i];
@@ -1084,9 +1133,10 @@ var cb = {
       if (r.invalid) continue;
       var e = r.v;
       if (!e || typeof e !== 'object') continue;
-      var rollout = e.type === 'response_item' && !!e.payload;
+      var p = e[c.payload], event = e[c.type_key] === proto.event, kind = p && p[c.ptype];
+      var rollout = !!p && (e[c.type_key] === c.item || (event && kind === proto.completed));
       if (!rollout && (!e.message || typeof e.message !== 'object')) {
-        if (e.type === 'event_msg' && e.payload && e.payload.type === 'token_count') recognized = true;
+        if (event && kind === proto.count) recognized = true;
         continue;
       }
       recognized = true;
@@ -1095,14 +1145,28 @@ var cb = {
       if (ts === undefined) { cb.unsure('fresh_timestamp'); return null; }
       if (rollout && !isFinite(ts)) return null;
       if (!isFinite(ts)) continue;
-      var uses = rollout ? cb.rolloutUses(e.payload, cx) : [];
+      if (rollout) {
+        codex = true;
+        if (ts <= mtime) continue;
+        if ((kind === proto.custom || kind === c.call) && p[c.name] === proto.wrapper) {
+          if (!p[proto.call_id]) return null;
+          wrappers[p[proto.call_id]] = true;
+        } else if (kind === proto.custom_output && wrappers[p[proto.call_id]]) return null;
+      }
+      var uses = rollout ? cb.rolloutUses(p, cx, c, proto) : [];
+      if (rollout && uses && uses.length) {
+        var pending = Object.keys(wrappers);
+        if (pending.length === 1) delete wrappers[pending[0]];
+      }
       if (uses === null) { if (ts > mtime) return null; continue; }
       if (!rollout) cb.toolUses(e, uses);
       for (var u = 0; u < uses.length; u++) {
-        if ((byFiles ? wd.countedFiles(uses[u], cx) : wd.counted(uses[u], cx)) && ts > last) last = ts;
+        var context = uses[u].cwd ? Object.assign({}, cx, { cwd: uses[u].cwd }) : cx;
+        if ((byFiles ? wd.countedFiles(uses[u], context) : wd.counted(uses[u], context)) && ts > last) last = ts;
       }
     }
-    return recognized ? last <= mtime + cb.n('ctxbudget.ah_freshness_grace_ms') : null;
+    if (Object.keys(wrappers).length) return null;
+    return recognized ? last <= mtime + (codex ? 0 : cb.n('ctxbudget.ah_freshness_grace_ms')) : null;
   },
   extractSection: function (t, heading) {
     var escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

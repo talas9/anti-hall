@@ -155,7 +155,7 @@ function fpReport(p, tag, at) {
 // (except its own handover) and the shell only saves work (ctxbudget.fresh_block_late_shell).
 function fpAllowed(p, late) {
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
-  if (cb.codexPayload(p) && tool.split('.').pop() === cb.c('idle_sweep.codex_close_call')) return true;
+  if (cb.codexPayload(p) && tool.split('.').pop() === cb.c('agent_nudge.rollout').interrupt) return true;
   var reads = cb.c('ctxbudget.fresh_block_read_tools').indexOf(tool) >= 0;
   if ((reads && !late) || cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0) return true;
   var wt = cb.c('ctxbudget.fresh_block_write_tools');
@@ -165,8 +165,19 @@ function fpAllowed(p, late) {
     return typeof path === 'string' && path !== '' && ah.re.test(own, '', path) && !ah.re.test(cb.c('ctxbudget.fresh_block_path_bad_re'), '', path);
   };
   if (reads || wt.claude.indexOf(tool) >= 0) return under(ti.file_path);
-  if (tool === wt.patch) {
-    var cwd = fpStr(p.cwd), parsed = applyPatch.parse(ti.command);
+  var protocol = cb.c('agent_nudge.rollout'), wrapped = cb.codexPayload(p) && tool.split('.').pop() === protocol.wrapper;
+  if (tool === wt.patch || wrapped) {
+    var patch = ti.command || (cb.codexPayload(p) && (ti[protocol.input] || ti[protocol.patch] || (typeof p.tool_input === 'string' ? p.tool_input : '')));
+    if (wrapped) {
+      var match = new RegExp(cb.c('ctxbudget.codex_patch_wrapper')).exec(patch);
+      if (match) {
+        if (match[1][0] === '`') {
+          if (match[1].indexOf('${') >= 0) return false;
+          patch = match[1].slice(1, -1);
+        } else { try { patch = JSON.parse(match[1]); } catch (e) { return false; } }
+      } else if (typeof patch !== 'string' || patch.trim().indexOf('*** Begin Patch') !== 0) return false;
+    }
+    var cwd = fpStr(p.cwd), parsed = applyPatch.parse(patch);
     if (!parsed.ok || cwd.charAt(0) !== '/') return false;
     var paths = applyPatch.targetPaths(parsed.files, cwd);
     return paths.length > 0 && paths.every(under);
@@ -313,7 +324,7 @@ function decide(p, opts, event) {
   // Codex may discard advisory text. Deliver a lead's first order as a refusal before it does more work.
   var refuse = fire && cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true;
   if (refuse && (!cb.canClear(p) || !ah.settings.bool('ctxbudget.set_ah_pretool_block'))) return fpBlock(p, cfg, tag, latch);
-  if (!fire) return 'allow';
+  if (!fire || (refuse && fpAllowed(p, cb.past(result, fr.cfg, 'clearTokens')))) return 'allow';
   // parallel calls of one batch read the same latch: one claim (created only when absent) lets exactly one of them fire
   if (!fpClaim(tag, last)) return 'allow';
   var hp = cb.orderPath(p);
