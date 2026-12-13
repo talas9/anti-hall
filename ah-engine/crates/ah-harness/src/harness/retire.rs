@@ -214,6 +214,23 @@ pub fn hidden_edits(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<Vec
 
 /// The checkouts a close of this home removed (its audit markers), whether or not a newer checkout uses the same folder now.
 pub fn closed_checkouts(home: &Path) -> Vec<PathBuf> {
+    retirement_markers(home).into_iter().filter_map(|v| v["evidence"]["path"].as_str().map(PathBuf::from)).collect()
+}
+
+/// Successful retirements retain the exact checkout instance and completion time for worker reconciliation.
+pub fn removed_instances(home: &Path) -> Vec<(String, String, u64)> {
+    retirement_markers(home)
+        .into_iter()
+        .filter_map(|v| {
+            if v["state"].as_str() != Some(defaults::text("harness.retire_removed")) {
+                return None;
+            }
+            Some((v["evidence"]["identity"].as_str()?.to_string(), v["evidence"]["path"].as_str()?.to_string(), v["at"].as_u64()?))
+        })
+        .collect()
+}
+
+fn retirement_markers(home: &Path) -> Vec<Value> {
     let env = EnvMap::from([(crate::bootstrap::HOME_ENV.to_string(), home.display().to_string())]);
     let reg = super::load::current_readonly();
     let dirs = reg.harnesses.iter().flat_map(|h| h.file.ops.values()).filter_map(|o| o.retire.as_ref()).filter_map(|r| detect::expand(&env, &r.marker_dir));
@@ -221,7 +238,6 @@ pub fn closed_checkouts(home: &Path) -> Vec<PathBuf> {
         .flat_map(|rd| rd.flatten())
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
         .filter_map(|t| serde_json::from_str::<Value>(t.lines().last()?).ok())
-        .filter_map(|v| v["evidence"]["path"].as_str().map(PathBuf::from))
         .collect()
 }
 

@@ -18,7 +18,7 @@ value = { section = "guards", key = "workspaceNoReuse", env = "ANTIHALL_WORKSPAC
 
 [workspace_reuse.send_sets]
 doc = "Word sets that make a Bash command plausibly a send to a workspace: a command holding every word of one set (ASCII case-insensitive, at word boundaries) is read for its target. Kept apart from devswarm_gates.send_forms, which the reply tracker owns. Hosts: the mesh and devswarm CLIs, and the Orca orchestration (send, dispatch, worker-start), agent (send, launch) and terminal send verbs."
-value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"], ["orchestration", "worker-start"], ["agent", "send"], ["agent", "launch"], ["terminal", "send"]]
+value = [["mesh", "send"], ["devswarm", "send"], ["orchestration", "send"], ["orchestration", "dispatch"], ["orchestration", "worker-start"], ["agent", "send"], ["agents", "send"], ["agent", "launch"], ["terminal", "send"]]
 
 [workspace_reuse.script_ext_re]
 doc = "Pattern for the script extension dropped from the base name of a command word before it is compared with the send sets (a word ending in the extension is read without it)."
@@ -30,7 +30,7 @@ value = ["--to", "--worktree", "--terminal", "--id"]
 
 [workspace_reuse.positional_sets]
 doc = "Send verbs that name their target as the first positional word after the last word of the set (`agent send <id> <text>`); the target flags are read as well."
-value = [["agent", "send"]]
+value = [["agent", "send"], ["agents", "send"]]
 
 [workspace_reuse.value_flags]
 doc = "Flags of those verbs that take a value, so the value is not read as the positional id or text."

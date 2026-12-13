@@ -31,7 +31,7 @@ impl FakeRuntime {
     pub fn start(chat: &str, native: &str, calls: &Path, mode: &Path) -> FakeRuntime {
         static N: AtomicU32 = AtomicU32::new(0);
         // a short path: a unix socket path holds about 100 bytes
-        let dir = PathBuf::from(format!("/tmp/ah-rt-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let dir = crate::testtmp::path(format!("ah-rt-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let (socket, store) = (dir.join("s"), dir.join("agent-session-domain.db"));

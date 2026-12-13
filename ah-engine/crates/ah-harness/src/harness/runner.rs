@@ -160,13 +160,18 @@ impl System {
         let stdin = if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
         cmd.args(&spec.args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(env) = env {
-            cmd.env_clear().envs(env.iter().filter(|(k, _)| !spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))));
+            cmd.env_clear().envs(env.iter().filter(|(k, _)| {
+                crate::defaults::shipped("request_env.peer_pid_key").as_str() != Some(k.as_str()) && !spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))
+            }));
         } else if !spec.scrub_env.is_empty() {
             for (k, _) in std::env::vars_os() {
                 if k.to_str().is_some_and(|k| spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))) {
                     cmd.env_remove(&k);
                 }
             }
+        }
+        if let Some(peer_key) = crate::defaults::shipped("request_env.peer_pid_key").as_str() {
+            cmd.env_remove(peer_key);
         }
         if let Some(c) = &spec.cwd {
             cmd.current_dir(c);

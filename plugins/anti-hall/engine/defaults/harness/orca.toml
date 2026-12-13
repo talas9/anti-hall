@@ -8,7 +8,7 @@
 #   - no priority field;
 #   - no safety class, automatic reach or deny-list here (those live in engine harness_ops.toml, §2.2);
 #   - target = "{id}" is required on targeted ops;
-#   - msg.ack and terminal.* are deferred;
+#   - msg.ack is deferred; terminal.* serves Code Mode workers only (T-325, engine/defaults/cm_workers.toml);
 #   - held = an ok outcome plus a parse warning.
 
 mailbox_identity = ["terminal_handle", "session_id"]
@@ -201,6 +201,43 @@ argv = ["status", "--json"]
 timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.app" }
 
+# --- Code Mode workers (T-325). Verbs and flags from `orca agent-context --json` 1.4.299, proven live 2026-12-12. ---
+[ops."host.status"]
+argv = ["status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result" }
+
+[ops."terminal.create"]
+target = "{id}"
+argv = ["terminal", "create", "--worktree", "{id}", "--title", "{title}", "--command", "{command}", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
+
+[ops."terminal.send"]
+target = "{id}"
+argv = ["terminal", "send", "--terminal", "{id}", "--text", "{text}", "--enter", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.send" }
+
+[ops."terminal.wait"]
+target = "{id}"
+argv = ["terminal", "wait", "--terminal", "{id}", "--for", "tui-idle", "--timeout-ms", "{timeout_ms}", "--json"]
+wait = { arg = "timeout_ms", unit_ms = 1 }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.wait" }
+
+[ops."terminal.read"]
+target = "{id}"
+argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
+timeout_ms = 10000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
+
+# owner_destructive (harness_ops.toml): the host guard says closing a terminal needs the owner.
+[ops."terminal.close"]
+target = "{id}"
+argv = ["terminal", "close", "--terminal", "{id}", "--json"]
+timeout_ms = 30000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
+
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
@@ -312,7 +349,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."msg.inbox"]
 target = "{mailbox}"
 argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled" } }
 
 [ops."msg.peek"]
 target = "{mailbox}"
@@ -343,7 +380,7 @@ argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--ty
 body_via = "stdin"
 timeout_ms = 15000
 # Orca supports replay by --retry-request; the adapter does not retry sends.
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result", map = { message_id = "messageId" }, warnings = "result.warnings[]|warnings[]", held_when_warning = "recipient_delivery_held" }
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
 

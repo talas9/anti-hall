@@ -166,6 +166,7 @@ labelled with how it was measured in the README of `ah-engine/`.
   reconciliation notice is emitted. `guards.taskWindowSize` is therefore a window target, and the native list may
   exceed it while tasks are protected or projection fails. Claude/OMC enforce this through task hooks.
   Codex/OMX follow the same ownership and preservation rules in the manual task plan and store.
+- **Code Mode worker role.** `cm-worker-role` (SessionStart, Claude and Codex) gives a worker started by `ah-engine agents spawn --code-mode` its instructions; other sessions hear nothing from it.
 - **DevSwarm role ports.** `devswarm-child-role` (SessionStart) and `devswarm-parent-gate` (Stop) share
   `checks/devswarm_role`. The Stop gate is a guard, so it is never weaker than Node (D74): the engine allows only where
   the Node hook exits silently before reading any mailbox (switch off, user skip, supervisor inactive, a child

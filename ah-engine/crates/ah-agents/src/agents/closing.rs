@@ -201,6 +201,7 @@ fn orders(env: &Env, vars: &EnvMap, h: &Harness, policy: &Retire) -> Vec<Value> 
 /// `ah-engine workspace orders [--json]`.
 pub fn run_cmd(json_out: bool) -> i32 {
     let Some(env) = Env::current() else { return 1 };
+    reconcile_workers(&env.home);
     let vars: EnvMap = ah_core::envsnap::process_vars().collect();
     let done: Vec<Value> = hosts(&vars).iter().flat_map(|(h, policy)| orders(&env, &vars, h, policy)).collect();
     if json_out {
@@ -209,6 +210,22 @@ pub fn run_cmd(json_out: bool) -> i32 {
         done.iter().for_each(|r| println!("{r}"));
     }
     0
+}
+
+/// A confirmed retirement of this exact instance closes its retained worker record.
+pub(crate) fn reconcile_workers(home: &Path) {
+    let removed = retire::removed_instances(home);
+    for old in crate::meshw::cm::read_all(home) {
+        let Some(_lock) = crate::meshw::cm::lock(home, &old.id) else { continue };
+        let Some(mut rec) = crate::meshw::cm::read(home, &old.id) else { continue };
+        if rec.state != defaults::text("cm.state_closed")
+            && matches!(Path::new(&rec.cwd).try_exists(), Ok(false))
+            && removed.iter().any(|(identity, path, at)| load::sha256_hex(identity.as_bytes()) == rec.id && path == &rec.cwd && *at >= rec.created)
+        {
+            rec.state = defaults::text("cm.state_closed").to_string();
+            crate::discard::harmless(crate::meshw::cm::update(home, &rec)); // keep: a failed reconciliation retains capacity and refuses delivery
+        }
+    }
 }
 
 #[cfg(test)]
@@ -220,7 +237,14 @@ mod tests {
     fn silent_running_agent_protects_checkout_until_finished() {
         crate::defaults::init().unwrap();
         let mut st = State::default();
-        let agent = crate::agents::Agent { cwd: "/work/sub".into(), kind: "subagent".into(), id: "task".into(), running: true, last_output_ms: 1, ..Default::default() };
+        let agent = crate::agents::Agent {
+            cwd: "/work/sub".into(),
+            kind: "subagent".into(),
+            id: "task".into(),
+            running: true,
+            last_output_ms: 1,
+            ..Default::default()
+        };
         st.agents.insert(agent.id.clone(), agent);
         assert_eq!(working_in(&st, "/work").as_deref(), Some("subagent task"));
         st.agents.values_mut().next().unwrap().finished = true;
@@ -234,7 +258,15 @@ mod tests {
         let run = |edit: &dyn Fn(&mut crate::agents::Agent)| {
             let mut st = State::default();
             // quiet past codex_running_ms and codex_done_after_ms: general liveness already calls it finished
-            let mut a = crate::agents::Agent { cwd: "/work/sub".into(), kind: "codex".into(), id: "run".into(), finished: true, running: false, last_output_ms: 1, ..Default::default() };
+            let mut a = crate::agents::Agent {
+                cwd: "/work/sub".into(),
+                kind: "codex".into(),
+                id: "run".into(),
+                finished: true,
+                running: false,
+                last_output_ms: 1,
+                ..Default::default()
+            };
             edit(&mut a);
             st.agents.insert(a.id.clone(), a);
             working_in(&st, "/work")

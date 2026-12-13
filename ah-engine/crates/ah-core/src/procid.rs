@@ -653,6 +653,73 @@ fn verify_then_kill(pid: u32, sig: libc::c_int, verify: impl FnOnce() -> bool) -
     verify() && unsafe { libc::kill(pid as libc::pid_t, sig) } == 0
 }
 
+/// A restrictive Code Mode marker found on a live agent ancestor. It grants no identity or owner rights.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CmWorkerOrigin {
+    /// The verified ancestor process generation.
+    pub generation: (u32, u64),
+    /// The marker the ancestor was launched with; callers validate it before any path or identity use.
+    pub id: String,
+    /// The session argument carried by that same agent generation, when readable.
+    pub session: Option<String>,
+}
+
+/// Find an ancestor Code Mode marker independently of cwd, child environment, record TTL or engine restart.
+/// Isolated tests never inspect real process ancestry.
+pub fn cm_worker_origin_from(pid: u32) -> Option<CmWorkerOrigin> {
+    if crate::testkit::isolated() || !crate::defaults::has("cm.env_worker") {
+        return None;
+    }
+    cm_worker_origin_with(
+        pid,
+        &bsd,
+        &|parent| {
+            let mut evidence = probe(parent)?;
+            if is_agent_process(&evidence) {
+                // probe only retains the executable and script names. The UUID is a later CLI argument.
+                evidence.argv = launch(parent, &[]).map(|l| l.argv).unwrap_or_default();
+            }
+            Some(evidence)
+        },
+        &spawn_env,
+    )
+}
+
+fn cm_worker_origin_with(
+    pid: u32,
+    hop: &dyn Fn(u32) -> Option<Hop>,
+    inspect: &dyn Fn(u32) -> Option<Probe>,
+    env: &dyn Fn(u32, &str) -> Option<String>,
+) -> Option<CmWorkerOrigin> {
+    let mut child = hop(pid)?;
+    let depth = crate::defaults::shipped("mesh_identity.agent_ancestor_depth").as_integer()?.max(0) as u64;
+    let marker = crate::defaults::shipped("cm.env_worker").as_str()?;
+    let flag = crate::defaults::shipped("cm.session_flag").as_str()?;
+    for _ in 0..depth {
+        let parent = child.ppid;
+        if parent <= 1 {
+            return None;
+        }
+        let before = hop(parent)?;
+        if before.start > child.start {
+            return None;
+        }
+        let seen = inspect(parent)?;
+        let worker = env(parent, marker).filter(|v| !v.is_empty());
+        if hop(parent)?.start != before.start {
+            return None;
+        }
+        if is_agent_process(&seen)
+            && let Some(id) = worker
+        {
+            let session = seen.argv.windows(2).find(|pair| pair[0] == flag).map(|pair| pair[1].clone());
+            return Some(CmWorkerOrigin { generation: (parent, before.start), id, session });
+        }
+        child = before;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1044,5 +1111,46 @@ mod tests {
             Some((1000 + depth, u64::from(5000 - 1000 - depth))),
             "the last hop within the limit"
         );
+    }
+}
+
+#[cfg(test)]
+mod cm_origin_tests {
+    use super::*;
+
+    #[test]
+    fn worker_origin_survives_a_child_environment_change_and_binds_generation() {
+        crate::defaults::init().unwrap();
+        let hop = |pid| match pid {
+            300 => Some(Hop { ppid: 200, start: 300 }),
+            200 => Some(Hop { ppid: 100, start: 200 }),
+            100 => Some(Hop { ppid: 1, start: 100 }),
+            _ => None,
+        };
+        let probe = |pid| {
+            Some(Probe {
+                path: Some(if pid == 100 { "/Users/u/.local/share/claude/versions/2.1.335" } else { "/bin/sh" }.into()),
+                argv: if pid == 100 { vec!["claude".into(), "--session-id".into(), "original-session".into()] } else { vec!["sh".into()] },
+                ..Probe::default()
+            })
+        };
+        let env = |pid, _: &str| (pid == 100).then(|| "worker-marker".to_string());
+        let origin = cm_worker_origin_with(300, &hop, &probe, &env).unwrap();
+        assert_eq!(origin.generation, (100, 100));
+        assert_eq!(origin.id, "worker-marker");
+        assert_eq!(origin.session.as_deref(), Some("original-session"));
+        assert!(cm_worker_origin_with(300, &hop, &probe, &|_, _| None).is_none());
+        let calls = std::cell::Cell::new(0);
+        let reused = |pid| {
+            let mut h = hop(pid)?;
+            if pid == 100 {
+                calls.set(calls.get() + 1);
+                if calls.get() > 1 {
+                    h.start += 1;
+                }
+            }
+            Some(h)
+        };
+        assert!(cm_worker_origin_with(300, &reused, &probe, &env).is_none());
     }
 }

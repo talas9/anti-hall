@@ -1067,6 +1067,34 @@ fn normalized_pull_raw_for(h: Option<&crate::harness::Harness>, raw: &str) -> Op
     serde_json::to_string(&parsed.rows).ok()
 }
 
+/// An Orca handoff mirrors one existing mesh order. Never advance the reader's cursor here:
+/// an earlier order may still be unread. Count exact mirrors as recovered even on WAL replay.
+fn without_order_copies(p: &Plan, normalized: &str) -> (String, usize) {
+    let mut rows = match serde_json::from_str::<Vec<serde_json::Value>>(normalized) {
+        Ok(rows) => rows,
+        Err(_) => return (normalized.to_owned(), 0),
+    };
+    let before = rows.len();
+    rows.retain(|m| {
+        let Some((label, body)) = m["body"].as_str().and_then(|s| s.split_once('\n')) else { return true };
+        let Some(seq) =
+            label.strip_prefix(defaults::shipped("cm.order_prefix").as_str().unwrap_or_default()).and_then(|s| s.parse::<i64>().ok()).filter(|n| *n > 0)
+        else {
+            return true;
+        };
+        let mut duplicate = false;
+        let read = p.feed_store().reader().for_each_message_after_seq(&p.id, seq - 1, |row| {
+            duplicate = row["storeSeq"].as_i64() == Some(seq) && row["recipient"] == p.id && row["body"] == body;
+            false
+        });
+        read.is_err() || !duplicate
+    });
+    match serde_json::to_string(&rows) {
+        Ok(filtered) => (filtered, before - rows.len()),
+        Err(_) => (normalized.to_owned(), 0),
+    }
+}
+
 /// What ingesting `raws` in order (the open batches, then the new one) would make of the LAST one: its imported and duplicate
 /// counts and the number of messages it parsed, without writing.
 #[cfg(test)]
@@ -1105,9 +1133,11 @@ pub(crate) fn preview_batches(p: &Plan, batches: &[(&str, Option<&str>)]) -> Res
                 }
             }
         };
+        let (normalized, copies) = normalized.map(|n| without_order_copies(p, &n)).unzip();
+        let copies = copies.unwrap_or_default();
         let batch = import::parse_batch(normalized.as_deref().unwrap_or(raw));
         let (_, imported, duplicate) = batch_lines(p, &batch, normalized.is_some(), &mut seen);
-        last = (imported, duplicate, batch.messages.len());
+        last = (imported, duplicate + copies, batch.messages.len() + copies);
     }
     Ok(last)
 }
@@ -1123,7 +1153,9 @@ fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Inges
 }
 
 fn ingest_normalized_raw(inv: &Inv, p: &Plan, raw: &str, normalized: Option<&str>, at: &dyn Fn(&str)) -> Result<Ingested, String> {
-    let payload = normalized.unwrap_or(raw);
+    let (filtered, copies) = normalized.map(|n| without_order_copies(p, n)).unzip();
+    let copies = copies.unwrap_or_default();
+    let payload = filtered.as_deref().unwrap_or(raw);
     let batch = import::parse_batch(payload);
     let mut seen = inbox_hashes(&p.inbox).inspect_err(|why| {
         crate::metrics::bump("mesh_descriptor_read_skipped", &[("site", defaults::text("mesh_write.site_pull_inbox")), ("reason", why.as_str())]);
@@ -1154,7 +1186,7 @@ fn ingest_normalized_raw(inv: &Inv, p: &Plan, raw: &str, normalized: Option<&str
     {
         crate::meshw::log_summary_failure(defaults::text("mesh_write.verb_inbox"), &why);
     }
-    Ok(Ingested { imported, duplicate, parsed: batch.messages.len(), wake: wake_messages(inv, p, &batch, normalized.is_some()) })
+    Ok(Ingested { imported, duplicate: duplicate + copies, parsed: batch.messages.len() + copies, wake: wake_messages(inv, p, &batch, normalized.is_some()) })
 }
 
 /// The ensure's writes (cache, descriptor, pre-created files, registry row, declared reader, summary), the caller holding the
@@ -1789,6 +1821,33 @@ mod tests {
                 assert_eq!(preview(&p, &[&raw]), (0, 1, 1));
             }
         }
+    }
+
+    #[test]
+    fn worker_handoff_is_a_duplicate_only_for_the_matching_mesh_order() {
+        if !crate::harness_fixture::activate_orca() {
+            return;
+        }
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("order", "orca", "#!/bin/sh\necho '{\"ok\":true,\"result\":{\"messages\":[]}}'\n");
+        inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "term_order".into());
+        let p = message_plan(&inv).finish(&inv, 0, false).unwrap();
+        write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+        let row = crate::meshw::store::mesh_message_row(Some("parent"), Some(&p.id), false, "order", inv.now, "normal", "original", false, None);
+        p.store.append_mesh_row(&row).unwrap();
+        let seq = p.store.reader().max_seq_of(&p.id).unwrap().unwrap();
+        let raw = serde_json::json!({"ok":true,"result":{"messages":[
+            {"id":"a","type":"handoff","body":format!("anti-hall mesh #{seq}\norder")},
+            {"id":"b","type":"handoff","body":format!("anti-hall mesh #{seq}\ndifferent")}
+        ]}})
+        .to_string();
+        assert_eq!(preview(&p, &[&raw]), (1, 1, 2));
+        let first = ingest_raw(&inv, &p, &raw, &|_| {}).unwrap();
+        assert_eq!((first.imported, first.duplicate), (1, 1));
+        let replay = ingest_raw(&inv, &p, &raw, &|_| {}).unwrap();
+        assert_eq!((replay.imported, replay.duplicate), (0, 2));
+        assert_eq!(std::fs::read_to_string(&p.inbox).unwrap().lines().count(), 1);
+        assert_eq!(p.store.reader().message_count(&p.id).unwrap(), 2);
     }
 
     #[test]

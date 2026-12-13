@@ -71,6 +71,7 @@ impl World {
         let env = [
             ("PATH", std::env::var("PATH").unwrap()),
             ("HOME", home.display().to_string()),
+            ("TMPDIR", dir.display().to_string()),
             ("AH_ENGINE_DIR", state.display().to_string()),
             ("AH_ENGINE_NOSPAWN", "1".into()),
             ("AH_ENGINE_PLUGIN_ROOT", plugin.display().to_string()),

@@ -39,12 +39,22 @@ fn params() -> nodelock::Params {
 }
 
 /// A held per-id lock; released by [`IdLock::release`].
-pub struct IdLock(nodelock::Held);
+pub struct IdLock(Option<nodelock::Held>);
 
 impl IdLock {
     /// Release it (only while the on-disk token is still ours).
-    pub fn release(self) {
-        self.0.release();
+    pub fn release(mut self) {
+        if let Some(held) = self.0.take() {
+            held.release();
+        }
+    }
+}
+
+impl Drop for IdLock {
+    fn drop(&mut self) {
+        if let Some(held) = self.0.take() {
+            held.release();
+        }
     }
 }
 
@@ -56,7 +66,7 @@ pub fn acquire(home: &Path, id: &str) -> Option<IdLock> {
         if is_safe_id(id)
             && let Some(h) = nodelock::acquire(&lock_path(home, id).to_string_lossy(), params())
         {
-            return Some(IdLock(h));
+            return Some(IdLock(Some(h)));
         }
         if std::time::Instant::now() >= deadline {
             return None;

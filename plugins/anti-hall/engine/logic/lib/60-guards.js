@@ -808,9 +808,12 @@ var tk = {
   // reads ALL of them and merges, never the first that exists. `sid` must already be a safe id.
   storeDirs: function (home, sid) {
     var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), names = ah.cfg('taskstate.store_dir_names'), dirs = [];
-    if (named !== null) return [base + named];
+    // A recorded worker owns its session list. An inherited name or shared-list pointer can belong to the Primary.
+    var worker = ah.env.get(ah.cfg('cm.env_worker')) && cb.recordedWorker();
+    if (!worker && named !== null) return [base + named];
     for (var j = 0; j < names.length; j++) {
-      var d = tk.followPointer(base, base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) }));
+      var own = base + text.render(names[j], { sid: sid, sid8: sid.slice(0, 8) });
+      var d = worker ? own : tk.followPointer(base, own);
       if (dirs.indexOf(d) < 0) dirs.push(d);
     }
     return dirs;

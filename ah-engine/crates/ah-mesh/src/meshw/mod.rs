@@ -31,6 +31,7 @@ pub mod archiveverb;
 pub mod args;
 pub mod clog;
 pub mod cm;
+pub mod cm_proof;
 pub mod common;
 pub mod cursors;
 pub mod diagverbs;

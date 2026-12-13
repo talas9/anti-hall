@@ -121,7 +121,7 @@ impl Env {
             let file = edited.join("orca.toml");
             let adapter = std::fs::read_to_string(&file).unwrap();
             let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
-            std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", serde_json::json!(e.dir.join("orca"))))).unwrap();
+            std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", serde_json::json!(e.dir.join("tmp/orca"))))).unwrap();
             let reg = ah_engine::harness::load::load_from(&root, None);
             let orca = reg.get("orca").unwrap();
             assert!(orca.rejected.is_none(), "{:?}", orca.rejected);
@@ -145,6 +145,7 @@ impl Env {
         self.home().join(".anti-hall/auto-rotate")
     }
 
+    /// Keep the fake executable inside the child process's private TMPDIR for the host CLI guard.
     /// The fake Orca CLI; `main` (Some) also answers `worktree current` as the main worktree (true) or a linked child (false).
     fn fake_orca(&self, main: Option<bool>) {
         let current = match main {
@@ -154,12 +155,12 @@ impl Env {
             ),
             None => String::new(),
         };
-        let bin = self.dir.join("orca");
+        let bin = self.dir.join("tmp/orca");
         std::fs::write(
             &bin,
             format!(
                 r#"#!/bin/sh
-d=$(dirname "$0")
+d=$(dirname "$0")/..
 echo "$*" >> "$d/calls"
 case "$1 $2" in
   'agent list') echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
@@ -254,7 +255,7 @@ esac
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
             .env("ORCA_USER_DATA_PATH", &self.runtime.dir)
-            .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
+            .env("ORCA_CLI_COMMAND", self.dir.join("tmp/orca"))
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1819,7 +1820,7 @@ impl Env {
     }
 
     fn quiet_orca(&self, state: &str) {
-        let bin = self.dir.join("orca");
+        let bin = self.dir.join("tmp/orca");
         let text = std::fs::read_to_string(&bin).unwrap().replace("\"state\":\"done\"", &format!("\"state\":\"{state}\""));
         std::fs::write(bin, text).unwrap();
     }
@@ -2494,4 +2495,40 @@ fn orca_codex_unknown_helper_expires_to_compaction_and_one_notice() {
     assert!(notices.contains("codex_clear_stalled"), "{notices}");
     assert_eq!(notices.lines().count(), 1);
     assert!(e.sends().is_empty());
+}
+
+#[test]
+fn a_recorded_worker_ignores_only_monitors_when_requesting_clear() {
+    let e = Env::on("worker-monitor", Surface::OrcaChild);
+    let id = "a".repeat(64);
+    let dir = e.home().join(".anti-hall/cm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = serde_json::json!({"id": id,"handle":"term_w","state":"spawned","launch_stage":"ready","cwd":e.repo,"process":{"pid":123,"start":456}});
+    std::fs::write(dir.join(format!("{id}.json")), rec.to_string()).unwrap();
+    let done = serde_json::json!({"sessionId": SID, "cwd":e.repo, "handover":e.own_handover()});
+    std::fs::write(e.rot_dir().join(format!("done-{SID}.json")), done.to_string()).unwrap();
+    let map = e.dir.join("map.json");
+    let entries: serde_json::Map<String, serde_json::Value> =
+        ah_engine::dispatch::table::entries("claude", "Stop").into_iter().map(|x| (x.id, "true".into())).collect();
+    std::fs::write(&map, serde_json::json!({"Stop":entries}).to_string()).unwrap();
+    let request = e.rot_dir().join(format!("request-{id}.json"));
+    for (kind, allow) in [("shell", false), ("transcript", false), ("subagent", false), ("monitor", true)] {
+        let mut c = e.cmd(&["hook", "--event", "Stop", "--fallback-map", map.to_str().unwrap()], Break::TerminalSurface);
+        c.env("AH_CM_WORKER", &id).env("ORCA_TERMINAL_HANDLE", "term_w");
+        let tr = e.dir.join("tr.jsonl");
+        let mut payload = serde_json::json!({"session_id":SID,"hook_event_name":"Stop","cwd":e.repo,"transcript_path":tr});
+        if kind == "transcript" {
+            let ts = ah_engine::checks::agent_scan::iso_utc((now_ms() - 60_000) as f64);
+            let build = serde_json::json!({"type":"attachment","timestamp":ts,"attachment":{"type":"task_status","status":"running","taskId":"job-transcript","taskType":"local_bash","shell":{"kind":"bash"}}});
+            std::fs::write(&tr, format!("{build}\n{}", std::fs::read_to_string(&tr).unwrap())).unwrap();
+        } else {
+            payload["background_tasks"] = serde_json::json!([{"id":format!("job-{kind}"),"type":kind}]);
+        }
+        let (code, out, err) = e.run(c, &payload.to_string());
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(request.is_file(), allow, "{kind}: {out} {err}");
+        if matches!(kind, "shell" | "transcript") {
+            assert!(out.contains(&format!("job-{kind}")), "{out} {err}");
+        }
+    }
 }
