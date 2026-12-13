@@ -295,10 +295,6 @@ value = "{n} Code Mode workers are already live (cm.max_workers {max}); stop one
 doc = "The worker waits at the folder-trust prompt. {handle}."
 value = "waiting for trust: the owner must accept the folder-trust prompt in the worker's tab (terminal {handle})"
 
-[cm.msg_not_ready]
-doc = "The terminal did not become idle in time. {reason}."
-value = "started, but the terminal was not idle in time ({reason}); check the worker's tab"
-
 [cm.msg_no_banner]
 doc = "No Code Mode banner on the worker's screen."
 value = "Code Mode is unknown. No startup banner was found."

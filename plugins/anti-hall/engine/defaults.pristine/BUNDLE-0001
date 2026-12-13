@@ -2034,7 +2034,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	17123	8de333786cf7755e2dfc4b021bce97fbffe6c294effc08540111c38b641009c6
+cm_workers.toml	16951	c361932a97889c7746bf86215e8f8fd8ef443b995e4a6b6c0471009a99e48c56
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -2331,10 +2331,6 @@ value = "{n} Code Mode workers are already live (cm.max_workers {max}); stop one
 [cm.msg_waiting_trust]
 doc = "The worker waits at the folder-trust prompt. {handle}."
 value = "waiting for trust: the owner must accept the folder-trust prompt in the worker's tab (terminal {handle})"
-
-[cm.msg_not_ready]
-doc = "The terminal did not become idle in time. {reason}."
-value = "started, but the terminal was not idle in time ({reason}); check the worker's tab"
 
 [cm.msg_no_banner]
 doc = "No Code Mode banner on the worker's screen."

@@ -664,11 +664,11 @@ pub(super) fn reconcile_tick(env: &Env) {
     if !env.act || !cm::read_all(&env.home).iter().any(|r| r.state != defaults::text("cm.state_closed")) {
         return;
     }
-    static REFUSAL: std::sync::Once = std::sync::Once::new();
+    static REFUSAL: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     let mut ctx = match Ctx::current() {
         Ok(ctx) => ctx,
         Err((_, detail)) => {
-            REFUSAL.call_once(|| crate::health::log_event("cm", "reconcile_refused", &detail));
+            REFUSAL.get_or_init(|| crate::health::log_event("cm", "reconcile_refused", &detail));
             return;
         }
     };

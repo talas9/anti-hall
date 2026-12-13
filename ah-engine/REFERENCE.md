@@ -17473,7 +17473,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_no_terminal` | `worker {id} has no terminal recorded` |  |  | A worker record with no terminal. {id}. |
 | `cm.msg_not_a_worker` | `{id} is not a Code Mode worker this engine recorded` |  |  | An id that is not a live worker of this engine. {id}. |
 | `cm.msg_not_in_host` | `Code Mode workers need Orca: run this from a session inside Orca (the built-i...` |  |  | Refusal when the caller is not served by Orca. |
-| `cm.msg_not_ready` | `started, but the terminal was not idle in time ({reason}); check the worker's...` |  |  | The terminal did not become idle in time. {reason}. |
 | `cm.msg_record_claimed` | `{path} already belongs to another live worker` |  |  | Refusal of the record writer. {id}, {path}. |
 | `cm.msg_record_exists` | `worker {id} already has a record` |  |  | Refusal of the record writer. {id}, {path}. |
 | `cm.msg_record_missing` | `worker {id} has no record for {path}` |  |  | Refusal of the record writer. {id}, {path}. |

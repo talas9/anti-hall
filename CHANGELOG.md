@@ -13,8 +13,9 @@ Ships engine 0.3.60.
 ### Code Mode workers
 
 - `agents spawn --code-mode` starts a worker in its own Orca worktree. Tasks and stop requests travel by agent mail. Only a verified owner can close the terminal.
-- The engine verifies its installed plugin before launch. Worker handoffs wake idle terminals and stay pending until read. Workers use their own task lists. Idle chat wakes are restored.
-- Interrupted launches resume after restart. After a completed handover, the engine checks the worker's Claude profile and empty prompt, retries a busy terminal, and continues only in a new session.
+- Launch verifies the installed plugin, clears inherited Claude session variables and reports Code Mode as on, off or unknown. Interrupted launches resume after restart.
+- Handoffs wake idle workers and identify the same order by its mesh sequence. Workers use their own task lists. Idle chat wakes are restored.
+- After handover, automatic clear waits for background work to stop and checks the worker's Claude profile and live, empty prompt. It continues only in a new session and notifies the parent if rotation fails.
 
 ### Workspace closing, no reuse, agent mail
 
