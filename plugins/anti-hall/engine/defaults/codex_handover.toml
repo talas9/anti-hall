@@ -903,3 +903,32 @@ value = ["rawOutput", "reasoningSummary", "touchedFiles"]
 [agent_nudge.rollout]
 doc = "Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. An unknown activity cannot prove an idle lead."
 value = { event = "event_msg", completed = "item_completed", item = "item", activity = "SubAgentActivity", kind = "kind", start = "started", end = "completed", interaction = "interacted", thread = "agent_thread_id", path = "agent_path", change = "FileChange", changes = "changes", moved = "move_path", command = "CommandExecution", argv = "command", cwd = "cwd", shell_flags = ["-lc", "-c"], harmless = ["Reasoning", "CollabAgentToolCall", "AgentMessage", "UserMessage", "ContextCompaction", "ImageView", "Extension"], custom = "custom_tool_call", custom_output = "custom_tool_call_output", output = "function_call_output", call_id = "call_id", result = "output", timeout = "timed_out", input = "input", wrapper = "exec", interrupt = "interrupt_agent", spawn = "spawn_agent", task = "task_name", local_shell = "local_shell_call", action = "action", cmd = "cmd", patch = "patch", count = "token_count", source = "source", limits = "rate_limits", bucket = "limit_id", percent = "used_percent", resets = "resets_at", info = "info", window = "model_context_window", total = "total_tokens" }
+
+[agent_nudge.helper_turn]
+doc = "The lead supplies the helper IDs. Look up each UUIDv7 in the rollout's date tree, allowing for the local date either side of UTC. The tracker tail and stale limits also govern helper evidence."
+value = { interrupted = "interrupted", uuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$', tree = '/\d{4}/\d{2}/\d{2}$', offsets = [0, -1, 1], max_helpers = 128 }
+
+[ctxbudget.codex_inactive]
+doc = "Once per handover, name the helpers not counted because their turn history is missing or too old."
+value = "Codex helper rollout missing or inactive. Treating these helpers as stopped for clear — {ids}."
+
+[auto_rotate.codex_stall_ms]
+doc = "After this long without a clear, notify the Primary once and allow Codex to compact instead of repeatedly refusing the next request."
+value = 300000
+unit = "ms"
+
+[auto_rotate.codex_stall_prefix]
+doc = "Start of a Codex rotation that needs a bounded fallback."
+value = "codex-stall-"
+
+[auto_rotate.codex_told_prefix]
+doc = "One notification receipt per chat for its last stalled thread."
+value = "codex-told-"
+
+[auto_rotate.codex_stall_message]
+doc = "Notice for the project's Primary when a Codex handover cannot lead to a clear."
+value = "Codex chat {chat} in {cwd} has not cleared after its handover order. Check the helper turns and handover. Automatic compaction is now allowed."
+
+[auto_rotate.codex_stall_signal]
+doc = "Stable signal for a Codex clear that has reached its compaction fallback."
+value = "codex_clear_stalled"

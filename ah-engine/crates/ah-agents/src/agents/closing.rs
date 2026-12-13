@@ -137,6 +137,20 @@ impl Notifier for ToPrimary<'_> {
     }
 }
 
+/// Use the project's main checkout and the same Primary queue and wake feed as a close order.
+/// If that session cannot be resolved, keep a visible owner notice.
+pub fn notify_stalled(cwd: &str, message: &str) {
+    let Some(env) = Env::current() else { return };
+    let vars = ah_core::envsnap::process_vars().collect();
+    if let Some(common) = retire::project_of(&vars, &System::configured(), cwd)
+        && let Some(main) = Path::new(&common).parent().and_then(Path::to_str).filter(|p| Path::new(p).is_absolute())
+        && (ToPrimary { env: &env, main }).notify(message).is_ok()
+    {
+        return;
+    }
+    super::notify_coordinator(defaults::text("auto_rotate.codex_stall_signal"), message);
+}
+
 /// One pass over every project of `h`.
 fn orders(env: &Env, vars: &EnvMap, h: &Harness, policy: &Retire) -> Vec<Value> {
     let req = op::Request {

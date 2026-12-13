@@ -669,10 +669,21 @@ var cb = {
       if (!cb.codexLead(p) || !proof || !proof.fresh || proof.tasks.length || req.running.length || ah.fs.size(tp) !== proof.size) return false;
       req.codex = true;
       req.rolloutBytes = proof.size;
+      req.helperFiles = proof.files;
     }
     try { ah.state.writeAtomic(cb.rotFile('auto_rotate.request_prefix', id), JSON.stringify(req)); } catch (e) { ah.unable('auto-rotate:request_write'); return false; }
     ah.metric(cb.c('auto_rotate.metric'), ['outcome', cb.c('auto_rotate.outcomes').requested]);
     return true;
+  },
+  // The deadline survives repeated Stops and PreCompact calls, including a missing handover or a failed clear.
+  codexStalled: function (p, id) {
+    var rel = cb.rotFile('auto_rotate.codex_stall_prefix', id), rec = cb.readObj(rel), now = ah.clock.now();
+    if (!rec || rec.sessionId !== p.session_id || !(rec.since > 0) || rec.since > now) {
+      cb.atomic(rel, { sessionId: p.session_id, since: now, cwd: cb.cwdOf(p) });
+      rec = cb.readObj(rel);
+      if (!rec || rec.sessionId !== p.session_id || rec.since !== now) return true;
+    }
+    return now - rec.since >= cb.n('auto_rotate.codex_stall_ms');
   },
   // The handover a clear typed by the owner resumes from: after a /clear the session id is new, so one small file per Orca chat, else per
   // working directory, names it (handover-resume reads it on the SessionStart that follows and marks it used).
@@ -1039,35 +1050,76 @@ var cb = {
     };
     try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
   },
-  // The task_name reply is not a thread id. Only lifecycle rows prove a helper has stopped.
-  rolloutHelpers: function (rows, c, r) {
-    var open = Object.create(null), pending = Object.create(null), starts = 0, spawns = 0, known = true;
+  // The UUID timestamp gives the rollout date, not the lead's date. Use the same sessions tree even with a custom CODEX_HOME.
+  helperTurn: function (path, id, dirs, c, r) {
+    var cfg = cb.c('agent_nudge.helper_turn'), paths = cb.c('agent_tracker.paths'), limits = cb.c('agent_tracker.limits');
+    var dir = path.slice(0, path.lastIndexOf('/')), tree = dir.replace(new RegExp(cfg.tree), ''), days = [dir];
+    if (tree !== dir) {
+      var stamp = parseInt(id.replace(/-/g, '').slice(0, 12), 16);
+      days = cfg.offsets.map(function (offset) {
+        var date = new Date(stamp);
+        date.setUTCDate(date.getUTCDate() + offset);
+        return tree + '/' + date.toISOString().slice(0, 10).replace(/-/g, '/');
+      });
+    }
+    var file = null, suffix = '-' + id + paths.transcript_ext;
+    for (var i = 0; i < days.length && !file; i++) {
+      var day = days[i];
+      if (!dirs[day]) dirs[day] = ah.fs.readdir(day) || [];
+      var matches = dirs[day].filter(function (name) { return name.indexOf(paths.rollout_prefix) === 0 && name.endsWith(suffix); });
+      if (matches.length > 1) return null;
+      if (matches.length) file = day + '/' + matches[0];
+    }
+    if (!file) return { inactive: true };
+    var size = ah.fs.size(file), time = ah.fs.mtimeMs(file), tail = ah.fs.readEnd(file, limits.codex_tail_bytes);
+    if (size === null || time === null || tail === null || size !== ah.fs.size(file)) return null;
+    var lines = tail.split('\n'), turn = cb.c('agent_tracker.codex');
+    for (var j = lines.length - 1; j >= 0; j--) {
+      if (!lines[j]) continue;
+      var row;
+      try { row = JSON.parse(lines[j]); } catch (e) { if (j === 0 && size > limits.codex_tail_bytes) break; return null; }
+      if (!row || row[c.type_key] !== r.event || !row[c.payload]) continue;
+      var kind = row[c.payload][c.ptype];
+      if (turn.terminal_types.indexOf(kind) >= 0) return { file: file, size: size };
+      if (turn.start_types.indexOf(kind) >= 0) break;
+    }
+    // A long open turn can push its start outside the bounded tail.
+    return ah.clock.now() - time >= limits.codex_stale_after_ms ? { inactive: true, file: file, size: size } : { running: true };
+  },
+  rolloutHelpers: function (rows, c, r, path) {
+    var ids = Object.create(null), pending = Object.create(null), dirs = Object.create(null), cfg = cb.c('agent_nudge.helper_turn');
+    var result = { tasks: [], inactive: [], files: [], known: true, spawns: 0, starts: 0 };
     rows.forEach(function (row) {
       var p = row[c.payload], kind = p[c.ptype];
       if (row[c.type_key] === c.item && kind === c.call && p[c.name] === r.spawn) {
-        spawns++;
+        result.spawns++;
         pending[p[r.call_id]] = true;
       }
       if (kind === r.output && pending[p[r.call_id]]) {
         delete pending[p[r.call_id]];
-        try { if (!JSON.parse(p[r.result])[r.task]) known = false; } catch (e) { known = false; }
+        // Successful replies name a task. A failure without a started activity creates no helper.
+        var reply;
+        try { reply = JSON.parse(p[r.result]); } catch (e) { reply = null; }
+        if (!reply || !reply[r.task]) result.spawns--;
       }
-      if (kind !== r.completed) return;
-      var item = p[r.item];
-      if (!item || !item[c.type_key]) { known = false; return; }
-      if (item[c.type_key] !== r.activity) {
-        if (item[c.type_key] !== r.change && item[c.type_key] !== r.command && r.harmless.indexOf(item[c.type_key]) < 0) known = false;
-        return;
-      }
-      var id = item[r.thread], action = item[r.kind];
-      if (typeof id !== 'string' || !id) { known = false; return; }
+      if (kind !== r.completed || !p[r.item] || p[r.item][c.type_key] !== r.activity) return;
+      var item = p[r.item], id = item[r.thread], action = item[r.kind];
+      if (typeof id !== 'string' || !ah.re.test(cfg.uuid, '', id)) { result.known = false; return; }
       if (action === r.start) {
-        starts++;
-        open[id] = { id: id, description: item[r.path] };
-      } else if (action === r.end) delete open[id];
-      else if (action !== r.interaction) known = false;
+        result.starts++;
+        ids[id] = item[r.path];
+      } else if (action !== r.end && action !== cfg.interrupted && action !== r.interaction) result.known = false;
     });
-    return { tasks: Object.keys(open).map(function (id) { return open[id]; }), known: known && spawns <= starts && !Object.keys(pending).length, spawns: spawns, starts: starts };
+    var keys = Object.keys(ids);
+    if (result.spawns > result.starts || Object.keys(pending).length || keys.length > cfg.max_helpers) result.known = false;
+    if (result.known) keys.forEach(function (id) {
+      var turn = cb.helperTurn(path, id, dirs, c, r);
+      if (!turn) { result.known = false; return; }
+      if (turn.file) result.files.push({ path: turn.file, size: turn.size });
+      if (turn.inactive) result.inactive.push(id);
+      if (turn.running) result.tasks.push({ id: id, description: ids[id] });
+    });
+    return result;
   },
   // Completed activities, not the number of outer JavaScript calls, identify writes.
   rolloutUses: function (p, cx, c, r) {
@@ -1123,10 +1175,10 @@ var cb = {
         if (row[c.type_key] === r.event || row[c.type_key] === c.item) rows.push(row);
       }
     } catch (e) { return null; }
-    var helpers = cb.rolloutHelpers(rows, c, r);
+    var helpers = cb.rolloutHelpers(rows, c, r, path);
     if (!helpers.known) return null;
     var cwd = cb.cwdOf(p), fresh = cb.isFresh(lines, mtime, cwd && (ah.fs.realpath(cwd) || cwd));
-    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, size: size };
+    return fresh === null ? null : { fresh: fresh, tasks: helpers.tasks, inactive: helpers.inactive, files: helpers.files, size: size };
   },
   freshScan: function (lines, mtime, cx) {
     var c = cb.c('agent_nudge.codex_turn'), proto = cb.c('agent_nudge.rollout'), wrappers = Object.create(null), codex = false;

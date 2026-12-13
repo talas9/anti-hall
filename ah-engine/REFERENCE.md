@@ -5384,7 +5384,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `agent_nudge.helper_turn` | `5 entries` |  |  | The lead supplies the helper IDs. Look up each UUIDv7 in the rollout's date tree, allowing for the local date either side of UTC. The tracker tail and stale limits also govern helper evidence. |
 | `agent_nudge.rollout` | `42 entries` |  |  | Codex activity and tool protocol in 0.172–0.177. A completed item is independent of the outer exec wrapper. An unknown activity cannot prove an idle lead. |
+
+### codex_handover.toml / auto_rotate
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `auto_rotate.codex_stall_message` | `Codex chat {chat} in {cwd} has not cleared after its handover order. Check th...` |  |  | Notice for the project's Primary when a Codex handover cannot lead to a clear. |
+| `auto_rotate.codex_stall_ms` | `300000` |  | ms | After this long without a clear, notify the Primary once and allow Codex to compact instead of repeatedly refusing the next request. |
+| `auto_rotate.codex_stall_prefix` | `codex-stall-` |  |  | Start of a Codex rotation that needs a bounded fallback. |
+| `auto_rotate.codex_stall_signal` | `codex_clear_stalled` |  |  | Stable signal for a Codex clear that has reached its compaction fallback. |
+| `auto_rotate.codex_told_prefix` | `codex-told-` |  |  | One notification receipt per chat for its last stalled thread. |
 
 ### codex_handover.toml / codex_handover
 
@@ -5608,6 +5619,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.utc_zone_names` | `12 items` |  |  | Values of the TZ variable that name UTC itself (no offset, no daylight saving): a request that sets one of these has its local date computed from the UTC clock; any other value of TZ hands the hook to Node. |
 | `codex_handover.weekdays` | `7 items` |  |  | Weekday names, lower case (a date string may lead with one, full or its first three letters). |
 | `codex_handover.writer_grace_ms` | `300000` |  | ms | How long after a handover its writer may keep writing before the resume says it kept running. |
+
+### codex_handover.toml / ctxbudget
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `ctxbudget.codex_inactive` | `Codex helper rollout missing or inactive. Treating these helpers as stopped f...` |  |  | Once per handover, name the helpers not counted because their turn history is missing or too old. |
 
 ### task_guards.toml / dispatch_tier
 

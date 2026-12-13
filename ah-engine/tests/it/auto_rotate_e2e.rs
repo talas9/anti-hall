@@ -2287,7 +2287,10 @@ fn append_codex(path: &Path, rows: &[serde_json::Value]) {
     let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
     for payload in rows {
         let ts = ah_engine::checks::agent_scan::iso_utc((now_ms() + 10) as f64);
-        let kind = if payload["type"] == "item_completed" { "event_msg" } else { "response_item" };
+        let kind = match payload["type"].as_str() {
+            Some("item_completed" | "task_started" | "task_complete" | "turn_aborted") => "event_msg",
+            _ => "response_item",
+        };
         writeln!(file, "{}", serde_json::json!({"type":kind,"timestamp":ts,"payload":payload})).unwrap();
     }
 }
@@ -2298,12 +2301,18 @@ fn orca_codex_stops_rollout_helpers_before_the_clear() {
     let e = Env::on("cx-helper", Surface::ChatPrimary);
     let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
     let id = "11111111-2222-3333-4444-555555555555";
+    let child = e.rollout(id, "orca_desktop", json!({"subagent":{"thread_spawn":{"parent_thread_id":SID}}}), 0);
+    let start = json!({"type":"task_started","turn_id":"helper-turn","model_context_window":237500});
+    let end = json!({"type":"task_complete","turn_id":"helper-turn","last_agent_message":null});
+    append_codex(&child, &[start.clone(), end.clone(), start.clone()]);
     let activity = |kind| json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{
         "type":"SubAgentActivity","id":"item","kind":kind,"agent_thread_id":id,"agent_path":"/root/x"}});
     append_codex(&path, &[
         json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
         activity("started"),
         json!({"type":"function_call_output","call_id":"a","output":r#"{"task_name":"/root/x"}"#}),
+        activity("completed"),
+        json!({"type":"function_call","name":"followup_task","call_id":"b","arguments":r#"{"target":"/root/x"}"#}),
         activity("interacted"),
     ]);
     let out = e.codex_hook("Stop", SID, &path, json!({"background_tasks":[]}));
@@ -2311,10 +2320,11 @@ fn orca_codex_stops_rollout_helpers_before_the_clear() {
     e.codex_hook("Stop", SID, &path, json!({}));
     assert!(!e.request_path().exists());
     e.codex_hook("PreToolUse", SID, &path, json!({"tool_name":"interrupt_agent","turn_id":"turn","tool_input":{"target":"/root/x"}}));
-    append_codex(&path, &[activity("completed")]);
+    append_codex(&path, &[activity("interrupted")]);
+    append_codex(&child, &[json!({"type":"turn_aborted","turn_id":"helper-turn","reason":"interrupted"})]);
     e.codex_hook("Stop", SID, &path, json!({}));
     assert!(e.request_path().exists());
-    append_codex(&path, &[activity("started")]);
+    append_codex(&child, &[start]);
     e.job(Break::None);
     assert!(e.sends().is_empty());
 }
@@ -2409,4 +2419,63 @@ fn orca_codex_uses_the_forwarded_codex_home_for_the_limit() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("anti-hall-handover"), "{out} {err}");
     e.assert_no_script_error();
+}
+
+#[test]
+fn orca_codex_failed_spawn_and_aborted_helper_do_not_hold_the_chat() {
+    use serde_json::json;
+    let e = Env::on("cx-failed", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
+    let id = "11111111-2222-7333-8444-555555555555";
+    let child = e.rollout(id, "orca_desktop", json!({"subagent":{"thread_spawn":{"parent_thread_id":SID}}}), 0);
+    append_codex(&child, &[json!({"type":"task_started","turn_id":"c"}), json!({"type":"turn_aborted","reason":"interrupted","turn_id":"c"})]);
+    append_codex(&path, &[
+        json!({"type":"function_call","name":"spawn_agent","call_id":"a","arguments":"{}"}),
+        json!({"type":"function_call_output","call_id":"a","output":"collab spawn failed: agent thread limit reached"}),
+        json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id,"agent_path":"/root/x"}}),
+        json!({"type":"turn_aborted","turn_id":"t","reason":"interrupted"}),
+    ]);
+    e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(e.request_path().exists());
+}
+
+#[test]
+fn orca_codex_missing_or_stale_helper_is_named_once_then_released() {
+    use serde_json::json;
+    let e = Env::on("cx-missing", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 220_000);
+    let stale = "11111111-2222-7333-8444-555555555555";
+    let missing = "11111111-2222-7333-8444-555555555556";
+    let child = e.rollout(stale, "orca_desktop", json!({"subagent":{}}), 0);
+    append_codex(&child, &[json!({"type":"task_started","turn_id":"h"})]);
+    std::fs::File::open(child).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86400)).unwrap();
+    for id in [stale, missing] {
+        append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":id}})]);
+    }
+    let first = e.codex_hook("Stop", SID, &path, json!({}));
+    assert!(first.contains(missing) && first.contains(stale), "{first}");
+    assert!(!e.codex_hook("Stop", SID, &path, json!({})).contains(missing));
+    assert!(e.request_path().exists());
+}
+
+#[test]
+fn orca_codex_unknown_helper_expires_to_compaction_and_one_notice() {
+    use serde_json::json;
+    let e = Env::on("cx-stuck", Surface::ChatPrimary);
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 230_000);
+    append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"item":{"type":"SubAgentActivity","kind":"unknown"}})]);
+    assert!(e.codex_hook("Stop", SID, &path, json!({})).contains("Automatic clear paused"));
+    let compact = || e.codex_hook("PreCompact", SID, &path, json!({"trigger":"auto"}));
+    assert!(compact().contains(r#""continue":false"#));
+    let record = e.rot_dir().join(format!("codex-stall-{ID}.json"));
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    value["since"] = json!(now_ms() - ah_engine::defaults::num("auto_rotate.codex_stall_ms") as u64);
+    std::fs::write(record, value.to_string()).unwrap();
+    assert!(!compact().contains(r#""continue":false"#));
+    e.job(Break::None);
+    e.job(Break::None);
+    let notices = std::fs::read_to_string(e.home().join(".anti-hall/agent-tracker/owner-notices.ndjson")).unwrap();
+    assert!(notices.contains("codex_clear_stalled"), "{notices}");
+    assert_eq!(notices.lines().count(), 1);
+    assert!(e.sends().is_empty());
 }

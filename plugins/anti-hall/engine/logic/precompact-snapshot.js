@@ -159,6 +159,10 @@ function decide(p) {
   if (!psAdopt(p)) return 'allow';
   if (!psRefuses(p)) { psSnapshot(p); return 'allow'; }
   var agent = ah.cfg('coordinator_work.agent_markers').some(function (k) { return p[k] !== undefined && p[k] !== null; }), codex = cb.codexPayload(p);
+  if (codex && !agent && cb.orcaChat(p) && cb.codexStalled(p, cb.ownChat(p))) {
+    psSnapshot(p);
+    return 'allow';
+  }
   ah.metric('auto_compact_total', ['outcome', agent ? 'refused_agent' : 'refused']);
   if (!agent) {
     var tp = typeof p.transcript_path === 'string' ? hookProc.open(p, p.transcript_path) : null, result = tp ? cb.estimate(tp, cb.sessionTag(p), {}) : null, end = result !== null && psAtEnd(result);
