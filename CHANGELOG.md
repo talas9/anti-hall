@@ -12,7 +12,7 @@ Ships engine 0.3.59.
 
 ### Workspace closing, no reuse, agent mail
 
-- Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the lead or launching session. Doctor reports spawn checks without fresh Codex usage (#1165).
+- Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).
 
 - A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
 - A workspace is no longer closed under a Codex run that left no end record: the close is refused with the run's name until the run ends or its process is gone. A silent long build no longer looks finished.

@@ -2329,6 +2329,16 @@ fn orca_codex_stops_rollout_helpers_before_the_clear() {
     assert!(e.sends().is_empty());
 }
 
+// Completed MCP item from a rollout with identifying values and tool contents removed.
+fn codex_mcp_item(read_only: bool) -> serde_json::Value {
+    serde_json::json!({
+        "type":"McpToolCall", "id":"a", "server":"server", "tool":"tool", "arguments":{},
+        "connectorId":"connector", "linkId":"link", "appName":"app", "actionName":"action",
+        "readOnlyHint":read_only, "status":"completed", "duration":{"secs":0,"nanos":1},
+        "result":{"content":[],"structuredContent":{},"isError":false}
+    })
+}
+
 #[test]
 fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
     use serde_json::json;
@@ -2339,7 +2349,7 @@ fn orca_codex_requires_fresh_completed_activity_even_past_the_hard_stop() {
         ("command", shell("echo after > src/lib.rs"), false),
         ("edit", change("/project/src/lib.rs"), false),
         ("note", change(&format!("/project/.anti-hall/handovers/2026-12-13/{SID}/HANDOVER.md")), true),
-        ("mutating", json!({"type":"McpToolCall","tool":"write","read_only_hint":false}), false),
+        ("mutating", codex_mcp_item(false), false),
         ("bad", json!({"type":"CommandExecution"}), false),
     ] {
         let e = Env::on(&format!("cx-{name}"), Surface::ChatPrimary);
@@ -2606,7 +2616,7 @@ fn orca_codex_only_an_open_turn_holds_an_exec_without_file_activity() {
             append_codex(&path, &[json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{"type":kind}})]);
         }
         append_codex(&path, &[
-            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":{"type":"McpToolCall","tool":"read","read_only_hint":true}}),
+            json!({"type":"item_completed","thread_id":SID,"turn_id":"t","item":codex_mcp_item(true)}),
             json!({"type":terminal,"turn_id":"t"}),
         ]);
         e.codex_hook("Stop", SID, &path, json!({}));

@@ -5394,11 +5394,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `auto_rotate.codex_compact_markers` | `compacted, context_compacted` |  |  | Candidate Codex compaction rows. The event type and timestamp must confirm the boundary. |
 | `auto_rotate.codex_stall_message` | `Codex chat {chat} in {cwd} has not cleared after its handover order. Check th...` |  |  | Notice for the project's Primary when a Codex handover cannot lead to a clear. |
 | `auto_rotate.codex_stall_ms` | `300000` |  | ms | After this long without a clear, notify the Primary once and allow Codex to compact instead of repeatedly refusing the next request. |
 | `auto_rotate.codex_stall_prefix` | `codex-stall-` |  |  | Start of a Codex rotation that needs a bounded fallback. |
 | `auto_rotate.codex_stall_signal` | `codex_clear_stalled` |  |  | Stable signal for a Codex clear that has reached its compaction fallback. |
-| `auto_rotate.codex_told_prefix` | `codex-told-` |  |  | One notification receipt per chat for its last stalled thread. |
+| `auto_rotate.codex_told_prefix` | `codex-told-` |  |  | One notification receipt per chat for the last stalled interval of its thread. |
 
 ### codex_handover.toml / codex_handover
 
