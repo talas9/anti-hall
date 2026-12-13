@@ -121,7 +121,7 @@ impl Env {
             let file = edited.join("orca.toml");
             let adapter = std::fs::read_to_string(&file).unwrap();
             let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
-            std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", serde_json::json!(e.dir.join("orca"))))).unwrap();
+            std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", serde_json::json!(e.dir.join("tmp/orca"))))).unwrap();
             let reg = ah_engine::harness::load::load_from(&root, None);
             let orca = reg.get("orca").unwrap();
             assert!(orca.rejected.is_none(), "{:?}", orca.rejected);
@@ -145,6 +145,7 @@ impl Env {
         self.home().join(".anti-hall/auto-rotate")
     }
 
+    /// Keep the fake executable inside the child process's private TMPDIR for the host CLI guard.
     /// The fake Orca CLI; `main` (Some) also answers `worktree current` as the main worktree (true) or a linked child (false).
     fn fake_orca(&self, main: Option<bool>) {
         let current = match main {
@@ -154,12 +155,12 @@ impl Env {
             ),
             None => String::new(),
         };
-        let bin = self.dir.join("orca");
+        let bin = self.dir.join("tmp/orca");
         std::fs::write(
             &bin,
             format!(
                 r#"#!/bin/sh
-d=$(dirname "$0")
+d=$(dirname "$0")/..
 echo "$*" >> "$d/calls"
 case "$1 $2" in
   'agent list') echo '{{"ok":true,"result":{{"agents":[{{"orcaSessionId":"{ID}","kind":"chat","state":"done"}}]}}}}';;
@@ -254,7 +255,7 @@ esac
             .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
             .env("ANTIHALL_CONTEXT_WINDOW_TOKENS", WINDOW)
             .env("ORCA_USER_DATA_PATH", &self.runtime.dir)
-            .env("ORCA_CLI_COMMAND", self.dir.join("orca"))
+            .env("ORCA_CLI_COMMAND", self.dir.join("tmp/orca"))
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1819,7 +1820,7 @@ impl Env {
     }
 
     fn quiet_orca(&self, state: &str) {
-        let bin = self.dir.join("orca");
+        let bin = self.dir.join("tmp/orca");
         let text = std::fs::read_to_string(&bin).unwrap().replace("\"state\":\"done\"", &format!("\"state\":\"{state}\""));
         std::fs::write(bin, text).unwrap();
     }

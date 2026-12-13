@@ -95,7 +95,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--channel` | `engine-update` | Update channel to install from: `stable` or `dev` (`engine-update`). |
 | `--check` | `config`, `doctor`, `metrics`, `shadow-compare`, `update` | Name of one check to limit the output to (`metrics`), a read-only check without repairs (`doctor`, `update`), or validation only without writing (`config set`). |
 | `--clear` | `devswarm` | Comma-separated gates to clear (`devswarm gate`). |
-| `--code-mode` | `agents` | undocumented |
+| `--code-mode` | `agents` | Start a Code Mode worker in a new Orca worktree (`agents spawn`). |
 | `--confirm-ids` | `devswarm` | Comma-separated workspace ids the owner confirmed for pruning (`devswarm prune`). |
 | `--confirmed` | `config`, `proc`, `settings` | Confirm a change to a safety-relevant setting, after the one-line warning (`settings set`, `settings reset`). |
 | `--coverage` | `describe` | Report which features a dashboard screen covers, which it cannot edit and which selectors are stale (`describe`). |

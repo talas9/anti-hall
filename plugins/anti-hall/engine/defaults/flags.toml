@@ -33,6 +33,10 @@ value = "--check"
 doc = "Comma-separated gates to clear (`devswarm gate`)."
 value = "--clear"
 
+[flag.code-mode]
+doc = "Start a Code Mode worker in a new Orca worktree (`agents spawn`)."
+value = "--code-mode"
+
 [flag.confirm-ids]
 doc = "Comma-separated workspace ids the owner confirmed for pruning (`devswarm prune`)."
 value = "--confirm-ids"

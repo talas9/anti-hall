@@ -491,8 +491,11 @@ mod tests {
         let uuid = "01234567-0123-4123-8123-0123456789ab";
         let complete = RunResult { ok: true, stdout: format!("42 1 claude --session-id {uuid}\n"), ..Default::default() };
         assert_eq!(try_session_pids(&Fake(complete.clone()), uuid), Some(vec![42]));
-        assert_eq!(try_session_pids(&Fake(RunResult { ok: true, ..Default::default() }), uuid), Some(vec![]));
+        // A complete process table has at least the listing process itself. No rows is an unknown outcome.
+        let unrelated = RunResult { stdout: "43 1 ps -axo pid=,ppid=,command=\n".into(), ..complete.clone() };
+        assert_eq!(try_session_pids(&Fake(unrelated), uuid), Some(vec![]));
         for failed in [
+            RunResult { stdout: String::new(), ..complete.clone() },
             RunResult { ok: false, ..complete.clone() },
             RunResult { truncated: true, ..complete.clone() },
             RunResult { unterminated: true, ..complete.clone() },

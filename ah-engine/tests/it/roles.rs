@@ -1377,6 +1377,7 @@ parse = {{ format = "json", error_text = "error.message|error.code", ok_when = "
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
         ("HOME", home.to_str().unwrap()),
+        ("TMPDIR", dir.to_str().unwrap()),
         ("ORCA_AGENT_SESSION_ID", "test"),
         ("ORCA_CLI_COMMAND", stub.to_str().unwrap()),
     ];
@@ -1693,6 +1694,7 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
         ("AH_ENGINE_DIR", state_s.as_str()),
         ("HOME", home_s.as_str()),
         ("ORCA_AGENT_SESSION_ID", "s"),
+        ("TMPDIR", dir.to_str().unwrap()),
         ("ORCA_CLI_COMMAND", stub_s.as_str()),
         ("CLAUDECODE", "1"),
     ];
