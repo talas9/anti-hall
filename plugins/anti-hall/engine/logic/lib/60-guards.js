@@ -20,6 +20,8 @@ ah.shell = {
   heredocAt: function (cmd, i) { var r = ahHost.shellHeredocAt(cmd, i); return r === undefined || r === null ? null : { end: r[0], openerLen: r[1] }; },
 };
 ah.platform = function () { return ahHost.platform(); };
+// The instructions of the Code Mode worker standing at `cwd` (JSON text; `null` for every other session): cm-worker-role.js.
+ah.cmWorkerRole = function (cwd) { return ahHost.cmWorkerRole(String(cwd)); };
 // Transcript tail, quoted-text masking and Jev (raw primitives; the questions and rules live in the check scripts).
 ah.fs.readTail = function (p, window) { return ahNull(ahHost.readTail(p, window)); };
 // The lines of that window (`split('\n')`, or `split(/\r?\n/)` with `crlf`), only those holding one of `needles` when given: null when unreadable.
