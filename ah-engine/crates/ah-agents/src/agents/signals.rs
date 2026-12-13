@@ -1479,6 +1479,7 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
         let raised = raise(env, &a, st, tasks, &all, now);
         mark_breaker(env, &a, raised.get("burn_hard"));
         apply(env, st, &mut a, raised, &mut queued);
+        super::codex_wait::tick(env, &mut a);
         if env.act && !a.flags.is_empty() {
             st.day(env).burned += (a.tin + a.tout).saturating_sub(prev);
         }

@@ -17,6 +17,7 @@
 // A failure that must be seen goes through `crate::discard` instead.
 
 pub mod closing;
+mod codex_wait;
 pub mod compliance;
 pub mod ctl;
 pub mod escalate;
@@ -412,6 +413,9 @@ pub struct Agent {
     /// The matching session metadata identifies an Orca Codex lead.
     #[serde(default)]
     pub codex_orca: bool,
+    /// An outstanding helper wait and whether its single mail attempt was accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_wait: Option<codex_wait::Wait>,
     /// Its transcript start was checked and is not a headless run (checked once).
     #[serde(default)]
     pub interactive: bool,

@@ -278,7 +278,9 @@ pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
                 && p.is_some_and(|p| p[cx.str_field("id")] == a.id && p["source"] == chat.str_field("source"));
             a.codex_exec = cx.get("exec_originators").map(V::strings).unwrap_or_default().contains(&origin);
         }
-        a.codex_terminal = tail(&a.path).is_some_and(|t| turn_ended(cx, &t));
+        let text = tail(&a.path).unwrap_or_default();
+        a.codex_terminal = turn_ended(cx, &text);
+        super::codex_wait::observe(a, &text);
         a.codex_stamp = (mtime, size);
     }
     // done: a one-shot run whose turn ended, a one-shot run quiet past codex_done_after_ms, or any rollout quiet past codex_stale_after_ms
