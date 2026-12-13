@@ -409,6 +409,9 @@ pub struct Agent {
     /// A Codex rollout is a one-shot run (its originator is one of `exec_originators`).
     #[serde(default)]
     pub codex_exec: bool,
+    /// The matching session metadata identifies an Orca Codex lead.
+    #[serde(default)]
+    pub codex_orca: bool,
     /// Its transcript start was checked and is not a headless run (checked once).
     #[serde(default)]
     pub interactive: bool,

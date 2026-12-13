@@ -1189,3 +1189,7 @@ value = " Heavy: {seg}. The other {n} are fine alone."
 [metric.command_heavy_segment_named]
 doc = "Heavy-command blocks of a chain that named the heavy segment and said the other segments are fine to run on their own."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
+
+[command.codex_worker_mail]
+doc = "Mail sent with a parent chat id would falsely identify a worker as that chat. Only an Orca lead may use its inherited session sender."
+value = { verbs = ["orchestration send", "orchestration reply", "orchestration dispatch"], what = "This Codex worker inherited an Orca chat sender.", why = "Mail would appear under the launching chat’s identity.", instead = "Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender." }

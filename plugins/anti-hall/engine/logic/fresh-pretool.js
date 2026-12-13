@@ -176,9 +176,15 @@ function fpAllowed(p, late) {
 
 // The hard stop of a session: a refusal once its reading is at hardTokens, 'allow' for everything else. `latch` is armed when the order had not
 // fired yet (Codex: the refusal is its first word), so the Stop side knows since when a handover counts.
+// The statusline may still describe the previous turn. Measure an Orca Codex lead on its rollout.
+function fpReading(p) {
+  if (cb.codexPayload(p) && cb.orcaChat(p)) return cb.estimate(p.transcript_path, cb.sessionTag(p), {});
+  return cb.cheapReading(p.session_id);
+}
+
 function fpBlock(p, cfg, tag, latch) {
   if (!ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
-  var result = cb.cheapReading(p.session_id);
+  var result = fpReading(p);
   if (!result) return 'allow';
   var fit = cb.fit(cfg, result, p), used = cb.usedOf(result);
   if (used === null || !(fit.hardTokens > 0) || used < fit.hardTokens) return 'allow';
@@ -299,13 +305,13 @@ function decide(p, opts, event) {
   var last = fpStamp(tag);
   if (now - last >= 0 && now - last < cb.n('ctxbudget.fresh_pretool_interval_ms')) return 'allow';
   try { ah.state.writeAtomic(fpStampRel(tag), String(now)); } catch (e) { /* best effort: the next call evaluates again */ }
-  var result = cb.cheapReading(p.session_id);
+  var result = fpReading(p);
   var fr = result ? cb.freshness(p, result, cfg) : null;
   var vias = [cb.c('ctxbudget.ah_via_pct'), cb.c('ctxbudget.ah_via_tokens'), cb.c('ctxbudget.ah_via_workspace')];
   var fire = fr !== null && vias.indexOf(fr.via) >= 0 && cb.c('ctxbudget.fresh_pretool_acts').indexOf(fr.action) >= 0;
-  // a host whose PreToolUse context is not proven delivered (ctxbudget.fresh_pretool_codex_context) gets no mid-turn order: its prompt and Stop
-  // sides deliver it, and past the hard stop the refusal does
-  if (fire && cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true) return fpBlock(p, cfg, tag, latch);
+  // Codex may discard advisory text. Deliver a lead's first order as a refusal before it does more work.
+  var refuse = fire && cb.codexPayload(p) && cb.c('ctxbudget.fresh_pretool_codex_context') !== true;
+  if (refuse && (!cb.canClear(p) || !ah.settings.bool('ctxbudget.set_ah_pretool_block'))) return fpBlock(p, cfg, tag, latch);
   if (!fire) return 'allow';
   // parallel calls of one batch read the same latch: one claim (created only when absent) lets exactly one of them fire
   if (!fpClaim(tag, last)) return 'allow';
@@ -314,5 +320,5 @@ function decide(p, opts, event) {
   var w = fpLatch(result, fr.via, now);
   cb.writeLatch(tag, w);
   ah.metric('auto_handover_fired', ['via', w.firedVia]);
-  return { advisory: text.advisoryJson(event, out) };
+  return refuse ? fpRefuse(p, out) : { advisory: text.advisoryJson(event, out) };
 }

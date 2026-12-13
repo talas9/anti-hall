@@ -226,7 +226,10 @@ fn devswarm(env: &Env, st: &mut State) {
             continue;
         }
         bound.insert(key.clone());
-        a.kind = kind_name("workspace").into();
+        // A descriptor supplies workspace facts, not a different transcript format.
+        if a.kind != kind_name("codex") {
+            a.kind = kind_name("workspace").into();
+        }
         let (mut step, mut done) = (String::new(), 0u64);
         if let Some(plan) = plans.iter().find(|pl| g(pl, "worktree") == wt) {
             let steps = plan.get(f.str_field("steps")).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -668,7 +671,8 @@ pub fn refresh(env: &Env, st: &mut State) -> Listing {
         if !f.name.is_empty() {
             a.name = f.name;
         }
-        if a.kind == kind_name("codex") {
+        if f.kind == kind_name("codex") {
+            a.kind = f.kind.into();
             live::codex_state(env, a, f.mtime);
             continue;
         }

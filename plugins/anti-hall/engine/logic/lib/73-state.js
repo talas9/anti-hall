@@ -2255,9 +2255,41 @@ function lcAdopt(p) {
   return true;
 }
 
+// A Codex chat has its own account windows. A stale or missing sample never borrows Claude's usage.
+function lcCodex(p) {
+  var path = p.transcript_path && hookProc.open(p, p.transcript_path);
+  var tail = path && ah.fs.readEnd(path, ah.cfgNum('codex_handover.recovery_tail_bytes'));
+  if (!tail) return null;
+  var lines = tail.split('\n'), now = ah.clock.now(), threshold = ah.settings.num('ctxbudget.set_limit_threshold');
+  for (var i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].indexOf('rate_limits') < 0) continue;
+    var row;
+    try { row = JSON.parse(lines[i]); } catch (e) { continue; }
+    if (!row || row.type !== 'event_msg' || !row.payload || row.payload.type !== 'token_count') continue;
+    var limits = row.payload.rate_limits;
+    if (!limits || limits.limit_id !== ah.cfg('codex_handover.recovery_limit_id')) continue;
+    if (typeof row.timestamp !== 'string') return null;
+    var ts = ah.date.parse(row.timestamp);
+    if (ts.unsure || !isFinite(ts.ms) || ts.ms > now || now - ts.ms > ah.cfgNum('ctxbudget.usage_max_stale_ms')) return null;
+    var reset = null, trips = ah.cfg('codex_handover.recovery_windows').filter(function (k) {
+      var w = limits[k];
+      if (!w || typeof w.used_percent !== 'number' || w.used_percent < threshold) return false;
+      if (typeof w.resets_at === 'number') {
+        var end = w.resets_at * 1000;
+        if (end <= now || !isFinite(new Date(end).getTime())) return false;
+        if (reset === null || end < reset) reset = end;
+      }
+      return true;
+    });
+    return trips.length ? { reason: trips.join('+'), resetsAt: reset === null ? null : new Date(reset).toISOString() } : null;
+  }
+  return null;
+}
+
 function lcSessionConserving(p, pend) {
   if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on') || !lcAdopt(p)) return null;
   if (ah.settings.skipped(ah.cfg('ctxbudget.skip_limit_conserve'))) return null;
+  if (cb.codexPayload(p) && ah.settings.enum('ctxbudget.set_limit_mode') === 'auto') return lcCodex(p);
   return lcConserving(ah.home(), pend);
 }
 

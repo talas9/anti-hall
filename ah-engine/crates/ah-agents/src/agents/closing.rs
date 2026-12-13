@@ -232,3 +232,26 @@ mod tests {
         assert_eq!(run(&|a| a.pid = u32::MAX - 1), None, "a known process that no longer exists");
     }
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn codex_orca_turn_end_releases_checkout_and_allows_mail_wake() {
+    crate::defaults::init().unwrap();
+    let dir = crate::tmpsweep::scratch("ah-orca-wake-", "codex");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rollout.jsonl");
+    let env = Env::current().unwrap();
+    let mut st = State::default();
+    let a = super::Agent { id: "lead".into(), path: path.display().to_string(), kind: "codex".into(), ..Default::default() };
+    st.agents.insert(a.id.clone(), a);
+    for (n, event) in ["task_started","task_complete","task_started"].iter().enumerate() {
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":"lead","cwd":"/work","originator":"orca_desktop","source":"vscode"}});
+        let turn = serde_json::json!({"type":"event_msg","payload":{"type":event}});
+        std::fs::write(&path, format!("{meta}\n{turn}\n")).unwrap();
+        let a = st.agents.get_mut("lead").unwrap();
+        super::live::codex_state(&env,a,env.now_ms+n as u64);
+        assert!(a.codex_orca && !a.finished);
+        assert_eq!(signals::running(a), n!=1);
+        assert_eq!(working_in(&st,"/work").is_some(),n!=1);
+    }
+}

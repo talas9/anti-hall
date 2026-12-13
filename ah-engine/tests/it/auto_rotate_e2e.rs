@@ -2106,13 +2106,17 @@ impl Env {
     }
 
     fn codex_hook(&self, event: &str, sid: &str, rollout: &Path, fields: serde_json::Value) -> String {
+        self.codex_result(event,sid,rollout,fields,0)
+    }
+
+    fn codex_result(&self, event: &str, sid: &str, rollout: &Path, fields: serde_json::Value, expected: i32) -> String {
         let mut p =
             serde_json::json!({"session_id":sid,"hook_event_name":event,"cwd":self.repo,"transcript_path":rollout,"source":"startup","prompt":"continue"});
         p.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
         let mut c = self.cmd(&["hook", "--host", "codex", "--event", event], Break::None);
         c.env_remove("ORCA_STRUCTURED_SESSION");
         let (code, out, err) = self.run(c, &p.to_string());
-        assert_eq!(code, 0, "{out} {err}");
+        assert_eq!(code, expected, "{out} {err}");
         self.assert_no_script_error();
         out + &err + &walk(&self.home().join(".anti-hall/block-details")).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect::<String>()
     }
@@ -2233,4 +2237,40 @@ fn orca_codex_refuses_to_clear_after_orca_has_adopted_another_thread() {
     db.execute("UPDATE agent_session_records SET adopted_native_id='foreign' WHERE session_id=?1", [ID]).unwrap();
     e.job(Break::None);
     assert!(e.sends().is_empty() && e.prompts().is_empty());
+}
+
+#[test]
+fn orca_codex_usage_is_local_to_the_account_and_window() {
+    let e = Env::on("cx-usage", Surface::ChatPrimary);
+    e.unfire();
+    for (id, age, reset, expected) in [("other", 0, 3600, false), ("codex", 86400000, 3600, false), ("codex", 0, -60, false), ("codex", 0, 3600, true)] {
+        let path = e.rollout(SID, "orca_desktop", "vscode".into(), 10);
+        let now = now_ms();
+        let ts = ah_engine::checks::agent_scan::iso_utc((now-age) as f64);
+        let row = serde_json::json!({"timestamp":ts,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":id,"secondary":{"used_percent":97,"resets_at":now as i64/1000+reset}}}});
+        writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{row}").unwrap();
+        let out = e.codex_hook("UserPromptSubmit", SID, &path, serde_json::json!({}));
+        assert_eq!(out.contains("Conserve Codex usage"), expected, "{out}");
+    }
+}
+
+#[test]
+fn orca_codex_worker_may_not_use_a_parent_sender() {
+    let e = Env::on("cx-mail", Surface::ChatPrimary);
+    e.unfire();
+    for (client, source, worker) in [("codex_exec", "exec".into(), true), ("orca_desktop", serde_json::json!({"subagent":{}}), true), ("orca_desktop", "vscode".into(), false)] {
+        let path = e.rollout(SID, client, source, 1000);
+        let fields = serde_json::json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"env orca orchestration send --to orca_session_id:test --body hello"}});
+        let out = e.codex_result("PreToolUse", SID, &path, fields, if worker { 2 } else { 0 });
+        assert_eq!(out.lines().next().unwrap_or("").contains("inherited an Orca chat sender"), worker, "{out}");
+    }
+}
+
+#[test]
+fn orca_codex_mid_turn_handover_uses_live_rollout() {
+    let e = Env::on("cx-mid", Surface::ChatPrimary);
+    e.unfire();
+    let path = e.rollout(SID, "orca_desktop", "vscode".into(), 180_000);
+    let out = e.codex_result("PreToolUse", SID, &path, serde_json::json!({"tool_name":"Bash","turn_id":"turn","tool_input":{"command":"echo work"}}),2);
+    assert!(out.contains("anti-hall-handover") && out.contains("handovers done"), "{out}");
 }

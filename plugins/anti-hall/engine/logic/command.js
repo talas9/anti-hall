@@ -3649,6 +3649,13 @@ function mainFlow(payload) {
     // the serving harness's [guards] lists drive the generic matcher (DevSwarm keeps its detectors above)
     if (!isSkipped(ah.cfg('command.hostcmd_guard'))) {
       const rules = guarded(() => ah.harness.guards());
+      if (cb.codexPayload(payload) && ah.env.get(ah.cfg('auto_rotate.env_forward').session)) {
+        const mail = ah.cfg('command.codex_worker_mail');
+        const sends = { cli_verbs: [ah.cfg('harness.own_mailbox_cli')], value_flags: rules && rules.value_flags, destructive: mail.verbs };
+        if (detectHostCommandGuard(command, sends, 0) && !cb.codexLead(payload)) {
+          return blockExact(text.message('block', ah.cfg('command.guard_name'), mail));
+        }
+      }
       // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
       const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness, hostGuardOpts(ah.harness)) : null;
       if (hostHit) return blockExact(buildHostCommandReason(hostHit));

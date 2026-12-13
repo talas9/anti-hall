@@ -44,7 +44,7 @@ function decide(p) {
   var resets = active.resetsAt !== null ? text.render(ah.cfg('ctxbudget.lc_resets_at'), { at: lcMinuteRounded(active.resetsAt) }) : ah.cfg('ctxbudget.lc_resets_next');
   var built = text.message('warn', ah.cfg('ctxbudget.lc_guard'), {
     what: text.render(ah.cfg('ctxbudget.lc_what'), { reason: active.reason }), why: ah.cfg('ctxbudget.lc_why'),
-    instead: ah.cfg('ctxbudget.lc_instead') + resets + ' ' + ah.cfg('ctxbudget.lc_downshift'),
+    instead: cb.codexPayload(p) ? ah.cfg('ctxbudget.lc_codex') + resets : ah.cfg('ctxbudget.lc_instead') + resets + ' ' + ah.cfg('ctxbudget.lc_downshift'),
   });
   var sid = p && typeof p.session_id === 'string' ? p.session_id : null;
   var emit = true;

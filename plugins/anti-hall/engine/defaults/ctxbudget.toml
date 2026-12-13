@@ -1226,3 +1226,7 @@ value = "your handover is saved: run `{done}` as your last step, then do nothing
 [ctxbudget.codex_chat]
 doc = "The Orca Codex handover order. Use the Codex skill, patch and helper controls. Placeholders match ah_fire_step1 and ah_stop_own."
 value = { step = "Start no new work. (1) Use {skill} yourself with apply_patch{file}. Include every open task, helper, wait, restart instruction and next action. ", stop = "end your waits and background commands, close your helpers with close_agent and record how to restart them", brief = "Use anti-hall-handover, stop your work, run the done command from the details file last and end your turn." }
+
+[ctxbudget.lc_codex]
+doc = "The conservation directive for the Codex account. Window names come from its own rollout."
+value = "Conserve Codex usage. Finish the current step and avoid starting extra helpers."
