@@ -1580,6 +1580,7 @@ fn a_code_mode_session_past_its_hard_stop_can_still_hand_over() {
         };
         let (b, out) = refused("WebSearch", serde_json::json!({"query": "x"}));
         assert!(b && out.contains("Code Mode") && out.contains("mesh inbox"), "{name}: the refusal names the Code Mode way out: {out}");
+        assert_eq!(out.contains("pause all actions"), name == "cm-late", "{name}: past the latest rotation point only in the late case: {out}");
         assert!(!refused("REPL", serde_json::json!({"code": "await $`git status`"})).0, "{name}: REPL");
         assert!(!refused("Poll", serde_json::json!({})).0, "{name}: Poll");
         let sh = |c: &str| ("Bash", serde_json::json!({ "command": c }));

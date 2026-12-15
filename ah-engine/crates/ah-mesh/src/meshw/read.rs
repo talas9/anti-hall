@@ -247,23 +247,19 @@ pub(crate) struct UnreadBroadcasts {
 }
 
 /// The unread broadcasts of reader `reader` (its broadcast-cursor key, a registry id), read only. A Code Mode worker is not shown
-/// the broadcasts sent before it was spawned (T-1123): they are passed over, and an ack moves through them.
+/// the broadcasts sent before it was spawned (T-1123), not even by `inbox read --full`: they are passed over, and an ack moves
+/// through them.
 pub(crate) fn unread_broadcasts(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str) -> R<UnreadBroadcasts> {
-    scan_broadcasts(r, inv, reader, true, false)
-}
-
-/// [`unread_broadcasts`] with the broadcasts sent before a Code Mode worker's spawn listed too (`inbox read --full`).
-pub(crate) fn unread_broadcasts_all(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str) -> R<UnreadBroadcasts> {
-    scan_broadcasts(r, inv, reader, true, true)
+    scan_broadcasts(r, inv, reader, true)
 }
 
 /// Review P1-4: how many unread broadcasts wake reader `reader`, and the highest seq of them, without listing any (the Codex tick).
 pub(crate) fn broadcast_wake(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str) -> R<(usize, Option<i64>)> {
-    let u = scan_broadcasts(r, inv, reader, false, false)?;
+    let u = scan_broadcasts(r, inv, reader, false)?;
     Ok((u.wake_pending, u.wake_seq))
 }
 
-fn scan_broadcasts(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str, list: bool, all: bool) -> R<UnreadBroadcasts> {
+fn scan_broadcasts(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str, list: bool) -> R<UnreadBroadcasts> {
     let bpart = defaults::text("mesh_write.broadcast_partition");
     let cursor = r.broadcast_cursor(reader).map_err(|e| store_err("cursor", e))? as i64;
     let extras = r.extras_of(bpart, cursor).map_err(|e| store_err("broadcasts", e))?;
@@ -282,7 +278,7 @@ fn scan_broadcasts(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str, list: b
     let mut contiguous = true;
     let (mut wake_pending, mut wake_seq) = (0usize, None::<i64>);
     // T-1123: a Code Mode worker's spawn time; the broadcasts sent before it are not its mail
-    let spawned = if all { None } else { crate::meshw::cm::read(&inv.home, reader).map(|rec| rec.created as f64) };
+    let spawned = crate::meshw::cm::read(&inv.home, reader).map(|rec| rec.created as f64);
     r.for_each_message_after_seq(bpart, cursor, |m| {
         let Some(q) = m["storeSeq"].as_f64().filter(|q| q.is_finite() && *q as i64 > cursor).map(|q| q as i64) else { return true };
         if spawned.is_some_and(|t| m["ts"].as_f64().is_some_and(|ts| ts < t)) {
@@ -369,8 +365,8 @@ pub(crate) fn reader_key(r: &crate::mesh::MeshReader, inv: &Inv, id: &str) -> St
 
 /// Review P2-8: [`unread_broadcasts`] for a drain verb whose direct mail must not fail with it. A broadcast read that fails lists
 /// none (so nothing is acked), says why in the result (`mesh_wake.key_broadcasts_error`) and is counted (`mesh_broadcast_read_failed`).
-pub(crate) fn unread_broadcasts_or_note(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str, all: bool, o: &mut Obj) -> Option<UnreadBroadcasts> {
-    match if all { unread_broadcasts_all(r, inv, reader) } else { unread_broadcasts(r, inv, reader) } {
+pub(crate) fn unread_broadcasts_or_note(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str, o: &mut Obj) -> Option<UnreadBroadcasts> {
+    match unread_broadcasts(r, inv, reader) {
         Ok(u) => Some(u),
         Err(ident::Defer(reason)) => {
             crate::metrics::bump_shared("mesh_broadcast_read_failed", &[]);
@@ -515,7 +511,7 @@ mod tests {
     }
 
     /// T-1123: a Code Mode worker is not shown the broadcasts sent before its spawn (a fresh worker once got ~61K characters of
-    /// month-old broadcasts on every read); the ack boundary moves through them, so they never stay unread; `--full` lists them.
+    /// month-old broadcasts on every read); the ack boundary moves through them, so they never stay unread.
     #[test]
     fn a_code_mode_worker_skips_broadcasts_from_before_its_spawn() {
         let (_d, st, inv) = scratch("cmspawn");
@@ -537,10 +533,9 @@ mod tests {
         let u = unread_broadcasts(st.reader(), &inv, &id).unwrap();
         assert_eq!(u.rows.len(), 1);
         assert_eq!(u.rows[0].get("message"), Some(&OVal::Str("after the spawn".into())));
-        assert_eq!(unread_broadcasts_all(st.reader(), &inv, &id).unwrap().rows.len(), 3, "--full lists them all");
         assert_eq!(unread_broadcasts(st.reader(), &inv, "w-a").unwrap().rows.len(), 3, "any other reader is unchanged");
         assert_eq!(ack_broadcasts(&st, &id, u.target.unwrap()).unwrap(), u.target);
-        assert!(unread_broadcasts_all(st.reader(), &inv, &id).unwrap().rows.is_empty(), "the ack moved through the old ones too");
+        assert_eq!(st.reader().broadcast_cursor(&id).unwrap() as i64, u.target.unwrap(), "the ack moved through the old ones too");
     }
 
     /// T-1123: `inbox read` cuts a long body to its preview and says how long it was.
@@ -770,7 +765,7 @@ mod tests {
         let (_d, st, inv) = scratch("soft");
         st.reader().conn().execute_batch("DROP TABLE broadcast_cursors").unwrap();
         let mut o = Obj::default();
-        assert!(unread_broadcasts_or_note(st.reader(), &inv, "w-a", false, &mut o).is_none());
+        assert!(unread_broadcasts_or_note(st.reader(), &inv, "w-a", &mut o).is_none());
         assert!(o.done().get(defaults::text("mesh_wake.key_broadcasts_error")).is_some());
     }
 

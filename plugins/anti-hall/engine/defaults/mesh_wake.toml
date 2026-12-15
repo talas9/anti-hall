@@ -233,7 +233,7 @@ value = "fullHint"
 
 [mesh_wake.inbox_read_full_hint]
 doc = "T-1123: the pointer to the full bodies when `inbox read` cut one. {id} is the inbox id, {flag} the full flag."
-value = "Some bodies are cut (preview: true). Only when you need one whole: ah-engine mesh inbox read {id} --{flag}"
+value = "Some bodies are cut (preview: true). Read a cut order whole before acting on it: ah-engine mesh inbox read {id} --{flag}"
 
 # ---- review: the direct-mail ack race (`inbox read` -> `inbox ack --through`) ----------------------------------------------------
 

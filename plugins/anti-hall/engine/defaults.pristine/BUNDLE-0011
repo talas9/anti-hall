@@ -3514,7 +3514,7 @@ doc = "`outcome` label of metric mesh_room_ops: refused."
 value = "refused"
 |AH-END
 |AH-ENTRY-0
-mesh_wake.toml	15203	ceded60beb6dc0a3bf30947aa678c6404e7c96fa13c17b5a05f1cb77d2eb6f8c
+mesh_wake.toml	15217	a79ef53fc876f769e96ac7e130840433ef83947a7d09e92468ef8adb360f85fa
 # ah-engine shipped defaults for the mesh wake policy and send-path timing (GH #845, phases 0 and 1). Format: see the header of
 # engine.toml.
 #
@@ -3750,7 +3750,7 @@ value = "fullHint"
 
 [mesh_wake.inbox_read_full_hint]
 doc = "T-1123: the pointer to the full bodies when `inbox read` cut one. {id} is the inbox id, {flag} the full flag."
-value = "Some bodies are cut (preview: true). Only when you need one whole: ah-engine mesh inbox read {id} --{flag}"
+value = "Some bodies are cut (preview: true). Read a cut order whole before acting on it: ah-engine mesh inbox read {id} --{flag}"
 
 # ---- review: the direct-mail ack race (`inbox read` -> `inbox ack --through`) ----------------------------------------------------
 

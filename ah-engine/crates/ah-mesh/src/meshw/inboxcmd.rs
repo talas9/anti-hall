@@ -344,7 +344,7 @@ pub fn run_read(inv: &Inv, a: &Args) -> R<Answer> {
     };
     let id = id.as_str();
     let c = tick::count_mail(inv, id, &desc, limit_of(a))?;
-    // T-1123: compact by default (bodies cut, a Code Mode worker's pre-spawn broadcasts passed over); `--full` lists everything whole
+    // T-1123: bodies are cut by default; `--full` lists them whole (a Code Mode worker's pre-spawn broadcasts stay passed over)
     let full = a.has(defaults::text("mesh_write.flag_full"));
     let body_max = defaults::num("mesh_wake.inbox_read_body_chars") as usize;
     let mut cut = false;
@@ -410,7 +410,7 @@ pub fn run_read(inv: &Inv, a: &Args) -> R<Answer> {
         match common::open_store(inv, &c.store_key) {
             Ok(st) => {
                 let key = crate::meshw::read::reader_key(st.reader(), inv, id);
-                if let Some(mut u) = crate::meshw::read::unread_broadcasts_or_note(st.reader(), inv, &key, full, &mut o) {
+                if let Some(mut u) = crate::meshw::read::unread_broadcasts_or_note(st.reader(), inv, &key, &mut o) {
                     if !full {
                         cut |= crate::meshw::read::cap_broadcasts(&mut u);
                     }

@@ -8943,7 +8943,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.flag_dash_h` | `-h` |  |  | The `-h` word. |
 | `mesh_write.flag_format` | `format` |  |  | The rendering flag of read-primary (`--format text`). |
 | `mesh_write.flag_from` | `from` |  |  | send's redundant sender declaration. |
-| `mesh_write.flag_full` | `full` |  |  | T-1123: the `inbox read` flag for the full listing: every body whole, and a Code Mode worker's broadcasts from before its spawn listed too. |
+| `mesh_write.flag_full` | `full` |  |  | T-1123: the `inbox read` flag that lists every body whole (no preview cut). A Code Mode worker's broadcasts from before its spawn stay passed over. |
 | `mesh_write.flag_h` | `h` |  |  | Short help flag name (`--h`). |
 | `mesh_write.flag_help` | `help` |  |  | Help flag name. |
 | `mesh_write.flag_json` | `json` |  |  | Raw JSON output flag. |
@@ -17098,7 +17098,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_wake.inbox_broadcast_cap` | `50` |  |  | Most unread broadcasts that do NOT wake the reader one drain lists, oldest first; the rest stay unread (`broadcastsMore`) for the next drain, and the ack stops before the first row held back. Rows that wake the reader have their own budget (`inbox_broadcast_eligible_cap`), so these never crowd them out. |
 | `mesh_wake.inbox_broadcast_eligible_cap` | `50` |  |  | Most unread broadcasts that wake the reader one drain lists (their own budget, beside `inbox_broadcast_cap`). A row listed past a held-back row stays unread until the ack reaches it, and the watcher wakes again while such rows remain after an ack. |
 | `mesh_wake.inbox_read_body_chars` | `8000` |  |  | T-1123: `inbox read` (without `--full`) cuts a direct message body (`meshMessages`) or a broadcast that addresses the reader to at most this many characters (`preview: true`, `fullChars`), so one read cannot fill a session's context. The ack boundaries are unchanged: a cut row is delivered. |
-| `mesh_wake.inbox_read_full_hint` | `Some bodies are cut (preview: true). Only when you need one whole: ah-engine ...` |  |  | T-1123: the pointer to the full bodies when `inbox read` cut one. {id} is the inbox id, {flag} the full flag. |
+| `mesh_wake.inbox_read_full_hint` | `Some bodies are cut (preview: true). Read a cut order whole before acting on ...` |  |  | T-1123: the pointer to the full bodies when `inbox read` cut one. {id} is the inbox id, {flag} the full flag. |
 | `mesh_wake.inbox_read_preview_chars` | `300` |  |  | T-1123: `inbox read` (without `--full`) cuts a broadcast that does not address the reader to at most this many characters (`preview: true`, `fullChars`). |
 | `mesh_wake.key_ack_no_read` | `ackedNothing` |  |  | `inbox ack` result key, set when a bare ack found no `inbox read` on record and so acked nothing. |
 | `mesh_wake.key_ack_through` | `ackThrough` |  |  | `inbox read` result key: the boundary the read delivered, as the token `inbox ack --through` takes. |

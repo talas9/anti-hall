@@ -1136,7 +1136,7 @@ doc = "The `opv` of a broadcast read-receipt op (GH #845 contract §6): its form
 value = 1
 
 [mesh_write.flag_full]
-doc = "T-1123: the `inbox read` flag for the full listing: every body whole, and a Code Mode worker's broadcasts from before its spawn listed too."
+doc = "T-1123: the `inbox read` flag that lists every body whole (no preview cut). A Code Mode worker's broadcasts from before its spawn stay passed over."
 value = "full"
 
 [mesh_write.flag_broadcast_to]
