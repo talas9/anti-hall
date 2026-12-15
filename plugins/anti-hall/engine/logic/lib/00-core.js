@@ -883,6 +883,8 @@ var roles = {
     if (roles.agentOwnerForm(verb, args)) return { why: text.render(ah.cfg('roles.msg_agent_owner_form'), { verb: verb }), viaAllow: false };
     var r = roles.row(verb);
     if (r === null || roles.helpOnly(args)) return { why: null, viaAllow: false };
+    // the owner's standing yes (roles.standing_forms, switch roles.sw_standing): mirrors ah-engine roles::standing_lift
+    if (roles.standingLift(role, verb, args, r, spawn.harness())) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
     var owner;
@@ -937,6 +939,27 @@ var roles = {
       }
     }
     return { why: null, viaAllow: lifted };
+  },
+  // Whether `args` carry `flag` (`--flag` or `--flag=value`).
+  carries: function (args, flag) { return args.some(function (a) { return a === flag || a.indexOf(flag + '=') === 0; }); },
+  // Whether the call is a roles.standing_forms form (every `require` argument, no `refuse` one) and the standing yes is on.
+  standingForm: function (verb, args) {
+    if (!ah.settings.bool('roles.sw_standing')) return false;
+    var forms = ah.cfg('roles.standing_forms');
+    if (!Object.prototype.hasOwnProperty.call(forms, verb)) return false;
+    var req = forms[verb].require || [], refuse = forms[verb].refuse || [];
+    return req.length > 0 && req.every(function (f) { return roles.carries(args, f); }) && !refuse.some(function (f) { return roles.carries(args, f); });
+  },
+  // Whether the standing yes lifts this call of a locking harness (mirrors ah-engine roles::standing_lift). The hook cannot run the
+  // daemon's process proof: under an active proof an owner role, or a role the cwd lookup could not place (`unresolved`: the call may
+  // run in a scratch clone), passes here and the command line proves the calling session; otherwise the lookup must have resolved the
+  // Primary. A child, a subagent and a workspace child are never lifted.
+  standingLift: function (role, verb, args, r, h) {
+    if (h === null || h.ownerAgentLock !== true || h.child === true) return false;
+    var ownerRoles = ah.cfg('roles.owner_roles');
+    var owner = ownerRoles.indexOf(role) >= 0 && r.roles.indexOf(role) >= 0;
+    var who = h.proofActive === true ? (owner || role === ah.cfg('harness.role_unresolved')) : (owner && h.primary === true && h.requireResolvedLookup === true);
+    return who && roles.standingForm(verb, args);
   },
   // Whether one of the verb's roles.agent_owner_forms arguments is present (`--flag` or `--flag=value`).
   agentOwnerForm: function (verb, args) {
@@ -1260,6 +1283,9 @@ var roles = {
         if (words.length === 0) continue;
         var prog = words[0], base = shellScan.basename(prog);
         var engine = roles.isEngineProgram(prog) && !roles.dynamicWord(base);
+        // a repository script that wraps one engine verb (roles.engine_scripts) is judged as that call
+        var wrapped = engine ? null : roles.scriptCall(words, shells, flagRe);
+        if (wrapped !== null) { out.push(wrapped); continue; }
         if (!engine) {
           if (roles.dynamicWord(prog)) out.push({ program: prog, verb: null, args: words.slice(1), hook: false, dynamic: true });
           continue;
@@ -1276,6 +1302,23 @@ var roles = {
     };
     visit(cmd, 0, {});
     return out;
+  },
+  // The engine call a command's words stand for when they run a roles.engine_scripts script (as the program, or as the script of a
+  // listed shell; `sh -c` bodies are read as commands elsewhere), else null. Its path may still hold a variable: the file name decides.
+  scriptCall: function (words, shells, flagRe) {
+    var scripts = ah.cfg('roles.engine_scripts'), at = 0;
+    if (shells.indexOf(shellScan.basename(words[0])) >= 0) {
+      for (at = 1; at < words.length && words[at].charAt(0) === '-'; at++) if (ah.re.test(flagRe, 'r', words[at])) return null;
+    }
+    if (at >= words.length) return null;
+    var name = shellScan.basename(words[at]);
+    if (!Object.prototype.hasOwnProperty.call(scripts, name)) return null;
+    var s = scripts[name], modes = s.modes || {}, pass = s.pass || [], args = [];
+    laneWaste.stripRedirects(words.slice(at + 1)).forEach(function (w) {
+      if (Object.prototype.hasOwnProperty.call(modes, w)) args = args.concat(modes[w]);
+      else if (pass.indexOf(w) >= 0) args.push(w);
+    });
+    return { program: words[at], verb: s.verb, args: args, hook: false, dynamic: false };
   },
   // Whether the words of a command built at run time make it an owner-force or hook call: the force flag, the hook verb, a hook event
   // name or one of owner_force.dynamic_markers (also as `--marker=value`).
