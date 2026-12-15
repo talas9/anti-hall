@@ -5013,7 +5013,7 @@ doc = "The reason register-primary is refused for an unresolved role."
 value = "role-unresolved"
 |AH-END
 |AH-ENTRY-0
-devswarm_gates.toml	27250	ce4b1b21156901c64dd478b00af983d04a749e9b66520131e56df7a5d74fafe9
+devswarm_gates.toml	27393	dd20d7ab2f015f1197a6135c0dd7c047f0ba95fabeb1320e57cfa894cc710fd2
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -5329,7 +5329,7 @@ value = "Heartbeat: before you stop, emit a heartbeat / self-report to your pare
 
 [devswarm_gates.cg_inbox_pending]
 doc = "The inbound line for known unread parent mail: {cli}, {id}."
-value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}` (or `inbox read` if already pulled), then `inbox ack {id} --through <the ackThrough that read printed>` once addressed — BEFORE you stop. "
+value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}`, then ALWAYS run `{cli} inbox read {id}` even if pull imported zero. Address both `lines` and `meshMessages`, then run `{cli} inbox ack {id} --through '<ackThrough>'` using the exact token printed by read, never a mesh sequence number. Repeat until unreadTotal is 0 BEFORE you stop. "
 
 [devswarm_gates.cg_inbox_native_only]
 doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}."
