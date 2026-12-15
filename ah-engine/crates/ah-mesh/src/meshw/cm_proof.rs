@@ -95,6 +95,16 @@ pub fn bound(rec: &cm::Record, rows: &[Value]) -> bool {
     rec.process.is_some() && inspect(rec, rows).is_some()
 }
 
+/// The Claude configuration directory the process `pid` runs with: its own profile variable when set (the scheduler's
+/// profile may differ from the one that started the terminal), else the owner's default. A relative value yields none.
+pub fn config_dir(pid: u32) -> Option<std::path::PathBuf> {
+    match crate::procid::spawn_env(pid, defaults::shipped("auto_rotate.done_config_env").as_str()?) {
+        Some(dir) if std::path::Path::new(&dir).is_absolute() => Some(std::path::PathBuf::from(dir)),
+        Some(_) => None,
+        None => Some(crate::bootstrap::owner_home()?.join(defaults::shipped("mesh_write.claude_dir").as_str()?)),
+    }
+}
+
 /// The current Claude session, including after `/clear`, for the same verified launch process. An absent, replaced,
 /// malformed or mismatched session record yields no evidence and cannot authorize a terminal clear.
 pub fn current_session(binding: &Binding, rec: &cm::Record) -> Option<String> {
@@ -104,13 +114,7 @@ pub fn current_session(binding: &Binding, rec: &cm::Record) -> Option<String> {
     {
         return None;
     }
-    // The scheduler's profile may be different from the one that started the terminal.
-    let config = match crate::procid::spawn_env(binding.pid, defaults::shipped("auto_rotate.done_config_env").as_str()?) {
-        Some(dir) if std::path::Path::new(&dir).is_absolute() => std::path::PathBuf::from(dir),
-        Some(_) => return None,
-        None => crate::bootstrap::owner_home()?.join(defaults::shipped("mesh_write.claude_dir").as_str()?),
-    };
-    let path = config.join(defaults::shipped("mesh_write.sessions_dir").as_str()?).join(format!(
+    let path = config_dir(binding.pid)?.join(defaults::shipped("mesh_write.sessions_dir").as_str()?).join(format!(
         "{}{}",
         binding.pid,
         defaults::shipped("mesh_write.json_suffix").as_str()?

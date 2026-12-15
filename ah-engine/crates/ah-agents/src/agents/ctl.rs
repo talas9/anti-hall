@@ -28,13 +28,14 @@ pub enum Send<'a> {
 pub fn send(session: &str, what: Send<'_>) -> Result<Value, String> {
     let env = env()?;
     // Retained Code Mode records always take the guarded mail route, including closed or expired records.
-    if crate::bootstrap::owner_home().is_some_and(|home| crate::meshw::cm::read(&home, session).is_some()) {
+    // A worker is named by its mesh id or by its session: both resolve to the same record.
+    if let Some(rec) = crate::bootstrap::owner_home().and_then(|home| crate::meshw::cm::resolve(&home, session)) {
         let text = match what {
             Send::Progress => defaults::text("agent_tracker.progress_request_text"),
             Send::Stop => defaults::text("cm.msg_stop_request"),
             Send::Message(t) => t,
         };
-        return super::cmw::send(session, text);
+        return super::cmw::send(&rec.id, text);
     }
     // a DevSwarm workspace id (what the mesh and the parent's notices name) stands for the workspace's session
     let resolved = crate::dswire::facts::descriptors(&env.home).into_iter().find(|d| d.id == session).map(|d| d.session);
@@ -69,6 +70,9 @@ pub fn send(session: &str, what: Send<'_>) -> Result<Value, String> {
 /// and the heartbeat file of an agent that writes one.
 pub fn heartbeat(session: &str) -> Result<Value, String> {
     let env = env()?;
+    if let Some(rec) = crate::bootstrap::owner_home().and_then(|home| crate::meshw::cm::resolve(&home, session)) {
+        return Ok(cm_heartbeat(&env, &rec));
+    }
     let live = super::live::registry(&env).and_then(|all| all.into_iter().find(|s| s.id == session));
     let stamp_age = crate::checks::agent_scan::mtime_ms(&WakeFeed::stamp(&env, session)).map(|m| env.now_ms.saturating_sub(m as u64));
     let fields = defaults::raw("agent_tracker.devswarm_fields");
@@ -80,6 +84,25 @@ pub fn heartbeat(session: &str) -> Result<Value, String> {
     });
     Ok(json!({"session": session, "live": live.is_some(), "pid": live.as_ref().map(|s| s.pid), "status": live.as_ref().map(|s| s.status.clone()),
         "wake_armed": wake_armed(&env, session), "wake_stamp_age_ms": stamp_age, "backlog": SessionQueue.backlog(&env, session), "heartbeat": hb}))
+}
+
+/// The Code Mode state of a worker record, as the tracker and a ping show it.
+fn cm_state(rec: &crate::meshw::cm::Record) -> Value {
+    json!({"id": rec.id, "state": rec.state, "code_mode": rec.code_mode, "caps": rec.caps, "launch_stage": rec.launch_stage,
+        "session": rec.session_uuid, "current_session": crate::meshw::cm::current_session(rec)})
+}
+
+/// A Code Mode worker's ping: its own process generation, its live-session registry row (in the configuration directory it runs
+/// with) and its mesh heartbeat, whichever of its identities the caller named.
+fn cm_heartbeat(env: &Env, rec: &crate::meshw::cm::Record) -> Value {
+    let session = crate::meshw::cm::current_session(rec).unwrap_or_else(|| rec.session_uuid.clone());
+    let alive = crate::meshw::cm::process_alive(rec);
+    let listed = super::live::registry(env).and_then(|all| all.into_iter().find(|s| s.id == session));
+    let hb = crate::meshw::cm::heartbeat_ms(&env.home, &rec.id).map(|ts| json!({"ts": ts, "age_ms": env.now_ms.saturating_sub(ts)}));
+    json!({"session": session, "worker": rec.id, "live": alive || listed.is_some(),
+        "pid": listed.as_ref().map(|s| s.pid).or_else(|| rec.process.as_ref().filter(|_| alive).map(|p| p.pid)),
+        "status": listed.as_ref().map(|s| s.status.clone()), "wake_armed": wake_armed(env, &session),
+        "backlog": SessionQueue.backlog(env, &session), "heartbeat": hb, "code_mode": cm_state(rec)})
 }
 
 /// The pids of the Claude and Codex sessions the host lists: processes the dashboard never signals.
@@ -106,6 +129,19 @@ pub fn document(since: Option<&str>, agent: Option<&str>) -> Value {
     let st: State = load_state(&env);
     let mut doc = super::status::document(&env, &st, &super::sources::Listing::default());
     doc["rev"] = json!(rev);
+    // Code Mode workers: a row whose session is a worker's launch or current session carries the worker's state.
+    let workers: Vec<_> = crate::bootstrap::owner_home().map(|h| crate::meshw::cm::read_all(&h)).unwrap_or_default();
+    if !workers.is_empty()
+        && let Some(rows) = doc["agents"].as_array_mut()
+    {
+        let sessions: Vec<_> = workers.iter().map(|r| (r, crate::meshw::cm::current_session(r))).collect();
+        for r in rows.iter_mut() {
+            let id = r["agent"].as_str().unwrap_or("");
+            if let Some((rec, _)) = sessions.iter().find(|(rec, cur)| rec.session_uuid == id || cur.as_deref() == Some(id)) {
+                r["code_mode"] = cm_state(rec);
+            }
+        }
+    }
     if let Some(id) = agent {
         if let Some(rows) = doc["agents"].as_array_mut() {
             rows.retain(|r| r["agent"] == json!(id));

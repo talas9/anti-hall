@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-agent_tracker.toml	90185	f2dcdc478273c51c0d55501094a03e9a185a975c39469073166fc22b95efd259
+agent_tracker.toml	90861	cb9e0ad58a32a04fe799321391d874f1018f82dc3ac96766ee84936e10f6674f
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -713,6 +713,10 @@ value = "Codex lead {lead} has waited {age} on helpers. Stop waiting now. Collec
 [msg.codex_parent_wait]
 doc = "Order to the verified parent of a Codex worker waiting on helpers."
 value = "Your Codex job {lead} has waited {age} on helpers. Collect the available results now and take back the unfinished work."
+
+[agent_tracker.registry_dirs]
+doc = "Further live-session registries read beside agent_tracker.paths.sessions, so a session that runs under another Claude configuration directory (a profile) is still seen as live. patterns: home-relative directories, where a path part equal to wildcard matches any one directory. config_env: the variable naming this process's own configuration directory; config_sessions: its registry sub-directory. Duplicates (same real directory, same pid and session) count once."
+value = { patterns = ["Library/Application Support/orca/claude-profiles/*/home/sessions"], wildcard = "*", config_env = "CLAUDE_CONFIG_DIR", config_sessions = "sessions" }
 |AH-END
 |AH-ENTRY-0
 agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
