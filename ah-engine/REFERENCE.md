@@ -17580,6 +17580,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_no_nesting` | `a Code Mode worker may not spawn workers` |  |  | Refusal of a spawn from inside a worker. |
 | `cm.msg_no_terminal` | `worker {id} has no terminal recorded` |  |  | A worker record with no terminal. {id}. |
 | `cm.msg_not_a_worker` | `{id} is not a Code Mode worker this engine recorded` |  |  | An id that is not a live worker of this engine. {id}. |
+| `cm.msg_not_idle` | `the worker is registered and its task is queued, but its terminal did not bec...` |  |  | The worker is bound and registered but its terminal did not become idle in time, with no known prompt on screen. {handle}. |
 | `cm.msg_not_in_host` | `Code Mode workers need Orca: run this from a session inside Orca (the built-i...` |  |  | Refusal when the caller is not served by Orca. |
 | `cm.msg_record_claimed` | `{path} already belongs to another live worker` |  |  | Refusal of the record writer. {id}, {path}. |
 | `cm.msg_record_exists` | `worker {id} already has a record` |  |  | Refusal of the record writer. {id}, {path}. |
@@ -17591,6 +17592,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_role` | `You are Code Mode worker {id}, started by anti-hall, working only in this che...` |  |  | The worker's SessionStart instructions. {id}, {reply}. |
 | `cm.msg_spawn_usage` | `usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF]...` |  |  | Usage of `agents spawn`. |
 | `cm.msg_started` | `started and acknowledged` |  |  | A worker that acknowledged. |
+| `cm.msg_startup_prompt` | `the worker is registered and its task is queued, but it waits at a startup pr...` |  |  | The worker is bound and registered but waits at a startup prompt. {handle}, {prompt}. |
 | `cm.msg_stop_request` | `Stop request: finish your current step, commit your work, answer with what yo...` |  |  | The message that asks a worker to finish. |
 | `cm.msg_stop_usage` | `usage: ah-engine agents stop <worker id>` |  |  | Usage of `agents stop`. |
 | `cm.msg_stopped` | `the worker's terminal is closed and its process is gone; its checkout stays a...` |  |  | A stopped worker. {path}. |
@@ -17618,6 +17620,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.stage_terminal_created` | `terminal-created` |  |  | Durable launch stage with a recorded terminal handle. |
 | `cm.stage_terminal_requested` | `terminal-requested` |  |  | Durable launch stage published before terminal.create; its outcome can be unknown after interruption. |
 | `cm.start_timeout_ms` | `90000` |  |  | How long a spawn waits for the worker's terminal to become idle (milliseconds). |
+| `cm.startup_prompts` | `Yes, turn on Code Mode, Try the new fullscreen renderer?` |  |  | Startup prompts Claude Code can show before its first idle prompt (text found on the worker's screen tail). A spawn whose terminal never went idle reports the first one present instead of a bare timeout; the worker stays bound and registered either way. |
 | `cm.state_closed` | `closed` |  |  | Worker lifecycle state: stopped. A closed record no longer claims its clone path on the mesh. |
 | `cm.state_dir` | `cm` |  |  | The directory, under anti-hall's home directory, that holds Code Mode worker records. |
 | `cm.state_running` | `spawned` |  |  | Worker state: started in Code Mode. |

@@ -442,3 +442,15 @@ value = "Code Mode (experimental) isn't available"
 [cm.msg_mode_off]
 doc = "Warning for the parent when a worker falls back to ordinary tools. {id}."
 value = "Worker {id} started with ordinary tools. Claude reported that Code Mode is unavailable."
+
+[cm.startup_prompts]
+doc = "Startup prompts Claude Code can show before its first idle prompt (text found on the worker's screen tail). A spawn whose terminal never went idle reports the first one present instead of a bare timeout; the worker stays bound and registered either way."
+value = ["Yes, turn on Code Mode", "Try the new fullscreen renderer?"]
+
+[cm.msg_startup_prompt]
+doc = "The worker is bound and registered but waits at a startup prompt. {handle}, {prompt}."
+value = "the worker is registered and its task is queued, but it waits at a startup prompt (\"{prompt}\"): answer it in the worker's tab (terminal {handle})"
+
+[cm.msg_not_idle]
+doc = "The worker is bound and registered but its terminal did not become idle in time, with no known prompt on screen. {handle}."
+value = "the worker is registered and its task is queued, but its terminal did not become idle yet (terminal {handle})"

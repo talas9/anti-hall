@@ -434,12 +434,35 @@ fn live_screen(rows: &[Value]) -> Option<&Value> {
     rows.first().filter(|row| row.get("source").and_then(Value::as_str) == Some(source))
 }
 
+/// A screen tail as plain text: the host sends either one string or a list of lines.
+fn tail_text(tail: &Value) -> Option<String> {
+    match tail {
+        Value::Array(lines) => lines.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map(|l| l.join("\n")),
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// The live screen tail of the worker's terminal, when the host answers.
+fn screen_tail(ctx: &Ctx, handle: &str) -> Option<String> {
+    let screen = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, &ctx.cwd).ok()?;
+    tail_text(&live_screen(&screen)?["tail"])
+}
+
+/// The first configured startup prompt still waiting for an answer on the worker's screen.
+fn pending_prompt(tail: &str) -> Option<&'static str> {
+    defaults::list("cm.startup_prompts").into_iter().find(|p| !p.is_empty() && tail.contains(*p))
+}
+
 /// The environment requests Code Mode. Only Claude's own startup output establishes the result.
 fn mode_evidence(ctx: &Ctx, handle: &str) -> &'static str {
     let unknown = defaults::text("cm.mode_unknown");
-    let Ok(screen) = ctx.op("terminal.read", &[("id", handle)], &[], Caller::Agent, &ctx.cwd) else { return unknown };
-    let Some(row) = live_screen(&screen) else { return unknown };
-    let tail = row["tail"].to_string();
+    let Some(tail) = screen_tail(ctx, handle) else { return unknown };
+    mode_of_tail(&tail)
+}
+
+fn mode_of_tail(tail: &str) -> &'static str {
+    let unknown = defaults::text("cm.mode_unknown");
     if tail.contains(defaults::text("cm.banner_off")) {
         defaults::text("cm.mode_off")
     } else if tail.contains(defaults::text("cm.banner")) {
@@ -450,10 +473,36 @@ fn mode_evidence(ctx: &Ctx, handle: &str) -> &'static str {
 }
 
 /// Trust is a host prompt, never a reason to send a key. A busy or bannerless bound session can still receive mail.
+/// A terminal that never went idle (a startup prompt still open) does not undo a verified launch: the process is bound and
+/// registered all the same, so its heartbeat and its pending task reach it, and the prompt is reported instead of a bare timeout.
 fn prepare(ctx: &Ctx, rec: &mut cm::Record, handle: &str, timeout_ms: u64) -> Result<Option<String>, Failed> {
     let timeout = timeout_ms.to_string();
-    let rows = ctx.op("terminal.wait", &[("id", handle), ("timeout_ms", &timeout)], &[], Caller::Agent, &ctx.cwd)?;
+    let waited = ctx.op("terminal.wait", &[("id", handle), ("timeout_ms", &timeout)], &[], Caller::Agent, &ctx.cwd);
     let binding = bind_launch(ctx, rec);
+    let idle = waited.as_ref().is_ok_and(|rows| {
+        rows.first().and_then(|w| w.get("satisfied")).and_then(Value::as_bool) != Some(false) || field(rows, "blockedReason").is_some_and(|b| !b.is_empty())
+    });
+    if !idle {
+        let tail = screen_tail(ctx, handle).unwrap_or_default();
+        let detail = match pending_prompt(&tail) {
+            Some(prompt) => defaults::render("cm.msg_startup_prompt", &[("handle", &handle), ("prompt", &prompt)]),
+            None => defaults::render("cm.msg_not_idle", &[("handle", &handle)]),
+        };
+        if binding.is_err() || rec.process.is_none() {
+            let why = waited.err().map_or_else(String::new, |e| e.1);
+            return Err(fail("cm.msg_host_error", &[("op", &"terminal.wait"), ("error", &format!("{why} {detail}").trim())]));
+        }
+        register(ctx, rec)?;
+        let seen = mode_of_tail(&tail);
+        if seen != defaults::text("cm.mode_unknown") {
+            rec.code_mode = Some(seen.to_owned());
+        }
+        rec.state = defaults::text("cm.state_running").to_string();
+        rec.launch_stage = Some(defaults::text("cm.stage_awaiting_ack").to_string());
+        save(ctx, rec)?;
+        return Ok(Some(detail));
+    }
+    let rows = waited?;
     let blocked = field(&rows, "blockedReason").unwrap_or_default();
     if blocked == defaults::text("cm.blocked_trust") {
         rec.state = defaults::text("cm.state_waiting_trust").to_string();
@@ -538,7 +587,10 @@ fn finish_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<bool, Failed> 
 
 fn start(ctx: &Ctx, rec: &mut cm::Record, handle: &str) -> Result<(bool, String, Option<u64>), Failed> {
     if let Some(detail) = prepare(ctx, rec, handle, defaults::num("cm.start_timeout_ms"))? {
-        if rec.state == defaults::text("cm.state_waiting_trust") && rec.process.is_some() && rec.pending_task.is_some() {
+        if (rec.state == defaults::text("cm.state_waiting_trust") || rec.state == defaults::text("cm.state_running"))
+            && rec.process.is_some()
+            && rec.pending_task.is_some()
+        {
             queue_initial_task(ctx, rec)?;
         }
         return Ok((false, detail, rec.task_seq));
@@ -923,11 +975,7 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         return Err(denied());
     }
     let tail = screen.get("tail").ok_or_else(denied)?;
-    let lines = match tail {
-        Value::Array(lines) => lines.iter().map(Value::as_str).collect::<Option<Vec<_>>>().ok_or_else(denied)?.join("\n"),
-        Value::String(s) => s.clone(),
-        _ => return Err(denied()),
-    };
+    let lines = tail_text(tail).ok_or_else(denied)?;
     let prompt = regex::Regex::new(defaults::shipped("auto_rotate.terminal_prompt_re").as_str().ok_or_else(denied)?).map_err(|_| denied())?;
     let empty = prompt.find_iter(&lines).last().ok_or_else(denied)?;
     let status = &lines[empty.end()..];
