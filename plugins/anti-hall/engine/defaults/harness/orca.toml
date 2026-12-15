@@ -231,7 +231,7 @@ argv = ["terminal", "read", "--terminal", "{id}", "--screen", "--json"]
 timeout_ms = 10000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.terminal" }
 
-# owner_destructive (harness_ops.toml): the host guard says closing a terminal needs the owner.
+# owner_destructive (harness_ops.toml): the owner's request only; `ah-engine agents stop` runs it for the proven Primary of an idle worker it spawned.
 [ops."terminal.close"]
 target = "{id}"
 argv = ["terminal", "close", "--terminal", "{id}", "--json"]

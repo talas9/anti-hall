@@ -2055,7 +2055,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	62601	7c3d024a1313c66302c2f30b1689a08a63af92eed80491514a2aa7573a907dc7
+command.toml	63147	3efff19f62ee5953d9926383d8e306ec4e5f93ef8c9426f9ea6afb8a00917a76
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3000,8 +3000,8 @@ doc = "What to do instead of a blocked destructive host command."
 value = "leave live work running; ask the owner before removing or interrupting it."
 
 [command.hostcmd_entry_msgs]
-doc = "Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase."
-value = { "worktree rm" = { what = "`{cmd}` is not the way to close a workspace.", why = "A raw removal does not check that the checkout is clean, pushed and idle, and does not save its ignored files.", instead = "ah-engine workspace archive --id {arg}", instead_none = "ah-engine workspace list, then ah-engine workspace archive --id with the id of that workspace", arg_flags = ["--worktree"], arg_map = [["^(?:id:)?[^:/ ]+::(?=/)", "path:"]], arg_bare = "^[A-Za-z0-9_./:@%+=,-]+$" } }
+doc = "Per matched host-command entry (the verb phrase of a [guards] list), its own block text in place of the generic one of its kind: `what`, `why`, `instead`, and `instead_none` when the command names no workspace. `worktree rm` is the removal of a workspace checkout: the Primary closes a finished one through the engine's workspace archive verb, which reads its state and removes it only when it is safe, so the block is an order with that command, never `ask the owner`. `terminal close`: a Code Mode worker's tab is closed by `ah-engine agents stop <id>` (the owner, or the proven Primary that spawned an idle worker), which also closes its record; the hook cannot prove the Primary, so the raw close stays blocked. `arg_flags` name the flag whose value fills {arg}; `arg_map` rewrites it first (pattern, replacement): a full workspace id becomes its shorter `path:` form. Keep `instead` within the 115-character inline action limit, or the message shows only a pointer to a saved file (which holds the full command). {cmd} is the matched phrase."
+value = { "terminal close" = { what = "`{cmd}` is blocked.", why = "A raw close skips the engine's checks and leaves a Code Mode worker's record open, so its checkout cannot be archived.", instead = "for a Code Mode worker you spawned: ah-engine agents stop <worker id>; any other terminal: ask the owner." }, "worktree rm" = { what = "`{cmd}` is not the way to close a workspace.", why = "A raw removal does not check that the checkout is clean, pushed and idle, and does not save its ignored files.", instead = "ah-engine workspace archive --id {arg}", instead_none = "ah-engine workspace list, then ah-engine workspace archive --id with the id of that workspace", arg_flags = ["--worktree"], arg_map = [["^(?:id:)?[^:/ ]+::(?=/)", "path:"]], arg_bare = "^[A-Za-z0-9_./:@%+=,-]+$" } }
 
 [command.msg_hostcmd_focus_instead]
 doc = "What to do instead of a blocked focus-stealing host command."
