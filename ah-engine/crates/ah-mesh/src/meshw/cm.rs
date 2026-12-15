@@ -156,6 +156,31 @@ pub fn read(home: &Path, id: &str) -> Option<Record> {
     (rec.id == id && rec.adapter == defaults::text("cm.adapter") && rec.host == defaults::text("cm.host")).then_some(rec)
 }
 
+/// The record a caller names by any of its identities: its mesh id, its launch session, or the current session of its verified
+/// process (after `/clear`). Closed and expired records are included: they keep the guarded mail route.
+pub fn resolve(home: &Path, key: &str) -> Option<Record> {
+    if let Some(rec) = read(home, key) {
+        return Some(rec);
+    }
+    let all = read_all(home);
+    if let Some(rec) = all.iter().find(|r| r.session_uuid == key) {
+        return Some(rec.clone());
+    }
+    all.into_iter().find(|r| current_session(r).as_deref() == Some(key))
+}
+
+/// The current session of the record's bound process, when fresh process evidence proves it.
+pub fn current_session(rec: &Record) -> Option<String> {
+    let p = rec.process.as_ref()?;
+    let binding = super::cm_proof::Binding { pid: p.pid, start: p.start, session_uuid: rec.session_uuid.clone() };
+    super::cm_proof::current_session(&binding, rec)
+}
+
+/// Whether the record's bound process generation is still running (same pid, same start).
+pub fn process_alive(rec: &Record) -> bool {
+    rec.process.as_ref().is_some_and(|p| crate::procid::start(p.pid) == Some(p.start))
+}
+
 /// Proof that the spawn that is writing a record made the checkout itself: what the host answered, and when the spawn asked.
 #[derive(Debug, Clone)]
 pub struct Created {
