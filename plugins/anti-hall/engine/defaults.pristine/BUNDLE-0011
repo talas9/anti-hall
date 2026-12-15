@@ -3514,7 +3514,7 @@ doc = "`outcome` label of metric mesh_room_ops: refused."
 value = "refused"
 |AH-END
 |AH-ENTRY-0
-mesh_wake.toml	14215	291d48910cc1e2849712b3ee666572eaae347866d56b8b61e78459107da7be58
+mesh_wake.toml	15203	ceded60beb6dc0a3bf30947aa678c6404e7c96fa13c17b5a05f1cb77d2eb6f8c
 # ah-engine shipped defaults for the mesh wake policy and send-path timing (GH #845, phases 0 and 1). Format: see the header of
 # engine.toml.
 #
@@ -3733,8 +3733,24 @@ doc = "Drain reads (inbox read, read-primary) whose broadcast read failed and li
 value = { kind = "counter", unit = "reads", labels = [] }
 
 [mesh_wake.read_primary_preview_chars]
-doc = "read-primary lists a broadcast that does not address the reader as a preview of at most this many characters (`preview: true`); an addressed one is listed in full. `inbox read` lists every body in full."
+doc = "read-primary lists a broadcast that does not address the reader as a preview of at most this many characters (`preview: true`); an addressed one is listed in full."
 value = 160
+
+[mesh_wake.inbox_read_body_chars]
+doc = "T-1123: `inbox read` (without `--full`) cuts a direct message body (`meshMessages`) or a broadcast that addresses the reader to at most this many characters (`preview: true`, `fullChars`), so one read cannot fill a session's context. The ack boundaries are unchanged: a cut row is delivered."
+value = 8000
+
+[mesh_wake.inbox_read_preview_chars]
+doc = "T-1123: `inbox read` (without `--full`) cuts a broadcast that does not address the reader to at most this many characters (`preview: true`, `fullChars`)."
+value = 300
+
+[mesh_wake.key_full_hint]
+doc = "T-1123: the member of `inbox read`'s result saying how to read the bodies it cut (mesh_wake.inbox_read_full_hint); absent when nothing was cut."
+value = "fullHint"
+
+[mesh_wake.inbox_read_full_hint]
+doc = "T-1123: the pointer to the full bodies when `inbox read` cut one. {id} is the inbox id, {flag} the full flag."
+value = "Some bodies are cut (preview: true). Only when you need one whole: ah-engine mesh inbox read {id} --{flag}"
 
 # ---- review: the direct-mail ack race (`inbox read` -> `inbox ack --through`) ----------------------------------------------------
 

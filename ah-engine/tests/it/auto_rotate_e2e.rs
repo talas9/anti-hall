@@ -1593,7 +1593,9 @@ fn a_code_mode_session_past_its_hard_stop_can_still_hand_over() {
             let (tool, input) = sh(c);
             assert!(!refused(tool, input).0, "{name}: {c}");
         }
-        for c in ["ah-engine mesh inbox read abc --full", "ah-engine mesh inbox read abc; rm a", "ah-engine mesh sync-ui", "ah-engine mesh inbox read-primary abc"] {
+        for c in
+            ["ah-engine mesh inbox read abc --full", "ah-engine mesh inbox read abc; rm a", "ah-engine mesh sync-ui", "ah-engine mesh inbox read-primary abc"]
+        {
             let (tool, input) = sh(c);
             assert!(refused(tool, input).0, "{name}: {c}");
         }

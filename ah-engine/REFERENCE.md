@@ -8824,7 +8824,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.armed_limit_skip` | `limit-skip` |  |  | The watcherArmed word while limit conservation is active. |
 | `mesh_write.astral_base` | `65536` |  |  | The first code point outside the Basic Multilingual Plane, subtracted before the surrogate halves are cut. |
 | `mesh_write.backend_journal` | `journal` |  |  | The marker text of Node's journal backend; a store pinned to it is Node's alone. |
-| `mesh_write.boolean_only_flags` | `12 items` |  |  | Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS). |
+| `mesh_write.boolean_only_flags` | `13 items` |  |  | Flags that never take a value (Node's BOOLEAN_ONLY_FLAGS). |
 | `mesh_write.broadcast_merge_cap` | `50` |  |  | How many of the newest broadcasts `--with-broadcasts` merges into a read. |
 | `mesh_write.broadcast_partition` | `*mesh-broadcast*` |  |  | The shared partition every broadcast and heartbeat row lands in (Node's BROADCAST_PARTITION_ID). |
 | `mesh_write.builder_type_primary` | `primary` |  |  | The builder type of a Primary checkout. |
@@ -8943,6 +8943,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.flag_dash_h` | `-h` |  |  | The `-h` word. |
 | `mesh_write.flag_format` | `format` |  |  | The rendering flag of read-primary (`--format text`). |
 | `mesh_write.flag_from` | `from` |  |  | send's redundant sender declaration. |
+| `mesh_write.flag_full` | `full` |  |  | T-1123: the `inbox read` flag for the full listing: every body whole, and a Code Mode worker's broadcasts from before its spawn listed too. |
 | `mesh_write.flag_h` | `h` |  |  | Short help flag name (`--h`). |
 | `mesh_write.flag_help` | `help` |  |  | Help flag name. |
 | `mesh_write.flag_json` | `json` |  |  | Raw JSON output flag. |
@@ -17096,6 +17097,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_wake.flag_ack_through` | `through` |  |  | `inbox ack --through <ackThrough>`: hold every cursor to the boundary the `inbox read` delivered, so mail that arrived after it stays unread. A bare `inbox ack` (no --through, no --to) uses the boundary the last `inbox read` kept (`dir_ack_through`), and acks nothing when no read is on record. |
 | `mesh_wake.inbox_broadcast_cap` | `50` |  |  | Most unread broadcasts that do NOT wake the reader one drain lists, oldest first; the rest stay unread (`broadcastsMore`) for the next drain, and the ack stops before the first row held back. Rows that wake the reader have their own budget (`inbox_broadcast_eligible_cap`), so these never crowd them out. |
 | `mesh_wake.inbox_broadcast_eligible_cap` | `50` |  |  | Most unread broadcasts that wake the reader one drain lists (their own budget, beside `inbox_broadcast_cap`). A row listed past a held-back row stays unread until the ack reaches it, and the watcher wakes again while such rows remain after an ack. |
+| `mesh_wake.inbox_read_body_chars` | `8000` |  |  | T-1123: `inbox read` (without `--full`) cuts a direct message body (`meshMessages`) or a broadcast that addresses the reader to at most this many characters (`preview: true`, `fullChars`), so one read cannot fill a session's context. The ack boundaries are unchanged: a cut row is delivered. |
+| `mesh_wake.inbox_read_full_hint` | `Some bodies are cut (preview: true). Only when you need one whole: ah-engine ...` |  |  | T-1123: the pointer to the full bodies when `inbox read` cut one. {id} is the inbox id, {flag} the full flag. |
+| `mesh_wake.inbox_read_preview_chars` | `300` |  |  | T-1123: `inbox read` (without `--full`) cuts a broadcast that does not address the reader to at most this many characters (`preview: true`, `fullChars`). |
 | `mesh_wake.key_ack_no_read` | `ackedNothing` |  |  | `inbox ack` result key, set when a bare ack found no `inbox read` on record and so acked nothing. |
 | `mesh_wake.key_ack_through` | `ackThrough` |  |  | `inbox read` result key: the boundary the read delivered, as the token `inbox ack --through` takes. |
 | `mesh_wake.key_broadcast_ack_target` | `broadcastAckTarget` |  |  | The member of `inbox read`'s result holding the seq of the last broadcast it listed: pass it to `inbox ack <id> --broadcast-to <seq>`. |
@@ -17104,6 +17108,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_wake.key_broadcasts_error` | `broadcastsError` |  |  | Drain result key (inbox read, read-primary): why the broadcasts could not be read. The direct mail is still read; no broadcast is listed or acked. |
 | `mesh_wake.key_broadcasts_in_messages` | `broadcastsAlsoInMessages` |  |  | The member of an acking read-primary result that is true when the listed unread broadcasts are ALSO in `messages` (and counted in `count` / `unreadCount`): a reader that walks both `messages` and `broadcasts` sees each row twice and must answer it once. |
 | `mesh_wake.key_broadcasts_more` | `broadcastsMore` |  |  | The member of a drain verb's result that says more unread broadcasts wait past the cap. |
+| `mesh_wake.key_full_hint` | `fullHint` |  |  | T-1123: the member of `inbox read`'s result saying how to read the bodies it cut (mesh_wake.inbox_read_full_hint); absent when nothing was cut. |
 | `mesh_wake.mention_admin` | `admin` |  |  | Mention tokens of an owner/admin relay (`[@admin] …`): from a role in mesh_wake.mention_all_roles they address every recipient of the room, like @all; from anyone else (a child's `RE @admin`) they address no one. |
 | `mesh_wake.mention_all` | `all, everyone` |  |  | Mention tokens that address every reader (honoured only from a role in mesh_wake.mention_all_roles). |
 | `mesh_wake.mention_all_roles` | `primary` |  |  | Sender roles whose @all reaches every reader; from anyone else it addresses no one. |
@@ -17118,7 +17123,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_wake.msg_tick_broadcast_unread` | `inbox tick {id}: the broadcast wake count did not read: {why}` |  |  | Debug note when `inbox tick` cannot read the broadcasts that wake a workspace (the tick then counts none); `{id}` and `{why}`. |
 | `mesh_wake.primary_reader` | `all` |  |  | What wakes a Primary reader while mesh_wake.addressed_mode is on: `all` (every broadcast of others, as before) or `addressed` (its stored audience, like a child). |
 | `mesh_wake.primary_reader_addressed` | `addressed` |  |  | The mesh_wake.primary_reader value that applies the addressed rule to a Primary. |
-| `mesh_wake.read_primary_preview_chars` | `160` |  |  | read-primary lists a broadcast that does not address the reader as a preview of at most this many characters (`preview: true`); an addressed one is listed in full. `inbox read` lists every body in full. |
+| `mesh_wake.read_primary_preview_chars` | `160` |  |  | read-primary lists a broadcast that does not address the reader as a preview of at most this many characters (`preview: true`); an addressed one is listed in full. |
 | `mesh_wake.reason_ambiguous_mention` | `ambiguous-mention` |  |  | The refusal `reason` of a broadcast question whose mention prefixes several workspaces. |
 | `mesh_wake.role_child` | `child` |  |  | The role word of any other sender in the wake rule. |
 | `mesh_wake.role_primary` | `primary` |  |  | The role word of a Primary sender in the wake rule. |
