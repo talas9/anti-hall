@@ -414,6 +414,12 @@ pub fn root_holds(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_
 /// (`root.state_field` names one of `root.live_states`; a missing or unknown state is not live) and names a checkout whose
 /// `root.root_field` is true. `rows(op, id)` runs a read op (with target `{id}` when given) and returns its rows; any failure fails.
 pub fn root_check(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_>) -> Result<(), RootFail> {
+    session_check(root, session, None, rows)
+}
+
+/// [`root_check`], or with `want` (a host workspace id) whether the LIVE session's own checkout is that workspace instead of the main
+/// one: the proof that a caller is the agent of one named workspace (the recorded parent of a Code Mode worker). An empty `want` fails.
+pub fn session_check(root: &super::schema::ProofRoot, session: &str, want: Option<&str>, rows: &Rows<'_>) -> Result<(), RootFail> {
     let sessions = rows(&root.session_op, None).ok_or(RootFail::Unknown)?;
     let mut hits = sessions.iter().filter(|r| r.get(&root.session_field).and_then(serde_json::Value::as_str) == Some(session));
     let (Some(row), None) = (hits.next(), hits.next()) else { return Err(RootFail::Unknown) };
@@ -422,6 +428,9 @@ pub fn root_check(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_
         return Err(RootFail::NotLive);
     }
     let worktree = row.get(&root.worktree_field).and_then(serde_json::Value::as_str).filter(|w| !w.is_empty()).ok_or(RootFail::NotMain)?;
+    if let Some(want) = want {
+        return if !want.is_empty() && worktree == want { Ok(()) } else { Err(RootFail::NotMain) };
+    }
     let main = rows(&root.root_op, Some(worktree))
         .ok_or(RootFail::Unknown)?
         .into_iter()
