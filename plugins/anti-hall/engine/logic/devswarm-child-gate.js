@@ -435,7 +435,7 @@ function cgNativeOther(ctx) {
   if (mb !== null && ah.harness.name() === ah.cfg('mesh_write.native_harness')) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
-    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return row[field] === false || row[field] === 0; })) {
+    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
       ctx.native = 1; // cgHasUnread only needs evidence of one unread message
       return ctx.native;
     }
@@ -447,6 +447,15 @@ function cgNativeOther(ctx) {
   if (typeof cn === 'number' && isFinite(cn) && cn >= 0 && Math.floor(cn) === cn) ctx.native = cn;
   else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
   return ctx.native;
+}
+
+// An Orca row that mirrors a mesh order (body = cm.order_prefix, a sequence number, a newline, the order): the order itself is counted by
+// the mesh inbox and the copy is never marked handled natively, so it is not unread mail of its own.
+function cgOrderCopy(row) {
+  var body = row && typeof row.body === 'string' ? row.body : '', prefix = ah.cfg('cm.order_prefix');
+  if (!prefix || body.indexOf(prefix) !== 0) return false;
+  var nl = body.indexOf('\n'), seq = nl < 0 ? '' : body.slice(prefix.length, nl);
+  return /^[0-9]+$/.test(seq) && parseInt(seq, 10) > 0;
 }
 
 // How many of the native queue's pending messages the child's last pull found to be wake prompts: the wake-tick marker's field while

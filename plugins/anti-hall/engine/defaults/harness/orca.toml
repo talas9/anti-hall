@@ -349,7 +349,7 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."msg.inbox"]
 target = "{mailbox}"
 argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled" } }
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id|messageId", read = "handled", body = "body" } }
 
 [ops."msg.peek"]
 target = "{mailbox}"
