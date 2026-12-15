@@ -1055,28 +1055,57 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         .map_err(|e| e.1)
 }
 
-/// Whether the daemon's lineage Primary proof names this process as the Primary of the worker's host (the same proof that lifts
-/// `[role] proven_primary_verbs` at the role gate; no daemon, no proof). Never read from the environment.
-fn primary_proven(ctx: &Ctx) -> bool {
+/// Whether the daemon's lineage proof names this process as the Primary of the worker's host (the same proof that lifts
+/// `[role] proven_primary_verbs` at the role gate), or, with `worktree`, as the live agent of that host workspace. No daemon, no proof;
+/// never read from the environment.
+fn proven(ctx: &Ctx, worktree: Option<&str>) -> bool {
     let Ok(h) = ctx.orca() else { return false };
-    crate::client::ctl_owner_within(&crate::primproof::ctl_request(&h.name), defaults::millis("primary_proof.ctl_timeout_ms"))
-        .is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
+    let ask = match worktree {
+        None => crate::primproof::ctl_request(&h.name),
+        Some(w) => crate::primproof::ctl_request_for(&h.name, w),
+    };
+    crate::client::ctl_owner_within(&ask, defaults::millis("primary_proof.ctl_timeout_ms")).is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
 }
 
-/// The agent branch returns before the owner-only operation can be constructed. A proven Primary stopping an idle worker it spawned
-/// takes the owner's path (as `workspace archive` does for a proven Primary): its terminal is closed and the record marked closed.
+/// The host workspace id of the worker's recorded parent: its mesh descriptor names a checkout, and the host must say that checkout IS
+/// the parent (the sha256 of its identity equals the recorded id), so an edited descriptor names nothing.
+fn parent_address(ctx: &Ctx, h: &Harness, parent: &str) -> Option<String> {
+    use crate::checks::guardkit::ojson::OVal;
+    let desc = ident::read_descriptor(ctx.home(), parent)?;
+    let Some(OVal::Str(path)) = desc.get(defaults::text("mesh_write.field_worktree_path")) else { return None };
+    let path = ident::realpath(path)?;
+    workspace(h, &path).filter(|(id, _)| id == parent).map(|(_, address)| address)
+}
+
+/// Whether the caller is proven to be one who may close this worker without the owner: the Primary of its host, or the agent of the
+/// workspace that spawned it (its recorded parent).
+fn proven_closer(ctx: &Ctx, rec: &cm::Record) -> bool {
+    if proven(ctx, None) {
+        return true;
+    }
+    let Some(parent) = rec.parent.as_deref() else { return false };
+    let Ok(h) = ctx.orca() else { return false };
+    parent_address(ctx, &h, parent).is_some_and(|address| proven(ctx, Some(&address)))
+}
+
+/// The agent branch returns before the owner-only operation can be constructed. The proven Primary, or the proven agent of the
+/// worker's recorded parent, stopping an idle worker takes the owner's path (as `workspace archive` does for a proven Primary): its
+/// terminal is closed and the record marked closed.
 fn stop(mut ctx: Ctx, id: &str) -> Result<Value, Failed> {
     let (_lock, mut rec) = locked_worker(ctx.home(), id)?;
     let owner = crate::bootstrap::owner_call();
     ctx.recorded = Some(rec.adapter.clone());
     let ctx = &ctx;
-    // The Primary closes a worker it spawned itself (no recorded parent) once the daemon's lineage proof names it and the worker is idle.
-    let primary = !owner && rec.parent.is_none() && primary_proven(ctx);
+    let primary = !owner && proven_closer(ctx, &rec);
     if primary {
         let h = ctx.orca()?;
         let busy = |why: String| refuse("cm.msg_stop_busy", &[("id", &id), ("why", &why)]);
         let (_, address) = workspace(&h, &rec.cwd).filter(|(wid, _)| *wid == rec.id).ok_or_else(|| refuse("cm.msg_binding", &[("id", &id)]))?;
         crate::harness::retire::idle_now(&h, defaults::text("workspace.orders_op"), &address, &ctx.map, &System::configured()).map_err(busy)?;
+    }
+    // A worker already asked to finish is not mailed again (mail goes to running workers only): say what closes it.
+    if !owner && !primary && rec.state == defaults::text("cm.state_stopping") {
+        return Ok(json!({"id": id, "state": rec.state, "terminal_closed": false, "detail": defaults::render("cm.msg_needs_owner", &[("id", &id)])}));
     }
     if !owner && !primary {
         // Older waiting-trust records may not have a mailbox yet.

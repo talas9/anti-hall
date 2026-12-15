@@ -17574,7 +17574,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_mailbox` | `worker {id} has no matching verified mailbox; registration or delivery refused` |  |  | Refusal when a worker's recorded mailbox, session or directory differs from its verified terminal. {id}, {error}. |
 | `cm.msg_mesh` | `mail delivery failed: {error}` |  |  | The message store refused the message. {error}. |
 | `cm.msg_mode_off` | `Worker {id} started with ordinary tools. Claude reported that Code Mode is un...` |  |  | Warning for the parent when a worker falls back to ordinary tools. {id}. |
-| `cm.msg_needs_owner` | `worker {id} was asked to finish. Closing its tab needs the owner or the Prima...` |  |  | A stop request that requires the owner to close the terminal (the caller is neither the owner nor the proven Primary that spawned the worker). {id}. |
+| `cm.msg_needs_owner` | `worker {id} was asked to finish. Closing its tab needs the owner, the Primary...` |  |  | A stop request that requires the owner to close the terminal (the caller is not the owner, and the daemon proved it neither the Primary nor the agent of the workspace that spawned the worker); also the answer to a repeated stop of a worker already asked to finish. {id}. |
 | `cm.msg_no_ack` | `started and instructed, but no heartbeat from the worker yet; check the worke...` |  |  | No heartbeat from the worker in time. |
 | `cm.msg_no_banner` | `Code Mode is unknown. No startup banner was found.` |  |  | No Code Mode banner on the worker's screen. |
 | `cm.msg_no_field` | `orca {op} answered without {field}` |  |  | An Orca answer lacking a field. {op}, {field}. |
@@ -17595,7 +17595,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.msg_spawn_usage` | `usage: ah-engine agents spawn --code-mode [--name N] [--model M] [--base REF]...` |  |  | Usage of `agents spawn`. |
 | `cm.msg_started` | `started and acknowledged` |  |  | A worker that acknowledged. |
 | `cm.msg_startup_prompt` | `the worker is registered and its task is queued, but it waits at a startup pr...` |  |  | The worker is bound and registered but waits at a startup prompt. {handle}, {prompt}. |
-| `cm.msg_stop_busy` | `worker {id} is not idle, so its tab stays open: {why} Do now: wait for its tu...` |  |  | A proven Primary's stop of a worker it spawned was refused because the worker is mid-turn or its state could not be read. {id}, {why} (the agent check's own refusal). |
+| `cm.msg_stop_busy` | `worker {id} is not idle, so its tab stays open: {why} Do now: wait for its tu...` |  |  | A proven closer's stop (the Primary, or the agent of the workspace that spawned the worker) was refused because the worker is mid-turn or its state could not be read. {id}, {why} (the agent check's own refusal). |
 | `cm.msg_stop_request` | `Stop request: finish your current step, commit your work, answer with what yo...` |  |  | The message that asks a worker to finish. |
 | `cm.msg_stop_usage` | `usage: ah-engine agents stop <worker id>` |  |  | Usage of `agents stop`. |
 | `cm.msg_stopped` | `the worker's terminal is closed and its process is gone; its checkout stays a...` |  |  | A stopped worker. {path}. |

@@ -604,7 +604,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	19672	bf9398dd7a1c67c2366491ec1ef16668bc021e5cc737dff3595ad58b4c0fd9ba
+cm_workers.toml	19886	f2a8fcf99332319ec0f7bc16124785ea6951fa67f19cf86b7c8eb4d6d4ae651c
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -931,8 +931,8 @@ doc = "A stopped worker. {path}."
 value = "the worker's terminal is closed and its process is gone; its checkout stays at {path}"
 
 [cm.msg_needs_owner]
-doc = "A stop request that requires the owner to close the terminal (the caller is neither the owner nor the proven Primary that spawned the worker). {id}."
-value = "worker {id} was asked to finish. Closing its tab needs the owner or the Primary that spawned it: run `ah-engine agents stop {id}` from a plain terminal, or with --owner-force"
+doc = "A stop request that requires the owner to close the terminal (the caller is not the owner, and the daemon proved it neither the Primary nor the agent of the workspace that spawned the worker); also the answer to a repeated stop of a worker already asked to finish. {id}."
+value = "worker {id} was asked to finish. Closing its tab needs the owner, the Primary, or the agent that spawned it (each proven by the engine daemon): run `ah-engine agents stop {id}` from a plain terminal, or with --owner-force"
 
 [cm.msg_binding]
 doc = "The engine could not verify the session, terminal and checkout. {id}."
@@ -1071,7 +1071,7 @@ doc = "Capability labels a worker record lists once verified evidence shows them
 value = { code_mode = "code-mode", mailbox = "mesh-mailbox", heartbeat = "heartbeat" }
 
 [cm.msg_stop_busy]
-doc = "A proven Primary's stop of a worker it spawned was refused because the worker is mid-turn or its state could not be read. {id}, {why} (the agent check's own refusal)."
+doc = "A proven closer's stop (the Primary, or the agent of the workspace that spawned the worker) was refused because the worker is mid-turn or its state could not be read. {id}, {why} (the agent check's own refusal)."
 value = "worker {id} is not idle, so its tab stays open: {why} Do now: wait for its turn to end, then run `ah-engine agents stop {id}` again."
 |AH-END
 |AH-ENTRY-0

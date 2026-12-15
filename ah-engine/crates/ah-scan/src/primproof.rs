@@ -93,14 +93,21 @@ pub fn ctl_request(harness: &str) -> String {
     format!("{} {}", defaults::text("primary_proof.ctl_verb"), serde_json::json!({ "harness": harness }))
 }
 
+/// The control request that asks whether this process is the live agent of host workspace `worktree` (not the main checkout): the
+/// same process proof, with the session's own checkout compared to `worktree` ([`lineage::session_check`]). Never lifts a role gate verb.
+pub fn ctl_request_for(harness: &str, worktree: &str) -> String {
+    format!("{} {}", defaults::text("primary_proof.ctl_verb"), serde_json::json!({ "harness": harness, "worktree": worktree }))
+}
+
 /// A read op's rows for one harness: `(harness, op, target id)` -> the rows, `None` when it failed.
 pub type HarnessRows<'a> = dyn Fn(&ah_harness::harness::Harness, &str, Option<&str>) -> Option<Vec<serde_json::Value>> + 'a;
 
-/// The pure core of the daemon's answer: prove `peer` under `harness` of `reg` over `view`, check its checkout with `rows` (a read
+/// The pure core of the daemon's answer: prove `peer` under `harness` of `reg` over `view`, check its checkout (the main one, or with
+/// `want` that host workspace, [`lineage::session_check`]) with `rows` (a read
 /// op's rows, see [`lineage::root_holds`]) and bind it in `book` (`alive` says whether a provider generation still runs).
 pub fn answer_with(
     peer: Option<Generation>,
-    harness: &str,
+    (harness, want): (&str, Option<&str>),
     reg: &Registry,
     view: &dyn View,
     rows: &HarnessRows<'_>,
@@ -119,7 +126,7 @@ pub fn answer_with(
     }
     let proof = lineage::prove(view, peer, &h.file.role).map_err(Why::Proof)?;
     let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
-    lineage::root_check(root, &proof.session, &|op, id| rows(h, op, id)).map_err(Why::Root)?;
+    lineage::session_check(root, &proof.session, want, &|op, id| rows(h, op, id)).map_err(Why::Root)?;
     if !lineage::host_bound(&h.file.role.proof_host_pid, proof.chain.host.0, &|op, id| rows(h, op, id)) {
         return Err(Why::HostPid);
     }
@@ -140,6 +147,8 @@ pub fn answer_with(
 pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
     let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
     let harness = v.get("harness").and_then(serde_json::Value::as_str).unwrap_or_default();
+    // a request naming a workspace proves the caller is that workspace's agent; one with a non-string value proves nothing
+    let want = v.get("worktree").map(|w| w.as_str().unwrap_or_default());
     // the proof runs only while this daemon's settings ARE the installed plugin's (#1282): a hook request's plugin-root variable can
     // move the daemon to another root (`cfgstore` offer_root), and that root's harness files, manifest and pristine twins would then
     // choose the proof. No install record, or another root: refused
@@ -161,7 +170,7 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
     };
     crate::deadline::beat();
     let alive = |g: Generation| crate::procid::start(g.0) == Some(g.1);
-    let out = answer_with(peer, harness, &reg, &lineage::Live, &rows, &mut book(), &alive);
+    let out = answer_with(peer, (harness, want), &reg, &lineage::Live, &rows, &mut book(), &alive);
     match out {
         Ok((proof, bind)) => {
             crate::metrics::bump("primary_proof_proven", &[]);
@@ -308,32 +317,37 @@ mod tests {
         let (reg, t) = (registry(), table());
         let mut book = Book::default();
         let alive = |_: Generation| true;
-        let (proof, bind) = answer_with(Some((90, 90)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap();
+        let (proof, bind) = answer_with(Some((90, 90)), ("orca", None), &reg, &t, &rows, &mut book, &alive).unwrap();
         assert_eq!((proof.session.as_str(), proof.chain.provider, bind), ("main", (20, 20), Bind::Bound));
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
+        assert_eq!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
         assert_eq!(
-            answer_with(Some((95, 95)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(),
+            answer_with(Some((95, 95)), ("orca", None), &reg, &t, &rows, &mut book, &alive).unwrap_err(),
             Why::Root(RootFail::NotMain),
             "a workspace chat is no Primary"
         );
+        // a named workspace: the child chat proves its own checkout only; the main chat is not that workspace; an empty name proves nothing
+        assert!(answer_with(Some((95, 95)), ("orca", Some("r::/ws")), &reg, &t, &rows, &mut book, &alive).is_ok());
+        assert_eq!(answer_with(Some((95, 95)), ("orca", Some("r::/other")), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain));
+        assert_eq!(answer_with(Some((90, 90)), ("orca", Some("r::/ws")), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain));
+        assert_eq!(answer_with(Some((95, 95)), ("orca", Some("")), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain));
         // P1-1(a): a FINISHED main-checkout session carried by a provider (a fake host spawned the signed provider with its id)
         let mut done = table();
         done.0.insert(60, (10, 60, Some(PROVIDER), Some("done")));
         done.0.insert(61, (60, 61, Some(CLAUDE), None));
         done.0.insert(96, (61, 96, None, None));
-        assert_eq!(answer_with(Some((96, 96)), "orca", &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
+        assert_eq!(answer_with(Some((96, 96)), ("orca", None), &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
         // P1-1(c): a host the app does not report (a fake host launched beside the real one, here the real one is 11), or no answer
         let other = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
             "proof.daemon" => Some(vec![serde_json::json!({ "verdict": "live", "pid": 11 })]),
             _ => rows(h, op, id),
         };
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &other, &mut book, &alive).unwrap_err(), Why::HostPid);
+        assert_eq!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &other, &mut book, &alive).unwrap_err(), Why::HostPid);
         // P2-A: the app reports the host's pid but not live (an exited daemon's last pid), or the host was replaced meanwhile
         let exited = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
             "proof.daemon" => Some(vec![serde_json::json!({ "verdict": "exited", "pid": 10 })]),
             _ => rows(h, op, id),
         };
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &exited, &mut book, &alive).unwrap_err(), Why::HostPid);
+        assert_eq!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &exited, &mut book, &alive).unwrap_err(), Why::HostPid);
         let mut replaced = table();
         replaced.0.insert(10, (1, 10, Some(HOST), None));
         let swap = std::cell::Cell::new(false);
@@ -344,17 +358,17 @@ mod tests {
             rows(h, op, id)
         };
         let view = Swapping { t: &replaced, swapped: &swap };
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &view, &swapping, &mut book, &alive).unwrap_err(), Why::Proof(Refusal::Reused));
+        assert_eq!(answer_with(Some((90, 90)), ("orca", None), &reg, &view, &swapping, &mut book, &alive).unwrap_err(), Why::Proof(Refusal::Reused));
         let silent = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| if op.starts_with("proof.d") { None } else { rows(h, op, id) };
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &silent, &mut book, &alive).unwrap_err(), Why::HostPid, "the app could not say");
+        assert_eq!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &silent, &mut book, &alive).unwrap_err(), Why::HostPid, "the app could not say");
         // P3: the peer is the generation accepted: a pid reused since the request was accepted is another process
-        assert_eq!(answer_with(Some((90, 89)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Proof(Refusal::Reused));
-        assert_eq!(answer_with(None, "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
-        assert_eq!(answer_with(Some((1, 1)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
-        assert_eq!(answer_with(Some((90, 90)), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
-        assert_eq!(answer_with(Some((90, 90)), "nope", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
+        assert_eq!(answer_with(Some((90, 89)), ("orca", None), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Proof(Refusal::Reused));
+        assert_eq!(answer_with(None, ("orca", None), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
+        assert_eq!(answer_with(Some((1, 1)), ("orca", None), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
+        assert_eq!(answer_with(Some((90, 90)), ("devswarm", None), &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
+        assert_eq!(answer_with(Some((90, 90)), ("nope", None), &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
         assert_eq!(
-            answer_with(Some((90, 90)), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(),
+            answer_with(Some((90, 90)), ("orca", None), &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(),
             Why::Root(RootFail::Unknown),
             "the host could not say"
         );
@@ -366,9 +380,9 @@ mod tests {
         moved.0.insert(30, (21, 52, None, None));
         moved.0.insert(90, (30, 53, None, None));
         moved.0.remove(&22);
-        assert_eq!(answer_with(Some((90, 53)), "orca", &reg, &moved, &rows, &mut book, &alive).unwrap_err(), Why::Bound);
+        assert_eq!(answer_with(Some((90, 53)), ("orca", None), &reg, &moved, &rows, &mut book, &alive).unwrap_err(), Why::Bound);
         let ended = |g: Generation| g != (20, 20);
-        assert_eq!(answer_with(Some((90, 53)), "orca", &reg, &moved, &rows, &mut book, &ended).unwrap().1, Bind::Rebound);
+        assert_eq!(answer_with(Some((90, 53)), ("orca", None), &reg, &moved, &rows, &mut book, &ended).unwrap().1, Bind::Rebound);
     }
 
     /// #1141 P2-B: an edited harness file (here unreviewed; with a matching trust record see the `it` roles test) never chooses the
@@ -395,12 +409,12 @@ mod tests {
             _ => rows(h, op, id),
         };
         let (t, alive) = (table(), |_: Generation| true);
-        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &fake, &mut Book::default(), &alive).unwrap_err(), Why::HostPid);
+        assert_eq!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &fake, &mut Book::default(), &alive).unwrap_err(), Why::HostPid);
         let shipped = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| {
             assert_eq!(h.file.harness.bin.known_locations, registry().get("orca").unwrap().file.harness.bin.known_locations, "shipped bin");
             rows(h, op, id)
         };
-        assert!(answer_with(Some((90, 90)), "orca", &reg, &t, &shipped, &mut Book::default(), &alive).is_ok());
+        assert!(answer_with(Some((90, 90)), ("orca", None), &reg, &t, &shipped, &mut Book::default(), &alive).is_ok());
     }
 
     #[test]
