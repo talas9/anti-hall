@@ -720,8 +720,17 @@ var coordinator = {
   isCodexPayload: function (p) {
     return p !== null && typeof p === 'object' && !Array.isArray(p) && (p.tool_name === ah.cfg('coordinator_work.codex_tool') || coordinator.payloadIsCodex(p));
   },
+  // True when the engine names a Code Mode worker standing at the payload's cwd (ah.cmWorkerRole: verified identity, JSON `null` otherwise).
+  cmWorker: function (p) {
+    var cwd = p !== null && typeof p === 'object' && typeof p.cwd === 'string' ? p.cwd : '';
+    if (cwd === '' || typeof ah.cmWorkerRole !== 'function') return false;
+    try { return JSON.parse(ah.cmWorkerRole(cwd)) !== null; } catch (e) { return false; } // an unreadable answer is no worker: the guards stay on
+  },
   // True when the session is the main thread. An absent or unknown entry point is not the main thread (the Node guards fail open).
   isCoordinator: function (p) {
+    // a Code Mode worker the engine verifies (its bound agent process, never the caller's environment marker alone) is a worker on
+    // its own clone: its edits, commits and builds are its job, as a DevSwarm child's are
+    if (coordinator.cmWorker(p)) return false;
     var entry = ah.env.get(ah.cfg('coordinator_work.entrypoint_env'));
     if (entry === null) entry = '';
     if (coordinator.isCodexPayload(p)) {
