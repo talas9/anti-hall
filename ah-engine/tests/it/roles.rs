@@ -2409,3 +2409,42 @@ fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
         assert!(gate(bad).is_err(), "{bad:?} stays closed to an unresolved caller");
     }
 }
+
+/// T-1101: the owner's standing yes (roles.standing_forms) lifts the local install routine for a Primary agent, proven by the
+/// calling session even when the cwd lookup left it unresolved; its safety overrides, children and narrower roles stay refused.
+#[test]
+fn the_standing_yes_lifts_only_the_local_install_routine_of_the_primary() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/nonexistent-standing-home")]);
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = Some("orca".to_string());
+    h.owner_agent_lock = true;
+    h.require_resolved_lookup = true;
+    h.proof_active = true;
+    h.role_unresolved = true; // the scratch-clone cwd: the lookup could not place the caller
+    let deploy = args(&["--from-local", "/w/clone", "--yes"]);
+    let lift = |a: &[String], h: &ah_engine::harness::detect::RequestHarness, e: &RequestEnv, proven: bool| roles::standing_lift("update", a, e, h, true, false, &|| proven);
+    assert!(lift(&deploy, &h, &e, true), "proven Primary, unresolved cwd: lifted");
+    assert!(!lift(&deploy, &h, &e, false), "unproven: refused");
+    assert!(!roles::standing_lift("update", &deploy, &e, &h, false, false, &|| true), "a human is never lifted (not locked)");
+    assert!(!roles::standing_lift("update", &deploy, &e, &h, true, true, &|| true), "a Code Mode worker");
+    for bad in [&["--from-local", "/w", "--yes", "--force"][..], &["--from-local", "/w", "--allow-entry-leftovers"], &["--rollback"], &["--from-local=/w", "--allow-downgrade=1.0"], &["--yes"], &[]] {
+        assert!(!lift(&args(bad), &h, &e, true), "{bad:?} is not the standing form");
+    }
+    assert!(lift(&args(&["--from-local=/w", "--check"]), &h, &e, true), "--flag=value and the pre-check only");
+    let mut child = h.clone();
+    child.role_unresolved = false;
+    child.is_child = true;
+    assert!(!lift(&deploy, &child, &e, true), "a child");
+    let narrowed = env(&[("HOME", "/nonexistent-standing-home"), ("ANTIHALL_ROLE", "subagent")]);
+    assert!(!lift(&deploy, &h, &narrowed, true), "a declared narrower role");
+    // without the proof the role lookup must have resolved the Primary
+    let mut lookup = h.clone();
+    lookup.proof_active = false;
+    assert!(!lift(&deploy, &lookup, &e, true), "unresolved without a proof");
+    lookup.role_unresolved = false;
+    assert!(lift(&deploy, &lookup, &e, false), "a resolved Primary without a proof");
+    // every other owner verb keeps the lock
+    assert!(!roles::standing_lift("restore", &deploy, &e, &h, true, false, &|| true), "another owner verb");
+}
