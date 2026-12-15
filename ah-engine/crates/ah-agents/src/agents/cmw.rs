@@ -723,12 +723,16 @@ fn register(ctx: &Ctx, rec: &cm::Record) -> Result<(), Failed> {
     worker.map.insert(terminal_env.to_string(), handle.to_string());
     worker.cwd = rec.cwd.clone();
     worker.recorded = Some(rec.adapter.clone());
+    let inbox = crate::meshw::pull::inbox_default(ctx.home(), &rec.id);
+    let cursor = crate::meshw::pull::cursor_default(ctx.home(), &rec.id);
     let argv: Vec<&str> = defaults::list("cm.mesh_register_argv")
         .iter()
         .map(|a| match *a {
             "{id}" => rec.id.as_str(),
             "{path}" => rec.cwd.as_str(),
             "{session}" => rec.session_uuid.as_str(),
+            "{inbox}" => inbox.as_str(),
+            "{cursor}" => cursor.as_str(),
             other => other,
         })
         .collect();

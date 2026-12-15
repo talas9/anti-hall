@@ -604,7 +604,7 @@ doc = "Canonical Claude session UUID, also used after terminal clear."
 value = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 |AH-END
 |AH-ENTRY-0
-cm_workers.toml	16785	1b1ec1f36aa5d50b2a974d8a643c1af07101bc81ce8336ce704b01d0b7f00153
+cm_workers.toml	16933	5bee53a86e112a20da949398056eb22447fa99c55f72d04109e9aec051d4f080
 # Code Mode workers (T-325): engine-spawned workers that run as a Code Mode host in their own git worktree. One JSON record per
 # worker lives under `<home>/<mesh_write.dir_anti_hall>/<cm.state_dir>/<id>.json`; the record's clone path is what keys the
 # worker onto the mesh as a child, so a standalone clone that is really a Code Mode worker is never taken for the Primary of
@@ -955,8 +955,8 @@ doc = "How long one of the engine's own commands run by spawn or send may take (
 value = 60000
 
 [cm.mesh_register_argv]
-doc = "The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}."
-value = ["mesh", "register", "{id}", "--worktree", "{path}", "--session", "{session}"]
+doc = "The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}, {inbox} and {cursor} (the worker's default inbox and cursor files, so its inbox verbs can find them)."
+value = ["mesh", "register", "{id}", "--worktree", "{path}", "--session", "{session}", "--inbox", "{inbox}", "--cursor", "{cursor}"]
 
 [cm.msg_no_identity]
 doc = "The host named no workspace identity for the new checkout."

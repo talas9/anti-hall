@@ -17553,7 +17553,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.mail_subject` | `anti-hall worker task` |  |  | Subject of a Code Mode worker's native agent-mail task. |
 | `cm.mail_type` | `handoff` |  |  | Orca wakes an idle terminal for a handoff. A status update does not wake it. |
 | `cm.max_workers` | `3` |  |  | The most Code Mode workers with a live record at once. |
-| `cm.mesh_register_argv` | `7 items` |  |  | The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}. |
+| `cm.mesh_register_argv` | `11 items` |  |  | The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}, {inbox} and {cursor} (the worker's default inbox and cursor files, so its inbox verbs can find them). |
 | `cm.mesh_send_argv` | `mesh, send, --to, {id}, --message-stdin` |  |  | The command that records a message to a worker on the message store, body on stdin. {id} is the worker. |
 | `cm.mode_off` | `off` |  |  | The verified worker displayed its unavailable banner. |
 | `cm.mode_on` | `on` |  |  | The verified worker displayed its enabled banner. |

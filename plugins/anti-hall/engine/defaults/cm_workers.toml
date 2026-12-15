@@ -348,8 +348,8 @@ doc = "How long one of the engine's own commands run by spawn or send may take (
 value = 60000
 
 [cm.mesh_register_argv]
-doc = "The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}."
-value = ["mesh", "register", "{id}", "--worktree", "{path}", "--session", "{session}"]
+doc = "The command that registers a new worker on the message store, so mail can be sent to it. {id}, {path} (its checkout), {session}, {inbox} and {cursor} (the worker's default inbox and cursor files, so its inbox verbs can find them)."
+value = ["mesh", "register", "{id}", "--worktree", "{path}", "--session", "{session}", "--inbox", "{inbox}", "--cursor", "{cursor}"]
 
 [cm.msg_no_identity]
 doc = "The host named no workspace identity for the new checkout."

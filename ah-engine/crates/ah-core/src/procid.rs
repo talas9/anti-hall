@@ -685,6 +685,33 @@ pub fn cm_worker_origin_from(pid: u32) -> Option<CmWorkerOrigin> {
     )
 }
 
+/// Whether the process generation `ancestor` (pid, start) is a strict ancestor of `pid`, walking parents at most
+/// `mesh_identity.agent_ancestor_depth` hops. Each hop must have started no later than its child, so a reused pid never matches.
+/// Isolated tests never inspect real process ancestry.
+pub fn is_ancestor_generation(pid: u32, ancestor: (u32, u64)) -> bool {
+    !crate::testkit::isolated() && is_ancestor_generation_with(pid, ancestor, &bsd)
+}
+
+fn is_ancestor_generation_with(pid: u32, ancestor: (u32, u64), hop: &dyn Fn(u32) -> Option<Hop>) -> bool {
+    let Some(mut child) = hop(pid) else { return false };
+    let Some(depth) = crate::defaults::shipped("mesh_identity.agent_ancestor_depth").as_integer() else { return false };
+    for _ in 0..depth.max(0) {
+        let parent = child.ppid;
+        if parent <= 1 {
+            return false;
+        }
+        let Some(before) = hop(parent) else { return false };
+        if before.start > child.start {
+            return false;
+        }
+        if (parent, before.start) == ancestor {
+            return true;
+        }
+        child = before;
+    }
+    false
+}
+
 fn cm_worker_origin_with(
     pid: u32,
     hop: &dyn Fn(u32) -> Option<Hop>,

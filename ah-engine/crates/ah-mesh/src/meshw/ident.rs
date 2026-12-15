@@ -739,7 +739,10 @@ pub fn cm_worker_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
         let rec = crate::meshw::cm::read(home, &origin.id).filter(|r| {
             origin.session.as_deref() == Some(r.session_uuid.as_str())
                 && r.state != defaults::text("cm.state_closed")
-                && r.process.as_ref().is_none_or(|p| (p.pid, p.start) == origin.generation)
+                // the bound agent process, or its forked child (same binary and session) that runs the tool calls
+                && r.process.as_ref().is_none_or(|p| {
+                    (p.pid, p.start) == origin.generation || crate::procid::is_ancestor_generation(origin.generation.0, (p.pid, p.start))
+                })
         });
         return rec.map(|r| Some(r.id)).ok_or_else(|| Defer::reason(defaults::text("cm.msg_restricted")));
     }
