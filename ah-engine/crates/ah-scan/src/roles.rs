@@ -410,7 +410,7 @@ fn carries(args: &[String], flag: &str) -> bool {
 }
 
 /// Whether `verb` with `args` is a form of `roles.standing_forms` (every `require` argument present, no `refuse` one) and the owner's
-/// standing yes is on (`roles.sw_standing`, the owner's settings file only). Read as the judging plugin ships it: an older installed
+/// standing yes is on (`roles.sw_standing`, the owner's settings in the account's own home). Read as the judging plugin ships it: an older installed
 /// plugin without these keys grants nothing, and no owner settings file can widen the forms.
 pub fn standing_form(verb: &str, args: &[String], env: &RequestEnv) -> bool {
     let (Some(sw), Some(forms)) = (defaults::shipped_if_present("roles.sw_standing"), defaults::shipped_if_present("roles.standing_forms")) else {
@@ -420,7 +420,16 @@ pub fn standing_form(verb: &str, args: &[String], env: &RequestEnv) -> bool {
     let list = |k: &str| form.get(k).map(V::strings).unwrap_or_default();
     let require = list("require");
     let listed = !require.is_empty() && require.iter().all(|f| carries(args, f)) && !list("refuse").iter().any(|f| carries(args, f));
-    listed && crate::checks::guardkit::settings::get_bool(&crate::checks::git::util::Settings::from_env(env), sw)
+    if !listed {
+        return false;
+    }
+    // the owner's settings in the account's own home (the user database's, never the caller's HOME: `engine-deploy.sh` sets HOME
+    // from AH_DEPLOY_HOME, and a call with another HOME must not read a file the owner never switched)
+    let mut st = crate::checks::git::util::Settings::from_env(env);
+    if let Some(home) = crate::bootstrap::owner_home() {
+        st.home = home.display().to_string();
+    }
+    crate::checks::guardkit::settings::get_bool(&st, sw)
 }
 
 /// Whether the owner's standing yes lifts this owner-level call of an agent caller (`agent`: the harness locks owner verbs and the

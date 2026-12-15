@@ -2612,7 +2612,7 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
-roles_owner.toml	6061	9a3e51d106fa035e0705bb81b0004bff7f02cfd9d4b6e0535d261d7fc055db5e
+roles_owner.toml	7120	7c845f2a76ecbf5c417c02e44423a51f831e64ff10eaf647ad9cb7e3acf3aca8
 # ah-engine shipped defaults for the role gate settings added after the pinned roles.toml fallback was released (help_args, tty_device,
 # the agent owner-only forms and their refusal texts). They live here, not in roles.toml, so the pristine copy carries them: the engine
 # reads each by a literal key, and a pristine roles.toml (immutable by SHA) that lacks them would make the engine reject the fallback.
@@ -2654,6 +2654,10 @@ value = { update = { require = ["--from-local"], refuse = ["--rollback", "--forc
 [roles.event_standing]
 doc = "Counter event: an owner-level call ran on the owner's standing yes (roles.standing_forms), by verb."
 value = "role_standing_grant"
+
+[roles.engine_scripts]
+doc = "Repository scripts that only wrap one engine verb, by file name: the PreToolUse engine-role-guard judges a command that runs one (as the program, or as the script of a listed shell, lane_waste.shells) as that engine call, so the hook payload's role (a subagent, a workspace child) applies to it like to a plain call. The command line cannot tell a subagent from its Primary (same process chain, same session): without this a subagent could run the standing form (roles.standing_forms) through the script. `modes`: the script's mode word and the engine arguments it stands for; `pass`: script flags passed on unchanged. Other words (paths, --dir, --hook) do not change who may run it and are not judged. Text-level defence: it reads the words the shell would run after normalisation (roles.engineCalls)."
+value = { "engine-deploy.sh" = { verb = "update", modes = { "--deploy" = ["--from-local"], "--check" = ["--from-local", "--check"], "--rollback" = ["--rollback"] }, pass = ["--yes", "--force", "--allow-entry-leftovers"] } }
 |AH-END
 |AH-ENTRY-0
 routine.toml	47843	431fbb752a83661ac1f3e4b31bf2cccd34f52308e19fa4bd828692b353fb5d9b

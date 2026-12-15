@@ -1283,6 +1283,9 @@ var roles = {
         if (words.length === 0) continue;
         var prog = words[0], base = shellScan.basename(prog);
         var engine = roles.isEngineProgram(prog) && !roles.dynamicWord(base);
+        // a repository script that wraps one engine verb (roles.engine_scripts) is judged as that call
+        var wrapped = engine ? null : roles.scriptCall(words, shells, flagRe);
+        if (wrapped !== null) { out.push(wrapped); continue; }
         if (!engine) {
           if (roles.dynamicWord(prog)) out.push({ program: prog, verb: null, args: words.slice(1), hook: false, dynamic: true });
           continue;
@@ -1299,6 +1302,23 @@ var roles = {
     };
     visit(cmd, 0, {});
     return out;
+  },
+  // The engine call a command's words stand for when they run a roles.engine_scripts script (as the program, or as the script of a
+  // listed shell; `sh -c` bodies are read as commands elsewhere), else null. Its path may still hold a variable: the file name decides.
+  scriptCall: function (words, shells, flagRe) {
+    var scripts = ah.cfg('roles.engine_scripts'), at = 0;
+    if (shells.indexOf(shellScan.basename(words[0])) >= 0) {
+      for (at = 1; at < words.length && words[at].charAt(0) === '-'; at++) if (ah.re.test(flagRe, 'r', words[at])) return null;
+    }
+    if (at >= words.length) return null;
+    var name = shellScan.basename(words[at]);
+    if (!Object.prototype.hasOwnProperty.call(scripts, name)) return null;
+    var s = scripts[name], modes = s.modes || {}, pass = s.pass || [], args = [];
+    laneWaste.stripRedirects(words.slice(at + 1)).forEach(function (w) {
+      if (Object.prototype.hasOwnProperty.call(modes, w)) args = args.concat(modes[w]);
+      else if (pass.indexOf(w) >= 0) args.push(w);
+    });
+    return { program: words[at], verb: s.verb, args: args, hook: false, dynamic: false };
   },
   // Whether the words of a command built at run time make it an owner-force or hook call: the force flag, the hook verb, a hook event
   // name or one of owner_force.dynamic_markers (also as `--marker=value`).
