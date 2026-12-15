@@ -27,3 +27,15 @@ value = "anti-hall engine: `{verb}` is refused to an agent in every form: the en
 doc = "The device a process opens to prove it has a controlling terminal: the positive signal that a HUMAN (not a daemon or scheduled job, which have none) runs an owner call that may move the install record's plugin root (#1272). Absence of agent evidence alone never grants it."
 value = "/dev/tty"
 
+
+[roles.sw_standing]
+doc = "Switch context.standingOwnerForms (default on, owner standing yes 2026-12-13, T-1101): the Primary agent runs the owner-level forms of roles.standing_forms (the local install routine) without an owner message, under a harness that locks owner verbs against agents (`[role] owner_agent_lock`). Off: those forms need owner force like every other owner-level call. No environment override: a variable an agent sets cannot turn it on."
+value = { section = "context", key = "standingOwnerForms", env = "", option = "", default = true }
+
+[roles.standing_forms]
+doc = "Per engine verb: the owner-level form the Primary agent may run on the owner's standing yes (roles.sw_standing). `require`: arguments the call must carry; `refuse`: arguments that take it out of the form (`--flag` or `--flag=value`). The caller must be the Primary: under an active lineage proof the daemon's process proof of the CALLING session (its own checkout, whatever directory the call runs in: a scratch clone the role lookup cannot place still proves), else a resolved Primary (`require_resolved_lookup`). A child, a subagent (the PreToolUse guard), a Code Mode worker and a declared narrower role stay refused. Such a call counts as an owner call for the install record, which it may only move onto the host's live hook root: without that the deploy would leave the record stale and the next gate would fail closed. `update --from-local` is the local install routine (pre-check, rollback copy, install, validation, automatic rollback on failure); the overrides of its safety refusals (--force, --allow-downgrade, --allow-entry-leftovers), the rollback and the updater's hand-off flags stay owner-only. Read from the installed plugin only: an older plugin without this key grants nothing."
+value = { update = { require = ["--from-local"], refuse = ["--rollback", "--force", "--allow-downgrade", "--allow-entry-leftovers", "--handoff", "--lock-held", "--auto"] } }
+
+[roles.event_standing]
+doc = "Counter event: an owner-level call ran on the owner's standing yes (roles.standing_forms), by verb."
+value = "role_standing_grant"

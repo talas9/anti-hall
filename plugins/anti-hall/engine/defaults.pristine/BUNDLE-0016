@@ -507,7 +507,7 @@ doc = "Checks whose public guard names differ, for per-guard threshold overrides
 value = { command = "command-guard", git = "git-guard", model-routing = "model-routing-guard" }
 |AH-END
 |AH-ENTRY-0
-settings_cli.toml	180319	10daf15a43f1ef783ee632dc12085c6ba80251aaa51dfdf8e5bfcc6afcedcc52
+settings_cli.toml	180722	75d04574bbc122879c2a4b7275fd0cbfe47d08f8304a150f4de0bf5a2c614560
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
 [settings_cli.sections]
@@ -775,6 +775,7 @@ value = [
   "{\"section\":\"context\",\"key\":\"defectNudge\",\"type\":\"boolean\",\"default\":true,\"description\":\"defect-nudge (SessionStart): the once-a-day note about the defect channel.\"}",
   "{\"section\":\"context\",\"key\":\"dedupeWindowMin\",\"type\":\"number\",\"default\":20,\"advanced\":true,\"description\":\"Fallback per-session suppression window (minutes) for repeated UserPromptSubmit injection blocks (LIMIT CONSERVATION, TASK-LIST, DEVSWARM COMMS OVERRIDE, DEVSWARM WORKSPACES) when a burst of queued prompts is delivered together and the transcript cannot confirm the earlier copy was already read — used only as the last-resort guard; content that changed always re-emits. 0 disables emit-dedupe entirely (same as guards.emitDedupe=false).\"}",
   "{\"section\":\"context\",\"key\":\"roleGuard\",\"type\":\"boolean\",\"default\":true,\"description\":\"engine-role-guard (PreToolUse Bash) and the ah-engine command line: refuse an engine verb the caller's role may not run (roles.matrix: owner-level verbs are main-session only, a workspace child acts on itself only).\"}",
+  "{\"section\":\"context\",\"key\":\"standingOwnerForms\",\"type\":\"boolean\",\"default\":true,\"description\":\"Standing yes: the Primary agent runs the owner-level forms of roles.standing_forms (the local install routine, update --from-local) without an owner message under a harness that locks owner verbs; its safety overrides and rollback stay owner-only. Off: those forms need owner force.\"}",
   "{\"section\":\"context\",\"key\":\"ownerForce\",\"type\":\"boolean\",\"default\":true,\"description\":\"Owner force: an engine call refused by a role gate runs once with --owner-force when the owner typed a message in that session within owner_force.prompt_window_ms (one-shot grant minted by engine-role-guard, used by the ah-engine command line, logged and posted to the owner mailbox). Off: every role refusal stands.\"}",
   "{\"section\":\"context\",\"key\":\"ownerForceOrcaDb\",\"type\":\"boolean\",\"default\":true,\"description\":\"Owner force under Orca: a prompt Orca's own session store says no person typed (an agent's orca agent send, mail, an engine order) is not consent. Fails closed: when the store cannot answer, the prompt is not consent and owner_force_orca_db_unverified counts why; ordinary chat is unaffected. Off: the store is not read.\"}",
   "{\"section\":\"context\",\"key\":\"roleNote\",\"type\":\"boolean\",\"default\":true,\"description\":\"engine-role-note (SessionStart, SubagentStart): tell the session its role, the engine verbs it may use and where the guide is (the anti-hall:engine skill).\"}",

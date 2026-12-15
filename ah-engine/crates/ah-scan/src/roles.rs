@@ -404,6 +404,50 @@ fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness,
     listed && if h.proof_active { !h.is_child && !h.role_unresolved && proven() } else { h.require_resolved_lookup && h.is_primary() }
 }
 
+/// Whether `args` carry `flag` (`--flag` or `--flag=value`).
+fn carries(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag || a.strip_prefix(flag).is_some_and(|rest| rest.starts_with('=')))
+}
+
+/// Whether `verb` with `args` is a form of `roles.standing_forms` (every `require` argument present, no `refuse` one) and the owner's
+/// standing yes is on (`roles.sw_standing`, the owner's settings file only). Read as the judging plugin ships it: an older installed
+/// plugin without these keys grants nothing, and no owner settings file can widen the forms.
+pub fn standing_form(verb: &str, args: &[String], env: &RequestEnv) -> bool {
+    let (Some(sw), Some(forms)) = (defaults::shipped_if_present("roles.sw_standing"), defaults::shipped_if_present("roles.standing_forms")) else {
+        return false;
+    };
+    let Some(form) = forms.get(verb) else { return false };
+    let list = |k: &str| form.get(k).map(V::strings).unwrap_or_default();
+    let require = list("require");
+    let listed = !require.is_empty() && require.iter().all(|f| carries(args, f)) && !list("refuse").iter().any(|f| carries(args, f));
+    listed && crate::checks::guardkit::settings::get_bool(&crate::checks::git::util::Settings::from_env(env), sw)
+}
+
+/// Whether the owner's standing yes lifts this owner-level call of an agent caller (`agent`: the harness locks owner verbs and the
+/// walk names an agent) before any other role gate judges it: a standing form ([`standing_form`]) of a caller that is the Primary.
+/// Under an active lineage proof that is the daemon's process proof of the CALLING session (`proven`), which answers for the
+/// session's own checkout whatever directory the call runs in: the role lookup answers for the working directory (Orca's
+/// `worktree current` refuses a scratch clone outside any workspace) and would leave the Primary unresolved. Without the proof the
+/// role lookup must have resolved the Primary (`require_resolved_lookup`). A resolved child, a workspace child, a Code Mode worker
+/// (`worker`) and a declared role narrower than the owner roles are never lifted; a subagent is refused by the PreToolUse guard.
+pub fn standing_lift(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool, worker: bool, proven: &dyn Fn() -> bool) -> bool {
+    if !agent || worker || h.is_child || in_resolved_child(env, h) || help_only(args) {
+        return false;
+    }
+    let Some(r) = row(verb) else { return false };
+    if !owner_level(&r, args) || !standing_form(verb, args, env) {
+        return false;
+    }
+    let owner_roles = defaults::list("roles.owner_roles");
+    let names = names();
+    // a declared role may only narrow (roles.declared_env): a narrower one than the owner roles is never the Primary
+    let declared = env.get(defaults::text("roles.declared_env")).and_then(|d| names.iter().copied().find(|n| *n == d));
+    if declared.is_some_and(|d| !owner_roles.contains(&d) || !r.roles.contains(&d)) {
+        return false;
+    }
+    if h.proof_active { proven() } else { h.require_resolved_lookup && h.is_primary() && r.roles.contains(&resolved_role(env, h, false)) }
+}
+
 /// Refuses an owner-level verb to an agent caller of a harness that locks them (only the hardened process proof lifts a listed form).
 /// A human operator (`agent` false) keeps them.
 pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
@@ -623,7 +667,12 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
     let proven = || *asked.get_or_init(|| !name.is_empty() && proven(&name));
     // the every-harness owner forms (#1282 R7): judged on the walk alone (never `agent`, which also needs the harness lock) and
     // after the role guard's switch, which never lifts them
-    let judged = gate_resolved(verb, &args, &env, &h, agent, &proven, worker).and_then(|()| {
+    // the owner's standing yes (roles.standing_forms): only on the installed plugin's files, never on a gate that failed closed
+    let standing = trust == Trust::Installed && standing_lift(verb, &args, &env, &h, agent, worker, &proven);
+    if standing {
+        crate::metrics::bump(defaults::text("roles.event_standing"), &[("verb", verb)]);
+    }
+    let judged = if standing { Ok(()) } else { gate_resolved(verb, &args, &env, &h, agent, &proven, worker) }.and_then(|()| {
         check_agent_owner_form_in(verb, &args, walked, &cwd_writes_owner_home, trust != Trust::Untrusted)
             .map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
     });
@@ -637,7 +686,9 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
         ok
     };
     let verdict = forced_gate(verb, &args, forced, worker || in_resolved_child(&env, &h), judged, &consume_noting);
-    crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get(), has_terminal()));
+    // a standing-yes call is the owner's own (their standing order): the deploy it runs re-pins the record onto the host's live root,
+    // else the record would go stale and the next gate fail closed
+    crate::bootstrap::set_owner_call(is_owner_call(verdict.is_ok(), walked, granted.get() || standing, has_terminal()));
     verdict
 }
 
