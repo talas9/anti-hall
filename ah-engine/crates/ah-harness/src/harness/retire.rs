@@ -184,6 +184,13 @@ pub fn closable(h: &Harness, op_name: &str, id: &str, cwd: &str, env: &EnvMap, r
     look(h, &Table::current(), &req, runner, 0, policy).map(|_| ())
 }
 
+/// Whether no agent of workspace `id` is mid-turn now: the same agent check a close of `op_name` runs, nothing else. `Err` says why not.
+pub fn idle_now(h: &Harness, op_name: &str, id: &str, env: &EnvMap, runner: &dyn Runner) -> Result<(), String> {
+    let Some(policy) = h.file.ops.get(op_name).and_then(|o| o.retire.as_ref()) else { return Err(defaults::text("harness.err_retire_eligibility").into()) };
+    let req = Request { op: op_name, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false, known_bin_only: true };
+    idle(h, &Table::current(), &req, runner, 0, policy, id)
+}
+
 /// The shared git directory of the checkout at `path`: equal for every checkout of one project.
 pub fn project_of(env: &EnvMap, runner: &dyn Runner, path: &str) -> Option<String> {
     let git = Git { runner, env, cwd: path, pre: Vec::new() };

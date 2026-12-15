@@ -1055,13 +1055,30 @@ pub fn rotate_terminal(home: &Path, id: &str, cwd: &str, previous: &str, handove
         .map_err(|e| e.1)
 }
 
-/// The agent branch returns before the owner-only operation can be constructed.
+/// Whether the daemon's lineage Primary proof names this process as the Primary of the worker's host (the same proof that lifts
+/// `[role] proven_primary_verbs` at the role gate; no daemon, no proof). Never read from the environment.
+fn primary_proven(ctx: &Ctx) -> bool {
+    let Ok(h) = ctx.orca() else { return false };
+    crate::client::ctl_owner_within(&crate::primproof::ctl_request(&h.name), defaults::millis("primary_proof.ctl_timeout_ms"))
+        .is_some_and(|r| r.trim() == defaults::text("primary_proof.reply_ok"))
+}
+
+/// The agent branch returns before the owner-only operation can be constructed. A proven Primary stopping an idle worker it spawned
+/// takes the owner's path (as `workspace archive` does for a proven Primary): its terminal is closed and the record marked closed.
 fn stop(mut ctx: Ctx, id: &str) -> Result<Value, Failed> {
     let (_lock, mut rec) = locked_worker(ctx.home(), id)?;
     let owner = crate::bootstrap::owner_call();
     ctx.recorded = Some(rec.adapter.clone());
     let ctx = &ctx;
-    if !owner {
+    // The Primary closes a worker it spawned itself (no recorded parent) once the daemon's lineage proof names it and the worker is idle.
+    let primary = !owner && rec.parent.is_none() && primary_proven(ctx);
+    if primary {
+        let h = ctx.orca()?;
+        let busy = |why: String| refuse("cm.msg_stop_busy", &[("id", &id), ("why", &why)]);
+        let (_, address) = workspace(&h, &rec.cwd).filter(|(wid, _)| *wid == rec.id).ok_or_else(|| refuse("cm.msg_binding", &[("id", &id)]))?;
+        crate::harness::retire::idle_now(&h, defaults::text("workspace.orders_op"), &address, &ctx.map, &System::configured()).map_err(busy)?;
+    }
+    if !owner && !primary {
         // Older waiting-trust records may not have a mailbox yet.
         register(ctx, &rec)?;
         let mail = deliver_stop(ctx, &mut rec)?;
