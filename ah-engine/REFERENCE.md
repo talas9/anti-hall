@@ -17528,6 +17528,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.banner` | `Code Mode (experimental) is on` |  |  | Text Claude Code shows when Code Mode is on. |
 | `cm.banner_off` | `Code Mode (experimental) isn't available` |  |  | Claude's fallback notice when it starts with ordinary tools. |
 | `cm.blocked_trust` | `agent-trust-workspace` |  |  | The host's reason when the CLI waits at its folder-trust prompt. |
+| `cm.cap_labels` | `3 entries` |  |  | Capability labels a worker record lists once verified evidence shows them: code_mode (Code Mode is on, from its banner or transcript), mailbox (its mesh mailbox matches its terminal, session and worktree), heartbeat (it wrote a mesh heartbeat since it was created). An empty label is never listed. |
 | `cm.check_summary` | `SessionStart: gives a Code Mode worker its instructions.` |  |  | One-line description of the cm-worker-role check in the generated reference. |
 | `cm.command` | `/bin/bash -p -c 'for key in "${!CLAUDE@}"; do [[ $key == CLAUDE_CONFIG_DIR ]]...` |  |  | The command typed into the worker's terminal. {env_worker}, {id}, {model}, {uuid}, {name}, {mode}. |
 | `cm.create_args` | `--setup, skip` |  |  | Arguments added to the workspace create call: no repository setup hooks run in a worker checkout. |
@@ -17629,6 +17630,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `cm.state_waiting_trust` | `waiting-trust` |  |  | Worker state: Claude Code waits at its folder-trust prompt for the owner. |
 | `cm.status_true_fields` | `app.running, runtime.reachable` |  |  | Fields of the host status that must be true before a spawn. |
 | `cm.stop_confirm_ms` | `15000` |  |  | How long a stop waits for the worker's process to end after its terminal closed (milliseconds). |
+| `cm.transcript` | `7 entries` |  |  | Where and how a worker's own session transcript shows Code Mode when its startup banner was not seen: projects (directory under the process's Claude configuration directory holding one directory per project), ext (transcript file suffix), head_bytes (how much of the start of the transcript is read), type_field and type_value (the record kind of the repl-mode event), mode_field (its boolean that is true when Code Mode is on), session_field (the session id the event names; it must be the worker's). |
 | `cm.transition_lock_prefix` | `cm-transition-` |  |  | Worker transition lock prefix, distinct from the mesh mailbox lock and atomic record-write lock. |
 | `cm.verb_spawn` | `spawn` |  |  | The `agents` subcommand that starts a worker. |
 | `cm.verb_stop` | `stop` |  |  | The `agents` subcommand that stops a worker. |

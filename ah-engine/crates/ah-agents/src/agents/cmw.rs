@@ -472,6 +472,67 @@ fn mode_of_tail(tail: &str) -> &'static str {
     }
 }
 
+/// Whether the worker's own session transcript records Code Mode (its repl-mode event). The transcript is looked up under the
+/// configuration directory of the bound process, for its current session (after `/clear`) and its launch session.
+fn transcript_code_mode(rec: &cm::Record) -> bool {
+    let Some(p) = rec.process.as_ref() else { return false };
+    let Some(config) = crate::meshw::cm_proof::config_dir(p.pid) else { return false };
+    let t = defaults::shipped("cm.transcript");
+    let binding = crate::meshw::cm_proof::Binding { pid: p.pid, start: p.start, session_uuid: rec.session_uuid.clone() };
+    let mut sessions = vec![rec.session_uuid.clone()];
+    sessions.extend(crate::meshw::cm_proof::current_session(&binding, rec).filter(|s| *s != rec.session_uuid));
+    let projects = config.join(t.str_field("projects"));
+    let Ok(dirs) = std::fs::read_dir(&projects) else { return false };
+    let dirs: Vec<PathBuf> = dirs.filter_map(|d| d.ok().map(|d| d.path())).collect();
+    sessions.iter().any(|session| {
+        let name = format!("{session}{}", t.str_field("ext"));
+        dirs.iter().map(|d| d.join(&name)).filter(|f| f.is_file()).any(|f| {
+            use std::io::Read as _;
+            let mut head = Vec::new();
+            let cap = t.get("head_bytes").and_then(defaults::V::as_integer).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+            if std::fs::File::open(&f).and_then(|h| h.take(cap).read_to_end(&mut head)).is_err() {
+                return false;
+            }
+            String::from_utf8_lossy(&head).lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| {
+                v[t.str_field("type_field")].as_str() == Some(t.str_field("type_value"))
+                    && v[t.str_field("mode_field")] == Value::Bool(true)
+                    && v[t.str_field("session_field")].as_str() == Some(session.as_str())
+            })
+        })
+    })
+}
+
+/// Refresh the record's Code Mode evidence and capabilities. Positive evidence is kept: an inconclusive look never turns a seen
+/// `on` or `off` back to `unknown`. The screen banner decides first, the session transcript can only establish `on`.
+fn refresh_evidence(ctx: &Ctx, rec: &mut cm::Record, tail: Option<&str>) -> Result<(), Failed> {
+    let unknown = defaults::text("cm.mode_unknown");
+    let before = (rec.code_mode.clone(), rec.caps.clone());
+    if rec.code_mode.as_deref().is_none_or(|m| m == unknown) {
+        let seen = match tail {
+            Some(t) => mode_of_tail(t),
+            None => rec.handle.as_deref().map_or(unknown, |h| mode_evidence(ctx, h)),
+        };
+        if seen != unknown {
+            rec.code_mode = Some(seen.to_owned());
+        } else if transcript_code_mode(rec) {
+            rec.code_mode = Some(defaults::text("cm.mode_on").to_owned());
+        }
+    }
+    let labels = defaults::shipped("cm.cap_labels");
+    let evidence = [
+        ("code_mode", rec.code_mode.as_deref() == Some(defaults::text("cm.mode_on"))),
+        ("mailbox", mailbox_matches(ctx, rec)),
+        ("heartbeat", acknowledged(ctx, rec)),
+    ];
+    for (key, held) in evidence {
+        let label = labels.str_field(key);
+        if held && !label.is_empty() && !rec.caps.iter().any(|c| c == label) {
+            rec.caps.push(label.to_string());
+        }
+    }
+    if (rec.code_mode.clone(), rec.caps.clone()) != before { save(ctx, rec) } else { Ok(()) }
+}
+
 /// Trust is a host prompt, never a reason to send a key. A busy or bannerless bound session can still receive mail.
 /// A terminal that never went idle (a startup prompt still open) does not undo a verified launch: the process is bound and
 /// registered all the same, so its heartbeat and its pending task reach it, and the prompt is reported instead of a bare timeout.
@@ -493,13 +554,10 @@ fn prepare(ctx: &Ctx, rec: &mut cm::Record, handle: &str, timeout_ms: u64) -> Re
             return Err(fail("cm.msg_host_error", &[("op", &"terminal.wait"), ("error", &format!("{why} {detail}").trim())]));
         }
         register(ctx, rec)?;
-        let seen = mode_of_tail(&tail);
-        if seen != defaults::text("cm.mode_unknown") {
-            rec.code_mode = Some(seen.to_owned());
-        }
         rec.state = defaults::text("cm.state_running").to_string();
         rec.launch_stage = Some(defaults::text("cm.stage_awaiting_ack").to_string());
         save(ctx, rec)?;
+        refresh_evidence(ctx, rec, Some(&tail))?;
         return Ok(Some(detail));
     }
     let rows = waited?;
@@ -515,12 +573,11 @@ fn prepare(ctx: &Ctx, rec: &mut cm::Record, handle: &str, timeout_ms: u64) -> Re
     }
     binding?;
     register(ctx, rec)?;
-    let mode = mode_evidence(ctx, handle);
-    rec.code_mode = Some(mode.to_owned());
     rec.state = defaults::text("cm.state_running").to_string();
     rec.launch_stage = Some(defaults::text("cm.stage_awaiting_ack").to_string());
     save(ctx, rec)?;
-    if mode == defaults::text("cm.mode_off") {
+    refresh_evidence(ctx, rec, None)?;
+    if rec.code_mode.as_deref() == Some(defaults::text("cm.mode_off")) {
         notify_parent(ctx.home(), rec, &defaults::render("cm.msg_mode_off", &[("id", &rec.id)]), rec.created as i64);
     }
     Ok(None)
@@ -582,6 +639,7 @@ fn finish_initial_task(ctx: &Ctx, rec: &mut cm::Record) -> Result<bool, Failed> 
     rec.pending_task = None;
     rec.launch_stage = Some(defaults::text("cm.stage_ready").to_string());
     save(ctx, rec)?;
+    refresh_evidence(ctx, rec, None)?;
     Ok(true)
 }
 
@@ -729,6 +787,10 @@ fn resume_pending(ctx: &Ctx, rec: &mut cm::Record) -> Result<(), Failed> {
         return Err(refuse("cm.msg_not_a_worker", &[("id", &rec.id)]));
     }
     if rec.launch_stage.as_deref() == Some(defaults::text("cm.stage_ready")) && rec.pending_task.is_none() {
+        // A ready worker still gathers the evidence it lacked at startup (its banner scrolled away, its transcript is written later).
+        if rec.process.is_some() && (rec.code_mode.as_deref() == Some(defaults::text("cm.mode_unknown")) || rec.caps.is_empty()) {
+            refresh_evidence(ctx, rec, None)?;
+        }
         return Ok(());
     }
     let handle = rec.handle.clone().ok_or_else(|| refuse("cm.msg_no_terminal", &[("id", &rec.id)]))?;

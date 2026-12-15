@@ -45,7 +45,7 @@ pub struct Record {
     /// The sha of the task file delivered at spawn, if any.
     #[serde(default)]
     pub task_sha: Option<String>,
-    /// Declared capabilities (reserved; empty in PR1).
+    /// Capabilities backed by verified evidence (labels from `cm.cap_labels`): Code Mode on, a matching mesh mailbox, a heartbeat.
     #[serde(default)]
     pub caps: Vec<String>,
     /// The UUID minted at spawn and passed as `--session-id`, so the kill path can match the process.
