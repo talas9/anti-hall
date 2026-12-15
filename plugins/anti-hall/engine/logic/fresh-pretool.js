@@ -11,7 +11,9 @@
 // may only read (ctxbudget.fresh_block_read_tools), use its skills and task list (ctxbudget.fresh_block_free_tools), write what a handover
 // is made of (ctxbudget.fresh_block_write_tools, ctxbudget.fresh_block_path_re), run one read or commit-and-push shell command at a
 // time (ctxbudget.fresh_block_shell_allow) and a child its done command (ctxbudget.ah_child_done_prefix), never chained
-// (ctxbudget.fresh_block_chain_re), and report to its parent (ctxbudget.fresh_block_report_*); every other call is refused with a text naming exactly those.
+// (ctxbudget.fresh_block_chain_re), and report to its parent (ctxbudget.fresh_block_report_*); its mailbox commands (ctxbudget.fresh_block_mesh_shell) stay allowed, and a
+// Code Mode REPL and Poll pass (ctxbudget.fresh_block_wrapper_tools): each call inside the script is checked here on its own (T-1123).
+// Every other call is refused with a text naming exactly those.
 // A subagent cannot be cleared (GH #1442): its own transcript is measured at the same interval; at autoHandover.agentPct percent of the point it is
 // told to hand back to its parent, and from the point on only its commit and report remain (fpAgent).
 // Codex gets no mid-turn order until its PreToolUse context is proven delivered (ctxbudget.fresh_pretool_codex_context); its hard stop carries
@@ -116,6 +118,7 @@ function fpShellAllowed(command, late) {
   if (starts(raw, cb.r('ctxbudget.ah_child_done_prefix', { bin: cb.shWord(bin), verb: ah.cfg('devswarm_role.engine_verb') }))) return true;
   // the handover's own done signal (GH #1442): its last step, so a session past its stop can still give it
   if (ah.settings.bool('auto_rotate.set_done') && starts(raw, cb.r('ctxbudget.ah_handover_done_prefix', { bin: cb.shWord(bin) }))) return true;
+  if (fpIsMesh(read)) return true;
   var cmd = read.bare.replace(/\s+/g, ' '), at = cb.c('ctxbudget.fresh_block_dir_flag');
   // the folder the program is told to work in is no part of the command (a subagent cannot cd: its folder resets between calls)
   if (read.words[0] === at.cmd && read.words[1] === at.flag && read.words.length > 3) {
@@ -124,6 +127,17 @@ function fpShellAllowed(command, late) {
     read = { bare: cmd, words: [at.cmd].concat(read.words.slice(3)) };
   }
   return cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').some(function (w) { return starts(cmd, w); }) && !fpBadArgs(read);
+}
+
+// T-1123: whether the (unquoted, unchained) command is one mailbox command of ctxbudget.fresh_block_mesh_shell: an engine binary of
+// `bins`, then the words of one of `verbs`, and no later word an argument of `deny`. Not a report: it spends no report.
+function fpIsMesh(read) {
+  var ms = cb.c('ctxbudget.fresh_block_mesh_shell'), bin = text.render(ah.cfg('devswarm_role.engine_bin'), { home: ah.home() || '' });
+  var w = read.words;
+  if (!ms.bins.some(function (b) { return w[0] === text.render(b, { bin: bin }); })) return false;
+  var verb = ms.verbs.filter(function (v) { return v.split(' ').every(function (x, i) { return w[i + 1] === x; }); })[0];
+  if (verb === undefined) return false;
+  return !w.slice(1 + verb.split(' ').length).some(function (x) { return ms.deny.some(function (a) { return fpIsArg(x, a); }); });
 }
 
 // Whether the call is a report to the parent: a message tool (ctxbudget.fresh_block_report_tools) or ONE send command
@@ -176,6 +190,8 @@ function fpAllowed(p, late) {
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
   var codex = cb.codexPayload(p), protocol = cb.c('agent_nudge.rollout');
   if (codex && cb.c('ctxbudget.codex_interrupt_tools').indexOf(tool) >= 0) return true;
+  // T-1123: a Code Mode REPL (or its Poll) passes; every call inside it comes back through this guard under its own tool name
+  if (!codex && cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0) return true;
   var reads = cb.c('ctxbudget.fresh_block_read_tools').indexOf(tool) >= 0;
   if ((reads && !late) || cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0) return true;
   var wt = cb.c('ctxbudget.fresh_block_write_tools');
@@ -273,6 +289,7 @@ function fpBlock(p, cfg, tag, latch) {
   var full = cb.r(late ? 'ctxbudget.ah_block_instead_late' : 'ctxbudget.ah_block_instead', {
     reads: cb.c('ctxbudget.fresh_block_read_tools').join(', '), free: cb.c('ctxbudget.fresh_block_free_tools').join(', '),
     report: cb.c('ctxbudget.fresh_block_report_text'), writes: wt.claude.concat([wt.patch]).join(', '), file: (saved !== null ? saved.filePath : hp) || cb.c('ctxbudget.ah_suffix_no_path'), shell: cb.c(late ? 'ctxbudget.fresh_block_late_shell' : 'ctxbudget.fresh_block_shell_allow').join(', '), next: next,
+    mesh: cb.c('ctxbudget.fresh_block_mesh_text'), codemode: cb.c('ctxbudget.fresh_block_code_mode_text'),
   });
   var reason = text.message('block', cb.c('ctxbudget.ah_guard'), {
     what: cb.r('ctxbudget.ah_block_what', { usedK: Math.round(used / 1000), k: Math.round(fit.hardTokens / 1000), tool: text.clean(fpStr(p.tool_name)) }),
@@ -315,7 +332,7 @@ function fpAgent(p, cfg, event) {
   }
   if (!(st.used >= st.point) || !ah.settings.bool('ctxbudget.set_ah_pretool_block')) return 'allow';
   var tool = fpStr(p.tool_name), ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
-  if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
+  if (cb.c('ctxbudget.fresh_block_free_tools').indexOf(tool) >= 0 || cb.c('ctxbudget.fresh_block_wrapper_tools').indexOf(tool) >= 0 || (cb.c('ctxbudget.fresh_block_shell_tools').indexOf(tool) >= 0 && fpShellAllowed(ti.command))) return 'allow';
   if (fpReport(p, cb.sanitizeTag(p.agent_id), null)) return 'allow';
   return fpRefuse(p, text.message('block', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_agent_refusal', facts), why: cb.c('ctxbudget.ah_agent_why'), instead: cb.c('ctxbudget.ah_agent_instead'), override: cb.c('ctxbudget.ah_block_override') }));
 }
