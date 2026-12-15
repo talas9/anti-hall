@@ -383,7 +383,7 @@ function cgDurable(ctx) {
 // The probe runs by the ABSOLUTE file this search found, never by name (no second PATH search): through the serving harness's msg.count
 // op (ah.harness.run, opts.bin) when that op IS the configured probe, else by the allowlisted direct ah.exec; a harness that did not run
 // the probe (and was not killed) falls back to dev's bare-name ah.exec. A harness the gate does
-// not own (devswarm_gates.cg_probe_harnesses) answers with its op's normalized count instead (cgNativeOther).
+// not own (devswarm_gates.cg_probe_harnesses) uses its own mailbox probe instead (cgNativeOther).
 function cgNative(ctx) {
   if (ctx.native !== undefined) return ctx.native;
   var hn = ah.harness.name();
@@ -425,20 +425,27 @@ function cgNative(ctx) {
   return n;
 }
 
-// A harness the gate does not own (Orca): the count is its msg.count op's normalized count, the mailbox bound to the serving terminal's
-// env-backed handle when it has one. A CLI that is missing or an op that cannot run (no mailbox bound) is an unknown count: never 0,
-// never 'absent'.
+// Bind the mailbox to the serving terminal's env-backed handle when available. An unfinished probe means unknown.
 function cgNativeOther(ctx) {
   var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
   if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
-  // A chat session id cannot address an inbox. Without a terminal handle use the normal count probe below.
-  if (mb !== null && ah.harness.name() === ah.cfg('mesh_write.native_harness')) {
+  var orca = ah.harness.name() === ah.cfg('mesh_write.native_harness');
+  // A chat session id cannot address an inbox.
+  if (mb !== null && orca) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
     if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
       ctx.native = 1; // cgHasUnread only needs evidence of one unread message
       return ctx.native;
     }
+  }
+  if (orca) {
+    // Orca's msg.count includes every peek row, even copies already handled through the mesh.
+    var peek = ah.harness.run(ah.cfg('mesh_write.op_msg_peek'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+    if (peek && peek.ok && !peek.truncated && Array.isArray(peek.rows)) {
+      ctx.native = peek.rows.filter(function (row) { return !cgOrderCopy(row); }).length;
+    } else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
+    return ctx.native;
   }
   var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
   var row = r.ok && !r.truncated && r.rows.length > 0 ? r.rows[0] : null;
