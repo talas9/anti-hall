@@ -246,7 +246,9 @@ pub(crate) struct UnreadBroadcasts {
     pub wake_seq: Option<i64>,
 }
 
-/// The unread broadcasts of reader `reader` (its broadcast-cursor key, a registry id), read only.
+/// The unread broadcasts of reader `reader` (its broadcast-cursor key, a registry id), read only. A Code Mode worker is not shown
+/// the broadcasts sent before it was spawned (T-1123), not even by `inbox read --full`: they are passed over, and an ack moves
+/// through them.
 pub(crate) fn unread_broadcasts(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str) -> R<UnreadBroadcasts> {
     scan_broadcasts(r, inv, reader, true)
 }
@@ -275,8 +277,17 @@ fn scan_broadcasts(r: &crate::mesh::MeshReader, inv: &Inv, reader: &str, list: b
     let (mut listed_other, mut listed_waking) = (0usize, 0usize);
     let mut contiguous = true;
     let (mut wake_pending, mut wake_seq) = (0usize, None::<i64>);
+    // T-1123: a Code Mode worker's spawn time; the broadcasts sent before it are not its mail
+    let spawned = crate::meshw::cm::read(&inv.home, reader).map(|rec| rec.created as f64);
     r.for_each_message_after_seq(bpart, cursor, |m| {
         let Some(q) = m["storeSeq"].as_f64().filter(|q| q.is_finite() && *q as i64 > cursor).map(|q| q as i64) else { return true };
+        if spawned.is_some_and(|t| m["ts"].as_f64().is_some_and(|ts| ts < t)) {
+            // passed over, and (while nothing before it is held back) part of what an ack moves through, so it never stays unread
+            if contiguous {
+                target = Some(q);
+            }
+            return true;
+        }
         let sender = m["sender"].as_str();
         if m["isHeartbeat"].as_bool().unwrap_or(false) || sender.is_some_and(|x| family.contains(x)) {
             // passed over with the listed rows when an ack moves through them
@@ -383,11 +394,42 @@ pub(crate) fn preview_unaddressed(u: &mut UnreadBroadcasts) {
     }
 }
 
+/// T-1123: cut the text member `field` of `row` to at most `max` characters, marking it `preview: true` with its whole length
+/// (`fullChars`); whether it was cut.
+pub(crate) fn cap_body(row: &mut OVal, field: &str, max: usize) -> bool {
+    let Some(OVal::Str(body)) = row.get(field) else { return false };
+    let whole = body.chars().count();
+    if whole <= max {
+        return false;
+    }
+    let cut: String = body.chars().take(max).collect();
+    row.set(field, s(&cut));
+    row.set("preview", OVal::Bool(true));
+    row.set("fullChars", n(whole as f64));
+    true
+}
+
+/// T-1123: `inbox read`'s cut of the listed broadcasts: an addressed one to `mesh_wake.inbox_read_body_chars`, the others to
+/// `mesh_wake.inbox_read_preview_chars`; whether any was cut. Display only: the ack boundary is the one the scan computed.
+pub(crate) fn cap_broadcasts(u: &mut UnreadBroadcasts) -> bool {
+    let (body, preview) = (defaults::num("mesh_wake.inbox_read_body_chars") as usize, defaults::num("mesh_wake.inbox_read_preview_chars") as usize);
+    let mut cut = false;
+    for row in &mut u.rows {
+        let max = if matches!(row.get("addressed"), Some(OVal::Bool(true))) { body } else { preview };
+        cut |= cap_body(row, "message", max);
+    }
+    cut
+}
+
 /// Put the unread broadcasts into a drain verb's result: `broadcasts`, `broadcastsMore` when the cap held some back, and (for
 /// `inbox read`, whose ack is a separate call) `broadcastAckTarget`. Nothing is added when there are none, so a reader with no
 /// broadcasts sees the result it always did.
 pub(crate) fn put_broadcasts(o: &mut Obj, u: &UnreadBroadcasts, with_target: bool) {
     if u.rows.is_empty() {
+        // T-1123: only passed-over rows (a Code Mode worker's pre-spawn broadcasts): the boundary alone, so an ack can clear them
+        if with_target && let Some(t) = u.target {
+            o.put(defaults::text("mesh_wake.key_broadcast_ack_target"), n(t as f64));
+        }
         return;
     }
     o.put(defaults::text("mesh_wake.key_broadcasts"), OVal::Arr(u.rows.clone()));
@@ -466,6 +508,45 @@ mod tests {
         let again = unread_broadcasts(st.reader(), &inv, "w-a").unwrap();
         assert_eq!(again.rows.len(), 1, "the arrival is still unread");
         assert_eq!(again.rows[0].get("message"), Some(&OVal::Str("arrived during the read".into())));
+    }
+
+    /// T-1123: a Code Mode worker is not shown the broadcasts sent before its spawn (a fresh worker once got ~61K characters of
+    /// month-old broadcasts on every read); the ack boundary moves through them, so they never stay unread.
+    #[test]
+    fn a_code_mode_worker_skips_broadcasts_from_before_its_spawn() {
+        let (_d, st, inv) = scratch("cmspawn");
+        let id = "a".repeat(64);
+        broadcast(&st, "w-b", "old news", 100);
+        broadcast(&st, "w-b", "older news", 150);
+        let dir = crate::meshw::cm::records_dir(&inv.home);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = serde_json::json!({"id": id, "host": defaults::text("cm.host"), "cwd": "/x", "adapter": defaults::text("cm.adapter"),
+            "created": 200, "state": "spawned", "session_uuid": "00000000-0000-0000-0000-000000000000"});
+        std::fs::write(crate::meshw::cm::record_path(&inv.home, &id).unwrap(), rec.to_string()).unwrap();
+        assert!(crate::meshw::cm::read(&inv.home, &id).is_some(), "the record is readable");
+        let only_old = unread_broadcasts(st.reader(), &inv, &id).unwrap();
+        assert!(only_old.rows.is_empty(), "nothing from before the spawn is listed");
+        let mut o = Obj::default();
+        put_broadcasts(&mut o, &only_old, true);
+        assert!(o.done().get(defaults::text("mesh_wake.key_broadcast_ack_target")).is_some(), "an ack can still move through them");
+        broadcast(&st, "w-b", "after the spawn", 300);
+        let u = unread_broadcasts(st.reader(), &inv, &id).unwrap();
+        assert_eq!(u.rows.len(), 1);
+        assert_eq!(u.rows[0].get("message"), Some(&OVal::Str("after the spawn".into())));
+        assert_eq!(unread_broadcasts(st.reader(), &inv, "w-a").unwrap().rows.len(), 3, "any other reader is unchanged");
+        assert_eq!(ack_broadcasts(&st, &id, u.target.unwrap()).unwrap(), u.target);
+        assert_eq!(st.reader().broadcast_cursor(&id).unwrap() as i64, u.target.unwrap(), "the ack moved through the old ones too");
+    }
+
+    /// T-1123: `inbox read` cuts a long body to its preview and says how long it was.
+    #[test]
+    fn a_long_body_is_cut_to_a_preview() {
+        let mut row = OVal::Obj(vec![("message".into(), OVal::Str("x".repeat(500)))]);
+        assert!(cap_body(&mut row, "message", 300));
+        assert_eq!(row.get("message"), Some(&OVal::Str("x".repeat(300))));
+        assert_eq!(row.get("preview"), Some(&OVal::Bool(true)));
+        assert_eq!(row.get("fullChars"), Some(&OVal::Num(500.0)));
+        assert!(!cap_body(&mut row, "message", 300), "a body within the cap is kept");
     }
 
     /// GH #845 P2-12: a drain reads the rows past its cursor, not the whole partition: a reader at the head of a long partition

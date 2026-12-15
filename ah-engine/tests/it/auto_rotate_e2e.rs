@@ -1564,6 +1564,49 @@ fn a_session_past_its_hard_stop_may_still_report_to_its_parent() {
     e.assert_no_script_error();
 }
 
+/// T-1123: a Code Mode session has only REPL and Poll. Past the hard stop (before and past the latest rotation point) both still pass,
+/// because each call inside the script comes back through the guard under its own name; its mailbox commands pass too, unchained and
+/// without spending a report, and the full listing does not.
+#[test]
+fn a_code_mode_session_past_its_hard_stop_can_still_hand_over() {
+    for (name, tokens) in [("cm-stop", 153_000u64), ("cm-late", 190_000)] {
+        let e = Env::on(name, Surface::DevswarmChild);
+        e.unfire();
+        e.ctx(tokens);
+        e.pretool("WebSearch", serde_json::json!({"query": "x"})); // the order fires first
+        let refused = |tool: &str, input: serde_json::Value| {
+            let (code, out) = e.pretool(tool, input);
+            (code == 2 && out.contains(HARD), out)
+        };
+        let (b, out) = refused("WebSearch", serde_json::json!({"query": "x"}));
+        assert!(b && out.contains("Code Mode") && out.contains("mesh inbox"), "{name}: the refusal names the Code Mode way out: {out}");
+        assert_eq!(out.contains("pause all actions"), name == "cm-late", "{name}: past the latest rotation point only in the late case: {out}");
+        assert!(!refused("REPL", serde_json::json!({"code": "await $`git status`"})).0, "{name}: REPL");
+        assert!(!refused("Poll", serde_json::json!({})).0, "{name}: Poll");
+        let sh = |c: &str| ("Bash", serde_json::json!({ "command": c }));
+        for c in [
+            "ah-engine mesh inbox pull abc",
+            "ah-engine mesh inbox read abc",
+            "~/.anti-hall/ah-engine/bin/ah-engine mesh inbox ack abc --through 'nd:1,store:2'",
+            "ah-engine mesh inbox count abc",
+            "ah-engine mesh heartbeat abc --summary 'handover written'",
+        ] {
+            let (tool, input) = sh(c);
+            assert!(!refused(tool, input).0, "{name}: {c}");
+        }
+        for c in
+            ["ah-engine mesh inbox read abc --full", "ah-engine mesh inbox read abc; rm a", "ah-engine mesh sync-ui", "ah-engine mesh inbox read-primary abc"]
+        {
+            let (tool, input) = sh(c);
+            assert!(refused(tool, input).0, "{name}: {c}");
+        }
+        let max = ah_engine::defaults::num("ctxbudget.fresh_block_report_max") as usize;
+        let sent = (0..max).filter(|_| !refused("SendMessage", serde_json::json!({"to": "main", "message": "x"})).0).count();
+        assert_eq!(sent, max, "{name}: mailbox commands spend no report");
+        e.assert_no_script_error();
+    }
+}
+
 /// A subagent is measured on its own transcript: told to hand back at 90% of the point, refused at the point, its commit still allowed.
 #[test]
 fn a_subagent_hands_back_before_the_point() {

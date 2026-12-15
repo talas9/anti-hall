@@ -396,3 +396,26 @@ fn the_role_texts_name_commands_the_engine_accepts() {
         }
     }
 }
+
+/// T-1123: `inbox read` is compact by default: a long broadcast body comes cut to its preview with a pointer to the full listing, the
+/// ack boundary is the same, and `--full` lists the body whole.
+#[test]
+fn inbox_read_cuts_long_bodies_unless_full() {
+    let c = Child::new("compact");
+    c.turn(); // registers the child in the project's store
+    let long = "y".repeat(9_000);
+    let mut s = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
+    s.args(["mesh", "send", "--broadcast", "--message", &long]).current_dir(&c.repo);
+    c.base(&mut s);
+    let out = s.output().unwrap();
+    assert!(out.status.success(), "send: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let body = |v: &serde_json::Value| v["broadcasts"].as_array().and_then(|b| b.iter().find_map(|r| r["message"].as_str().map(str::len))).unwrap_or(0);
+    let compact = c.mesh(&["inbox", "read", "b-1"]);
+    let max = ah_engine::defaults::num("mesh_wake.inbox_read_body_chars") as usize;
+    assert!(body(&compact) > 0 && body(&compact) <= max, "cut to the preview: {}", body(&compact));
+    assert!(compact["fullHint"].as_str().is_some_and(|h| h.contains("--full")), "names the full listing: {compact}");
+    let full = c.mesh(&["inbox", "read", "b-1", "--full"]);
+    assert_eq!(body(&full), long.len(), "--full lists it whole");
+    assert!(full.get("fullHint").is_none());
+    assert_eq!(compact["broadcastAckTarget"], full["broadcastAckTarget"], "the ack boundary does not depend on the cut");
+}

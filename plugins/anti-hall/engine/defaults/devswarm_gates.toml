@@ -313,7 +313,7 @@ value = "Heartbeat: before you stop, emit a heartbeat / self-report to your pare
 
 [devswarm_gates.cg_inbox_pending]
 doc = "The inbound line for known unread parent mail: {cli}, {id}."
-value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}`, then ALWAYS run `{cli} inbox read {id}` even if pull imported zero. Address both `lines` and `meshMessages`, then run `{cli} inbox ack {id} --through '<ackThrough>'` using the exact token printed by read, never a mesh sequence number. Repeat until unreadTotal is 0 BEFORE you stop. "
+value = "Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}`, then ALWAYS run `{cli} inbox read {id}` even if pull imported zero. Address both `lines` and `meshMessages`, then run `{cli} inbox ack {id} --through '<ackThrough>'` using the exact token printed by read, never a mesh sequence number (add `--broadcast-to <broadcastAckTarget>` when read printed one). Repeat until unreadTotal is 0 BEFORE you stop. "
 
 [devswarm_gates.cg_inbox_native_only]
 doc = "The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}."

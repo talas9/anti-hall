@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-ctxbudget.toml	80815	9f6d8475392370a4be099ac15732d18ea1d63da216928b874365ee90c6a8f9fe
+ctxbudget.toml	82740	b1b3e32e0cc7c6539d8d8927037877f17d5bb4e926bd2122ecb04cd5b215bb00
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1035,6 +1035,22 @@ value = ["git status", "git log", "git diff", "git show", "git rev-parse", "git 
 doc = "GH #1442: the same list past the latest rotation point: only what saves finished work."
 value = ["git status", "git add", "git commit", "git push"]
 
+[ctxbudget.fresh_block_wrapper_tools]
+doc = "T-1123: Claude Code Mode's own tools. REPL runs a script whose every inner call fires PreToolUse again under its usual tool name (Bash, Write, SendMessage, ...), so this guard still checks each inner call on its own; Poll only reads the output of a script already running. Past the hard stop (and the latest rotation point) both are let through: a Code Mode session has no other tools, so refusing them leaves it no way to write its handover, mail its parent or read its inbox."
+value = ["REPL", "Poll"]
+
+[ctxbudget.fresh_block_mesh_shell]
+doc = "T-1123: the mailbox commands a session past its hard stop (and past the latest rotation point) may still run, one at a time and unchained (ctxbudget.fresh_block_chain_re), not counted as reports: the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word may be an argument of deny (the full listing would fill what is left of the context)."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["mesh inbox pull", "mesh inbox read", "mesh inbox ack", "mesh inbox count", "mesh heartbeat"], deny = ["--full"] }
+
+[ctxbudget.fresh_block_mesh_text]
+doc = "T-1123: how the hard stop names the mailbox commands it allows (ctxbudget.fresh_block_mesh_shell)."
+value = "your mailbox (`ah-engine mesh inbox pull|read|ack|count <id>`, `ah-engine mesh heartbeat <id>`)"
+
+[ctxbudget.fresh_block_code_mode_text]
+doc = "T-1123: the hard stop's line for a Code Mode session: the REPL still runs, and each call inside it is checked alone."
+value = "In Code Mode the REPL still runs and each call in it is checked alone: one `$` command per call, absolute paths, no `cd ... &&`."
+
 [ctxbudget.fresh_block_dir_flag]
 doc = "GH #1442: the option that names the folder a command works in (`git -C <folder> commit`): past the hard stop it is read as if it were not there, because a subagent cannot change its folder."
 value = { cmd = "git", flag = "-C" }
@@ -1108,12 +1124,12 @@ doc = "Why the hard stop refuses."
 value = "A session is never compacted: from here only its handover is left to do."
 
 [ctxbudget.ah_block_instead]
-doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {report} (ctxbudget.fresh_block_report_text), {next}."
-value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {report}. Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {mesh} (ctxbudget.fresh_block_mesh_text), {report} (ctxbudget.fresh_block_report_text), {codemode} (ctxbudget.fresh_block_code_mode_text), {next}."
+value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_instead_late]
 doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead."
-value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {report}. Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
