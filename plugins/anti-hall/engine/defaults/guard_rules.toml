@@ -156,6 +156,7 @@ value = [
   { id = "devswarm_comms.block", setting = "", tier = "skill", source = "devswarm_comms.msg_block_what" },
   { id = "tab_close.block", setting = "guards.closeOwnTabs", tier = "skill", source = "tab_close.msg_what" },
   { id = "workspace_reuse.block", setting = "guards.workspaceNoReuse", tier = "skill", source = "workspace_reuse.msg_block_what" },
+  { id = "chain_of_command.noreason", setting = "guards.chainOfCommand", tier = "skill", source = "chain_of_command.msg_noreason_what" },
   { id = "chain_of_command.spawn", setting = "guards.chainOfCommand", tier = "skill", source = "chain_of_command.msg_spawn_what" },
   { id = "chain_of_command.edit", setting = "guards.chainOfCommand", tier = "skill", source = "chain_of_command.msg_edit_what" },
   { id = "devswarm_comms.ok", setting = "", tier = "skill", source = "devswarm_comms.msg_ok_what" },

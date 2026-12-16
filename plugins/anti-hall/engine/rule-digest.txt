@@ -160,6 +160,7 @@ transcript_protect.sw	- transcript_protect.record_write: that write to the insta
 	- devswarm_comms.block: target "..." belongs to a DevSwarm workspace.
 tab_close.sw_main	- tab_close.block: `...` is blocked.
 workspace_reuse.sw_main	- workspace_reuse.block: ... is a finished workspace (...): its task is done, so it is not reused for new work.
+chain_of_command.sw_main	- chain_of_command.noreason: ... needs a reason.
 chain_of_command.sw_main	- chain_of_command.spawn: This matter is part of the unfinished job of ... (...).
 chain_of_command.sw_main	- chain_of_command.edit: ... is inside the checkout of ..., a live lane: the Primary does no hands-on work in it.
 	- devswarm_comms.ok: target "..." is a live session; messaging is allowed.
