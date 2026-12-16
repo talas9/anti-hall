@@ -19,6 +19,7 @@
 //! | `ownerForceMint(session, verb, argsJson, cwd)` | owner force: mint the one-shot grant for this call of the payload's session when its typed-prompt consent holds (`true` = minted); only the armed daemon mints |
 //! | `ownerForceMintBatch(session, callsJson, cwd)` | owner force for one agent command: `callsJson` = `[[verb, [args]], ...]` (every forced call it carries, flag removed); mints a grant for each, all or none, spending ONE consent (`true` = minted); only the armed daemon mints |
 //! | `ownerPrompt(session)` | the owner's typed prompt of this session inside the owner-force consent window, from the same consent record a grant is minted from (JSON text; `null` when none, or when not the armed daemon): read-only, spends nothing |
+//! | `ownerTurn(session)` | `ownerPrompt`, only while that prompt started the session's CURRENT turn (no prompt of any kind, stop or session start since; JSON text, `null` otherwise): read-only, spends nothing |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -285,6 +286,13 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
         Function::new(c.clone(), |session: String| -> rquickjs::Result<String> {
             // JSON text: the owner's recorded prompt of this session (the consent record), `null` when there is none
             Ok(json!(crate::ownerforce::prompt_for(&session)).to_string())
+        })?,
+    )?;
+    h.set(
+        "ownerTurn",
+        Function::new(c.clone(), |session: String| -> rquickjs::Result<String> {
+            // JSON text: the owner's prompt that started this session's current turn, `null` when the current turn is not the owner's
+            Ok(json!(crate::ownerforce::current_prompt_for(&session)).to_string())
         })?,
     )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;

@@ -10,6 +10,12 @@
 //   session is gone or its oldest unread direct mail has waited chain_of_command.lead_silent_ms, so the Primary is never locked out.
 // "Live and unfinished" = a summary row that is not archived and whose done gate is not set. That is the exact complement of the
 // finished test of workspace-reuse-guard (archived, or done and merged), so the two guards can never refuse the same request.
+// The caller's own rows are never a lane (T-388): its own partition id, its own session's row, and every row on its own checkout (a
+// mesh group is every row on one worktree, so the app's builder row of the Primary's checkout is the Primary itself).
+// An edit under one of the exempt folders of the caller's own checkout (chain_of_command.exempt_rel: its .anti-hall state) never goes
+// through this guard.
+// When the Primary's current turn was started by the owner's own typed message, both parts let the action through (recorded; T-388,
+// chain_of_command.sw_owner_lift); a subagent never inherits it.
 // Orca has no done signal: its starts only warn. A child session is never touched. It fails OPEN, counting
 // chain_of_command_unknown{why}, on every doubt. Known limits: a brief built from a variable or a file is not read; a write made through a
 // Bash command (sed -i, a redirect) is not read as an edit here. Every word, pattern, name, limit and text is in
@@ -77,15 +83,38 @@ function coBranch(wt) {
   return head.trim().slice(rp.length).trim();
 }
 
-// The live, unfinished lanes of the Primary's summary: [{ id, row, wt }].
-function coLive(sum) {
-  var ws = coIsObj(sum.workspaces) ? sum.workspaces : {}, arch = Array.isArray(sum.archivedRegistryRows) ? sum.archivedRegistryRows : [], out = [];
+// The checkout a directory is in (its own work tree, real path), '' when it cannot be told.
+function coTop(dir) {
+  if (typeof dir !== 'string' || dir === '' || !ah.path.isAbsolute(dir)) return '';
+  var c = ah.repo.context(dir);
+  var t = c && !c.unsure && typeof c.toplevel === 'string' && c.toplevel !== '' ? c.toplevel : dir;
+  var r = ah.fs.realpath(t);
+  return (r === null ? t : r).replace(/\/+$/, '');
+}
+
+// The caller itself: its own partition id, its session and its own checkout. A summary row that is the caller is never a lane: the
+// Primary's own builder row, a re-registered row of its checkout (a mesh group is every row on one worktree) or its own session's row.
+function coSelf(p) {
+  var cwd = typeof p.cwd === 'string' ? p.cwd : '', idn = cwd !== '' && ah.path.isAbsolute(cwd) ? ah.mesh.ident(cwd) : null;
+  return { own: idn && typeof idn.own === 'string' ? idn.own : '', sid: typeof p.session_id === 'string' ? p.session_id : '', top: coTop(cwd) };
+}
+function coIsSelf(self, id, r) {
+  if (self.own !== '' && id === self.own) return true;
+  if (self.sid !== '' && r.sessionId === self.sid) return true;
+  return self.top !== '' && coTop(r.worktreePath) === self.top;
+}
+
+// The live, unfinished lanes of the Primary's summary, the caller's own rows left out: [{ id, row, wt }].
+function coLive(sum, p) {
+  var ws = coIsObj(sum.workspaces) ? sum.workspaces : {}, arch = Array.isArray(sum.archivedRegistryRows) ? sum.archivedRegistryRows : [], out = [], self = null;
   Object.keys(ws).forEach(function (k) {
     var r = ws[k];
     if (!coIsObj(r) || typeof r.worktreePath !== 'string' || r.worktreePath === '') return;
     var id = String(r.id === undefined ? k : r.id);
     if (arch.some(function (a) { return coIsObj(a) && (a.id === id || (r.sessionId && a.sessionId === r.sessionId)); })) return;
     if (coIsObj(r.gates) && r.gates.done === true) return;
+    if (self === null) self = coSelf(p);
+    if (coIsSelf(self, id, r)) return;
     out.push({ id: id, row: r, wt: r.worktreePath });
   });
   return out;
@@ -99,6 +128,19 @@ function coSummary(p) {
   var sum = coJson(home + '/' + ah.cfg('devswarm_role.pg_devswarm_dir') + '/' + ah.cfg('devswarm_role.pg_dir_summaries') + '/' + key + coCfg('summary_ext'));
   if (!coIsObj(sum)) { coUnknown('no_summary'); return null; }
   return sum;
+}
+
+// The owner lift (T-388): the Primary's CURRENT turn was started by the owner's own typed message (ahHost.ownerTurn: the owner-force
+// consent record, still the session's latest turn). Asked only when the guard is about to hold; counted and logged when it lifts.
+function coOwnerLift(p, what) {
+  if (!ah.settings.bool('chain_of_command.sw_owner_lift') || coordinator.subagentByPayload(p)) return false;
+  var sid = typeof p.session_id === 'string' ? p.session_id : '', t = null;
+  if (sid === '') return false;
+  try { t = JSON.parse(ahHost.ownerTurn(sid)); } catch (e) { t = null; }
+  if (typeof t !== 'string') return false;
+  ah.metric('chain_of_command_passed', ['why', 'owner']);
+  ah.log(coCfg('log_kind'), 'owner ' + what);
+  return true;
 }
 
 function coMail(lead) { return text.render(coCfg('mail_cmd'), { lead: lead }); }
@@ -119,7 +161,7 @@ function coSpawn(p, words, verb, warnOnly) {
   var ov = coFlag(words, [coCfg('override_flag')]);
   var live = null, sum = coSummary(p);
   if (sum === null) return null;
-  live = coLive(sum);
+  live = coLive(sum, p);
   if (live.length === 0) return null;
   var last = verb[verb.length - 1].toLowerCase(), branch = '';
   for (var i = 0; i < words.length; i++) {
@@ -136,6 +178,7 @@ function coSpawn(p, words, verb, warnOnly) {
     if (paths.some(function (x) { return says.indexOf(x) >= 0; })) shared.push(lane.id);
   }
   if (hit !== null && !warnOnly) {
+    if (coOwnerLift(p, hit.lane.id)) return null;
     if (ov !== null) {
       if (String(ov).trim() === '' || String(ov).charAt(0) === coCfg('flag_prefix')) {
         ah.metric('chain_of_command_blocked', ['part', 'override_no_reason']);
@@ -166,12 +209,42 @@ function coEditPaths(p) {
   return out;
 }
 
+// The caller's own checkout as its git top and as a real path (both, so a path given either way is matched).
+function coOwnRoots(cwd) {
+  if (typeof cwd !== 'string' || cwd === '' || !ah.path.isAbsolute(cwd)) return [];
+  var c = ah.repo.context(cwd), out = [];
+  if (!c || c.unsure || typeof c.toplevel !== 'string' || c.toplevel === '') return out;
+  [c.toplevel, ah.fs.realpath(c.toplevel)].forEach(function (r) {
+    if (typeof r === 'string' && r !== '') { r = r.replace(/\/+$/, ''); if (out.indexOf(r) < 0) out.push(r); }
+  });
+  return out;
+}
+// Whether an absolute path is under one of the exempt folders (chain_of_command.exempt_rel) of the caller's own checkout.
+function coExempt(f, roots) {
+  var rels = coCfg('exempt_rel');
+  for (var i = 0; i < roots.length; i++) {
+    if (f.indexOf(roots[i] + '/') !== 0) continue;
+    var rel = f.slice(roots[i].length + 1);
+    for (var j = 0; j < rels.length; j++) if (rel.indexOf(String(rels[j])) === 0) return true;
+  }
+  return false;
+}
+
 function coEdit(p) {
-  var paths = coEditPaths(p);
+  var cwd0 = typeof p.cwd === 'string' ? p.cwd : '', roots = null;
+  // the Primary's own state (handovers, history, progress, tasks, the auto handover) is never a lane's work: read before the summary
+  var paths = coEditPaths(p).filter(function (x) {
+    var f = ah.path.isAbsolute(x) ? x : (cwd0 !== '' && ah.path.isAbsolute(cwd0) ? ah.path.join(cwd0, x) : x);
+    if (!ah.path.isAbsolute(f) || f.indexOf('..') >= 0) return true;
+    if (roots === null) roots = coOwnRoots(cwd0);
+    if (!coExempt(f, roots)) return true;
+    ah.metric('chain_of_command_passed', ['why', 'own_state']);
+    return false;
+  });
   if (paths.length === 0) return null;
   var sum = coSummary(p);
   if (sum === null) return null;
-  var live = coLive(sum), cwd = p.cwd;
+  var live = coLive(sum, p), cwd = p.cwd;
   if (live.length === 0) return null;
   for (var i = 0; i < paths.length; i++) {
     var f = ah.path.isAbsolute(paths[i]) ? paths[i] : ah.path.join(cwd, paths[i]);
@@ -185,6 +258,7 @@ function coEdit(p) {
         ah.log(coCfg('log_kind'), why + ' ' + live[j].id);
         return null;
       }
+      if (coOwnerLift(p, live[j].id)) return null;
       ah.metric('chain_of_command_blocked', ['part', 'edit']);
       return coBlock(text.render(coCfg('msg_edit_what'), { path: f, lead: live[j].id }), text.render(coCfg('msg_edit_instead'), { cmd: coMail(live[j].id) }));
     }
