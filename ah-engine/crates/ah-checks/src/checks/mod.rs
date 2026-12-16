@@ -71,7 +71,7 @@ fn run_env_unmeasured(check: &dyn Check, subject: &Subject<'_>, payload: &Value,
 
 /// Every built-in check, in a fixed order.
 pub fn registry() -> &'static [&'static dyn Check] {
-    static ALL: [&dyn Check; 94] = [
+    static ALL: [&dyn Check; 96] = [
         &scripted::GIT_GUARD,
         &scripted::MERGE_SIDE_PICK,
         &scripted::PUSH_CADENCE,
@@ -103,6 +103,7 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::CONTEXT_PCT_WRITER,
         &scripted::FRESH_PRETOOL,
         &scripted::WORKSPACE_REUSE_GUARD,
+        &scripted::CHAIN_OF_COMMAND_GUARD,
         &scripted::COMPACT_ADVICE_GUARD,
         &scripted::VERSION_ALERT,
         &scripted::DEVSWARM_VERSION,
@@ -157,6 +158,7 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::DEVSWARM_CHILD_GATE,
         &scripted::DEVSWARM_PARENT_REPLY_TRACKER,
         &scripted::DEVSWARM_CHILD_DRAIN,
+        &scripted::TAB_OPEN_RECORD,
         &scripted::SIBLING_SWEEP,
         &scripted::HANDOVER_HYGIENE,
         &scripted::AGENT_REMINDERS,

@@ -1362,7 +1362,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	29873	0c40c041e2ba5ea34b92fa97a27cf4b0ebbb0bfe8b5a2eea07c69542b5094d08
+harness/orca.toml	30321	541cd6024c47b854d85e62b2938ad3f28424d1f303bff3b474811970bbb16b0a
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -1699,8 +1699,8 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 [ops."terminal.list"]
 argv = ["terminal", "list", "--json"]
 timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath" } }
-# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath. Read by the workspace-reuse-guard to find the checkout of a terminal handle.
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", strict_rows = true, rows = "result.terminals[]", truncated = "result.truncated", map = { handle = "handle", worktree_id = "worktreeId", worktree_path = "worktreePath", title = "title", tab_id = "tabId", last_output_at = "lastOutputAt" } }
+# LIVE (1.4.291): rows carry handle, worktreeId, worktreePath, title, tabId, lastOutputAt. Read by the workspace-reuse-guard to find the checkout of a terminal handle, and by the tab-close gate (command.js) for the title, the tab id and the last output time of a tab.
 
 # --- messaging ---
 # LIVE (2026-12-02, stripped env, cwd outside Orca):
@@ -1771,6 +1771,7 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
+# `terminal close` stays in this list: command.js relaxes it for ONE literal handle of the main session on an open record of an idle tab it opened, or an owner order naming the tab (tab_close.*, build #1169); every other form of it stays a full block.
 destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon", "orchestration run-use", "orchestration run-create"]
 # Every other Orca 1.4.291 form that cuts or steers another session's running turn (#1260). Refused unless the caller resolves to a role of
 # command.hostcmd_interrupt_roles, which ships EMPTY: no agent may run them, the Primary included, so an interrupt stays a human action.

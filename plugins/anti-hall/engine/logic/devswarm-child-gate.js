@@ -434,6 +434,11 @@ function cgNativeOther(ctx) {
   if (mb !== null && orca) {
     var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
+    // An empty listing is conclusive. A nonempty page of handled rows may hide older unread mail.
+    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.length === 0) {
+      ctx.native = 0;
+      return ctx.native;
+    }
     if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return (row[field] === false || row[field] === 0) && !cgOrderCopy(row); })) {
       ctx.native = 1; // cgHasUnread only needs evidence of one unread message
       return ctx.native;
@@ -700,6 +705,11 @@ function cgGate(p, root, l) {
   cgWriteState(ctx, Object.assign({}, state, { lastBlockAt: ctx.now, lifetimeCapLogged: false }));
 
   var cli = l.cli, rid = cgResolvedId(), args = { cli: cli, id: rid };
+  if (pending === 'unknown' && !durableUnknown) {
+    var host = ah.harness.name();
+    args.probe = host !== null && ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(host) < 0
+      ? host : [ah.cfg('devswarm_gates.cg_probe_program')].concat(ah.cfg('devswarm_gates.cg_probe_args')).join(' ');
+  }
   var prefix = pending === true ? text.render(ah.cfg('devswarm_gates.cg_inbox_pending'), args)
     : durableUnknown ? text.render(ah.cfg('devswarm_gates.cg_inbox_durable_unknown'), { cli: cli, id: rid, reason: cgDurable(ctx).reason })
     : pending === 'unknown' ? text.render(ah.cfg(nativeOnlyUnknown ? 'devswarm_gates.cg_inbox_native_only' : 'devswarm_gates.cg_inbox_native_unknown'), args)

@@ -2252,7 +2252,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153249	415974674dfa73d22f3aaf965e706563e46f4c24b9a517f62910e61645922df8
+small_guards.toml	153544	881d5ddcf9a78fab949481b541abf8698c0243813cb184ca4e8389ec3b16ef87
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -2573,9 +2573,16 @@ value = [
   '(^|[\\/])migrate[\\/]',
   '[._-]migration[s]?\.[a-z]+$',
   '(^|[\\/])(auth|authn|authz)[\\/]',
-  '[._-](auth|authn|authz|login|session|password|credential|token|secret)s?\.[a-z]+$',
   '(^|[\\/])(security|crypto)[\\/]',
 ]
+
+[ship_it.auth_file]
+doc = "Authentication and credential filenames, matched on the base name."
+value = '[._-](auth|authn|authz|login|session|password|credential|token|secret)s?\.[a-z]+$'
+
+[ship_it.design_tokens]
+doc = "Python colour maps exempt from the credential suffix rule only. Protected directories still apply."
+value = '^_?(brand|design|colou?r)_tokens\.py$'
 
 [ship_it.non_code_name]
 doc = "Lower-cased base name that is never gated (the plan file itself)."
@@ -2587,7 +2594,7 @@ value = '\.(md|mdx|markdown|txt|rst)$'
 
 [ship_it.non_code_test_file]
 doc = "Regex source (case-insensitive), tested on the lower-cased base name, for test file names that are never gated."
-value = '\.(test|spec)\.[a-z0-9]+$'
+value = '\.(test|spec)\.[a-z0-9]+$|^test_.*\.py$'
 
 [ship_it.non_code_test_dir]
 doc = "Regex source (case-insensitive), tested on the whole path, for test directories that are never gated."

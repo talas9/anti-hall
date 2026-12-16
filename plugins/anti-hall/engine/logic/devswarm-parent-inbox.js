@@ -620,6 +620,14 @@ function piClosedRow(ctx, id, wt, app) {
   return st;
 }
 
+// ownReader counts one partition. Cap each summary before folding so genuine sibling mail survives.
+function piLiveCeiling(key, id, entry, unread, now) {
+  if (!key || unread <= 0 || !ah.settings.bool('devswarm_role.pg_sw_shared_count')) return unread;
+  var live = ah.mesh.ownReader(key, id, piStrField(entry.inboxPath), piStrField(entry.cursorPath), true, now);
+  if (live && live.reader === true && live.state === 'ok' && piFinite(live.shared) && live.shared >= 0) return Math.min(unread, live.shared);
+  return unread;
+}
+
 // What the Node hook would do with the summary's rows, decided without a write: the rows, the nudges and the archive recommendations,
 // or the cause of a deferral. `ctx`: {home, key, top, primaryId, now, sid}.
 function piRoster(ctx, summary) {
@@ -681,6 +689,7 @@ function piRoster(ctx, summary) {
     if (!f.to) return;
     ghostFoldTo[id] = f.to;
     var gu = piFinite(entry.directUnread) ? entry.directUnread : (piFinite(entry.unread) ? entry.unread : 0);
+    gu = piLiveCeiling(key, id, entry, gu, now);
     if (gu > 0) { foldedUnread[f.to] = (foldedUnread[f.to] || 0) + gu; (foldedSig[f.to] = foldedSig[f.to] || []).push([id, entry.cursor, entry.total, gu]); } // the folded row's cursor..total names which mail it is
   });
   for (var n = 0; n < ids.length; n++) {
@@ -712,7 +721,7 @@ function piRoster(ctx, summary) {
     if (key && dKey && dKey !== key) continue; // another project's workspace
     var rawUnread = entry.directUnread !== undefined ? entry.directUnread : entry.unread;
     var unreadKnown = piFinite(rawUnread) && rawUnread >= 0 && Math.floor(rawUnread) === rawUnread;
-    var unread = (unreadKnown ? rawUnread : 0) + (foldedUnread[id] || 0);
+    var unread = piLiveCeiling(key, id, entry, unreadKnown ? rawUnread : 0, now) + (foldedUnread[id] || 0);
     var total = piFinite(entry.total) ? entry.total : 0;
     var cursor = piFinite(entry.cursor) ? entry.cursor : 0;
     var urgencyMax = entry.urgencyMax || null;

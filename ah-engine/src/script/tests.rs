@@ -795,6 +795,22 @@ fn a_config_over_the_read_cap_defers_instead_of_being_read_truncated() {
 }
 
 #[test]
+fn par1213_ship_it_distinguishes_colour_maps_and_python_tests_from_auth() {
+    let h = home("ship-it-filenames");
+    let e = RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_SHIPIT_GATE", "1")]);
+    let check = |path: &str| {
+        let p = json!({"tool_name":"Write","tool_input":{"file_path":path},"cwd":h});
+        run_forced("ship-it-guard", &p, &e)
+    };
+    for path in ["skyfb/_shared/brand_tokens.py", "python/userMailer/_brand_tokens.py", "dmarcReports/test_ip_intel_ses_microsoft_authz.py"] {
+        assert_eq!(check(path), Some(Some(Verdict::Allow)), "{path}");
+    }
+    for path in ["auth/brand_tokens.py", "oauth_tokens.py", "account_auth.py", "microsoft_authz.py", "client_secret.py", "test_login.ts"] {
+        assert!(matches!(check(path), Some(Some(Verdict::Block(_)))), "{path}");
+    }
+}
+
+#[test]
 fn ship_it_guard_script_matches_the_compiled_port() {
     let kinds = golden::assert_script_matches("ship-it-guard");
     for k in ["allow", "block", "advisory"] {
@@ -2847,6 +2863,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),
+        ("tab-open-record", "PostToolUse"),
         ("devswarm-child-turn", "UserPromptSubmit"),
         ("devswarm-parent-gate", "Stop"),
         ("devswarm-parent-inbox", "UserPromptSubmit"),

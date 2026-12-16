@@ -18,9 +18,23 @@ Ships engine 0.3.60.
 - Main sessions are told when and how to use a Code Mode worker: one line in the orchestration text (session start, after compaction and at the first spawn; never for child workspaces or subagents; keys `verify_first_orch.cm_line` and `cm_line_short`, empty turns it off) and a section "Code Mode workers" in the orchestration skill, Claude and Codex copies. It names the use (large mechanical sweeps), the non-use (small jobs, judgement, reviews, browser work), the steps from the task file to merge and close, and what to do when the spawn is refused. The measured gain is third-party only (17 to 37 % fewer input tokens, no speed gain); no figure of our own yet. To keep the text size close to what it was, three of the other orchestration lines were shortened.
 - After handover, automatic clear waits for background work to stop and checks the worker's Claude profile and live, empty prompt. It continues only in a new session and notifies the parent if rotation fails.
 
+### Defect fixes (#1060)
+
+- Cap parent inbox warnings at the live reader count for each child and folded mailbox when available.
+
+- Supply a missing Primary inbox path at registration so scheduled ticks can read it, retaining custom paths.
+
+- Accept a successful empty Orca inbox as zero unread and identify the serving host when the native probe fails.
+
+- Exclude Python test files and brand colour maps from credential filename checks while keeping authentication paths protected.
+
+- Refresh the Orca mailbox when a replacement lead registers in its own workspace.
+
 ### Workspace closing, no reuse, agent mail
 
 - Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).
+- The main session of a project may close a terminal tab (`orca terminal close --terminal term_<id> [--tab]`, build #1169, switch `guards.closeOwnTabs`, on by default) when it is an idle tab that session opened itself (a record made when it ran `terminal create --json` or `agent launch --json` alone in a command) or a tab the owner named in this session, recently, together with an order to close it (the owner-force consent record is read, no grant is spent; a question or a refusal is no order). Subagents, child workspaces, `--all`, `--worktree`, remote servers, other sessions' and the owner's tabs, working tabs and every form but one literal handle stay refused, with one line saying what is missing. New `tab-open-record` check (PostToolUse on Bash, Claude and Codex), `defaults/tab_close.toml`. Generated files (defaults pristine bundles, rule digests, the engine-rules skill lists, REFERENCE.md) follow with the next regeneration.
+
 
 - A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
 - Updating from 0.3.59 no longer aborts on the missing `cm.session_flag` setting.

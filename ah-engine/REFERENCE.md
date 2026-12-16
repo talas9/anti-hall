@@ -397,6 +397,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `context-pct-writer` | UserPromptSubmit, Stop, PostToolUse: writes the session context reading from the transcript's newest usage when no fresh statusline reading exists, throttled per session (no percent when the window is unknown; PostCompact drops the figure); says nothing. |
 | `fresh-pretool` | PreToolUse (Claude and Codex): the mid-turn freshness check (GH #1356). Reads only the context file and the latch, rate-limited; over the shared threshold a child gets its finish order and an Orca chat Primary its handover order, once per arm; past the hard ceiling a child may only read, commit and push, write its handover and report DONE. |
 | `workspace-reuse-guard` | Holds a send that carries new work to a workspace whose task is done and merged (or archived); allows replies to its own questions and any send whose done state is unknown. |
+| `chain-of-command-guard` | Refuses a new workspace for a matter that is part of a live lane's unfinished job (naming its lead), and holds the Primary's own edits inside a live lane's checkout; fresh tasks, unclear cases, dead or silent leads and overrides with a reason go through. |
 | `compact-advice-guard` | Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently. |
 | `version-alert` | SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh. |
 | `devswarm-version` | SessionStart advisory: the DevSwarm CLI differs from the verified version (including patch releases); a stale cache requests the native refresh and read-only dependency probe. |
@@ -451,6 +452,7 @@ Rule fields (JSON): `id`, `events`, `tools`, `field`, `pattern` (regex), `check`
 | `devswarm-child-gate` | DevSwarm child Stop gate: makes a child workspace report to its parent (a heartbeat summary) and drain its parent mail before it stops, within a per-kind block budget; an archived workspace and the shapes it cannot read exactly defer to the Node gate. |
 | `devswarm-parent-reply-tracker` | DevSwarm Primary reply tracker: records a direct `devswarm send` (or a send receipt of this turn) as the Primary's reply to that child, so the Stop gate stops counting the child's question as unanswered; silent for every other Bash call. |
 | `devswarm-child-drain` | DevSwarm child mailbox drain nudge: after a Bash call of a child workspace's main thread, tells the child how many parent messages it has not read (its durable inbox plus the mesh store) and how to drain them, throttled while the count is unchanged. |
+| `tab-open-record` | Records the terminal tab the main session opens (`terminal create --json`, `agent launch --json`), so that session may close it later when it is idle. |
 | `sibling-sweep` | Stop and SubagentStop reminder: when the reply states the cause of a bug in a fix context and the turn shows no search for other occurrences of the same pattern, asks once per cause to search, fix or list every occurrence and state the search run; counts reminders and follow-through (engine-only, no Node twin). |
 | `handover-hygiene` | SessionStart advisory (engine-only, no Node twin): reports handovers that are unindexed, stale, missing a brief or malformed (no front matter, no Situation or Next action, a broken reference) once per distinct problem set; the same script builds the handover brief tree (`ah-engine handovers index\|check\|search`) and runs as the `handovers` scheduled job. |
 | `agent-reminders` | Delivers the agent tracker's queued reminders and advisories to the session or subagent that owns them, at its next UserPromptSubmit or PostToolUse (engine-only, advisory). |
@@ -2813,10 +2815,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `ship_it.auth_file` | `[._-](auth\|authn\|authz\|login\|session\|password\|credential\|token\|secret)s?\.[a-...` |  |  | Authentication and credential filenames, matched on the base name. |
+| `ship_it.design_tokens` | `^_?(brand\|design\|colou?r)_tokens\.py$` |  |  | Python colour maps exempt from the credential suffix rule only. Protected directories still apply. |
 | `ship_it.files_end` | `\n-[ \t]*[\w][\w ]*:\|\n###[ \t]` |  |  | Regex source (case-insensitive) that finds where a files value ends: the next field bullet or phase heading. |
 | `ship_it.files_head` | `\n-[ \t]*files:[ \t]*` |  |  | Regex source (case-insensitive) of the files field a phase declares, up to where its value starts. |
 | `ship_it.guard_name` | `ship-it-guard` |  |  | The guard id this check answers to in skip.json and in messages. |
-| `ship_it.hard_risk` | `7 items` |  |  | Regex sources (case-insensitive) of hard-risk paths: CI workflows, migrations, auth, security. |
+| `ship_it.hard_risk` | `(^\\|[\\/])\.github[\\/]workflows[\\/], (^\\|[\\/])migrations?[\\/], (^\\|[\\/])...` |  |  | Regex sources (case-insensitive) of hard-risk paths: CI workflows, migrations, auth, security. |
 | `ship_it.msg_adv_instead` | `check the phase scope in PLAN.md.` |  |  | Advisory advice. |
 | `ship_it.msg_adv_what` | `{file} is missing from the plan phase file list.` |  |  | Advisory headline; {file} is the first target outside the declared files and {plan} the plan path. |
 | `ship_it.msg_adv_why` | `It may be a legitimate shared-file touch (`files:` is free text, so false pos...` |  |  | Advisory reason. |
@@ -2827,7 +2831,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ship_it.non_code_ext` | `\.(md\|mdx\|markdown\|txt\|rst)$` |  |  | Regex source (case-insensitive), tested on the lower-cased base name, for documentation extensions that are never gated. |
 | `ship_it.non_code_name` | `plan.md` |  |  | Lower-cased base name that is never gated (the plan file itself). |
 | `ship_it.non_code_test_dir` | `(^\|[\\/])(tests?\|__tests__\|spec)([\\/]\|$)` |  |  | Regex source (case-insensitive), tested on the whole path, for test directories that are never gated. |
-| `ship_it.non_code_test_file` | `\.(test\|spec)\.[a-z0-9]+$` |  |  | Regex source (case-insensitive), tested on the lower-cased base name, for test file names that are never gated. |
+| `ship_it.non_code_test_file` | `\.(test\|spec)\.[a-z0-9]+$\|^test_.*\.py$` |  |  | Regex source (case-insensitive), tested on the lower-cased base name, for test file names that are never gated. |
 | `ship_it.phase_head` | `^###[ \t]+` |  |  | Regex source a phase section must start with. |
 | `ship_it.phase_split` | `\n###[ \t]+` |  |  | Regex source that finds the line break before each phase heading, where the Phases section is split. |
 | `ship_it.phases_end` | `\n##[ \t]+\S` |  |  | Regex source that finds where the Phases section ends: the next level-two heading. |
@@ -3334,10 +3338,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.generated_files` | `2 entries` |  |  | Per host and kind of generated file (hooks, registry, list), its path relative to the repository root. `tests/hooks_files.rs` requires each committed file to equal what `gen-hooks` prints and `ah-gen-fallback-list` writes them. |
 | `dispatch.guard_events` | `PreToolUse, PermissionRequest, Stop, SubagentStop` |  |  | Events whose hooks can block (guards): PreToolUse and PermissionRequest decide a tool call (Claude ignores exit 2 on PermissionRequest, so a fail-closed exit 2 there is harmless, and the event stays listed so a hook registered on it later is guarded from the start), Stop and SubagentStop can refuse to let the agent finish. When the dispatcher cannot run the Node hook of such an event it fails CLOSED (exit 2 with dispatch.msg_fail_closed): a deferral there must never read as an allow (D74). |
 | `dispatch.hooks_claude_PostCompact` | `4 entries` |  |  | The claude PostCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PostToolUse` | `15 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PostToolUse` | `16 items` |  |  | The claude PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PostToolUseFailure` | `4 entries, 4 entries` |  |  | The claude PostToolUseFailure hook entries, in dispatch order. |
 | `dispatch.hooks_claude_PreCompact` | `4 entries` |  |  | The claude PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_claude_PreToolUse` | `41 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_claude_PreToolUse` | `42 items` |  |  | The claude PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionEnd` | `4 entries, 4 entries` |  |  | The claude SessionEnd hook entries, in dispatch order. |
 | `dispatch.hooks_claude_SessionStart` | `22 items` |  |  | The claude SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_claude_Stop` | `19 items` |  |  | The claude Stop hook entries, in dispatch order. |
@@ -3347,9 +3351,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `dispatch.hooks_claude_TaskCreated` | `4 entries` |  |  | The claude TaskCreated hook entries, in dispatch order. |
 | `dispatch.hooks_claude_UserPromptSubmit` | `15 items` |  |  | The claude UserPromptSubmit hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PostCompact` | `4 entries` |  |  | The codex PostCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PostToolUse` | `7 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PostToolUse` | `8 items` |  |  | The codex PostToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_PreCompact` | `4 entries` |  |  | The codex PreCompact hook entries, in dispatch order. |
-| `dispatch.hooks_codex_PreToolUse` | `23 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
+| `dispatch.hooks_codex_PreToolUse` | `24 items` |  |  | The codex PreToolUse hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SessionStart` | `22 items` |  |  | The codex SessionStart hook entries, in dispatch order. |
 | `dispatch.hooks_codex_Stop` | `15 items` |  |  | The codex Stop hook entries, in dispatch order. |
 | `dispatch.hooks_codex_SubagentStop` | `4 entries` |  |  | The codex SubagentStop hook entries, in dispatch order. |
@@ -3649,7 +3653,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `220 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `223 items` |  |  | Every rule anti-hall states to agents, one row each. Most rows are enforced by a guard; a row with enforced = false is an instruction only (digest and skill text that no check blocks), and the skill labels it with guard_rules.skill_unenforced. Fields: id, enforced (optional, default true), setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -6561,6 +6565,96 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workspace_reuse.work_flags` | `--body-file, --message-file, --message-stdin, --spec-file, --task` |  |  | Flags that carry the message or the work from a file, stdin or a task: a send with one of them has a body, so its subject alone never makes it a question. |
 | `workspace_reuse.worktree_id_sep` | `::` |  |  | Separator in an Orca worktree id between the repository id and the checkout path (`<repo id>::<path>`); the text after it is the checkout. |
 
+### tab_close.toml / tab_close
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `tab_close.allowed_flags` | `--json, --tab` |  |  | The flags a close command may carry besides the handle flag: they only select the form (`--json` for the answer, `--tab` for the whole tab). Any other flag (--all, --worktree, --environment, --pairing-code, ...) makes the command no literal close. |
+| `tab_close.busy_states` | `working` |  |  | Agent states that make a tab busy (an agent of that tab in one of them): the tab is working and is not closed on the strength of an open record. |
+| `tab_close.close_words` | `\bclose\b, \bshut\s+(?:it\s+\\|them\s+)?down\b, \bdismiss\b, \bget\s+rid\s+of\b` |  |  | Words that make a sentence of the owner's message an order to close (JavaScript patterns, case-insensitive). |
+| `tab_close.create_entries` | `terminal, create, agent, launch` |  |  | The verb words (each entry: the words after the program) of the commands that open a tab and print its handle with --json: their handle is recorded for the session that ran them. |
+| `tab_close.create_json_flag` | `--json` |  |  | The flag a recorded open command must carry, so that its output is the CLI's own JSON answer. |
+| `tab_close.create_refused_flags` | `--environment, --pairing-code, --retry-launch` |  |  | Flags that make an open command no record: the tab lives on a remote server or was not created by this call. |
+| `tab_close.create_title_flag` | `--title` |  |  | The flag whose value is the title of the opened tab (`--title X` or `--title=X`); recorded, a tab renamed since is still matched by it. |
+| `tab_close.create_value_flags` | `12 items` |  |  | Flags of the open commands that take a separate value (so the value is not read as another flag). The title flag is read from here too. |
+| `tab_close.entry` | `terminal close` |  |  | The [guards] destructive entry of the harness that this relaxation covers (one tab close). Every other entry stays refused. |
+| `tab_close.handle_flag` | `--terminal` |  |  | The flag whose value is the tab's handle (`--terminal term_x` or `--terminal=term_x`). |
+| `tab_close.handle_paths` | `result.terminal.handle, result.handle, result.terminal.terminalHandle, result...` |  |  | Where the opened tab's handle is in the CLI's JSON answer, tried in order (dotted paths). Not proven against a live answer: the first string at one of these paths that is a handle (handle_re) is recorded, else the first handle-shaped string found under `result`. |
+| `tab_close.handle_re` | `^term_[A-Za-z0-9_-]{1,80}$` |  |  | A literal terminal handle (JavaScript pattern, whole word). Anything else (a variable, a quoted or computed word, a title) is not a handle and is refused. |
+| `tab_close.msg_instead` | `to close a tab this session opened, open it with `orca terminal create --json...` |  |  | What to do instead of a refused tab close. |
+| `tab_close.msg_override` | `skip the host-command guard only on the owner's explicit instruction` |  |  | The override of the tab-close block. |
+| `tab_close.msg_what` | ``{cmd}` is blocked.` |  |  | Heading of the refusal of a tab close. {cmd} is the matched verb phrase. |
+| `tab_close.msg_why_ambiguous` | `The owner's message names a title that more than one tab carries; name the ha...` |  |  | Why: the owner named a title that more than one live tab carries. |
+| `tab_close.msg_why_form` | `Only one literal close is allowed: `orca terminal close --terminal term_<id> ...` |  |  | Why: the command is not exactly one literal close. |
+| `tab_close.msg_why_no_proof` | `No proof for {handle}: this session has no record of opening it, and the owne...` |  |  | Why: neither proof holds. {handle} is the tab's handle. |
+| `tab_close.msg_why_no_session` | `The call names no session, so no tab can be shown to be this session's.` |  |  | Why: the hook payload carries no usable session id. |
+| `tab_close.msg_why_not_idle` | `{handle} is still working or printed output a moment ago; only an idle tab is...` |  |  | Why: a tab this session opened is still working. {handle} is the tab's handle. |
+| `tab_close.msg_why_not_main` | `Only the main session of a project may close a tab, and this caller is not pr...` |  |  | Why: the caller is not proven to be the main session (a child workspace, or the role could not be resolved). |
+| `tab_close.msg_why_subagent` | `A subagent may not close a tab; only the main session may.` |  |  | Why: the caller is a subagent. |
+| `tab_close.msg_why_unknown` | `{handle} is not in the live tab list, or its state could not be read, so it i...` |  |  | Why: the live state of a tab could not be read. {handle} is the tab's handle. |
+| `tab_close.negations` | `\b(?:can.?t\|cannot\|couldn.?t\|won.?t\|don.?t\|do\s+not\|doesn.?t\|didn.?t\|never\|no...` |  |  | A sentence holding one of these (JavaScript pattern, case-insensitive) is not an order to close (a refusal, a complaint or a leave-it-alone). |
+| `tab_close.op_agent_list` | `agent.list` |  |  | The harness op that lists agents with their state and pane key (the busy test of a tab). |
+| `tab_close.op_terminal_list` | `terminal.list` |  |  | The harness op that lists the live terminals (rows: handle, title, tab_id, last_output_at). |
+| `tab_close.op_timeout_ms` | `1500` |  |  | Time one of those two lookups may take (also cut to the hook's own clock). A lookup that does not answer leaves the tab's state unknown, and an unknown state is refused. |
+| `tab_close.pane_sep` | `:` |  |  | The word between the tab id and the pane id in an agent's pane key; an agent whose pane key starts with the tab id and this word is in that tab. |
+| `tab_close.program_re` | `^orca$` |  |  | The program word of the close command (JavaScript pattern on its base name): the harness CLI itself. |
+| `tab_close.question_end` | `[?]\s*$` |  |  | A sentence that ends with one of these characters (JavaScript pattern, after the sentence's own end mark) is a question, not an order. |
+| `tab_close.question_starts` | `^\s*(?:can\|could\|why\|what\|how\|did\|do\|does\|is\|are\|should\|would\|will\|shall\|may\|...` |  |  | A sentence that starts with one of these words (JavaScript pattern, case-insensitive) is a question, not an order. |
+| `tab_close.quiet_ms` | `30000` |  |  | How long a tab must have printed nothing (ms) before it counts as idle. A tab with no known last-output time is not idle. |
+| `tab_close.record_dir` | `tab-open` |  |  | Folder of the open records, under the engine state folder (one file per session: the file name is the sanitised session id). |
+| `tab_close.record_max` | `200` |  |  | Most open records one session keeps (the oldest leave first). |
+| `tab_close.record_ttl_ms` | `604800000` |  |  | How long an open record counts (ms). A tab closed by hand long ago and a handle reused later cannot be matched: the close also re-reads the live tab list. |
+| `tab_close.scan_depth` | `4` |  |  | How deep under `result` the handle scan looks when no handle_paths entry matched. |
+| `tab_close.sentence_re` | `[^.!?\n]+[.!?]*` |  |  | How the owner's message is cut into sentences (JavaScript pattern, global): a run without a full stop, question mark, exclamation mark or new line, with the marks that end it. |
+| `tab_close.session_chars` | `64` |  |  | Most characters of a session id used for its record file name. |
+| `tab_close.session_re` | `^[A-Za-z0-9_-]+$` |  |  | Characters a session id must be made of to have a record file (JavaScript pattern, whole id). Any other id has no record and no tab to close. |
+| `tab_close.simple_re` | `^[A-Za-z0-9_ ./=:-]+$` |  |  | The characters a whole close command may hold (JavaScript pattern): words, spaces, dots, slashes, dashes, equals. No quote, variable, pipe, list, redirect or substitution, so one command is one literal close and the guard reads all of it. |
+| `tab_close.summary` | `Records the terminal tab the main session opens (`terminal create --json`, `a...` |  |  | One-line description of the tab-open-record check in the generated reference. |
+| `tab_close.sw_main` | `6 entries` |  |  | Switch guards.closeOwnTabs (default on): the main session may close an idle tab it opened itself, and a tab the owner named in chat with an order to close it. Off: every `terminal close` stays refused, and no tab is recorded. |
+| `tab_close.title_min_chars` | `3` |  |  | Shortest tab title that counts as naming a tab in the owner's message (a shorter title would match any text). |
+
+### chain_of_command.toml / chain_of_command
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `chain_of_command.child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches. |
+| `chain_of_command.edit_tools` | `Edit, Write, MultiEdit, NotebookEdit` |  |  | Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool). |
+| `chain_of_command.flag_eq` | `=` |  |  | The character that joins a flag and its value in one word. |
+| `chain_of_command.flag_prefix` | `-` |  |  | The character every flag starts with. |
+| `chain_of_command.git_file` | `.git` |  |  | Name of a checkout's git entry (a file in a linked worktree, a directory otherwise). |
+| `chain_of_command.git_gitdir_prefix` | `gitdir:` |  |  | Prefix of the line of a linked worktree's git file that names its git directory. |
+| `chain_of_command.git_head_file` | `HEAD` |  |  | Name of the file in a git directory that names the checked-out branch. |
+| `chain_of_command.git_read_max` | `4096` |  |  | Most bytes read from a git file. |
+| `chain_of_command.git_ref_prefix` | `ref: refs/heads/` |  |  | Prefix of the HEAD line that names a branch. |
+| `chain_of_command.guard_name` | `chain-of-command-guard` |  |  | The guard id this check answers to in skip.json and in messages. |
+| `chain_of_command.lead_silent_ms` | `900000` |  |  | A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded. |
+| `chain_of_command.log_kind` | `chain_of_command_pass` |  |  | Kind of the engine log line written for an override or a pass for a silent or dead lead. |
+| `chain_of_command.mail_cmd` | `~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} "<the matter, with...` |  |  | The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id). |
+| `chain_of_command.max_commands` | `64` |  |  | Most simple commands of one Bash call read for a workspace start; the rest are not read. |
+| `chain_of_command.min_ref_len` | `3` |  |  | Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job). |
+| `chain_of_command.msg_edit_instead` | `Do now: hand the change to that lead: {cmd}. Reading, reviewing, merging and ...` |  |  | The action line of an edit hold. Placeholder: {cmd}. |
+| `chain_of_command.msg_edit_what` | `{path} is inside the checkout of {lead}, a live lane: the Primary does no han...` |  |  | The hold on a Primary edit inside a live lane's checkout. Placeholders: {path}, {lead}. |
+| `chain_of_command.msg_noreason_instead` | `Do now: start again with {flag} "<why this is separate work>".` |  |  | The action line of an override with no reason. Placeholder: {flag}. |
+| `chain_of_command.msg_noreason_what` | `{flag} needs a reason.` |  |  | The refusal of an override with no reason. Placeholder: {flag}. |
+| `chain_of_command.msg_spawn_instead` | `Do now: send it to that lead, who hands it to a fresh subagent: {cmd}. If it ...` |  |  | The action line of a refusal. Placeholders: {cmd} (the mail command), {flag} (the override flag). |
+| `chain_of_command.msg_spawn_what` | `This matter is part of the unfinished job of {lead} ({why}).` |  |  | The refusal of a workspace start that is part of a live lane's job. Placeholders: {lead}, {why}. |
+| `chain_of_command.msg_warn` | `Shared files with live lanes ({list}). A fresh task still gets a fresh worksp...` |  |  | The advisory when a start shares files with live lanes but is not their job. Placeholder: {list}. |
+| `chain_of_command.override_flag` | `--override` |  |  | The flag that lets a start through despite a live lane's job; it needs a non-empty reason after it (`--override "reason"`), and the reason is recorded. |
+| `chain_of_command.patch_path_re` | `^\*\*\* (?:Update\|Add\|Delete) File: (.+)$` |  |  | Pattern (flags g) for a file line of a patch; its first group is the path. |
+| `chain_of_command.patch_tool` | `apply_patch` |  |  | Tool name of the Codex patch tool; its edited paths are read from the patch text. |
+| `chain_of_command.path_re` | `[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+` |  |  | Pattern (flags g) for a file path in a brief (a word holding a slash and a name). A path both the new brief and a live lane's working_on line name only warns. |
+| `chain_of_command.prompt_flags` | `-p, --prompt` |  |  | The flags that carry the new workspace's brief (`-p text` or `--prompt=text`). |
+| `chain_of_command.ref_re` | `(?:#\|\bPR[ #]?\|\bpull[ #]?\|\bissue[ #]?\|\bT-)(\d{1,7})\b` |  |  | Pattern (flags i) for an issue, task or PR reference in a brief; its first group is the number. A reference shared by the new brief and a live lane's working_on line makes the two the same job. |
+| `chain_of_command.script_ext_re` | `\.js$` |  |  | Pattern for the script extension dropped from the base name of a command word before it is compared with the word sets. |
+| `chain_of_command.spawn_sets` | `mesh, spawn, devswarm, create, devswarm, spawn` |  |  | Word sets that make a Bash command a DevSwarm workspace start (every word of a set, ASCII case-insensitive). The branch is the first non-flag word after the set's last word. Same-job starts are refused. |
+| `chain_of_command.summary` | `Refuses a new workspace for a matter that is part of a live lane's unfinished...` |  |  | One-line description of the chain-of-command-guard check in the generated reference. |
+| `chain_of_command.summary_ext` | `.json` |  |  | File extension of the Primary's mesh summary. |
+| `chain_of_command.sw_main` | `6 entries` |  |  | Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it. |
+| `chain_of_command.text_max` | `20000` |  |  | Most characters of a brief or a working_on line read for references; longer text is cut. |
+| `chain_of_command.warn_sets` | `orca, worktree, create` |  |  | Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused. |
+| `chain_of_command.why_branch` | `same branch {branch}` |  |  | The {why} when the branch is shared. Placeholder: {branch}. |
+| `chain_of_command.why_ref` | `both name {ref}` |  |  | The {why} when a reference is shared. Placeholder: {ref}. |
+
 ### advisory.toml / advisory
 
 | Key | Default | Env override | Unit | What it is |
@@ -7193,7 +7287,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `channel_ratchet.block_events` | `8 items` |  |  | Events where a block reason (exit 2 stderr, decision block, a PreToolUse deny) is shown to the model. |
 | `channel_ratchet.context_events` | `11 items` |  |  | Events whose hookSpecificOutput.additionalContext reaches the model (KB-claude-code-hooks.md table, additionalContext column; Stop per plan v2 F5). |
 | `channel_ratchet.offenders` | `11 items` |  |  | Today's offenders: text a check emits on a channel the model cannot read. One row per check, event and channel. Only ever removed from (the fix is plan v2 C1/C2); a new offender fails the test, so does a row that no longer offends. |
-| `channel_ratchet.unexercised` | `63 items` |  |  | Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. |
+| `channel_ratchet.unexercised` | `64 items` |  |  | Check and event pairs of the dispatch table that have no recorded advisory in the golden corpus, so the test cannot see them. Only ever removed from, by adding a golden case or a fixture; a pair added here hides a check from the test. |
 | `channel_ratchet.user_only` | `4 entries` |  |  | Text a check says to the USER by design (a banner), not a model-facing advisory: it is not an offender, but the row must say why and the check must still speak on that channel (otherwise the row is removed). |
 
 ### advisor.toml / advisor
@@ -7497,9 +7591,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_gates.cg_heartbeats_dir` | `heartbeats` |  |  | Directory of the workspace heartbeat files, under the DevSwarm state directory (the session-age proxy of the cron check). |
 | `devswarm_gates.cg_hook` | `child-gate` |  |  | The hook name of the child Stop gate in the shared stop-policy budgets (`<session>\|<hook>\|<kind>`). |
 | `devswarm_gates.cg_inbox_durable_unknown` | `Inbox: your unread count is UNKNOWN ({reason}): the store could not be read, ...` |  |  | The inbound line when the child's own durable unread count is unknown (its store could not be read): {cli}, {id}, {reason}. |
-| `devswarm_gates.cg_inbox_native_only` | `Inbox: the native `hivecontrol workspace message-count` probe failed or timed...` |  |  | The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}. |
-| `devswarm_gates.cg_inbox_native_unknown` | `Inbox: your NATIVE unread count is UNKNOWN (the `hivecontrol workspace messag...` |  |  | The inbound line when the native probe is unknown: {cli}, {id}. |
-| `devswarm_gates.cg_inbox_op` | `msg.inbox` |  |  | Preferred scoped mailbox listing for a child gate on a harness that implements it. A page with no proven unread row falls back to msg.count. |
+| `devswarm_gates.cg_inbox_native_only` | `Inbox: the native `{probe}` probe failed or timed out, so this gate cannot pr...` |  |  | The one-time inbound line when only the native probe is unknown and the report is satisfied: {cli}, {id}. |
+| `devswarm_gates.cg_inbox_native_unknown` | `Inbox: your NATIVE unread count is UNKNOWN (the `{probe}` probe failed or tim...` |  |  | The inbound line when the native probe is unknown: {cli}, {id}. |
+| `devswarm_gates.cg_inbox_op` | `msg.inbox` |  |  | Preferred scoped mailbox listing for a child gate on a harness that implements it. An empty successful listing is final. A nonempty page without a proven unread row falls back to msg.count. |
 | `devswarm_gates.cg_inbox_pending` | `Inbox: you have unpulled/unread parent message(s): run `{cli} inbox pull {id}...` |  |  | The inbound line for known unread parent mail: {cli}, {id}. |
 | `devswarm_gates.cg_inbox_read_field` | `read` |  |  | Normalized read marker on a native inbox row. False or numeric zero means unread. |
 | `devswarm_gates.cg_kind_archived` | `archived-stop` |  |  | The stop-policy kind of the archived-workspace block (its own budget, never shared with the heartbeat-report or inbox kinds). |
@@ -7704,7 +7798,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `497 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `499 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9885,7 +9979,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.check_scope` | `(function () {\n{source}\n;return typeof {entry} === 'function' ? {entry} : u...` |  |  | How a check's own files (its includes, then its script, joined by newlines) are evaluated in the one context a worker thread shares between all checks: as the body of a function, so the check's top-level declarations (its entry and helpers) stay private to it while the lib files are evaluated once per thread. The value it evaluates to must be the check's entry function. Placeholders: {entry} (script.entry), {source}. Measured 2026-10-09 (DECISIONS.md 1.111, one thread, the 16 shipped scripts): a context per check held 3.3 MB of interpreter heap (about 150 KB per check for the intrinsics, host bindings and lib files again), one shared context 1.0 MB. |
 | `script.cut_at_request_deadline` | `1` | `AH_ENGINE_SCRIPT_CUT_AT_DEADLINE` |  | 1 = a scripted check still running when its request's client stops waiting (client.deadline_ms minus daemon.reply_slack_ms) is interrupted there, and a check not yet started by then is not started: each such entry takes its check's failure policy while the entries answered in time keep the engine's answer, so a loaded machine costs single checks instead of the whole event (before, the reply came after the client had given up). Not counted as a script error. A check whose failure mode is closed (script.failure_mode_by_check) keeps only its own limit on a guard event. 0 = the checks run to their own limits whatever the client's deadline (the Node parity harness sets AH_ENGINE_SCRIPT_CUT_AT_DEADLINE=0 so its daemon answers every case, however loaded the machine). |
 | `script.enabled` | `1` | `AH_ENGINE_SCRIPT` |  | 1: a check whose script exists runs the script instead of its compiled port; 0: the compiled port always runs (the parity baseline). |
-| `script.engine_only_checks` | `94 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
+| `script.engine_only_checks` | `96 items` |  |  | Every registered check: none has a Node twin that is launched (the dispatcher starts no hook command), so a check that cannot answer is resolved by its failure mode (script.failure_mode_by_check): `open` allows (logged, counted, and told to the user once per session), `closed` blocks on a guard event (dispatch.guard_events). A test fails when a registered check is missing here, so a new check is classified on purpose. |
 | `script.entry` | `decide` |  |  | Global function a check script defines; it is called with the hook payload and returns the verdict. |
 | `script.exec_max_calls` | `64` |  |  | Most `ah.exec` runs one script call may start; past it the call answers null. |
 | `script.exec_output_max_bytes` | `4194304` |  | bytes | Largest stdout (and, separately, stderr) `ah.exec` hands back; the rest is cut and `truncated` is set. |
@@ -9903,7 +9997,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.heap_budget_base_bytes` | `524288` |  | bytes | Memory budget the interpreter test holds one worker thread to (DECISIONS.md 1.111): this much for the runtime, the shared context, the host bindings and the lib files, plus script.heap_budget_per_check_bytes for every check script it has run. Measured 2026-10-09: 224 KB base, 1.04 MB with all 16 shipped scripts (git.js 365 KB, the others 1-195 KB); a context per check held 3.3 MB. |
 | `script.heap_budget_per_check_bytes` | `98304` |  | bytes | Per check script share of the interpreter budget above (DECISIONS.md 1.111). |
 | `script.idle_free_ms` | `60000` |  | ms | A worker whose script interpreter has not been called for this long, and that has nothing queued, frees the interpreter (its heap goes back to the allocator; the next scripted call rebuilds it from the plugin's files, a cold call). Bounds the memory the script pool holds when the load is bursty. 0 = never free. |
-| `script.includes` | `16 entries` |  |  | Scripts a check script builds on: check name to the names of other scripts in the logic directory, loaded as libraries (after the shared helpers, before the check's own script, which then defines the entry). A listed script that does not exist makes the check's script unavailable. |
+| `script.includes` | `17 entries` |  |  | Scripts a check script builds on: check name to the names of other scripts in the logic directory, loaded as libraries (after the shared helpers, before the check's own script, which then defines the entry). A listed script that does not exist makes the check's script unavailable. |
 | `script.lib_dir` | `lib` |  |  | Sub-directory (of both the shipped and the override directory) whose `*.js` files are evaluated, in file-name order, before a check script. |
 | `script.lock_max_held` | `2` |  |  | Most cross-process locks (`ah.state.lock`) a script may hold at once in one call. A script that nests two takes them in one fixed order and releases the inner one first. |
 | `script.lock_wait_max_ms` | `5000` |  | ms | Longest wait a script may ask `ah.state.lock` for in place of its group's wait. |
@@ -10363,7 +10457,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `519 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `521 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `26 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -18535,6 +18629,9 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `workspace_reuse_blocked` | counter | calls | reason | Sends the workspace-reuse-guard held, by reason (done_merged = the task is done and merged at the checkout's HEAD, archived = the workspace is archived). |
 | `workspace_reuse_reply_allowed` | counter | calls |  | Sends to a done workspace that were let through because they answer a question it asked. |
 | `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved, branch_moved, main_checkout, submodule_open, no_state). |
+| `chain_of_command_blocked` | counter | calls | part | Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason). |
+| `chain_of_command_passed` | counter | calls | why | Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone). |
+| `chain_of_command_unknown` | counter | calls | why | Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |

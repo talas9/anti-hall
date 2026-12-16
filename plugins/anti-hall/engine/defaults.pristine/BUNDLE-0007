@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-dispatch.toml	110096	b03ae8c3f87ba0f3f7a9395f04b4e11ab87d8ce62d81ec1d3b53290aac8c0964
+dispatch.toml	110526	9d6d1425f1dd8825492f1a7600b1a15dc883226f34fd4b8deb93a0deb8540cd0
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
 # hooks, then combines the results the way the host combines separate hooks. Format: see the header of engine.toml.
@@ -660,6 +660,7 @@ value = [
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
   { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
+  { id = "chain-of-command-guard", matcher = "Write|Edit|MultiEdit|NotebookEdit|Bash", timeout = 10, check = "chain-of-command-guard" },
   { id = "merge-gate", matcher = "Bash", timeout = 10, check = "merge-gate" },
   { id = "scan-throttle", matcher = "Bash", timeout = 10, check = "scan-throttle" },
   { id = "api-guard", matcher = "Write|Edit|MultiEdit|Bash", timeout = 45, check = "api-guard" },
@@ -704,6 +705,7 @@ value = [
   { id = "output-verify-guard", matcher = "Bash", timeout = 10, check = "output-verify-guard" },
   { id = "devswarm-parent-reply-tracker", matcher = "Bash", timeout = 10, check = "devswarm-parent-reply-tracker" },
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
+  { id = "tab-open-record", matcher = "Bash", timeout = 10, check = "tab-open-record" },
   { id = "coordinator-work-guard:post", matcher = "Bash", timeout = 10, check = "coordinator-work-guard" },
   { id = "codex-quota-detect", matcher = "Agent", timeout = 10, check = "codex-quota-detect" },
   { id = "task-pair-guard:post", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
@@ -802,6 +804,7 @@ value = [
   { id = "merge-side-pick", matcher = "Bash", timeout = 10, check = "merge-side-pick" },
   { id = "push-cadence", matcher = "Bash", timeout = 10, check = "push-cadence" },
   { id = "workspace-reuse-guard", matcher = "Bash", timeout = 10, check = "workspace-reuse-guard" },
+  { id = "chain-of-command-guard", matcher = "apply_patch|Bash", timeout = 10, check = "chain-of-command-guard" },
   { id = "merge-gate", matcher = "Bash", timeout = 10, check = "merge-gate" },
   { id = "compact-declaration-guard", matcher = "Bash", timeout = 10, check = "compact-declaration-guard" },
   { id = "orch-on-spawn", matcher = "^(?:collaboration)?spawn_agent$", timeout = 10, check = "orch-on-spawn" },
@@ -867,6 +870,7 @@ value = [
   { id = "git-guard:audit", matcher = "Bash", timeout = 10, check = "git-audit" },
   { id = "devswarm-parent-reply-tracker", matcher = "Bash", timeout = 10, check = "devswarm-parent-reply-tracker" },
   { id = "devswarm-child-drain", matcher = "Bash", timeout = 10, check = "devswarm-child-drain" },
+  { id = "tab-open-record", matcher = "Bash", timeout = 10, check = "tab-open-record" },
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
   { id = "context-pct-writer", matcher = "", timeout = 10, check = "context-pct-writer" },

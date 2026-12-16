@@ -155,6 +155,10 @@ pub static DEVSWARM_PARENT_REPLY_TRACKER: Scripted = Scripted::new("devswarm-par
 /// `devswarm-child-drain` (PostToolUse).
 pub static DEVSWARM_CHILD_DRAIN: Scripted = Scripted::new("devswarm-child-drain", "devswarm_gates.child_drain_summary");
 
+/// `tab-open-record` (PostToolUse on Bash; Claude and Codex; engine-only; build #1169): records the terminal tab the main session opens
+/// (`terminal create --json`, `agent launch --json`) so that session may close it once idle. Never decides: always allows.
+pub static TAB_OPEN_RECORD: Scripted = Scripted::new("tab-open-record", "tab_close.summary");
+
 /// `devswarm-child-role` (SessionStart).
 pub static DEVSWARM_CHILD_ROLE: Scripted = Scripted::new("devswarm-child-role", "devswarm_role.child_summary");
 
@@ -254,6 +258,10 @@ pub static FRESH_PRETOOL: Scripted = Scripted::new("fresh-pretool", "ctxbudget.s
 /// `workspace-reuse-guard` (PreToolUse on Bash; Claude and Codex; engine-only; GH #1129): holds a send of new work to a workspace whose task is
 /// done and merged (or archived); fails open on any doubt.
 pub static WORKSPACE_REUSE_GUARD: Scripted = Scripted::new("workspace-reuse-guard", "workspace_reuse.summary");
+
+/// `chain-of-command-guard` (PreToolUse on Bash and the file-edit tools; Claude and Codex; engine-only; GH #1449): refuses a new workspace for a live lane's own
+/// job (naming its lead) and holds the Primary's edits inside a live lane's checkout; fails open on any doubt.
+pub static CHAIN_OF_COMMAND_GUARD: Scripted = Scripted::new("chain-of-command-guard", "chain_of_command.summary");
 
 /// `auto-handover` (UserPromptSubmit).
 pub static AUTO_HANDOVER: Scripted = Scripted::new("auto-handover", "ctxbudget.summary_auto_handover");
