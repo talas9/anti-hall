@@ -2847,6 +2847,7 @@ fn every_script_without_hand_backs_loads_and_answers_a_minimal_call() {
         ("limit-conserve-inject", "UserPromptSubmit"),
         ("devswarm-child-gate", "Stop"),
         ("devswarm-child-drain", "PostToolUse"),
+        ("tab-open-record", "PostToolUse"),
         ("devswarm-child-turn", "UserPromptSubmit"),
         ("devswarm-parent-gate", "Stop"),
         ("devswarm-parent-inbox", "UserPromptSubmit"),

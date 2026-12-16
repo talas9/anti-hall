@@ -205,6 +205,7 @@ mod task_guard_many_tasks;
 mod task_guard_owner_unknown;
 mod task_guard_stop_cost;
 mod task_reader_open_set;
+mod tab_close;
 mod task_stop_backfill_fail;
 mod task_stop_cost;
 mod task_stop_memo;

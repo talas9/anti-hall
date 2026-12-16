@@ -157,6 +157,7 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::DEVSWARM_CHILD_GATE,
         &scripted::DEVSWARM_PARENT_REPLY_TRACKER,
         &scripted::DEVSWARM_CHILD_DRAIN,
+        &scripted::TAB_OPEN_RECORD,
         &scripted::SIBLING_SWEEP,
         &scripted::HANDOVER_HYGIENE,
         &scripted::AGENT_REMINDERS,

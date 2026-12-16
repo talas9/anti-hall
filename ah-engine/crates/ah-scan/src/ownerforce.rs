@@ -200,6 +200,16 @@ impl Book {
         self.primaries.contains_key(&(session.to_string(), anchor))
     }
 
+    /// The typed prompt of `session` that is still inside `owner_force.prompt_window_ms`, as recorded for the harness process
+    /// `anchor`: the SAME consent record a grant is minted from (same window, same session, same harness process; nothing else
+    /// holds an owner message). `None` when there is none, or when no harness process is known. Spends nothing: a reading of
+    /// what the owner said, never a grant.
+    pub fn prompt_for(&mut self, session: &str, anchor: Option<Anchor>, now: u64) -> Option<String> {
+        self.prune(now);
+        let anchor = anchor?;
+        self.prompts.get(&(session.to_string(), anchor)).map(|c| c.prompt.clone())
+    }
+
     /// Mint a one-shot grant for `verb args` (the flag is removed) in `cwd` under `anchor`, for the payload's `session`.
     pub fn mint(&mut self, session: &str, verb: &str, args: &[String], cwd: &str, anchor: Option<Anchor>, now: u64) -> Result<(), MintRefusal> {
         self.mint_with(session, verb, args, cwd, anchor, now, defaults::num("owner_force.require_prompt_mention") == 1)
@@ -550,6 +560,16 @@ fn forget_primary(session: &str) {
     }
 }
 
+/// The owner's last typed prompt of `session` inside the consent window, for the harness process of this request (the armed daemon
+/// only; `None` otherwise). Read-only: it is the consent record owner force mints from, so a prompt that never became consent
+/// (a child's, a subagent's, a notice turn) is not here either.
+pub fn prompt_for(session: &str) -> Option<String> {
+    if !armed() {
+        return None;
+    }
+    book().prompt_for(session, request_anchor(), now_ms())
+}
+
 /// The hook side: mint a grant for this call of `session` when its consent holds. `true` = minted (the guard lets the call run).
 pub fn mint(session: &str, verb: &str, args: &[String], cwd: &str) -> bool {
     mint_batch(session, &[(verb.to_string(), args.to_vec())], cwd)
@@ -649,6 +669,25 @@ mod tests {
         assert_eq!(b.mint("s2", "update", &call, "/", Some(ME), T0 + 5), Err(MintRefusal::NoPrompt), "another session's prompt is not consent");
         assert_eq!(b.mint("s1", "update", &call, "/", None, T0 + 5), Err(MintRefusal::NoAnchor), "no harness process, no grant");
         assert_eq!(b.mint("s1", "update", &call, "/", Some(ME), T0 + 5), Ok(()));
+    }
+
+    /// The tab-close gate reads the owner's order from the consent record: the same window, session and harness process as a
+    /// grant, and reading it spends nothing.
+    #[test]
+    fn the_prompt_is_read_only_inside_the_window_for_the_session_and_its_harness_process() {
+        init();
+        let mut b = Book::default();
+        assert_eq!(b.prompt_for("s1", Some(ME), T0), None, "no prompt recorded");
+        b.record_prompt("s1", "close the tab Runner", ME, T0);
+        assert_eq!(b.prompt_for("s1", Some(ME), T0 + 5).as_deref(), Some("close the tab Runner"));
+        assert_eq!(b.prompt_for("s2", Some(ME), T0 + 5), None, "another session's prompt is not this session's order");
+        assert_eq!(b.prompt_for("s1", Some((9, 1)), T0 + 5), None, "another harness process");
+        assert_eq!(b.prompt_for("s1", None, T0 + 5), None, "no harness process known");
+        let late = T0 + defaults::num("owner_force.prompt_window_ms") + 1;
+        assert_eq!(b.prompt_for("s1", Some(ME), late), None, "outside the window");
+        b.record_prompt("s1", "close the tab Runner", ME, T0);
+        b.prompt_for("s1", Some(ME), T0 + 6);
+        assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 7), Ok(()), "reading the order spent no mint");
     }
 
     #[test]

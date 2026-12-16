@@ -246,6 +246,7 @@
   "engine/defaults/web_tel.toml",
   "engine/defaults/webapi.toml",
   "engine/defaults/wire.toml",
+  "engine/defaults/tab_close.toml",
   "engine/defaults/workspace_reuse.toml",
   "engine/examples/procwatch-dev.toml",
   "engine/install-check.toml",

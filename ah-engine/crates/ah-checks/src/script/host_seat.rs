@@ -18,6 +18,7 @@
 //! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
 //! | `ownerForceMint(session, verb, argsJson, cwd)` | owner force: mint the one-shot grant for this call of the payload's session when its typed-prompt consent holds (`true` = minted); only the armed daemon mints |
 //! | `ownerForceMintBatch(session, callsJson, cwd)` | owner force for one agent command: `callsJson` = `[[verb, [args]], ...]` (every forced call it carries, flag removed); mints a grant for each, all or none, spending ONE consent (`true` = minted); only the armed daemon mints |
+//! | `ownerPrompt(session)` | the owner's typed prompt of this session inside the owner-force consent window, from the same consent record a grant is minted from (JSON text; `null` when none, or when not the armed daemon): read-only, spends nothing |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -277,6 +278,13 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
             // a malformed list mints nothing (an empty batch is no command)
             let calls: Vec<(String, Vec<String>)> = serde_json::from_str(&calls_json).unwrap_or_default();
             Ok(!calls.is_empty() && crate::ownerforce::mint_batch(&session, &calls, &cwd))
+        })?,
+    )?;
+    h.set(
+        "ownerPrompt",
+        Function::new(c.clone(), |session: String| -> rquickjs::Result<String> {
+            // JSON text: the owner's recorded prompt of this session (the consent record), `null` when there is none
+            Ok(json!(crate::ownerforce::prompt_for(&session)).to_string())
         })?,
     )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;
@@ -548,6 +556,89 @@ mod tests {
 
     /// `name()` is static detection: a cold Orca (an op-sourced identity no lookup has answered) is named with no op lookup, no process and
     /// nothing in the per-call resolve cache that identity() and role() fill.
+    /// Build #1169: the main session may close an idle tab it opened itself, or a tab the owner ordered closed in this session; every
+    /// other close stays refused, each with the one line that names what is missing (`tabCloseCases` of command.js, stubbed sources).
+    #[test]
+    fn a_tab_close_runs_only_for_the_main_session_on_an_open_record_of_an_idle_tab_or_an_owner_order() {
+        crate::defaults::init().unwrap();
+        const NOW: i64 = 1_800_000_000_000;
+        let me = json!({"session_id": "s1"});
+        let rec = json!([{"handle": "term_a1", "title": "Runner", "at": NOW - 1000}]);
+        let tab = |title: &str, last: i64| json!({"handle": "term_a1", "title": title, "tab_id": "T1", "last_output_at": last});
+        let idle = json!([tab("Runner now renamed", NOW - 120_000)]);
+        let none = json!([]);
+        let busy = json!([{"pane_key": "T1:L1", "state": "working"}]);
+        // (name, case, expected: null = runs, else the `why` key)
+        let close = "orca terminal close --terminal term_a1";
+        let base = |extra: serde_json::Value| {
+            let mut c = json!({"command": close, "payload": me, "role": "primary", "now": NOW});
+            for (k, v) in extra.as_object().unwrap() {
+                c[k] = v.clone();
+            }
+            c
+        };
+        let table: Vec<(&str, serde_json::Value, Option<&str>)> = vec![
+            // the two allowed cases
+            ("(a) an idle tab this session opened", base(json!({"records": rec, "terminals": idle, "agents": none})), None),
+            ("(a) the whole-tab form with the json flags", base(json!({"command": "orca --json terminal close --terminal=term_a1 --tab", "records": rec, "terminals": idle, "agents": none})), None),
+            ("(b) the owner names the handle with an order", base(json!({"prompt": "please close term_a1 now"})), None),
+            ("(b) the owner names the recorded title of a renamed tab", base(json!({"prompt": "Close the Runner tab.", "records": rec, "terminals": idle, "agents": none})), None),
+            ("(b) the owner names the live title of a tab nobody recorded", base(json!({"prompt": "close the Runner now renamed tab", "terminals": idle})), None),
+            ("(b) an order covers a working tab: it needs no idle proof", base(json!({"prompt": "close term_a1", "agents": busy})), None),
+            // not the main session
+            ("a subagent", base(json!({"subagent": true, "records": rec, "terminals": idle, "agents": none})), Some("subagent")),
+            ("a child workspace", base(json!({"role": "child", "records": rec, "terminals": idle, "agents": none})), Some("not_main")),
+            ("an unresolved role", base(json!({"role": "unresolved", "records": rec, "terminals": idle, "agents": none})), Some("not_main")),
+            ("no session id", base(json!({"payload": {}, "records": rec, "terminals": idle, "agents": none})), Some("no_session")),
+            ("a session id that is no file name", base(json!({"payload": {"session_id": "../x"}, "records": rec})), Some("no_session")),
+            // any form but one literal handle
+            ("--all", base(json!({"command": "orca terminal close --all", "records": rec})), Some("form")),
+            ("a whole workspace", base(json!({"command": "orca terminal close --worktree active --all", "records": rec})), Some("form")),
+            ("a handle and --all", base(json!({"command": "orca terminal close --terminal term_a1 --all", "records": rec})), Some("form")),
+            ("no handle", base(json!({"command": "orca terminal close", "records": rec})), Some("form")),
+            ("a variable as the handle", base(json!({"command": "orca terminal close --terminal $H", "records": rec})), Some("form")),
+            ("a quoted handle", base(json!({"command": "orca terminal close --terminal \"term_a1\"", "records": rec})), Some("form")),
+            ("a title as the handle", base(json!({"command": "orca terminal close --terminal Runner", "records": rec})), Some("form")),
+            ("a second command", base(json!({"command": "orca terminal close --terminal term_a1; ls", "records": rec})), Some("form")),
+            ("a list of closes", base(json!({"command": "orca terminal close --terminal term_a1 && orca terminal close --terminal term_b2", "records": rec})), Some("form")),
+            ("a remote server", base(json!({"command": "orca terminal close --terminal term_a1 --environment other", "records": rec})), Some("form")),
+            ("two handles", base(json!({"command": "orca terminal close --terminal term_a1 --terminal term_b2", "records": rec})), Some("form")),
+            ("another program", base(json!({"command": "rm terminal close --terminal term_a1", "records": rec})), Some("form")),
+            // no proof
+            ("no record and no order", base(json!({"terminals": idle, "agents": none})), Some("no_proof")),
+            ("a record of another tab (another session's tab has none here)", base(json!({"records": [{"handle": "term_zz", "title": "x", "at": NOW}], "terminals": idle, "agents": none})), Some("no_proof")),
+            ("no order is recorded (stale or none)", base(json!({"prompt": null})), Some("no_proof")),
+            ("an order that names no tab", base(json!({"prompt": "close the tabs"})), Some("no_proof")),
+            ("a question", base(json!({"prompt": "can't you close them?"})), Some("no_proof")),
+            ("a question that names the tab", base(json!({"prompt": "should I close term_a1?"})), Some("no_proof")),
+            ("a closing word at the end of a question", base(json!({"prompt": "close term_a1?"})), Some("no_proof")),
+            ("a refusal", base(json!({"prompt": "do not close term_a1"})), Some("no_proof")),
+            ("a report of a close that was done", base(json!({"prompt": "I closed term_a1 already"})), Some("no_proof")),
+            ("a name of another tab", base(json!({"prompt": "close term_b2"})), Some("no_proof")),
+            ("a title too short to name a tab", base(json!({"prompt": "close it", "terminals": [tab("it", NOW - 120_000)]})), Some("no_proof")),
+            ("a title two live tabs carry", base(json!({"prompt": "close Runner", "terminals": [tab("Runner", NOW - 120_000), {"handle": "term_b2", "title": "runner", "tab_id": "T2", "last_output_at": NOW}]})), Some("ambiguous")),
+            // a tab this session opened that is not idle (or not known to be)
+            ("a working tab", base(json!({"records": rec, "terminals": idle, "agents": busy})), Some("not_idle")),
+            ("a tab that printed a moment ago", base(json!({"records": rec, "terminals": [tab("Runner", NOW - 1000)], "agents": none})), Some("not_idle")),
+            ("no tab list", base(json!({"records": rec, "agents": none})), Some("unknown")),
+            ("no agent list", base(json!({"records": rec, "terminals": idle})), Some("unknown")),
+            ("a handle that is not live", base(json!({"records": rec, "terminals": [], "agents": none})), Some("unknown")),
+            ("no last output time", base(json!({"records": rec, "terminals": [{"handle": "term_a1", "tab_id": "T1"}], "agents": none})), Some("unknown")),
+        ];
+        let cases: Vec<serde_json::Value> = table.iter().map(|(_, c, _)| c.clone()).collect();
+        let got = crate::script::call_fn("command", "tabCloseCases", &json!({"cases": cases})).expect("tabCloseCases answered");
+        for (i, (name, _, want)) in table.iter().enumerate() {
+            match want {
+                None => assert!(got[i].is_null(), "{name}: the close was refused: {}", got[i]),
+                Some(why) => {
+                    assert_eq!(got[i]["why"], *why, "{name}: {}", got[i]);
+                    assert!(got[i]["line"].as_str().is_some_and(|l| !l.is_empty() && !l.contains('\n')), "{name}: one line: {}", got[i]);
+                }
+            }
+        }
+        assert!(got[table.iter().position(|(n, _, _)| *n == "no record and no order").unwrap()]["line"].as_str().unwrap().contains("term_a1"), "the line names the tab");
+    }
+
     #[test]
     fn the_harness_name_is_static_detection_and_starts_no_lookup_op() {
         crate::defaults::init().unwrap();

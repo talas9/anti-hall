@@ -21,6 +21,8 @@ Ships engine 0.3.60.
 ### Workspace closing, no reuse, agent mail
 
 - Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).
+- The main session of a project may close a terminal tab (`orca terminal close --terminal term_<id> [--tab]`, build #1169, switch `guards.closeOwnTabs`, on by default) when it is an idle tab that session opened itself (a record made when it ran `terminal create --json` or `agent launch --json` alone in a command) or a tab the owner named in this session, recently, together with an order to close it (the owner-force consent record is read, no grant is spent; a question or a refusal is no order). Subagents, child workspaces, `--all`, `--worktree`, remote servers, other sessions' and the owner's tabs, working tabs and every form but one literal handle stay refused, with one line saying what is missing. New `tab-open-record` check (PostToolUse on Bash, Claude and Codex), `defaults/tab_close.toml`. Generated files (defaults pristine bundles, rule digests, the engine-rules skill lists, REFERENCE.md) follow with the next regeneration.
+
 
 - A new engine updating an installed plugin that predates a release no longer aborts (exit 134, `defaults key "harness.retire_upgrade" is not shipped`) while it still reads the older plugin's settings: a missing retirement-upgrade table now means nothing to upgrade.
 - Updating from 0.3.59 no longer aborts on the missing `cm.session_flag` setting.
