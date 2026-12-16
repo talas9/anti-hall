@@ -38,16 +38,16 @@ fn kickstart_argv(m: Manager) -> Vec<String> {
 }
 
 /// Whether the `units.kickstart_env_prefix` variables in `vars` change nothing the unit's daemon would run with: each is one the unit
-/// carries (`units.kickstart_env_keep`) or one `same` accepts (the caller knows the unit's daemon uses that very value).
-pub(crate) fn env_carried(vars: impl Iterator<Item = (String, String)>, same: &dyn Fn(&str, &str) -> bool) -> bool {
+/// carries (`units.kickstart_env_keep`).
+pub(crate) fn env_carried(mut vars: impl Iterator<Item = (String, String)>) -> bool {
     let prefix = defaults::text("units.kickstart_env_prefix");
     let keep = defaults::list("units.kickstart_env_keep");
-    vars.filter(|(k, _)| k.starts_with(prefix) && !keep.contains(&k.as_str())).all(|(k, v)| same(&k, &v))
+    !vars.any(|(k, _)| k.starts_with(prefix) && !keep.contains(&k.as_str()))
 }
 
 /// True when the unit on disk is the one this engine writes now and the client's environment adds nothing the unit lacks.
-fn unit_matches_client(home: &Path, m: Manager, same: &dyn Fn(&str, &str) -> bool) -> bool {
-    if !env_carried(ah_core::envsnap::process_vars(), same) {
+fn unit_matches_client(home: &Path, m: Manager) -> bool {
+    if !env_carried(ah_core::envsnap::process_vars()) {
         return false;
     }
     let files = units::engine_files_with(m, home, &engine_exe(home), true);
@@ -62,29 +62,29 @@ fn unit_matches_client(home: &Path, m: Manager, same: &dyn Fn(&str, &str) -> boo
 /// True when the manager accepted the ask (logged as `units.kickstart_asked`). False means the caller starts the daemon itself (the
 /// singleton lock keeps it single); it is also false when nothing was asked (switch off, no unit, a mismatch, a test home).
 pub fn kickstart(guarded: bool) -> bool {
-    kickstart_with(guarded, &|_, _| false)
-}
-
-/// [`kickstart`] for a caller that may run with `AH_ENGINE_*` overrides the unit does not carry and knows which values the unit's
-/// daemon uses anyway: `same(name, value)` true lets that variable through (the install routine, whose launcher always sets the
-/// state directory and the plugin root, see `routine::ask_unit`). Every other check is [`kickstart`]'s.
-pub fn kickstart_with(guarded: bool, same: &dyn Fn(&str, &str) -> bool) -> bool {
     if defaults::env_var("nospawn").is_some() || !enabled() {
         return false;
     }
     let Some(home) = defaults::env_var("home").filter(|h| !h.is_empty()).map(PathBuf::from) else { return false };
-    let kind = defaults::text("units.kickstart_log_kind");
     if crate::client::supervisor_unhealthy_marked() {
         // an earlier ask was accepted and nothing answered: the client starts the daemon itself until the marker expires
-        crate::health::log_event(kind, defaults::text("units.kickstart_skipped"), "");
+        crate::health::log_event(defaults::text("units.kickstart_log_kind"), defaults::text("units.kickstart_skipped"), "");
         return false;
     }
     let Some(m) = units::manager(std::env::consts::OS) else { return false };
     let env = crate::reqenv::RequestEnv::capture();
-    if units::RealSys::new(&home, &env).guarded() || !unit_matches_client(&home, m, same) {
+    if units::RealSys::new(&home, &env).guarded() || !unit_matches_client(&home, m) {
         return false;
     }
-    let limit = defaults::millis(if guarded { "units.kickstart_timeout_ms" } else { "units.kickstart_unguarded_ms" });
+    let ran = ask_manager(m, defaults::millis(if guarded { "units.kickstart_timeout_ms" } else { "units.kickstart_unguarded_ms" }));
+    if !ran {
+        crate::client::mark_supervisor_unhealthy(); // a failing command is not asked again by every call
+    }
+    ran
+}
+
+/// Run the manager's start command for the engine unit within `limit` and log it (`units.kickstart_asked` / `units.kickstart_failed`).
+fn ask_manager(m: Manager, limit: std::time::Duration) -> bool {
     let argv = kickstart_argv(m);
     let Some((prog, rest)) = argv.split_first() else { return false };
     let mut cmd = std::process::Command::new(prog);
@@ -92,11 +92,42 @@ pub fn kickstart_with(guarded: bool, same: &dyn Fn(&str, &str) -> bool) -> bool 
     let ran = crate::proc::run(cmd, defaults::text("units.cmd_what"), limit, defaults::millis("units.kickstart_poll_ms"))
         .ok()
         .is_some_and(|o| o.status.code() == Some(0));
+    let kind = defaults::text("units.kickstart_log_kind");
     crate::health::log_event(kind, defaults::text(if ran { "units.kickstart_asked" } else { "units.kickstart_failed" }), &argv.join(" "));
-    if !ran {
-        crate::client::mark_supervisor_unhealthy(); // a failing command is not asked again by every call
-    }
     ran
+}
+
+/// Whether the engine unit is installed for `home` (its file is on disk), loaded in the service manager (`units.launchd_loaded` /
+/// `units.systemd_loaded`: an agent the owner unloaded is never loaded here, and its host keeps the routine's own spawn), and the
+/// manager may be driven for it (a supported manager, not a test or temporary home, no `nospawn`). The install routine then starts the daemon it validates through the unit
+/// only: the unit's daemon is the service manager's child, so the `serve` role gate never sees the agent session that ran the
+/// routine. Unlike [`kickstart`], the caller's own `AH_ENGINE_*` variables and the unit file's freshness do not matter here: neither
+/// reaches the unit's daemon, which is what production runs and what the routine validates (sha, daemon count).
+pub fn unit_installed(home: &Path) -> bool {
+    if defaults::env_var("nospawn").is_some() || home.as_os_str().is_empty() {
+        return false;
+    }
+    let Some(m) = units::manager(std::env::consts::OS) else { return false };
+    let env = crate::reqenv::RequestEnv::capture();
+    unit_installed_with(m, home, &units::RealSys::new(home, &env))
+}
+
+/// [`unit_installed`] for the manager `m` driven through `sys` (a fake under test).
+fn unit_installed_with(m: Manager, home: &Path, sys: &dyn Sys) -> bool {
+    if sys.guarded() || !units::engine_files_with(m, home, &engine_exe(home), enabled()).iter().any(|(p, _)| p.is_file()) {
+        return false;
+    }
+    let loaded = match m {
+        Manager::Launchd => units::argv("units.launchd_loaded", &[("label", defaults::text("units.label"))]),
+        Manager::Systemd => units::argv("units.systemd_loaded", &[("unit", &units::timer_name(defaults::text("units.unit_name")))]),
+    };
+    sys.run(&loaded) == Some(0)
+}
+
+/// Ask the service manager to start the installed engine unit now, for the install routine (see [`unit_installed`]). The command
+/// is held to `units.kickstart_timeout_ms`. A failed ask does not mark the supervisor unhealthy: that marker steers hook clients.
+pub fn kickstart_unit() -> bool {
+    units::manager(std::env::consts::OS).is_some_and(|m| ask_manager(m, defaults::millis("units.kickstart_timeout_ms")))
 }
 
 /// Empty the unit's stdout/stderr file (`units.plist_log`, in the state directory) when it is over `units.plist_log_max_bytes`, so it
@@ -203,6 +234,51 @@ mod tests {
         for r in ["hook-client", "manual", "after-crash", "deploy/routine", ""] {
             assert!(!supervised_reason(r), "{r}");
         }
+    }
+
+    /// The install routine takes the unit path only for a unit that is on disk AND loaded: a unit file the owner unloaded keeps the
+    /// routine's own spawn (a kickstart of an unloaded label fails and nothing would answer), and a guarded run never probes.
+    #[test]
+    fn the_routine_uses_only_an_installed_and_loaded_unit() {
+        use std::cell::RefCell;
+        struct Fake {
+            loaded: bool,
+            guarded: bool,
+            ran: RefCell<Vec<Vec<String>>>,
+        }
+        impl Sys for Fake {
+            fn os(&self) -> String {
+                "macos".into()
+            }
+            fn run(&self, argv: &[String]) -> Option<i32> {
+                self.ran.borrow_mut().push(argv.to_vec());
+                Some(if self.loaded { 0 } else { 1 })
+            }
+            fn guarded(&self) -> bool {
+                self.guarded
+            }
+        }
+        let fake = |loaded, guarded| Fake { loaded, guarded, ran: RefCell::new(Vec::new()) };
+        let home = crate::testtmp::path(format!("ah-unit-installed-{}", std::process::id()));
+        let m = Manager::Launchd;
+        // no unit file: not the unit's, nothing probed
+        let f = fake(true, false);
+        assert!(!unit_installed_with(m, &home, &f));
+        assert!(f.ran.borrow().is_empty());
+        let (path, text) = units::engine_files_with(m, &home, &engine_exe(&home), true).into_iter().next().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        // installed and loaded: the unit's
+        let f = fake(true, false);
+        assert!(unit_installed_with(m, &home, &f));
+        assert_eq!(f.ran.borrow()[0], units::argv("units.launchd_loaded", &[("label", defaults::text("units.label"))]));
+        // installed, not loaded: the routine spawns
+        assert!(!unit_installed_with(m, &home, &fake(false, false)));
+        // guarded: never probed
+        let f = fake(true, true);
+        assert!(!unit_installed_with(m, &home, &f));
+        assert!(f.ran.borrow().is_empty());
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]

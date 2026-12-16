@@ -2704,7 +2704,7 @@ doc = "Repository scripts that only wrap one engine verb, by file name: the PreT
 value = { "engine-deploy.sh" = { verb = "update", modes = { "--deploy" = ["--from-local"], "--check" = ["--from-local", "--check"], "--rollback" = ["--rollback"] }, pass = ["--yes", "--force", "--allow-entry-leftovers"] } }
 |AH-END
 |AH-ENTRY-0
-routine.toml	47843	431fbb752a83661ac1f3e4b31bf2cccd34f52308e19fa4bd828692b353fb5d9b
+routine.toml	48682	a10c57fbbce835614fd311147734bcd004b9ca843361e082490ca281b2df2fa0
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -2980,7 +2980,7 @@ doc = "A problem: the daemon the routine started exited with a failure (a non-ze
 value = "the daemon the routine started (pid {pid}) exited{status} before validation ended; its stderr ended with: {tail}"
 
 [routine.problem_child_refused]
-doc = "A problem: the daemon the routine spawned was refused by the `serve` role gate (it exited with roles.refuse_exit): the gate judged the routine's own process ancestry (an agent session ran the routine), so the binary was never started and is not validated, for an environment reason. Run the update from a terminal, or with the engine's service unit installed (the routine then asks the service manager). {pid}, {status}, {tail}."
+doc = "A problem: the daemon the routine spawned was refused by the `serve` role gate (it exited with roles.refuse_exit): the gate judged the routine's own process ancestry (an agent session ran the routine), so the binary was never started and is not validated, for an environment reason. Run the update from a terminal, or install the engine's service unit (the routine then starts the daemon only through the unit). {pid}, {status}, {tail}."
 value = "the daemon the routine spawned (pid {pid}) was refused by the engine's role gate{status}: the routine ran inside an agent session, so the binary was NOT validated (an environment reason, not a fault of the binary); run the update from a terminal or with the engine's service unit installed. Its stderr: {tail}"
 
 [routine.reason_spawn_context]
@@ -2988,8 +2988,16 @@ doc = "The result's `not_validated` value when the started daemon was refused by
 value = "spawn_context"
 
 [routine.word_unit_asked]
-doc = "Engine-log code (kind routine.child_log_kind) of a routine start through the service manager: the unit runs the installed engine and the manager accepted the start, so the routine spawns no daemon of its own."
+doc = "Engine-log code (kind routine.child_log_kind) of a routine start through the service manager: the unit is installed and runs the installed engine, and the manager accepted the start, so the routine spawns no daemon of its own."
 value = "unit_asked"
+
+[routine.word_unit_ask_failed]
+doc = "Engine-log code (kind routine.child_log_kind): the unit is installed and runs the installed engine, but the manager's start command failed. The routine still spawns nothing (a daemon outside the unit is not what production runs, and inside an agent session the `serve` role gate refuses it); it waits for the unit's daemon, which the unit reload may already have started, and validation reports a daemon that never answered."
+value = "unit_ask_failed"
+
+[routine.word_spawned_no_unit]
+doc = "Engine-log code (kind routine.child_log_kind): no installed service unit runs the installed engine (no unit file, another engine directory, a test or temporary home, or no supported manager), so the routine spawns the daemon it validates as its own child."
+value = "spawned_no_unit"
 
 [routine.line_tree_defaults]
 doc = "The install reads the settings of the plugin tree it installs (T-355: a new engine needs the keys of its own release; the role gate already judged the call by the installed plugin). {path}."
