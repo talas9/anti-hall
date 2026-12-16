@@ -25,6 +25,8 @@ pub struct Row {
     pub owner_first_word: bool,
     /// Read-only forms a role outside `roles` may still run: per form (the call's one and only argument), the extra roles.
     pub form_roles: Vec<(&'static str, Vec<&'static str>)>,
+    /// Subcommands a role outside `roles` may still run: per subcommand (the call's first argument), the extra roles; never with an owner argument.
+    pub sub_roles: Vec<(&'static str, Vec<&'static str>)>,
 }
 
 /// The row of `verb`, if the matrix has one.
@@ -38,6 +40,7 @@ pub fn row(verb: &str) -> Option<Row> {
         owner_args: list("owner_args"),
         owner_first_word: r.get("owner_first_word").and_then(V::as_bool).unwrap_or(false),
         form_roles: r.get("form_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
+        sub_roles: r.get("sub_roles").and_then(V::as_table).map(|t| t.iter().map(|(k, v)| (*k, v.strings())).collect()).unwrap_or_default(),
     })
 }
 
@@ -270,7 +273,9 @@ fn check_role(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &Req
     let owner_level = owner_level(&r, args);
     // a listed read-only form (`form_roles`) is the call's one argument: it admits its extra roles and nothing else
     let form_ok = args.len() == 1 && r.form_roles.iter().any(|(f, rs)| *f == args[0] && rs.contains(&role));
-    if !(r.roles.contains(&role) || form_ok) || (owner && !owner_roles.contains(&role)) || (owner_level && h.require_resolved_lookup && !h.is_primary()) {
+    // a listed subcommand (`sub_roles`) is the call's first argument: it admits its extra roles for that subcommand only, never owner-level
+    let sub_ok = !owner && args.first().is_some_and(|a| r.sub_roles.iter().any(|(f, rs)| f == a && rs.contains(&role)));
+    if !(r.roles.contains(&role) || form_ok || sub_ok) || (owner && !owner_roles.contains(&role)) || (owner_level && h.require_resolved_lookup && !h.is_primary()) {
         let why = if owner { defaults::text("roles.msg_why_owner") } else { defaults::text("roles.msg_why_other") };
         return Err(owner_hint(
             verb,

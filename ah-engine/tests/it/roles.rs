@@ -2410,6 +2410,33 @@ fn an_unresolved_caller_may_run_only_the_installer_check_form_of_doctor() {
     }
 }
 
+/// An anti-hall report is open to every caller: an agent whose harness role lookup failed (`unresolved`) may still run `defect report`
+/// and `defect dogfood` (roles.matrix `sub_roles`), and nothing else of `defect`; an owner argument stays closed to it.
+#[test]
+fn an_unresolved_caller_may_still_file_an_anti_hall_report() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let unresolved = ah_engine::defaults::text("harness.role_unresolved");
+    let plain = env(&[("HOME", "/nonexistent")]);
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = Some("orca".to_string());
+    h.identity.insert("workspace_id".to_string(), None);
+    h.require_resolved_lookup = true;
+    h.role_unresolved = true;
+    let gate = |a: &[&str]| roles::gate_for("defect", &args(a), &plain, &h, false);
+    for ok in [&["dogfood", "--check", "x", "--text", "y"][..], &["report", "--sym", "y"]] {
+        assert!(gate(ok).is_ok(), "{ok:?}: {:?}", gate(ok));
+        assert!(roles::check_for(unresolved, "defect", &args(ok), &plain, &h).is_ok(), "{ok:?}");
+    }
+    for bad in [&["list"][..], &["rule", "fp", "--status", "fixed"], &["archive"], &["dogfood", "archive"], &["--json", "dogfood"]] {
+        assert!(gate(bad).is_err(), "{bad:?} stays closed to an unresolved caller");
+    }
+    // every listed role may run it as before
+    for role in roles::names() {
+        assert!(roles::check_for(role, "defect", &args(&["dogfood", "x"]), &plain, &ah_engine::harness::detect::RequestHarness::default()).is_ok(), "{role}");
+    }
+}
+
 /// T-1101: the owner's standing yes (roles.standing_forms) lifts the local install routine for a Primary agent, proven by the
 /// calling session even when the cwd lookup left it unresolved; its safety overrides, children and narrower roles stay refused.
 #[test]
