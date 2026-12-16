@@ -676,7 +676,7 @@ doc = "OMC's context guard threshold is below anti-hall's compact-advice cutoff;
 value = "OMC's context guard orders /compact from {omc}%, below anti-hall's compact-advice cutoff {cutoff}%: anti-hall defers to OMC there (guards.compactAdviceDeferToOmc)"
 |AH-END
 |AH-ENTRY-0
-operator.toml	56561	42cb7114e23c9946dd5c2fbb18e9fa4227e27ed95b24ee25aa0d05ffe049e0b9
+operator.toml	57906	0dba2b84178dd7bb697542c5b1ee7312aeb741e3fb2336be93c2c60ae6c89b64
 # ah-engine shipped defaults for the operator command-line tools (L9a): `settings`, `defect` and `statusline` (the `src/ops/`
 # module). Format: see the header of engine.toml.
 #
@@ -1329,7 +1329,7 @@ value = ["component", "cause", "regressionOf", "fixedIn", "fixCommit", "source",
 
 [defect.valid_flags]
 doc = "The closed set of flags of each subcommand (the first word is the subcommand)."
-value = ["report class sev sym title body repro sym-file repro-file claimed observed proj sid v component cause regression-of json", "list mine open unfinished json", "show json", "rule status fixed-in commit note superseded-by component cause regression-of json", "archive json", "backfill repo dry-run json", "recurring since top json", "similar component top json"]
+value = ["report class sev sym title body repro sym-file repro-file claimed observed proj sid v component cause regression-of json", "list mine open unfinished json", "show json", "rule status fixed-in commit note superseded-by component cause regression-of json", "archive json", "backfill repo dry-run json", "recurring since top json", "similar component top json", "dogfood check text context count from proj json"]
 
 [defect.component_steps]
 doc = "The steps that reduce a path to its module, each `regex => replacement` in order: separators, leading ./, the plugin directory, lib segments, the file extension."
@@ -1487,9 +1487,29 @@ value = "💡 anti-hall · defect: usage: defect.js rule <fp> --status ..."
 doc = "Usage of `defect similar`."
 value = "💡 anti-hall · defect: usage: defect.js similar <text...> [--component X] [--top N] [--json]"
 
+[defect.usage_dogfood]
+doc = "Usage of `defect dogfood`: the text is its --text flag or its words."
+value = "💡 anti-hall · defect: usage: ah-engine defect dogfood --check <check> --text '<quote + contradicting fact>' [--context '<where>'] [--count N]"
+
+[defect.dogfood_file]
+doc = "`defect dogfood`: the inbox it appends to, under the base directory of the home (paths.base_dir): one JSON line per report, read by the anti-hall dev agent. The canonical report route of every role and every state (the context hard stop, the burn breaker and the edit guard all let it through)."
+value = "dogfood-inbox.ndjson"
+
+[defect.dogfood_fields]
+doc = "`defect dogfood`: the field names of one inbox line, in this order: the time (ISO), the reporter's project, who sent it (--from, else the session id), the check, the text, the context, the count."
+value = ["ts", "project", "from", "check", "text", "context", "count"]
+
+[defect.dogfood_text_cap]
+doc = "`defect dogfood`: the most characters (UTF-16 units) one text field keeps; a longer one is cut there."
+value = 2000
+
+[defect.out_queued]
+doc = "The outcome word `queued`: a dogfood report appended to the inbox."
+value = "queued"
+
 [defect.usage]
 doc = "Usage of `defect`."
-value = "💡 anti-hall · defect: usage: defect.js <report|list|show|rule|archive|backfill|recurring|similar> [...flags]"
+value = "💡 anti-hall · defect: usage: defect.js <report|list|show|rule|archive|backfill|recurring|similar|dogfood> [...flags]"
 
 [defect.warn_identity]
 doc = "A project identity cut to its cap. Placeholders: label, n, cap."
@@ -1682,6 +1702,10 @@ value = "chunks"
 [defect.key_outcome]
 doc = "The record or result key `outcome`."
 value = "outcome"
+
+[defect.key_file]
+doc = "The result key `file`: the file a `defect dogfood` report went to."
+value = "file"
 
 [defect.key_fp]
 doc = "The record or result key `fp`."
