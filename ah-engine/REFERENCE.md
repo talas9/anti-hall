@@ -6622,6 +6622,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `chain_of_command.child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable the host sets only inside a child workspace; non-empty means this session is a child, which the guard never touches. |
 | `chain_of_command.edit_tools` | `Edit, Write, MultiEdit, NotebookEdit` |  |  | Tool names that edit a file by path (the path is in tool_input.file_path, or notebook_path for the notebook tool). |
+| `chain_of_command.exempt_rel` | `.anti-hall/` |  |  | Folders of the caller's OWN checkout (paths relative to its root, each ending in a slash) whose files never go through part 2: the Primary's own state (handovers, history, progress, tasks, the auto handover). A lane's own folders of the same name are not exempt. Counted as chain_of_command_passed{why=own_state}. |
 | `chain_of_command.flag_eq` | `=` |  |  | The character that joins a flag and its value in one word. |
 | `chain_of_command.flag_prefix` | `-` |  |  | The character every flag starts with. |
 | `chain_of_command.git_file` | `.git` |  |  | Name of a checkout's git entry (a file in a linked worktree, a directory otherwise). |
@@ -6631,7 +6632,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `chain_of_command.git_ref_prefix` | `ref: refs/heads/` |  |  | Prefix of the HEAD line that names a branch. |
 | `chain_of_command.guard_name` | `chain-of-command-guard` |  |  | The guard id this check answers to in skip.json and in messages. |
 | `chain_of_command.lead_silent_ms` | `900000` |  |  | A live lane whose oldest unread direct mail has waited this long (milliseconds) is taken as not answering: the Primary may edit in its checkout, and the pass is recorded. |
-| `chain_of_command.log_kind` | `chain_of_command_pass` |  |  | Kind of the engine log line written for an override or a pass for a silent or dead lead. |
+| `chain_of_command.log_kind` | `chain_of_command_pass` |  |  | Kind of the engine log line written for an override, a pass for a silent or dead lead, or an owner lift. |
 | `chain_of_command.mail_cmd` | `~/.anti-hall/ah-engine/bin/ah-engine mesh send --to {lead} "<the matter, with...` |  |  | The exact mail command the order shows for a lead. Placeholder: {lead} (the lead's workspace id). |
 | `chain_of_command.max_commands` | `64` |  |  | Most simple commands of one Bash call read for a workspace start; the rest are not read. |
 | `chain_of_command.min_ref_len` | `3` |  |  | Fewest digits a reference needs to count (a one or two digit number is too common to prove a shared job). |
@@ -6653,6 +6654,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `chain_of_command.summary` | `Refuses a new workspace for a matter that is part of a live lane's unfinished...` |  |  | One-line description of the chain-of-command-guard check in the generated reference. |
 | `chain_of_command.summary_ext` | `.json` |  |  | File extension of the Primary's mesh summary. |
 | `chain_of_command.sw_main` | `6 entries` |  |  | Switch guards.chainOfCommand (default on): refuse a spawn that belongs to a live lane's job and hold the Primary's edits inside a live lane's checkout. The owner's skip.json entry for guard_name also lifts it. |
+| `chain_of_command.sw_owner_lift` | `6 entries` |  |  | Switch guards.chainOfCommandOwnerLift (default on, T-388): when the Primary's CURRENT turn was started by the owner's own typed chat message (the owner-force consent record, still the latest turn of the session: no notice, agent mail, Orca agent turn, resume order, Stop or session start since), both parts let the action through, counted as chain_of_command_passed{why=owner} and logged. A subagent's call never inherits it, a child is never held at all, and an unknown turn is no lift (fail closed; no daemon, no lift). No environment override: a variable an agent sets cannot turn it on. |
 | `chain_of_command.text_max` | `20000` |  |  | Most characters of a brief or a working_on line read for references; longer text is cut. |
 | `chain_of_command.warn_sets` | `orca, worktree, create` |  |  | Word sets of workspace starts on a host with no done signal (Orca): shared files only warn, nothing is refused. |
 | `chain_of_command.why_branch` | `same branch {branch}` |  |  | The {why} when the branch is shared. Placeholder: {branch}. |
@@ -7106,6 +7108,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.require_prompt_mention` | `0` |  |  | Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window. |
 | `owner_force.session_env` | `CLAUDE_CODE_SESSION_ID` |  |  | The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). Only a variable known to equal the hook payload's session_id belongs here (Claude Code's, checked live 2026-12-05); Codex's thread variable is not listed until that is checked, since a mismatch would refuse the owner's own call. |
 | `owner_force.sw_main` | `5 entries` |  |  | Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on. |
+| `owner_force.turn_events` | `UserPromptSubmit, Stop, SessionStart` |  |  | The hook events that begin a new turn of their session, whoever sent them (a typed prompt, a notice, mail, an Orca agent turn, a resume order, a Stop that a hook may turn into a continuation, a session start). The latest one is the session's current turn: a typed owner prompt counts as the current turn (the chain-of-command owner lift) only until the next of these arrives. Owner force's own consent window is unaffected. |
 | `owner_force.value_flags` | `--plugin-root` |  |  | Engine flags that may stand in front of the verb and take the next word as their value (`ah-hook --plugin-root <dir> install`): engine-role-guard skips the flag AND its value when it picks the verb, so the value is never read as the verb. `--flag=value` is one word and needs no entry. |
 | `owner_force.verbs` | `*` |  |  | The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything). |
 | `owner_force.verbs_all` | `*` |  |  | The owner_force.verbs entry that means every verb. |
@@ -10472,7 +10475,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `521 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `522 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `26 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -18653,7 +18656,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `workspace_reuse_reply_allowed` | counter | calls |  | Sends to a done workspace that were let through because they answer a question it asked. |
 | `workspace_reuse_unknown` | counter | calls | why | Sends to a workspace target whose done state could not be told (the guard failed open), by why (no_summary, no_row, not_merged, no_head, head_moved, branch_moved, main_checkout, submodule_open, no_state). |
 | `chain_of_command_blocked` | counter | calls | part | Starts and edits the chain-of-command-guard held, by part (spawn = a start for a live lane's job, edit = a Primary edit inside a live lane's checkout, override_no_reason = an override without a reason). |
-| `chain_of_command_passed` | counter | calls | why | Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone). |
+| `chain_of_command_passed` | counter | calls | why | Starts and edits let through only by a recorded way, by why (override = an override with a reason, lead_silent = the lead's direct mail stays unread, lead_dead = the lead's session is gone, own_state = an edit under chain_of_command.exempt_rel of the caller's own checkout, owner = the Primary's current turn is the owner's typed message, chain_of_command.sw_owner_lift). |
 | `chain_of_command_unknown` | counter | calls | why | Calls where the live lanes could not be told (the guard failed open), by why (no_summary, no_brief). |
 | `devswarm_parent_gate_count_mismatch` | counter | counts |  | Parent-gate mailbox counts where the old projection (messageCount - own cursor) was higher than the shared peek-primary count; the shared count was used (GH #384); also a child count the gate walk read above the shared count (defect 91ab5e1317e2). |
 | `devswarm_parent_gate_fired` | counter | blocks | kind | Stop blocks the DevSwarm parent gate answered, by kind (block, escalation). |

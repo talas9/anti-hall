@@ -46,7 +46,12 @@ fn run(fx: &Fx, tool: &str, input: Value, env: &[(&str, &str)]) -> String {
     let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
     pairs.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let p = json!({"tool_name": tool, "tool_input": input, "cwd": fx.repo, "session_id": "s1", "hook_event_name": "PreToolUse"});
-    format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)))
+    let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
+    // a long order is cut on the block line and saved whole in the details file under the scratch home: read it with the verdict
+    let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h);
+    let saved = std::fs::read_to_string(&details).unwrap_or_default();
+    std::fs::remove_file(&details).ok();
+    format!("{v}\n{saved}")
 }
 
 fn spawn(fx: &Fx, cmd: &str) -> String {
@@ -129,5 +134,94 @@ fn an_anti_hall_report_is_never_held_by_a_live_lane() {
         let v = run(&fx, tool, json!({"file_path": inbox, "content": "{}"}), &[]);
         assert!(!refused(&v) && !v.contains("live lane"), "{tool}: {v}");
     }
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+/// T-388 B (field report): the Primary's own mesh partitions (every row on its own checkout, e.g. the app's builder row next to its
+/// `primary-…` row) and its own session's row are never a lane, for edits and for starts; a real lane is still held.
+#[test]
+fn the_primarys_own_checkout_and_session_rows_are_never_a_lane() {
+    let fx = fixture("self");
+    let lane_file = format!("{}/ws-1/src/a.rs", fx.h);
+    std::fs::create_dir_all(format!("{}/ws-2", fx.h)).unwrap();
+    let mut s = lane(&fx, "work", json!({}));
+    s["workspaces"]["76cf862f-4dbd-4a14-904b-b84c8e255743"] =
+        json!({"id": "76cf862f-4dbd-4a14-904b-b84c8e255743", "worktreePath": fx.repo, "gates": {}, "working_on": "PR #7777"});
+    s["workspaces"]["primary-63f9261d"] = json!({"id": "primary-63f9261d", "worktreePath": format!("{}/", fx.repo), "gates": {}});
+    s["workspaces"]["SELFSESSION"] = json!({"id": "SELFSESSION", "worktreePath": format!("{}/ws-2", fx.h), "sessionId": "s1", "gates": {}});
+    write_summary(&fx, &s);
+    let own = format!("{}/HANDOVER.md", fx.repo);
+    let v = run(&fx, "Write", json!({"file_path": own}), &[]);
+    assert!(!v.contains("live lane"), "the Primary's own checkout was taken for a lane: {v}");
+    let v = run(&fx, "Edit", json!({"file_path": format!("{}/ws-2/x.rs", fx.h)}), &[]);
+    assert!(!v.contains("live lane"), "the caller's own session row was taken for a lane: {v}");
+    let v = run(&fx, "Edit", json!({"file_path": lane_file}), &[]);
+    assert!(v.contains("live lane") && v.contains("LEAD1"), "a real lane is no longer held: {v}");
+    assert!(!refused(&spawn(&fx, "ah-engine mesh spawn x -p \"PR #7777\"")), "a start was refused against the Primary's own row");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+/// T-388 C: an edit under the caller's own checkout's `.anti-hall/` (handovers, history, progress, tasks) never goes through the
+/// guard, even when a live lane's checkout encloses it; the rest of that lane and a lane's own `.anti-hall/` are still held.
+#[test]
+fn the_primarys_own_anti_hall_state_is_never_held() {
+    let fx = fixture("state");
+    let mut s = json!({"workspaces": {}});
+    s["workspaces"]["OUTER"] = json!({"id": "OUTER", "worktreePath": fx.h, "gates": {}});
+    s["workspaces"]["LEAD1"] = json!({"id": "LEAD1", "worktreePath": format!("{}/ws-1", fx.h), "gates": {}});
+    write_summary(&fx, &s);
+    let held = |v: &str| v.contains("live lane");
+    for f in [".anti-hall/handovers/2026-12-16/x/HANDOVER.md", ".anti-hall/history/INDEX.md", ".anti-hall/progress/a.md"] {
+        let v = run(&fx, "Write", json!({"file_path": format!("{}/{f}", fx.repo)}), &[]);
+        assert!(!held(&v), "{f}: {v}");
+    }
+    let patch = "*** Begin Patch\n*** Update File: .anti-hall/tasks/t.md\n*** End Patch";
+    assert!(!held(&run(&fx, "apply_patch", json!({"command": patch}), &[])), "a relative patch of own state was held");
+    assert!(held(&run(&fx, "Edit", json!({"file_path": format!("{}/src/a.rs", fx.repo)}), &[])), "outside .anti-hall is still a lane's");
+    assert!(held(&run(&fx, "Edit", json!({"file_path": format!("{}/ws-1/.anti-hall/x.md", fx.h)}), &[])), "a lane's own state was exempt");
+    let mixed = "*** Begin Patch\n*** Update File: .anti-hall/a.md\n*** Update File: src/b.rs\n*** End Patch";
+    assert!(held(&run(&fx, "apply_patch", json!({"command": mixed}), &[])), "an exempt path let a held one through");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+/// T-388 A: when the Primary's CURRENT turn is the owner's own typed message (the owner-force consent record, still the session's
+/// latest turn), both parts let the action through. Any later turn, a subagent's call, no marked turn, or the switch off: held.
+#[test]
+fn the_owners_own_turn_lifts_both_parts_and_nothing_else_does() {
+    use ah_engine::ownerforce;
+    let fx = fixture("owner");
+    write_summary(&fx, &lane(&fx, "fixing review comments of PR #1450", json!({})));
+    ownerforce::arm(None);
+    ownerforce::set_anchor_override(Some((6161, 99)));
+    ownerforce::set_nested_override(Some(false));
+    let sid = format!("coc-owner-{}", std::process::id());
+    let call = |tool: &str, input: Value, extra: Value, env: &[(&str, &str)]| {
+        let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
+        pairs.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let mut p = json!({"tool_name": tool, "tool_input": input, "cwd": fx.repo, "session_id": sid, "hook_event_name": "PreToolUse"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
+        std::fs::remove_file(format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h)).ok();
+        v.contains("Block(")
+    };
+    let edit = |extra: Value, env: &[(&str, &str)]| call("Edit", json!({"file_path": format!("{}/ws-1/src/a.rs", fx.h)}), extra, env);
+    let start = || call("Bash", json!({"command": "ah-engine mesh spawn x -p \"also PR #1450\""}), json!({}), &[]);
+    ownerforce::record_prompt(&sid, "fix it in that lane yourself");
+    assert!(edit(json!({}), &[]) && start(), "a prompt with no marked turn lifted the guard");
+    ownerforce::note_turn(&sid);
+    ownerforce::record_prompt(&sid, "fix it in that lane yourself");
+    assert!(!edit(json!({}), &[]), "the owner's own turn did not lift the edit hold");
+    assert!(!start(), "the owner's own turn did not lift the start refusal");
+    assert!(edit(json!({"agent_id": "a1", "agent_type": "general-purpose"}), &[]), "a subagent inherited the owner's lift");
+    std::fs::write(format!("{}/.anti-hall/settings.json", fx.h), r#"{"guards":{"chainOfCommandOwnerLift":false}}"#).unwrap();
+    assert!(edit(json!({}), &[]), "the switch off still lifted the hold");
+    std::fs::remove_file(format!("{}/.anti-hall/settings.json", fx.h)).unwrap();
+    assert!(!edit(json!({}), &[]), "the switch back on");
+    ownerforce::note_turn(&sid); // any later turn (mail, a notice, a resume, a Stop): no longer the owner's
+    assert!(edit(json!({}), &[]) && start(), "a later turn kept the owner's lift");
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
     std::fs::remove_dir_all(&fx.h).ok();
 }
