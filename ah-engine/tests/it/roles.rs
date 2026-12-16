@@ -641,6 +641,33 @@ fn the_guard_reads_quoted_text_as_text_and_a_quoted_script_as_a_call() {
     }
 }
 
+/// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": a report quotes the guard message it is about,
+/// which often names an owner-level engine verb. That quote is the value of a defect text flag (roles.text_flags `ah-engine`), so it is
+/// text, not a second call; the outer report call is still judged on its own, and a chained call, a pipe or another verb's text are not exempt.
+#[test]
+fn a_report_that_quotes_an_owner_verb_is_text_not_a_call() {
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    for cmd in [
+        "ah-engine defect dogfood --check engine-role-guard --text 'defect is an owner-level verb; ran: ah-engine defect rule fp --status fixed'",
+        "ah-engine defect dogfood --check x --text \"quoted: ah-engine restore snap\" --context 'a heredoc held ah-engine stop'",
+        "ah-engine defect report --sym 'ah-engine devswarm archive refused' --repro 'run ah-engine devswarm archive --id 1'",
+    ] {
+        let (code, out) = guard(cmd, sub.clone(), &[]);
+        assert_eq!(code, 0, "{cmd}: {out}");
+    }
+    for cmd in [
+        "ah-engine defect rule fp --status fixed --text 'x'",
+        "ah-engine defect dogfood --text 'x'; ah-engine stop",
+        "ah-engine defect dogfood --text 'x' && ah-engine restore snap",
+        "ah-engine defect dogfood --text 'ah-engine restore snap' | sh",
+        "ah-engine defect dogfood --check 'ah-engine restore snap'",
+        "ah-engine defect dogfood --text \"$(ah-engine restore snap)\"",
+        "ah-engine stop --text 'ah-engine restore snap'",
+    ] {
+        assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
+    }
+}
+
 /// The shared scanner reads a comment as text: a quote, `((` or `<<` in one opens nothing, so a later owner verb is still seen; and an
 /// escaped space before a `#` keeps it a word, not a comment.
 #[test]
