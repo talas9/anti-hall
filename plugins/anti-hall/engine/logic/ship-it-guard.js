@@ -13,6 +13,8 @@ function isNonCode(fp) {
 
 function isHardRisk(fp) {
   var norm = fp.split('\\').join('/');
+  var base = ah.path.basename(norm);
+  if (ah.re.test(ah.cfg('ship_it.auth_file'), 'i', base) && !ah.re.test(ah.cfg('ship_it.design_tokens'), 'i', base)) return true;
   return ah.cfg('ship_it.hard_risk').some(function (src) { return ah.re.test(src, 'i', norm) || ah.re.test(src, 'i', fp); });
 }
 

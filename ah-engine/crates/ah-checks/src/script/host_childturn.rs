@@ -227,6 +227,7 @@ pub fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
     };
     desc.set("id", common::s(&id));
     desc.set(defaults::text("mesh_write.field_worktree_path"), common::s(&top));
+    pull::register_mailbox(inv, &id, &mut desc, Some(session));
     desc.set(defaults::text("mesh_write.field_session_id"), common::s(session));
     let repo_id = inv.env.get(defaults::text("devswarm_prompt.repo_env")).filter(|r| !r.is_empty());
     desc.set("repoId", repo_id.map_or(OVal::Null, |r| common::s(r)));

@@ -372,6 +372,7 @@ fn build_descriptor(inv: &Inv, id: &str, f: &RegFlags, existing: Option<&OVal>) 
         // path.resolve of a non-empty string; an empty value stays as it is
         base.set("worktreePath", s_val(&if w.is_empty() { String::new() } else { ident::resolve(&inv.cwd, w) }));
     }
+    crate::meshw::pull::register_mailbox(inv, id, &mut base, filled(&f.session));
     if let Some(x) = &f.session {
         base.set("sessionId", s_val(x));
     }
@@ -380,12 +381,6 @@ fn build_descriptor(inv: &Inv, id: &str, f: &RegFlags, existing: Option<&OVal>) 
     }
     if let Some(x) = &f.cursor {
         base.set("cursorPath", s_val(x));
-    }
-    // an Orca registration records the caller's mailbox handle, once: an already recorded handle is never replaced
-    if let Some(handle) = crate::meshw::pull::env_mailbox(inv)
-        && matches!(base.get(defaults::text("mesh_write.field_mailbox_handle")), None | Some(OVal::Null))
-    {
-        base.set(defaults::text("mesh_write.field_mailbox_handle"), s_val(&handle));
     }
     if !f.nudge.is_empty() {
         base.set("nudgeCommand", OVal::Arr(f.nudge.iter().map(|x| s_val(x)).collect()));
@@ -779,6 +774,11 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
         (ensured, rewrite, defaults::text("devswarm_cli.action_exists"), false)
     } else {
         let mut desc = build_descriptor(inv, id, f, existing.as_ref());
+        // Primary ticks count directly, without the child pull that backfills an inbox.
+        let inbox = defaults::text("mesh_write.field_inbox_path");
+        if primary.is_some() && nonempty_str(desc.get(inbox)).is_none() {
+            desc.set(inbox, s_val(&crate::meshw::pull::inbox_default(&inv.home, id)));
+        }
         let mut missing: Vec<&str> = Vec::new();
         if !desc.get("worktreePath").is_some_and(OVal::truthy) {
             missing.push(defaults::text("devswarm_cli.msg_reg_missing_worktree"));
@@ -1061,8 +1061,8 @@ pub fn register_primary(inv: &Inv, a: &Args) -> R<Answer> {
     put(&mut reg, "devswarm_cli.flag_worktree", worktree.clone());
     put(&mut reg, "devswarm_cli.flag_session", session);
     put(&mut reg, "devswarm_cli.flag_reg_cursor", cursor);
-    if let Some(inbox) = &f.inbox {
-        put(&mut reg, "devswarm_cli.flag_reg_inbox", inbox.clone());
+    if let Some(inbox) = filled(&f.inbox) {
+        put(&mut reg, "devswarm_cli.flag_reg_inbox", inbox.to_string());
     }
     register_core(inv, &reg, false, Some(&worktree), Some(lock))
 }
@@ -1702,7 +1702,7 @@ mod tests {
         assert_ne!(json(&a).get("reason"), Some(&s(defaults::text("devswarm_cli.reason_role_unresolved"))), "DevSwarm is not held by the unresolved-role gate");
     }
 
-    /// An Orca registration records the caller's mailbox handle once; an already recorded handle is kept; a DevSwarm registration
+    /// An Orca registration records the caller's mailbox handle once; the same session keeps its handle; a DevSwarm registration
     /// writes no such field (its descriptors are unchanged).
     #[test]
     fn register_records_the_orca_mailbox_handle_once_and_devswarm_descriptors_gain_no_field() {
@@ -1720,10 +1720,33 @@ mod tests {
         let mut other = inv(&home);
         other.env.insert("ORCA_TERMINAL_HANDLE".into(), "term-2".into());
         let kept = build_descriptor(&other, "w-1", &flags, Some(&built));
-        assert_eq!(kept.get(field), Some(&s("term-1")), "a recorded handle is never replaced");
+        assert_eq!(kept.get(field), Some(&s("term-1")), "the same session keeps its binding");
         let mut ds = inv(&home);
         ds.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
         assert!(build_descriptor(&ds, "w-1", &flags, None).get(field).is_none(), "DevSwarm descriptors are byte-identical");
+    }
+
+    #[test]
+    fn par1213_orca_replacement_lead_can_pull_only_its_own_workspace() {
+        if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
+            return;
+        }
+        let home = scratch("orca-replacement");
+        let mut lead = inv(&home);
+        lead.cwd = home.display().to_string();
+        lead.env.insert("ORCA_AGENT_SESSION_ID".into(), "chat-new".into());
+        let raw = format!("repo::{}", std::fs::canonicalize(&home).unwrap().display());
+        let id = crate::harness::load::sha256_hex(raw.as_bytes());
+        let old = OVal::parse(r#"{"sessionId":"f6922c6f","mailboxHandle":"chat-old"}"#).unwrap();
+        let flags = reg_flags(&argv(&["register", &id, "--session", "840d700b"]));
+        let mismatch = crate::meshw::pull::mailbox_mismatch;
+        assert!(mismatch(&lead, &id, &old).is_some());
+        let registered = build_descriptor(&lead, &id, &flags, Some(&old));
+        assert!(mismatch(&lead, &id, &registered).is_none());
+        let foreign = build_descriptor(&lead, "other", &flags, Some(&old));
+        assert!(mismatch(&lead, "other", &foreign).is_some());
+        lead.env.insert("ORCA_AGENT_SESSION_ID".into(), "chat-old".into());
+        assert!(mismatch(&lead, &id, &registered).is_some());
     }
 
     // ---- migrate-owner-keys: the shapes that used to be Node's ----

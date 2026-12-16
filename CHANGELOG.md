@@ -18,6 +18,18 @@ Ships engine 0.3.60.
 - Main sessions are told when and how to use a Code Mode worker: one line in the orchestration text (session start, after compaction and at the first spawn; never for child workspaces or subagents; keys `verify_first_orch.cm_line` and `cm_line_short`, empty turns it off) and a section "Code Mode workers" in the orchestration skill, Claude and Codex copies. It names the use (large mechanical sweeps), the non-use (small jobs, judgement, reviews, browser work), the steps from the task file to merge and close, and what to do when the spawn is refused. The measured gain is third-party only (17 to 37 % fewer input tokens, no speed gain); no figure of our own yet. To keep the text size close to what it was, three of the other orchestration lines were shortened.
 - After handover, automatic clear waits for background work to stop and checks the worker's Claude profile and live, empty prompt. It continues only in a new session and notifies the parent if rotation fails.
 
+### Defect fixes (#1060)
+
+- Cap parent inbox warnings at the live reader count for each child and folded mailbox when available.
+
+- Supply a missing Primary inbox path at registration so scheduled ticks can read it, retaining custom paths.
+
+- Accept a successful empty Orca inbox as zero unread and identify the serving host when the native probe fails.
+
+- Exclude Python test files and brand colour maps from credential filename checks while keeping authentication paths protected.
+
+- Refresh the Orca mailbox when a replacement lead registers in its own workspace.
+
 ### Workspace closing, no reuse, agent mail
 
 - Orca Codex leads check each helper’s own turn before clearing, accept handover writes at the hard stop and notify the Primary if a stalled clear needs compaction. Prolonged helper waits trigger one order to the Orca lead or, for a single verified `codex exec` process, its launching session. Shared app-server sessions have no verified launcher. Doctor reports spawn checks without fresh Codex usage (#1165).

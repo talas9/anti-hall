@@ -1318,7 +1318,13 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
 #[test]
 fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     use std::os::unix::fs::PermissionsExt;
-    for (mode, fallback, verdict) in [("unread", false, "unread"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")] {
+    for (mode, fallback, verdict) in [
+        ("unread", false, "unread"),
+        ("empty", false, "none"),
+        ("chat", false, "unknown"),
+        ("read", true, "none"),
+        ("failed", true, "none"),
+    ] {
         let w = World::new(&format!("orca-inbox-{mode}"));
         w.fixture("spawn.harness = function () { return {child:true, identity:{}}; }; ah.harness.workspaceId = function () { return 'child'; };");
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
@@ -1332,11 +1338,14 @@ echo "$*" >> '{}'
 case "$*" in
   'orchestration inbox --terminal terminal --json')
     case '{}' in
+      empty) echo '{{"ok":true,"result":{{"messages":[]}}}}';;
       unread) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
       read) echo '{{"ok":true,"result":{{"messages":[{{"handled":true}}]}}}}';;
       *) exit 1;;
     esac;;
-  'orchestration check --peek --terminal terminal --json') echo '{{"ok":true,"result":{{"messages":[]}}}}';;
+  'orchestration check --peek --terminal terminal --json')
+    [ '{mode}' = empty ] && exit 1
+    echo '{{"ok":true,"result":{{"messages":[]}}}}';;
   *) exit 2;;
 esac
 "#,
@@ -1355,5 +1364,9 @@ esac
         }
         assert_eq!(std::fs::read_to_string(log).unwrap_or_default().lines().collect::<Vec<_>>(), expected, "{mode}: {out}");
         assert_eq!(native_verdict(&w, &out), verdict, "{mode}: {out}");
+        if mode == "chat" {
+            let details = std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap();
+            assert!(details.contains("orca") && !details.contains("hivecontrol"), "{details}");
+        }
     }
 }

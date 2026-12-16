@@ -241,13 +241,36 @@ fn parse_count(raw: &str) -> f64 {
 
 /// The mailbox handle an Orca caller's environment names (the first declared mailbox identity), `None` for any other harness.
 pub(crate) fn env_mailbox(inv: &Inv) -> Option<String> {
+    mailbox_for(inv, None)
+}
+
+fn mailbox_for(inv: &Inv, workspace: Option<&str>) -> Option<String> {
     let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
     let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
+    if workspace.is_some() && caller.workspace_id() != workspace {
+        return None;
+    }
     harness.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&caller, field)).map(str::to_string)
 }
 
+/// Change an existing binding only on a session transition in the caller's resolved workspace.
+/// Pull itself must never grant a caller a new binding.
+pub fn register_mailbox(inv: &Inv, id: &str, desc: &mut OVal, session: Option<&str>) {
+    let key = defaults::text("mesh_write.field_mailbox_handle");
+    let bound = !matches!(desc.get(key), None | Some(OVal::Null));
+    if bound {
+        let Some(next) = session.filter(|s| !s.is_empty()) else { return };
+        if field_str(desc, defaults::text("mesh_write.field_session_id")).as_deref() == Some(next) {
+            return;
+        }
+    }
+    if let Some(handle) = mailbox_for(inv, bound.then_some(id)) {
+        desc.set(key, s(&handle));
+    }
+}
+
 /// Refuse an Orca pull unless a caller mailbox or its resolved workspace matches the registered handle.
-fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
+pub(super) fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
     let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
     if let Some(recorded) = field_str(ensured, defaults::text("mesh_write.field_mailbox_handle")).filter(|r| !r.trim().is_empty()) {
         let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
