@@ -6339,6 +6339,29 @@ mod inline_rule_counters {
             crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
         }
     }
+
+    /// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": an anti-hall report is no file-changing step, so a
+    /// full main-thread window never stops it (locks in today's behaviour).
+    #[test]
+    fn an_anti_hall_report_passes_a_full_window() {
+        let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let at = defaults::raw("coordinator_work.block_setting").get("default").and_then(|v| v.as_integer()).unwrap() as usize;
+        for (i, c) in [
+            "ah-engine defect dogfood --check coordinator-work-guard --text 'held my report; fact: reports are always allowed'",
+            "~/.anti-hall/ah-engine/bin/ah-engine defect report --sym 'x' --repro 'y'",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let h = home(&format!("cw-dogfood-{i}"));
+            let proj = project(&h);
+            seed_window(&h, "sw", at);
+            drained();
+            let v = run_forced("coordinator-work-guard", &bash(&proj, "sw", c), &env_of(&h, false));
+            assert_eq!(v, Some(Some(Verdict::Allow)), "{c}: a report passes a full window, got {v:?}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
 }
 
 // ---- task-guard R-idle (guards.idleRule): its counters ----
