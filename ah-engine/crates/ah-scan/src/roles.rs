@@ -454,7 +454,8 @@ pub fn standing_check(verb: &str, args: &[String], env: &RequestEnv, h: &Request
     if !owner_level(&r, args) || !standing_form(verb, args, env) {
         return Err(None);
     }
-    let why = |key: &str| Err(Some(defaults::text(key).to_string()));
+    // the reason texts are newer than the gate: an older installed plugin lacks them, and the refusal then says nothing extra
+    let why = |key: &str| Err(defaults::text_if_shipped(key).map(str::to_string));
     if worker {
         return why("roles.standing_reason_worker");
     }
@@ -473,7 +474,8 @@ pub fn standing_check(verb: &str, args: &[String], env: &RequestEnv, h: &Request
             return Ok(());
         }
         return match crate::primproof::last_ask() {
-            Some(Some(reply)) => Err(Some(defaults::render("roles.standing_reason_proof_refused", &[("reason", &crate::primproof::refusal_label(&reply))]))),
+            Some(Some(reply)) => Err(defaults::text_if_shipped("roles.standing_reason_proof_refused")
+                .map(|t| defaults::fill(t, &[("reason", &crate::primproof::refusal_label(&reply))]))),
             Some(None) => why("roles.standing_reason_no_daemon"),
             None => why("roles.standing_reason_unresolved"),
         };
@@ -734,9 +736,16 @@ fn gate_on(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> boo
 fn say_not_lifted(verb: &str, unlifted: Option<String>, verdict: Result<(), (i32, String)>) -> Result<(), (i32, String)> {
     match (verdict, unlifted) {
         (Err((code, msg)), Some(reason)) => {
-            let detail = defaults::render("roles.standing_log_msg", &[("verb", &verb), ("reason", &reason)]);
-            crate::health::log_event(defaults::text("roles.standing_log_kind"), defaults::text("roles.standing_log_code"), &detail);
-            Err((code, format!("{msg} {}", defaults::render("roles.msg_standing_not_lifted", &[("reason", &reason)]))))
+            // each text is newer than the gate: an older installed plugin lacks it, and that part is then left out
+            if let (Some(msg_t), Some(kind), Some(code_t)) = (
+                defaults::text_if_shipped("roles.standing_log_msg"),
+                defaults::text_if_shipped("roles.standing_log_kind"),
+                defaults::text_if_shipped("roles.standing_log_code"),
+            ) {
+                crate::health::log_event(kind, code_t, &defaults::fill(msg_t, &[("verb", &verb), ("reason", &reason)]));
+            }
+            let said = defaults::text_if_shipped("roles.msg_standing_not_lifted").map(|t| defaults::fill(t, &[("reason", &reason)]));
+            Err((code, said.map_or(msg.clone(), |s| format!("{msg} {s}"))))
         }
         (other, _) => other,
     }

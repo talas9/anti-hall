@@ -133,6 +133,7 @@ mod reword_nudges;
 mod rules_reach_agent;
 mod schedule;
 mod session_e2e;
+mod standing_older_plugin;
 mod settings_descriptors;
 mod settings_overflow;
 mod shared_tree_bare_e2e;
