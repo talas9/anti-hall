@@ -4455,7 +4455,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-primary_proof.toml	4934	180f5e8759ad0b94c368b0e136b58401120d41c18e8ddfb1aa039a29da83e25e
+primary_proof.toml	5264	5a0bb9ee912d002c55de2659068c1f0f1185cf9d88e8b8a39af931bbcb8e56ca
 # Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
 # session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
 # Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
@@ -4503,6 +4503,10 @@ value = "proven"
 [primary_proof.reply_no]
 doc = "The daemon's answer when the proof failed or could not run (fail closed)."
 value = "refused"
+
+[primary_proof.reply_reason_sep]
+doc = "Between the daemon's refusing answer (primary_proof.reply_no) and the refusal's reason label (the label primary_proof_refused counts: root_unknown, not_live, bound_elsewhere, not_installed_root, ...), so a caller can say why the proof failed. The proving answer carries none."
+value = ":"
 
 [primary_proof.log_kind]
 doc = "Engine log kind of a Primary binding change."

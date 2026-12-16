@@ -36,6 +36,50 @@ value = { section = "context", key = "standingOwnerForms", env = "", option = ""
 doc = "Per engine verb: the owner-level form the Primary agent may run on the owner's standing yes (roles.sw_standing). `require`: arguments the call must carry; `refuse`: arguments that take it out of the form (`--flag` or `--flag=value`). The caller must be the Primary: under an active lineage proof the daemon's process proof of the CALLING session (its own checkout, whatever directory the call runs in: a scratch clone the role lookup cannot place still proves), else a resolved Primary (`require_resolved_lookup`). A child, a subagent (the PreToolUse guard), a Code Mode worker and a declared narrower role stay refused. Such a call counts as an owner call for the install record, which it may only move onto the host's live hook root: without that the deploy would leave the record stale and the next gate would fail closed. `update --from-local` is the local install routine (pre-check, rollback copy, install, validation, automatic rollback on failure); the overrides of its safety refusals (--force, --allow-downgrade, --allow-entry-leftovers), the rollback and the updater's hand-off flags stay owner-only. Read from the installed plugin only: an older plugin without this key grants nothing."
 value = { update = { require = ["--from-local"], refuse = ["--rollback", "--force", "--allow-downgrade", "--allow-entry-leftovers", "--handoff", "--lock-held", "--auto"] } }
 
+[roles.msg_standing_not_lifted]
+doc = "Appended to the refusal of a standing-form call (roles.standing_forms) by an agent that the owner's standing yes did not lift; {reason} is the first failing check (roles.standing_reason_*). The same reason is written to the engine log (roles.standing_log_kind)."
+value = "The standing yes did not apply: {reason}."
+
+[roles.standing_reason_worker]
+doc = "Standing yes not lifted: the caller is a Code Mode worker."
+value = "worker"
+
+[roles.standing_reason_child]
+doc = "Standing yes not lifted: the caller is a resolved child or a workspace child."
+value = "child"
+
+[roles.standing_reason_declared_role]
+doc = "Standing yes not lifted: the caller declares a role narrower than the owner roles (roles.declared_env)."
+value = "declared_role"
+
+[roles.standing_reason_proof_refused]
+doc = "Standing yes not lifted: the daemon's Primary proof refused. {reason} is the daemon's own label (the one its primary_proof_refused counter carries: root_unknown, not_live, session_shared, bound_elsewhere, not_installed_root, ...)."
+value = "proof_refused:{reason}"
+
+[roles.standing_reason_no_label]
+doc = "The {reason} of roles.standing_reason_proof_refused when an older daemon refused without naming one."
+value = "unspecified"
+
+[roles.standing_reason_no_daemon]
+doc = "Standing yes not lifted: no daemon answered the Primary proof ask."
+value = "no_daemon"
+
+[roles.standing_reason_unresolved]
+doc = "Standing yes not lifted: the caller is not resolved as the Primary (no harness name for the proof, or, without an active proof, the role lookup did not resolve the Primary)."
+value = "unresolved"
+
+[roles.standing_log_kind]
+doc = "Engine log kind of a standing-form call the owner's standing yes did not lift. Read with `grep standing_not_lifted` on the engine log (state directory, files.log)."
+value = "roles"
+
+[roles.standing_log_code]
+doc = "Engine log code of that refusal."
+value = "standing_not_lifted"
+
+[roles.standing_log_msg]
+doc = "Engine log detail of that refusal: the verb and the reason (roles.standing_reason_*)."
+value = "verb={verb} reason={reason}"
+
 [roles.event_standing]
 doc = "Counter event: an owner-level call ran on the owner's standing yes (roles.standing_forms), by verb."
 value = "role_standing_grant"

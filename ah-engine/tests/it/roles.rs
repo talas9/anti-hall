@@ -2448,3 +2448,39 @@ fn the_standing_yes_lifts_only_the_local_install_routine_of_the_primary() {
     // every other owner verb keeps the lock
     assert!(!roles::standing_lift("restore", &deploy, &e, &h, true, false, &|| true), "another owner verb");
 }
+
+/// The refusal of a standing form says why the owner's standing yes did not apply: the first failing check, and the daemon's own label
+/// when its Primary proof refused.
+#[test]
+fn a_standing_form_not_lifted_reports_the_first_failing_reason() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/nonexistent-standing-home")]);
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = Some("orca".to_string());
+    h.owner_agent_lock = true;
+    h.require_resolved_lookup = true;
+    h.proof_active = true;
+    let deploy = args(&["--from-local", "/w/clone", "--check"]);
+    let why = |a: &[String], h: &ah_engine::harness::detect::RequestHarness, worker: bool, proven: bool| roles::standing_check("update", a, &e, h, true, worker, &|| proven).err().flatten();
+    // the daemon refused with its label (the reply a refusing daemon sends)
+    ah_engine::primproof::note_ask(Some("refused:root_unknown"));
+    assert_eq!(why(&deploy, &h, false, false).as_deref(), Some("proof_refused:root_unknown"));
+    ah_engine::primproof::note_ask(Some("refused"));
+    assert_eq!(why(&deploy, &h, false, false).as_deref(), Some("proof_refused:unspecified"), "an older daemon names none");
+    ah_engine::primproof::note_ask(None);
+    assert_eq!(why(&deploy, &h, false, false).as_deref(), Some("no_daemon"));
+    assert_eq!(why(&deploy, &h, true, true).as_deref(), Some("worker"), "the first failing check wins");
+    let mut child = h.clone();
+    child.is_child = true;
+    assert_eq!(why(&deploy, &child, false, true).as_deref(), Some("child"));
+    let mut lookup = h.clone();
+    lookup.proof_active = false;
+    lookup.role_unresolved = true;
+    assert_eq!(why(&deploy, &lookup, false, true).as_deref(), Some("unresolved"));
+    assert_eq!(why(&args(&["--yes"]), &h, false, false), None, "not a standing form: nothing to explain");
+    assert!(why(&deploy, &h, false, true).is_none() && roles::standing_check("update", &deploy, &e, &h, true, false, &|| true).is_ok(), "lifted: no reason");
+    // the refusal text and the engine log line carry it
+    let msg = ah_engine::defaults::render("roles.msg_standing_not_lifted", &[("reason", &"proof_refused:root_unknown")]);
+    assert_eq!(msg, "The standing yes did not apply: proof_refused:root_unknown.");
+}

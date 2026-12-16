@@ -143,8 +143,9 @@ pub fn answer_with(
 }
 
 /// The daemon's answer to [`ctl_request`]'s body for the socket peer `peer` (its pid and its start time when the request was
-/// accepted): `primary_proof.reply_ok` or `primary_proof.reply_no`.
-pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
+/// accepted): `primary_proof.reply_ok`, or `primary_proof.reply_no` followed by `primary_proof.reply_reason_sep` and the refusal's
+/// metric label (the one `primary_proof_refused` counts), so the caller can say why.
+pub fn ctl_answer(body: &str, peer: Option<Generation>) -> String {
     let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
     let harness = v.get("harness").and_then(serde_json::Value::as_str).unwrap_or_default();
     // a request naming a workspace proves the caller is that workspace's agent; one with a non-string value proves nothing
@@ -154,7 +155,7 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
     // choose the proof. No install record, or another root: refused
     if !crate::roles::daemon_on_installed_root() {
         crate::metrics::bump("primary_proof_refused", &[("reason", "not_installed_root")]);
-        return defaults::text("primary_proof.reply_no");
+        return refusal("not_installed_root");
     }
     // the running plugin's registry IS the installed plugin's here (the same root, so the same cached registry)
     let reg = ah_harness::harness::load::current_readonly();
@@ -185,12 +186,44 @@ pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
                     defaults::render("primary_proof.msg_log", &[("harness", &harness), ("session", &proof.session.as_str()), ("pid", &pid), ("start", &start)]);
                 crate::health::log_event(defaults::text("primary_proof.log_kind"), defaults::text(code), &detail);
             }
-            defaults::text("primary_proof.reply_ok")
+            defaults::text("primary_proof.reply_ok").to_string()
         }
         Err(why) => {
             crate::metrics::bump("primary_proof_refused", &[("reason", why.label())]);
-            defaults::text("primary_proof.reply_no")
+            refusal(why.label())
         }
+    }
+}
+
+/// The refusing reply: `primary_proof.reply_no`, the separator and the reason label.
+fn refusal(label: &str) -> String {
+    format!("{}{}{label}", defaults::text("primary_proof.reply_no"), defaults::text("primary_proof.reply_reason_sep"))
+}
+
+thread_local! {
+    /// What this process's last ask of the daemon got (set by the command line's proof closure): outer `None` = never asked,
+    /// `Some(None)` = no daemon answered, `Some(Some(reply))` = the daemon's reply.
+    static LAST_ASK: std::cell::RefCell<Option<Option<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Notes the daemon's reply to this thread's proof ask (`None`: no daemon answered), for [`last_ask`].
+pub fn note_ask(reply: Option<&str>) {
+    LAST_ASK.with(|c| *c.borrow_mut() = Some(reply.map(|r| r.trim().to_string())));
+}
+
+/// The note of [`note_ask`]: `None` when no ask was made.
+pub fn last_ask() -> Option<Option<String>> {
+    LAST_ASK.with(|c| c.borrow().clone())
+}
+
+/// Why a daemon reply to a proof ask is not a proof: the label after `primary_proof.reply_no` + `primary_proof.reply_reason_sep`
+/// (`roles.standing_reason_no_label` when the reply names none), or the whole reply when it is something else.
+pub fn refusal_label(reply: &str) -> String {
+    let (no, sep) = (defaults::text("primary_proof.reply_no"), defaults::text("primary_proof.reply_reason_sep"));
+    match reply.strip_prefix(no) {
+        Some("") => defaults::text("roles.standing_reason_no_label").to_string(),
+        Some(rest) => rest.strip_prefix(sep).unwrap_or(rest).to_string(),
+        None => reply.to_string(),
     }
 }
 
