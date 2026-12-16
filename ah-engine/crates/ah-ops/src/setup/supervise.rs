@@ -97,8 +97,9 @@ fn ask_manager(m: Manager, limit: std::time::Duration) -> bool {
     ran
 }
 
-/// Whether the engine unit is installed for `home` (its file is on disk) and the service manager may be driven for it (a supported
-/// manager, not a test or temporary home, no `nospawn`). The install routine then starts the daemon it validates through the unit
+/// Whether the engine unit is installed for `home` (its file is on disk), loaded in the service manager (`units.launchd_loaded` /
+/// `units.systemd_loaded`: an agent the owner unloaded is never loaded here, and its host keeps the routine's own spawn), and the
+/// manager may be driven for it (a supported manager, not a test or temporary home, no `nospawn`). The install routine then starts the daemon it validates through the unit
 /// only: the unit's daemon is the service manager's child, so the `serve` role gate never sees the agent session that ran the
 /// routine. Unlike [`kickstart`], the caller's own `AH_ENGINE_*` variables and the unit file's freshness do not matter here: neither
 /// reaches the unit's daemon, which is what production runs and what the routine validates (sha, daemon count).
@@ -108,10 +109,19 @@ pub fn unit_installed(home: &Path) -> bool {
     }
     let Some(m) = units::manager(std::env::consts::OS) else { return false };
     let env = crate::reqenv::RequestEnv::capture();
-    if units::RealSys::new(home, &env).guarded() {
+    unit_installed_with(m, home, &units::RealSys::new(home, &env))
+}
+
+/// [`unit_installed`] for the manager `m` driven through `sys` (a fake under test).
+fn unit_installed_with(m: Manager, home: &Path, sys: &dyn Sys) -> bool {
+    if sys.guarded() || !units::engine_files_with(m, home, &engine_exe(home), enabled()).iter().any(|(p, _)| p.is_file()) {
         return false;
     }
-    units::engine_files_with(m, home, &engine_exe(home), enabled()).iter().any(|(p, _)| p.is_file())
+    let loaded = match m {
+        Manager::Launchd => units::argv("units.launchd_loaded", &[("label", defaults::text("units.label"))]),
+        Manager::Systemd => units::argv("units.systemd_loaded", &[("unit", &units::timer_name(defaults::text("units.unit_name")))]),
+    };
+    sys.run(&loaded) == Some(0)
 }
 
 /// Ask the service manager to start the installed engine unit now, for the install routine (see [`unit_installed`]). The command
@@ -224,6 +234,51 @@ mod tests {
         for r in ["hook-client", "manual", "after-crash", "deploy/routine", ""] {
             assert!(!supervised_reason(r), "{r}");
         }
+    }
+
+    /// The install routine takes the unit path only for a unit that is on disk AND loaded: a unit file the owner unloaded keeps the
+    /// routine's own spawn (a kickstart of an unloaded label fails and nothing would answer), and a guarded run never probes.
+    #[test]
+    fn the_routine_uses_only_an_installed_and_loaded_unit() {
+        use std::cell::RefCell;
+        struct Fake {
+            loaded: bool,
+            guarded: bool,
+            ran: RefCell<Vec<Vec<String>>>,
+        }
+        impl Sys for Fake {
+            fn os(&self) -> String {
+                "macos".into()
+            }
+            fn run(&self, argv: &[String]) -> Option<i32> {
+                self.ran.borrow_mut().push(argv.to_vec());
+                Some(if self.loaded { 0 } else { 1 })
+            }
+            fn guarded(&self) -> bool {
+                self.guarded
+            }
+        }
+        let fake = |loaded, guarded| Fake { loaded, guarded, ran: RefCell::new(Vec::new()) };
+        let home = crate::testtmp::path(format!("ah-unit-installed-{}", std::process::id()));
+        let m = Manager::Launchd;
+        // no unit file: not the unit's, nothing probed
+        let f = fake(true, false);
+        assert!(!unit_installed_with(m, &home, &f));
+        assert!(f.ran.borrow().is_empty());
+        let (path, text) = units::engine_files_with(m, &home, &engine_exe(&home), true).into_iter().next().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        // installed and loaded: the unit's
+        let f = fake(true, false);
+        assert!(unit_installed_with(m, &home, &f));
+        assert_eq!(f.ran.borrow()[0], units::argv("units.launchd_loaded", &[("label", defaults::text("units.label"))]));
+        // installed, not loaded: the routine spawns
+        assert!(!unit_installed_with(m, &home, &fake(false, false)));
+        // guarded: never probed
+        let f = fake(true, true);
+        assert!(!unit_installed_with(m, &home, &f));
+        assert!(f.ran.borrow().is_empty());
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
