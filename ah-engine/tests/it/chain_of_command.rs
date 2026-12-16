@@ -116,7 +116,7 @@ fn a_primary_edit_inside_a_live_lane_is_held_unless_the_lead_is_silent() {
     std::fs::remove_dir_all(&fx.h).ok();
 }
 
-/// T-388 B (SkyCrew): the Primary's own mesh partitions (every row on its own checkout, e.g. the app's builder row next to its
+/// T-388 B (field report): the Primary's own mesh partitions (every row on its own checkout, e.g. the app's builder row next to its
 /// `primary-…` row) and its own session's row are never a lane, for edits and for starts; a real lane is still held.
 #[test]
 fn the_primarys_own_checkout_and_session_rows_are_never_a_lane() {
