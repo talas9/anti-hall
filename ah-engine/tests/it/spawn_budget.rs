@@ -545,6 +545,8 @@ fn unchanged_usage_advisory_is_once_in_ten_calls_but_bucket_and_recovery_speak()
     for _ in 0..10 {
         assert_eq!(spawn(&h).0, 2, "blocks are never deduped");
     }
-    put(&h, CACHE, &usage(10.0, 81.0));
-    assert!(spawn(&h).1.contains("usage limit"), "returning from the blocked level is a state change");
+    // 86 is a new five-percent bucket against the last spoken one (81); a block does not rewrite the advisory state, so the same
+    // bucket would stay silent here
+    put(&h, CACHE, &usage(10.0, 86.0));
+    assert!(spawn(&h).1.contains("usage limit"), "returning from the blocked level to a new bucket speaks");
 }

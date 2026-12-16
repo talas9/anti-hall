@@ -1,4 +1,4 @@
-//! The weekly stop (owner 2026-12-13, "stop all work at 80%"): swarm-guard refuses new agents, Workflow runs and workspace creations at
+//! The weekly stop (owner 2026-12-13, "stop all work at 80%", raised to 90% on 2026-12-16): swarm-guard refuses new agents, Workflow runs and workspace creations at
 //! or above `spawn_usage.weekly_stop_pct` of the WEEKLY usage, and the `account-usage` job keeps the Orca snapshot it may read. Both run as the
 //! real binary in a scratch HOME (a fake `orca` for the job); nothing here touches the real home or the running engine.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
@@ -85,14 +85,14 @@ fn bash(cmd: &str) -> Value {
 }
 
 #[test]
-fn seventy_nine_passes_and_eighty_refuses_with_the_figure_the_reset_and_what_to_do() {
+fn eighty_nine_passes_and_ninety_refuses_with_the_figure_the_reset_and_what_to_do() {
     let h = scratch("edge");
-    snap(&h, STATUSLINE, Some(10.0), 79.0, FAR, 1000);
-    assert_eq!(guard(&h, agent()).0, 0, "79% passes");
-    snap(&h, STATUSLINE, Some(10.0), 80.0, FAR, 1000);
+    snap(&h, STATUSLINE, Some(10.0), 89.0, FAR, 1000);
+    assert_eq!(guard(&h, agent()).0, 0, "89% passes");
+    snap(&h, STATUSLINE, Some(10.0), 90.0, FAR, 1000);
     let (code, out) = guard(&h, agent());
     assert_eq!(code, 2, "{out}");
-    for want in ["80%", "stop at 80%", "resets at 2099-01-02T00:00Z", "finish the step in hand", "write the handover", "stop"] {
+    for want in ["90%", "stop at 90%", "resets at 2099-01-02T00:00Z", "finish the step in hand", "write the handover", "stop"] {
         assert!(out.to_lowercase().contains(&want.to_lowercase()), "the refusal says `{want}`: {out}");
     }
 }
@@ -100,22 +100,21 @@ fn seventy_nine_passes_and_eighty_refuses_with_the_figure_the_reset_and_what_to_
 #[test]
 fn the_owner_changes_the_limit_in_the_home_settings_and_a_project_file_cannot() {
     let h = scratch("setting");
-    snap(&h, STATUSLINE, Some(10.0), 86.0, FAR, 1000);
-    assert_eq!(guard(&h, agent()).0, 2, "the default 80 refuses 86%");
-    put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":95}}"#);
-    assert_eq!(guard(&h, agent()).0, 0, "the owner's 95 lets 86% pass");
+    snap(&h, STATUSLINE, Some(10.0), 87.0, FAR, 1000);
+    assert_eq!(guard(&h, agent()).0, 0, "the default 90 lets 87% pass");
+    put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":85}}"#);
+    assert_eq!(guard(&h, agent()).0, 2, "the owner's 85 refuses 87%");
     put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":0}}"#);
-    snap(&h, STATUSLINE, Some(10.0), 89.0, FAR, 1000); // under spawn_usage.block_pct (90), which stays as it was
-    assert_eq!(guard(&h, agent()).0, 0, "0 turns the weekly stop off");
+    assert_eq!(guard(&h, agent()).0, 0, "0 turns the weekly stop off (87% is under spawn_usage.block_pct, 90, which stays as it was)");
     put(&h, ".anti-hall/settings.json", "{}");
-    put(&h, ".claude/anti-hall.json", r#"{"guards":{"weeklyStopPct":100}}"#);
-    assert_eq!(guard(&h, agent()).0, 2, "a project-level value is not read: the home setting only");
+    put(&h, ".claude/anti-hall.json", r#"{"guards":{"weeklyStopPct":50}}"#);
+    assert_eq!(guard(&h, agent()).0, 0, "a project-level 50 is not read: the home setting only");
 }
 
 #[test]
 fn agent_task_workflow_and_workspace_creation_are_all_refused_at_the_stop() {
     let h = scratch("cover");
-    snap(&h, STATUSLINE, Some(10.0), 85.0, FAR, 1000);
+    snap(&h, STATUSLINE, Some(10.0), 95.0, FAR, 1000);
     let mut task = agent();
     task["tool_name"] = json!("Task");
     let wf = json!({"tool_name": "Workflow", "tool_input": {"script": "1"}});
@@ -129,8 +128,8 @@ fn agent_task_workflow_and_workspace_creation_are_all_refused_at_the_stop() {
         ("orchestration worker-start", bash("/Applications/Orca.app/Contents/Resources/bin/orca orchestration worker-start --x 1")),
     ] {
         let (code, out) = guard(&h, p);
-        assert_eq!(code, 2, "{what} is refused at 85%: {out}");
-        assert!(out.contains("85%"), "{what}: {out}");
+        assert_eq!(code, 2, "{what} is refused at 95%: {out}");
+        assert!(out.contains("95%"), "{what}: {out}");
     }
 }
 
@@ -165,6 +164,7 @@ fn an_unknown_or_stale_figure_never_blocks() {
     snap(&h, STATUSLINE, Some(10.0), 95.0, FAR, 7 * 3_600_000);
     snap(&h, ORCA, None, 95.0, FAR, 7 * 3_600_000);
     assert_eq!(guard(&h, agent()).0, 0, "every source hours old");
+    put(&h, ".anti-hall/settings.json", r#"{"guards":{"weeklyStopPct":80}}"#); // 85% is over this stop but under block_pct, so only the age keeps it passing
     snap(&h, STATUSLINE, Some(10.0), 85.0, FAR, 3 * 3_600_000); // under block_pct, which still trusts a reading up to six hours old
     assert_eq!(guard(&h, agent()).0, 0, "three hours old is fresh for the other readers but too old for the weekly stop");
     put(&h, STATUSLINE, &json!({"timestamp": now_ms(), "data": {"fiveHourPercent": 10}}).to_string());
@@ -230,12 +230,12 @@ fn orca_is_the_fallback_and_the_freshest_weekly_figure_wins() {
     let h = scratch("orca");
     // the statusline snapshot is hours old, Orca's is current: the old figure must not hide the real one
     snap(&h, STATUSLINE, Some(10.0), 30.0, FAR, 5 * 3_600_000);
-    snap(&h, ORCA, None, 85.0, FAR, 60_000);
+    snap(&h, ORCA, None, 95.0, FAR, 60_000);
     let (code, out) = guard(&h, agent());
-    assert_eq!(code, 2, "Orca says 85%: {out}");
+    assert_eq!(code, 2, "Orca says 95%: {out}");
     // a fresher statusline figure beats an older Orca one for the weekly figure
     snap(&h, STATUSLINE, Some(10.0), 30.0, FAR, 1000);
-    snap(&h, ORCA, None, 85.0, FAR, 600_000);
+    snap(&h, ORCA, None, 95.0, FAR, 600_000);
     assert_eq!(guard(&h, agent()).0, 0, "the newest reading is 30%");
     // a fresh statusline file keeps the 5-hour judgement even beside a fresher Orca file that has no 5-hour figure
     snap(&h, STATUSLINE, Some(92.0), 30.0, FAR, 120_000);
@@ -465,7 +465,7 @@ fn profile_match_beats_newer_shared_readings_and_rotation_discards_the_other_acc
     snap(&h, STATUSLINE, Some(20.0), 99.0, FAR, 240_000);
     snap(&h, omc, None, 99.0, FAR, 200_000);
     assert_eq!(call(a), 0, "both shared files too old");
-    snap(&h, omc, None, 80.0, FAR, 120_000);
+    snap(&h, omc, None, 90.0, FAR, 120_000);
     assert_eq!(call(a), 2);
     host(5, 1000);
     snap(&h, STATUSLINE, Some(95.0), 10.0, FAR, 1000);
@@ -475,7 +475,7 @@ fn profile_match_beats_newer_shared_readings_and_rotation_discards_the_other_acc
 #[test]
 fn dispatch_switches_and_skips_cannot_disable_the_weekly_stop() {
     let h = scratch("dispatch");
-    snap(&h, STATUSLINE, None, 80.0, FAR, 1000);
+    snap(&h, STATUSLINE, None, 90.0, FAR, 1000);
     let call = || {
         let mut p = agent();
         p["hook_event_name"] = json!("PreToolUse");
@@ -493,9 +493,9 @@ fn dispatch_switches_and_skips_cannot_disable_the_weekly_stop() {
 fn invalid_readings_fall_through_to_the_next_source() {
     let h = scratch("invalid");
     for (ts, pct, fallback, code) in [
-        (now_ms(), json!(-1), 80.0, 2),
-        (now_ms(), json!(101), 79.9, 0),
-        (now_ms(), json!("90"), 80.0, 2),
+        (now_ms(), json!(-1), 90.0, 2),
+        (now_ms(), json!(101), 89.9, 0),
+        (now_ms(), json!("90"), 90.0, 2),
         (now_ms() + 60_000, json!(99), 1.0, 0),
         (0, json!(99), 1.0, 0),
     ] {
@@ -551,7 +551,7 @@ function decide(p) {
 #[test]
 fn launch_verbs_and_actual_option_values_decide() {
     let h = scratch("verbs");
-    snap(&h, STATUSLINE, None, 85.0, FAR, 1000);
+    snap(&h, STATUSLINE, None, 95.0, FAR, 1000);
     for cmd in [
         "orca agent launch --agent claude",
         "env X=1 /usr/local/bin/orca terminal create --command 'claude -p hello'",
@@ -573,7 +573,7 @@ fn launch_verbs_and_actual_option_values_decide() {
 #[test]
 fn quoted_prose_and_passive_commands_do_not_start_work() {
     let h = scratch("prose");
-    snap(&h, STATUSLINE, None, 85.0, FAR, 1000);
+    snap(&h, STATUSLINE, None, 95.0, FAR, 1000);
     for cmd in [
         "git commit -m \"case 1; orca worktree create\" \\\n --allow-empty",
         "orca orchestration send --body \"case 1; orca agent launch\" \\\n --to t",
@@ -595,7 +595,7 @@ fn quoted_prose_and_passive_commands_do_not_start_work() {
 #[test]
 fn existing_terminal_uses_only_known_provider_evidence() {
     let h = scratch("terminal");
-    snap(&h, STATUSLINE, None, 85.0, FAR, 1000);
+    snap(&h, STATUSLINE, None, 95.0, FAR, 1000);
     let list = json!({"ok":true,"result":{"terminals":[{"handle":"t1","agentIdentity":"claude"},{"handle":"t2","agentIdentity":"codex"}]}});
     let msg = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r","content":list.to_string()}]}});
     put(&h, "t.jsonl", &format!("{msg}\n"));
