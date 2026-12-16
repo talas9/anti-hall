@@ -46,7 +46,12 @@ fn run(fx: &Fx, tool: &str, input: Value, env: &[(&str, &str)]) -> String {
     let mut pairs = vec![("HOME".to_string(), fx.h.clone())];
     pairs.extend(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     let p = json!({"tool_name": tool, "tool_input": input, "cwd": fx.repo, "session_id": "s1", "hook_event_name": "PreToolUse"});
-    format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)))
+    let v = format!("{:?}", ah_engine::script::run_forced("chain-of-command-guard", &p, &json!({}), "PreToolUse", &RequestEnv::from_pairs(pairs)));
+    // a long order is cut on the block line and saved whole in the details file under the scratch home: read it with the verdict
+    let details = format!("{}/.anti-hall/block-details/chain-of-command-guard-session.md", fx.h);
+    let saved = std::fs::read_to_string(&details).unwrap_or_default();
+    std::fs::remove_file(&details).ok();
+    format!("{v}\n{saved}")
 }
 
 fn spawn(fx: &Fx, cmd: &str) -> String {
@@ -108,5 +113,29 @@ fn a_primary_edit_inside_a_live_lane_is_held_unless_the_lead_is_silent() {
     assert!(!run(&fx, "Edit", json!({"file_path": f}), &[("DEVSWARM_SOURCE_BRANCH", "b")]).contains("live lane"), "a child was held");
     write_summary(&fx, &lane(&fx, "work", json!({"directUnread": 2, "oldestDirectUnreadTs": 1000})));
     assert!(!run(&fx, "Edit", json!({"file_path": f}), &[]).contains("live lane"), "a silent lead still locked the Primary out");
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
+/// T-388 B (SkyCrew): the Primary's own mesh partitions (every row on its own checkout, e.g. the app's builder row next to its
+/// `primary-…` row) and its own session's row are never a lane, for edits and for starts; a real lane is still held.
+#[test]
+fn the_primarys_own_checkout_and_session_rows_are_never_a_lane() {
+    let fx = fixture("self");
+    let lane_file = format!("{}/ws-1/src/a.rs", fx.h);
+    std::fs::create_dir_all(format!("{}/ws-2", fx.h)).unwrap();
+    let mut s = lane(&fx, "work", json!({}));
+    s["workspaces"]["76cf862f-4dbd-4a14-904b-b84c8e255743"] =
+        json!({"id": "76cf862f-4dbd-4a14-904b-b84c8e255743", "worktreePath": fx.repo, "gates": {}, "working_on": "PR #7777"});
+    s["workspaces"]["primary-63f9261d"] = json!({"id": "primary-63f9261d", "worktreePath": format!("{}/", fx.repo), "gates": {}});
+    s["workspaces"]["SELFSESSION"] = json!({"id": "SELFSESSION", "worktreePath": format!("{}/ws-2", fx.h), "sessionId": "s1", "gates": {}});
+    write_summary(&fx, &s);
+    let own = format!("{}/HANDOVER.md", fx.repo);
+    let v = run(&fx, "Write", json!({"file_path": own}), &[]);
+    assert!(!v.contains("live lane"), "the Primary's own checkout was taken for a lane: {v}");
+    let v = run(&fx, "Edit", json!({"file_path": format!("{}/ws-2/x.rs", fx.h)}), &[]);
+    assert!(!v.contains("live lane"), "the caller's own session row was taken for a lane: {v}");
+    let v = run(&fx, "Edit", json!({"file_path": lane_file}), &[]);
+    assert!(v.contains("live lane") && v.contains("LEAD1"), "a real lane is no longer held: {v}");
+    assert!(!refused(&spawn(&fx, "ah-engine mesh spawn x -p \"PR #7777\"")), "a start was refused against the Primary's own row");
     std::fs::remove_dir_all(&fx.h).ok();
 }

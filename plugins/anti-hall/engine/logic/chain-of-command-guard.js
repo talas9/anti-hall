@@ -10,6 +10,8 @@
 //   session is gone or its oldest unread direct mail has waited chain_of_command.lead_silent_ms, so the Primary is never locked out.
 // "Live and unfinished" = a summary row that is not archived and whose done gate is not set. That is the exact complement of the
 // finished test of workspace-reuse-guard (archived, or done and merged), so the two guards can never refuse the same request.
+// The caller's own rows are never a lane (T-388): its own partition id, its own session's row, and every row on its own checkout (a
+// mesh group is every row on one worktree, so the app's builder row of the Primary's checkout is the Primary itself).
 // Orca has no done signal: its starts only warn. A child session is never touched. It fails OPEN, counting
 // chain_of_command_unknown{why}, on every doubt. Known limits: a brief built from a variable or a file is not read; a write made through a
 // Bash command (sed -i, a redirect) is not read as an edit here. Every word, pattern, name, limit and text is in
@@ -77,15 +79,38 @@ function coBranch(wt) {
   return head.trim().slice(rp.length).trim();
 }
 
-// The live, unfinished lanes of the Primary's summary: [{ id, row, wt }].
-function coLive(sum) {
-  var ws = coIsObj(sum.workspaces) ? sum.workspaces : {}, arch = Array.isArray(sum.archivedRegistryRows) ? sum.archivedRegistryRows : [], out = [];
+// The checkout a directory is in (its own work tree, real path), '' when it cannot be told.
+function coTop(dir) {
+  if (typeof dir !== 'string' || dir === '' || !ah.path.isAbsolute(dir)) return '';
+  var c = ah.repo.context(dir);
+  var t = c && !c.unsure && typeof c.toplevel === 'string' && c.toplevel !== '' ? c.toplevel : dir;
+  var r = ah.fs.realpath(t);
+  return (r === null ? t : r).replace(/\/+$/, '');
+}
+
+// The caller itself: its own partition id, its session and its own checkout. A summary row that is the caller is never a lane: the
+// Primary's own builder row, a re-registered row of its checkout (a mesh group is every row on one worktree) or its own session's row.
+function coSelf(p) {
+  var cwd = typeof p.cwd === 'string' ? p.cwd : '', idn = cwd !== '' && ah.path.isAbsolute(cwd) ? ah.mesh.ident(cwd) : null;
+  return { own: idn && typeof idn.own === 'string' ? idn.own : '', sid: typeof p.session_id === 'string' ? p.session_id : '', top: coTop(cwd) };
+}
+function coIsSelf(self, id, r) {
+  if (self.own !== '' && id === self.own) return true;
+  if (self.sid !== '' && r.sessionId === self.sid) return true;
+  return self.top !== '' && coTop(r.worktreePath) === self.top;
+}
+
+// The live, unfinished lanes of the Primary's summary, the caller's own rows left out: [{ id, row, wt }].
+function coLive(sum, p) {
+  var ws = coIsObj(sum.workspaces) ? sum.workspaces : {}, arch = Array.isArray(sum.archivedRegistryRows) ? sum.archivedRegistryRows : [], out = [], self = null;
   Object.keys(ws).forEach(function (k) {
     var r = ws[k];
     if (!coIsObj(r) || typeof r.worktreePath !== 'string' || r.worktreePath === '') return;
     var id = String(r.id === undefined ? k : r.id);
     if (arch.some(function (a) { return coIsObj(a) && (a.id === id || (r.sessionId && a.sessionId === r.sessionId)); })) return;
     if (coIsObj(r.gates) && r.gates.done === true) return;
+    if (self === null) self = coSelf(p);
+    if (coIsSelf(self, id, r)) return;
     out.push({ id: id, row: r, wt: r.worktreePath });
   });
   return out;
@@ -119,7 +144,7 @@ function coSpawn(p, words, verb, warnOnly) {
   var ov = coFlag(words, [coCfg('override_flag')]);
   var live = null, sum = coSummary(p);
   if (sum === null) return null;
-  live = coLive(sum);
+  live = coLive(sum, p);
   if (live.length === 0) return null;
   var last = verb[verb.length - 1].toLowerCase(), branch = '';
   for (var i = 0; i < words.length; i++) {
@@ -171,7 +196,7 @@ function coEdit(p) {
   if (paths.length === 0) return null;
   var sum = coSummary(p);
   if (sum === null) return null;
-  var live = coLive(sum), cwd = p.cwd;
+  var live = coLive(sum, p), cwd = p.cwd;
   if (live.length === 0) return null;
   for (var i = 0; i < paths.length; i++) {
     var f = ah.path.isAbsolute(paths[i]) ? paths[i] : ah.path.join(cwd, paths[i]);

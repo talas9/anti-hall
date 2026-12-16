@@ -2040,7 +2040,7 @@ doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regul
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
 |AH-END
 |AH-ENTRY-0
-chain_of_command.toml	9472	a98173e44bdb2fd6a55d3daa5b9b51184f7f6b314fa0513424b8987ac507e3bb
+chain_of_command.toml	9583	badb4b2291d57ba9233d61f8431e2279850a423e0a738098ef2f560290b7e9e9
 # ah-engine shipped defaults for the "chain-of-command-guard" check (GH #1449, T-388): PreToolUse on Bash and on the file-edit tools.
 # Two parts, one switch (guards.chainOfCommand):
 #  1. Before a new workspace starts: if the new brief is part of the SAME unfinished job as a live workspace, the start is refused and
@@ -2051,7 +2051,8 @@ chain_of_command.toml	9472	a98173e44bdb2fd6a55d3daa5b9b51184f7f6b314fa0513424b89
 #     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
 #     (recorded), so the Primary is never locked out.
 # "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
-# workspace-reuse-guard, so the two guards can never refuse the same request. Orca has no done signal: its starts only warn.
+# workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
+# on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
 # Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
 
 [chain_of_command.summary]

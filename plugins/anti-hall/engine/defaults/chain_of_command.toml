@@ -8,7 +8,8 @@
 #     and releasing are not edits and stay allowed. A lead that is gone, or whose direct mail stays unread past a limit, lifts the hold
 #     (recorded), so the Primary is never locked out.
 # "Live and unfinished" = a summary row that is not archived and whose done gate is not set: the exact complement of the finished test in
-# workspace-reuse-guard, so the two guards can never refuse the same request. Orca has no done signal: its starts only warn.
+# workspace-reuse-guard, so the two guards can never refuse the same request. The caller's own rows (its partition id, its session's row, every row
+# on its own checkout) are never a lane. Orca has no done signal: its starts only warn.
 # Format: see the header of engine.toml. State is read from files only (the Primary's mesh summary and the checkouts' git files).
 
 [chain_of_command.summary]
