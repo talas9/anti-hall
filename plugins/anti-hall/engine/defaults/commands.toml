@@ -146,8 +146,8 @@ doc = "The Jev report of the /anti-hall:jev skill: per-integration calls, agreem
 value = { args = "[--json] [--days N] [--window 24h|7d] [--by project|session] [--project <name>] [--weekly] | label <hash> [tp|fp] | prune-audit --days N", read_only = false, read_only_args = ["", "--json", "--days", "--window", "--by", "--project", "--weekly", "--since", "--until", "--exclude-window", "--exclude-project", "--home"], status = "implemented" }
 
 [cmd.defect]
-doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/."
-value = { args = "<report|list|show|rule|archive|backfill|recurring|similar> [flags] [--json]", read_only = false, status = "implemented" }
+doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/. `dogfood --check X --text '...'` appends one report line to ~/.anti-hall/dogfood-inbox.ndjson, the route every agent may use in every state."
+value = { args = "<report|list|show|rule|archive|backfill|recurring|similar|dogfood> [flags] [--json]", read_only = false, status = "implemented" }
 
 [cmd.statusline]
 doc = "The two-line status line the host runs after each turn (L9a): reads the session JSON on stdin; line 1 is the configured base command or the rich line, line 2 the phase bar, swarm activity or context gauge. Fails open."

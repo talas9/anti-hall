@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-ctxbudget.toml	82740	b1b3e32e0cc7c6539d8d8927037877f17d5bb4e926bd2122ecb04cd5b215bb00
+ctxbudget.toml	84544	654bbaff879c046ebb14610d4c4fecccbe81faa74cdfc729691ed1ea8262d7b0
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -1047,6 +1047,18 @@ value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-
 doc = "T-1123: how the hard stop names the mailbox commands it allows (ctxbudget.fresh_block_mesh_shell)."
 value = "your mailbox (`ah-engine mesh inbox pull|read|ack|count <id>`, `ah-engine mesh heartbeat <id>`)"
 
+[ctxbudget.fresh_block_dogfood_shell]
+doc = "The anti-hall report commands a session past its hard stop (and past the latest rotation point) and a subagent at its point may always run, one at a time and unchained (ctxbudget.fresh_block_chain_re), not counted as reports to the parent: the command's first words must be one of bins ({bin}: the engine binary) followed by one of verbs, and no later word may be an argument of deny. An agent must always be able to report an anti-hall defect, in every state."
+value = { bins = ["{bin}", "~/.anti-hall/ah-engine/bin/ah-engine", "$HOME/.anti-hall/ah-engine/bin/ah-engine", "ah-engine"], verbs = ["defect dogfood", "defect report"], deny = [] }
+
+[ctxbudget.fresh_block_dogfood_path]
+doc = "The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a Write, Edit or MultiEdit (Codex: apply_patch) of exactly this file passes past the hard stop, past the latest rotation point and at a subagent's point. An anti-hall report is never refused."
+value = "{home}/{base}/{file}"
+
+[ctxbudget.fresh_block_dogfood_text]
+doc = "How the hard stop names the anti-hall report it always allows (ctxbudget.fresh_block_dogfood_shell, ctxbudget.fresh_block_dogfood_path). One line, the text in single quotes: a newline, or a backtick or $( outside single quotes, is refused."
+value = "an anti-hall report, never refused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)"
+
 [ctxbudget.fresh_block_code_mode_text]
 doc = "T-1123: the hard stop's line for a Code Mode session: the REPL still runs, and each call inside it is checked alone."
 value = "In Code Mode the REPL still runs and each call in it is checked alone: one `$` command per call, absolute paths, no `cd ... &&`."
@@ -1124,12 +1136,12 @@ doc = "Why the hard stop refuses."
 value = "A session is never compacted: from here only its handover is left to do."
 
 [ctxbudget.ah_block_instead]
-doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {mesh} (ctxbudget.fresh_block_mesh_text), {report} (ctxbudget.fresh_block_report_text), {codemode} (ctxbudget.fresh_block_code_mode_text), {next}."
-value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
+doc = "What the hard stop still allows, and the next step. Placeholders: {reads}, {free}, {writes}, {file} (the handover), {shell}, {mesh} (ctxbudget.fresh_block_mesh_text), {report} (ctxbudget.fresh_block_report_text), {dogfood} (ctxbudget.fresh_block_dogfood_text), {codemode} (ctxbudget.fresh_block_code_mode_text), {next}."
+value = "allowed now: reading ({reads}); {free}; writing the handover {file} and the session notes ({writes}); one shell command at a time, no chain, pipe or redirection: {shell}; {mesh}; {report}; {dogfood}. {codemode} Commit and push what is done, write the handover (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_instead_late]
 doc = "The same past the latest rotation point (clearTokens of cb.fit), where reading is refused too. Placeholders as ctxbudget.ah_block_instead."
-value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
+value = "pause all actions. Allowed now: {free}; writing the handover {file} ({writes}); one shell command at a time: {shell}; {mesh}; {report}; {dogfood}. {codemode} Write the handover from what you know (open tasks, running agents and watchers, exact next action), then {next}"
 
 [ctxbudget.ah_block_next_chat]
 doc = "The last step where the engine clears the session. Placeholders: {stop} (ctxbudget.ah_stop_own), {done} (ctxbudget.ah_handover_done_cmd)."
@@ -1157,7 +1169,7 @@ value = "A subagent cannot be cleared and is never compacted; its parent starts 
 
 [ctxbudget.ah_agent_instead]
 doc = "What a subagent does then."
-value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know."
+value = "finish the step in hand, commit (and push, if that is your task) what is done, then reply with your final report and stop. Start it with \"HANDED BACK (context limit):\" and give: what is done (files, commits), what is left, the exact next step, and what a fresh agent must know. An anti-hall report always passes: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line, text in single quotes)."
 
 [ctxbudget.ah_via_agent]
 doc = "The crossing label of a subagent's order in metric.auto_handover_fired."

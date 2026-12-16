@@ -116,6 +116,27 @@ fn a_primary_edit_inside_a_live_lane_is_held_unless_the_lead_is_silent() {
     std::fs::remove_dir_all(&fx.h).ok();
 }
 
+/// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": with a live lane the Primary still files an anti-hall
+/// report, as the command or as a write of the dogfood inbox (locks in today's behaviour).
+#[test]
+fn an_anti_hall_report_is_never_held_by_a_live_lane() {
+    let fx = fixture("dogfood");
+    write_summary(&fx, &lane(&fx, "fix #12 on branch fix/x", json!({"branch": "fix/x"})));
+    for cmd in [
+        "ah-engine defect dogfood --check chain-of-command-guard --text 'held: fix #12 on fix/x'",
+        "ah-engine defect report --sym 'fix #12' --repro 'fix/x'",
+    ] {
+        let v = spawn(&fx, cmd);
+        assert!(!refused(&v) && !v.contains("live lane"), "{cmd}: {v}");
+    }
+    let inbox = format!("{}/.anti-hall/dogfood-inbox.ndjson", fx.h);
+    for tool in ["Write", "Edit"] {
+        let v = run(&fx, tool, json!({"file_path": inbox, "content": "{}"}), &[]);
+        assert!(!refused(&v) && !v.contains("live lane"), "{tool}: {v}");
+    }
+    std::fs::remove_dir_all(&fx.h).ok();
+}
+
 /// T-388 B (field report): the Primary's own mesh partitions (every row on its own checkout, e.g. the app's builder row next to its
 /// `primary-…` row) and its own session's row are never a lane, for edits and for starts; a real lane is still held.
 #[test]

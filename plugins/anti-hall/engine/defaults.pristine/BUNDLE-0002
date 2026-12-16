@@ -2055,7 +2055,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	63147	3efff19f62ee5953d9926383d8e306ec4e5f93ef8c9426f9ea6afb8a00917a76
+command.toml	63298	08e3c01091ad5adb28fb33f0e4eb5e2bc9eedf2d5762beb17a6fe04bd415d36a
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3090,8 +3090,8 @@ doc = "Files and globs edit-guard always allows."
 value = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/**", ".omc/**", ".anti-hall/**", "**/.anti-hall/history/**", "**/.anti-hall/dogfood/**", "PLAN.md", "plan.md", "STATE.json", "**/.claude/projects/**/memory/**"]
 
 [command.eg_home_allow]
-doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783). Never the whole folder: plugin code and the usage cache live in it. Empty = none."
-value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**"]
+doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783), and the anti-hall dogfood inbox (.anti-hall/dogfood-inbox.ndjson), which every agent may always append a report to. Never the whole folder: plugin code and the usage cache live in it. Empty = none."
+value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**", ".anti-hall/dogfood-inbox.ndjson"]
 
 [command.eg_home_deny_globs]
 doc = "Globs, relative to the home directory, that command.eg_home_allow never reaches, checked first: the installed plugins (their rules, their logic and the usage cache read by the usage relief), and the host's settings and hook configuration under any name."
@@ -3253,7 +3253,7 @@ doc = "Mail sent with a parent chat id would falsely identify a worker as that c
 value = { verbs = ["orchestration send", "orchestration reply", "orchestration dispatch"], what = "This Codex worker inherited an Orca chat sender.", why = "Mail would appear under the launching chat’s identity.", instead = "Return the result to the lead. Launch workers with ORCA_AGENT_SESSION_ID unset and use a separate Orca chat for an independent sender." }
 |AH-END
 |AH-ENTRY-0
-commands.toml	35391	3b5aa6334a685d3928d339721f11157e6c7369569441e23c9510a41321e6a144
+commands.toml	35540	06dc7fcdb5bfa1fbc90064300490e3b8d50ad9bcbd7340f1d72833ad4faf899a
 # ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
 #
 # Every command the binary understands has an entry here and a handler in code; a test keeps the two in step.
@@ -3402,8 +3402,8 @@ doc = "The Jev report of the /anti-hall:jev skill: per-integration calls, agreem
 value = { args = "[--json] [--days N] [--window 24h|7d] [--by project|session] [--project <name>] [--weekly] | label <hash> [tp|fp] | prune-audit --days N", read_only = false, read_only_args = ["", "--json", "--days", "--window", "--by", "--project", "--weekly", "--since", "--until", "--exclude-window", "--exclude-project", "--home"], status = "implemented" }
 
 [cmd.defect]
-doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/."
-value = { args = "<report|list|show|rule|archive|backfill|recurring|similar> [flags] [--json]", read_only = false, status = "implemented" }
+doc = "File, list, show and rule anti-hall defect reports and query the bug history: `report`, `list [--mine|--open|--unfinished]`, `show <fp>`, `rule <fp> --status ...`, `archive`, and the history verbs `backfill`, `recurring` and `similar`; the store is ~/.anti-hall/defects/. `dogfood --check X --text '...'` appends one report line to ~/.anti-hall/dogfood-inbox.ndjson, the route every agent may use in every state."
+value = { args = "<report|list|show|rule|archive|backfill|recurring|similar|dogfood> [flags] [--json]", read_only = false, status = "implemented" }
 
 [cmd.statusline]
 doc = "The two-line status line the host runs after each turn (L9a): reads the session JSON on stdin; line 1 is the configured base command or the rich line, line 2 the phase bar, swarm activity or context gauge. Fails open."

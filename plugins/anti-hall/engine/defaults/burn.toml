@@ -42,7 +42,7 @@ doc = "Tool calls the burn-breaker check paused, by reason (burn: the token line
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
 [metric.burn_breaker_bypass]
-doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; report: a report write; send: a mesh send; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
+doc = "Tool calls the burn-breaker check let through while the breaker held, by kind (commit: a commit or push, per call, never a lift (PR #472); restore: the restore class; report: a report write; send: a mesh send; dogfood: an anti-hall report (burn.dogfood_bash_re, burn.dogfood_path), never a lift; tool: an always-allowed tool; inspect: another allowed command; doubt: an error while judging, allowed) (GH #458)."
 value = { kind = "counter", unit = "calls", labels = ["kind"] }
 
 [burn.marker_dir]
@@ -88,6 +88,18 @@ value = '''^\s*(?:cat|echo|printf)(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-
 [burn.send_bash_re]
 doc = "A mesh or agents send, which a blocked subagent may always run (the escalation to the parent and every mesh send): the engine launcher (`ah-engine` or `ah-hook`, bare or under ~/.anti-hall/bin) with `mesh` or `agents`, then `send`, then plain words or plain quoted strings, on one line. No environment-variable prefix and no other path is accepted; the whole command is first screened by burn.reject_re, burn.charset_re and burn.max_cmd_chars, and a `#`, `;`, `&`, pipe or redirect outside quotes fails it (burn.forbidden_bash_re). Regular expression (Rust syntax)."
 value = '''^\s*(?:~/\.anti-hall/bin/)?ah-(?:engine|hook)\s+(?:mesh|agents)\s+send(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))*\s*$'''
+
+[burn.dogfood_bash_re]
+doc = "An anti-hall report, which a paused subagent may always run and which never lifts the pause (an agent must always be able to report an anti-hall defect): the engine launcher (`ah-engine`, bare or under ~/.anti-hall/bin or ~/.anti-hall/ah-engine/bin) with `defect dogfood` or `defect report`, then plain words or plain quoted strings, on one line. The whole command is first screened by burn.max_cmd_chars, burn.dogfood_charset_re, burn.reject_re and burn.deny_res, and a `#`, `;`, `&`, pipe or redirect outside quotes fails it (burn.forbidden_bash_re). Counted as burn_breaker_bypass kind=dogfood. Regular expression (Rust syntax)."
+value = '''^\s*(?:~/\.anti-hall/(?:ah-engine/)?bin/)?ah-engine\s+defect\s+(?:dogfood|report)(?:\s+(?:\x27[^\x27]*\x27|\x22[^\x22]*\x22|[A-Za-z0-9_.,:/@%+=-]+))*\s*$'''
+
+[burn.dogfood_charset_re]
+doc = "The characters an anti-hall report line (burn.dogfood_bash_re) may hold: any printable character, non-ASCII too (a quoted guard message often carries a symbol), but no control character (no CR, newline, tab or NUL). Outside quotes burn.dogfood_bash_re admits plain ASCII words only. Regular expression (Rust syntax)."
+value = '''^[^\x00-\x1f\x7f]+$'''
+
+[burn.dogfood_path]
+doc = "The dogfood inbox ({home}: the home directory, {base}: paths.base_dir, {file}: defect.dogfood_file, the file `defect dogfood` appends to): a write of exactly this file by one of burn.report_tools passes while the breaker holds and never lifts it (counted as burn_breaker_bypass kind=dogfood). An anti-hall report is never paused."
+value = "{home}/{base}/{file}"
 
 [burn.bash_tools]
 doc = "Tools whose command text is checked against burn.allowed_bash_re while the breaker blocks."
@@ -179,7 +191,7 @@ value = "save a report of the outcome and stop."
 
 [burn.msg_allowed]
 doc = "Allowed line of the block: what stays possible while the breaker holds."
-value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, or `-F <file>`), restore/rollback/revert/cleanup commands, read-only grep/rg/ls/cat/head/tail/wc, read-only gh checks, cargo build/check/clippy, report writes."
+value = "git commit/add/push/status/log/diff (any `git commit -m` message, the heredoc form too, or `-F <file>`), restore/rollback/revert/cleanup commands, read-only grep/rg/ls/cat/head/tail/wc, read-only gh checks, cargo build/check/clippy, report writes, and an anti-hall report, never paused: `ah-engine defect dogfood --check <check> --text '<quoted message + the fact that contradicts it>'` (one line)."
 
 [burn.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
