@@ -2,7 +2,7 @@
 // (ah-engine, src/agents/signals.rs) keeps the hard burn flag of an agent that spent burn.hard_tokens_no_outcome tokens since its last
 // commit, finished step, passing check or new file, and mirrors it in <state>/agent-tracker/breaker/<agent key>.json. While that marker
 // is fresh this check blocks the SUBAGENT's tool calls except a lone commit or restore (burn.exempt, any message form), push, status and read-only inspection commands (grep, rg, ls, cat, head, tail, wc, git log/diff/show) and SendMessage (its report); the main
-// session is never blocked (no agent_id in its payload). The marker is removed by the tracker when the agent produces an outcome, and at once by this check only for a report write; a commit passes per call and never lifts it (PR #472).
+// session is never blocked (no agent_id in its payload). An anti-hall report (burn.dogfood_bash_re, burn.dogfood_path) always passes and never lifts it. The marker is removed by the tracker when the agent produces an outcome, and at once by this check only for a report write; a commit passes per call and never lifts it (PR #472).
 // Every name, number, pattern and text is in burn.toml. A Bash judge says yes only to a shape it fully parsed; an error while judging is
 // classification doubt and allows the call (GH #458), as a crash of the script itself does (script.failure_mode_by_check). A commit in any
 // form (the heredoc message too) and the restore class (burn.restore_bash_res) are never paused.
@@ -92,6 +92,24 @@ function bbSend(cmd) {
   if (!bbScreen(cmd) || !ah.re.test(ah.cfg('burn.send_bash_re'), 'r', cmd)) return false;
   var blank = bbBlank(cmd);
   return blank !== null && !ah.re.test(ah.cfg('burn.forbidden_bash_re'), 'r', blank) && !ah.re.test(ah.cfg('burn.separator_re'), 'r', blank);
+}
+
+// One line that is an anti-hall report (burn.dogfood_bash_re: `ah-engine defect dogfood|report ...`), nothing chained. Its own charset
+// (burn.dogfood_charset_re) admits non-ASCII text; the rest of the screen (length, burn.reject_re, burn.deny_res) is the usual one.
+function bbDogfood(cmd) {
+  if (cmd === '' || cmd.length > ah.cfg('burn.max_cmd_chars') || !ah.re.test(ah.cfg('burn.dogfood_charset_re'), 'r', cmd)) return false;
+  if (ah.re.test(ah.cfg('burn.reject_re'), 'r', cmd) || !ah.re.test(ah.cfg('burn.dogfood_bash_re'), 'r', cmd)) return false;
+  var deny = ah.cfg('burn.deny_res');
+  for (var i = 0; i < deny.length; i++) if (ah.re.test(deny[i], 'r', cmd)) return false;
+  var blank = bbBlank(cmd);
+  return blank !== null && !ah.re.test(ah.cfg('burn.forbidden_bash_re'), 'r', blank) && !ah.re.test(ah.cfg('burn.separator_re'), 'r', blank);
+}
+
+// Whether a report tool writes exactly the dogfood inbox (burn.dogfood_path), with no parent-directory step.
+function bbInbox(path) {
+  var home = ah.home();
+  if (typeof path !== 'string' || !home || path.indexOf('..') >= 0) return false;
+  return path === text.render(ah.cfg('burn.dogfood_path'), { home: home, base: ah.cfg('paths.base_dir'), file: ah.cfg('defect.dogfood_file') });
 }
 
 // The heredoc commit message (burn.heredoc, GH #458): `... -m "$(cat <<'EOF'` / body / `EOF` / `)"...`. The body is literal (the delimiter is
@@ -217,6 +235,11 @@ function decide(p) {
   // writing the report IS the outcome the block asks for: a Write/Edit of a report path, or a Bash redirect into one, passes and lifts the
   // block at once (the tracker counts the new file on its next tick and raises the flag again only if the condition still holds)
   var ti = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {};
+  // an anti-hall report is never paused and never lifts the pause: the command (burn.dogfood_bash_re) or a write of the inbox (burn.dogfood_path)
+  if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbInbox(ti[ah.cfg('burn.report_path_field')])) return bbPass('dogfood');
+  if (ah.cfg('burn.bash_tools').indexOf(tool) >= 0 && typeof ti.command === 'string') {
+    try { if (bbDogfood(ti.command) === true) return bbPass('dogfood'); } catch (e) { return bbPass('doubt'); }
+  }
   if (ah.cfg('burn.report_tools').indexOf(tool) >= 0 && bbReportPath(ti[ah.cfg('burn.report_path_field')])) {
     ah.state.remove(rel);
     return bbPass('report');

@@ -3050,6 +3050,56 @@ fn burn_breaker_blocks_a_flagged_subagent_except_commit_push_status_and_its_repo
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
+/// Owner order "an agent shouldn't ever be not allowed to submit dogfood report": a paused subagent may still run the report command
+/// (burn.dogfood_bash_re, `ah-engine defect dogfood|report`, non-ASCII quoted text too) and write exactly the dogfood inbox
+/// (burn.dogfood_path); neither lifts the pause. A chained, substituted or redirected report line and any other file stay paused.
+#[test]
+fn burn_breaker_always_lets_an_anti_hall_report_through_without_lifting() {
+    let h = home("burn-breaker-dogfood");
+    let e = env(&h);
+    let dir = format!("{h}/.anti-hall/agent-tracker/breaker");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = format!("{dir}/a1.json");
+    let raise = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&marker, json!({"ts": now, "tokens": 3_500_000u64, "agent": "a1"}).to_string()).unwrap();
+    };
+    let blocked = |p: Value| matches!(run_forced("burn-breaker", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2);
+    let bash = |c: &str| json!({"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": c}});
+    let inbox = format!("{h}/.anti-hall/dogfood-inbox.ndjson");
+    for ok in [
+        "ah-engine defect dogfood --check burn-breaker --text 'paused my report; fact: the order says always allowed'",
+        "~/.anti-hall/bin/ah-engine defect dogfood --check x --text \"a; b & c | d\"",
+        "~/.anti-hall/ah-engine/bin/ah-engine defect report --check x --text '\u{26d4} file-edit check: quoted'",
+    ] {
+        raise();
+        assert!(!blocked(bash(ok)), "{ok}");
+        assert!(std::path::Path::new(&marker).exists(), "a report never lifts the pause: {ok}");
+    }
+    for tool in ["Write", "Edit"] {
+        raise();
+        assert!(!blocked(json!({"tool_name": tool, "agent_id": "a1", "tool_input": {"file_path": inbox}})), "{tool} of the inbox");
+        assert!(std::path::Path::new(&marker).exists(), "an inbox write never lifts the pause: {tool}");
+    }
+    raise();
+    for bad in [
+        "ah-engine defect dogfood --text x; rm -rf y",
+        "ah-engine defect dogfood --text x && cargo test",
+        "ah-engine defect dogfood --text \"$(rm -rf y)\"",
+        "ah-engine defect dogfood --text x > /etc/x",
+        "ah-engine defect dogfood --text x | sh",
+        "ah-engine defect rule fp --status fixed",
+        "ah-engine defect dogfood --text 'a\nb'",
+        "/tmp/ah-engine defect dogfood --text x",
+    ] {
+        assert!(blocked(bash(bad)), "{bad:?}");
+    }
+    for path in [format!("{h}/.anti-hall/defects/x.json"), format!("{h}/.anti-hall/x/../dogfood-inbox.ndjson"), "/w/dogfood-inbox.ndjson".to_string()] {
+        assert!(blocked(json!({"tool_name": "Write", "agent_id": "a1", "tool_input": {"file_path": path}})), "{path}");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 /// burn-breaker (GH #270), security review of PR #397: every string that once chained, wrote or ran another program while the breaker held is
 /// blocked; the plain forms a worker needs (commit, add, status, diff, log, show, read-only tools, a `| head` tail, a report, a send) pass;
 /// an oversized command is refused fast; and the breaker lifts only on a real commit.
