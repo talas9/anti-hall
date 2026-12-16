@@ -132,7 +132,7 @@ value = [
   "{\"section\":\"guards\",\"key\":\"sharedTreeAgentNote\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_SHARED_TREE_AGENT_NOTE\"}",
   "{\"section\":\"guards\",\"key\":\"spawnCeiling\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_SPAWN_CEILING\"}",
   "{\"section\":\"guards\",\"key\":\"usageAwareDispatch\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_USAGE_AWARE_DISPATCH\"}",
-  "{\"section\":\"guards\",\"key\":\"weeklyStopPct\",\"type\":\"number\",\"default\":80,\"min\":0,\"max\":100,\"homeOnly\":true,\"locked\":true,\"safetyDirection\":\"change\"}",
+  "{\"section\":\"guards\",\"key\":\"weeklyStopPct\",\"type\":\"number\",\"default\":90,\"min\":0,\"max\":100,\"homeOnly\":true,\"locked\":true,\"safetyDirection\":\"change\"}",
   "{\"section\":\"guards\",\"key\":\"mergeSidePickAdvisory\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_MERGE_SIDE_PICK_ADVISORY\"}",
   "{\"section\":\"guards\",\"key\":\"updateInSession\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_UPDATE_IN_SESSION\",\"pluginOption\":\"guards_update_in_session\"}",
   "{\"section\":\"guards\",\"key\":\"exploreHintExec\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_EXPLORE_HINT_EXEC\"}",
