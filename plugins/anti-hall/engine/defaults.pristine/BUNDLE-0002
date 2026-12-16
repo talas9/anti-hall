@@ -2055,7 +2055,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	63147	3efff19f62ee5953d9926383d8e306ec4e5f93ef8c9426f9ea6afb8a00917a76
+command.toml	63298	08e3c01091ad5adb28fb33f0e4eb5e2bc9eedf2d5762beb17a6fe04bd415d36a
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -3090,8 +3090,8 @@ doc = "Files and globs edit-guard always allows."
 value = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/**", ".omc/**", ".anti-hall/**", "**/.anti-hall/history/**", "**/.anti-hall/dogfood/**", "PLAN.md", "plan.md", "STATE.json", "**/.claude/projects/**/memory/**"]
 
 [command.eg_home_allow]
-doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783). Never the whole folder: plugin code and the usage cache live in it. Empty = none."
-value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**"]
+doc = "Globs, relative to the home directory and written in lower case (paths are folded), that edit-guard allows from any working directory: a narrow named list inside the host's configuration folder (the global instructions file and its variants such as CLAUDE.shareable.md, the memory, the skills and the agents), which the global rule lets the main thread write directly (GH #783), and the anti-hall dogfood inbox (.anti-hall/dogfood-inbox.ndjson), which every agent may always append a report to. Never the whole folder: plugin code and the usage cache live in it. Empty = none."
+value = [".claude/claude.md", ".claude/claude.*.md", ".claude/projects/*/memory/**", ".claude/skills/**", ".claude/agents/**", ".anti-hall/dogfood-inbox.ndjson"]
 
 [command.eg_home_deny_globs]
 doc = "Globs, relative to the home directory, that command.eg_home_allow never reaches, checked first: the installed plugins (their rules, their logic and the usage cache read by the usage relief), and the host's settings and hook configuration under any name."
