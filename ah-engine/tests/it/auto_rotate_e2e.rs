@@ -1607,6 +1607,82 @@ fn a_code_mode_session_past_its_hard_stop_can_still_hand_over() {
     }
 }
 
+/// An agent may always report an anti-hall defect. Past the hard stop and past the latest rotation point, on a chat Primary, a child
+/// and a Codex child: `defect dogfood` / `defect report` (one line, quoted binary or not, backticks inside single quotes) and an Edit or
+/// Write of exactly the dogfood inbox pass without spending a report, and the refusal names the command. A normal edit, a chained or
+/// multi-line report, and a write to another file beside the inbox stay refused.
+#[test]
+fn an_anti_hall_report_passes_past_the_hard_stop() {
+    for surface in [Surface::ChatPrimary, Surface::DevswarmChild, Surface::CodexDevswarmChild] {
+        // Codex has its own window (ctxbudget.codex_fallback_limit): its hard stop is checked where its own test checks it
+        let zones: &[(&str, u64)] = if matches!(surface, Surface::CodexDevswarmChild) { &[("stop", 190_000)] } else { &[("stop", 153_000), ("late", 190_000)] };
+        for &(zone, tokens) in zones {
+            let name = format!("dogfood-{zone}-{}", surface_tag(&surface));
+            let e = Env::on(&name, surface);
+            e.unfire();
+            e.ctx(tokens);
+            // the order fires first (Codex: from the prompt side, and its probe is a shell command)
+            let (probe, input) = if e.codex() { ("Bash", serde_json::json!({"command": "rm a.js"})) } else { ("WebSearch", serde_json::json!({"query": "x"})) };
+            if e.codex() {
+                e.prompt();
+            } else {
+                e.pretool(probe, input.clone());
+            }
+            let refused = |tool: &str, input: serde_json::Value| {
+                let (code, out) = e.pretool(tool, input);
+                (code == 2 && out.contains(HARD), out)
+            };
+            let (b, out) = refused(probe, input);
+            assert!(b && out.contains("defect dogfood"), "{name}: the refusal names the report command: {out}");
+            let bin = format!("\"{}/.anti-hall/ah-engine/bin/ah-engine\"", e.home().display());
+            let sh = |c: &str| serde_json::json!({ "command": c });
+            for c in [
+                "ah-engine defect dogfood --check ctxbudget.ah_block --text 'refused `ListAgents` past the stop' --count 2".to_string(),
+                "\"$HOME/.anti-hall/ah-engine/bin/ah-engine\" defect dogfood --check x --text 'y'".to_string(),
+                format!("{bin} defect report --sym 'guard refused the report'"),
+            ] {
+                assert!(!refused("Bash", sh(&c)).0, "{name}: {c}");
+            }
+            for c in ["ah-engine defect dogfood --text 'y' && rm a", "ah-engine defect dogfood --text 'a\nb'\nrm a", "ah-engine defect dogfood --text \"$(rm a)\"", "ah-engine defect list"] {
+                assert!(refused("Bash", sh(c)).0, "{name}: {c}");
+            }
+            let inbox = e.home().join(".anti-hall/dogfood-inbox.ndjson");
+            let inbox = inbox.to_str().unwrap();
+            if !e.codex() {
+                assert!(!refused("Edit", serde_json::json!({"file_path": inbox, "old_string": "a", "new_string": "b"})).0, "{name}: Edit of the inbox");
+                assert!(!refused("Write", serde_json::json!({"file_path": inbox, "content": "{}\n"})).0, "{name}: Write of the inbox");
+                let other = e.home().join(".anti-hall/settings.json");
+                assert!(refused("Write", serde_json::json!({"file_path": other, "content": "{}"})).0, "{name}: another file beside the inbox");
+                let dotdot = e.home().join(".anti-hall/x/../dogfood-inbox.ndjson");
+                assert!(refused("Edit", serde_json::json!({"file_path": dotdot, "old_string": "a", "new_string": "b"})).0, "{name}: a parent step");
+                let src = e.repo.join("src.rs");
+                assert!(refused("Edit", serde_json::json!({"file_path": src, "old_string": "a", "new_string": "b"})).0, "{name}: a normal edit stays refused");
+            } else {
+                let patch = format!("*** Begin Patch\n*** Add File: {inbox}\n+{{}}\n*** End Patch\n");
+                assert!(!refused("apply_patch", serde_json::json!({ "command": patch })).0, "{name}: apply_patch of the inbox");
+                let src = e.repo.join("src.rs");
+                let patch = format!("*** Begin Patch\n*** Add File: {}\n+x\n*** End Patch\n", src.display());
+                assert!(refused("apply_patch", serde_json::json!({ "command": patch })).0, "{name}: a normal patch stays refused");
+            }
+            let max = ah_engine::defaults::num("ctxbudget.fresh_block_report_max") as usize;
+            let sent = (0..max).filter(|_| !refused("SendMessage", serde_json::json!({"to": "main", "message": "x"})).0).count();
+            assert_eq!(sent, max, "{name}: an anti-hall report spends no report to the parent");
+            e.assert_no_script_error();
+        }
+    }
+}
+
+fn surface_tag(s: &Surface) -> &'static str {
+    match s {
+        Surface::ChatPrimary => "chat",
+        Surface::OrcaChild => "orca-child",
+        Surface::DevswarmChild => "child",
+        Surface::CodexDevswarmChild => "codex-child",
+        Surface::TerminalPrimary => "terminal",
+        Surface::CodexPrimary => "codex",
+    }
+}
+
 /// A subagent is measured on its own transcript: told to hand back at 90% of the point, refused at the point, its commit still allowed.
 #[test]
 fn a_subagent_hands_back_before_the_point() {
@@ -1633,6 +1709,14 @@ fn a_subagent_hands_back_before_the_point() {
     assert!(code == 2 && out.contains("at the 146K limit of a subagent"), "{code} {out}");
     assert!(!call(147_000, "Bash", serde_json::json!({"command": "git commit -m 'x'"})).1.contains("limit of a subagent"));
     assert_ne!(call(147_000, "SendMessage", serde_json::json!({"to": "main", "message": "x"})).0, 2, "its report still goes out");
+    // an anti-hall report passes at the point: the command, and an Edit of exactly the dogfood inbox; another file stays refused
+    let (code, out) = call(147_000, "Bash", serde_json::json!({"command": "ah-engine defect dogfood --check x --text 'y'"}));
+    assert!(!out.contains("limit of a subagent"), "{code} {out}");
+    let inbox = e.home().join(".anti-hall/dogfood-inbox.ndjson");
+    let (code, out) = call(147_000, "Edit", serde_json::json!({"file_path": inbox, "old_string": "a", "new_string": "b"}));
+    assert!(!out.contains("limit of a subagent"), "{code} {out}");
+    let (code, out) = call(147_000, "Edit", serde_json::json!({"file_path": e.repo.join("src.rs"), "old_string": "a", "new_string": "b"}));
+    assert!(code == 2 && out.contains("limit of a subagent"), "a normal edit at the point: {code} {out}");
     e.assert_no_script_error();
 }
 
